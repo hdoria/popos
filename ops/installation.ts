@@ -263,7 +263,7 @@ export function otherNetwork(slug: string, madeFor: string | undefined, id: stri
 }
 
 // The slugs with an installation in this root. The proxy of the root serves all of them.
-export const slugsIn = (root: string): string[] => readdirSync(root).filter((name) => /^[a-z]/.test(name) && existsSync(layoutOf(root, name).settings))
+export const slugsIn = (root: string): string[] => (existsSync(root) ? readdirSync(root) : []).filter((name) => /^[a-z]/.test(name) && existsSync(layoutOf(root, name).settings))
 
 export const volumeName = (slug: string, volume: (typeof VOLUMES)[number]): string => `popos-${slug}-${volume}`
 

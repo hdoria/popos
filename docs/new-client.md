@@ -105,7 +105,7 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 
 Always start the proxy with `new-client` or `docker start`. Running Compose on `deploy/proxy.yaml` by hand can make a proxy that is on no installation's network.
 
-If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` ends by naming such installations and what to do.
+If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` that gets as far as the proxy ends by naming such installations and what to do, even if it fails after that. A dry run names the ones that the run would leave down, as long as the proxy stays the one that is there.
 
 ### Going back to an older version of `new-client`
 

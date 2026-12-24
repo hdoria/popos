@@ -410,6 +410,10 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   // Compose 5.1 only starts a container that is there, and 5.8 makes it again.
   it('makes stopped containers again when their networks are gone, whatever Compose does', async () => {
     const before = await identity(alpha)
+    // What someone who ran a command there by hand leaves: it has the service's labels, and stays on the network that goes.
+    await docker('compose', '--progress', 'quiet', '--env-file', layoutOf(root, alpha).proxySettings, '--file', join(REPO, 'deploy', 'proxy.yaml'), 'run', '--no-deps', '--no-TTY', 'caddy', 'caddy', 'version')
+    const oneOff = await docker('ps', '--all', '--quiet', '--filter', `label=com.docker.compose.project=${proxy}`, '--filter', 'label=com.docker.compose.oneoff=True')
+    expect(oneOff).toMatch(/^\w+$/u)
     await docker('stop', `${proxy}-caddy-1`, `popos-${alpha}-server-1`, `popos-${alpha}-database-1`)
     await docker('network', 'rm', proxy, networkName(alpha), `popos-${alpha}_database`)
     await expect(docker('start', `${proxy}-caddy-1`)).rejects.toThrow(/not found/)
@@ -419,7 +423,13 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     for (const slug of [alpha, beta]) await answers(slug)
     await apart(alpha)
     expect(await identity(alpha)).toEqual(before)
-  }, 180_000)
+    // It is no reason to make the running proxy again, which would take every site down for a moment.
+    const id = await proxyId()
+    await ends(0, newClient([beta]))
+    await expect(proxyId()).resolves.toBe(id)
+    await expect(networksOf(oneOff)).resolves.toStrictEqual([proxy])
+    await docker('rm', oneOff)
+  }, 240_000)
 
   it('starts a proxy that never started and lost a network, and stays off one made for something else', async () => {
     const [caddy, server, own] = [`${proxy}-caddy-1`, `popos-${alpha}-server-1`, networkName(alpha)]
