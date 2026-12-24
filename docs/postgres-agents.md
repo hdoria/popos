@@ -43,6 +43,21 @@ The code is in `src/core/postgres/agent-drafts.ts`.
 
 The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`). If the agent's role is still a template's and an AI is connected, whoever manages agents also sees three questions to start with, and one click sends one (`StarterQuestions.tsx`).
 
+### Testing before the team sees it
+
+When there is more than one person, and whoever makes the agent sees every agent, the second step also offers **Test it before releasing it to the team**, already checked. An agent made that way stays in test until someone chooses **Release to the team**, in its conversation or on its page.
+
+While it is in test:
+
+- Only people with `manage_agents` see the agent. To anyone else the server answers as if it didn't exist. A member whose access covers only some agents doesn't see it either, even with `manage_agents`.
+- It answers in private conversations, and those spend from the [month's limit](postgres-reports.md#monthly-limit) like any other. A mention in a channel doesn't call it.
+- It can't be fixed in a channel, given to a team or picked for a person. Its folders, connectors, skills and model can already be set, so the test runs with what the agent will use.
+- Someone who loses `manage_agents` stops seeing it, and an answer still being written for them isn't published. Their conversation with it comes back with the permission, or after the release.
+
+Releasing it gives it to everyone who sees every agent. A person who picks agents, or a team, gets it when someone adds it. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
+
+`createAgent` without `testing` makes an agent the team sees at once. Migration `0075_agent_testing.sql` adds the column, and every agent from before it is released. The same migration makes [`effective_access`](postgres-member-access.md) name the agents in test someone doesn't see, so every reader of a person's access follows the rule.
+
 ## An agent's page
 
 Whoever holds `manage_agents` opens it from **View full profile** in the agent's card, at `#/agent/<id>`. It lists what surrounds the agent, and each row opens the screen where that is set.
@@ -345,7 +360,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
-| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai? })` | Makes an agent | `manage_agents` |
+| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
+| `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
 | `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents` |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |

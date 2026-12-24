@@ -1,7 +1,8 @@
 // Real browser routes, sidebar, hub and event reducer on a simulated PostgreSQL connection.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, test, vi } from 'vitest'
+import { toAgent } from '../src/shared/agents'
 import type { CoreEvent, Method } from '../src/shared/rpc'
 import type { Agent, Conversation, Routine } from '../src/shared/types'
 import { setServed } from '../src/renderer/src/served'
@@ -164,4 +165,19 @@ it('refreshes after routine, audience, agent and role changes but skips chat act
   emit({ type: 'routines_changed' })
   await Promise.resolve()
   expect(routines()).toEqual([])
+})
+
+const agent = (id: string): Agent => toAgent({ id, name: id, handle: id, instructions: 'Ours', wiki: 'none', createdAt: 1, updatedAt: 1 }, true)
+
+test('takes an agent in test and its conversation away with the permission to manage agents', async () => {
+  await store.start()
+  list.mockResolvedValue([])
+  emit({ type: 'agent', agent: agent('desk') })
+  emit({ type: 'agent', agent: { ...agent('trial'), testing: true } })
+  for (const id of ['trial', 'desk']) {
+    emit({ type: 'conversation', conversation: { id: `dm-${id}`, kind: 'dm', name: id, members: [] } })
+  }
+  emit({ type: 'agent_access', access: { service: 'available', manage: false } })
+  expect(store.getState().agents).toStrictEqual([{ ...agent('desk'), instructions: '' }])
+  expect(store.getState().conversations.map((c) => c.id)).toStrictEqual(['room', 'dm-desk'])
 })

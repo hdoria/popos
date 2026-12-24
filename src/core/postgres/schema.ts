@@ -96,7 +96,7 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
-// 0075: the devices told of what arrives while the app is closed (push-devices.ts).
+// 0076: the devices told of what arrives while the app is closed (push-devices.ts).
 export const pushDevices = pgTable(
   'push_devices',
   {
@@ -412,7 +412,9 @@ export const agents = pgTable(
     // 0055: the AI provider and model it uses; unset, the installation's default.
     aiProvider: text('ai_provider', { enum: AI_PROVIDERS }),
     aiModel: text('ai_model'),
-    aiAccount: text('ai_account')
+    aiAccount: text('ai_account'),
+    // 0075: made and not released to the team yet; only whoever manages agents sees it.
+    testing: boolean('testing').notNull().default(false)
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
@@ -427,7 +429,8 @@ export const agents = pgTable(
     check('agents_effort_check', sql.raw(`(effort = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
-    uniqueIndex('agents_by_handle').on(t.handle)
+    uniqueIndex('agents_by_handle').on(t.handle),
+    index('agents_in_test').on(t.id).where(sql.raw('testing'))
   ]
 )
 

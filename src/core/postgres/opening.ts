@@ -151,18 +151,19 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   // The editor writes the selection made for a person, so others' entries hold that one, without what teams add.
   const stored = new Map(rows.map(r => [r.id, r]))
   // What teams add goes beside it, for the pages that say what someone sees.
-  const roster = everyone.map((p): Person => {
+  const roster = everyone.map(({ access, ...p }): Person => {
     const { chosen, open_channels: open } = stored.get(p.id)!
+    // With nothing chosen, all `access` can say is which agents in test they don't see, which no page is told.
     if (!chosen) return p
     const channels = Array.isArray(chosen.channels) ? open.filter(id => chosen.channels.includes(id)) : []
-    const total = p.role === 'member' && chosen.mode === 'picked' ? p.access : undefined
+    const total = p.role === 'member' && chosen.mode === 'picked' ? access : undefined
     const agents = new Set(Array.isArray(chosen.agents) ? chosen.agents : [])
     const added = !!total && Array.isArray(total.agents) && (open.length > channels.length || total.agents.some(id => !agents.has(id)))
     return { ...p, access: { ...chosen, channels }, ...(added ? { sees: { ...total, channels: open } } : {}) }
   })
   // Their own entry tells the viewer's page what to show them, so there their teams count.
   const rosterFor = (viewer: Person): Person[] => peopleFor(viewer, roster.map(p =>
-    p.id === viewer.id && viewer.access ? { ...p, access: { ...viewer.access, channels: stored.get(p.id)!.open_channels }, sees: undefined } : p))
+    p.id === viewer.id && viewer.access?.mode === 'picked' ? { ...p, access: { ...viewer.access, channels: stored.get(p.id)!.open_channels }, sees: undefined } : p))
   return { everyone, roster, rosterFor, names: new Map(rows.map((p) => [p.id, p.name])) }
 }
 
@@ -395,8 +396,8 @@ export function sees(person: Person, c: Conversation, ownerId: string): boolean 
   const dm = dmOwner(c, ownerId)
   if (dm !== undefined && dm !== person.id) return false
   if (c.kind !== 'dm' && c.people) return c.people.some((p) => p.id === person.id)
-  if (!restricted(person)) return true
-  // No sectors on PostgreSQL: a restricted person's DM is one with an agent they were given by name.
+  // No sectors on PostgreSQL: a restricted person's DM is one with an agent they were given by name, and one with an
+  // agent in test is only for whoever manages agents.
   return c.kind === 'dm' ? seesAgent(person, [], c.name) : seesChannel(person, c.id)
 }
 

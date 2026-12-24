@@ -37,7 +37,8 @@ import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import { keeperLine } from './channel-keeper'
 import { activity, conversations } from './schema'
-import { activeAgents, activeMembers, sees } from './opening'
+import { releasedAgents } from './agent-rows'
+import { activeMembers, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -112,7 +113,7 @@ export class PostgresChannels {
 
   // A channel named `name` (or after `label`, when no name is given), made by this person. `people`: closed, read
   // only by them and its maker; none, open to everyone who sees channels. Returns its id, once it committed.
-  // `agentIds`: the agents fixed there, of those the maker sees and not set aside; any other is left out.
+  // `agentIds`: the agents fixed there, of those the maker sees, not set aside and released to the team; any other is left out.
   async createChannel(who: Pick<Person, 'id'>, p: { name: string; label?: string; topic?: string; threads?: boolean; people?: string[]; agentIds?: string[] }, now = Date.now()): Promise<string> {
     const out = await transaction(this.pool, (c) => makeChannel(c, who, p, now))
     this.chat.announce(out.events, out.id)
@@ -166,13 +167,13 @@ export class PostgresChannels {
     return this.edit(who.id, p.conversationId, 'reply-location', async (_c, conv) => threadsChange(conv, p.on))
   }
 
-  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees and not set aside.
+  // The agents fixed in a channel, by whoever may edit it: these, of the agents the caller sees, not set aside and released.
   // The ones the caller doesn't see stay as they were (membersFor in src/core/access-policy.ts), so someone shown
   // only some agents never takes away one they don't know of.
   setChannelMembers(who: Pick<Person, 'id'>, p: { id: string; agentIds: string[] }): Promise<void> {
     return this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
       if (conv.pair) return undefined
-      const active = new Set((await activeAgents(c)).map((a) => a.id))
+      const active = new Set((await releasedAgents(c)).map((a) => a.id))
       const shown = (id: string): boolean => seesAgent(at.person, [], id)
       const next = [...new Set(p.agentIds)].filter((id) => active.has(id) && shown(id))
       // A pinned, archived agent is absent from the picker. Keep it in place for restoration.
@@ -283,7 +284,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   const id = randomUUID()
   let agentIds: string[] = []
   if (p.agentIds?.length) {
-    const active = new Set((await activeAgents(c)).map((a) => a.id))
+    const active = new Set((await releasedAgents(c)).map((a) => a.id))
     agentIds = [...new Set(p.agentIds)].filter((a) => active.has(a) && seesAgent(at.person, [], a))
   }
   await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })

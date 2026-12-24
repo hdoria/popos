@@ -3616,6 +3616,7 @@ const api: Handlers = {
   openDm: ({ agentId }, ctx) => dmFor(ctx, agentId),
   // PostgreSQL's (src/server/postgres-agents.ts): here agents are made and changed with saveAgent.
   createAgent: () => postgresOnly(),
+  releaseAgent: () => postgresOnly(),
   draftAgent: () => postgresOnly(),
   updateAgent: () => postgresOnly(),
   cancelAgentReply: () => postgresOnly(),

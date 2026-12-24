@@ -14,6 +14,7 @@ import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDa
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
   artifactUrl,
+  isReleased,
   isTeam,
   asSaid,
   type TucaLeave,
@@ -976,6 +977,14 @@ function apply(e: CoreEvent): void {
   syncRoutines(e)
   if (e.type === 'routines_changed') return
   if (e.type === 'agent_access' && !e.access.manage) {
+    // An agent in test goes with the permission, and the conversation with it too.
+    for (const { id } of state.agents.filter((a) => a.testing === true)) {
+      const dm = state.conversations.find((c) => c.kind === 'dm' && c.name === id)
+      if (dm) {
+        apply({ type: 'conversation_removed', id: dm.id })
+      }
+      apply({ type: 'agent_removed', id })
+    }
     set((s) => ({ ...s, agents: s.agents.map(({ ai: _ai, ...agent }) => ({ ...agent, instructions: '' })) }))
   }
   if (onPostgres() && serves('inbox')) {
@@ -2140,7 +2149,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
   // team chat, attachments without a prompt, or an unavailable service.
   const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
-    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
+    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isReleased))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {

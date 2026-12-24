@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { restricted } from "../../../shared/access";
 import { AGENT_LIMITS, HANDLE, handleFrom } from "../../../shared/agents";
 import type { AgentLook } from "../../../shared/agents";
 import type { AiChoice } from "../../../shared/ai-providers";
@@ -16,7 +17,14 @@ import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { serves } from "../served";
-import { getState, navigate, openDm, toast, useStore } from "../store";
+import {
+  getState,
+  navigate,
+  openDm,
+  toast,
+  useStore,
+  youPerson,
+} from "../store";
 import { AgentAiField } from "./AgentAi";
 import { lookOf, newLook } from "./AgentIdentityFields";
 import { message } from "./Invite";
@@ -169,6 +177,47 @@ const WhoStep = ({
   );
 };
 
+// Whether it is made in test, and what changes that. Off for whoever is here
+// alone, with no one to keep it from, and for whoever sees only some agents:
+// no one could show them this one before its release.
+interface TestChoice {
+  offered: boolean;
+  onChange: (testing: boolean) => void;
+  // What createAgent gets: a server without the choice is told nothing of it.
+  params: { testing?: true };
+  testing: boolean;
+}
+
+const useTestFirst = (): TestChoice => {
+  const offered =
+    useStore((s) => s.people.length > 1 && !restricted(youPerson(s))) &&
+    serves("releaseAgent");
+  const [testing, setTesting] = useState(true);
+  return {
+    offered,
+    onChange: setTesting,
+    params: offered && testing ? { testing: true } : {},
+    testing,
+  };
+};
+
+const TestFirst = ({ offered, onChange, testing }: TestChoice): ReactNode =>
+  offered && (
+    <label className="new-agent__test">
+      <input
+        checked={testing}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+        type="checkbox"
+      />
+      <span>
+        {L("ui.agentTest.testFirst")}
+        <span className="hint">{L("ui.agentTest.testFirstHint")}</span>
+      </span>
+    </label>
+  );
+
 // Folded, until the model it would answer through leaves someone without an answer.
 const MoreOptions = ({
   onChange,
@@ -235,6 +284,7 @@ export const NewAgentDialog = ({
   const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const test = useTestFirst();
   const sent = useRef(false);
   const shown = useRef(true);
   const manages = access?.manage === true;
@@ -289,6 +339,7 @@ export const NewAgentDialog = ({
         ...(wiki ? { wiki: "read" as const } : {}),
         ...(ai === undefined ? {} : { ai }),
         ...(effort === undefined ? {} : { effort }),
+        ...test.params,
       });
       // Closed meanwhile: the agent is made, and the person stays where they are.
       if (shown.current) {
@@ -364,6 +415,7 @@ export const NewAgentDialog = ({
                   saving={saving}
                   work={work}
                 />
+                <TestFirst {...test} />
                 <MoreOptions
                   onChange={(change) => {
                     setOptions({ ...options, ...change });

@@ -213,6 +213,8 @@ export interface AgentRecord {
   // Unset: the installation's default.
   ai?: AiChoice
   archived?: boolean
+  // Made, and not released to the team yet.
+  testing?: boolean
   deleted?: boolean
   createdAt: number
   updatedAt: number
@@ -251,6 +253,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),
+    ...(r.testing === true ? { testing: true as const } : {}),
     ...(withInstructions && r.deleted !== true && r.ai !== undefined ? { ai: r.ai } : {}),
     ...(r.deleted ? { deleted: true } : {})
   }

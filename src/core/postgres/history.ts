@@ -15,7 +15,7 @@
 // Searches don't take the local core's 'busy' pause.
 import { inArray } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
-import { visibleAgentIds } from '../../shared/access'
+import { seesAgent } from '../../shared/access'
 import { foldText } from '../../shared/fold-text'
 import { L } from '../../shared/lang'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
@@ -248,7 +248,6 @@ interface SearchNames {
 // A shared channel can contain an answer by an agent the reader cannot see.
 // Resolve only visible names, including a DM's agent when the person wrote the hit.
 async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversation>, hits: Message[]): Promise<SearchNames> {
-  const allowed = visibleAgentIds(person, [])
   const ids = new Set<string>()
   const routineIds: string[] = []
   for (const m of hits) {
@@ -257,7 +256,7 @@ async function namesOf(c: PoolClient, person: Person, byId: Map<string, Conversa
     if (m.author.kind === 'agent') ids.add(m.author.id)
     if (m.author.kind === 'routine') routineIds.push(m.author.id)
   }
-  const visible = [...ids].filter(id => !allowed || allowed.has(id))
+  const visible = [...ids].filter(id => seesAgent(person, [], id))
   const authors = visible.length ? await drizzleOn(c).select({ id: agents.id, name: agents.name }).from(agents).where(inArray(agents.id, visible)) : []
   const everyone = (await c.query<{ id: string; name: string }>('SELECT id, name FROM people')).rows
   const routines = routineIds.length ? (await c.query<{ id: string; name: string }>('SELECT id, name FROM routines WHERE id = ANY($1)', [routineIds])).rows : []

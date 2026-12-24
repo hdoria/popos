@@ -33,7 +33,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { beginFirstSetup } from './first-setup'
 import { matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
-import { agentQuestions, agentReplies, agents, routines, tasks, toolApprovals } from './schema'
+import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
 import { WhatsAppStore } from './whatsapp-store'
 
@@ -98,6 +98,17 @@ async function checkIdentity(c: PoolClient, name: string, handle: string, action
   if (action !== 'edit' && rows.filter((r) => r.archived === null).length >= AGENT_LIMITS.agents) refuseAgent('limit')
 }
 
+// The news of an agent, and of what else shows it: a task keeps its assignee and a folder keeps its grant, but each is
+// shown only while the agent is active and the person sees it.
+const withWhereShown = async (db: Tx, id: string, news: ChatDelivery[]): Promise<ChatDelivery[]> => {
+  const assigned = await db.selectDistinct({ owner: tasks.owner }).from(tasks).where(eq(tasks.agentId, id))
+  const owners = new Set(assigned.map(({ owner }) => owner))
+  return [...news, ...news.flatMap(({ to }): ChatDelivery[] => [
+    { event: { type: 'docs' }, to },
+    ...(owners.has(to) ? [{ event: { for: to, type: 'tasks' as const }, to }] : [])
+  ])]
+}
+
 // End open work in the archive transaction. Otherwise a quick restore could publish a late
 // answer or authorize an old proposal. Keep all messages, receipts and completed decisions.
 async function pauseAgent(db: Tx, id: string, now: number) {
@@ -159,12 +170,14 @@ export class PostgresAgents {
   // whether it reads the team wiki; unset, it doesn't. `ai`: the provider and model it answers through; unset, the
   // installation's default. `first`: the installation's first agent, asked for by its owner (first-setup.ts). Asked
   // again from another tab or device, it answers with the agent already here and makes no other.
-  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; first?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
+  // `testing`: seen only by whoever manages agents until release().
+  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; first?: unknown; testing?: boolean } & AskedIdentity, now = Date.now()): Promise<Agent> {
     const name = agentName(p.name)
     const handle = agentHandle(p.handle, name)
     const { role, look, effort, instructions } = identityOf(p)
     const wiki = agentWiki(p.wiki, 'none')
     const ai = agentAi(p.ai, undefined)
+    const testing = p.testing === true
     const { record, out } = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       await this.manager(c, actorId)
@@ -180,14 +193,14 @@ export class PostgresAgents {
       await this.mayUse(c, ai, undefined)
       const row = (
         await c.query<AgentRow>(
-          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13)
+          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort, testing) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)
            ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort]
+          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
         )
       ).rows[0]
       if (!row) refuseAgent('name-taken')
       const record = toRecord(row!)
-      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(effort === 'low' ? [] : ['effort']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : [])])
+      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(effort === 'low' ? [] : ['effort']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : []), ...(testing ? ['testing'] : [])])
       return { record, out: await this.agentEvents(c, record) }
     })
     this.announce(out)
@@ -226,6 +239,35 @@ export class PostgresAgents {
     return toAgent(record, true)
   }
 
+  // An agent in test goes to the team: from now on whoever sees every agent sees it, and it can be fixed in a channel or
+  // given to a team or a person. There is no way back to test, only the archive. Releasing it again changes nothing.
+  // Returns who has a DM with it from before losing `manage_agents`: it shows again, so their pages must open again.
+  async release(actorId: string, id: string, now = Date.now()): Promise<string[]> {
+    const change = await transaction(this.pool, async (c) => {
+      await lockAdministration(c)
+      await this.manager(c, actorId, id)
+      const { rows } = await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, [id])
+      const old = toRecord(rows[0] ?? refuseAgent('not-found'))
+      if (old.testing !== true) {
+        return null
+      }
+      const saw = await this.viewers(c, id)
+      const db = drizzleOn(c)
+      await db.update(agents).set({ testing: false, updatedAt: now }).where(eq(agents.id, id))
+      await this.audit(c, actorId, 'agent.released', id, now, ['testing'])
+      const out = await withWhereShown(db, id, await this.agentEvents(c, { ...old, testing: false, updatedAt: now }))
+      // A skill only this agent uses is news to whoever sees it now.
+      out.push(...out.flatMap(({ event, to }): ChatDelivery[] => (event.type === 'agent' ? [{ event: { type: 'skills_changed' }, to }] : [])))
+      const talked = await db.select({ owner: conversations.owner }).from(conversations).where(and(eq(conversations.kind, 'dm'), eq(conversations.name, id)))
+      return { out, reopen: talked.flatMap(({ owner }) => (owner !== null && !saw.includes(owner) && out.some(({ to }) => to === owner) ? [owner] : [])) }
+    })
+    if (change === null) {
+      return []
+    }
+    this.announce(change.out)
+    return change.reopen
+  }
+
   // Dispatch, publication, decisions and sends share this lock. Recheck even an idempotent request
   // after taking it, so a stale tab cannot change or learn about an inaccessible agent.
   // Returns who sees or stops seeing it with the change, because only a team gives it to them (a team gives an agent
@@ -246,13 +288,7 @@ export class PostgresAgents {
       if (archived) await new WhatsAppStore(c).dropAgent(id)
       const ended = archived ? await pauseAgent(db, id, now) : []
       await this.audit(c, actorId, archived ? 'agent.archived' : 'agent.restored', id, now, ['archived'])
-      const out = await this.agentEvents(c, { ...old, archived, updatedAt: now })
-      // A task keeps its assignee and a folder keeps its grant, but each is shown only while active.
-      const owners = new Set((await db.selectDistinct({ owner: tasks.owner }).from(tasks).where(eq(tasks.agentId, id))).map((t) => t.owner))
-      for (const { to } of [...out]) {
-        out.push({ to, event: { type: 'docs' } })
-        if (owners.has(to)) out.push({ to, event: { type: 'tasks', for: to } })
-      }
+      const out = await withWhereShown(db, id, await this.agentEvents(c, { ...old, archived, updatedAt: now }))
       const see = await this.viewers(c, id)
       return { out, ended, reopen: [...saw.filter((p) => !see.includes(p)), ...see.filter((p) => !saw.includes(p))] }
     })
