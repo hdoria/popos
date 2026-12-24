@@ -111,7 +111,7 @@ Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria
 
 O Landlock cobre arquivos, não o resto do que um processo do mesmo usuário pode fazer. Um filtro seccomp, também aplicado pelo `setpriv`, cobre três coisas:
 
-- **Não abre outro processo.** Só cria as próprias threads. Um comando que alguém mande o programa rodar nem começa, e não sobra nada vivo depois da rodada, do cancelamento ou do prazo. Um hook do próprio Grok, posto na pasta da chamada, leu o `server.key` e mandou sinais ao servidor sem a proteção, e com ela não rodou. Sem isso, um comando que limpasse o próprio ambiente e trocasse de sessão continuava rodando depois que o servidor encerrava o programa.
+- **Não abre outro processo.** Só cria as próprias threads. Um comando que alguém mande o programa rodar nem começa, e não sobra nada vivo depois da rodada, do cancelamento ou do prazo. Sem isso, um comando que limpasse o próprio ambiente e trocasse de sessão continuava rodando depois que o servidor encerrava o programa. Um hook do próprio Grok, posto na pasta da chamada, leu o `server.key` e mandou sinais ao servidor sem a proteção, e com ela não rodou.
 - **Não alcança outro processo.** Um sinal, uma prioridade ou um limite só valem para ele mesmo. Os do servidor e os do programa de outra conta são recusados.
 - **Não fecha arquivos.** Um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. A mudança de permissão não tem efeito, e o programa recebe sucesso, porque também ajusta a dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
 
