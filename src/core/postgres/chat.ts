@@ -50,7 +50,7 @@
 // from the pages of whoever left, as setChannelPeople's is. Nothing is written in a channel set aside, by a person or
 // an agent, until it comes back.
 // A person's pictures and files (attachments.ts) are written with their message, in its transaction, and
-// its readers get their details on it; agents get them only when the person asked for it on that message, in a DM
+// its readers get their details on it; agents get them only when the person asked for it on the message that calls them
 // (`shareFiles`, src/shared/agent-files.ts, checked by agent-replies.ts).
 import { randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
@@ -102,7 +102,7 @@ export interface SentMessage {
   team: boolean
   replyThreadId: string | undefined
   ownerId: string
-  // The person asked to send this message's pictures and PDFs to the agent it calls.
+  // The person asked to send this message's pictures and PDFs to the agents it calls.
   shareFiles?: boolean
   sharePersonalDocs?: boolean
 }
@@ -353,8 +353,8 @@ export class PostgresChat {
       }
       if (!typed && !attachments.length) return undefined
       if (!(await permissionsIn(c, person.id)).includes('post')) throw new AdministrationRefusal('not-allowed', L('core.postgresChannels.youCantSendMessages'))
-      // Files go to an agent only from a DM: a channel's message calls no agent with them.
-      if (p.shareFiles && conversation.kind !== 'dm') throw new Refusal(L('core.postgresAgentFiles.dmOnly'))
+      // Between two people nothing calls an agent. Anywhere else, agent-replies.ts knows whom the message calls.
+      if (p.shareFiles && (conversation.pair === true || this.options.agents === undefined)) throw new Refusal(L('core.postgresAgentFiles.notCalled'))
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       const threadId = target ?? question?.threadId
@@ -620,8 +620,8 @@ export class PostgresChat {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           const kept = await insertAttachments(c, message, w.attachments)
           if (kept.length) message.attachments = kept.map(toArtifact)
-          // File-only DMs still require permission to talk privately to that agent.
-          if (message.text || conv.kind === 'dm') {
+          // File-only DMs still require permission to talk privately to that agent. Files asked to go need someone to go to.
+          if (message.text || conv.kind === 'dm' || w.shareFiles) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
             await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)

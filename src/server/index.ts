@@ -14,7 +14,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
-import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn, visitorAddress } from './guard'
+import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
@@ -28,6 +28,9 @@ import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
 import { startEmails } from './emails'
 import type { Emails } from './emails'
+import { COMPANY_CALLBACK, companySignIn, isCompanyPath } from './company-sign-in-http'
+import type { CompanyVisit, Here } from './company-sign-in-http'
+import { serveCompanySignIn } from './postgres-company-sign-in'
 import { serveMyEmail } from './postgres-my-email'
 import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
@@ -50,6 +53,8 @@ import { serveTasks } from './postgres-tasks'
 import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
+import { PostgresCompanySignIn } from '../core/postgres/company-sign-in'
+import { OidcProviders, PROVIDER_MAX_BYTES } from '../core/oidc/provider'
 import { answerServer } from '../core/postgres/server-messages'
 import { openAccounts } from '../core/postgres/ai-accounts'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
@@ -227,6 +232,7 @@ let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
 let emails: Emails | undefined
 let signOut: SignOut | undefined
+let company: PostgresCompanySignIn | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
 // failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>): Promise<T | undefined> {
@@ -332,20 +338,46 @@ function pageLang(req: IncomingMessage, picked: unknown): Lang {
   return first ? langOf(first) : lang()
 }
 
-const signInDoor = (): SignInDoor => ({ brand: brand.page, emails: emails?.signIn, langOf: pageLang })
+const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: (await company?.offered()) === true, emails: emails?.signIn, langOf: pageLang })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
 
-function signInAt(path: string, visit: Visit): boolean {
-  if (path !== '/sign-in') {
+async function signInAt(visit: Omit<Visit, 'door'>): Promise<void> {
+  const door = await signInDoor()
+  if (visit.req.method === 'POST') {
+    await signInPost({ ...visit, door })
+  } else {
+    signInHello({ ...visit, door })
+  }
+}
+
+// Whoever is signed in on the browser that asks. No key, or a wrong one, is nobody, and no guess: the company's
+// account signs in without any.
+async function signedInHere(req: IncomingMessage): Promise<Here | undefined> {
+  const held = cookieKey(req)
+  if (held === undefined || !PERSON_KEY.test(held)) {
+    return undefined
+  }
+  const found = await ask<Person | { removed: true }>({ type: 'auth', key: held })
+  const device = deviceIdOf(held)
+  return found && !('removed' in found) && device !== undefined ? { device, name: found.name, personId: found.id } : undefined
+}
+
+const companyLinked = (personId: string): void => postgresChat?.tell({ type: 'company_sign_in' }, personId)
+
+// The two doors that answer before anyone is signed in: the code by email and the company's account.
+function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
+  const { req, res, url } = visit
+  if (url.pathname === '/sign-in') {
+    signInAt(visit).catch(unavailable(req, res))
+    return true
+  }
+  if (!company || !isCompanyPath(url.pathname)) {
     return false
   }
-  if (visit.req.method === 'POST') {
-    signInPost(visit).catch(unavailable(visit.req, visit.res))
-  } else {
-    signInHello(visit)
-  }
+  const door = { brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
+  companySignIn({ ...visit, door }).catch(unavailable(req, res))
   return true
 }
 
@@ -360,9 +392,10 @@ const server = createServer((req, res) => {
 })
 
 // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
-// Signing in by email answers there too, and so does the worker a browser wakes for a notice (push-worker.ts).
+// Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
+// notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
-  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || signInAt(url.pathname, { door: signInDoor(), ip, req, res })
+  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || atSignIn({ ip, req, res, url })
 }
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -399,7 +432,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       if (r.status === 'person') return answerPerson(req, res, url, r.person)
       // A browser opening the page gets the way in instead of a bare refusal, also from an address whose wrong keys wait.
       if (opensPage(req, url)) {
-        await signInDoorPage({ door: signInDoor(), ip, req, res }, url.searchParams.get('lang'), r.status === 'removed')
+        await signInDoorPage({ door: await signInDoor(), ip, req, res }, url.searchParams.get('lang'), r.status === 'removed')
         return
       }
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
@@ -886,6 +919,12 @@ try {
     serveMyEmail(postgresChat, emails.mine, product)
   }
   servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
+  company = new PostgresCompanySignIn(pool, {
+    callback: `${publicUrl}${COMPANY_CALLBACK}`,
+    providers: new OidcProviders({ fetch: remoteFetch({ internal, maxBytes: PROVIDER_MAX_BYTES }), internal }),
+    sealer: sealer(key, database.installation.id, 'company sign-in v1')
+  })
+  serveCompanySignIn(postgresChat, company)
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)

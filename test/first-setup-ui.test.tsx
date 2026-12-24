@@ -25,7 +25,12 @@ Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   Node: window.Node,
+  ResizeObserver: class {
+    disconnect = noop;
+    observe = noop;
+  },
   document,
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
   localStorage: { getItem: () => null, removeItem() {}, setItem() {} },
   matchMedia: () => ({
     addEventListener() {},
@@ -70,6 +75,7 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { FirstSetup, FirstSetupNotice, useFirstSetupNews } =
   await import("../src/renderer/src/components/FirstSetup");
+const { App } = await import("../src/renderer/src/App");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
@@ -411,6 +417,20 @@ describe("the first setup", () => {
     await settle(answer);
     expect(title()).toBeNull();
     expect(asked("openDm")).toStrictEqual([{ agentId: "lia" }]);
+  });
+
+  it("leaves Tucano's own introduction shut, even when the settings ask for it", async () => {
+    await show(null);
+    const { settings } = store.getState();
+    emit({
+      settings: { ...settings, onboarding: { done: false } },
+      type: "settings",
+    });
+    await settle(() => {
+      root.render(<App />);
+    });
+    expect(document.querySelector(".splash, .intro")).toBeNull();
+    expect(document.querySelector("main.main")).not.toBeNull();
   });
 
   it("shows nothing to whoever the server says nothing about", async () => {
