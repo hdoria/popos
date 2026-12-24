@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { COUNTS } from '../ops/installations'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { cleanProof, connection, defaultRevocations, discardRevocations, loadProof, prepareProof, scratchDatabase } from './helpers/postgres-proof'
 
@@ -61,5 +62,27 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('PostgreSQL reply attempt
     await insert('fourth', 'third')
     await pool.query("DELETE FROM agent_replies WHERE id = 'first'")
     expect((await pool.query('SELECT id FROM agent_replies')).rows).toEqual([])
+  }, 60_000)
+
+  it('counts what waits and runs, and the age of the oldest that waits, for the list of installations', async () => {
+    const client = await scratch.pool.connect()
+    try {
+      const query = { rowMode: 'array', text: COUNTS } as const
+      const none = await client.query<string[]>(query)
+      expect(none.rows[0]?.slice(1)).toStrictEqual(['0', '0', '0'])
+      expect(Number(none.rows[0]?.[0])).toBeGreaterThan(0)
+      const now = Date.now()
+      const ids = ['old', 'new', 'runs', 'ended']
+      await client.query("INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) SELECT id, 'c', 'person', 'p', 'Question', 1 FROM unnest($1::text[]) id", [ids])
+      await client.query(`INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, status, created_at)
+        SELECT id, 'a', 'c', id, 'p', status, at FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (id, status, at)`, [ids, ['pending', 'pending', 'running', 'done'], [now - 700_000, now, now - 900_000, 1]])
+      await client.query('SET default_transaction_read_only = on')
+      const some = await client.query<string[]>(query)
+      expect(some.rows[0]?.slice(1, 3)).toStrictEqual(['2', '1'])
+      expect(Number(some.rows[0]?.[3])).toBeGreaterThanOrEqual(700_000)
+      expect(Number(some.rows[0]?.[3])).toBeLessThan(760_000)
+    } finally {
+      client.release(true)
+    }
   }, 60_000)
 })

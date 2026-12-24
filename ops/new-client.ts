@@ -260,7 +260,7 @@ export const lines = (text: string): string[] => text.split('\n').filter(Boolean
 
 // Whether HTTPS answers with this installation's brand and a certificate that checks out, or why not yet.
 // Asked on this host, so it needs no DNS here (Let's Encrypt does).
-function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
+export function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
   return new Promise((resolve) => {
     const req = request({ host: o.host, port: o.port, servername: o.domain, path: '/brand.json', headers: { host: o.domain }, timeout: 5_000, agent: false, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
       let text = ''

@@ -366,17 +366,21 @@ export async function runRegistry(slug: string, root: string, c: Context): Promi
   return sent
 }
 
+// How old the copies of an installation are, and whether they go anywhere off this host.
+export function copiesOf(slug: string, root: string, o: { maxHours: number; now: number }): { rows: ReturnType<typeof freshness>; sends: boolean } {
+  const settings = readSettings(installed(root, slug), slug)
+  return { rows: freshness(join(settings.dir, slug), o), sends: settings.send !== undefined }
+}
+
 // True when every copy is recent and whole, here and off the host. Without a destination it never is: what an earlier
 // one took only grows old.
 export function runStatus(slug: string, root: string, maxHours: number, c: Pick<Context, 'say' | 'now'>): boolean {
-  const layout = installed(root, slug)
-  const settings = readSettings(layout, slug)
   const now = c.now()
-  const rows = freshness(join(settings.dir, slug), { now, maxHours })
+  const { rows, sends } = copiesOf(slug, root, { maxHours, now })
   for (const row of rows) c.say(`${row.ok ? 'ok   ' : 'STALE'} ${row.what.padEnd(23)} ${row.at === undefined ? 'never' : `${((now - row.at) / HOUR).toFixed(1)} h ago (${copyName(row.at)})`}`)
   for (const { damaged } of rows) if (damaged) c.say(`WARNING: ${damaged.dir}, the newest copy, is damaged: ${damaged.problem}`)
-  if (!settings.send) c.say(NOT_SENT)
-  return !!settings.send && rows.every((row) => row.ok)
+  if (!sends) c.say(NOT_SENT)
+  return sends && rows.every((row) => row.ok)
 }
 
 // Runs one command until it ends or is told to stop. Stopping removes what was half made before leaving.
