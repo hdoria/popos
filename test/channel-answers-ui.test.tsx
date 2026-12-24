@@ -201,7 +201,7 @@ test("offers the channel's own agents to lead it, and saves the one chosen", asy
       (o) => o.textContent
     )
   ).toStrictEqual(["Lia", "Léo"]);
-  expect(page().innerHTML).toContain("mesmo quando não responde");
+  expect(page().innerHTML).toContain("mesmo quando ninguém responde");
   await click("Salvar");
   expect(writes()).toStrictEqual([
     ["setChannelAnswers", { agentId: "lia", answers: "lead", id: "ch" }],

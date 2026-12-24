@@ -33,6 +33,7 @@ import {
 } from "../src/core/postgres/agent-choice";
 import { limited } from "../src/core/postgres/ai-limit";
 import { aiServices } from "../src/core/postgres/ai-services";
+import { recordAiUse } from "../src/core/postgres/ai-usage";
 import { nothingToAdd, volunteer } from "../src/core/postgres/channel-routing";
 import type { SentMessage } from "../src/core/postgres/chat";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -242,7 +243,7 @@ test("a message that already has its agent calls no other, and asks the database
     );
   const auto = { ...conversation, answers: "auto" as const, lead: undefined };
   await expect(called({})).rejects.toThrow("!");
-  await expect(called({ conversation: auto })).rejects.toThrow("!");
+  await expect(called({ conversation: auto })).rejects.toThrow("agents");
   query.mockClear();
   // Files go only to an agent named in the message.
   for (const more of [
@@ -411,6 +412,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               askedBy.some((id) => leftOut.has(id))
                 ? "account-private"
                 : await services.resolve(db, choice, askedBy),
+            spent: async (use) => {
+              await recordAiUse(pool, use);
+            },
           },
         },
         installation: { name: "Pomar" },
@@ -1019,7 +1023,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         first.handle,
         second.handle,
         "Vendas da loja",
-        "Bia: Quanto a loja vendeu ontem?",
+        "Member of Alpha: Quanto a loja vendeu ontem?",
       ]) {
         expect(line.chose).toContain(words);
       }
