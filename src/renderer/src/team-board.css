@@ -40,6 +40,8 @@
 }
 .bd.flat .tb-column .bd-col {
   flex: 1;
+  /* Sideways, a swipe goes on to the board. */
+  overscroll-behavior: auto contain;
 }
 .tb-column .bd-ch h2 {
   overflow: hidden;

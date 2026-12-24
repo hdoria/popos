@@ -596,7 +596,9 @@ it('asks nothing when no one loses anything, and not even the server when it onl
 })
 
 it('says that taking a manager out ends their managing too', async () => {
-  list = [{ ...sales, people: [{ id: 'noa', manager: true }, { id: 'eva', manager: false }] }]
+  const boss: Person = { id: 'boss', name: 'Rui Fictício', role: 'admin', about: '' }
+  state.people = [reader, noa, lia, eva, boss]
+  list = [{ ...sales, people: [{ id: 'noa', manager: true }, { id: 'eva', manager: false }, { id: 'boss', manager: false }] }]
   await draw()
   await manage()
   const row = (name: string) => dialog()!.querySelector(`[data-team-person="${name}"]`)!
@@ -605,6 +607,10 @@ it('says that taking a manager out ends their managing too', async () => {
   teamLosses.mockResolvedValueOnce(nothingLost)
   await click(L('ui.teams.takeOut'), row(eva.name))
   expect(confirmDialog.mock.calls[1]![0]).toMatchObject({ body: L('ui.teams.removeLosesNothing', { name: eva.name }), danger: false })
+  // Whoever runs the installation sees every team's board, in it or not.
+  teamLosses.mockResolvedValueOnce(nothingLost)
+  await click(L('ui.teams.takeOut'), row(boss.name))
+  expect(confirmDialog.mock.calls[2]![0]).toMatchObject({ body: L('ui.teams.removeKeepsAll', { name: boss.name }), danger: false })
 })
 
 it('tells a manager who leaves what they lose, or that they lose nothing', async () => {

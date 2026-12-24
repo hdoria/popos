@@ -250,6 +250,19 @@ const reachesLast = async (page, width, height) => {
   await frame(page, `crowded-${width}`, ".tb-columns");
 };
 
+// A sideways swipe over the cards moves the board, not only one over the titles.
+/** @type {(page: Page) => Promise<void>} */
+const swipesAside = async (page) => {
+  await page.setViewportSize({ height: 553, width: 375 });
+  await settle(page, 200);
+  const from = await page.locator(".bd-wrap").evaluate((e) => e.scrollLeft);
+  await page.locator('[data-card="many-2"]').hover();
+  await page.mouse.wheel(300, 0);
+  await settle(page, 200);
+  const to = await page.locator(".bd-wrap").evaluate((e) => e.scrollLeft);
+  assert.ok(to > from + 100, "a swipe over the cards doesn't move the board");
+};
+
 /** @type {Capture} */
 const crowded = async (page, board) => {
   const many = Array.from({ length: 30 }, (_, n) =>
@@ -260,8 +273,10 @@ const crowded = async (page, board) => {
   await page.locator(".tb-pick").selectOption("ops");
   await page.locator(".tb-pick").selectOption("sales");
   await until(page, '[data-card="many-29"]');
+  await swipesAside(page);
   await reachesLast(page, 1280, 900);
   await reachesLast(page, 375, 553);
+  await reachesLast(page, 320, 568);
   await reachesLast(page, 844, 390);
 };
 
