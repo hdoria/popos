@@ -174,11 +174,12 @@ export class PlanAccounts {
     this.folders = new PlanFolders(o.dir);
   }
 
-  // At the server's start, with the sign-in recorded for each account.
+  // At the server's start, with the sign-in recorded for each account. The ids
+  // of those whose sign-in is not there any more.
   async open(
     accounts: readonly (PlanAccount & { signedInAt: number | null })[]
-  ): Promise<void> {
-    await this.folders.open(
+  ): Promise<string[]> {
+    const lost = await this.folders.open(
       accounts.map(({ id, provider, signedInAt }) => ({
         credential: this.o.programs[provider].credential,
         id,
@@ -196,6 +197,7 @@ export class PlanAccounts {
     for (const provider of new Set(accounts.map((a) => a.provider))) {
       void ahead(provider);
     }
+    return lost;
   }
 
   async close(): Promise<void> {

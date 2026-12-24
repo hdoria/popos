@@ -7,7 +7,16 @@
 // through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+} from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -736,10 +745,13 @@ export class PostgresAiAccounts {
 }
 
 // The accounts there are, for the program's folders at the server's start.
-export async function planAccounts(
-  pool: Pool
-): Promise<Pick<Row, "id" | "provider" | "signedInAt">[]> {
-  return await transaction(
+// At the server's start, before anyone asks: the programs are told of every
+// account, and one whose sign-in is not there any more asks for another.
+export async function openAccounts(
+  pool: Pool,
+  programs: PlanAccounts
+): Promise<void> {
+  const accounts = await transaction(
     pool,
     async (c) =>
       await drizzleOn(c)
@@ -750,6 +762,15 @@ export async function planAccounts(
         })
         .from(aiAccounts)
   );
+  const lost = await programs.open(accounts);
+  if (lost.length > 0) {
+    await transaction(pool, async (c) => {
+      await drizzleOn(c)
+        .update(aiAccounts)
+        .set({ limitedUntil: null, status: "signed-out" })
+        .where(inArray(aiAccounts.id, lost));
+    });
+  }
 }
 
 export async function anyAccount(db: Tx): Promise<boolean> {

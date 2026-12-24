@@ -1113,11 +1113,14 @@ describe.runIf(unix)("signing in", () => {
     // The one in force has its place already.
     leaveAsBefore(folderOf(THREE), `${GOOD}old`);
     leaveAsBefore(path.join(folderOf(THREE), "7"), `${GOOD}three`);
-    await host.open([
-      { ...of(ONE), signedInAt: null },
-      { ...of(TWO), signedInAt: 7 },
-      { ...of(THREE), signedInAt: 7 },
-    ]);
+    // Of the ones recorded, one is not there.
+    await expect(
+      host.open([
+        { ...of(ONE), signedInAt: null },
+        { ...of(TWO), signedInAt: 7 },
+        { ...of(THREE), signedInAt: 7 },
+      ])
+    ).resolves.toStrictEqual([TWO]);
     expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
     expect(readdirSync(folderOf(TWO))).toStrictEqual([]);
     expect(readFileSync(other, "utf-8")).toBe(`${GOOD}other`);

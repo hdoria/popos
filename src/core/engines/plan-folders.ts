@@ -80,8 +80,10 @@ export class PlanFolders {
   }
 
   // At the server's start: all but the sign-ins in force goes. A server that
-  // stopped half way may have left one that nothing recorded.
-  async open(accounts: readonly Recorded[]): Promise<void> {
+  // stopped half way may have left one that nothing recorded. Tells the accounts
+  // whose recorded sign-in is not there, as after a database restored without
+  // these folders.
+  async open(accounts: readonly Recorded[]): Promise<string[]> {
     await mkdir(this.dir, { mode: 0o700, recursive: true });
     await Promise.all(
       accounts.map(async (account) => {
@@ -110,6 +112,13 @@ export class PlanFolders {
     };
     const folders = await readdir(this.dir);
     await Promise.all(folders.map(left));
+    const lost = await Promise.all(
+      accounts.map(async ({ credential, id, signedInAt }) => {
+        const at = path.join(this.current(id), credential);
+        return signedInAt !== null && (await kindOf(at)) !== "file" ? [id] : [];
+      })
+    );
+    return lost.flat();
   }
 
   // The server's first version with subscriptions kept an account's one sign-in

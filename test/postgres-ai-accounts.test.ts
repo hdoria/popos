@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ import {
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
 import { agentChat } from "../src/core/postgres/agent-chat";
-import { planAccounts } from "../src/core/postgres/ai-accounts";
+import { openAccounts } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
@@ -172,7 +173,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         processes: 2,
         programs: { ...run, anthropic: { ...run.anthropic, alone } },
       });
-      await programs.open(await planAccounts(pool));
+      await openAccounts(pool, programs);
       const news: string[] = [];
       const ai = new PostgresAiConnections(pool, {
         changed: () => {
@@ -1571,6 +1572,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           reason: "signed-out",
         }
       );
+    }, 60_000);
+
+    // As when the data directory came back without the accounts' folders.
+    it("asks for a new sign-in, before any question, when the one it had is not there", async () => {
+      const before = await server();
+      const lost = await before.connect("Claude Hugo");
+      await before.connect("Claude Popcode");
+      await sql.query(
+        "UPDATE ai_accounts SET status = 'limited', limited_until = $2 WHERE id = $1",
+        [lost, Date.now() + 3_600_000]
+      );
+      for (const end of ends.splice(0)) {
+        await end();
+      }
+      rmSync(
+        path.join(
+          inForce(path.join(dir, "ai-accounts", lost)),
+          ".credentials.json"
+        )
+      );
+      const after = await server();
+      const { accounts } = await after.ai.settings(owner);
+      expect(accounts.map(({ name, state }) => [name, state])).toStrictEqual([
+        ["Claude Hugo", "signed-out"],
+        ["Claude Popcode", "ready"],
+      ]);
     }, 60_000);
 
     it("migrates an installation with agents, changing nothing they do", async () => {
