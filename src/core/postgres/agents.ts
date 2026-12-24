@@ -160,7 +160,7 @@ export class PostgresAgents {
   async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
     const name = agentName(p.name)
     const handle = agentHandle(p.handle, name)
-    const { role, look, instructions } = identityOf(p)
+    const { role, look, effort, instructions } = identityOf(p)
     const wiki = agentWiki(p.wiki, 'none')
     const ai = agentAi(p.ai, undefined)
     const { record, out } = await transaction(this.pool, async (c) => {
@@ -171,21 +171,21 @@ export class PostgresAgents {
       await this.mayUse(c, ai, undefined)
       const row = (
         await c.query<AgentRow>(
-          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12)
+          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13)
            ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look]
+          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort]
         )
       ).rows[0]
       if (!row) refuseAgent('name-taken')
       const record = toRecord(row!)
-      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : [])])
+      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(effort === 'low' ? [] : ['effort']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : [])])
       return { record, out: await this.agentEvents(c, record) }
     })
     this.announce(out)
     return toAgent(record, true)
   }
 
-  // An agent's new name, handle, role, look (`look`: null, the one made from its id), instructions, wiki reading or AI
+  // An agent's new name, handle, role, look (`look`: null, the one made from its id), effort, instructions, wiki reading or AI
   // (`ai`: null, the installation's default), by whoever
   // may manage agents. Everyone who sees it hears of it. A call that says `wiki` or `ai` holds the administration lock alone: a reply being dispatched (which shares
   // it) ends before, and the next reads the new value. Who may manage agents is read under that same lock.
@@ -206,7 +206,7 @@ export class PostgresAgents {
       const newAi = await this.mayUse(c, ai, old.ai)
       if (name !== old.name || handle !== old.handle) await checkIdentity(c, name, handle, 'edit', agentId)
       const row = (
-        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8, ai_account = $9, role = $10, look = $11 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, next.instructions, wiki, now, ...aiValues(ai), next.role, next.look])
+        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8, ai_account = $9, role = $10, look = $11, effort = $12 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, next.instructions, wiki, now, ...aiValues(ai), next.role, next.look, next.effort])
       ).rows[0]!
       const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', ...identityChanges(next, old), wiki !== old.wiki && 'wiki', newAi && 'ai'].filter((f): f is string => !!f)
       const record = toRecord(row)

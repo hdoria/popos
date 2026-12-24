@@ -50,6 +50,7 @@ import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { AdministrationRefusal } from "../src/shared/administration";
 import { AI_CATALOG, modelsOf } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
+import type { AgentEffort } from "../src/shared/effort";
 import { L } from "../src/shared/lang";
 import {
   fakeClaude,
@@ -158,7 +159,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       logged.push(args);
     };
 
-    const server = async (alone = true) => {
+    const server = async (alone = true, timeoutMs = 15_000) => {
       const pool = await startInstallation(alpha);
       const key = Buffer.from(alpha.secrets.serverKey, "base64");
       const run = standIns({
@@ -200,7 +201,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const wired = agentChat(pool, {
         connectors,
         deliver: () => {},
-        limits: { serviceTimeoutMs: 30_000, timeoutMs: 15_000 },
+        limits: { serviceTimeoutMs: 30_000, timeoutMs },
         revocations: revocationsOf(alpha),
         service: ai,
       });
@@ -275,9 +276,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return await forEveryone(id);
       };
-      const agent = async (choice: AiChoice | null) =>
+      const agent = async (choice: AiChoice | null, effort?: AgentEffort) =>
         await wired.agents.create(owner, {
           ai: choice,
+          effort,
           handle: `sub-${(made += 1)}`,
           name: `Sub${made}`,
         });
@@ -1724,6 +1726,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
       expect(grok.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("tells each program how much the agent thinks", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      const thinker = await s.agent(through(id), "high");
+      await expect(s.ask(thinker.id)).resolves.toMatchObject({
+        status: "done",
+      });
+      const { args = [] } = claude.calls.at(-1) ?? {};
+      expect(args[args.indexOf("--effort") + 1]).toBe("high");
+
+      const other = await s.agent(
+        {
+          account: await s.connectAtPage("Codex Popcode", "openai"),
+          model: "gpt-6.2-sol",
+          provider: "openai",
+        },
+        "medium"
+      );
+      await expect(s.ask(other.id)).resolves.toMatchObject({ status: "done" });
+      expect(codex.calls.at(-1)?.thread).toMatchObject({
+        config: { model_reasoning_effort: "medium" },
+      });
+
+      const third = await s.agent(
+        {
+          account: await s.connectAtPage("Grok Popcode", "xai"),
+          model: "grok-4.6",
+          provider: "xai",
+        },
+        "medium"
+      );
+      await expect(s.ask(third.id)).resolves.toMatchObject({ status: "done" });
+      const { args: told = [] } = grok.calls.at(-1) ?? {};
+      expect(told[told.indexOf("--reasoning-effort") + 1]).toBe("medium");
+    }, 60_000);
+
+    it("doesn't take the time an answer waits for its turn out of its own", async () => {
+      const s = await server(true, 3000);
+      const id = await s.connect("Claude Hugo");
+      const [slow, quick] = [
+        await s.agent(through(id), "high"),
+        await s.agent(through(id)),
+      ];
+      respond = async (_call, n) => {
+        // Longer than the other may take.
+        await delay(n === 1 ? 4500 : 0);
+        return { text: "Thought through" };
+      };
+      const first = s.ask(slow.id);
+      await vi.waitFor(() => {
+        expect(claude.calls).toHaveLength(1);
+      });
+      await expect(s.ask(quick.id)).resolves.toMatchObject({ status: "done" });
+      await expect(first).resolves.toMatchObject({ status: "done" });
+      expect(claude.calls).toHaveLength(2);
     }, 60_000);
 
     it("sends nothing its person lost, or changed, while it waited", async () => {

@@ -72,6 +72,7 @@ const CLAUDE = {
   provider: "anthropic",
 } as const;
 const ROUND: PlanRound = {
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",
@@ -238,6 +239,16 @@ describe.runIf(unix)("a call", () => {
       CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
     });
+  });
+
+  it("thinks as much as the call says", async () => {
+    for (const effort of ["low", "medium", "high"] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await host.answer(of(ONE), { ...ROUND, effort }, never);
+    }
+    expect(
+      fake.calls.map(({ args }) => args[args.indexOf("--effort") + 1])
+    ).toStrictEqual(["low", "medium", "high"]);
   });
 
   it("refuses an answer that was given any other tool", async () => {

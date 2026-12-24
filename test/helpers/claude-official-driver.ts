@@ -66,6 +66,7 @@ const accounts = new PlanAccounts({
 const of = (id: string) => ({ id, provider: "anthropic" }) as const;
 const round: PlanRound = {
   asker: "Rui",
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "claude-sonnet-5-6",

@@ -3,13 +3,14 @@
 // DIALECTS says of each, from its own documentation. A read round replays the
 // assistant's message as it came, its reasoning included, then the result.
 import type { AiModel, KeyProvider } from "../../shared/ai-providers";
+import type { AgentEffort } from "../../shared/effort";
 import {
   exchange,
   isRecord,
   records,
   replayedTools,
+  roomyLimit,
   settle,
-  THINKING_ROOM,
   turnsOf,
   wordIn,
 } from "./service";
@@ -37,8 +38,8 @@ interface Dialect {
   choices: "auto and none" | "auto" | "none documented";
   // What else goes in every request.
   extra: Record<string, unknown>;
-  // How it is asked to think little.
-  effort: (thinks: boolean) => Record<string, unknown>;
+  // How it is told how much to think.
+  effort: (thinks: boolean, effort: AgentEffort) => Record<string, unknown>;
 }
 
 const DIALECTS: Record<ChatProvider, Dialect> = {
@@ -53,22 +54,24 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
   },
   minimax: {
     choices: "none documented",
-    effort: () => ({ reasoning_effort: "low" }),
+    effort: (_thinks, effort) => ({ reasoning_effort: effort }),
     extra: {},
     limit: "max_completion_tokens",
     url: "https://api.minimax.io/v1/chat/completions",
   },
   moonshot: {
     choices: "auto and none",
-    effort: () => ({ reasoning_effort: "low" }),
+    effort: (_thinks, effort) => ({ reasoning_effort: effort }),
     extra: {},
     limit: "max_completion_tokens",
     url: "https://api.moonshot.ai/v1/chat/completions",
   },
   openrouter: {
     choices: "auto and none",
-    // Every model on the list that thinks takes "low". The others take "none".
-    effort: (thinks) => ({ reasoning: { effort: thinks ? "low" : "none" } }),
+    // A model on the list that doesn't think takes "none".
+    effort: (thinks, effort) => ({
+      reasoning: { effort: thinks ? effort : "none" },
+    }),
     // Only to providers behind it that don't keep what they are sent, and a
     // PDF only to the model itself, never to a separate reader.
     extra: {
@@ -81,7 +84,7 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
   },
   zai: {
     choices: "auto",
-    effort: () => ({ reasoning_effort: "low" }),
+    effort: (_thinks, effort) => ({ reasoning_effort: effort }),
     extra: {},
     limit: "max_tokens",
     url: "https://api.z.ai/api/paas/v4/chat/completions",
@@ -213,9 +216,10 @@ export function chatService(
         {
           body: {
             ...dialect.extra,
-            ...dialect.effort(model.thinks),
-            [dialect.limit]:
-              request.maxOutputTokens + (model.thinks ? THINKING_ROOM : 0),
+            ...dialect.effort(model.thinks, request.effort ?? "low"),
+            [dialect.limit]: model.thinks
+              ? roomyLimit(request)
+              : request.maxOutputTokens,
             messages: [
               { content: request.instructions, role: "system" },
               ...turnsOf(request).map(messageOf),
@@ -243,6 +247,7 @@ export function chatService(
         }
       );
     },
+    efforts: model.efforts,
     takes: model,
   };
 }

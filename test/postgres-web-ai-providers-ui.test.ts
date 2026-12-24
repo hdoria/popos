@@ -369,6 +369,25 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await ask(member, "segunda pergunta");
     await member.getByText("Gemini (gemini-3.8-flash) leu:").waitFor();
 
+    // And how much it thinks, right under the model.
+    await openAgent(owner);
+    const effort = editor.getByLabel("Esforço de raciocínio");
+    await expect(effort.inputValue()).resolves.toBe("low");
+    await effort.selectOption({ label: "Alto" });
+    await editor.getByRole("button", { name: "Salvar" }).click();
+    await editor.waitFor({ state: "detached" });
+    await openAgent(owner);
+    await expect(effort.inputValue()).resolves.toBe("high");
+    for (const width of [1280, 390]) {
+      await owner.setViewportSize({ height: 860, width });
+      await effort.scrollIntoViewIfNeeded();
+      await expect(fits(owner)).resolves.toBeTruthy();
+      await shot(owner, `ai-agent-effort-${width}`);
+    }
+    await owner.setViewportSize({ height: 860, width: 1280 });
+    await owner.keyboard.press("Escape");
+    await editor.waitFor({ state: "detached" });
+
     // A key is replaced and checked where it is.
     await claude.getByRole("button", { name: "Trocar chave" }).click();
     await typeKey(owner, SECOND);
