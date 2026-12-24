@@ -10,6 +10,7 @@ import { L, locale } from './lang'
 import { MENTION } from './mention-text'
 import type { AgentQuestionView } from './agent-questions'
 import type { AiChoice } from './ai-providers'
+import type { AgentEffort } from './effort'
 import type { ToolProposalView } from './tool-approvals'
 import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './types'
 
@@ -194,6 +195,8 @@ export interface AgentRecord {
   // What it is here, in a few words. Everyone who sees the agent reads it.
   role?: string
   look?: AgentLook
+  // Unset: low.
+  effort?: AgentEffort
   instructions: string
   wiki: AgentWiki
   // Unset: the installation's default.
@@ -226,7 +229,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     role: r.deleted === true ? '' : (r.role ?? ''),
     instructions: withInstructions && !r.deleted ? r.instructions : '',
     modelId: '',
-    effort: 'low',
+    effort: withInstructions && r.deleted !== true ? (r.effort ?? 'low') : 'low',
     limit: 0,
     used: 0,
     grants: {},

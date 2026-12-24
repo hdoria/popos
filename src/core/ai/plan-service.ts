@@ -6,7 +6,7 @@ import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import { modelOf } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
-import { records, settle, THINKING_ROOM, turnsOf } from "./service";
+import { records, roomyLimit, settle, turnsOf } from "./service";
 import type {
   AgentService,
   ReplyOutcome,
@@ -73,11 +73,13 @@ export function planService(
   return (
     model && {
       account: choice.account,
+      efforts: model.efforts,
       model: model.id,
       provider: choice.provider,
       reply: async (request, signal) => {
         const answer = await o.answer(
           {
+            effort: request.effort ?? "low",
             lookups: (request.reads ?? []).flatMap((read) =>
               records(read.items).map((item) => ({
                 arguments: String(item.arguments),
@@ -85,14 +87,16 @@ export function planService(
                 tool: String(item.tool),
               }))
             ),
-            maxOutputTokens:
-              request.maxOutputTokens + (model.thinks ? THINKING_ROOM : 0),
+            maxOutputTokens: model.thinks
+              ? roomyLimit(request)
+              : request.maxOutputTokens,
             model: model.id,
             system: request.instructions,
             still: request.still ?? (async () => await Promise.resolve(false)),
             tools: request.tools ?? [],
             turns: turnsOf(request),
             ...(request.asker === undefined ? {} : { asker: request.asker }),
+            ...(request.waits === undefined ? {} : { waits: request.waits }),
           },
           signal
         );

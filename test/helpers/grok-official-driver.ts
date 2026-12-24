@@ -63,6 +63,7 @@ const accounts = new PlanAccounts({
 });
 const round: PlanRound = {
   asker: "Rui",
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "grok-4.6",

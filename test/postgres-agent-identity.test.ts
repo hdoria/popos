@@ -108,10 +108,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         await migrate(scratch.pool, all);
         const { rows } = await scratch.pool.query(
-          "SELECT role, look, instructions FROM agents"
+          "SELECT role, look, effort, instructions FROM agents"
         );
         expect(rows).toStrictEqual([
-          { instructions: "Be kind.", look: null, role: "" },
+          { effort: "low", instructions: "Be kind.", look: null, role: "" },
         ]);
       } finally {
         await scratch.drop();
@@ -202,6 +202,47 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [id]
       );
       expect(rows).toStrictEqual([{ look: null, role: "" }]);
+    }, 60_000);
+
+    it("keeps how much an agent thinks, tells only who manages agents, and refuses any other word", async () => {
+      const made = await store.agents.create(FIXTURE.owner, {
+        handle: "thinker",
+        name: "Thinker",
+      });
+      expect(made.effort).toBe("low");
+      const more = await store.agents.update(FIXTURE.owner, made.id, {
+        effort: "high",
+      });
+      expect(more.effort).toBe("high");
+      // What an update leaves out stays.
+      const renamed = await store.agents.update(FIXTURE.owner, made.id, {
+        name: "Thinker Two",
+      });
+      expect(renamed.effort).toBe("high");
+      const seenBy = async (who: string) => {
+        const list = await store.agents.list(who);
+        return list.find((a) => a.id === made.id)?.effort;
+      };
+      await expect(seenBy(FIXTURE.owner)).resolves.toBe("high");
+      await expect(seenBy(member)).resolves.toBe("low");
+
+      for (const effort of ["max", "", null, 3, ["high"]]) {
+        const change = store.agents.update(FIXTURE.owner, made.id, { effort });
+        // oxlint-disable-next-line no-await-in-loop -- one change at a time on one agent
+        await expect(refusal(change)).resolves.toBe("invalid");
+      }
+      await expect(
+        refusal(store.agents.update(member, made.id, { effort: "low" }))
+      ).resolves.toBe("not-allowed");
+      await expect(seenBy(FIXTURE.owner)).resolves.toBe("high");
+
+      const { rows } = await sql.query<{ detail: string }>(
+        `SELECT detail FROM activity WHERE kind = 'agent.updated' AND target = $1`,
+        [made.id]
+      );
+      expect(rows.map((r): unknown => JSON.parse(r.detail))).toContainEqual({
+        fields: ["effort"],
+      });
     }, 60_000);
 
     it("takes instructions up to the limit, in characters and in bytes", async () => {

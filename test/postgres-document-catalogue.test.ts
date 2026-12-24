@@ -33,7 +33,9 @@ describe('one-off filing advice for a PostgreSQL document', () => {
     const result = await ask({ model: 'fake', reply: send }, { ...input, folders, text: text + 'private tail' })
     expect(send).toHaveBeenCalledTimes(1)
     const [request] = send.mock.calls[0]!
-    expect(request).toEqual({ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens, input: [{ role: 'user', text: expect.any(String) }] })
+    const { waits, ...sent } = request
+    expect(waits).toBeTypeOf('function')
+    expect(sent).toEqual({ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens, input: [{ role: 'user', text: expect.any(String) }] })
     expect(JSON.parse(request.input[0]!.text)).toEqual({
       today: '2028-02-28', name: input.name, text, folders: folders.slice(0, 40).map(({ path }, i) => ({ n: i + 1, path }))
     })
@@ -96,20 +98,39 @@ describe('one-off filing advice for a PostgreSQL document', () => {
   })
 
   it('stops waiting on cancellation or timeout even if the service ignores the signal', async () => {
-    const deadline = new AbortController()
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    vi.useFakeTimers()
     try {
-      for (const stop of [new AbortController(), deadline]) {
+      for (const stop of [new AbortController(), undefined]) {
         const send = vi.fn<AgentService['reply']>(() => new Promise(() => {}))
-        const signal = stop === deadline ? new AbortController().signal : stop.signal
-        const result = ask({ model: 'fake', reply: send }, input, signal)
-        stop.abort()
+        const result = ask({ model: 'fake', reply: send }, input, stop?.signal)
+        if (stop) {
+          stop.abort()
+        } else {
+          vi.advanceTimersByTime(AGENT_LIMITS.timeoutMs)
+        }
         await expect(result).rejects.toBeInstanceOf(Refusal)
         expect(send.mock.calls[0]![1].aborted).toBe(true)
       }
-      expect(timeout).toHaveBeenCalledWith(AGENT_LIMITS.timeoutMs)
     } finally {
-      timeout.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not count the wait for a turn in a subscription', async () => {
+    vi.useFakeTimers()
+    try {
+      const service: AgentService = {
+        model: 'fake',
+        reply: async (request) => {
+          request.waits?.(true)
+          vi.advanceTimersByTime(2 * AGENT_LIMITS.timeoutMs)
+          request.waits?.(false)
+          return reply(valid)
+        }
+      }
+      await expect(ask(service)).resolves.toMatchObject({ summary: 'Lease' })
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

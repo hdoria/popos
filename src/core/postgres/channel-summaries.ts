@@ -1,6 +1,7 @@
 // A channel has one versioned summary. Recheck both its audience and the text sent
 // to the service before publishing a generated answer.
 import { isDeepStrictEqual } from 'node:util'
+import { askOnce } from '../ai/call-time'
 import { and, desc, eq, exists, gt, gte, isNull, lte, notExists, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
@@ -169,13 +170,13 @@ export class ChannelSummaries {
         this.busy.add(id)
         started = true
         // Start under the access locks, observe rejections even on commit failure, wait outside.
-        const response = service.reply({
+        const response = askOnce(service, {
           instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) => {
             const now = await reach(again, actorId, id, { expectedAt, generate: true }, askedAt)
             return isDeepStrictEqual(draft, await context(again, now, draft.lines.at(-1)?.seq))
           })
-        }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs))
+        })
           .catch(() => undefined)
         return { draft, response }
       })

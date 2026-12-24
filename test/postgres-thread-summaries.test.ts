@@ -102,7 +102,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('thread summaries on Post
     const calls: ReplyRequest[] = []
     const store = new ThreadSummaries(pool, { model: 'fake', reply: async r => { calls.push(r); return answer } }, changed)
     await store.summarize(owner, 'start')
-    expect(calls.map(({ still: _still, ...sent }) => sent)).toEqual([{ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens, input: [
+    expect(calls[0]?.waits).toBeTypeOf('function')
+    expect(calls.map(({ still: _still, waits: _waits, ...sent }) => sent)).toEqual([{ instructions: expect.any(String), maxOutputTokens: AGENT_LIMITS.outputTokens, input: [
       { role: 'user', text: 'Root' }, { role: 'assistant', text: 'Reply' }
     ] }])
     const saved = await read('start')
