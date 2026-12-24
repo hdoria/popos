@@ -340,5 +340,14 @@
   }
 }
 .reply-rows .steps__live {
+  /* On a phone the buttons go under what it is doing, which keeps its words. */
+  flex-wrap: wrap;
   font-size: 12.5px;
+}
+.reply-rows .steps__elapsed {
+  flex: none;
+  white-space: nowrap;
+}
+.reply-rows .steps__pulse {
+  flex: none;
 }

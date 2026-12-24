@@ -380,6 +380,13 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const atWork = owner.locator('.messages .reply-rows .msg', { hasText: 'Pensando' })
     await atWork.locator('.avatar').waitFor()
     await shot(owner, 'owner-channel-writing-1280')
+    // On a phone what it is doing keeps its words, with the buttons under it.
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await shot(owner, 'owner-channel-writing-390')
+    const words = await atWork.locator('.steps__now').evaluate((e) => [e.scrollWidth, e.clientWidth])
+    expect(words[0]).toBeLessThanOrEqual(words[1] ?? 0)
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await owner.setViewportSize({ width: 1280, height: 800 })
     await atWork.getByRole('button', { name: 'Ver thread' }).click()
     await owner.locator('.side-panel--thread .reply-rows .msg').waitFor()
     await expect(owner.locator('.reply-rows .msg').count()).resolves.toBe(1)
