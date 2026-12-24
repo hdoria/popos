@@ -212,6 +212,22 @@ function failureOf(status: number): ServiceFailure | undefined {
   return status < 200 || status >= 300 ? "rejected" : undefined;
 }
 
+// No connection was made, so the provider never had the request and it used
+// nothing. Any other failure on the way, such as one cut in the middle, says no
+// such thing.
+const NO_CONNECTION: ReadonlySet<unknown> = new Set([
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+const neverArrived = (error: unknown): boolean =>
+  error instanceof Error &&
+  isRecord(error.cause) &&
+  NO_CONNECTION.has(error.cause.code);
+
 // One request and its answer as an outcome. `read` reads a 2xx body; a body
 // that is not JSON is the provider failing.
 export async function exchange(
@@ -228,8 +244,13 @@ export async function exchange(
       method: "POST",
       signal,
     });
-  } catch {
-    return { ok: false, reason: signal.aborted ? "timeout" : "network" };
+  } catch (error) {
+    const reason = signal.aborted ? "timeout" : "network";
+    return {
+      ok: false,
+      reason,
+      ...(neverArrived(error) ? { tokens: 0 } : {}),
+    };
   }
   const failure = failureOf(answer.status);
   if (failure !== undefined) {

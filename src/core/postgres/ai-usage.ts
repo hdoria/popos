@@ -50,6 +50,10 @@ export function measured(
     reply: async (request, signal) => {
       const started = performance.now();
       const outcome = await service.reply(request, signal);
+      // The month's limit kept it here: there was no call.
+      if (!outcome.ok && outcome.reason === "spending-limit") {
+        return outcome;
+      }
       await spent({
         ...what,
         at: Date.now(),

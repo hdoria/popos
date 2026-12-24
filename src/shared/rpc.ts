@@ -466,6 +466,8 @@ export interface Api {
   removeAiProvider: (p: { provider: KeyProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
+  setAiLimit: (p: { tokens: number | null }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }

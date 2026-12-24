@@ -99,12 +99,17 @@ export async function serviceOrRefuse(
   throw new Refusal(L(REFUSALS[service]));
 }
 
-// The same refusal when the subscription changed while the request waited.
+// The same refusal when the subscription changed while the request waited, or
+// when the month's limit had no room for it.
 export function refuseUnanswered(outcome: ReplyOutcome | undefined): void {
-  if (
-    outcome?.ok === false &&
-    (outcome.reason === "account-private" || outcome.reason === "signed-out")
-  ) {
-    throw new Refusal(L(REFUSALS[outcome.reason]));
+  if (outcome?.ok !== false) {
+    return;
+  }
+  const { reason } = outcome;
+  if (reason === "account-private" || reason === "signed-out") {
+    throw new Refusal(L(REFUSALS[reason]));
+  }
+  if (reason === "spending-limit") {
+    throw new Refusal(L("core.ai.spendingLimit"));
   }
 }

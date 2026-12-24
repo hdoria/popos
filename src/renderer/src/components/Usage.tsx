@@ -5,6 +5,7 @@ import { resetsIn, windowNow } from '../../../shared/quota-window'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { amAdmin, ENGINES, getState, isTeam, loadUsage, modelInfo, navigate, receipts, reportAccess, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
 import { onPostgres, serves, serverTimeZone } from '../served'
+import { AiLimit } from './AiLimit'
 import { Executions, toExecutions } from './Executions'
 import { Sheet } from './Pages'
 import { AdminOnly } from './People'
@@ -80,23 +81,24 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
   const agents = useStore((s) => s.agents)
   const executions = serves('executions')
   const others = u?.others ?? []
+  // Whoever changes the month's limit, here or elsewhere, sends the same event as any change to the AI.
+  const ai = useStore((s) => s.aiRev)
   useEffect(() => {
     // An access change may have arrived after the render that scheduled this effect.
     const admin = reportAccess(getState(), 'usage')
     if (admin === null || admin !== access) return
     let live = true
-    setUsage(null)
     setFailed(false)
     void loadUsage().then(
       (usage) => live && setUsage(usage),
       () => live && setFailed(true)
     )
     return () => { live = false }
-  }, [revision, access])
+  }, [revision, access, ai])
 
   return (
     <Sheet wide title={L('ui.usage.usage')} actions={
-      <button className="btn btn--ghost btn--sm" onClick={() => setRevision((v) => v + 1)}>
+      <button className="btn btn--ghost btn--sm" onClick={() => { setUsage(null); setRevision((v) => v + 1) }}>
         {L('ui.servers.refresh')}
       </button>
     }>
@@ -109,6 +111,7 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
         <>
           {executions && <button className="btn btn--ghost btn--sm usage-jump" onClick={toExecutions}>{L('ui.usage.seeExecutions')}</button>}
           <Month u={u} />
+          {u.limit && <AiLimit {...u.limit} />}
           {(u.replies > 0 || others.length > 0) && (
             <div className="usage-grid">
               {u.replies > 0 && <><section className="read-group usage-card">

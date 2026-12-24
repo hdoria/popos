@@ -865,6 +865,10 @@ export class AgentReplies implements ChatAgents {
       const outcome = await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens, waits: state.time.waits }, call.signal), late])
       // A local abort is not a result from the service. Never infer its cost.
       if (!outcome) return { outcome: { ok: false, reason: 'timeout' } }
+      // Nor is what the month's limit kept here: there was no call.
+      if (!outcome.ok && outcome.reason === 'spending-limit') {
+        return { outcome }
+      }
       const ms = Math.round(performance.now() - started)
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name

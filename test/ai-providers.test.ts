@@ -3,6 +3,7 @@
 // the test's own: nothing here reaches a provider or uses a real key.
 
 /* oxlint-disable no-await-in-loop -- one case at a time, so a failure names its own */
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { RequestListener } from "node:http";
 
@@ -530,6 +531,21 @@ const endless = async (status = 200) => {
   return { counted, url };
 };
 
+// One question to a service whose address is `url`.
+const asking = async (url: string): Promise<unknown> =>
+  await serviceFor(
+    { model: firstModel("anthropic"), provider: "anthropic" },
+    KEY,
+    async (_url, init) => await fetchTransport(url, init)
+  )?.reply(
+    {
+      input: [{ role: "user", text: "Hello" }],
+      instructions: "Be brief.",
+      maxOutputTokens: 500,
+    },
+    AbortSignal.timeout(20_000)
+  );
+
 describe("the way out", () => {
   it("never follows a redirect, nor takes the key along", async () => {
     const asked: string[] = [];
@@ -577,6 +593,34 @@ describe("the way out", () => {
     ).resolves.toStrictEqual({ ok: false, reason: "unavailable" });
     await expect.poll(() => counted.closed).toBeTruthy();
     expect(counted.sent).toBeLessThan(40 * MB);
+  });
+
+  // Whoever keeps count of what was used needs to know: src/core/postgres/ai-limit.ts.
+  it("says a request that never arrived used nothing, and nothing of one cut in the middle", async () => {
+    // Nobody listens on the port of a server that has closed.
+    const closed = createServer();
+    closed.listen(0, "127.0.0.1");
+    await once(closed, "listening");
+    const address = closed.address();
+    closed.close();
+    await once(closed, "close");
+    if (address === null || typeof address === "string") {
+      throw new Error("no port");
+    }
+    await expect(
+      asking(`http://127.0.0.1:${address.port}`)
+    ).resolves.toStrictEqual({ ok: false, reason: "network", tokens: 0 });
+
+    let arrived = 0;
+    const cut = await reaching((req) => {
+      arrived += 1;
+      req.socket.destroy();
+    });
+    await expect(asking(cut)).resolves.toStrictEqual({
+      ok: false,
+      reason: "network",
+    });
+    expect(arrived).toBe(1);
   });
 
   it("drops the body of an error and of a check", async () => {

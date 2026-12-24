@@ -13,6 +13,7 @@ import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { AgentServiceState } from "../../shared/agents";
+import { isAiLimit } from "../../shared/ai-limit";
 import {
   AI_CATALOG,
   AI_KEY,
@@ -36,6 +37,7 @@ import { fetchTransport } from "../ai/service";
 import type { AgentService, Probe, Transport } from "../ai/service";
 import {
   actorOf,
+  audit,
   lockAdministration,
   permissionsIn,
   refuse,
@@ -49,6 +51,7 @@ import {
   putDefault,
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
+import { limited, putLimit } from "./ai-limit";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
 import { recordAiUse } from "./ai-usage";
 import type { AiUse } from "./ai-usage";
@@ -181,7 +184,19 @@ export class PostgresAiConnections implements AiServices {
       : "unavailable";
   }
 
+  // Whatever answers does it within the month's limit.
   async resolve(
+    db: Tx,
+    choice: AiChoice | null,
+    askedBy: AskedBy
+  ): Promise<AgentService | Unanswered> {
+    const service = await this.chosen(db, choice, askedBy);
+    return typeof service === "string"
+      ? service
+      : limited(service, this.pool, this.usageFailed);
+  }
+
+  private async chosen(
     db: Tx,
     choice: AiChoice | null,
     askedBy: AskedBy
@@ -475,6 +490,29 @@ export class PostgresAiConnections implements AiServices {
           at: now,
           provider: choice?.provider ?? "server",
           ...(choice === null ? {} : { model: choice.model }),
+        });
+      }
+    });
+  }
+
+  // The month's limit in tokens; null takes it away. A call already sent goes
+  // on; the next one meets the new limit.
+  async setLimit(
+    actorId: string,
+    asked: unknown,
+    now = Date.now()
+  ): Promise<void> {
+    const tokens =
+      asked === null || isAiLimit(asked) ? asked : refuse("invalid");
+    await this.change(actorId, async (c, db) => {
+      const was = await putLimit(db, tokens);
+      if (was !== tokens) {
+        await audit(c, {
+          actor: actorId,
+          at: now,
+          detail: { tokens, was },
+          kind: "ai.limit",
+          target: "ai",
         });
       }
     });

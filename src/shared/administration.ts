@@ -180,6 +180,7 @@ export const AUDIT_KINDS = [
   'ai.checked',
   'ai.removed',
   'ai.default',
+  'ai.limit',
   'ai.account_connected',
   'ai.account_signed_in',
   'ai.account_sign_in_undone',
