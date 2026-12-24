@@ -16,8 +16,6 @@ export const SERVICE_LIMITS = {
   query: 200,
   // What a reading may send to a service with nobody looking.
   read: 2000,
-  // Rounds of tools in one answer, once a service can be used.
-  rounds: 6,
   // Characters of what a service said that go to the model.
   said: 8000,
 } as const;

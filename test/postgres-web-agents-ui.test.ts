@@ -506,7 +506,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
     const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
-    for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
+    // Came in with an invite: the card that receives them asks who answers them, and ends once they write.
+    for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, [...served, 'arrival', 'endArrival']]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
       expect(w.errors, who).toEqual([])

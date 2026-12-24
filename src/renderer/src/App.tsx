@@ -3,6 +3,7 @@ import { L, tagOf } from '../../shared/lang'
 import { Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
 import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/FirstSetup'
+import { useArrivalNews } from './components/ArrivalCard'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
@@ -62,6 +63,7 @@ export function App(): ReactNode {
   // The first setup is the only introduction in PopOS: Tucano's own (Intro.tsx) never opens, and stays to keep merging cleanly.
   const intro = useStore((s) => s.ready && s.firstSetup?.later === false)
   useFirstSetupNews()
+  useArrivalNews()
   // For the shortcuts only. The room the styles leave for the window's buttons (<html data-os='mac'>) comes with the
   // workspace menu (Workspaces.tsx), which is what puts them over this page.
   const mac = useStore((s) => s.platform === 'mac') || window.tucano?.places?.os === 'darwin'

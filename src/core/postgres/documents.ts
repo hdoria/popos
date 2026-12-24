@@ -426,7 +426,7 @@ export class PostgresDocuments {
     const data = decodeUpload(p.data)
     const catalogued = p.consent === true && this.services.state() === 'available'
     if (catalogued) {
-      if (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.running) return refuse(L('core.documentCatalogue.busy'))
+      if (this.cataloguing.has(actor) || this.cataloguing.size >= AGENT_LIMITS.aside) return refuse(L('core.documentCatalogue.busy'))
       this.cataloguing.add(actor)
     }
     const abort = new AbortController()

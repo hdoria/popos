@@ -92,6 +92,7 @@ const CLOCK_SECONDS = 60;
 const LONGEST_SUBJECT = 255;
 const LONGEST_ACCOUNT = 254;
 const LONGEST_CODE = 4096;
+const LONGEST_ISSUER = 500;
 
 const random = (): string => randomBytes(32).toString("base64url");
 
@@ -110,7 +111,7 @@ const withoutSlash = (text: string): string => text.replace(/\/+$/u, "");
 // An issuer as someone pastes it: its own address, or that of its document.
 export function typedIssuer(value: unknown): string | undefined {
   const typed = typeof value === "string" ? value.trim() : "";
-  if (typed === "" || typed.length > 500 || !URL.canParse(typed)) {
+  if (typed === "" || typed.length > LONGEST_ISSUER || !URL.canParse(typed)) {
     return undefined;
   }
   const url = new URL(typed);
@@ -147,6 +148,10 @@ function providerIn(
   const doc = record(said);
   if (!doc || typeof doc.issuer !== "string") {
     throw new OidcError("protocol");
+  }
+  // Before its slashes are looked at: the time that takes grows with its length.
+  if (doc.issuer.length > LONGEST_ISSUER) {
+    throw new OidcError("stranger");
   }
   if (withoutSlash(doc.issuer) !== withoutSlash(issuer)) {
     throw new OidcError("stranger");

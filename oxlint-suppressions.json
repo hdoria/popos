@@ -11018,9 +11018,6 @@
     }
   },
   "src/core/postgres/tasks.ts": {
-    "class-methods-use-this": {
-      "count": 2
-    },
     "complexity": {
       "count": 1
     },
@@ -30780,9 +30777,6 @@
     "typescript/no-non-null-assertion": {
       "count": 1
     },
-    "typescript/no-unsafe-type-assertion": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 2
     },
@@ -37723,9 +37717,6 @@
       "count": 13
     },
     "unicorn/import-style": {
-      "count": 1
-    },
-    "unicorn/prefer-set-has": {
       "count": 1
     },
     "unicorn/prefer-string-starts-ends-with": {

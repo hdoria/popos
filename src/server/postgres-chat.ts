@@ -55,6 +55,7 @@ import type { RevocationLog } from '../core/postgres/revocations'
 import { answerRpc, CHAT_METHODS } from '../core/postgres/server-messages'
 import { ChatSessions, type ChatSession } from '../core/postgres/sessions'
 import { AgentRefusal, type AgentLimits } from '../shared/agents'
+import { guestOf } from '../shared/arrival'
 import { AdministrationRefusal } from '../shared/administration'
 import { isLang, L, lang, type Lang } from '../shared/lang'
 import { isPersonalFold } from '../shared/people-view'
@@ -687,6 +688,12 @@ export class PostgresChatPages {
       const setup = await firstSetup(this.pool, person.id, agents.service === 'available')
       if (setup) {
         snap.postgres.firstSetup = setup
+      }
+    }
+    if (snap.postgres && guestOf(prefs) !== null) {
+      const received = await this.replies.arrival(person.id)
+      if (received) {
+        snap.postgres.arrival = received
       }
     }
     snap.skills = await this.skills.list(person.id)

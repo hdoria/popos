@@ -1,11 +1,11 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel), refused, expired, not run or failed; a call to
-// a connected service also running, or with a result nobody knows. Read
-// from the replies the server keeps, so a reload or a restart shows the same.
+// again, and the card says what it heard: done (with the new channel, or the board a to-do went to), refused, expired,
+// not run or failed; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// the server keeps, so a reload or a restart shows the same.
 import { useState, type ReactNode } from 'react'
-import { L } from '../../../shared/lang'
+import { L, locale } from '../../../shared/lang'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { serves } from '../served'
@@ -33,6 +33,11 @@ const CHANNEL_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   revoked: 'ui.toolApprovals.revoked',
   failed: 'ui.toolApprovals.failed'
 }
+const TASK_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  ...CHANNEL_KEYS,
+  done: 'ui.toolApprovals.taskDone',
+  failed: 'ui.toolApprovals.taskFailed'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -45,8 +50,33 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   reconnected: 'ui.toolApprovals.serviceReconnected'
 }
 
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_task: TASK_KEYS, service_propose: SERVICE_KEYS }
+
+// A to-do whole, as the board would keep it.
+function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
+  const { byAgent, due, notes, title } = proposal
+  return (
+    <>
+      <h3 className="approval__title" tabIndex={-1}>
+        {L('ui.toolApprovals.addTask')} <strong>{title}</strong>
+      </h3>
+      {notes !== undefined && (
+        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.taskNotes')}>
+          {notes}
+        </p>
+      )}
+      {due !== undefined && <p className="approval__why">{L('ui.toolApprovals.taskDue', { day: new Date(`${due}T00:00:00Z`).toLocaleDateString(locale(), { dateStyle: 'full', timeZone: 'UTC' }) })}</p>}
+      <p className="approval__why">{byAgent ? L('ui.toolApprovals.taskByAgent', { agent: agent ?? L('ui.pages.agent') }) : L('ui.toolApprovals.taskUnassigned')}</p>
+      {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.taskOnlyYou')}</p>}
+    </>
+  )
+}
+
 // What it would do. A service's call shows whole, exactly as it goes: the person approves these words and no others.
-function Proposed({ proposal }: { proposal: ToolProposalView }): ReactNode {
+function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
+  if (proposal.tool === 'create_task') {
+    return <ProposedTask agent={agent} proposal={proposal} />
+  }
   if (proposal.tool === 'service_propose') {
     return (
       <>
@@ -96,7 +126,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         </span>
         {agent && <span className="approval__who">{agent.name}</span>}
       </div>
-      <Proposed proposal={proposal} />
+      <Proposed agent={agent?.name} proposal={proposal} />
       {!ended && (
         <div className="approval__actions">
           <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => decide('approved')}>
@@ -110,12 +140,26 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
-        {ended && L((proposal.tool === 'service_propose' ? SERVICE_KEYS : CHANNEL_KEYS)[ended] ?? status.key)}
+        {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
         {ended && proposal.tool === 'create_channel' && proposal.channelId && (
           <>
             {' '}
             <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
               {L('ui.toolApprovals.open', { name: proposal.channelName })}
+            </button>
+          </>
+        )}
+        {proposal.tool === 'create_task' && ended === 'done' && serves('tasks') && (
+          <>
+            {' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                navigate({ kind: 'board' })
+              }}
+            >
+              {L('ui.toolApprovals.openBoard')}
             </button>
           </>
         )}
