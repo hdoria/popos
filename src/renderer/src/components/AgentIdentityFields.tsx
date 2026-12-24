@@ -1,7 +1,7 @@
 // What an agent is here and how it looks, in its editor on PostgreSQL
 // (PostgresAgents.tsx). The server draws no picture of the person's own, so the
 // picker offers the colors, the characters and their finishes.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { AGENT_COLORS, AGENT_LIMITS } from "../../../shared/agents";
@@ -56,31 +56,62 @@ export function AgentLookField({
   value: AgentLook;
 }): ReactNode {
   const [open, setOpen] = useState(false);
-  const panel = useId();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  const id = useId();
+  // Only the look closes: while it is open, the dialog leaves Esc to it
+  // (Modal.tsx).
+  useEffect(() => {
+    const close = (event: KeyboardEvent): void => {
+      if (
+        event.key === "Escape" &&
+        event.target instanceof Element &&
+        field.current?.contains(event.target) === true
+      ) {
+        setOpen(false);
+        toggle.current?.focus();
+      }
+    };
+    if (open) {
+      window.addEventListener("keydown", close);
+    }
+    return () => {
+      window.removeEventListener("keydown", close);
+    };
+  }, [open]);
   const agent = { name: name.trim() || "?", ...value };
   const patch = (change: Partial<Agent>): void => {
     onChange(lookOf({ ...agent, ...change }));
   };
   return (
-    <div className="field">
-      <span className="field__label">{L("ui.pages.look")}</span>
+    <div className={open ? "field agent-look-open" : "field"} ref={field}>
+      <span className="field__label" id={`${id}-label`}>
+        {L("ui.pages.look")}
+      </span>
       <div className="agent-look">
         <AgentAvatar agent={agent} size={32} still />
         <span className="grow">{lookSummary(agent).join(" · ")}</span>
         <button
-          aria-controls={panel}
+          aria-controls={open ? `${id}-panel` : undefined}
+          aria-describedby={`${id}-label`}
           aria-expanded={open}
           className="btn btn--sm"
           onClick={() => {
             setOpen(!open);
           }}
+          ref={toggle}
           type="button"
         >
           {L(open ? "ui.agentIdentity.done" : "ui.agentIdentity.change")}
         </button>
       </div>
       {open && (
-        <div className="agent-look__panel" id={panel}>
+        <div
+          aria-labelledby={`${id}-label`}
+          className="agent-look__panel"
+          id={`${id}-panel`}
+          role="group"
+        >
           <span className="field__label">{L("ui.pages.color")}</span>
           <ColorPicker agent={agent} patch={patch} />
           <span className="field__label">{L("ui.pages.face")}</span>

@@ -13,6 +13,17 @@ import { AgentAvatar, AVATARS, Icon } from "./ui";
 
 type Patch = (change: Partial<Agent>) => void;
 
+const COLOR_NAME = {
+  amber: "ui.pages.amber",
+  graphite: "ui.pages.graphite",
+  green: "ui.pages.green",
+  indigo: "ui.pages.indigo",
+  rose: "ui.pages.rose",
+  sky: "ui.pages.blue",
+  teal: "ui.pages.teal",
+  violet: "ui.pages.violet",
+} as const satisfies Record<AgentColor, string>;
+
 // The eight colors and one of the person's own.
 export function ColorPicker({
   agent,
@@ -28,7 +39,8 @@ export function ColorPicker({
     <div className="swatches">
       {AGENT_COLORS.map((c) => (
         <button
-          aria-label={c}
+          aria-label={L(COLOR_NAME[c])}
+          aria-pressed={customColor === undefined && color === c}
           className={`swatch c-${c} ${customColor === undefined && color === c ? "is-active" : ""}`}
           key={c}
           onClick={() => {
@@ -54,17 +66,6 @@ export function ColorPicker({
     </div>
   );
 }
-
-const COLOR_NAME = {
-  amber: "ui.pages.amber",
-  graphite: "ui.pages.graphite",
-  green: "ui.pages.green",
-  indigo: "ui.pages.indigo",
-  rose: "ui.pages.rose",
-  sky: "ui.pages.blue",
-  teal: "ui.pages.teal",
-  violet: "ui.pages.violet",
-} as const satisfies Record<AgentColor, string>;
 
 function faceName({
   avatar,
@@ -187,6 +188,10 @@ export function LookPicker({
       <div className="looks">
         {[FACE, ...AVATARS].map((face) => (
           <button
+            aria-label={
+              face.id === FACE.id ? L("ui.pages.defaultFace2") : face.name
+            }
+            aria-pressed={picture === undefined && chosen.id === face.id}
             className={`look ${picture === undefined && chosen.id === face.id ? "is-active" : ""}`}
             key={face.id}
             onClick={() => {
@@ -211,7 +216,7 @@ export function LookPicker({
             <AgentAvatar agent={{ ...base, picture }} size={30} />
           </span>
         )}
-        {tile && (
+        {pictures && tile && (
           <span className="look-add">
             <button
               aria-describedby={tipId}
@@ -237,6 +242,7 @@ export function LookPicker({
             {FINISHES.map(([made, label]) => (
               <button
                 aria-label={L(label)}
+                aria-pressed={avatarFinish === made}
                 className={`look ${avatarFinish === made ? "is-active" : ""}`}
                 key={label}
                 onClick={() => {

@@ -8473,7 +8473,7 @@
   "ui.teamHistory.usedService": "pediu a {agent}, que leu {name} com {tool}",
   "ui.teamHistory.serviceAction": "{outcome, select, refused {recusou o pedido de {agent} para executar {tool} em {name}} done {aprovou {agent} a executar {tool} em {name}} failed {aprovou {agent} a executar {tool} em {name}, e falhou} unknown {aprovou {agent} a executar {tool} em {name}, com resultado desconhecido} other {aprovou {agent} a executar {tool} em {name}, e não foi executado}}",
   "ui.agentIdentity.roleHint": "Todos aqui veem, e a IA lê antes das instruções.",
-  "ui.agentIdentity.change": "Mudar",
+  "ui.agentIdentity.change": "Trocar",
   "ui.agentIdentity.done": "Pronto",
   "ui.agentAi.label": "Modelo de IA",
   "ui.agentAi.default": "Padrão da instalação ({model})",

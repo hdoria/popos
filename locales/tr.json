@@ -6603,7 +6603,7 @@
   "ui.teamHistory.serviceAccess": "{level, select, read {{agent} ajanına {name} için okuma erişimi verdi} write {{agent} ajanına {name} için okuma ve yazma erişimi verdi} other {{agent} ajanının {name} erişimini kaldırdı}}",
   "ui.agentIdentity.roleHint": "Buradaki herkes görür ve yapay zekâ talimatlardan önce okur.",
   "ui.agentIdentity.change": "Değiştir",
-  "ui.agentIdentity.done": "Bitti",
+  "ui.agentIdentity.done": "Tamam",
   "ui.agentAi.label": "Yapay zekâ modeli",
   "ui.agentAi.default": "Kurulumun varsayılanı ({model})",
   "ui.agentAi.noDefault": "Kurulumun varsayılanı (ayarlanmamış)",

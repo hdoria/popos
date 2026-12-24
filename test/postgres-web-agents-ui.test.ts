@@ -169,7 +169,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.locator('input').first().fill('Lia')
     await editor.locator('.modal__input input').fill('lia')
     await editor.getByLabel('Papel').fill('Atende fornecedores')
-    await editor.getByRole('button', { name: 'Mudar', exact: true }).click()
+    await editor.getByRole('button', { name: 'Trocar', exact: true }).click()
     await editor.locator('.swatch.c-teal').click()
     await editor.getByRole('button', { name: 'Feltro' }).click()
     await editor.locator('textarea').fill(SECRET)

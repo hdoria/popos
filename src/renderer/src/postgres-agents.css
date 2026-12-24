@@ -24,6 +24,9 @@
 .agent-look__panel .swatches {
   flex-wrap: wrap;
 }
+.agent-look__panel > .field__label:not(:first-child) {
+  margin-top: 6px;
+}
 /* The characters scroll; the finishes are one row. */
 .agent-look__panel .looks:not([role="group"]) {
   max-height: 184px;

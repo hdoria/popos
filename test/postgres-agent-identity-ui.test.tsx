@@ -16,6 +16,7 @@ const { document, window } = parseHTML(
 );
 Object.assign(globalThis, {
   document,
+  Element: window.Element,
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
   Node: window.Node,
@@ -128,6 +129,14 @@ const click = async (target: Element): Promise<void> => {
     await Promise.resolve();
   });
 };
+const escape = async (target: Element): Promise<void> => {
+  const pressed = new window.Event("keydown", { bubbles: true });
+  Object.assign(pressed, { key: "Escape" });
+  await act(async () => {
+    target.dispatchEvent(pressed);
+    await Promise.resolve();
+  });
+};
 const save = async (): Promise<Record<string, unknown>> => {
   await click(find(".modal__foot .btn--primary"));
   const [params] = sent;
@@ -139,13 +148,13 @@ const save = async (): Promise<Record<string, unknown>> => {
 
 describe("an agent's role, look and instructions in its editor", () => {
   let root: Root;
-  const open = async (id?: string): Promise<void> => {
+  const open = async (
+    id?: string,
+    onClose = vi.fn<() => void>()
+  ): Promise<void> => {
     await act(async () => {
       root.render(
-        <AgentEditor
-          onClose={vi.fn<() => void>()}
-          {...(id === undefined ? {} : { id })}
-        />
+        <AgentEditor onClose={onClose} {...(id === undefined ? {} : { id })} />
       );
       await Promise.resolve();
     });
@@ -192,6 +201,19 @@ describe("an agent's role, look and instructions in its editor", () => {
     });
     expect(params.look).not.toHaveProperty("name");
     expect(params.look).not.toHaveProperty("picture");
+  });
+
+  it("closes only the look on Esc, then the dialog on the next one", async () => {
+    const close = vi.fn<() => void>();
+    await open("a1", close);
+    await type(input("ui.pages.role"), "Buys");
+    await click(find(".agent-look button"));
+    await escape(find(".swatch.c-teal"));
+    expect(document.querySelector(".agent-look__panel")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(input("ui.pages.role").getAttribute("value")).toBe("Buys");
+    await escape(find(".agent-look button"));
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("gives a new agent the color it is shown with, and keeps it when only a face is picked", async () => {
