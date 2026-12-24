@@ -48,15 +48,30 @@ function warningOf(account: AiAccountOption): string | undefined {
     : L("ui.agentAi.onlyOne", { name });
 }
 
+function warningFor(
+  value: AiChoice | null,
+  options: AiOptions
+): string | undefined {
+  if (value !== null && isGone(value, options)) {
+    return L("ui.agentAi.gone");
+  }
+  const used = value ?? options.default;
+  const account = options.accounts.find((a) => a.id === used?.account);
+  return account && warningOf(account);
+}
+
 export function AgentAiField({
   effort,
   onChange,
   onEffort,
+  onAttention,
   value,
 }: {
   effort: AgentEffort;
   onChange: (choice: AiChoice | null) => void;
   onEffort: (effort: AgentEffort) => void;
+  // Someone gets no answer as it is, which a folded field would hide.
+  onAttention?: () => void;
   value: AiChoice | null;
 }): ReactNode {
   const rev = useStore((s) => s.aiRev);
@@ -87,6 +102,18 @@ export function AgentAiField({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the list is old
   }, [rev]);
 
+  const warning = options === null ? undefined : warningFor(value, options);
+  const unset =
+    options !== null &&
+    options.providers.length + options.accounts.length > 0 &&
+    (value ?? options.default) === null;
+  const attention = unset || warning !== undefined;
+  useEffect(() => {
+    if (attention) {
+      onAttention?.();
+    }
+  }, [attention, onAttention]);
+
   if (options === null) {
     return failed ? <p className="hint">{L("ui.agentAi.failed")}</p> : null;
   }
@@ -98,11 +125,8 @@ export function AgentAiField({
   ) {
     return null;
   }
-  const gone = value !== null && isGone(value, options);
   const used = value ?? options.default;
   const model = used ? modelOf(used) : undefined;
-  const account = options.accounts.find((a) => a.id === used?.account);
-  const warning = gone ? L("ui.agentAi.gone") : account && warningOf(account);
   const note = warning ?? (used && takes(used));
   return (
     <>

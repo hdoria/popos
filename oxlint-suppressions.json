@@ -19785,7 +19785,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 12
+      "count": 7
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -43777,7 +43777,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 11
+      "count": 9
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -43810,7 +43810,7 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 5
+      "count": 3
     },
     "unicorn/prefer-query-selector": {
       "count": 2
@@ -43828,10 +43828,10 @@
       "count": 5
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 2
+      "count": 1
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 2
+      "count": 1
     },
     "vitest/require-mock-type-parameters": {
       "count": 3

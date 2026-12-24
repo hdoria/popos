@@ -150,6 +150,7 @@ import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedS
 import { AskStrip } from './AskStrip'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
 import { AgentCardButton } from './AgentCard'
+import { AgentFirstSteps } from './AgentFirstSteps'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { BackstageLine, WorkLine, lineOf, partsOfDelegations, partsOfSteps, useMine } from './Backstage'
@@ -811,6 +812,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           )}
           <p className="muted">{dmName ? L('ui.conversation.whatDoYouNeed') : L('ui.conversation.writeAndWhoeverIsInTheChannel')}</p>
         </div>
+        {dmAgent && <AgentFirstSteps agent={dmAgent} />}
         {dmAgent && <AgentWorkList agent={dmAgent} />}
       </div>
     )
