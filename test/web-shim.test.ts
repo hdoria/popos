@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { MessageDraft } from '../src/renderer/src/components/Attachments'
 import { PRODUCT } from '../src/shared/product'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from '../src/server/web-shim'
 
@@ -17,6 +19,14 @@ function insecure(copied: { ok: boolean } = { ok: true }): { crypto: Record<stri
   }
   new Function('crypto', 'navigator', 'document', 'Uint8Array', INSECURE_CONTEXT_SHIM)(crypto, navigator, document, Uint8Array)
   return { crypto, navigator, texts }
+}
+
+// Until the test ends, `crypto` is the page's, as the app finds it.
+function onPage(crypto: Record<string, unknown>): void {
+  vi.stubGlobal('crypto', crypto)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
 }
 
 describe('the page shim for a browser outside a secure context', () => {
@@ -41,13 +51,44 @@ describe('the page shim for a browser outside a secure context', () => {
     expect(f()).not.toBe(f())
   })
 
-  it('leaves the browser’s own randomUUID and clipboard alone', () => {
+  it('gives the SHA-256 of any length of bytes, the same as a secure page', async () => {
+    onPage(insecure().crypto)
+    // Around every edge of a 64-byte block, and well past one.
+    const all = [0, 1, 3, 55, 56, 57, 63, 64, 65, 119, 120, 128, 1000, 300_000].map((length) => Uint8Array.from({ length }, (_, i) => i * 131 + length))
+    const got = await Promise.all(all.map(async (bytes) => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex')))
+    expect(got).toStrictEqual(all.map((bytes) => createHash('sha256').update(bytes).digest('hex')))
+    await expect(crypto.subtle.digest('SHA-1', new Uint8Array(1))).rejects.toThrow('Only SHA-256')
+  })
+
+  it('lets a message with attachments go, and knows the same send asked again', async () => {
+    const own = globalThis.crypto
+    onPage(Object.assign(insecure().crypto, { getRandomValues: (a: Uint8Array<ArrayBuffer>) => own.getRandomValues(a) }))
+    const draft = new MessageDraft()
+    const ids: string[] = []
+    const send = async (data: string): Promise<void> => {
+      draft.setText('the plan')
+      draft.setItems([{ name: 'a.txt', mime: '', data, url: '' }])
+      await draft.send(async (_text, _uploads, id) => {
+        ids.push(id)
+        return await Promise.resolve(false)
+      })
+    }
+    await send('b25l')
+    await send('b25l')
+    await send('dHdv')
+    expect(ids).toStrictEqual([ids[0], ids[0], expect.any(String)])
+    expect(ids[2]).not.toBe(ids[0])
+  })
+
+  it('leaves the browser’s own randomUUID, digest and clipboard alone', () => {
     const own = () => 'own'
     const clipboard = { writeText: () => Promise.resolve() }
-    const crypto = { randomUUID: own, getRandomValues: (a: Uint8Array) => a } as Record<string, unknown>
+    const subtle = { digest: own }
+    const crypto = { randomUUID: own, subtle, getRandomValues: (a: Uint8Array) => a } as Record<string, unknown>
     const navigator: Record<string, unknown> = { clipboard }
     new Function('crypto', 'navigator', 'document', 'Uint8Array', INSECURE_CONTEXT_SHIM)(crypto, navigator, {}, Uint8Array)
     expect(crypto['randomUUID']).toBe(own)
+    expect(crypto).toHaveProperty('subtle', subtle)
     expect(navigator['clipboard']).toBe(clipboard)
   })
 
