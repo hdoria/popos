@@ -460,6 +460,7 @@ export const agentReplies = pgTable(
   },
   (t) => [
     index('agent_replies_request').on(t.requestId),
+    index('agent_replies_conversation').on(t.conversationId, t.createdAt),
     index('agent_replies_answer').on(t.answerId).where(sql.raw('(answer_id IS NOT NULL)')),
     index('agent_replies_finished').on(t.finishedAt).where(sql.raw('(finished_at IS NOT NULL)')),
     uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),

@@ -21,3 +21,6 @@ ALTER TABLE messages
 ALTER TABLE ai_usage
   DROP CONSTRAINT ai_usage_purpose_check,
   ADD CONSTRAINT ai_usage_purpose_check CHECK (purpose IN ('channel-summary', 'dm-summary', 'thread-summary', 'wiki', 'document-question', 'document-catalogue', 'agent-draft', 'agent-choice'));
+
+-- What a page follows of a conversation's replies, and what keeps its lead or that choice from answering there.
+CREATE INDEX agent_replies_conversation ON agent_replies (conversation_id, created_at);

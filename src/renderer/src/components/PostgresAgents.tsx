@@ -250,10 +250,15 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   const paused = useStore((s) => s.settings.paused === true)
   // A retry or continuation can become available again when another tab restores an agent.
   const archived = useStore((s) => s.agents.filter((a) => a.archived).map((a) => a.id).join(' '))
+  // What keeps a lead, or the AI's choice, from answering goes with that choice.
+  const answering = useStore((s) => {
+    const c = s.conversations.find((x) => x.id === conversationId)
+    return `${c?.answers ?? ''} ${c?.lead ?? ''}`
+  })
   const enabled = !!access && !pair && hasAgents
   useEffect(() => {
     if (enabled) loadAgentReplies(conversationId)
-  }, [conversationId, enabled, archived])
+  }, [conversationId, enabled, archived, answering])
   if (!access || pair || !hasAgents) return null
   return (
     <>

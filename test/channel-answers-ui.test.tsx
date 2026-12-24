@@ -68,6 +68,7 @@ const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { Composer, ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { setServed } = await import("../src/renderer/src/served");
+const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 
 const ana: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const bia: Person = { about: "", id: "bia", name: "Bia", role: "member" };
@@ -369,6 +370,40 @@ test("says that the AI chose it, and the reason it gave", async () => {
     "escolhido pela IA: cuida da <b>loja</b>",
   ]);
   expect(why[2]?.getAttribute("title")).toContain("e Léo podia ajudar");
+});
+
+test("drops what kept the lead from answering once the channel chooses another way", async () => {
+  setServed({
+    postgres: { methods: [...METHODS, "setChannelAnswers", "agentReplies"] },
+  });
+  setAgentAccess({ manage: false, service: "available" });
+  const out = {
+    agentId: "leo",
+    conversationId: "ch",
+    createdAt: 1,
+    id: "out",
+    leadOut: true,
+    picked: "lead",
+    reason: "spending-limit",
+    requestId: "m1",
+    status: "failed",
+  };
+  let left: unknown[] = [out];
+  rpc.mockImplementation(
+    async (method) =>
+      await Promise.resolve(method === "agentReplies" ? left : undefined)
+  );
+  conversation({ answers: "lead", lead: "leo" });
+  await chat();
+  const why = "Quem responde a essas mensagens se escolhe";
+  expect(page().innerHTML).toContain(why);
+  left = [];
+  await act(async () => {
+    conversation({ answers: "mention" });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).not.toContain(why);
+  setAgentAccess(undefined);
 });
 
 test("says over the field who answers a message without an @", async () => {
