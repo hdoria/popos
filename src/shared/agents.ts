@@ -158,6 +158,12 @@ export interface BoardReplyProgress {
   threadId?: string | null
 }
 
+// What a reply is doing now, past waiting for its text: the kind of thing it went to read, or the connected service
+// it is using, by the name the team gave it. Never what it looked for or found.
+export type ReplyStep =
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' }
+  | { kind: 'service'; name: string }
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string
@@ -166,6 +172,8 @@ export interface AgentReplyView {
   requestId: string // the person's message that called the agent
   threadId?: string // where the answer goes, when in a thread
   status: ReplyStatus
+  // Only while running, from the first thing it reads.
+  step?: ReplyStep
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
   attemptUnavailable?: true // the latest request no longer meets the access checks

@@ -368,6 +368,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       );
       await shoot(desk, "settings-not-sent");
       const door = await newPage(390);
+      const asked = mailsTo(ANA_NEW).length;
       await door.goto(server.url);
       await door.locator("#email").fill(ANA_NEW);
       await door.keyboard.press("Enter");
@@ -379,6 +380,9 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       const code = await codeTo(ANA_NEXT, 0);
       await alert.waitFor({ state: "detached" });
       expect(code).toMatch(/^\d{6}$/u);
+      // The door's goes again too: left waiting, it would come in place of the
+      // code the next sign-in asks for.
+      await codeTo(ANA_NEW, asked);
       // Signing itself out, it still counts apart when it comes back.
       const had = await knownBrowsers();
       const current = desk.locator(".table__row").filter({ hasText: "(este)" });

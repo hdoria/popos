@@ -335,7 +335,7 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 

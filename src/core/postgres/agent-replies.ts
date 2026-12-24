@@ -100,6 +100,7 @@ import { historyLimit, sees } from './opening'
 import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
+import { readStep, ReplySteps, serviceStep } from './reply-steps'
 import { channelOutcomes, insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
@@ -252,6 +253,8 @@ export class AgentReplies implements ChatAgents {
   private stopped = false
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
+  // What each of those went to read last, for whoever asked.
+  private readonly steps = new ReplySteps()
   private readonly jobs = new Set<Promise<void>>()
   private readonly interrupted = new Set<string>()
   // Replies whose person stopped them while with the service here: no answer goes through.
@@ -462,12 +465,13 @@ export class AgentReplies implements ChatAgents {
           const proposal = proposals.get(r.id)
           const question = questions.get(r.id)
           const view = toView(r)
+          const step = r.status === 'running' ? this.steps.get(r.id) : undefined
           // Only the latest request has controls, at most one per mentioned agent. This is a
           // read-only snapshot. The write checks the same permission again under lock.
           if ((!result.length || r.request_id === result[0]!.requestId) && (r.status === 'cancelled' || r.status === 'failed' || r.truncated)) {
             if (!(await stillAsked(c, r, 'offer'))) view.attemptUnavailable = true
           }
-          result.push({ ...view, ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
+          result.push({ ...view, ...(step ? { step } : {}), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
         }
         return result
       },
@@ -603,6 +607,7 @@ export class AgentReplies implements ChatAgents {
               })
               .finally(() => {
                 this.running.delete(row.id)
+                this.steps.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
                 this.kick()
@@ -708,7 +713,7 @@ export class AgentReplies implements ChatAgents {
       if (this.remaining(state) <= 0) return 'timeout' as const
       const input = personal ? [personal, ...withheld.input] : withheld.input
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, state)
-      return { response, offered, asks, dm, reads, services: services.tools }
+      return { response, offered, asks, dm, reads, services: services.tools, connected: services.names }
     })
   }
 
@@ -877,6 +882,9 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(SERVICE_TOOLS, t.name))) {
+        if (this.steps.went(row.id, serviceStep(asked, dispatched.connected))) {
+          this.tell(row.requested_by, row.conversation_id)
+        }
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
         if (await this.serveRound(row, call, state, { asked, continuation: fresh, dm: dispatched.dm })) {
           continue
@@ -886,6 +894,9 @@ export class AgentReplies implements ChatAgents {
       if (outcome.calls?.some(t => Object.hasOwn(READ_TOOLS, t.name))) {
         if (!next) return this.fail(row, 'incomplete')
         state.next = next
+        if (this.steps.went(row.id, readStep(next.call.name))) {
+          this.tell(row.requested_by, row.conversation_id)
+        }
         continue
       }
       if (proposal) return this.answer(row, proposalNote(proposal, dispatched.dm), 'done', undefined, Date.now(), { proposal })
