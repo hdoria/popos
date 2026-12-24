@@ -52,14 +52,15 @@ services:
 
   code-1:
     <<: *code
-    volumes: ["code-1:/link"]
+    volumes: ["code-1:/link:nocopy"]
 
   code-2:
     <<: *code
-    volumes: ["code-2:/link"]
+    volumes: ["code-2:/link:nocopy"]
 
 # One small folder in memory for each box, with room for its socket and nothing else. What is made there takes the
-# link's group (2750), and only the box's own program can write in it.
+# link's group (2750), and only the box's own program can write in it. nocopy: a box made again while its folder is
+# empty would otherwise give the folder the image's owner, and the link could no longer get in.
 x-door: &door
   driver_opts:
     type: tmpfs

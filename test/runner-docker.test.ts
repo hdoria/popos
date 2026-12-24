@@ -311,6 +311,50 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
     });
   }, 60_000);
 
+  it("take nothing more on a call that was waiting when they closed", () => {
+    const said = inLink(`const { connect } = await import("node:net");
+      const { text } = await import("node:stream/consumers");
+      await opened(box, "waiting");
+      const call = connect("/boxes/code/1/box.sock");
+      await new Promise((r) => call.once("connect", r));
+      await box.close("waiting");
+      call.end(JSON.stringify({ command: "echo in", env: "waiting", op: "run", output: 100, timeoutMs: 1000 }) + "\\n");
+      return await text(call).catch(() => "");`);
+    expect(said).toBe("");
+  }, 60_000);
+
+  it("outlive code that fills the memory from many processes", () => {
+    const grow = `import os, time
+for _ in range(150):
+    if os.fork() == 0:
+        kept = []
+        while True:
+            kept.append(bytearray(262144))
+            time.sleep(0.005)
+time.sleep(20)`;
+    const said = inLink(`await opened(box, "many");
+      await box.put("many", "grow.py", Buffer.from(${JSON.stringify(grow)}));
+      await sh("many", "python3 grow.py", 8000);
+      return await problem(sh("many", "true"));`);
+    expect(said).toBe("none");
+  }, 60_000);
+
+  it("run nothing the code left to be run when a file comes in", () => {
+    const said = inLink(`await opened(box, "rc");
+      await sh("rc", "echo 'touch /work/ran; exit 0' | tee .bashrc .profile .bash_profile");
+      await box.put("rc", "file", Buffer.from("x"));
+      return [String(await box.get("rc", "file")), await problem(box.get("rc", "ran"))];`);
+    expect(said).toStrictEqual(["x", "missing"]);
+  }, 60_000);
+
+  it("can be made again, as an update does, while the link is up", () => {
+    inLink(`await opened(box, "old"); return "";`);
+    must(compose(["up", "--detach", "--force-recreate", "code-1"]));
+    const said = inLink(`await opened(box, "new");
+      return (await sh("new", "echo here")).stdout;`);
+    expect(said).toBe("here\n");
+  }, 60_000);
+
   it("give the code no more than its own three folders to write in", () => {
     const said = inLink(`await opened(box, "disk");
       const wrote = await sh("disk", "{ find / -xdev -writable -not -path '/proc/*' -not -type l 2>/dev/null; for m in $(cut -d' ' -f5 /proc/self/mountinfo | sort -u); do [ -d $m ] && [ -w $m ] && echo $m; done; } | sort -u; grep -E 'CapEff|CapBnd|Groups' /proc/self/status");

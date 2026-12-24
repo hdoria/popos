@@ -7,6 +7,8 @@ import type { Readable } from "node:stream";
 
 export const BOX_LIMITS = {
   command: 64_000,
+  // Linux takes no longer argument than 128 KB.
+  commandBytes: 120_000,
   // Bytes of a file going in or out.
   file: 32 * 1024 * 1024,
   // A line of JSON, with the most a command may say in it.
@@ -98,6 +100,7 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   if (
     op === "run" &&
     text(command, BOX_LIMITS.command) &&
+    Buffer.byteLength(command) <= BOX_LIMITS.commandBytes &&
     whole(output, 1, BOX_LIMITS.output) &&
     whole(timeoutMs, 1, BOX_LIMITS.runMs)
   ) {

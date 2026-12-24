@@ -42,7 +42,7 @@ code 1: closed
 code 2: it reaches: a way to the network, network interfaces
 ```
 
-A box that isn't closed is never used. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it.
+A box that isn't closed is never used. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it. Don't give a box a device, or let it share processes or shared memory (`devices`, `pid`, `ipc`) with another container either: the check can't see all of those.
 
 ## Limits
 

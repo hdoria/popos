@@ -19,9 +19,18 @@ const MOST_PROCESSES = 1024;
 const held = (limits: unknown, name: string): boolean =>
   isRecord(limits) && !NONE.has(limits[name]);
 
-// Where the container engine mounts what every container has.
-const ENGINE =
-  /^\/(?:proc|sys|dev|dev\/pts|dev\/mqueue|etc\/(?:resolv\.conf|hostname|hosts)|(?:usr\/)?sbin\/docker-init|(?:proc|sys)\/.+)$/u;
+// Where the container engine mounts what every container has, and what each
+// may be. Anything else there is a folder of the machine, or one that stays.
+const ENGINE: readonly [at: RegExp, types: readonly unknown[]][] = [
+  [/^\/proc(?:\/|$)/u, ["proc", "tmpfs", "devtmpfs"]],
+  [/^\/sys(?:\/|$)/u, ["sysfs", "cgroup", "cgroup2", "tmpfs"]],
+  [/^\/dev$/u, ["tmpfs"]],
+  [/^\/dev\/pts$/u, ["devpts"]],
+  [/^\/dev\/mqueue$/u, ["mqueue"]],
+];
+// Its own files, from the machine's disk, whatever that is.
+const ENGINE_FILES =
+  /^\/(?:etc\/(?:resolv\.conf|hostname|hosts)|(?:usr\/)?sbin\/docker-init)$/u;
 // Folders in memory, with a ceiling, gone when the box ends.
 const MEMORY = new Set(["/link", "/tmp", "/work"]);
 
@@ -39,7 +48,8 @@ const known = (mount: unknown): boolean => {
   // The machine's own is not called this.
   return at === "/dev/shm"
     ? source === "shm" && bounded === true
-    : ENGINE.test(at);
+    : ENGINE_FILES.test(at) ||
+        ENGINE.some(([where, types]) => where.test(at) && types.includes(type));
 };
 
 const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
@@ -51,13 +61,14 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   capabilities: (f) =>
     /^0+$/u.test(String(f.capabilities)) && /^0*e0$/u.test(String(f.ceiling)),
   "a crash handler of the machine's": (f) =>
-    typeof f.crashes === "string" && /^[^|]/u.test(f.crashes),
+    typeof f.crashes === "string" && /^[^|@\s]/u.test(f.crashes),
   "a folder that isn't the box's own": (f) =>
     Array.isArray(f.mounts) && f.mounts.length > 0 && f.mounts.every(known),
   "every system call": (f) => f.filtered === true,
   // A machine with no AppArmor says nothing.
   "files AppArmor would keep from it": (f) =>
-    typeof f.profile === "string" && !f.profile.startsWith("unconfined"),
+    typeof f.profile === "string" &&
+    !/^unconfined|\(complain\)$|:spc_t:/u.test(f.profile),
   "more privileges": (f) => f.privileges === false,
   "network interfaces": (f) =>
     Array.isArray(f.interfaces) && f.interfaces.every((name) => name === "lo"),

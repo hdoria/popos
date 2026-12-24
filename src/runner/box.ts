@@ -56,8 +56,9 @@ const GET =
 
 const contained = (): boolean => {
   try {
-    return readFileSync("/proc/1/cmdline", "utf-8").startsWith(
-      "/sbin/docker-init"
+    return (
+      process.ppid === 1 &&
+      readFileSync("/proc/1/cmdline", "utf-8").startsWith("/sbin/docker-init")
     );
   } catch {
     return false;
@@ -82,16 +83,22 @@ const started = (
   args: readonly string[],
   stdin: "ignore" | "pipe" = "ignore"
 ): ChildProcess =>
+  // --norc: with a socket to read from, bash would first run what the code left
+  // in its own .bashrc.
   // oxlint-disable-next-line house/no-direct-shell -- the box is always Linux
-  spawn("bash", ["-c", HELD, "bash", "bash", "-c", ...args], {
-    // Its own folder is closed to this program: the code goes in by itself.
-    cwd: "/",
-    detached: true,
-    env: ENV,
-    gid: CODE,
-    stdio: [stdin, "pipe", "pipe"],
-    uid: CODE,
-  });
+  spawn(
+    "bash",
+    ["--norc", "-c", HELD, "bash", "bash", "--norc", "-c", ...args],
+    {
+      // Its own folder is closed to this program: the code goes in by itself.
+      cwd: "/",
+      detached: true,
+      env: ENV,
+      gid: CODE,
+      stdio: [stdin, "pipe", "pipe"],
+      uid: CODE,
+    }
+  );
 
 // Ends with everything the command left behind, so its streams close too.
 const ended = async (child: ChildProcess): Promise<number | null> =>
@@ -267,7 +274,8 @@ const leave = (): void => {
 
 async function answer(request: BoxRequest, link: Socket): Promise<void> {
   const refuse = (error: BoxRefusal): void => {
-    link.end(lineOf({ error, ok: false }));
+    // What it still sends is thrown away, or its end would never be seen.
+    link.resume().end(lineOf({ error, ok: false }));
   };
   if (request.op === "open") {
     if (environment !== undefined) {

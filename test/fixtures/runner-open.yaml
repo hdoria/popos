@@ -21,21 +21,21 @@ services:
   # The machine's folder.
   code-3:
     extends: { file: runner.yaml, service: code-1 }
-    volumes: !override ["code-3:/link", "/etc:/host:ro"]
+    volumes: !override ["code-3:/link:nocopy", "/etc:/host:ro"]
   # Files that outlive the environment.
   code-4:
     extends: { file: runner.yaml, service: code-1 }
     ipc: host
-    volumes: !override ["code-4:/link"]
+    volumes: !override ["code-4:/link:nocopy"]
   code-5:
     extends: { file: runner.yaml, service: code-1 }
     read_only: false
-    volumes: !override ["code-5:/link"]
+    volumes: !override ["code-5:/link:nocopy"]
   code-6:
     extends: { file: runner.yaml, service: code-1 }
     cap_drop: !reset []
     security_opt: !override ["no-new-privileges:true", "apparmor=unconfined"]
-    volumes: !override ["code-6:/link"]
+    volumes: !override ["code-6:/link:nocopy"]
 
 volumes:
   code-3: *door
