@@ -28,15 +28,25 @@ const fold = (s: string): string =>
     .replaceAll(/[\u0300-\u036F]/gu, "")
     .toLowerCase();
 
-// Each @ outside code (CODE_SPANS): what is quoted calls no one.
+// Each @ outside code (CODE_SPANS): what is quoted calls no one. A long message
+// may have hundreds of thousands of them, so its text is folded once, and not
+// again for each. Folding neither adds nor takes an @: the nth of one text is the
+// nth of the other.
 function callsIn(text: string): Call[] {
   const plain = text.replaceAll(CODE_SPANS, " ");
+  const folded = fold(plain).replaceAll(/[ \t]+/gu, " ");
+  // Just past the same @ in each text.
+  let here = 0;
+  let there = 0;
   return Array.from(plain.matchAll(MENTION), (m) => {
     const [, before = "", handle = ""] = m;
     const start = m.index + before.length + 1;
-    const after = fold(plain.slice(start, start + NAME_ROOM));
+    while (here < start) {
+      here = plain.indexOf("@", here) + 1;
+      there = folded.indexOf("@", there) + 1;
+    }
     return {
-      after: after.replaceAll(/[ \t]+/gu, " "),
+      after: folded.slice(there, there + NAME_ROOM),
       handle: handle.toLowerCase(),
     };
   });
