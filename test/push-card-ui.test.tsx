@@ -152,7 +152,7 @@ beforeEach(() => {
   worker.register.mockClear();
   serve("webPush", "setWebPush");
   browser(true);
-  root = createRoot(document.querySelector("#root"));
+  root = createRoot(document.querySelector("#root") ?? document.body);
 });
 afterEach(async () => {
   await act(async () => {
