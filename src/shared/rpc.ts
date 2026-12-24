@@ -3,6 +3,7 @@ import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-account
 import type { AgentDraft } from './agent-draft'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
+import type { FirstSetup } from './first-setup'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -64,7 +65,7 @@ export interface Snapshot {
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
   // The installation keeps its data in PostgreSQL (src/server/postgres-chat.ts): only these methods answer, any
   // other is refused, and the app offers only what they serve. Unset: the SQLite core, where every method answers.
-  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[] }
+  postgres?: { methods: Method[]; timeZone?: string; summaryFloor?: number; agents?: AgentAccess; pendingDms?: string[]; boardReplies?: BoardReplyProgress[]; firstSetup?: FirstSetup }
 }
 
 // On PostgreSQL (src/server/postgres-agents.ts): whether agents answer on this server, and whether this person may
@@ -142,7 +143,7 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null; first?: boolean }): Agent
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
@@ -519,6 +520,10 @@ export interface Api {
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
+  // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
+  firstSetup: () => FirstSetup | null
+  // The owner leaves it for later, or takes it up again.
+  putOffFirstSetup: (p: { later: boolean }) => void
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
   activity(p: { personId?: string; kind?: string; before?: number; beforeId?: string }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)
   inbox(): Inbox

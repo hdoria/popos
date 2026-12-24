@@ -1,0 +1,44 @@
+# The first setup
+
+A new installation on PostgreSQL has no agent and no AI. The first time its owner opens the app, the setup covers the whole window and asks one question at a time.
+
+1. **What the first agent does.** Support, sales, people or projects, with a name already filled in. **Continue** makes the agent with that job's instructions and role, the same ones as in [Making an agent](postgres-agents.md#making-an-agent).
+2. **Who talks to it.** The answer decides which AI to connect:
+   - **The team** asks for a provider's API key, which answers everyone.
+   - **Just me, for now** opens the owner's subscription. The screen says before the choice that the agent won't answer the team until the owner opens the account to everyone. Who a subscription answers doesn't change here ([ADR 0012](adr/0012-assinaturas.md)).
+3. **The conversation.** When the AI is connected, the setup closes and the agent's conversation opens with three questions about its job. One click sends a question.
+
+The screens are in `src/renderer/src/components/FirstSetup.tsx`, and the questions are in `src/shared/starter-questions.ts`. The questions also show in any empty conversation with an agent whose role is still a template's, for whoever manages agents, while an AI is connected. If the AI is someone's own subscription, a question sent by anyone else gets the usual refusal.
+
+## Who sees it
+
+Only the owner, and only while something is missing. The server decides from what the database holds, not from a flag the page sends (`src/shared/first-setup.ts`):
+
+| Installation | What the owner sees |
+| --- | --- |
+| No agent and no AI, now or before | The setup, at the first question |
+| The first agent was made in the setup, and no AI yet | The setup, at the second question |
+| An agent or an AI that came another way | Nothing |
+| An agent and an AI | Nothing, from then on |
+
+An archived or deleted agent still counts. So does an AI that someone removed, or one that only its answers show. So a finished setup doesn't open again. An installation used only for chat, with no agent and no AI until now, does open it, and its owner can skip it.
+
+Any AI connected to the installation ends it, even another administrator's own subscription, which doesn't answer the owner.
+
+An installation whose server has `TUCANO_OPENAI_API_KEY` already has an AI, so it doesn't show the setup.
+
+## Leaving and coming back
+
+**Skip** and **Connect later** open the app. Above the owner's conversations, a notice says what is missing, and **Continue** opens the setup at that point. The notice goes away when nothing is missing.
+
+The choice is kept with the owner's preferences (`people.prefs.firstSetup`), so it holds after a reload and on another device. The step comes from the database, so a second tab or device goes on from the same place. The agent's conversation opens behind the second question, so a page that reloads while the owner signs in to an AI elsewhere comes back to it. If two of them make the first agent at the same time, the server makes one and gives both the same agent.
+
+## Methods
+
+| Method | What it does |
+| --- | --- |
+| `firstSetup` | What is missing. `null` for everyone but the owner, and when nothing is missing |
+| `putOffFirstSetup` | Puts it off or takes it up again. Refused for everyone but the owner |
+| `createAgent` with `first: true` | Makes the first agent, or returns the one already there. Refused for everyone but the owner |
+
+The introduction Tucano opens (`Intro.tsx`) never opens on PostgreSQL.
