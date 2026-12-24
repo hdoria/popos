@@ -696,6 +696,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
+    it("tells no more of what waits for someone once they open it", async () => {
+      const name = `Bot${fresh()}`;
+      const bot = await agents.create(FIXTURE.owner, {
+        handle: name.toLowerCase(),
+        name,
+      });
+      const dm = await agents.openDm(FIXTURE.owner, bot.id);
+      await boss.subscribe("mine");
+      const desk = await enter(FIXTURE.owner);
+      respond = () => calls("create_channel", { name: `plan-${fresh()}` });
+      const went = meanwhile(boss, async () => {
+        await desk.view(dm.id);
+      });
+      await say(boss, dm.id, "open a channel");
+      expect(went()).toBe("ok");
+      await expect(told(boss)).resolves.toStrictEqual([[APPROVE]]);
+    });
+
     describe("a service that says no", () => {
       it("is not written to again once the browser is gone", async () => {
         const bia = await newcomer();

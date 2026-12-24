@@ -93,7 +93,8 @@ export class PostgresPush {
     }
   }
 
-  async #tell({ message, viewing }: Arrival): Promise<void> {
+  async #tell(arrival: Arrival): Promise<void> {
+    const { message } = arrival;
     let targets: PushTarget[] = [];
     try {
       targets = await this.#devices.targets(message.id);
@@ -101,28 +102,26 @@ export class PostgresPush {
       this.#options.log("push: could not read whom a message is for");
     }
     for (const target of targets) {
-      if (!viewing(target.personId)) {
-        const { brand } = this.#options;
-        const note = noteOf(message, target.why, { brand, lang: target.lang });
-        this.#queue.add(
-          `${target.keyHash} ${note.tag}`,
-          async (signal) => await this.#attempt(message, target, note, signal)
-        );
-      }
+      const { brand } = this.#options;
+      const note = noteOf(message, target.why, { brand, lang: target.lang });
+      this.#queue.add(
+        `${target.keyHash} ${note.tag}`,
+        async (signal) => await this.#attempt(arrival, target, note, signal)
+      );
     }
   }
 
   // Asked about each time: much can change while a notice waits.
   async #attempt(
-    message: Arrival["message"],
+    { message, viewing }: Arrival,
     target: PushTarget,
     note: PushNote,
     signal: AbortSignal
   ): Promise<Sent | undefined> {
-    if (!(await this.#devices.awaits(message, target))) {
+    const { keyHash, personId, to } = target;
+    if (viewing(personId) || !(await this.#devices.awaits(message, target))) {
       return undefined;
     }
-    const { keyHash, to } = target;
     const sent = await this.#options.send(
       to,
       { tag: note.tag, text: JSON.stringify(note), urgent: note.again },
