@@ -13,6 +13,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 - **`docker-compose.yml` sets `TUCANO_PROXY_ELSEWHERE=1`.** With `TUCANO_TRUST_PROXY=1`, the server no longer reads the forwarded address of what connects from its own container. If your proxy shares that container's network (`network_mode: service:tucano`), set `TUCANO_PROXY_ELSEWHERE=0` in `.env`, or everyone counts as one visitor.
 - **An invite made for an email goes out by email.** On PostgreSQL, a server with `TUCANO_SMTP_*` set, and `TUCANO_URL` set to an address that isn't its own `localhost` or `127.0.0.1`, now writes to that address, with where to open the server and no link that signs in. The link is still shown to whoever made the invite. To send none, leave `TUCANO_URL` or the SMTP settings out.
+- **On PostgreSQL, an agent is changed on its page.** The gear opens the page, with its face, name, role and `@handle` edited at the top, and its instructions, model and effort under Profile. Save sends only what changed, and what isn't saved waits if you go to another screen. The window that edited an agent is gone. See [An agent's page](docs/postgres-agents.md#an-agents-page).
 - **On PostgreSQL, an agent knows a message came with files.** It is told how many of each kind, so it can ask what they say. Their names and contents still stay in the chat.
 
 ## [0.9.0] - 2026-12-24
