@@ -110,12 +110,15 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     await news(reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
     // Nor does a lead's reading that ends without a word bring it back.
-    const reading = reply('l1', 'running', { requestId: 'm2', picked: 'lead', createdAt: 2 })
+    const reading = reply('l1', 'running', { requestId: 'm2', picked: 'lead', reading: true, createdAt: 2 })
     await news(reading, reply('r1', 'cancelled'))
     expect(document.querySelector('.agent-status')).not.toBeNull()
     await news(reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
-    // One not dismissed stays on screen through it.
+    // Nor does asking that lead again, after it failed.
+    await news(reply('l2', 'pending', { requestId: 'm2', picked: 'lead', createdAt: 2 }), reply('r1', 'cancelled'))
+    expect(retry()).toBeUndefined()
+    // One not dismissed stays on screen through a reading.
     await news(reading, reply('r2', 'cancelled', { requestId: 'm3' }))
     expect(retry()).toBeDefined()
     expect(attempt).not.toHaveBeenCalled()

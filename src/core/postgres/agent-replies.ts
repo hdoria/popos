@@ -253,12 +253,16 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   ...(r.thread_id ? { threadId: r.thread_id } : {}),
   status: r.status,
   ...(r.picked ? { picked: r.picked } : {}),
+  ...(unasked(r) && (r.status === 'pending' || r.status === 'running') ? { reading: true } : {}),
   ...(r.reason ? { reason: r.reason } : {}),
   ...(r.finished_at ? { finishedAt: Number(r.finished_at) } : {}),
   ...(r.answer_id ? { answerId: r.answer_id } : {}),
   ...(r.truncated ? { truncated: true } : {}),
   createdAt: Number(r.created_at)
 })
+
+// Whether it ended in a way its person may try again or continue.
+const mayGoOn = (r: ReplyRow): boolean => r.status === 'cancelled' || r.status === 'failed' || r.truncated
 
 export class AgentReplies implements ChatAgents {
   private chat?: PostgresChat
@@ -518,8 +522,10 @@ export class AgentReplies implements ChatAgents {
           const view = toView(r)
           const step = r.status === 'running' ? this.steps.get(r.id) : undefined
           // Only the latest request has controls, at most one per mentioned agent. This is a
-          // read-only snapshot. The write checks the same permission again under lock.
-          if ((!result.length || r.request_id === result[0]!.requestId) && (r.status === 'cancelled' || r.status === 'failed' || r.truncated)) {
+          // read-only snapshot. The write checks the same permission again under lock. A lead still
+          // reading isn't the latest: the page keeps what came before it (ReplyLines).
+          const latest = result.find((v) => v.reading === undefined)?.requestId ?? r.request_id
+          if (r.request_id === latest && mayGoOn(r)) {
             if (!(await stillAsked(c, r, 'offer'))) view.attemptUnavailable = true
           }
           result.push({ ...view, ...(step ? { step } : {}), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })

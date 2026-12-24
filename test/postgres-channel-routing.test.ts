@@ -662,6 +662,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await boss.call("retryAgentReply", { id: asked?.id });
       await settle();
       await expect(said(id)).resolves.toMatchObject([{}, { text: "Deu dez." }]);
+
+      // One that can't be asked again isn't offered while the lead reads what came after it.
+      line.up = false;
+      await say(boss, id, `@${lead.handle} e agora?`);
+      const messageId = await messageOf(id, `@${lead.handle} e agora?`);
+      await boss.call("deleteMessage", { messageId });
+      const [gone] = await views(boss, id);
+      expect(gone).toMatchObject({
+        attemptUnavailable: true,
+        status: "failed",
+      });
+      const before = line.calls;
+      Object.assign(line, { held: true, up: true });
+      await boss.call("sendMessage", { conversationId: id, text: "Deixa" });
+      await waitFor("the lead", () => line.calls > before);
+      const [reading, ...earlier] = await views(boss, id);
+      expect(reading).toMatchObject({ reading: true, status: "running" });
+      expect(earlier[0]).toStrictEqual(gone);
     });
 
     it("tells whoever chooses the lead what keeps it from answering, and nobody else", async () => {

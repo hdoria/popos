@@ -184,6 +184,8 @@ export interface AgentReplyView {
   status: ReplyStatus
   // No one mentioned it: it was the channel's lead.
   picked?: 'lead'
+  // The lead's own reading of a message, not over yet: it may end without a word.
+  reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
   reason?: ReplyFailure
