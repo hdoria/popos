@@ -814,7 +814,8 @@ try {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
     programs: subscriptions,
-    changed: () => postgresChat?.aiChanged()
+    changed: () => postgresChat?.aiChanged(),
+    usageFailed: (e) => postgresChat?.aiUsageFailed(e)
   })
   await service.load()
   connectors = new PostgresConnectors(pool, {

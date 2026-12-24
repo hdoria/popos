@@ -131,7 +131,7 @@ export class ThreadSummaries {
         if (!draft.input.length) throw new Refusal(L('core.dmSummary.empty'))
         // What was said to an agent in its DM goes only to the provider the agent itself uses.
         const agent = thread.audience && 'agent' in thread.audience ? await activeAgent(c, thread.audience.agent) : undefined
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), actorId, agent?.ai)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: actorId, purpose: 'thread-summary' }, agent?.ai)
         this.busy.add(rootId)
         started = true
         // Observe a rejection immediately, even if COMMIT fails and nobody awaits the answer.

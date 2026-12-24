@@ -37,6 +37,14 @@ Tool statistics count rounds with one recognized, offered tool. They show the 95
 
 Usage sums reported tokens. An unknown count contributes no tokens and its receipt still counts for time and attempts. A single execution displays a token total only when all its rounds have counts. Weekly averages include measured attempts for each metric and default to zero without measurements. Models use the `endpoint` engine. The receipts contain no billing amounts, so `apiUsd` remains zero.
 
+### Behind the scenes
+
+Summaries, wiki pages, questions about documents and the reading of a file that arrived also call the AI service. Each call leaves one row in [`ai_usage`](../db/migrations/0064_ai_usage.sql): its purpose, who asked, the provider, the model, the reported tokens, the time and whether it worked. It never keeps what was sent or received. As with the replies’ receipts, a call without a count still counts, with unknown tokens: one that timed out may have cost something, and one a subscription had no room for cost nothing. If saving the row fails, the server logs the error class and code and the answer goes on.
+
+`others` groups this month's calls into summaries, wiki and documents, for the whole installation. The rows above cover only conversations the reader can see. These totals cover everyone, so they name nobody and don't say which summaries came from private chats. They stay out of `total`, `replies` and `lastMonth`. A purge clears who asked and keeps the row.
+
+### Compared with last month
+
 The comparison covers the prior month up to the equivalent day and minute, capped at that month’s end. Without any known token count in the comparable prior period, `lastMonth` is absent.
 
 ## Executions

@@ -84,7 +84,7 @@ export class DocumentQuestions {
         await authorize(c, person)
         const used = await excerpts(c, person, p)
         if (!used.length) return
-        const service = await serviceOrRefuse(this.services, drizzleOn(c), person)
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), { personId: person, purpose: 'document-question' })
         const text = JSON.stringify({ question, excerpts: used.map(({ doc, text }, i) => ({ n: i + 1, name: doc.name, text })) })
         const response = service.reply({
           instructions: L('core.docsBrain.youAnswerQuestionsAboutA'),

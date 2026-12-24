@@ -612,7 +612,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(
