@@ -18,7 +18,7 @@ class Contents extends EventEmitter {
 const views: { webContents: Contents }[] = []
 vi.mock('electron', () => ({
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
-  session: { fromPartition: () => ({ cookies: { set: async () => {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} }) },
+  session: { fromPartition: () => ({ cookies: { set: async () => {}, on() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} }) },
   shell: { openExternal: vi.fn() },
   WebContentsView: class {
     webContents = new Contents()

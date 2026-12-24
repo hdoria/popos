@@ -9102,9 +9102,6 @@
     "typescript/strict-boolean-expressions": {
       "count": 8
     },
-    "unicorn/no-array-sort": {
-      "count": 1
-    },
     "unicorn/no-await-expression-member": {
       "count": 19
     },
@@ -10427,7 +10424,7 @@
   },
   "src/core/postgres/people.ts": {
     "curly": {
-      "count": 20
+      "count": 17
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -10439,7 +10436,7 @@
       "count": 4
     },
     "require-await": {
-      "count": 3
+      "count": 2
     },
     "require-unicode-regexp": {
       "count": 1
@@ -10454,7 +10451,7 @@
       "count": 2
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 5
@@ -15313,17 +15310,6 @@
     },
     "unicorn/switch-case-braces": {
       "count": 8
-    }
-  },
-  "src/main/connect-page.ts": {
-    "require-unicode-regexp": {
-      "count": 2
-    },
-    "unicorn/prefer-code-point": {
-      "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
-      "count": 2
     }
   },
   "src/main/home-link.ts": {
@@ -29755,11 +29741,8 @@
     }
   },
   "src/shared/servers.ts": {
-    "complexity": {
-      "count": 1
-    },
     "curly": {
-      "count": 11
+      "count": 9
     },
     "no-inline-comments": {
       "count": 4
@@ -29774,7 +29757,7 @@
       "count": 9
     },
     "typescript/no-non-null-assertion": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 2
@@ -29783,9 +29766,6 @@
       "count": 6
     },
     "unicorn/consistent-function-scoping": {
-      "count": 2
-    },
-    "unicorn/no-negated-condition": {
       "count": 2
     },
     "unicorn/prefer-string-replace-all": {

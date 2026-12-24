@@ -23110,6 +23110,9 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   .email-banner:not(.lv-card) {
     margin: calc(env(safe-area-inset-top) + 52px) 12px 0;
   }
+  .email-banner:not(.lv-card) > div {
+    flex-basis: 100%;
+  }
 }
 .email-banner > div {
   flex: 1 1 260px;

@@ -226,6 +226,7 @@ describe.skipIf(process.platform === 'win32')('new-client on a Docker host', () 
     expect(tree()).toEqual(before)
     expect(changes()).toEqual([])
     expect(said.join('\n')).toContain('Acme Works')
+    expect(said.join('\n')).toContain('sign in with links only')
   })
 
   it('refuses a bad brand, a brand the server could not read, and a folder inside Git, before writing', async () => {

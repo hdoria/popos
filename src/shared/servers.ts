@@ -2,6 +2,7 @@
 //
 //   popos://connect?url=https://ana.example.com&code=…     (a one-time code: `server.js pair`, for a browser or this app)
 //   popos://connect?url=https://ana.example.com&token=…    (a server's own key, from before people had theirs)
+//   popos://connect?url=https://ana.example.com&invite=…   (someone new: the invite's page offers it, src/server/people.ts)
 //
 // The same links with the scheme this app had before (tucano://) still pair when pasted, and are the only ones the
 // phone apps read (mobile/).
@@ -12,10 +13,21 @@
 import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
 import { PRODUCT } from './product'
+import { safeOrigin } from './server-address'
 
-export type Pairing = { origin: string } & ({ token: string } | { code: string })
+export type Pairing = { origin: string } & ({ token: string } | { code: string } | { invite: string })
 
 const CODE = /^[A-Za-z0-9_-]{16,64}$/ // src/server/pair-codes.ts CODE_SHAPE
+
+// What a link carries: a one-time code, or an invite's.
+function offered(params: URLSearchParams, origin: string): Pairing | null {
+  const code = params.get('code')
+  const invite = params.get('invite')
+  if (code !== null) {
+    return CODE.test(code) ? { code, origin } : null
+  }
+  return invite !== null && CODE.test(invite) ? { invite, origin } : null
+}
 
 // A link from anywhere (a chat, a web page) can ask the system to open this one, so it's read
 // strictly: only https, or http on this machine's loopback (a server under test), and a token
@@ -28,25 +40,24 @@ export function parsePairing(link: string): Pairing | null {
     return null
   }
   // The browser's line of `server.js pair` (https://ana.example.com/?code=…) pairs too: the same
-  // code, so the welcome email's one link opens in a browser or here.
-  if (u.protocol === 'https:' && u.pathname === '/' && u.searchParams.has('code') && !u.username && !u.password) {
-    const code = u.searchParams.get('code') ?? ''
-    return CODE.test(code) ? { origin: u.origin, code } : null
+  // code, so the welcome email's one link opens in a browser or here. An invite's link as well.
+  if (u.protocol === 'https:' && u.pathname === '/' && !u.username && !u.password) {
+    return offered(u.searchParams, u.origin)
   }
   if ((u.protocol !== `${IDENTITY.scheme}:` && u.protocol !== `${TUCANO_SCHEME}:`) || u.hostname !== 'connect') return null
+  const origin = safeOrigin(u.searchParams.get('url') ?? '')
   const token = u.searchParams.get('token')
-  const code = u.searchParams.get('code')
-  if (token !== null ? !/^[A-Za-z0-9_-]{16,256}$/.test(token) : code === null || !CODE.test(code)) return null
-  let server: URL
-  try {
-    server = new URL(u.searchParams.get('url') ?? '')
-  } catch {
-    return null
+  if (origin === undefined || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
+  if (token !== null) {
+    return { origin, token }
   }
-  const loopback = server.hostname === '127.0.0.1' || server.hostname === 'localhost'
-  if (server.protocol !== 'https:' && !(server.protocol === 'http:' && loopback)) return null
-  if (server.username || server.password) return null
-  return token !== null ? { origin: server.origin, token } : { origin: server.origin, code: code! }
+  return offered(u.searchParams, origin)
+}
+
+// An invite as a link this app opens, on the invite's own page: only from an address the app would connect to.
+export const inviteLink = (origin: string, invite: string): string | undefined => {
+  const url = `${IDENTITY.scheme}://connect?url=${encodeURIComponent(origin)}&invite=${encodeURIComponent(invite)}`
+  return parsePairing(url) ? url : undefined
 }
 
 // A one-time code as a page shows it: the link the desktop app opens, a phone's, and the browser's.

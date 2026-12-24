@@ -2,7 +2,7 @@ import { isBuiltin } from 'node:module'
 import { defineConfig } from 'electron-vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { PRODUCT } from './src/shared/product'
+import { parseProduct, PRODUCT } from './src/shared/product'
 
 // Each bundle carries the catalog messages of its own code (locales/, ids grouped by where they
 // are used): the window doesn't carry the agents' prompts, the core doesn't carry the window's
@@ -22,6 +22,20 @@ const catalogPart = (groups: string[]): Plugin => ({
 const productTitle = (): Plugin => ({
   name: 'tucano-product-title',
   transformIndexHtml: (html) => html.replace('%PRODUCT_NAME%', PRODUCT.displayName.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`))
+})
+
+// The desktop app of one company opens on its server: POPOS_SERVER=https://popos.example.com npm run build
+// (docs/desktop-client.md). An address the app wouldn't connect to stops the build.
+const productServer = (server: string | undefined): Plugin => ({
+  name: 'popos-product-server',
+  enforce: 'pre',
+  transform(code, id) {
+    if (server === undefined || server === '' || !/[\\/]config[\\/]product\.json$/u.test(id)) {
+      return null
+    }
+    const manifest: unknown = JSON.parse(code)
+    return { code: JSON.stringify(parseProduct(typeof manifest === 'object' ? { ...manifest, server } : manifest)), map: null }
+  }
 })
 
 // The server's image has no node_modules (Dockerfile). A package its entries import at start and that stayed out
@@ -45,7 +59,7 @@ const serverStandsAlone = (): Plugin => ({
 
 export default defineConfig({
   main: {
-    plugins: [catalogPart(['core', 'main', 'server', 'shared']), serverStandsAlone()],
+    plugins: [catalogPart(['core', 'main', 'server', 'shared']), productServer(process.env.POPOS_SERVER), serverStandsAlone()],
     build: {
       // The server's image has no node_modules (Dockerfile): what the server uses goes into its bundle.
       externalizeDeps: { exclude: ['@modelcontextprotocol/sdk', 'smol-toml'] },
