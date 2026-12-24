@@ -7,7 +7,7 @@ Como configurar está em [Conta da empresa](../server.md#signing-in-with-the-com
 ## De quem é cada conta
 
 - **Só a própria pessoa vincula a conta dela, já dentro daqui ou ao aceitar um convite.** O vínculo guarda o emissor e o identificador que o provedor dá à pessoa (`iss` e `sub`), que o padrão garante únicos e estáveis.
-- **O e-mail que o provedor informa não vincula nem procura ninguém que já está aqui.** Ele pode mudar de dono, e há provedores que deixam a pessoa escrever qualquer endereço no perfil. Serve para mostrar à pessoa qual conta ela vinculou e para [escolher um convite](#aceitar-um-convite), e só quando o provedor diz que confirmou o endereço (`email_verified`). Sem isso aparece o nome de usuário de lá ou, na falta dele, o nome.
+- **O e-mail que o provedor informa não vincula nem abre a conta de ninguém que já está aqui.** Ele pode mudar de dono, e há provedores que deixam a pessoa escrever qualquer endereço no perfil. Serve para mostrar à pessoa qual conta ela vinculou, para [escolher um convite](#aceitar-um-convite) e para recusar um convite a quem já está aqui, e só quando o provedor diz que confirmou o endereço (`email_verified`). Sem isso aparece o nome de usuário de lá ou, na falta dele, o nome.
 - **Uma conta, uma pessoa.** Quem tenta vincular a conta que já é de outra lê isso, e nada muda.
 - Suspender mantém o vínculo reservado, e a conta volta a abrir depois da reativação. Remover, sair ou apagar os dados libera. Restaurar uma cópia apaga o provedor e todos os vínculos, como já faz com os e-mails e as chaves.
 - **Quem manda no provedor consegue entrar como quem vinculou.** É da natureza desse tipo de entrada. Por isso só o dono conecta, troca ou desliga, e o histórico da equipe registra.
@@ -36,7 +36,7 @@ Na volta, a pessoa lê quem a chamou e qual conta vai abrir a dela dali em diant
 
 - **O convite com e-mail serve só à conta que tem esse e-mail confirmado pelo provedor.** Encaminhado, não serve a mais ninguém por este caminho. O e-mail do provedor só escolhe um convite que alguém daqui já tinha feito para aquele endereço. O endereço passa a ser o da pessoa, como depois de um [código por e-mail](0013-entrada-por-e-mail.md): os outros convites feitos para ele são cancelados.
 - **O convite sem e-mail serve a quem tem o link**, como já servia. Recusar só levaria a pessoa ao formulário ao lado. O e-mail que o provedor confirma não é guardado: serve só para ver que ele não é de alguém daqui.
-- **Conta ou endereço confirmado que já é de alguém daqui não aceita convite nenhum.** Quem já vinculou a conta só entra, e o convite continua valendo. Quem ainda não vinculou entra do jeito de sempre e vincula no perfil, em vez de virar duas pessoas. Quem está suspenso lê o mesmo que uma conta errada, e não volta com outro nome.
+- **Conta ou endereço confirmado que já é de alguém daqui não aceita convite nenhum.** Quem já vinculou a conta só entra, e o convite continua valendo. Quem ainda não vinculou entra do jeito de sempre e vincula em **Pessoas e papéis**, em vez de virar duas pessoas. Quem está suspenso lê o mesmo que uma conta errada, e não volta com outro nome por este caminho.
 - **O código do convite só é conferido depois que a pessoa volta do provedor.** Quem inventa códigos não descobre nada na ida, e na volta cada convite que não vale conta como palpite.
 - **A página do nome vale 30 minutos, uma vez e só naquele navegador.** Metade da prova está na página e metade num cookie `SameSite=Strict`. O convite, a conta e o provedor são conferidos de novo na hora do sim.
 
@@ -56,7 +56,7 @@ O endereço do provedor passa pela mesma barreira dos [conectores](0011-conector
 
 Trocar de emissor ou de aplicativo (o Client ID) desfaz os vínculos. O identificador de um provedor não quer dizer nada em outro, e há provedores, como o Microsoft Entra, que dão à mesma pessoa um identificador diferente em cada aplicativo. Trocar só o segredo mantém tudo.
 
-Vinte códigos inventados em 10 minutos, vindos de um endereço, fecham esta porta para ele por 10 minutos. As outras portas seguem abertas. A volta conta antes de o servidor falar com o provedor, para que muitas ao mesmo tempo não passem do limite, e só continua contada quando pode ter sido palpite: um código que o provedor não confirma ou um convite que não vale. A página que pede o nome conta junto com o formulário do convite, onde todo erro conta, e por isso nunca fecha a entrada de quem já está aqui.
+Vinte códigos inventados em 10 minutos, vindos de um endereço, fecham esta porta para ele por 10 minutos. As outras portas seguem abertas. A volta conta antes de o servidor falar com o provedor, para que muitas ao mesmo tempo não passem do limite, e só continua contada quando pode ter sido palpite: um código que o provedor não confirma ou um convite que não vale. A página que pede o nome conta junto com o formulário do convite, com todo erro dela contado, e por isso nunca fecha a entrada de quem já está aqui.
 
 ## O que ainda falta
 
