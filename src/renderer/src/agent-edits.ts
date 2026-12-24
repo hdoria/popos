@@ -14,7 +14,7 @@ import type { AgentEffort } from "../../shared/effort";
 import type { Agent } from "../../shared/types";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
-import { getState } from "./store";
+import { agentById, getState } from "./store";
 
 export interface AgentFields {
   // Null is the installation's default.
@@ -115,6 +115,7 @@ function mine(): Map<string, AgentEdits> {
   if (account !== now) {
     account = now;
     edits = restore();
+    sending.clear();
   }
   return edits;
 }
@@ -123,6 +124,12 @@ function mine(): Map<string, AgentEdits> {
 export const dropOthersEdits = (): void => {
   if (getState().you !== "") {
     mine();
+  }
+};
+
+const tell = (): void => {
+  for (const listener of listeners) {
+    listener();
   }
 };
 
@@ -145,9 +152,7 @@ function put(id: string, next: AgentEdits): void {
   } catch {
     // Storage is off or full: they last while the page is open.
   }
-  for (const listener of listeners) {
-    listener();
-  }
+  tell();
 }
 
 export const editsOf = (id: string): AgentEdits => mine().get(id) ?? NONE;
@@ -166,22 +171,42 @@ export const editAgent = (agent: Agent, change: AgentEdits): void => {
 };
 
 export const savingEdits = (id: string, sent: AgentEdits): void => {
+  mine();
   sending.set(id, sent);
+  tell();
+};
+
+// Whether the answer is to that save, and not to one of who was here before.
+const answered = (id: string, sent: AgentEdits): boolean => {
+  mine();
+  return sending.get(id) === sent && sending.delete(id);
 };
 
 export const discardEdits = (id: string): void => {
   put(id, NONE);
 };
 
-// What was sent is saved. What was typed while it was on its way stays.
-export const editsSaved = (id: string, sent: AgentEdits): void => {
-  sending.delete(id);
-  put(id, differing(editsOf(id), sent));
+// What was sent is saved, as the server wrote it. What was typed while it was on
+// its way stays.
+export const editsSaved = (saved: Agent, sent: AgentEdits): void => {
+  if (answered(saved.id, sent)) {
+    const typed = differing(editsOf(saved.id), sent);
+    put(saved.id, differing(typed, fieldsOf(saved)));
+  }
 };
 
-export const editsRefused = (agent: Agent): void => {
-  sending.delete(agent.id);
-  put(agent.id, differing(editsOf(agent.id), fieldsOf(agent)));
+export const editsRefused = (agent: Agent, sent: AgentEdits): void => {
+  if (answered(agent.id, sent)) {
+    const now = agentById(getState(), agent.id) ?? agent;
+    put(agent.id, differing(editsOf(agent.id), fieldsOf(now)));
+  }
+};
+
+// It may have been saved or not, so every edit stays.
+export const editsUnanswered = (id: string, sent: AgentEdits): void => {
+  if (answered(id, sent)) {
+    tell();
+  }
 };
 
 const subscribe = (listener: () => void): (() => void) => {
@@ -193,3 +218,7 @@ const subscribe = (listener: () => void): (() => void) => {
 
 export const useAgentEdits = (id: string): AgentEdits =>
   useSyncExternalStore(subscribe, () => editsOf(id));
+
+// Known here, for who leaves the page and comes back before the answer.
+export const useSavingEdits = (id: string): boolean =>
+  useSyncExternalStore(subscribe, () => sending.has(id));

@@ -17,9 +17,10 @@ Object.assign(globalThis, {
 });
 
 let you = "ana";
+let agents: Agent[] = [];
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
-  return { ...real, getState: () => ({ ...real.getState(), you }) };
+  return { ...real, getState: () => ({ ...real.getState(), agents, you }) };
 });
 
 const agent: Agent = toAgent(
@@ -49,6 +50,7 @@ describe("what is not saved on an agent's page", () => {
   beforeEach(async () => {
     kept.clear();
     you = "ana";
+    agents = [];
     await reload();
   });
 
@@ -103,8 +105,12 @@ describe("what is not saved on an agent's page", () => {
   it("keeps what was typed while a save was on its way", () => {
     page.editAgent(agent, { instructions: "Be brief", name: "Front" });
     const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
     page.editAgent(agent, { instructions: "Be brief and kind" });
-    page.editsSaved("a1", sent);
+    page.editsSaved(
+      { ...agent, instructions: "Be brief", name: "Front" },
+      sent
+    );
     expect(page.editsOf("a1")).toStrictEqual({
       instructions: "Be brief and kind",
     });
@@ -115,17 +121,48 @@ describe("what is not saved on an agent's page", () => {
     const sent = page.editsOf("a1");
     page.savingEdits("a1", sent);
     page.editAgent(agent, { wiki: "none" });
-    page.editsSaved("a1", sent);
+    page.editsSaved({ ...agent, wiki: "read" }, sent);
     expect(page.editsOf("a1")).toStrictEqual({ wiki: "none" });
     page.editAgent({ ...agent, wiki: "read" }, { wiki: "read" });
     expect(page.editsOf("a1")).toStrictEqual({});
   });
 
-  it("goes back to what the server has when a save is refused", () => {
-    page.editAgent(agent, { name: "Front", wiki: "read" });
-    page.savingEdits("a1", page.editsOf("a1"));
+  it("holds nothing the server wrote its own way", () => {
+    page.editAgent(agent, { handle: "", name: "Desk ", role: "Greets" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editAgent(agent, { handle: "desk", name: "Desk" });
+    page.editsSaved({ ...agent, role: "Greets" }, sent);
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+
+  it("goes back to what the server has now when a save is refused", () => {
+    page.editAgent(agent, { name: "Front", role: "Greets", wiki: "read" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editAgent(agent, { role: "", wiki: "none" });
+    // Another manager wrote the role meanwhile.
+    agents = [{ ...agent, role: "Sells" }];
+    page.editsRefused(agent, sent);
+    expect(page.editsOf("a1")).toStrictEqual({ name: "Front", role: "" });
+  });
+
+  it("keeps every edit when no answer says whether they were saved", () => {
+    page.editAgent(agent, { wiki: "read" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
     page.editAgent(agent, { wiki: "none" });
-    page.editsRefused(agent);
+    page.editsUnanswered("a1", sent);
+    expect(page.editsOf("a1")).toStrictEqual({ wiki: "none" });
+  });
+
+  it("leaves the next person's edits alone when an earlier answer comes", () => {
+    page.editAgent(agent, { name: "Front" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    you = "bia";
+    page.editAgent(agent, { name: "Front" });
+    page.editsSaved({ ...agent, name: "Front" }, sent);
     expect(page.editsOf("a1")).toStrictEqual({ name: "Front" });
   });
 

@@ -41,6 +41,15 @@ let refusal: string | undefined;
 // Answers waiting to be let go, when a test holds them.
 let held: (() => void)[] | undefined;
 let sent: Record<string, unknown>[] = [];
+const resultOf = (asked: {
+  method: string;
+  params: Record<string, unknown>;
+}): unknown => {
+  if (asked.method === "updateAgent") {
+    return { ...desk, ...asked.params };
+  }
+  return asked.method === "aiOptions" ? options : {};
+};
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (asked: {
@@ -54,7 +63,7 @@ const port = {
     const answer =
       refusal !== undefined && asked.method === "updateAgent"
         ? { error: refusal }
-        : { result: asked.method === "aiOptions" ? options : {} };
+        : { result: resultOf(asked) };
     const reply = (): void => {
       port.onmessage({ data: { id: asked.id, ...answer } });
     };
@@ -295,6 +304,27 @@ describe("who an agent is and what it does, on its page", () => {
     });
     expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe("Taken");
     expect(valueOf(role())).toBe("Buys paper");
+  });
+
+  it("still waits for a save after leaving the page and coming back", async () => {
+    await open();
+    held = [];
+    await type(role(), "Buys");
+    await press("ui.dialogs.save");
+    await leave();
+    await open();
+    const buttons = [...(bar()?.querySelectorAll("button") ?? [])];
+    expect(buttons.map((b) => b.hasAttribute("disabled"))).toStrictEqual([
+      true,
+      true,
+    ]);
+    await act(async () => {
+      for (const answer of held ?? []) {
+        answer();
+      }
+      await Promise.resolve();
+    });
+    expect(bar()).toBeNull();
   });
 
   it("shows an archived agent as it is, with nothing to change", async () => {

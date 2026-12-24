@@ -17,12 +17,15 @@ import {
   editsOf,
   editsRefused,
   editsSaved,
+  editsUnanswered,
   fieldsOf,
   savingEdits,
+  useSavingEdits,
 } from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
+import { NoAnswer } from "../rpc-errors";
 import { serves } from "../served";
 import { openDialog, toast } from "../store";
 import { AgentAiField } from "./AgentAi";
@@ -234,25 +237,30 @@ const asked = ({ handle, name, ...rest }: AgentEdits): AgentEdits => ({
 
 // Under every tab, while something here is not saved.
 export const SaveEdits = ({ agent, edits }: Edited): ReactNode => {
-  const [saving, setSaving] = useState(false);
+  const saving = useSavingEdits(agent.id);
   const [refused, setRefused] = useState<{ of: AgentEdits; why: string }>();
   const save = async (): Promise<void> => {
     if (edits.name?.trim() === "") {
       setRefused({ of: edits, why: L("ui.postgresAgents.nameNeeded") });
       return;
     }
-    setSaving(true);
     savingEdits(agent.id, edits);
     try {
-      await call("updateAgent", { id: agent.id, ...asked(edits) });
-      editsSaved(agent.id, edits);
+      const saved = await call("updateAgent", {
+        id: agent.id,
+        ...asked(edits),
+      });
+      editsSaved(saved, edits);
       toast(L("ui.pages.saved"), undefined, "ok");
     } catch (error) {
-      editsRefused(agent);
+      if (error instanceof NoAnswer) {
+        editsUnanswered(agent.id, edits);
+      } else {
+        editsRefused(agent, edits);
+      }
       // What was typed meanwhile doesn't hide why.
       setRefused({ of: editsOf(agent.id), why: message(error) });
     }
-    setSaving(false);
   };
   if (Object.keys(edits).length === 0) {
     return null;
