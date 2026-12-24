@@ -15,5 +15,11 @@ Mais de dez lugares leem o acesso: chat, abertura, busca, agentes, resumos, mem�
 
 - `test/postgres-access-reads.test.ts` procura no código toda leitura de `people.access` fora da função. Ele falha se aparecer uma em arquivo não listado, ou uma a mais num arquivo listado. As exceções editam a seleção direta ou mostram a origem do acesso.
 - O envio de mensagem usa `access_in(person, direct, conversation)`, que dá a mesma resposta para uma conversa só e para os agentes fixados nela, e nega todo o resto. As duas funções ficam na mesma migração, e `test/postgres-teams.test.ts` falha se discordarem.
-- Quem está em `all`, é dono ou administrador, ou não tem equipe recebe o valor guardado sem alteração. Uma instalação sem equipes se comporta como antes.
+- Quem está em `all`, é dono ou administrador, ou não tem equipe recebe o valor guardado sem alteração, salvo enquanto houver um [agente em teste](#agentes-em-teste-24122026). Uma instalação sem equipes se comporta como antes.
 - O custo cresce com o número de pessoas com seleção que estão em equipes. A abertura e as mudanças de canal leem o acesso de todos. As [medidas](../postgres-teams.md#custo) mostram quando isso passa a pesar.
+
+## Agentes em teste (24/12/2026)
+
+A migração `0075_agent_testing.sql` usa a mesma função para esconder um [agente em teste](../postgres-agents.md#testing-before-the-team-sees-it) de quem não gerencia agentes. A soma das equipes passou a se chamar `access_with_teams`, e `effective_access` a chama. Ela muda a resposta só de quem está em `all`: enquanto houver um agente em teste que a pessoa não vê, devolve `all` com a lista `hidden`. Quem tem uma seleção nunca recebe um agente em teste, porque nenhuma concessão o aceita.
+
+`manages_agents(person)` repete em SQL a regra de `permissionsFor`. `test/postgres-agent-testing.test.ts` falha se as duas discordarem. `access_in` não mudou: ela só responde sobre canais, e um agente em teste não fica em nenhum.
