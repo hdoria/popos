@@ -652,6 +652,22 @@ describe.skipIf(!PROOF)('agents in the web chat on PostgreSQL', () => {
     expect((await messagesIn(alpha, FIXTURE.closed)).filter((m) => m.author_kind === 'agent')).toEqual([])
   }, 120_000)
 
+  it('keeps the words being written for someone from a page that opens once they left the channel', async () => {
+    const s = await serve(alpha)
+    const [owner, member] = [await s.page(FIXTURE.owner), await s.page(FIXTURE.member)]
+    await owner.call('setChannelPeople', { id: FIXTURE.closed, people: [FIXTURE.member] })
+    const late = await s.page(FIXTURE.member, true)
+    const event = { type: 'agent_draft' as const, conversationId: FIXTURE.closed, replyId: 'r1', draft: 'Words of the closed channel' }
+    s.pages.chat.announce([{ to: FIXTURE.member, event }], FIXTURE.closed)
+    await waitFor('the words on the open page', () => member.events().some((e) => e.type === 'agent_draft'))
+    await owner.call('setChannelPeople', { id: FIXTURE.closed, people: [] })
+    await late.call('snapshot', {})
+    await caughtUp(owner, late)
+    for (const page of [owner, late]) {
+      expect(JSON.stringify(page.wires)).not.toContain(event.draft)
+    }
+  }, 60_000)
+
   it('keeps people talking with no AI service, tells pages so, and promises no answer', async () => {
     const s = await serve(alpha)
     const [owner, member] = [await s.page(FIXTURE.owner), await s.page(FIXTURE.member)]

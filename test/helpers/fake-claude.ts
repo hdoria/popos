@@ -31,6 +31,8 @@ export interface FakeAnswer {
   text?: string;
   calls?: { name: string; arguments: unknown }[];
   stop?: string;
+  // Writes this much, then `answer` gives the rest.
+  goesOn?: boolean;
   error?: string;
   // Of a limit, in seconds.
   resetsAt?: number;
@@ -164,11 +166,18 @@ if (answer.hang) {
   const event = (event) => say({ type: "stream_event", event });
   begins();
   let index = 0;
-  if (answer.text) {
-    event({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
-    event({ type: "content_block_delta", index, delta: { type: "text_delta", text: answer.text } });
-    index += 1;
+  let writing = false;
+  const write = (text) => {
+    if (!writing) event({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
+    writing = true;
+    event({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+  };
+  while (answer.goesOn) {
+    write(answer.text);
+    answer = await ask();
   }
+  if (answer.text) write(answer.text);
+  if (writing) index += 1;
   for (const call of answer.calls ?? []) {
     event({ type: "content_block_start", index, content_block: { type: "tool_use", id: "toolu_" + process.pid + "_" + index, name: "mcp__popos__" + call.name } });
     event({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.arguments) } });

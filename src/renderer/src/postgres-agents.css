@@ -321,6 +321,11 @@
   gap: 6px;
   min-width: 0;
 }
+/* An answer that was read while it was written is on the screen already: its message doesn't come in again. */
+.messages > .msg.is-settled,
+.messages > .msg.is-settled .md {
+  animation: none;
+}
 /* An agent's answer before it is written (components/ReplyRows.tsx): the same column as the messages above. */
 .reply-rows .msg {
   grid-template-columns: 34px minmax(0, 1fr);

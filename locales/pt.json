@@ -9278,6 +9278,7 @@
   "ui.postgresAgents.stepThreads": "{name} está lendo threads anteriores.",
   "ui.postgresAgents.stepService": "{name} está usando {service}.",
   "ui.replyRows.queued": "Na fila",
+  "ui.replyRows.writing": "Escrevendo",
   "ui.replyRows.considering": "Vendo se responde",
   "ui.replyRows.wiki": "Lendo a wiki",
   "ui.replyRows.documents": "Lendo documentos",

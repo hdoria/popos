@@ -404,6 +404,44 @@ describe.runIf(unix)("a call", () => {
     expect(fake.starts).toHaveLength(0);
   });
 
+  it("tells the words so far as they come, and ends with the whole answer", async () => {
+    await signIn(ONE, `${GOOD}one`);
+    respond = (_call, n) =>
+      n === 1 ? { goesOn: true, text: "Good " } : { text: "morning" };
+    const told: string[] = [];
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          wrote: (words) => {
+            told.push(words);
+          },
+        },
+        never
+      )
+    ).resolves.toMatchObject({ ok: true, text: "Good morning" });
+    expect(told).toStrictEqual(["Good ", "Good morning"]);
+  });
+
+  it("starts the words over when its model is asked again half way", () => {
+    const output = new ClaudeOutput([]);
+    const writes = (words: string): string =>
+      event({
+        delta: { text: words, type: "text_delta" },
+        index: 0,
+        type: "content_block_delta",
+      });
+    output.line('{"type":"system","subtype":"init","tools":[]}');
+    output.line(event({ type: "message_start" }));
+    output.line(writes("Good mor"));
+    expect(output.said).toBe("Good mor");
+    output.line('{"type":"system","subtype":"api_retry"}');
+    output.line(event({ type: "message_start" }));
+    output.line(writes("Good"));
+    expect(output.said).toBe("Good");
+  });
+
   // It could be renewing its sign-in, which it loses when it is ended then.
   it("starts nothing when it may no longer be sent", async () => {
     await expect(
@@ -827,6 +865,9 @@ const listed = async (url: string): Promise<string> => {
   });
   return `${res.status} ${await res.text()}`;
 };
+
+const event = (inner: object): string =>
+  JSON.stringify({ event: inner, type: "stream_event" });
 
 describe("the tools of a call", () => {
   it("are told only at that call's own address, while it lasts", async () => {
