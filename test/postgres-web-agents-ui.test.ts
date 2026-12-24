@@ -8,7 +8,7 @@
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -321,6 +321,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)
     await say(member, 'Oi Lia, me responde devagar')
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
+    await member.locator('.reply-rows .steps__now', { hasText: 'Pensando' }).waitFor()
+    await member.locator('.reply-rows .avatar').waitFor()
     await shot(member, 'member-dm-writing-390')
     // Reload on a different conversation. The sidebar should show the waiting agent without opening its DM.
     await drawer(member)
@@ -335,7 +337,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
-    await member.locator('.agent-status').waitFor({ state: 'detached' })
+    await member.locator('.reply-rows .msg').waitFor({ state: 'detached' })
     expect(await fits(member)).toBe(true)
     await shot(member, 'member-dm-answered-390')
 
@@ -380,7 +382,25 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
     await owner.locator(FIELD).fill('@li')
     await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
-    await say(owner, '@lia qual o resumo de hoje?')
+    rmSync(join(data, 'allow-reply'))
+    await say(owner, '@lia qual o resumo de hoje? Responde devagar')
+    // The answer goes to a thread of its own: until then the channel shows who is at work, and the thread too once open.
+    const atWork = owner.locator('.messages .reply-rows .msg', { hasText: 'Pensando' })
+    await atWork.locator('.avatar').waitFor()
+    await shot(owner, 'owner-channel-writing-1280')
+    // On a phone what it is doing keeps its words, with the buttons under it.
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await shot(owner, 'owner-channel-writing-390')
+    const words = await atWork.locator('.steps__now').evaluate((e) => [e.scrollWidth, e.clientWidth])
+    expect(words[0]).toBeLessThanOrEqual(words[1] ?? 0)
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await owner.setViewportSize({ width: 1280, height: 800 })
+    await atWork.getByRole('button', { name: 'Ver thread' }).click()
+    await owner.locator('.side-panel--thread .reply-rows .msg').waitFor()
+    await expect(owner.locator('.reply-rows .msg').count()).resolves.toBe(1)
+    await shot(owner, 'owner-thread-writing-1280')
+    await owner.keyboard.press('Escape')
+    writeFileSync(join(data, 'allow-reply'), '')
     const answered = async (page: Page, read = async (): Promise<void> => {}) => {
       // The sender sees the response card, another reader sees the thread link.
       await page.locator(page === owner ? '.thread-reply__main' : 'button.thread-link').click()

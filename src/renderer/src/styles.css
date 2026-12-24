@@ -23580,6 +23580,14 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .side-panel--thread .typing-line {
   inset-inline: 16px;
 }
+.typing-line__faces {
+  display: inline-flex;
+  flex: none;
+}
+.typing-line__faces .avatar + .avatar {
+  margin-left: -5px;
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
 .typing-line__words {
   min-width: 0;
   overflow: hidden;

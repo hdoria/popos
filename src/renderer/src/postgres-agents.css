@@ -1,5 +1,5 @@
 /* Agents on PostgreSQL (components/PostgresAgents.tsx): a new one's instructions, and the line over the field
-   that says what the replies a person asked for are doing. */
+   that says how the replies a person asked for ended. */
 .new-agent textarea {
   resize: vertical;
   min-height: 120px;
@@ -242,27 +242,6 @@
 .agent-status__line.is-fail {
   border-left: 3px solid var(--danger);
 }
-.agent-status__line.is-wait {
-  border-left: 3px solid var(--warn);
-}
-.agent-status__dots {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: agent-status-pulse 1.2s ease-in-out infinite;
-}
-@keyframes agent-status-pulse {
-  50% {
-    opacity: 0.3;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agent-status__dots {
-    animation: none;
-  }
-}
 /* What an agent's answer proposed (components/PostgresToolApprovals.tsx): approval cards over the field. */
 .tool-proposals {
   display: flex;
@@ -341,4 +320,33 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+/* An agent's answer before it is written (components/ReplyRows.tsx): the same column as the messages above. */
+.reply-rows .msg {
+  grid-template-columns: 34px minmax(0, 1fr);
+  --rise: 6px;
+  animation: rise var(--dur-enter) var(--ease-out) both;
+}
+.conversation .msg--me + .reply-rows > .msg:first-child {
+  margin-top: 16px;
+}
+@media (min-width: 761px) {
+  .app[data-density="compact"] .reply-rows .msg {
+    padding-block: 4px;
+  }
+  .app[data-density="roomy"] .reply-rows .msg {
+    padding-block: 11px;
+  }
+}
+.reply-rows .steps__live {
+  /* On a phone the buttons go under what it is doing, which keeps its words. */
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.reply-rows .steps__elapsed {
+  flex: none;
+  white-space: nowrap;
+}
+.reply-rows .steps__pulse {
+  flex: none;
 }

@@ -20230,7 +20230,7 @@
   },
   "src/renderer/src/components/PostgresAgents.tsx": {
     "curly": {
-      "count": 11
+      "count": 10
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -20251,25 +20251,25 @@
       "count": 1
     },
     "promise/catch-or-return": {
-      "count": 2
+      "count": 1
     },
     "promise/prefer-catch": {
       "count": 1
     },
     "react/button-has-type": {
-      "count": 6
+      "count": 5
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
     },
     "unicorn/catch-error-name": {
-      "count": 3
+      "count": 2
     }
   },
   "src/renderer/src/components/PostgresToolApprovals.tsx": {

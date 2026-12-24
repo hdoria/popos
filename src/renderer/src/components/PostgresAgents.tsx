@@ -1,13 +1,12 @@
 // Agents on an installation whose data is in PostgreSQL (src/server/postgres-agents.ts; PostgresAgentPage.tsx edits
-// one, NewAgent.tsx makes one): what a conversation says of the replies its person asked for: waiting, being written, failed or cancelled, and when this
-// server has no AI service. The server decides each of these; the page only says what it heard. A reply still
-// waiting or being written has a stop button for its person (cancelAgentReply); once the server says it is
-// cancelled, the stop line goes. The latest request can offer another attempt or a continuation. A question the
+// one, NewAgent.tsx makes one): what a conversation says of the replies its person asked for that failed or were
+// cancelled, and when this server has no AI service. The server decides each of these; the page only says what it
+// heard. One still waiting or being written shows in the conversation (ReplyRows.tsx). The latest request can offer another attempt or a continuation. A question the
 // agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_LIMITS } from '../../../shared/agents'
-import type { AgentReplyView, ReplyFailure, ReplyStep } from '../../../shared/agents'
+import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
@@ -48,39 +47,17 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'spending-limit': 'ui.postgresAgents.failSpendingLimit'
 }
 
-const STEP_KEYS: Record<Exclude<ReplyStep['kind'], 'service'>, string> = {
-  wiki: 'ui.postgresAgents.stepWiki',
-  documents: 'ui.postgresAgents.stepDocuments',
-  skills: 'ui.postgresAgents.stepSkills',
-  memories: 'ui.postgresAgents.stepMemories',
-  threads: 'ui.postgresAgents.stepThreads'
-}
-
-// What a reply being written is doing. A page open since before an update may not know the step: it is writing.
-function doing(name: string, step?: ReplyStep): string {
-  if (step?.kind === 'service') {
-    return L('ui.postgresAgents.stepService', { name, service: step.name })
-  }
-  return L(step !== undefined && Object.hasOwn(STEP_KEYS, step.kind) ? STEP_KEYS[step.kind] : 'ui.postgresAgents.writing', { name })
-}
-
-// What the line over the field says of one reply, and how it reads.
-function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
-  // It may have nothing to add: nobody asked it.
-  if (r.picked && (r.status === 'pending' || r.status === 'running')) {
-    return { text: L('ui.channelAnswers.considering', { name }), tone: r.status === 'pending' ? 'wait' : 'work' }
-  }
-  if (r.status === 'pending') return { text: L('ui.postgresAgents.queued', { name }), tone: 'wait' }
-  if (r.status === 'running') return { text: doing(name, r.step), tone: 'work' }
-  if (r.picked && r.status === 'refused') {
-    return undefined
-  }
-  if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
-  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name }), tone: 'fail' }
+// What the line over the field says of a reply that ended without an answer.
+function said(r: AgentReplyView, name: string): string | undefined {
+  // Nobody asked it.
+  if (r.picked && r.status === 'refused') return undefined
+  if (r.status === 'refused') return L('ui.postgresAgents.cancelled', { name })
+  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return L(FAILURE_KEYS[r.reason], { name })
   return undefined
 }
 
-// Over the field: replies in progress and what the person can do with the latest request. An agent's DM
+// Over the field: how the latest request ended and what the person can do with it. What goes on shows in the
+// conversation (ReplyRows.tsx). An agent's DM
 // without an AI service, or while agents are paused, says that the message is kept and no answer will come.
 export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
   const access = useAgentAccess()
@@ -124,7 +101,7 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
   const label = resume ? L('ui.conversation.continue') : L('ui.conversation.tryAgain')
   const text = resume ? L('ui.postgresAgents.truncated', { name })
     : reply.status === 'cancelled' ? L('ui.postgresAgents.stopped', { name })
-    : said(reply, name)?.text ?? `${name} · ${L('ui.conversation.failed3')}`
+    : said(reply, name) ?? `${name} · ${L('ui.conversation.failed3')}`
   const cancel = (): void => {
     setNote('')
     setState('ready')
@@ -185,21 +162,6 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
 function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReplyView[]; offline: boolean; paused: boolean; dmAgent?: Agent }): ReactNode {
   const names = useStore((s) => s.agents)
   const [closed, setClosed] = useState<string | null>(null)
-  // Stops asked of the server and not yet answered: the button waits, and the line stays until the server's news.
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
-  const canStop = serves('cancelAgentReply')
-  const stop = (id: string): void => {
-    setStopping((s) => new Set(s).add(id))
-    call('cancelAgentReply', { id })
-      .catch((e: unknown) => toast(message(e)))
-      .finally(() =>
-        setStopping((s) => {
-          const next = new Set(s)
-          next.delete(id)
-          return next
-        })
-      )
-  }
   if (offline || paused) {
     // In a channel, only for whoever has a reply that the pause stopped there: the sidebar tells everyone.
     if (!dmAgent && (offline || !replies.some((r) => r.requestId === replies[0]?.requestId && canAttempt(r)))) return null
@@ -212,40 +174,21 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
     )
   }
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
-  const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
   // A lead still reading takes no one's place: it may end without a word, and what was asked before it keeps its line.
   const last = replies.find((r) => r.reading === undefined)
   // One message may have called several agents. The server returns the latest attempt for each.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && !names.find((a) => a.id === r.agentId)?.archived)
   const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
-  const lines = [...open, ...(ended ? [ended] : [])].flatMap((r) => {
-    const s = said(r, nameOf(r))
-    return s ? [{ id: r.id, ...s }] : []
-  })
-  const status = lines.length > 0 && (
+  const text = ended && said(ended, nameOf(ended))
+  const status = ended !== undefined && text !== undefined && (
     <div className="agent-status" role="status" aria-live="polite">
-      {lines.map((l) => (
-        <div key={l.id} className={`agent-status__line is-${l.tone}`}>
-          {l.tone === 'work' ? <span className="agent-status__dots" aria-hidden /> : <Icon name={l.tone === 'fail' ? 'stop' : 'clock'} size={13} />}
-          <span className="grow">{l.text}</span>
-          {l.tone !== 'fail' && canStop && (
-            <button
-              className="icon-btn icon-btn--sm"
-              aria-label={L('ui.postgresAgents.cancelReply')}
-              title={L('ui.postgresAgents.cancelReply')}
-              disabled={stopping.has(l.id)}
-              onClick={() => stop(l.id)}
-            >
-              <Icon name="stop" size={12} />
-            </button>
-          )}
-          {l.tone === 'fail' && (
-            <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(l.id)}>
-              <Icon name="x" size={12} />
-            </button>
-          )}
-        </div>
-      ))}
+      <div className="agent-status__line is-fail">
+        <Icon name="stop" size={13} />
+        <span className="grow">{text}</span>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(ended.id)}>
+          <Icon name="x" size={12} />
+        </button>
+      </div>
     </div>
   )
   return (
