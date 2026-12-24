@@ -63,6 +63,13 @@ export interface TeamCardInput {
   title?: string;
 }
 
+// The words of a card as they were read, sent back with the ones that replace
+// them.
+export interface TeamCardWords {
+  notes?: string;
+  title: string;
+}
+
 // A column as the editor sends it: without an `id` it is a new one, and
 // without a `name` it keeps the one it has.
 export interface TeamColumnInput {

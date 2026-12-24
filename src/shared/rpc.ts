@@ -1,5 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
-import type { TeamBoard, TeamCard, TeamCardInput, TeamColumn, TeamColumnInput } from './team-board'
+import type { TeamBoard, TeamCard, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
@@ -480,7 +480,7 @@ export interface Api {
   teamBoards: () => { id: string; name: string }[]
   teamBoard: (p: { team: string }) => TeamBoard
   // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
-  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: { title: string; notes?: string } }) => TeamCard
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
   // Above another card of that column, or at its end.
   moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
   removeTeamCard: (p: { team: string; id: string }) => void
