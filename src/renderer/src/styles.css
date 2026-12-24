@@ -21023,6 +21023,8 @@ button.agent-card__now:hover {
   min-width: 0;
   max-width: min(280px, calc(100vw - 48px));
   padding: 8px;
+  /* Under the last message, it scrolls in whole, its edge included. */
+  scroll-margin: 8px;
 }
 .reaction-pick {
   display: grid;
