@@ -30,10 +30,15 @@ export const AGENT_LIMITS = {
   answer: 8000, // characters of an answer kept; the rest is cut
   outputTokens: 1024, // max_output_tokens asked of the AI service
   pendingPerPerson: 3, // replies a person may have waiting or running at once
-  running: 2, // replies an installation runs at once
-  // How long an answer that uses a connected service may take in all.
-  serviceTimeoutMs: 90_000,
-  timeoutMs: 45_000 // how long one call to the AI service may take
+  running: 4, // replies an installation runs at once
+  // Files read on arrival an installation runs at once. The same for wiki updates.
+  aside: 2,
+  timeoutMs: 45_000, // how long one call to the AI service may take
+  // An answer that looks things up does so up to this many times, then only answers, with what it found. The same once
+  // its time or what its calls to the AI service used runs out.
+  steps: 12,
+  workMs: 300_000,
+  workTokens: 200_000
 } as const
 
 export type AgentLimits = { [K in keyof typeof AGENT_LIMITS]: number }

@@ -210,7 +210,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const wired = agentChat(pool, {
         connectors,
         deliver: () => {},
-        limits: { serviceTimeoutMs: 30_000, timeoutMs },
+        limits: { timeoutMs, workMs: 30_000 },
         revocations: revocationsOf(alpha),
         service: ai,
       });

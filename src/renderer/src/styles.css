@@ -2541,6 +2541,12 @@ p.group-start__title {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
+/* A to-do's details, whole and with their lines: they scroll, so nothing of them is left unsaid. */
+.approval__notes {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
 /* The connector and the exact target, as a row of their own rather than inside the title. */
 .approval__meta {
   display: flex;

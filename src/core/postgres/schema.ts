@@ -168,7 +168,7 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0077: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    // 0078: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
     answers: text('answers', { enum: ['mention', 'lead'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
@@ -227,7 +227,7 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0077: why the agent that wrote it was called, when no one had mentioned it.
+    // 0078: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead'] })
   },
   (t) => [
@@ -446,7 +446,7 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0077: why this agent, when no one had mentioned it.
+    // 0078: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead'] }),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
@@ -473,7 +473,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -567,9 +567,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'service_propose'] as const
 
-// 0009, 0057: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

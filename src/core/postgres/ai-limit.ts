@@ -72,7 +72,7 @@ const BROKEN: ReadonlySet<ServiceFailure> = new Set([
 ]);
 
 // Without a count, whatever may have been billed keeps its room.
-function used(outcome: ReplyOutcome, room: number): number {
+export function usedBy(outcome: ReplyOutcome, room: number): number {
   const { ok, tokens } = outcome;
   if (ok) {
     return tokens ?? room;
@@ -164,7 +164,7 @@ export function limited(
             reason: signal.aborted ? "timeout" : "unavailable",
             unsent: true,
           };
-      const spent = used(outcome, room);
+      const spent = usedBy(outcome, room);
       const held = Math.max(0, spent - (outcome.tokens ?? 0));
       if (spent !== room || held !== room) {
         try {

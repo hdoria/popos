@@ -23,7 +23,7 @@ globalThis.fetch = async (input, init = {}) => {
   const names = (body.tools ?? []).map((t) => t.name)
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const tools = body.tools === undefined || (body.parallel_tool_calls === false && new Set(names).size === names.length &&
-    body.tools.every((t) => t.strict === true && (reads.includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_task', ...reads].includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)

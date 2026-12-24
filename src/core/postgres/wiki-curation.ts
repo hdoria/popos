@@ -81,7 +81,7 @@ export class PostgresWikiCuration extends PostgresWiki {
   private async suggest(actorId: string, target: Target): Promise<void> {
     const askedAt = Date.now()
     if (this.services.state() === 'unavailable') return refuse(L('core.postgresTasks.offline'))
-    if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.running) return busy()
+    if (this.actors.has(actorId) || this.actors.size >= AGENT_LIMITS.aside) return busy()
     this.actors.add(actorId)
     let reading: string | undefined
     try {
