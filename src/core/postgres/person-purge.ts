@@ -24,8 +24,10 @@ export async function clearPrivateContext(c: PoolClient, id: string): Promise<vo
   await db.update(conversations).set({ summary: null, summaryAt: null, summaryThrough: null }).where(ownDms(id))
   await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
     FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
-  // What agents keep of what they said in private.
-  await db.delete(agentMemories).where(inArray(agentMemories.conversationId, db.select({ id: conversations.id }).from(conversations).where(ownDms(id))))
+  // What agents keep of what they said in private, and what they proposed to keep.
+  const dms = db.select({ id: conversations.id }).from(conversations).where(ownDms(id))
+  await db.delete(agentMemories).where(inArray(agentMemories.conversationId, dms))
+  await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.tool, 'remember'), inArray(toolApprovals.conversationId, dms)))
   await clearPersonalItems(db, id)
 }
 

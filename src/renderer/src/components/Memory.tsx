@@ -220,8 +220,7 @@ export function MemoryPage(): ReactNode {
               </ReadGroup>
             )
           })}
-          <MemoriesOfAgents hit={hit} shown={tab === 'all'} />
-          {q.trim() && shown.every((g) => activeIn(g.scope).filter(hit).length === 0) && <p className="read-empty">{L('ui.memory.noMemoryWith')} “{q.trim()}”.</p>}
+          <MemoriesOfAgents found={shown.some((g) => activeIn(g.scope).some(hit))} hit={hit} shown={tab === 'all'} words={q.trim()} />
         </>
       )}
     </Sheet>

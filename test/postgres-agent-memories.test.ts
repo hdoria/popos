@@ -33,7 +33,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import type { ActivityEntry, Agent, Person } from "../src/shared/types";
-import { openPage, waitFor } from "./helpers/postgres-page";
+import { openPage } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
   cleanProof,
@@ -217,6 +217,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       return {
         asked,
+        chat: pages.chat,
         // The last request to the service, as text.
         last: (): string => JSON.stringify(asked.at(-1)),
         page: async (who: Person): Promise<Page> => {
@@ -280,13 +281,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.status;
     };
-    // Whether the words are anywhere the database keeps a memory or its proposal.
-    const written = async (text: string): Promise<boolean> => {
+    // Whether the words are anywhere the database keeps a memory of this agent or its proposal.
+    const written = async (agentId: string, text: string): Promise<boolean> => {
       const { rows } = await sql.query(
-        "SELECT 1 FROM agent_memories WHERE body = $1 UNION ALL SELECT 1 FROM tool_approvals WHERE args->>'text' = $1",
-        [text]
+        `SELECT 1 FROM agent_memories WHERE agent_id = $1 AND body = $2
+         UNION ALL SELECT 1 FROM tool_approvals WHERE agent_id = $1 AND args->>'text' = $2`,
+        [agentId, text]
       );
       return rows.length > 0;
+    };
+    // What the card of a proposal still says.
+    const cardOf = async (id: string): Promise<unknown> => {
+      const { rows } = await sql.query<{ args: unknown }>(
+        "SELECT args FROM tool_approvals WHERE id = $1",
+        [id]
+      );
+      return rows[0]?.args;
     };
 
     beforeAll(async () => {
@@ -428,13 +438,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(kept(page)).resolves.toMatchObject([
         { editedBy: member.id, text: "They leave on the 7th", used: true },
       ]);
+      // The card doesn't go on saying what the memory no longer does.
+      await expect(written(agent.id, NOTE)).resolves.toBeFalsy();
+      await expect(cardOf(id)).resolves.toStrictEqual({});
       await s.say(page, dm, "when?");
       expect(s.last()).toContain("They leave on the 7th");
       expect(s.last()).not.toContain(NOTE);
 
       await page.call("removeAgentMemory", { id });
+      const same = await s.teach(page, dm);
+      await expect(cardOf(same)).resolves.toStrictEqual({ text: NOTE });
+      await page.call("removeAgentMemory", { id: same });
       await expect(kept(page)).resolves.toStrictEqual([]);
-      await expect(written(NOTE)).resolves.toBeFalsy();
+      await expect(written(agent.id, NOTE)).resolves.toBeFalsy();
       const replies = await page.call<AgentReplyView[]>("agentReplies", {
         conversationId: dm,
       });
@@ -526,8 +542,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await page.call("editAgentMemory", { id, text: "Changed since" });
       await page.call("deleteMessage", { messageId: from });
       await expect(kept(page)).resolves.toStrictEqual([]);
-      await expect(written("Changed since")).resolves.toBeFalsy();
-      await expect(written(NOTE)).resolves.toBeFalsy();
+      await expect(written(agent.id, "Changed since")).resolves.toBeFalsy();
+      await s.teach(page, dm);
+      await page.call("deleteMessage", { messageId: await lastMessage(dm) });
+      await expect(written(agent.id, NOTE)).resolves.toBeFalsy();
       await s.say(page, dm, "what do you know?");
       expect(s.last()).not.toContain(KEPT);
 
@@ -536,7 +554,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await page.call("deleteMessage", { messageId: await lastMessage(dm) });
       await expect(decide(page, card.id)).resolves.not.toBe("ok");
       await expect(kept(page)).resolves.toStrictEqual([]);
-      await expect(written(NOTE)).resolves.toBeFalsy();
+      await expect(written(agent.id, NOTE)).resolves.toBeFalsy();
+    }, 90_000);
+
+    it("is for whoever read it when it changed, not for who had asked to come in first", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const late = await s.page(leaver);
+      const agent = await agentOf(boss);
+      const place = await closedChannel(page, [other]);
+      const call = `@${agent.handle}`;
+      const id = await s.teach(page, place, `${call} keep this`);
+      const asked = Date.now() - 1000;
+      await page.call("editAgentMemory", { id, text: "On the 7th" });
+      await s.chat.setChannelPeople(
+        member,
+        { id: place, people: [member.id, other.id, leaver.id] },
+        asked
+      );
+      await expect(words(late)).resolves.toStrictEqual([]);
+      await expect(kept(page)).resolves.toMatchObject([
+        { text: "On the 7th", used: false },
+      ]);
+      await s.say(late, place, `${call} what did they decide?`);
+      expect(s.last()).not.toContain("On the 7th");
+    }, 90_000);
+
+    it("goes on for whoever read an open channel once it closes, and not for who comes in after", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const reader = await s.page(other);
+      const late = await s.page(leaver);
+      const agent = await agentOf(boss);
+      const place = await page.call<string>("createChannel", {
+        name: `open-${(serial += 1)}`,
+      });
+      const call = `@${agent.handle}`;
+      await s.teach(page, place, `${call} keep this`);
+      await expect(words(late)).resolves.toStrictEqual([NOTE]);
+      const people = [member.id, other.id];
+      await page.call("setChannelPeople", { id: place, people });
+      await expect(words(late)).resolves.toStrictEqual([]);
+      await expect(kept(reader)).resolves.toMatchObject([
+        { text: NOTE, used: true },
+      ]);
+      await s.say(reader, place, `${call} when?`);
+      expect(s.last()).toContain(NOTE);
+      await page.call("setChannelPeople", {
+        id: place,
+        people: [...people, leaver.id],
+      });
+      await expect(words(late)).resolves.toStrictEqual([]);
+      await s.say(reader, place, `${call} and with them?`);
+      expect(s.last()).not.toContain(NOTE);
     }, 90_000);
 
     it("publishes no answer built with a memory that changed, went or lost a reader on the way", async () => {
@@ -690,9 +762,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const told = await boss.call<ActivityEntry[]>("activity", {
         kind: "agent.updated",
       });
-      expect(told).toMatchObject([
-        { detail: { fields: ["memory"] }, personId: owner.id },
-        { detail: { fields: ["memory"] }, personId: owner.id },
+      expect(told.slice(0, 2)).toMatchObject([
+        { kind: "agent.updated", personId: owner.id },
+        { kind: "agent.updated", personId: owner.id },
+      ]);
+      const { rows } = await sql.query<{ detail: string }>(
+        "SELECT detail FROM activity WHERE kind = 'agent.updated' AND target = $1",
+        [agent.id]
+      );
+      expect(rows.map((r) => r.detail)).toStrictEqual([
+        '{"fields":["memory"]}',
+        '{"fields":["memory"]}',
       ]);
       expect(JSON.stringify(told)).not.toContain("7th");
     }, 90_000);
@@ -703,7 +783,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const page = await s.page(leaver);
       const agent = await agentOf(boss);
       const dm = await page.call<string>("openDm", { agentId: agent.id });
-      await s.teach(page, dm);
+      const hers = await s.teach(page, dm);
       const shared = await s.teach(
         page,
         FIXTURE.general,
@@ -711,8 +791,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const staff = new PostgresAdministration(s.pool);
       await staff.removePerson(owner.id, leaver.id);
+      // What was private goes at once, with its card. What the channel's agent keeps is the channel's.
+      await expect(cardOf(hers)).resolves.toStrictEqual({});
+      await expect(cardOf(shared)).resolves.toStrictEqual({ text: NOTE });
       await staff.purgePerson(owner.id, leaver.id);
-      // What the channel's agent keeps is the channel's; the card they decided is gone.
+      // The card they decided is gone too.
       const { rows } = await sql.query<{ id: string }>(
         "SELECT id FROM agent_memories"
       );
@@ -722,8 +805,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: shared, text: NOTE },
       ]);
 
+      const mine = await s.teach(
+        boss,
+        FIXTURE.general,
+        `@${agent.handle} keep this`
+      );
+      await expect(cardOf(mine)).resolves.toStrictEqual({ text: NOTE });
+      await boss.call("archiveAgent", { archived: true, id: agent.id });
       await boss.call("deleteAgent", { id: agent.id });
-      await waitFor("the memory gone", async () => !(await written(NOTE)));
+      await expect(written(agent.id, NOTE)).resolves.toBeFalsy();
+      await expect(cardOf(mine)).resolves.toStrictEqual({});
       await expect(kept(boss)).resolves.toStrictEqual([]);
     }, 90_000);
   }

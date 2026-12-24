@@ -11,12 +11,13 @@ The code is in `src/core/postgres/agent-memories.ts`. Migration `0078_agent_memo
 `remember` is one of the [tools an agent proposes](postgres-agents.md#tools-and-approvals), with the same rules: one structured call, decided only by whoever asked, once, within 24 hours. It takes `text` alone, up to 500 characters. The server cleans it as it cleans a to-do, so nothing is hidden in it, and the card shows it whole.
 
 - The agent's own answer goes out with the proposal, followed by a fixed line. The text of the memory is on the card only.
-- The tool is there only while the agent has nothing but what people wrote to go on. A call that carries files does not offer it, nor does one made after reading the wiki, a document, a skill, a note, a thread or a connected service. A [routine](postgres-routines.md) has no tools at all.
+- A call that carries files does not offer the tool, nor does one made after reading the wiki, a document, a skill, a note, a thread or a connected service. A [routine](postgres-routines.md) has no tools at all.
+- The agent's earlier answers stay in the conversation, so one that repeats a page or a file is in front of the agent when the person writes again, and the tool is there then. Against that text, the barrier is the approval.
 - The tool's description tells the agent to use it only for what the person's last message says, never for what a page, a file or someone else said. That is a request to a model, not a barrier. The barrier is the approval: whoever asked reads the words before they count.
 - Approving checks again that the person reads the conversation and may call the agent there. An agent keeps up to 50 memories of each conversation; past that, the approval ends as `failed` and keeps nothing.
 - In the person's own conversation, the agent's next answers are told that a note was approved, refused or is waiting, never its words.
 
-An answer with a proposal, this one included, is left out of what `search_threads` and `read_thread` find.
+The answer that came with a note is an answer like the others: a channel's summary may use it, and `search_threads` and `read_thread` may find it. The note is not in it.
 
 ## Who reads it, and where it is used
 
@@ -24,7 +25,7 @@ A memory belongs to the conversation it came from and is as old as the message t
 
 - **In a private conversation** only its person reads it, changes it or deletes it. No role opens it to anyone else, not even the owner's.
 - **In a channel** it is for whoever reads the channel and could read a message of that moment. Whoever manages agents and whoever approved it may change or delete it. The others only read it.
-- **When someone comes into a closed channel later**, they do not see it, and the agent stops using it there: its answer would reach them. The people who were there see it marked as not in use. Changing it, or saving it again as it is, makes it as old as that moment, so it is for whoever reads the channel then.
+- **When someone comes into a closed channel later**, they do not see it, and the agent stops using it there: its answer would reach them. The people who were there see it marked as not in use. Changing it, or saving it again as it is, makes it as old as that moment, so it is for whoever reads the channel then, someone who came in a moment before included.
 - **Whoever leaves the channel** sees nothing more of it.
 - Messages from before the first invite are the owner's alone in a channel, and so are the memories that came from them.
 
@@ -43,16 +44,16 @@ The page of the agent lists what it keeps of the conversations the person reads.
 | Method | What it does | Who |
 | --- | --- | --- |
 | `agentMemories({ agentId? })` | Lists them, with where each one came from, who approved it, who changed it, and whether it is in use | anyone, for the conversations they read |
-| `editAgentMemory({ id, text })` | Changes the words, and makes them as old as that moment | in a private conversation, its person; in a channel, `manage_agents` or whoever approved it |
+| `editAgentMemory({ id, text })` | Changes the words, makes them as old as that moment, and takes the old ones off the card it came from | in a private conversation, its person; in a channel, `manage_agents` or whoever approved it |
 | `removeAgentMemory({ id })` | Deletes it for good, and its words from the card it came from | the same |
 
 A memory goes by itself with:
 
 - the message it came from, when that is [deleted](postgres-message-edits.md), even if the memory was changed since. Editing that message changes nothing in the memory;
-- its conversation, and its agent;
-- the private data of its person, in a private conversation. What came from a channel is the channel's and stays there when the person who approved it [leaves](postgres-person-exit.md). Their card is deleted with their data.
+- its conversation, and its agent, with what the agent only proposed;
+- its person, in a private conversation: it goes when they [leave](postgres-person-exit.md), with the words on the card. What came from a channel is the channel's and stays there when the person who approved it leaves. Their card is deleted with their data.
 
-The [team's history](postgres-team-history.md) says who approved a memory of which agent, and that someone changed what an agent keeps of a channel. It never has the words, and it says nothing of a change in a private conversation.
+The [team's history](postgres-team-history.md) says who approved a memory of which agent. Changing or deleting one of a channel shows there as a change to an agent. It never has the words, and it says nothing of a change in a private conversation.
 
 What an agent already said, or the AI service already received, stays as it is. A [backup](backup.md) made before a memory was deleted brings it back.
 

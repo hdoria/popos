@@ -40,7 +40,8 @@
 // Memories (agent-memories.ts): what this agent keeps of this conversation goes before it, as reference material, with
 // the private background and by its rule for connected services; never in a routine. Read again under a lock before each
 // round and before the answer is written: one of them changed, deleted or out of a reader's reach ends the reply. A call
-// carries `remember` as the other tools, but not when it carries files: only what a person wrote may be kept.
+// carries `remember` as the other tools, but not when it carries files. An earlier answer may still repeat what came from
+// outside: whoever asked reads the exact words before any is kept.
 //
 // Files (src/shared/agent-files.ts): a reply sends the pictures and PDFs of the message that called it only when that
 // person asked for it on that message, in a DM, within AGENT_FILES; checked when the message is written, and read

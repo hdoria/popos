@@ -11,7 +11,8 @@
 // whatever anyone else's role; in a channel, whoever manages agents and whoever approved it.
 //
 // It goes with the message it came from (message-edits.ts), its conversation, its agent (agent-deletion.ts) and, in a
-// DM, the person (person-purge.ts). The proposal it came from has the same id and loses the words with it.
+// DM, the person (person-purge.ts). The proposal it came from has the same id: it loses its words with the memory, and
+// as soon as the memory says something else.
 import type { Pool, PoolClient } from "pg";
 
 import { seesAgent } from "../../shared/access";
@@ -30,7 +31,8 @@ import { Refusal } from "./refusal";
 import { transaction } from "./transaction";
 
 // Someone whose place in a closed channel is `cp` could not read what was there at the moment of `m`. With no message
-// of its own, a moment is after they came in only when it is later.
+// of its own, a moment is after they came in only when it is later: whoever comes in after a change never gets an
+// earlier hour than it (PostgresChat.setChannelPeople).
 const CAME_LATER = `NOT cp.kept_access AND (m.read_at < cp.joined_at OR CASE
   WHEN m.read_seq IS NULL OR cp.joined_after_seq IS NULL THEN m.read_at <= cp.joined_at
   ELSE m.read_seq <= cp.joined_after_seq END)`;
@@ -229,6 +231,14 @@ const missing = (): never => {
   throw new Refusal(L("core.agentMemories.notFound"));
 };
 
+// The words on the card of the proposal it came from.
+const forgetWords = async (c: PoolClient, id: string): Promise<void> => {
+  await c.query(
+    "UPDATE tool_approvals SET args = '{}' WHERE id = $1 AND tool = 'remember'",
+    [id]
+  );
+};
+
 export interface Changed {
   // Whoever approved it, and where: the card it came from changed with it.
   keptBy: string;
@@ -295,22 +305,24 @@ export class AgentMemories {
     );
   }
 
-  // Its new words. From then on it is for whoever reads the conversation at that moment, even with the same words.
+  // Its new words. From then on it is for whoever reads the conversation at that moment, even with the same words. The
+  // card keeps none: what was approved is not what is kept any more.
   async edit(
     actorId: string,
     id: string,
     words: string,
     now = Date.now()
-  ): Promise<void> {
+  ): Promise<Changed> {
     const text = memoryText(words);
     if (text === undefined || text === "" || text.includes("\0")) {
       throw new Refusal(L("core.postgresTasks.invalid"));
     }
-    await this.change(actorId, id, now, async (c) => {
+    return await this.change(actorId, id, now, async (c) => {
       await c.query(
         "UPDATE agent_memories SET body = $2, edited_by = $3, edited_at = $4, read_at = $4, read_seq = NULL WHERE id = $1",
         [id, text, actorId, now]
       );
+      await forgetWords(c, id);
     });
   }
 
@@ -322,10 +334,7 @@ export class AgentMemories {
   ): Promise<Changed> {
     return await this.change(actorId, id, now, async (c) => {
       await c.query("DELETE FROM agent_memories WHERE id = $1", [id]);
-      await c.query(
-        "UPDATE tool_approvals SET args = '{}' WHERE id = $1 AND tool = 'remember'",
-        [id]
-      );
+      await forgetWords(c, id);
     });
   }
 

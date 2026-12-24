@@ -88,7 +88,8 @@ export class PostgresAgentPages {
       ['agentMemories', async ({ person, params }) => await memories.list(person.id, checked('agentMemories', params).agentId)],
       ['editAgentMemory', async ({ person, params, now }) => {
         const p = checked('editAgentMemory', params)
-        await memories.edit(person.id, p.id, p.text, now)
+        const { conversationId, keptBy } = await memories.edit(person.id, p.id, p.text, now)
+        this.changed(keptBy, conversationId)
       }],
       ['removeAgentMemory', async ({ person, params, now }) => {
         const { conversationId, keptBy } = await memories.remove(person.id, checked('removeAgentMemory', params).id, now)

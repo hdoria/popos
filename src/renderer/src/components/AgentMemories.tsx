@@ -263,13 +263,16 @@ const OneMemory = ({
   );
 };
 
-// Of one agent, or of every one this person sees. `hit`: the words searched for.
+// Of one agent, or of every one this person sees. `hit`: the words searched for, and `none` what to say when no memory
+// has them.
 export const AgentMemories = ({
   agentId,
   hit,
+  none,
 }: {
   agentId?: string;
   hit?: (memory: { text: string }) => boolean;
+  none?: ReactNode;
 }): ReactNode => {
   const [rev, setRev] = useState(0);
   const read = useCallback(
@@ -282,45 +285,58 @@ export const AgentMemories = ({
     return <Waiting answer={answer} />;
   }
   const { memories, more } = answer.value;
-  if (memories.length === 0) {
-    return <p className="muted small">{L("ui.agentMemories.none")}</p>;
+  const found = memories.filter((m) => hit?.(m) ?? true);
+  if (found.length === 0) {
+    return none ?? <p className="muted small">{L("ui.agentMemories.none")}</p>;
   }
   return (
     <>
       <ul className="agent-memories">
-        {memories
-          .filter((m) => hit?.(m) ?? true)
-          .map((m) => (
-            <OneMemory
-              key={m.id}
-              memory={m}
-              named={agentId === undefined}
-              onChanged={() => {
-                setRev((n) => n + 1);
-              }}
-            />
-          ))}
+        {found.map((m) => (
+          <OneMemory
+            key={m.id}
+            memory={m}
+            named={agentId === undefined}
+            onChanged={() => {
+              setRev((n) => n + 1);
+            }}
+          />
+        ))}
       </ul>
       {more && <p className="muted small">{L("ui.agentMemories.more")}</p>}
     </>
   );
 };
 
-// On the Memory page, after what the person wrote for themselves.
+// On the Memory page, after what the person wrote for themselves, of which `found` says whether any has the `words`
+// searched for. When nothing has them, the page says so once.
 export const MemoriesOfAgents = ({
+  found,
   hit,
   shown,
+  words,
 }: {
+  found: boolean;
   hit: (memory: { text: string }) => boolean;
   shown: boolean;
-}): ReactNode =>
-  shown &&
-  serves("agentMemories") && (
+  words: string;
+}): ReactNode => {
+  const none =
+    words === "" ? undefined : (
+      <p className="read-empty">
+        {L("ui.memory.noMemoryWith")} “{words}”.
+      </p>
+    );
+  if (!shown || !serves("agentMemories")) {
+    return found ? null : none;
+  }
+  return (
     <section className="read-group">
       <h2>
         {L("ui.agentMemories.title")}
         <span>{L("ui.agentMemories.lead")}</span>
       </h2>
-      <AgentMemories hit={hit} />
+      <AgentMemories hit={hit} none={none} />
     </section>
   );
+};
