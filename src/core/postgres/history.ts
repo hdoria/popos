@@ -21,6 +21,7 @@ import { L } from '../../shared/lang'
 import type { Conversation, Message, MessageHit, Person, PersonAccess, Role } from '../../shared/types'
 import { snippetOf } from '../message-snippet'
 import { attachmentAt, attachmentData, withAttachments } from './attachment-store'
+import { withReactions } from './reaction-store'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
 import { historyLimit, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
@@ -73,7 +74,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     const all = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${threadSummaryColumn('$3', '$4')} FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page, r.person.id, r.limit])).rows.map(toMessage)
     const shown = pageFor(r, conv, all)
     // Past the history limit, to a member, there's nothing more to read.
-    return { messages: await withAttachments(c, shown), since: shown.length < all.length ? 0 : since }
+    return { messages: await withReactions(c, await withAttachments(c, shown)), since: shown.length < all.length ? 0 : since }
   })
 }
 
@@ -93,7 +94,7 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
     )
     const [start, ...replies] = result.rows.map(toMessage)
     if (!start) return []
-    return withAttachments(c, pageFor(r, conv, [start, ...replies.reverse()]))
+    return withReactions(c, await withAttachments(c, pageFor(r, conv, [start, ...replies.reverse()])))
   })
 }
 

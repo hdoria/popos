@@ -506,6 +506,22 @@ export const messageAttachments = pgTable(
   ]
 )
 
+// 0068: a person's reactions to a message (src/shared/reactions.ts).
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    emoji: text('emoji').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.personId, t.emoji] }),
+    check('message_reactions_emoji_check', sql.raw('((length(emoji) >= 1) AND (length(emoji) <= 16))')),
+    index('message_reactions_by_person').on(t.personId)
+  ]
+)
+
 const PROPOSAL_TOOLS = ['create_channel', 'service_propose'] as const
 
 // 0009, 0057: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
