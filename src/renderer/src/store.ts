@@ -86,12 +86,13 @@ import { asReacted, forgetReactions, noteReactions, withReactions } from './reac
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
+import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToView, viewToHash } from './address'
+import { hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -1353,6 +1354,10 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 
 export async function start(): Promise<void> {
   window.tucano.onNavigate((id, thread) => {
+    // A notice can outlive what it was about: whoever left that conversation stays where they are.
+    if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
+      return
+    }
     navigate({ kind: 'conversation', id })
     if (thread) openThread(thread)
   })
@@ -1386,8 +1391,12 @@ export async function start(): Promise<void> {
     window.addEventListener('hashchange', () => {
       if (!state.ready) return
       const view = stillThere(hashToView(location.hash), state)
+      const thread = hashToThread(location.hash)
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
+      if (view && thread !== undefined) {
+        openThread(thread)
+      }
     })
   }
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
@@ -1427,6 +1436,7 @@ export async function start(): Promise<void> {
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
     const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
+    const besides = web ? (hashToThread(location.hash) ?? '') : thread
     const current = snap.postgres && s.view?.kind === 'conversation' ? stillThere(s.view, snap) : s.view
     const view: View = current ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : chatStart(snap.conversations))
     return recheckReports({
@@ -1440,7 +1450,7 @@ export async function start(): Promise<void> {
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
-      ...(view === resume && view.kind === 'conversation' && thread ? { panel: { kind: 'thread' as const, id: thread } } : {}),
+      ...(view === there && view.kind === 'conversation' && besides !== '' ? { panel: { kind: 'thread' as const, id: besides } } : {}),
       agents: snap.agents,
       conversations: snap.conversations,
       summaryFloor: snap.postgres?.summaryFloor,
@@ -1469,6 +1479,7 @@ export async function start(): Promise<void> {
       former: snap.former ?? []
     })
   })
+  void refreshPush()
   // On a server, whose clock is its own: where this person is, for whatever goes by their day.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (snap.zone !== undefined && zone && snap.zone !== zone) updateSettings({ timeZone: zone })

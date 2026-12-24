@@ -409,6 +409,8 @@ export const COUNTED: Record<Method, boolean> = {
   setMyLanguage: false,
   setMyFold: false,
   setMyTyping: false,
+  webPush: false,
+  setWebPush: false,
   setWorkspacePicture: false
 }
 

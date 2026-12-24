@@ -2,7 +2,7 @@
 
 The owner and administrators decide which addresses outside the server agents may reach. The server checks the list itself, before each request leaves. A model can't change the list, skip it or approve anything past it.
 
-The screen is **People and roles**, in **Allowed destinations**, under the connectors. The rule is in `src/shared/destinations.ts`, and what the server does with it in `src/core/postgres/destinations.ts`. Migration `0081_allowed_destinations.sql` creates the table.
+The screen is **People and roles**, in **Allowed destinations**, under the connectors. The rule is in `src/shared/destinations.ts`, and what the server does with it in `src/core/postgres/destinations.ts`. Migration `0082_allowed_destinations.sql` creates the table.
 
 ## The list
 
@@ -29,7 +29,7 @@ Two people who change the list at the same time don't undo each other: the secon
 
 Agents on this server have no other way out: none searches or opens a web page, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
 
-These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
+These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
 
 The list says which names may be asked for. It doesn't replace [the check of the server's network](postgres-connectors.md#the-servers-network): an allowed name that leads inside is still refused.
 

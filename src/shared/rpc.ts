@@ -8,6 +8,7 @@ import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
+import type { PushLevel } from './push'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
@@ -558,6 +559,10 @@ export interface Api {
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
+  // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
+  // subscribes with; and to change it, with what the browser gave, or 'off'.
+  webPush: () => { level: PushLevel; publicKey: string }
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
