@@ -36,7 +36,10 @@ if (process.argv[2] === "auth") {
 }
 const codex = process.argv[2] === "app-server";
 const grok = process.env.GROK_AUTH_PATH;
-if (process.argv[2] === "models") process.exit(0);
+if (process.argv[2] === "models") {
+  console.log("You are logged in with grok.com.");
+  process.exit(0);
+}
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const results = {
   "config/read": { layers: [{ name: { type: "sessionFlags" } }] }, "configRequirements/read": { requirements: null },

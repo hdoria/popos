@@ -25,7 +25,9 @@ export const PROMPT = "prompt.json";
 
 export const roundArgs = (round: PlanRound, home: string): string[] => [
   "--no-auto-update",
-  ..."--output-format streaming-messages-json".split(" "),
+  ..."--output-format streaming-messages-json --include-partial-messages".split(
+    " "
+  ),
   "--model",
   round.model,
   ..."--reasoning-effort low".split(" "),
@@ -54,8 +56,11 @@ export const MACHINE = [
   "/etc/grok/requirements.toml",
 ];
 
-// It looks at the account, says the models it has, and leaves.
+// It looks at the account, renews a sign-in near its end, says whether anyone
+// is signed in and the models it has, and leaves.
 export const LOOK = ["models"];
+export const isSignedIn = (said: string): boolean =>
+  /^You are logged in /mu.test(said);
 export const SIGN_IN = ["login", "--device-auth"];
 export const SIGN_OUT = ["logout"];
 
@@ -235,7 +240,11 @@ function failureOf(error: string): PlanFailure {
   }
   const status = Number(/(?<="http_status": )\d{3}\b/u.exec(error)?.[0]);
   if (status === 401) {
-    return "signed-out";
+    // It tried to renew the sign-in and could not just now. It says so, and
+    // keeps it.
+    return error.includes("Authentication is temporarily unavailable")
+      ? "unavailable"
+      : "signed-out";
   }
   if (status >= 400 && status < 500) {
     return status === 429 ? "limit" : "rejected";
@@ -254,6 +263,8 @@ export class GrokOutput {
   private readonly offered: ReadonlySet<string>;
   private started = false;
   private tokens = 0;
+  // The model has begun, and isn't asked again before it ends.
+  answering = false;
 
   constructor(round: PlanRound) {
     this.at = standIn(round);
@@ -268,6 +279,11 @@ export class GrokOutput {
     switch (event.type) {
       case "system": {
         return event.subtype === "init" ? this.opened(event) : undefined;
+      }
+      case "stream_event": {
+        this.answering =
+          isRecord(event.event) && event.event.type !== "message_stop";
+        return undefined;
       }
       case "assistant": {
         return isRecord(event.message)

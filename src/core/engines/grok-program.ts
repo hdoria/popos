@@ -15,6 +15,7 @@ import {
   grokEnvironment,
   GrokOutput,
   grokPage,
+  isSignedIn,
   LOOK,
   MACHINE,
   PROMPT,
@@ -23,9 +24,10 @@ import {
   SIGN_IN,
   SIGN_OUT,
 } from "./grok-round";
-import { UNSURE } from "./plan-program";
+import { hasSignIn } from "./plan-folders";
+import { answerOf, UNSURE } from "./plan-program";
 import type { PlanProgram, Run, SignInPage } from "./plan-program";
-import type { PlanAnswer, PlanRound } from "./plan-round";
+import type { PlanAnswer, PlanFailure, PlanRound } from "./plan-round";
 import { ToolLists } from "./tool-list";
 
 const PAGE_MS = 200;
@@ -46,6 +48,34 @@ async function launch(
   const child = await run.launch(args, grokEnvironment(run), still);
   child.end();
   return child;
+}
+
+// Whether it says someone is signed in. Any use of it renews a sign-in near its
+// end first, and ended half way it would lose it. This one asks no model.
+async function looked(run: Run): Promise<boolean> {
+  const child = await launch(run, LOOK, { [CONFIG]: grokConfig(run) });
+  const read = async (): Promise<string> => {
+    let said = "";
+    for await (const line of child.lines) {
+      said += `${line}\n`;
+    }
+    await child.exited;
+    return said;
+  };
+  return isSignedIn(await run.whole(child, read()));
+}
+
+// Why its sign-in can't be used now, if it can't. With one it could not renew,
+// Grok would ask its model with none at all, over and over.
+async function unusable(run: Run): Promise<PlanFailure | undefined> {
+  // It says how it was before it renewed it: the second look sees what came of
+  // the first.
+  if ((await looked(run)) || (await looked(run))) {
+    return undefined;
+  }
+  return (await hasSignIn(path.join(run.account, CREDENTIAL)))
+    ? "unavailable"
+    : "signed-out";
 }
 
 async function ask(
@@ -70,13 +100,14 @@ async function ask(
     round.still
   );
   const output = new GrokOutput(round);
-  for await (const line of child.lines) {
-    const answer = output.line(line);
-    if (answer !== undefined) {
-      return answer;
-    }
-  }
-  return output.ended();
+  const lines = child.lines[Symbol.asyncIterator]();
+  return await answerOf(run, child, {
+    answering: () => output.answering,
+    next: async () => {
+      const line: IteratorResult<string, unknown> = await lines.next();
+      return line.done === true ? output.ended() : output.line(line.value);
+    },
+  });
 }
 
 export function grokProgram(
@@ -86,10 +117,10 @@ export function grokProgram(
   const lists = new ToolLists();
   return {
     answer: async (round, run) => {
-      // Any use of it renews a sign-in near its end first, and ended half way
-      // it would lose it. So one that asks its model nothing goes ahead.
-      const ahead = await launch(run, LOOK, { [CONFIG]: grokConfig(run) });
-      await run.whole(ahead, ahead.exited);
+      const reason = await unusable(run);
+      if (reason !== undefined) {
+        return { ok: false, reason };
+      }
       if (round.tools.length === 0) {
         return await ask(round, run, undefined);
       }

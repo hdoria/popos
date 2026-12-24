@@ -16,6 +16,8 @@ const NONE = "0";
 // Of an account whose one sign-in is being moved. No account's name has a dot.
 const MOVING = ".moving";
 
+const EMPTY = "{}".length;
+
 const drop = async (folder: string): Promise<void> => {
   await rm(folder, { force: true, recursive: true });
 };
@@ -34,6 +36,16 @@ async function kindOf(at: string): Promise<"file" | "folder" | undefined> {
     }
     throw error;
   }
+}
+
+// Whether a program's sign-in is there: a file of its own with something in it.
+// Grok writes an empty record over one that is over.
+export async function hasSignIn(at: string): Promise<boolean> {
+  if ((await kindOf(at)) !== "file") {
+    return false;
+  }
+  const { size } = await lstat(at);
+  return size > EMPTY;
 }
 
 // Leaves there only the files it names: whatever else a program wrote, or was
@@ -115,7 +127,7 @@ export class PlanFolders {
     const lost = await Promise.all(
       accounts.map(async ({ credential, id, signedInAt }) => {
         const at = path.join(this.current(id), credential);
-        return signedInAt !== null && (await kindOf(at)) !== "file" ? [id] : [];
+        return signedInAt !== null && !(await hasSignIn(at)) ? [id] : [];
       })
     );
     return lost.flat();

@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1705,6 +1706,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const before = await server();
       const lost = await before.connect("Claude Hugo");
       await before.connect("Claude Popcode");
+      const over = await before.connectAtPage("Grok Hugo", "xai");
       await sql.query(
         "UPDATE ai_accounts SET status = 'limited', limited_until = $2 WHERE id = $1",
         [lost, Date.now() + 3_600_000]
@@ -1718,11 +1720,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ".credentials.json"
         )
       );
+      // As Grok leaves one it learned is over.
+      writeFileSync(
+        path.join(inForce(path.join(dir, "ai-accounts", over)), "auth.json"),
+        "{}"
+      );
       const after = await server();
       const { accounts } = await after.ai.settings(owner);
       expect(accounts.map(({ name, state }) => [name, state])).toStrictEqual([
         ["Claude Hugo", "signed-out"],
         ["Claude Popcode", "ready"],
+        ["Grok Hugo", "signed-out"],
       ]);
     }, 60_000);
 
