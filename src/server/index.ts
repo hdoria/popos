@@ -15,6 +15,7 @@ import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
+import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
@@ -45,7 +46,9 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
+import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
+import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { PostgresCompanySignIn } from '../core/postgres/company-sign-in'
@@ -147,7 +150,7 @@ const internal = (() => {
     return refuseToStart(error)
   }
 })()
-// The SMTP server that sends the sign-in codes (docs/server.md). None: nobody signs in by email here.
+// The SMTP server that sends the sign-in codes and the invites (docs/server.md). None: nobody signs in by email here.
 const mail = (() => {
   try {
     return mailConfig(process.env)
@@ -171,7 +174,8 @@ function kept(name: string, make: () => string): string {
   return readFileSync(file, 'utf8').trim()
 }
 // The address people open: TUCANO_URL behind a proxy (https://ana.example.com), else where it listens.
-const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}`).replace(/\/+$/, '')
+const site = process.env.TUCANO_URL?.replace(/\/+$/u, '') ?? ''
+const publicUrl = site === '' ? `http://${host === '0.0.0.0' || host === '::' ? 'localhost' : host}:${port}` : site
 
 // One-time codes that sign a device in as a person (pair-codes.ts).
 const pairCodes = new PairCodes(join(dataDir, 'pair-codes.json'))
@@ -880,12 +884,23 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
-  servePeople(postgresChat, pool, pairing, service.accounts)
+  serveMessageEdits(postgresChat, pool)
+  serveTyping(postgresChat, pool)
   signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {
-    emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })
+    emails = startEmails(pool, {
+      brand: product,
+      installationId: database.installation.id,
+      invited: () => postgresChat?.tell({ type: 'invites' }),
+      key,
+      mail,
+      people: postgresPeople,
+      site: openSite(site),
+      told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId)
+    })
     serveMyEmail(postgresChat, emails.mine, product)
   }
+  servePeople(postgresChat, pool, pairing, service.accounts, emails?.invites)
   company = new PostgresCompanySignIn(pool, {
     callback: `${publicUrl}${COMPANY_CALLBACK}`,
     providers: new OidcProviders({ fetch: remoteFetch({ internal, maxBytes: PROVIDER_MAX_BYTES }), internal }),

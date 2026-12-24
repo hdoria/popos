@@ -126,7 +126,7 @@ The server queues the events after commit. Each current reader gets one `convers
 
 ## Differences from SQLite
 
-- The new keeper isn't sent an inbox notification ("You look after a group now"): the inbox currently lists questions, tool proposals and documents awaiting review. The line in the channel and `keptAt` on the conversation tell them.
+- The new keeper isn't sent an inbox notification ("You look after a group now"): the inbox currently lists questions, tool proposals, documents awaiting review and [messages to read](postgres-notices.md). The line in the channel and `keptAt` on the conversation tell them.
 - [Routines](postgres-routines.md) check current access before posting. Deleting their destination removes the routines.
 - Opening a channel set aside to everyone is refused. On SQLite it opens, and then no one can bring it back.
 - A [restore](postgres-restore.md) can hand a channel to the named successor only if that person still reads it in the copy. If the keeper is gone, the longest-standing active reader takes over. The same fallback applies when a keeper leaves the installation. Nobody gains access.

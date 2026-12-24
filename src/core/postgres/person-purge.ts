@@ -8,7 +8,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
+  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -21,7 +21,7 @@ async function clearPersonalItems(db: Tx, id: string): Promise<void> {
 // Ordinary removal keeps the DM transcript. A later purge can also cover older removals.
 export async function clearPrivateContext(c: PoolClient, id: string): Promise<void> {
   const db = drizzleOn(c)
-  await db.update(conversations).set({ summary: null, summaryAt: null }).where(ownDms(id))
+  await db.update(conversations).set({ summary: null, summaryAt: null, summaryThrough: null }).where(ownDms(id))
   await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
     FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
   await clearPersonalItems(db, id)
@@ -52,6 +52,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
   await db.delete(readState).where(eq(readState.personId, id))
   await db.delete(unread).where(eq(unread.personId, id))
+  await db.delete(messageNotices).where(eq(messageNotices.personId, id))
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.

@@ -84,6 +84,8 @@ export const NEEDS: Record<Method, Need> = {
   markRead: 'anyone',
   snapshot: 'anyone',
   artifactText: 'anyone',
+  editMessage: 'anyone',
+  deleteMessage: 'anyone',
   sendMessage: 'anyone',
   react: 'anyone',
   typing: 'anyone',
@@ -395,6 +397,7 @@ export const NEEDS: Record<Method, Need> = {
   connectHarness: 'owner', // the desktop's: its config files are the owner's
   harnessNoticeSeen: 'anyone',
   joinedNoticeSeen: 'anyone',
+  readNotices: 'anyone',
   removePerson: 'target',
   setRole: 'target',
   setPersonEmail: 'target', // admins write members' (the owner, admins' too), never the owner's
@@ -439,6 +442,7 @@ export const NEEDS: Record<Method, Need> = {
   checkAiProvider: 'anyone',
   removeAiProvider: 'anyone',
   setAiDefault: 'anyone',
+  setAiLimit: 'anyone',
   connectAiAccount: 'anyone',
   signInAiAccount: 'anyone',
   myAiAccounts: 'anyone',
@@ -460,6 +464,7 @@ export const NEEDS: Record<Method, Need> = {
   setMyTheme: 'anyone',
   setMyLanguage: 'anyone',
   setMyFold: 'anyone',
+  setMyTyping: 'anyone',
   setWorkspacePicture: 'admin',
   leave: 'anyone', // one's own access (the owner is refused in the core)
   setTelegramToken: 'owner', // the phone is the owner's

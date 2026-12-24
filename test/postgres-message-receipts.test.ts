@@ -62,6 +62,8 @@ describe('the rule of a message sent again', () => {
     expect(resend({ messageId: 'm1', contentHash: hash }, hash)).toEqual({ kind: 'sent', messageId: 'm1' })
     expect(resend({ messageId: null, contentHash: hash }, hash)).toEqual({ kind: 'sent', messageId: null })
     expect(resend({ messageId: 'm1', contentHash: hash }, contentHash({ text: 'outra' }))).toEqual({ kind: 'conflict' })
+    // Its author edited or deleted it since: nothing says what was sent, and the send still writes nothing.
+    expect(resend({ messageId: 'm1', contentHash: null }, hash)).toStrictEqual({ kind: 'sent', messageId: 'm1' })
   })
 
   it('takes an id of 1 to 100 visible characters, and refuses at the door one too long or of another type', () => {

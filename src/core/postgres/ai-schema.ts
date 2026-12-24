@@ -173,3 +173,33 @@ export const aiUsage = pgTable(
     ),
   ]
 );
+
+// 0070: the month's limit in tokens, and what was used in each month
+// (ai-limit.ts). No row in the first: no limit.
+export const aiLimit = pgTable(
+  "ai_limit",
+  {
+    singleton: boolean("singleton").primaryKey().default(true),
+    tokens: bigint("tokens", { mode: "number" }).notNull(),
+  },
+  () => [
+    check("ai_limit_singleton_check", sql.raw("singleton")),
+    check("ai_limit_tokens_check", sql.raw("(tokens >= 0)")),
+  ]
+);
+export const aiMonths = pgTable(
+  "ai_months",
+  {
+    month: text("month").primaryKey(),
+    tokens: bigint("tokens", { mode: "number" }).notNull(),
+    held: bigint("held", { mode: "number" }).notNull().default(0),
+  },
+  () => [
+    check(
+      "ai_months_month_check",
+      sql.raw("(month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'::text)")
+    ),
+    check("ai_months_tokens_check", sql.raw("(tokens >= 0)")),
+    check("ai_months_held_check", sql.raw("(held >= 0)")),
+  ]
+);

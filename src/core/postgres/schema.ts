@@ -119,7 +119,9 @@ export const invites = pgTable(
     usedBy: text('used_by').references(() => people.id),
     joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false),
     // 0060: whom it is for, when whoever made it said so.
-    email: text('email')
+    email: text('email'),
+    // 0073: whether the message with it left. null: none was asked for.
+    emailed: boolean('emailed')
   },
   (t) => [
     check('invites_email_check', sql.raw('(((length(email) >= 3) AND (length(email) <= 254)) AND (email = lower(email)))')),
@@ -162,6 +164,8 @@ export const conversations = pgTable(
     agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
     summary: text('summary'),
     summaryAt: int8('summary_at'),
+    // 0071: the last message the AI service read for it. None: written by hand.
+    summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
     owner: text('owner').references(() => people.id),
@@ -171,6 +175,7 @@ export const conversations = pgTable(
   (t) => [
     check('conversations_archived_check', sql.raw(`((NOT archived) OR ((kind = 'channel'::text) AND closed AND (NOT pair)))`)),
     check('conversations_agent_ids_check', sql.raw(`((cardinality(agent_ids) = 0) OR ((kind = 'channel'::text) AND (NOT pair)))`)),
+    check('conversations_summary_through', sql.raw('((summary_through IS NULL) OR (summary IS NOT NULL))')),
     check('conversations_dm_summary', sql.raw(`(((summary IS NULL) AND (summary_at IS NULL)) OR ((kind = 'dm'::text) AND (summary IS NOT NULL) AND (summary_at IS NOT NULL) AND (length(summary) <= 20000)))`)),
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
     check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
@@ -211,9 +216,15 @@ export const messages = pgTable(
     threadSummaryUntil: int8('thread_summary_until'),
     threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
-    seq: int8('seq').notNull().generatedAlwaysAsIdentity()
+    seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
+    // 0071: its author changed its words, or deleted it. A deleted one has none.
+    editedAt: int8('edited_at'),
+    deletedAt: int8('deleted_at'),
+    // Whether it named an agent when it was sent, from its first edit on.
+    sentWithHandles: boolean('sent_with_handles')
   },
   (t) => [
+    check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -243,6 +254,23 @@ export const unread = pgTable(
     messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' })
   },
   (t) => [primaryKey({ columns: [t.personId, t.messageId] }), index('unread_by_message').on(t.messageId)]
+)
+
+// 0072: a message that calls a person by name, or answers in a thread they follow (notices.ts).
+export const messageNotices = pgTable(
+  'message_notices',
+  {
+    personId: text('person_id').notNull().references(() => people.id),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    why: text('why', { enum: ['mention', 'reply'] }).notNull(),
+    readAt: int8('read_at')
+  },
+  (t) => [
+    primaryKey({ columns: [t.personId, t.messageId] }),
+    check('message_notices_why_check', sql.raw(`(why = ANY (ARRAY['mention'::text, 'reply'::text]))`)),
+    index('message_notices_by_message').on(t.messageId),
+    index('message_notices_unread').on(t.personId).where(sql.raw('(read_at IS NULL)'))
+  ]
 )
 
 export const routines = pgTable(
@@ -386,7 +414,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -468,7 +496,8 @@ export const messageReceipts = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull(),
     messageId: text('message_id').references(() => messages.id, { onDelete: 'set null' }),
-    contentHash: text('content_hash').notNull(),
+    // 0071: none once the message was edited or deleted.
+    contentHash: text('content_hash'),
     at: int8('at').notNull()
   },
   (t) => [
@@ -623,7 +652,7 @@ export const agentQuestions = pgTable(
   },
   (t) => [
     unique('agent_questions_reply_id_key').on(t.replyId),
-    check('agent_questions_question_check', sql.raw('((length(question) >= 1) AND (length(question) <= 300))')),
+    check('agent_questions_question_check', sql.raw(`(((length(question) >= 1) AND (length(question) <= 300)) OR ((question = ''::text) AND (status = 'cancelled'::text)))`)),
     check('agent_questions_choices_check', sql.raw(`((jsonb_typeof(choices) = 'array'::text) AND (jsonb_array_length(choices) <= 4))`)),
     check('agent_questions_decisions_check', sql.raw(`((jsonb_typeof(decisions) = 'array'::text) AND ((jsonb_array_length(decisions) >= 1) AND (jsonb_array_length(decisions) <= 4)))`)),
     check('agent_questions_answers_check', sql.raw(`((answers IS NULL) OR ((decisions IS NOT NULL) AND (jsonb_typeof(answers) = 'array'::text) AND (jsonb_array_length(answers) = jsonb_array_length(decisions))))`)),
@@ -645,7 +674,7 @@ export { wikiSources, wikiInstructions } from './wiki-sources-schema'
 export { wikiChanges } from './wiki-changes-schema'
 export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
-export { aiAccounts, aiConnections, aiDefault, aiUsage } from './ai-schema'
+export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(
@@ -670,7 +699,8 @@ export const connectorAccess = pgTable(
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
-const EMAIL_KINDS = ['sign-in', 'confirm', 'changed'] as const
+// 0073 added 'invite'.
+const EMAIL_KINDS = ['sign-in', 'confirm', 'changed', 'invite'] as const
 const ADDRESS_LENGTH = '((length(email) >= 3) AND (length(email) <= 254))'
 
 export const personEmails = pgTable(
@@ -734,6 +764,10 @@ export const emailOutbox = pgTable(
     email: text('email').notNull(),
     expiresAt: int8('expires_at').notNull(),
     id: text('id').primaryKey(),
+    // 0073
+    inviteId: text('invite_id').references(() => invites.hash, {
+      onDelete: 'cascade',
+    }),
     kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
     lang: text('lang').notNull(),
     nextAt: int8('next_at').notNull(),
@@ -749,12 +783,21 @@ export const emailOutbox = pgTable(
     ),
     check(
       'email_outbox_check',
-      sql.raw("((kind = 'changed'::text) = (code_id IS NULL))")
+      sql.raw(
+        "((kind = ANY (ARRAY['sign-in'::text, 'confirm'::text])) = (code_id IS NOT NULL))"
+      )
+    ),
+    check(
+      'email_outbox_invite_check',
+      sql.raw("((kind = 'invite'::text) = (invite_id IS NOT NULL))")
     ),
     index('email_outbox_next').on(t.nextAt),
     index('email_outbox_by_code')
       .on(t.codeId)
       .where(sql.raw('(code_id IS NOT NULL)')),
+    uniqueIndex('email_outbox_by_invite')
+      .on(t.inviteId)
+      .where(sql.raw('(invite_id IS NOT NULL)')),
   ]
 )
 
@@ -782,7 +825,7 @@ export const emailLimits = pgTable(
   ]
 )
 
-// 0070: signing in with the company's account (docs/adr/0014).
+// 0074: signing in with the company's account (docs/adr/0014).
 export const companySignIn = pgTable(
   'company_sign_in',
   {

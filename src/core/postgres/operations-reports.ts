@@ -6,6 +6,7 @@ import { L } from '../../shared/lang'
 import type { Params, Result } from '../../shared/rpc'
 import { OK_STATUSES } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
+import { monthlyLimit } from './ai-limit'
 import { drizzleOn, type Tx } from './drizzle'
 import { historyLimit } from './opening'
 import { Refusal } from './refusal'
@@ -146,7 +147,7 @@ export class PostgresReports {
         SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' ELSE 'summaries' END AS what,
                count(*)::int AS calls, sum(tokens) AS tokens
           FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now} GROUP BY 1`)
-      return { ...monthlyUsage(period, result.rows), others: otherUsage(others.rows) }
+      return { ...monthlyUsage(period, result.rows), others: otherUsage(others.rows), limit: await monthlyLimit(db, now) }
     })
   }
 

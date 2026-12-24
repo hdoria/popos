@@ -17,6 +17,7 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
+import { dropInviteEmails } from './invite-email'
 import { setEmail } from './person-emails'
 import { INVITE_COLUMNS, openInviteFor } from './invite-rows'
 import type { InviteRow } from './invite-rows'
@@ -285,6 +286,7 @@ export class PostgresPeople {
       const meant = made?.email
       const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
       if (spent.rowCount !== 1) return 'invalid'
+      await dropInviteEmails(c, [invite.hash])
       // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
       // member could undo the owner's invite by opening one of their own.
       if (typeof meant === 'string') {

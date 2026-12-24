@@ -8811,7 +8811,7 @@
       "count": 4
     },
     "curly": {
-      "count": 128
+      "count": 124
     },
     "import/consistent-type-specifier-style": {
       "count": 23
@@ -8823,7 +8823,7 @@
       "count": 11
     },
     "no-nested-ternary": {
-      "count": 4
+      "count": 3
     },
     "no-sequences": {
       "count": 1
@@ -8837,14 +8837,11 @@
     "no-use-before-define": {
       "count": 2
     },
-    "prefer-destructuring": {
-      "count": 1
-    },
     "prefer-named-capture-group": {
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 15
+      "count": 10
     },
     "typescript/dot-notation": {
       "count": 6
@@ -8859,7 +8856,7 @@
       "count": 1
     },
     "typescript/no-non-null-assertion": {
-      "count": 13
+      "count": 9
     },
     "typescript/no-unnecessary-type-conversion": {
       "count": 1
@@ -8882,14 +8879,11 @@
     "unicorn/consistent-function-scoping": {
       "count": 1
     },
-    "unicorn/escape-case": {
-      "count": 1
-    },
     "unicorn/no-array-reverse": {
       "count": 3
     },
     "unicorn/no-array-sort": {
-      "count": 2
+      "count": 1
     },
     "unicorn/no-negated-condition": {
       "count": 1
@@ -8899,9 +8893,6 @@
     },
     "unicorn/prefer-export-from": {
       "count": 1
-    },
-    "unicorn/prefer-string-replace-all": {
-      "count": 3
     },
     "unicorn/switch-case-braces": {
       "count": 23
@@ -9621,7 +9612,7 @@
       "count": 22
     },
     "typescript/return-await": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-boolean-expressions": {
       "count": 21
@@ -9684,7 +9675,7 @@
   },
   "src/core/postgres/dm-summaries.ts": {
     "curly": {
-      "count": 9
+      "count": 8
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -21143,7 +21134,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 13
+      "count": 12
     },
     "no-use-before-define": {
       "count": 19
@@ -21176,7 +21167,7 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 8
+      "count": 7
     },
     "typescript/no-non-null-assertion": {
       "count": 2
@@ -27092,10 +27083,10 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/dot-notation": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-confusing-void-expression": {
       "count": 13
@@ -27116,7 +27107,7 @@
       "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 5
+      "count": 4
     },
     "typescript/promise-function-async": {
       "count": 7
@@ -27125,7 +27116,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 11
+      "count": 10
     },
     "typescript/strict-void-return": {
       "count": 3

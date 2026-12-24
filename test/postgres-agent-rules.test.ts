@@ -149,7 +149,7 @@ describe('the AI service', () => {
       [json(200, { status: 'failed', error: { code: 'server_error', message: `boom ${KEY}` } }), { ok: false, reason: 'unavailable' }],
       [json(200, 'not json at all'), { ok: false, reason: 'unavailable' }],
       [json(429, { error: { message: 'slow down' } }), { ok: false, reason: 'rate-limited' }],
-      [json(500, { error: { message: 'oops' } }), { ok: false, reason: 'unavailable' }],
+      [json(500, { error: { message: 'oops' } }), { ok: false, reason: 'unavailable', unbilled: true }],
       [json(401, { error: { message: `Incorrect API key provided: ${KEY}` } }), { ok: false, reason: 'rejected' }],
       [json(400, { error: { message: 'Unsupported model' } }), { ok: false, reason: 'rejected' }],
       [{ status: 200, json: async () => Promise.reject(new Error(`bad body with ${KEY}`)) }, { ok: false, reason: 'unavailable' }]

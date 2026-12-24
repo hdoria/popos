@@ -297,15 +297,19 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator(FIELD).fill('@li')
     await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
     await say(owner, '@lia qual o resumo de hoje?')
-    const answered = async (page: Page) => {
+    const answered = async (page: Page, read = async (): Promise<void> => {}) => {
       // The sender sees the response card, another reader sees the thread link.
       await page.locator(page === owner ? '.thread-reply__main' : 'button.thread-link').click()
       const thread = page.locator('.side-panel--thread')
       await expect.poll(() => thread.innerText()).toMatch(/Resposta simulada para: Ana Ficticia:[\s\S]{0,20}@lia\s*qual o resumo de hoje\?/)
+      await read()
       await page.keyboard.press('Escape')
       await thread.waitFor({ state: 'detached' })
     }
-    await answered(owner)
+    // The answer called the owner in that thread, and the open thread reads it.
+    await answered(owner, async () => {
+      await expect.poll(() => ownerWatch.methods.has('readNotices')).toBe(true)
+    })
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await answered(member)
@@ -386,9 +390,9 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
-    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
-    // The agent's page asks these, and only of the owner here.
-    const page = ['peopleAndRoles', 'connections', 'docs']
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
+    // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
+    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

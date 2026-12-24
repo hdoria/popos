@@ -12,7 +12,7 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, toast, useStore, youPerson } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
@@ -30,7 +30,7 @@ import { MyEmailRow } from './MyEmail'
 import { MyNameForm } from './MyNameForm'
 import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
-import { Card, LanguagePicker, Page, ServerPictureRow } from './Pages'
+import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
@@ -153,6 +153,23 @@ export function PeopleRolesPage(): ReactNode {
   )
 }
 
+// ---------- when I am writing ----------
+
+// Whether the others see when I am writing (docs/postgres-typing.md).
+function TypingRow(): ReactNode {
+  const shown = useStore((s) => s.settings.typingHidden !== true)
+  return (
+    <div className="key-row">
+      <Icon name="edit" />
+      <div className="grow">
+        <strong>{L('ui.typingLine.showMine')}</strong>
+        <p className="muted small">{L('ui.typingLine.showMineLead')}</p>
+      </div>
+      <Toggle label={L('ui.typingLine.showMine')} on={shown} onChange={(on) => { setMyTyping(!on) }} />
+    </div>
+  )
+}
+
 // ---------- my name ----------
 
 // The profile's own picture and form (MyPictureRow, MyNameForm), each while this server answers it.
@@ -167,6 +184,7 @@ function ProfileCard(): ReactNode {
       {name && <MyNameForm me={me} />}
       {serves('myEmail', 'askMyEmail', 'confirmMyEmail') && <MyEmailRow key={me.id} personId={me.id} />}
       {serves('myCompanyAccount', 'linkCompanyAccount', 'unlinkCompanyAccount') && onPostgres() && <MyCompanyAccountRow key={`company-${me.id}`} />}
+      {serves('typing', 'setMyTyping') && <TypingRow />}
     </Card>
   )
 }
@@ -378,12 +396,27 @@ function PersonRolesDialog({ access, person, roles, onClose }: { access: AccessV
 
 // ---------- invites ----------
 
+// Whom this server is emailing the invite to, for the window with its link.
+const emailed = (to: string, mail: PendingInvite['mail']) => (mail === undefined ? {} : { email: { mail, to } })
+
+// What became of the email with this invite. One that wasn't sent has its own mark, and here what to do about it.
+const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => {
+  if (expired || mail === undefined) {
+    return ''
+  }
+  if (mail === 'failed') {
+    return renews ? L('ui.invite.mailFailedHow') : ''
+  }
+  return mail === 'sent' ? L('ui.invite.mailSent') : L('ui.invite.mailWaiting')
+}
+
 function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: AccessView; invites: PendingInvite[]; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
   // A permission check must never turn a scoped draft into an unrestricted invitation.
   const [making, setMaking] = useState<{ access: AccessView; mayScope: boolean } | null>(null)
   const canCreate = canIssue && serves('invitePerson')
   const now = Date.now()
   const mayHandle = (i: PendingInvite): boolean => i.role === 'member' || abilities(access).inviteAdmins
+  const renews = (i: PendingInvite): boolean => mayHandle(i) && canIssue && i.canRenew !== false && serves('renewInvite')
   return (
     <Card
       title={L('ui.peopleRoles.invites')}
@@ -408,12 +441,13 @@ function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: 
                     {i.about && <span className="muted"> · {i.about}</span>}
                     {i.email !== undefined && <span className="muted"> · {i.email}</span>}
                   </span>
-                  <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : '', inTeams(i.teams)].filter(Boolean).join(' · ')}</span>
+                  <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : '', inTeams(i.teams), mailLine(i, renews(i))].filter(Boolean).join(' · ')}</span>
                 </div>
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
                   <span className="tag">{roleLabel(i.role)}</span>
-                  {mayHandle(i) && <InviteActions invite={i} canRenew={canIssue && i.canRenew !== false && serves('renewInvite')} />}
+                  {!i.expired && i.mail === 'failed' && <span className="tag tag--warn">{L('ui.invite.mailFailed')}</span>}
+                  {mayHandle(i) && <InviteActions invite={i} canRenew={renews(i)} />}
                 </div>
               </div>
             )
@@ -436,7 +470,7 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   const renew = (): void => {
     setBusy(true)
     void call('renewInvite', { id: invite.id }).then(
-      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about, undefined, invite.teams) }),
+      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about, undefined, invite.teams), ...emailed(invite.email ?? '', r.mail) }),
       retry
     )
   }
@@ -490,7 +524,7 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
     const grants = scoped ? scope.access : undefined
     const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
     void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }), ...(joins.length > 0 ? { teams: joins.map((t) => t.id) } : {}) }).then(
-      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label, joins.map((t) => t.name)) })),
+      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label, joins.map((t) => t.name)), ...emailed(email.trim(), r.mail) })),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
   }

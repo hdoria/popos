@@ -25,6 +25,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.checked': ['provider'],
   'ai.removed': ['provider'],
   'ai.default': ['provider', 'model'],
+  'ai.limit': ['tokens', 'was'],
   'ai.account_connected': ['name'],
   'ai.account_signed_in': ['name'],
   'ai.account_sign_in_undone': ['name'],
@@ -42,6 +43,9 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'company.connected': ['issuer']
 }
 
+// What the limit was and is: numbers, where every other kind shows text.
+const shows = (kind: string, value: unknown): boolean => typeof value === (kind === 'ai.limit' ? 'number' : 'string')
+
 // An invite target is a hash. Its renewal also carries the old hash in "from". Only person.role has public
 // "from" and "to" values. Never pass through arbitrary details, even for a known kind.
 function publicDetail(kind: string, raw: string | null): ActivityEntry['detail'] {
@@ -55,7 +59,7 @@ function publicDetail(kind: string, raw: string | null): ActivityEntry['detail']
     return
   }
   if (!detail || typeof detail !== 'object') return
-  if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && typeof value === 'string'))
+  if (texts) return Object.fromEntries(Object.entries(detail).filter(([key, value]) => texts.includes(key) && shows(kind, value)))
   if (routine) return 'scope' in detail && (detail.scope === 'me' || detail.scope === 'channel') ? { scope: detail.scope } : undefined
   if (kind === 'person.role') {
     if ('to' in detail && isRole(detail.to)) return { to: detail.to, ...('from' in detail && isRole(detail.from) ? { from: detail.from } : {}) }

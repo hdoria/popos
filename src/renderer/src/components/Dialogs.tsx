@@ -646,9 +646,9 @@ const messagesFor = (q: string, conversationId?: string): Promise<MessageHit[]> 
     e instanceof Error && /busy/.test(e.message) ? new Promise<MessageHit[]>((done) => setTimeout(() => done(call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch(() => [])), 600)) : []
   )
 function searchRevision(s: State, id?: string): string | null {
-  if (!id) return s.docsRev + '/' + s.wikiRev
+  if (!id) return s.docsRev + '/' + s.wikiRev + '/' + s.messagesRev
   if (onPostgres() && !s.conversations.some(c => c.id === id)) return null
-  return id + '/' + conversationRevision(id)
+  return id + '/' + conversationRevision(id) + '/' + s.messagesRev
 }
 export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean } {
   // Invalidate results on a change of audience, even with the search box still open.
