@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeOidc } from "./helpers/fake-oidc";
+import { withoutFirstSetup } from "./helpers/first-setup";
 
 const LATE = 120_000;
 const SHOTS = process.env.COMPANY_SHOTS ?? "";
@@ -132,6 +133,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
     await server.start({
       TUCANO_CONNECTOR_INTERNAL_ORIGINS: provider.issuer,
     });
+    await withoutFirstSetup(server.admin);
     browser = await chromium.launch({ headless: true });
   }, 300_000);
 

@@ -26,7 +26,7 @@ const KEPT: Record<string, string[]> = {
   // Feedback and usage data go to the people who make Tucano, who wrote these in their own voice
   'the upstream people': [
     'ui.feedback.feedbackForThePeopleWhoMake', 'ui.feedback.itGoesStraightToThePeople', 'ui.pages.talkToThePeopleWhoMakeTucano', 'ui.settingsStructure.helpImproveTucano',
-    'ui.intro.helpImproveTucano', 'ui.leve.leveSettings.helpImproveTucano', 'ui.usageSetting.helpImproveTucano', 'ui.usageSetting.todayWeBarelyKnowHowTucano',
+    'ui.intro.helpImproveTucano', 'ui.leve.leveSettings.helpImproveTucano', 'ui.usageSetting.helpImproveTucano',
     'ui.usageSetting.willYouHelpUsImproveTucano', 'ui.intro.everythingChannelsApprovals'
   ],
   // Names other systems show: the GitHub App, the iPhone app, the system's permission and firewall

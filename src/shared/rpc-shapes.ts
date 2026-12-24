@@ -11,6 +11,7 @@ import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
+import { SKINS } from './skins'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
@@ -20,8 +21,6 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
   snapshot: {},
   artifactText: { id: 's' },
-  editMessage: { messageId: 's', text: 's' },
-  deleteMessage: { messageId: 's' },
   sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', sharePersonalDocs: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
   typing: { conversationId: 's', threadId: 's?', opened: 'b?' },
@@ -30,6 +29,10 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   runSteps: { ids: 'S' },
   stepOutput: { messageId: 's', stepId: 's' },
   stopRun: { messageId: 's' },
+  editMessage: { messageId: 's', text: 's' },
+  showVersion: { messageId: 's', n: 'n' },
+  deleteMessage: { messageId: 's' },
+  archiveThread: { rootId: 's', archived: 'b' },
   cancelRequest: { id: 's' },
   retryRun: { messageId: 's', note: 's?' },
   continueRun: { messageId: 's' },
@@ -107,6 +110,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   installDesktop: {},
   desktopPermissions: {},
   addConnector: { input: 'o' },
+  updateConnector: { id: 's', patch: 'o' },
   removeConnector: { id: 's' },
   reconnectConnector: { id: 's' },
   setConnectorToken: { id: 's', token: 's' },
@@ -185,6 +189,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveSkill: { skill: 'o', expectedAt: 'n?' },
   localSkills: {},
   linkSkill: { source: 's', agents: 'S' },
+  linkSkills: { sources: 'S', agents: 'S' },
   importSkill: { name: 's', data: 's' },
   decideSkill: { id: 's', approve: 'b' },
   restoreSkill: { skillId: 's', versionId: 'n', expectedAt: 'n?' },
@@ -382,6 +387,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   connectionTools: { id: 's' },
   setConnectionAccess: { id: 's', agentId: 's', level: '[none,read,write]' },
   setMyTheme: { theme: '[system,light,dark]' },
+  setMySkin: { skin: `[${SKINS.join(',')}]` },
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
@@ -399,6 +405,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   answerDecision: { messageId: 's', index: 'n', answer: 'o|null' },
   submitDecisions: { messageId: 's', answers: 'a?' },
   cancelQuestion: { messageId: 's' },
+  muteReach: { messageId: 's', on: 'b' },
   watchRoutine: { id: 's', on: 'b' },
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
