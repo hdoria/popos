@@ -43,6 +43,7 @@ import type { PostgresChat } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
+import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
@@ -679,6 +680,12 @@ export class PostgresChatPages {
     if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
     if (appearance?.paused === true) {
       snap.settings.paused = true
+    }
+    if (me?.role === 'owner' && snap.postgres) {
+      const setup = await firstSetup(this.pool, person.id, agents.service === 'available')
+      if (setup) {
+        snap.postgres.firstSetup = setup
+      }
     }
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)

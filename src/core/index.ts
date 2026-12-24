@@ -4685,6 +4685,8 @@ const api: Handlers = {
   setMyLanguage: postgresOnly,
   setMyFold: postgresOnly,
   setMyTyping: postgresOnly,
+  firstSetup: postgresOnly,
+  putOffFirstSetup: postgresOnly,
   setWorkspacePicture: postgresOnly,
   // Leaving on one's own: gone now, with what was theirs alone. Their own line closes a moment after
   // the answer, so the app hears that it worked.

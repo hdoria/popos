@@ -30,6 +30,7 @@ import { type ChatDelivery, conversationAt, conversationEvents, type PostgresCha
 import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
+import { beginFirstSetup } from './first-setup'
 import { matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
@@ -167,8 +168,10 @@ export class PostgresAgents {
 
   // A new agent, by whoever may manage agents. `handle`: what @ calls it by; unset, made from its name. `wiki`:
   // whether it reads the team wiki; unset, it doesn't. `ai`: the provider and model it answers through; unset, the
-  // installation's default. `testing`: seen only by whoever manages agents until release().
-  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; testing?: boolean } & AskedIdentity, now = Date.now()): Promise<Agent> {
+  // installation's default. `first`: the installation's first agent, asked for by its owner (first-setup.ts). Asked
+  // again from another tab or device, it answers with the agent already here and makes no other.
+  // `testing`: seen only by whoever manages agents until release().
+  async create(actorId: string, p: { name: unknown; handle?: unknown; wiki?: unknown; ai?: unknown; first?: unknown; testing?: boolean } & AskedIdentity, now = Date.now()): Promise<Agent> {
     const name = agentName(p.name)
     const handle = agentHandle(p.handle, name)
     const { role, look, effort, instructions } = identityOf(p)
@@ -179,6 +182,13 @@ export class PostgresAgents {
       await shareAdministration(c)
       await this.manager(c, actorId)
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
+      if (p.first === true) {
+        const { agentId } = (await beginFirstSetup(c, actorId)) ?? refuseAgent('not-allowed')
+        const there = await activeAgent(c, agentId)
+        if (there) {
+          return { record: there, out: [] }
+        }
+      }
       await checkIdentity(c, name, handle, 'create')
       await this.mayUse(c, ai, undefined)
       const row = (
