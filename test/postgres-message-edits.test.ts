@@ -1096,6 +1096,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(s.calls).toHaveLength(1);
       }, 60_000);
 
+      it("refuses more words than an agent takes while one is still to answer, or to try again", async () => {
+        const { dm } = await desk();
+        const long = "a".repeat(AGENT_LIMITS.input + 1);
+        const most = "b".repeat(AGENT_LIMITS.input);
+        // What sending as much is told.
+        const tooLong = await refusal(send(boss, dm, long));
+        expect(tooLong).not.toBe("ok");
+        await send(boss, dm, "Takes the only turn");
+        const busy = await called(1);
+        const queued = await send(boss, dm, "Short");
+        await expect(refusal(edit(boss, queued, long))).resolves.toBe(tooLong);
+        await expect(row(queued)).resolves.toMatchObject({
+          edited: false,
+          text: "Short",
+        });
+        await expect(refusal(edit(boss, queued, most))).resolves.toBe("ok");
+        busy.answer(text("Done"));
+        const call = await called(2);
+        expect(call.sent).toContain(most);
+        call.answer(text(""));
+        await s.settle();
+        const failed = await replyTo(queued);
+        expect(failed?.status).toBe("failed");
+        // No agent is on its way to it: the words are only the conversation's, and can't be sent to one again.
+        await expect(refusal(edit(boss, queued, long))).resolves.toBe("ok");
+        await expect(
+          refusal(boss.call("retryAgentReply", { id: failed?.id }))
+        ).resolves.toBe(tooLong);
+        expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
       it("doesn't call one an edit put in another's place, nor for a file left without words", async () => {
         const { agent, dm } = await desk();
         const { agent: twin } = await desk();

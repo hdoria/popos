@@ -28,6 +28,8 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 
 Editar com o mesmo texto não muda nada, e a página não recebe aviso. Apagar de novo também não. Uma mensagem sem texto só pode existir se tiver foto ou arquivo: sem eles, o servidor pede para apagar.
 
+Enquanto um agente ainda vai responder à mensagem, ou está respondendo, o texto novo tem o mesmo limite do envio a um agente (`AGENT_LIMITS.input`), e a recusa é a mesma. Depois disso pode passar dele, mas aí a resposta não pode ser tentada de novo nem continuada.
+
 Quando a mesma pessoa edita em dois aparelhos ao mesmo tempo, fica o último texto que chegou. Uma edição que chega depois da remoção é recusada.
 
 O reenvio de uma mensagem cuja confirmação se perdeu usa o mesmo identificador e não grava nada: a mensagem continua como está agora, editada ou apagada.

@@ -105,6 +105,16 @@ import { transaction } from './transaction'
 // and apply the same input budget to the task body when enqueuing and dispatching it.
 const agentInput = (text: string, channelTask: boolean): string => channelTask ? text.replace(/^@\S+ /, '') : text
 
+// Whether a person's message, as it is now, is over what an agent takes: an edit can make it longer than when it was sent.
+export async function tooLongForAgents(c: PoolClient, messageId: string, limit: number = AGENT_LIMITS.input): Promise<boolean> {
+  const { rows: [m] } = await c.query<{ text: string; task: boolean }>(
+    `SELECT m.text, v.kind = 'channel' AND EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id AND r.client_id LIKE 'task %') AS task
+       FROM messages m JOIN conversations v ON v.id = m.conversation_id WHERE m.id = $1 AND m.author_kind = 'person'`,
+    [messageId]
+  )
+  return m !== undefined && agentInput(m.text, m.task).length > limit
+}
+
 export interface AgentRepliesOptions {
   // What agents answer through: one service, or whatever each agent's choice names (ai-services.ts). Unset, agents
   // don't answer and people go on talking.
@@ -345,6 +355,9 @@ export class AgentReplies implements ChatAgents {
       if (child) {
         if (child.retry_note !== direction) refuseAgent('invalid')
         return
+      }
+      if (await tooLongForAgents(c, parent.request_id, this.limits.input)) {
+        refuseAgent('too-long')
       }
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)

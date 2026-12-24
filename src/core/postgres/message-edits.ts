@@ -8,7 +8,11 @@
 import type { Pool, PoolClient } from "pg";
 
 import { AdministrationRefusal } from "../../shared/administration";
-import { agentsMentioned, mentionedHandles } from "../../shared/agents";
+import {
+  agentsMentioned,
+  mentionedHandles,
+  refuseAgent,
+} from "../../shared/agents";
 import { L } from "../../shared/lang";
 import type {
   Conversation,
@@ -19,6 +23,7 @@ import type {
 import { withoutGoal } from "../job-goal";
 import { visibleAt } from "../message-routing";
 import { permissionsIn, shareAdministration } from "./administration";
+import { tooLongForAgents } from "./agent-replies";
 import { ownerIdIn, presentPerson } from "./agents";
 import { withAttachments } from "./attachment-store";
 import { setAsideError } from "./channel-keeping";
@@ -174,6 +179,17 @@ async function uncall(
   return ended;
 }
 
+// An agent still on its way to the message takes no more than a send lets through: the rest would be cut in silence.
+async function refuseTooLong(c: PoolClient, message: Own): Promise<void> {
+  const { rowCount } = await c.query(
+    "SELECT 1 FROM agent_replies WHERE request_id = $1 AND status IN ('pending', 'running') LIMIT 1",
+    [message.id]
+  );
+  if ((rowCount ?? 0) > 0 && (await tooLongForAgents(c, message.id))) {
+    refuseAgent("too-long");
+  }
+}
+
 // Its new words. Undefined when they are the ones it has: nothing changed, and nobody hears of it.
 async function rewrite(
   c: PoolClient,
@@ -195,12 +211,14 @@ async function rewrite(
     `UPDATE messages SET text = $2, edited_at = $3, sent_with_handles = coalesce(sent_with_handles, $4) WHERE id = $1`,
     [message.id, text, now, mentionedHandles(message.text).length > 0]
   );
+  // Only a channel's agents are called by name.
+  const ended =
+    conversation.kind === "channel" || text === ""
+      ? await uncall(c, message, text, now)
+      : [];
+  await refuseTooLong(c, message);
   return {
-    // Only a channel's agents are called by name.
-    ended:
-      conversation.kind === "channel" || text === ""
-        ? await uncall(c, message, text, now)
-        : [],
+    ended,
     summary: await forgetPrivateSummary(c, conversation.id, message, false),
   };
 }
