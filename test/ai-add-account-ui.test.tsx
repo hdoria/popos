@@ -467,6 +467,28 @@ describe("AI accounts, added from one button", () => {
     await settle();
   });
 
+  it("says an account was connected after its dialog was closed", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    const checked = later<{ plan?: string }>();
+    answers.finishAiAccount = async () => await checked.answer;
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await type(dialog()?.querySelector(".field input"), "page-code");
+    await act(async () => {
+      dialog()
+        ?.querySelector("form")
+        ?.dispatchEvent(new window.Event("submit", { bubbles: true }));
+    });
+    await click(button("Cancelar", dialog()));
+    expect(dialog()).toBeNull();
+    checked.give({ plan: "team" });
+    await settle();
+    expect(getState().toasts.at(-1)?.text).toMatch(
+      /^Assinatura conectada\. Conta de empresa: /u
+    );
+  });
+
   it("puts the focus on each screen it shows", async () => {
     const focused: Element[] = [];
     vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(
