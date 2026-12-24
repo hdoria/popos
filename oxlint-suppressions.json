@@ -27107,7 +27107,7 @@
       "count": 5
     },
     "typescript/dot-notation": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-confusing-void-expression": {
       "count": 13
@@ -54777,9 +54777,6 @@
   "test/server.test.ts": {
     "curly": {
       "count": 9
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 1
     },
     "no-await-in-loop": {
       "count": 9

@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createServer, type Server } from 'node:http'
+import { createServer, get } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { networkInterfaces } from 'node:os'
+import { text } from 'node:stream/consumers'
 import { describe, expect, it } from 'vitest'
 import { Forwarder, isPrivate } from '../src/server/forward'
-import { clientIp, decodedPath, Doors, doorOf, Limiter, MAX_FAILS, PAGE_HEADERS, sameOrigin, WINDOW_MS } from '../src/server/guard'
+import { clientIp, decodedPath, Doors, doorOf, Limiter, MAX_FAILS, PAGE_HEADERS, sameOrigin, visitorAddress, WINDOW_MS } from '../src/server/guard'
 import { vault } from '../src/server/vault'
 
 describe('the server vault', () => {
@@ -86,8 +89,19 @@ describe('passing services through on a private address', () => {
   }, 30_000)
 })
 
+const portOf = (server: Server): number => {
+  const at = server.address()
+  if (at === null || typeof at === 'string') {
+    throw new Error('not listening')
+  }
+  return at.port
+}
+
 describe('the server on the internet', () => {
-  const req = (headers: Record<string, string | string[]>, remoteAddress = '10.0.0.9') => ({ headers, socket: { remoteAddress } }) as never
+  const req = (headers: Record<string, string | string[]>, remoteAddress = '10.0.0.9', localAddress = '10.0.0.1') => ({ headers, socket: { localAddress, remoteAddress } }) as never
+  // The address a visitor counts as, on a machine with these four of its own.
+  const from = (address: string, env: Record<string, string>): string =>
+    visitorAddress(env, () => ['127.0.0.1', '::1', '172.20.0.3', 'fe80::1'])(req({ 'x-forwarded-for': '203.0.113.7' }, address))
 
   it('slows a guesser to nothing, one address at a time, and forgets after the window', () => {
     let now = 0
@@ -132,6 +146,9 @@ describe('the server on the internet', () => {
     expect(src).toMatch(/doors\.fail\('join', ip\)/)
     // Opening an invite's page with a code that lets no one in counts too (the page shows nothing of the team then).
     expect(src).toMatch(/if \(!info\.role\) doors\.fail\('join', ip\)/)
+    // Both doors count the address the settings say, not the one the visitor claims.
+    expect(src).toMatch(/const addressOf = visitorAddress\(process\.env\)\n/u)
+    expect(src).toMatch(/const ip = addressOf\(req\)\n/u)
   })
 
   it("takes the proxy's word for the address only when told to", () => {
@@ -139,6 +156,60 @@ describe('the server on the internet', () => {
     expect(clientIp(r, true)).toBe('203.0.113.7') // the one the proxy itself added
     expect(clientIp(r, false)).toBe('127.0.0.1') // without a proxy, the header is the asker's own word
     expect(clientIp(req({}, '127.0.0.1'), true)).toBe('127.0.0.1')
+  })
+
+  // Every address of 127.0.0.0/8 is this machine: a program here could ask from a new one on each guess.
+  it('counts all of loopback as one address', () => {
+    for (const address of ['127.0.0.1', '127.0.0.2', '::ffff:127.9.9.9']) {
+      expect(clientIp(req({}, address), false)).toBe('127.0.0.1')
+      expect(clientIp(req({}, address), true)).toBe('127.0.0.1')
+    }
+    expect(clientIp(req({}, '128.0.0.1'), false)).toBe('128.0.0.1')
+  })
+
+  it("doesn't take this machine's word for the address when the proxy runs elsewhere", () => {
+    const behind = { TUCANO_TRUST_PROXY: '1', TUCANO_PROXY_ELSEWHERE: '1' }
+    const asked = ['172.20.0.2', '::ffff:172.20.0.2', '127.0.0.1', '127.0.0.2', '::ffff:127.0.0.3', '::1', '172.20.0.3', '::ffff:172.20.0.3', 'fe80::1%eth0']
+    // The first two are the proxy, in its own container. The rest are here, and one visitor among them all.
+    expect(asked.map((address) => from(address, behind))).toStrictEqual(['203.0.113.7', '203.0.113.7', ...asked.slice(2).map(() => '127.0.0.1')])
+    // An interface that is down isn't in this machine's list, and still answers it: from and to the same address.
+    const down = req({ 'x-forwarded-for': '203.0.113.7' }, '172.17.0.1', '172.17.0.1')
+    expect(visitorAddress(behind, () => ['127.0.0.1'])(down)).toBe('127.0.0.1')
+    // A proxy on this same machine asks from loopback, and is the one to believe.
+    expect(from('127.0.0.1', { TUCANO_TRUST_PROXY: '1' })).toBe('203.0.113.7')
+    // Where it runs says nothing of whether to believe it.
+    expect(from('172.20.0.2', { TUCANO_PROXY_ELSEWHERE: '1' })).toBe('172.20.0.2')
+  })
+
+  it("knows this machine's own addresses on a real connection, whichever way it comes in", async () => {
+    const read = visitorAddress({ TUCANO_TRUST_PROXY: '1', TUCANO_PROXY_ELSEWHERE: '1' })
+    const page = createServer((r, res) => {
+      res.end(read(r))
+    }).listen(0)
+    // From an address to itself, and from it to loopback: both are this machine asking.
+    const ask = async (host: string, localAddress?: string): Promise<string> => {
+      const asked = get({ headers: { 'x-forwarded-for': '203.0.113.7' }, host, localAddress, port: portOf(page), signal: AbortSignal.timeout(5000) })
+      const answer = await new Promise<IncomingMessage>((resolve, reject) => {
+        asked.once('response', resolve).once('error', reject)
+      })
+      return await text(answer)
+    }
+    try {
+      await once(page, 'listening')
+      const nets = Object.values(networkInterfaces()).flatMap((n) => n ?? [])
+      const own = nets.filter((n) => n.family === 'IPv4').map((n) => n.address)
+      // Windows lets nothing leave for loopback from another address.
+      const toLoopback = process.platform === 'win32' ? ['127.0.0.1'] : own
+      const answers = await Promise.all([
+        ...own.map(async (address) => await ask(address)),
+        ...toLoopback.map(async (address) => await ask('127.0.0.1', address)),
+        ...nets.filter((n) => n.address === '::1').map(async (n) => await ask(n.address))
+      ])
+      expect(own).toContain('127.0.0.1')
+      expect(new Set(answers)).toStrictEqual(new Set(['127.0.0.1']))
+    } finally {
+      page.close()
+    }
   })
 
   it("answers its own page, not a sibling subdomain's", () => {

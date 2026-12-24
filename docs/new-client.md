@@ -90,7 +90,7 @@ One [Caddy](https://caddyserver.com/docs/automatic-https) container answers on p
 
 Each server shares a network with the proxy and with no other installation. So one company's server can't reach another's, by name or by address, except through its public site like anyone else. It still reaches the internet, for the model providers and the connectors.
 
-The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. It doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
+The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. What connects from inside its own container, such as a [subscription's](server.md#subscriptions) program, counts as one visitor, whatever address it claims. Past that, it doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
 
 ### When the proxy stops
 

@@ -17,6 +17,7 @@ Activate the owner once, then sign a browser in:
 
 HTTPRoute: {{ .Values.gateway.path }}{{ with .Values.gateway.hostnames }} on {{ . | join ", " }}{{ end }}
 Keep config.TUCANO_URL at that address and config.TUCANO_TRUST_PROXY at "1".
+Without a sidecar proxy in the pod, set config.TUCANO_PROXY_ELSEWHERE to "1" too.
 {{- else }}
 
 Reach it locally:
