@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 
 import {
   ACCOUNT_NAME,
+  isPlanProvider,
   ofCompany,
   PLAN_PROVIDERS,
   PLANS,
@@ -22,9 +23,9 @@ import type {
   SignInFailure,
 } from "../../../shared/ai-accounts";
 import { AI_CATALOG } from "../../../shared/ai-providers";
-import type { KeyProvider } from "../../../shared/ai-providers";
+import type { AiProvider, KeyProvider } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
-import { ENGINE_LOGOS } from "../engine-logos";
+import { PROVIDER_LOGOS } from "../engine-logos";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { toast, useStore, youPerson } from "../store";
@@ -59,7 +60,6 @@ type Step =
 const LOOKS: Record<
   PlanProvider,
   {
-    logo: { hex: string; path: string } | undefined;
     rule: () => string;
     rules: () => string;
     // What may be in the way at a page that takes a code.
@@ -67,20 +67,16 @@ const LOOKS: Record<
   }
 > = {
   anthropic: {
-    logo: ENGINE_LOGOS.claude,
     pageHint: undefined,
     rule: () => L("ui.aiAccounts.rule"),
     rules: () => L("ui.aiAccounts.rules"),
   },
   openai: {
-    logo: ENGINE_LOGOS.codex,
     pageHint: () => L("ui.aiAccounts.deviceHint"),
     rule: () => L("ui.aiAccounts.ruleOpenai"),
     rules: () => L("ui.aiAccounts.rulesOpenai"),
   },
-  // No mark of xAI's has a license we could confirm (engine-logos.ts).
   xai: {
-    logo: undefined,
     pageHint: () => L("ui.aiAccounts.deviceHintXai"),
     rule: () => L("ui.aiAccounts.ruleXai"),
     rules: () => L("ui.aiAccounts.rulesXai"),
@@ -156,16 +152,21 @@ async function connectAs(
   }
 }
 
-function Mark({ provider }: { provider: PlanProvider }): ReactNode {
-  const { logo } = LOOKS[provider];
+// A provider's mark, or its initial, here and in the lists of accounts and
+// keys.
+export function Mark({ provider }: { provider: AiProvider }): ReactNode {
+  const logo = PROVIDER_LOGOS[provider];
+  const { name } = isPlanProvider(provider)
+    ? PLANS[provider]
+    : AI_CATALOG[provider];
   return (
     <span
       aria-hidden
-      className={`catalog__logo ${logo === undefined ? "ai-accounts__ink" : ""}`}
+      className={`catalog__logo ai-accounts__mark ${logo === undefined || logo.hex === "211E1B" ? "ai-accounts__ink" : ""}`}
       style={logo === undefined ? undefined : { background: `#${logo.hex}` }}
     >
       {logo === undefined ? (
-        <b>{PLANS[provider].name[0]}</b>
+        <b>{name[0]}</b>
       ) : (
         <svg fill="currentColor" height={20} viewBox="0 0 24 24" width={20}>
           <path d={logo.path} />

@@ -21,7 +21,7 @@ import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
-import { AiAccountDialog } from "./AiAccountDialog";
+import { AiAccountDialog, Mark } from "./AiAccountDialog";
 import { AiAccountList } from "./AiAccounts";
 import { KeyDialog } from "./AiKeyDialog";
 import { AiModelSelect } from "./AiModelSelect";
@@ -122,16 +122,19 @@ function Connection({
   const named = <span className="sr-only"> {provider}</span>;
   return (
     <div
-      className="table__row people-roles__role-row"
+      className="table__row people-roles__role-row ai-accounts__row"
       data-provider={c.provider}
     >
+      <Mark provider={c.provider} />
       <div className="person-row__who grow">
-        <strong>{provider}</strong>
+        <div className="ai-accounts__name">
+          <strong>{provider}</strong>
+          <span className={STATE[c.state].tone}>{STATE[c.state].label()}</span>
+        </div>
         <span className="muted small">{detailsOf(c)}</span>
         {hint !== undefined && <span className="small">{hint}</span>}
       </div>
       <div className="people-roles__actions">
-        <span className={STATE[c.state].tone}>{STATE[c.state].label()}</span>
         {c.state !== "unreadable" && (
           <button
             className="btn btn--sm"
@@ -158,15 +161,18 @@ function Connection({
         </button>
         {c.source === "settings" && (
           <button
-            className="btn btn--ghost btn--sm"
+            className="icon-btn"
             disabled={busy}
             onClick={() => {
               remove().catch(failed);
             }}
+            title={L("ui.aiProviders.remove")}
             type="button"
           >
-            {L("ui.aiProviders.remove")}
-            {named}
+            <Icon name="trash" />
+            <span className="sr-only">
+              {L("ui.aiProviders.remove")} {provider}
+            </span>
           </button>
         )}
       </div>
