@@ -12,6 +12,7 @@ import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
 import type { Method } from './rpc'
 import { SKINS } from './skins'
+import { CHANNEL_ANSWERS } from './types'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
@@ -58,6 +59,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deleteAgent: { id: 's' },
   setTopic: { id: 's', topic: 's' },
   setChannelMembers: { id: 's', agentIds: 'S' },
+  setChannelAnswers: { id: 's', answers: `[${CHANNEL_ANSWERS.join(',')}]`, agentId: 's?' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?', testing: 'b?' },
@@ -363,6 +365,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setTeamGrants: { id: 's', addAgents: 'S', removeAgents: 'S', addChannels: 'S', removeChannels: 'S' },
   teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
+  teamBoards: {},
+  teamBoard: { team: 's' },
+  saveTeamCard: { team: 's', card: 'o', was: 'o?' },
+  moveTeamCard: { team: 's', id: 's', column: 's', before: 's?' },
+  removeTeamCard: { team: 's', id: 's' },
+  setTeamColumns: { team: 's', columns: 'a', was: 'a' },
   aiSettings: {},
   aiOptions: {},
   connectAiProvider: { provider: KEY_PROVIDER, key: 's' },

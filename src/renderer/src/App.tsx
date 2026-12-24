@@ -43,6 +43,10 @@ import { onPostgres, serves } from './served'
 import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
+const TeamBoardPage = lazy(async () => {
+  const m = await import('./components/TeamBoard')
+  return { default: m.TeamBoardPage }
+})
 const OrgPage = lazy(() => import('./components/OrgChart').then((m) => ({ default: m.OrgPage })))
 const ReportPage = lazy(() => import('./components/Report').then((m) => ({ default: m.ReportPage })))
 const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ default: m.SkillsPage })))
@@ -243,7 +247,7 @@ export function App(): ReactNode {
           )}
           {view.kind === 'wiki' && !tab && <WikiView />}
           {view.kind === 'org' && <OrgPage />}
-          {view.kind === 'board' && <BoardPage />}
+          {view.kind === 'board' && (view.team === undefined ? <BoardPage /> : <TeamBoardPage key={view.team} id={view.team} />)}
           {view.kind === 'settings' && serves('updateSettings') && <SettingsPage />}
           {view.kind === 'people' && peoplePageServed() && <PeopleRolesPage />}
           {view.kind === 'missions' && <MissionsPage />}

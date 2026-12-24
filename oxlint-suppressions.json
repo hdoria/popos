@@ -9461,7 +9461,7 @@
       "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -17226,7 +17226,7 @@
       "count": 21
     },
     "no-nested-ternary": {
-      "count": 107
+      "count": 106
     },
     "no-plusplus": {
       "count": 2
@@ -20251,7 +20251,7 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 2
+      "count": 1
     },
     "promise/always-return": {
       "count": 2

@@ -24,6 +24,10 @@ const unavailable = (): never => { throw new Refusal(L('core.index.thatReplyIsnt
 
 type Reader = { id: string; owner: boolean; floor: number }
 
+// A channel's lead that read a message and had nothing to add. No row of its
+// own, not even for whoever wrote: `usage` counts it with what nobody sees.
+const silent = sql`r.picked IS NOT NULL AND r.status = 'done' AND r.answer_id IS NULL`
+
 // Owners and administrators see every agent in history, including archived
 // authors (visibleAgents). Neither role opens a closed channel or anyone
 // else's DM. Agents cannot participate in conversations between two people.
@@ -53,7 +57,7 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
     LEFT JOIN ${agentQuestions} q ON q.reply_id = r.id AND q.requested_by = ${id}
       AND q.conversation_id = c.id AND q.agent_id = r.agent_id
     WHERE r.status IN ('done', 'failed', 'refused', 'cancelled') AND r.finished_at IS NOT NULL
-      AND (${select}) AND NOT c.pair
+      AND (${select}) AND NOT c.pair AND NOT (${silent})
       AND (answer.id IS NOT NULL OR (r.answer_id IS NULL AND r.requested_by = ${id}))
       AND (
         (c.kind = 'dm' AND c.name = r.agent_id AND r.requested_by = ${id}
@@ -144,9 +148,14 @@ export class PostgresReports {
          ORDER BY day, agent_id, model`)
       // Nobody's words and nobody's name: the installation's total by purpose, for whoever may read this page.
       const others = await db.execute<OtherUsageRow>(sql`
-        SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' ELSE 'summaries' END AS what,
-               count(*)::int AS calls, sum(tokens) AS tokens
-          FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now} GROUP BY 1`)
+        WITH calls AS (
+          SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' ELSE 'summaries' END AS what, tokens
+            FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now}
+          UNION ALL
+          SELECT 'leads', x.tokens FROM ${agentReplies} r JOIN ${replyReceipts} x ON x.reply_id = r.id
+           WHERE ${silent} AND r.finished_at BETWEEN ${starts[0]} AND ${now}
+        )
+        SELECT what, count(*)::int AS calls, sum(tokens) AS tokens FROM calls GROUP BY 1`)
       return { ...monthlyUsage(period, result.rows), others: otherUsage(others.rows), limit: await monthlyLimit(db, now) }
     })
   }

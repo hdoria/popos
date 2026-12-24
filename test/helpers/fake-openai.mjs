@@ -20,12 +20,12 @@ globalThis.fetch = async (input, init = {}) => {
     throw new Error('This test server reaches no one outside this machine')
   }
   const body = JSON.parse(init.body)
-  // Strict tools, several at once only where some just read. Only DMs may ask a question and summaries have no tools.
+  // Strict tools, several at once only where some just read. Only DMs may ask a question or propose a routine, and summaries have no tools.
   const names = (body.tools ?? []).map((t) => t.name)
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_task', ...reads].includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)
