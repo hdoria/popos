@@ -1521,7 +1521,7 @@
   "core.ai.accountNameTaken": "There is already an account called {name}. Choose another name.",
   "core.ai.accountCode": "The code wasn't accepted. Start again to get a new one.",
   "core.ai.accountBusy": "A sign-in to this account is already under way. Try again in a few minutes.",
-  "core.ai.signInElsewhere": "Another subscription is being signed in to on this server. Try again when that ends, in 10 minutes at most.",
+  "core.ai.signInElsewhere": "Another subscription is being signed in to on this server. Try again in a few minutes.",
   "core.ai.accountUnsure": "The sign-in couldn't be confirmed, and the account is as it was. Start again.",
   "core.ai.accountPrivate": "The subscription chosen here doesn't answer you. An administrator can choose another model in People and roles.",
   "core.ai.accountNotYours": "Only the person who signed in to this subscription can do that.",
