@@ -3,8 +3,7 @@
 // force is named by when it was recorded, and one being made has a folder
 // apart, which takes its place only once it is recorded. Whatever is given up
 // never touches what the account had. Nothing here opens a program's files.
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { isRecord } from "../ai/service";
@@ -16,6 +15,8 @@ const NONE = "0";
 
 // Of an account whose one sign-in is being moved. No account's name has a dot.
 const MOVING = ".moving";
+// Of an account that is past the first version, with something left of it.
+const PAST = ".past";
 
 const EMPTY = "{}".length;
 
@@ -126,6 +127,12 @@ export class PlanFolders {
         } catch (error) {
           told(error);
           unmoved.add(account.id).add(`${account.id}${MOVING}`);
+          return;
+        }
+        try {
+          await this.past(account);
+        } catch (error) {
+          told(error);
         }
       })
     );
@@ -134,6 +141,7 @@ export class PlanFolders {
         this.inForce.set(id, String(signedInAt));
       }
     }
+    const marks = new Set(accounts.map(({ id }) => `${id}${PAST}`));
     const left = async (account: string): Promise<void> => {
       const folder = path.join(this.dir, account);
       if (!accounts.some((a) => a.id === account)) {
@@ -152,10 +160,10 @@ export class PlanFolders {
     const folders = await readdir(this.dir);
     await Promise.all(
       folders
-        .filter((name) => !unmoved.has(name))
+        .filter((name) => !unmoved.has(name) && !marks.has(name))
         .map(async (name) => {
           try {
-            await left(await this.passed(name));
+            await left(name);
           } catch (error) {
             told(error);
           }
@@ -185,7 +193,10 @@ export class PlanFolders {
     const account = this.of(id);
     const moving = `${account}${MOVING}`;
     const folder = path.join(account, String(signedInAt));
-    if ((await kindOf(folder)) !== undefined) {
+    if (
+      (await kindOf(folder)) !== undefined ||
+      (await kindOf(`${account}${PAST}`)) !== undefined
+    ) {
       return;
     }
     if ((await kindOf(path.join(account, credential))) === "file") {
@@ -197,15 +208,17 @@ export class PlanFolders {
     }
   }
 
-  // One left from a move goes by another name first: if it can't be deleted, a
-  // later start would take it for a move to finish, and put it in force.
-  private async passed(name: string): Promise<string> {
-    if (!name.endsWith(MOVING)) {
-      return name;
-    }
-    const other = `${name.slice(0, -MOVING.length)}.${randomUUID()}`;
-    await rename(path.join(this.dir, name), path.join(this.dir, other));
-    return other;
+  // What is left of the first version, or of a move, beside a recorded sign-in:
+  // if it can't go, a later start would take it for a move to finish. A mark
+  // beside the account's folder says it is not, for as long as there is any. The
+  // mark is not in that folder, which may be what can't be written.
+  private async past({ credential, id }: Recorded): Promise<void> {
+    const account = this.of(id);
+    const olds = [path.join(account, credential), `${account}${MOVING}`];
+    const kinds = await Promise.all(olds.map(kindOf));
+    await (kinds.every((kind) => kind === undefined)
+      ? drop(`${account}${PAST}`)
+      : writeFile(`${account}${PAST}`, "", { mode: 0o600 }));
   }
 
   private of(account: string): string {
@@ -273,5 +286,6 @@ export class PlanFolders {
   async remove(account: string): Promise<void> {
     this.inForce.delete(account);
     await drop(this.of(account));
+    await drop(`${this.of(account)}${PAST}`);
   }
 }

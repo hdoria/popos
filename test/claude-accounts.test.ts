@@ -1403,21 +1403,41 @@ describe.runIf(unix)("signing in", () => {
       );
     });
 
-    it("never takes what stayed for a sign-in of the version before", async () => {
-      leaveAsBefore(path.join(folderOf(ONE), "7"), `${GOOD}one`);
-      leaveAsBefore(`${folderOf(ONE)}.moving`, `${GOOD}old`);
-      hold(`${folderOf(ONE)}.moving`);
-      const recorded = [{ ...of(ONE), signedInAt: 7 }];
-      await expect(host.open(recorded)).resolves.toStrictEqual([]);
-      const stayed =
-        readdirSync(path.join(dir, "accounts")).find((name) => name !== ONE) ??
-        "";
-      shut.push(path.join(dir, "accounts", stayed, "kept"));
-      expect(existsSync(shut.at(-1) ?? "")).toBeTruthy();
-      await rm(path.join(folderOf(ONE), "7"), { recursive: true });
-      await expect(host.open(recorded)).resolves.toStrictEqual([ONE]);
-      expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
-    });
+    it.each<[string, () => string]>([
+      [
+        "moved half way",
+        () => {
+          leaveAsBefore(`${folderOf(ONE)}.moving`, `${GOOD}old`);
+          return `${folderOf(ONE)}.moving`;
+        },
+      ],
+      [
+        "in the account's own folder",
+        () => {
+          leaveAsBefore(folderOf(ONE), `${GOOD}old`);
+          return folderOf(ONE);
+        },
+      ],
+    ])(
+      "never takes what stayed of the version before for a sign-in, %s",
+      async (_where, leave) => {
+        leaveAsBefore(path.join(folderOf(ONE), "7"), `${GOOD}one`);
+        const old = leave();
+        chmodSync(old, 0o500);
+        shut.push(old);
+        const recorded = [{ ...of(ONE), signedInAt: 7 }];
+        await expect(host.open(recorded)).resolves.toStrictEqual([]);
+        expect(existsSync(path.join(old, ".credentials.json"))).toBeTruthy();
+        // Then it can be used again, and the one in force is lost.
+        chmodSync(old, 0o700);
+        await rm(path.join(folderOf(ONE), "7"), { recursive: true });
+        await expect(host.open(recorded)).resolves.toStrictEqual([ONE]);
+        expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
+        // With nothing left of it, nothing says so any more.
+        await host.open(recorded);
+        expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([ONE]);
+      }
+    );
 
     it("keeps what came of the work when its folder can't go after it", async () => {
       const folders = new PlanFolders(path.join(dir, "accounts"));
