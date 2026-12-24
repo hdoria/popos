@@ -177,6 +177,26 @@ describe('the drafts of each account', () => {
     await same.draftFor('room').send(async (_t, _u, id) => (ids.push(id), true))
     expect(ids[1]).toBe(ids[0])
   })
+
+  // The server refuses the same id without the leave the first send carried, and the draft would keep asking with it.
+  it('after a reload, gives a new id to a send that no longer carries the leave to read personal documents', async () => {
+    you = 'elisa'
+    drafts.setComposerDraft('dm', 'resuma as minhas notas')
+    const ids: string[] = []
+    const deliver = async (_text: string, _uploads: unknown, id: string): Promise<boolean> => {
+      ids.push(id)
+      return false
+    }
+    await drafts.draftFor('dm').send(deliver, false, true)
+    drafts.keepForReload()
+    vi.resetModules()
+    const page = await import('../src/renderer/src/composer-drafts')
+    expect(page.composerDraft('dm')).toBe('resuma as minhas notas')
+    await page.draftFor('dm').send(deliver)
+    await page.draftFor('dm').send(deliver)
+    expect(ids[1]).not.toBe(ids[0])
+    expect(ids[2]).toBe(ids[1])
+  })
 })
 
 describe('the store sending a message', () => {
