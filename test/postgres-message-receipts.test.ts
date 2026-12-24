@@ -11,13 +11,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool, PoolClient } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { type ChatAgents, type ChatDelivery, PostgresChat, type SentMessage } from '../src/core/postgres/chat'
-import { contentHash, isClientId, resend } from '../src/core/postgres/message-receipts'
+import { contentHash, isClientId, RECEIPT_RETENTION_MS, resend } from '../src/core/postgres/message-receipts'
+import { pruneReceipts } from '../src/core/postgres/message-store'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
 import { answerRpc } from '../src/core/postgres/server-messages'
+import { PostgresChatPages } from '../src/server/postgres-chat'
 import { setLang } from '../src/shared/lang'
 import { limitError, paramsError } from '../src/shared/rpc-shapes'
 import type { Message } from '../src/shared/types'
@@ -328,5 +330,50 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
     expect(await chat.sendMessage({ id: ana }, params)).toBeUndefined()
     expect(await messagesIn(id)).toBe(0)
     expect((await sql.query('SELECT message_id FROM message_receipts WHERE client_id = $1', [params.clientId])).rows).toEqual([{ message_id: null }])
+  })
+
+  it('recognizes a send for its whole window, forgets it afterwards, and never forgets where a to-do went', async () => {
+    const { chat } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    const now = Date.now()
+    const send = async (clientId: string, at: number): Promise<Message | undefined> => await chat.sendMessage({ id: ana }, { clientId, conversationId: id, text: clientId }, at)
+    const late = await send('page-late', now - RECEIPT_RETENTION_MS - 1)
+    const last = await send('page-last-moment', now - RECEIPT_RETENTION_MS)
+    const board = await send('page-board', now - RECEIPT_RETENTION_MS * 10)
+    await sql.query("UPDATE message_receipts SET client_id = 'task board-1' WHERE message_id = $1", [board?.id])
+
+    await pruneReceipts(pool, now)
+
+    const left = await sql.query<{ client_id: string }>('SELECT client_id FROM message_receipts WHERE conversation_id = $1 ORDER BY client_id', [id])
+    expect(left.rows).toStrictEqual([{ client_id: 'page-last-moment' }, { client_id: 'task board-1' }])
+    // The messages stay. Within the window asking again answers with the first; past it, it is a new send.
+    const [again, anew] = [await send('page-last-moment', now), await send('page-late', now)]
+    expect(again?.id).toBe(last?.id)
+    expect(anew?.id).not.toBe(late?.id)
+    await chat.idle()
+    await expect(messagesIn(id)).resolves.toBe(4)
+  })
+
+  it('forgets old sends when the server starts and once a day after', async () => {
+    const { chat } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    const old = Date.now() - RECEIPT_RETENTION_MS - 1
+    const send = async (clientId: string): Promise<Message | undefined> => await chat.sendMessage({ id: ana }, { clientId, conversationId: id, text: clientId }, old)
+    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: alpha.identity.name } })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await send('page-before-start')
+      await pages.start()
+      await expect(receiptsIn(id)).resolves.toBe(0)
+      await send('page-while-running')
+      await expect(receiptsIn(id)).resolves.toBe(1)
+      vi.advanceTimersByTime(24 * 60 * 60_000)
+      await expect.poll(async () => await receiptsIn(id)).toBe(0)
+    } finally {
+      await pages.stop()
+      vi.useRealTimers()
+    }
   })
 })
