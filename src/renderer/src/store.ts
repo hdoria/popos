@@ -86,6 +86,7 @@ import { hashToView, viewToHash } from './address'
 
 import type { MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
+import { FELT_LOOK } from '../../shared/felt'
 export * from '../../shared/types'
 
 export type View =
@@ -1451,7 +1452,7 @@ export function conversationTitle(s: State, c: Conversation): string {
 // ---------- toasts ----------
 
 const TOAST_MS = 5_000
-const TOAST_EXIT_MS = 160 // the fade out, in styles.css
+const TOAST_EXIT_MS = 250 // the way out, in styles.css (--duration-fast)
 
 let toastSeq = 0
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
@@ -1700,8 +1701,10 @@ export function saveAgent(agent: Agent, channelIds: string[]): Promise<void> {
 }
 
 export function newAgentDraft(): Agent {
+  const id = crypto.randomUUID()
   return {
-    id: crypto.randomUUID(),
+    id,
+    ...FELT_LOOK,
     name: '',
     handle: '',
     role: '',

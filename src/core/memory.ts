@@ -11,7 +11,7 @@ import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, S
 import type { Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
-import { rank, rankMemories } from './memory-search'
+import { rank, rankMemories, recallMemories } from './memory-search'
 
 export { rankMemories } from './memory-search'
 
@@ -314,6 +314,13 @@ export class Memories {
   search(agent: Agent, query: string, limit = 5, people: string[] = [this.deps.db.ownerId()], conv?: Pick<Conversation, 'kind' | 'owner'>): Memory[] {
     const out = [splitForPrompt(this.about(people, conv)), splitForPrompt(this.notes(agent, conv))].flatMap((x) => x.searchable)
     return rankMemories(out, query, limit)
+  }
+
+  // The memories left out of this agent's prompt that the message it answers is about, so an old fact
+  // doesn't depend on the agent thinking of looking for it. Few, and none when nothing clearly matches.
+  recall(agent: Agent, message: string, people: string[] = [this.deps.db.ownerId()], conv?: Pick<Conversation, 'kind' | 'owner'>): Memory[] {
+    const parts = [splitForPrompt(this.about(people, conv)), splitForPrompt(this.notes(agent, conv))]
+    return recallMemories(parts.flatMap((x) => x.searchable), parts.flatMap((x) => x.prompt), message)
   }
 
   // The agent's own notes a reply in `conv` may read: the team's, and the private ones of whoever

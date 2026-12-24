@@ -12,7 +12,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('shares the routine entrance a
       const style = getComputedStyle(el)
       return { name: style.animationName, seconds: parseFloat(style.animationDuration) }
     }))
-    expect(await animations()).toEqual([{ name: 'cal-pop', seconds: 0.18 }, { name: 'cal-pop', seconds: 0.18 }])
+    expect(await animations()).toEqual([{ name: 'pop', seconds: 0.25 }, { name: 'pop', seconds: 0.25 }])
     await page.emulateMedia({ reducedMotion: 'reduce' })
     for (const animation of await animations()) expect(animation.seconds).toBeLessThanOrEqual(0.001)
   } finally { await browser.close() }
