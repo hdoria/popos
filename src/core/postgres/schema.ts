@@ -782,6 +782,47 @@ export const emailLimits = pgTable(
   ]
 )
 
+// 0070: signing in with the company's account (docs/adr/0014).
+export const companySignIn = pgTable(
+  'company_sign_in',
+  {
+    clientId: text('client_id').notNull(),
+    connectedAt: int8('connected_at').notNull(),
+    issuer: text('issuer').notNull(),
+    sealed: text('sealed'),
+    singleton: boolean('singleton').primaryKey().default(true),
+  },
+  () => [
+    check('company_sign_in_singleton_check', sql.raw('singleton')),
+    check(
+      'company_sign_in_issuer_check',
+      sql.raw('((length(issuer) >= 1) AND (length(issuer) <= 500))')
+    ),
+    check(
+      'company_sign_in_client_id_check',
+      sql.raw('((length(client_id) >= 1) AND (length(client_id) <= 500))')
+    ),
+  ]
+)
+
+export const companyAccounts = pgTable(
+  'company_accounts',
+  {
+    account: text('account'),
+    issuer: text('issuer').notNull(),
+    linkedAt: int8('linked_at').notNull(),
+    personId: text('person_id').primaryKey().references(() => people.id),
+    subject: text('subject').notNull(),
+  },
+  (t) => [
+    unique('company_accounts_issuer_subject_key').on(t.issuer, t.subject),
+    check(
+      'company_accounts_subject_check',
+      sql.raw('((length(subject) >= 1) AND (length(subject) <= 255))')
+    ),
+  ]
+)
+
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'

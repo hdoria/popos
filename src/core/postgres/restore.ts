@@ -9,7 +9,7 @@ import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, companyAccounts, companySignIn, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -124,6 +124,10 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.delete(emailLimits)
     await db.delete(knownBrowsers)
     await db.delete(personEmails)
+    // The company may sign in elsewhere by now, and an account there may be someone else's: the owner connects it again
+    // and each person links theirs.
+    await db.delete(companyAccounts)
+    await db.delete(companySignIn)
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
     const invites = await c.query('UPDATE invites SET revoked_at = $1, email = NULL WHERE used_at IS NULL AND revoked_at IS NULL', [now])

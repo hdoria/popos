@@ -48,6 +48,7 @@ import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenE
 import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
 import { narrowAccountsOf, removeAccountsOf } from './ai-account-owners'
+import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn } from './drizzle'
 import { keepTeams, teamsAsked, teamsOfInvite, teamsOnInvites } from './invite-teams'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
@@ -832,6 +833,7 @@ export class PostgresAdministration {
     const email = await emailOf(c, personId)
     const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
     await forgetEmailOf(c, personId)
+    await forgetCompanyAccount(c, personId)
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
     const invitesRevoked = [...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()

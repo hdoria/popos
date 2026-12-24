@@ -452,3 +452,9 @@
 .my-email__actions {
   flex-wrap: wrap;
 }
+
+/* Signing in with the company's account (components/CompanySignIn.tsx). */
+.company-sign-in {
+  flex-wrap: wrap;
+  border-bottom: 0;
+}

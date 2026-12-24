@@ -5,6 +5,7 @@
 // "|null" may also be null; "?" may be left out (or null).
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
+import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
@@ -335,6 +336,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   myEmail: {},
   askMyEmail: { email: 's' },
   confirmMyEmail: { code: 's' },
+  companySignIn: {},
+  connectCompanySignIn: { issuer: 's', clientId: 's', clientSecret: 's?' },
+  disconnectCompanySignIn: {},
+  myCompanyAccount: {},
+  linkCompanyAccount: {},
+  unlinkCompanyAccount: {},
   suspendPerson: { id: 's' },
   reactivatePerson: { id: 's' },
   teams: {},
@@ -448,6 +455,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   createInvite: { email: 254, about: 5_000, name: 200 },
   askMyEmail: { email: 254 },
   confirmMyEmail: { code: 100 },
+  connectCompanySignIn: { issuer: COMPANY_LIMITS.issuer, clientId: COMPANY_LIMITS.clientId, clientSecret: COMPANY_LIMITS.secret },
   invitePerson: { about: 500, email: 254, name: 200 },
   saveRole: { name: 200, wasName: 200 },
   saveTeam: { name: 200, wasName: 200 },

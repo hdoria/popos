@@ -174,6 +174,27 @@ When a message doesn't go, the log has a line that starts with `[email]` and the
 
 At most 3,000 sign-in codes go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
+## Signing in with the company's account
+
+The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
+
+1. In **Pessoas e papéis** (People and roles), under **Entrada pela empresa** (Company sign-in), choose **Conectar provedor** and copy the return address. It is `https://<your address>/sign-in/company/callback`, built from `TUCANO_URL`.
+2. In the provider, create a web application and register that address in it.
+3. Back in the dialog, paste the provider's address and the client's id and secret. The server asks the provider who it is before it keeps anything.
+4. Each person links their own account, in the same place, under **Você** (You).
+
+| Provider | Its address (issuer) |
+|---|---|
+| Google | `https://accounts.google.com` |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`, with the tenant's id and not `common` |
+| Okta | `https://<your org>.okta.com` |
+
+- **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
+- Whoever runs the provider can sign in as anyone who linked an account.
+- Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.
+- A provider inside your own network needs its origin in `TUCANO_CONNECTOR_INTERNAL_ORIGINS`, as a [connector](postgres-connectors.md) does.
+- When it fails, the log has `[server] company sign-in failed:` and the kind of failure: `client` is a wrong id or secret, `protocol` an answer that isn't OpenID Connect, `unreachable` and `timeout` a provider that is down. It never has the account or the code.
+
 ## Activating the owner
 
 An installation starts with no one in it. Activate its owner once, on the server, as the user that runs Tucano:
