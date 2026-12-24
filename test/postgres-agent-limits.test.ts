@@ -1,0 +1,276 @@
+// How long an answer goes on looking things up (docs/postgres-agents.md, "Limits of an answer that looks things up"),
+// on a real queue and PostgreSQL. The provider is the test's own, and looks something up for as long as it may.
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+import type { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import type { AgentService, ReplyRequest } from "../src/core/ai/service";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresWiki } from "../src/core/postgres/wiki";
+import { AGENT_LIMITS } from "../src/shared/agents";
+import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
+import {
+  cleanProof,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const { member, owner } = FIXTURE;
+const WIKI = ["wiki_index", "wiki_search", "wiki_read"];
+const ENDS = "look nothing more up";
+
+interface Options {
+  limits?: Partial<AgentLimits>;
+  // What it looks up in each call, from 1. A new thing every time, unless said.
+  query?: (n: number) => string;
+  // What happens while the provider has the call.
+  during?: (n: number, request: ReplyRequest) => Promise<unknown>;
+  // Asks for one more lookup even when there is none to ask for.
+  stubborn?: boolean;
+  tokens?: number;
+}
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "an answer that looks many things up, on PostgreSQL",
+  () => {
+    let root = "";
+    let alpha: ProofInstallation;
+    let pool: Pool;
+    let wiki: PostgresWiki;
+    let server: ReturnType<typeof agentChat> | undefined;
+    let made = 0;
+
+    beforeAll(async () => {
+      root = mkdtempSync(path.join(tmpdir(), "pg-agent-limits-"));
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      pool = await startInstallation(alpha);
+      wiki = new PostgresWiki(pool);
+    }, 300_000);
+
+    afterEach(async () => {
+      await server?.replies.stop();
+    });
+
+    afterAll(async () => {
+      await pool?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    // An agent that reads the wiki, someone's DM with it, and every call it made to the provider.
+    const setup = async (o: Options = {}) => {
+      const calls: { ends: boolean; tools: string[] }[] = [];
+      const service: AgentService = {
+        model: "test",
+        reply: async (request) => {
+          const n = calls.length + 1;
+          const tools = (request.tools ?? []).map((t) => t.name);
+          calls.push({ ends: request.instructions.includes(ENDS), tools });
+          await o.during?.(n, request);
+          const used = o.tokens === undefined ? {} : { tokens: o.tokens };
+          if (!tools.includes("wiki_search") && o.stubborn !== true) {
+            return { cut: false, ok: true, text: `Found ${n - 1}`, ...used };
+          }
+          return {
+            calls: [
+              {
+                arguments: JSON.stringify({ query: o.query?.(n) ?? `v${n}` }),
+                name: "wiki_search",
+              },
+            ],
+            continuation: { callId: `call_${n}`, items: [] },
+            cut: false,
+            ok: true,
+            text: "",
+            ...used,
+          };
+        },
+      };
+      server = agentChat(pool, {
+        limits: { ...o.limits },
+        revocations: revocationsOf(alpha),
+        service,
+      });
+      const { agents, chat, replies } = server;
+      await replies.start();
+      const handle = `limits-${(made += 1)}`;
+      const agent = await agents.create(owner, {
+        handle,
+        name: handle,
+        wiki: "read",
+      });
+      const dm = await agents.openDm(member, agent.id);
+      const view = async (): Promise<AgentReplyView | undefined> => {
+        const [last] = await replies.replies(member, dm.id);
+        return last;
+      };
+      // The reply once it ended, and what the agent said.
+      const ask = async () => {
+        await chat.sendMessage(
+          { id: member },
+          { conversationId: dm.id, text: "Please look this up" }
+        );
+        await replies.idle();
+        await chat.idle();
+        const { rows } = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq",
+          [dm.id]
+        );
+        return { reply: await view(), said: rows.map((r) => r.text) };
+      };
+      return { agent, agents, ask, calls, replies, view };
+    };
+
+    it("looks up as many things as an answer may, then answers with them", async () => {
+      const d = await setup();
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ status: "done" });
+      expect(said).toStrictEqual([`Found ${AGENT_LIMITS.steps}`]);
+      expect(d.calls).toHaveLength(AGENT_LIMITS.steps + 1);
+      // Only the last one is told to end, and has nothing to look things up with.
+      const last = d.calls.pop();
+      expect(last).toStrictEqual({ ends: true, tools: [] });
+      expect(d.calls.map((c) => c.ends)).not.toContain(true);
+      for (const { tools } of d.calls) {
+        expect(tools).toStrictEqual(expect.arrayContaining(WIKI));
+      }
+    }, 60_000);
+
+    it("ends one that asks for more all the same", async () => {
+      const d = await setup({ limits: { steps: 2 }, stubborn: true });
+      const { reply } = await d.ask();
+      expect(reply).toMatchObject({ reason: "incomplete", status: "failed" });
+      expect(d.calls).toHaveLength(3);
+    }, 60_000);
+
+    it("stops at what its calls used, as the provider counts it", async () => {
+      const d = await setup({ limits: { workTokens: 100 }, tokens: 40 });
+      const { said } = await d.ask();
+      expect(said).toStrictEqual(["Found 3"]);
+    }, 60_000);
+
+    it("counts the most a call may have used when the provider doesn't say", async () => {
+      const d = await setup({ limits: { workTokens: 1500 } });
+      const { said } = await d.ask();
+      expect(said).toStrictEqual(["Found 1"]);
+    }, 60_000);
+
+    it("stops once the same lookup brings the same back, and goes on while it brings something new", async () => {
+      const d = await setup({
+        during: async (n) => {
+          if (n === 2) {
+            await wiki.save(owner, {
+              body: "Meet in the amethyst room",
+              kind: "Project",
+              title: "Building",
+            });
+          }
+        },
+        query: () => "amethyst",
+      });
+      // Nothing, then the new page, then the same page again.
+      const { said } = await d.ask();
+      expect(said).toStrictEqual(["Found 3"]);
+    }, 60_000);
+
+    it("answers while there is still time for it", async () => {
+      const d = await setup({
+        during: async () => {
+          await delay(500);
+        },
+        limits: { steps: 1000, timeoutMs: 5000, workMs: 6000 },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ status: "done" });
+      expect(said).toHaveLength(1);
+      expect(d.calls.length).toBeGreaterThan(2);
+      expect(d.calls.at(-1)).toStrictEqual({ ends: true, tools: [] });
+    }, 60_000);
+
+    it("answers before its wait for a turn runs out", async () => {
+      const d = await setup({
+        during: async (_n, { waits }) => {
+          waits?.(true);
+          await delay(1100);
+          waits?.(false);
+        },
+        // Up to 6 seconds of waiting in all.
+        limits: { timeoutMs: 1500 },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ status: "done" });
+      expect(said).toStrictEqual(["Found 3"]);
+    }, 60_000);
+
+    it("publishes nothing once the access it read with is gone, however far it went", async () => {
+      const d = await setup({
+        during: async (n) => {
+          if (n === 5) {
+            await d.agents.update(owner, d.agent.id, { wiki: "none" });
+          }
+        },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+      expect(said).toStrictEqual([]);
+      expect(d.calls).toHaveLength(5);
+    }, 60_000);
+
+    it("stops when the person says so, however far it went", async () => {
+      const d = await setup({
+        during: async (n) => {
+          if (n === 5) {
+            const running = await d.view();
+            await d.replies.cancel(member, running?.id ?? "");
+          }
+        },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ status: "cancelled" });
+      expect(said).toStrictEqual([]);
+      expect(d.calls).toHaveLength(5);
+    }, 60_000);
+
+    it("leaves room for other answers beside the long ones", async () => {
+      let free: (() => void) | undefined;
+      const all = new Promise<void>((resolve) => {
+        free = resolve;
+      });
+      const d = await setup({
+        during: async () => {
+          // Three at once, or this one never ends and the reply times out.
+          if (d.calls.length === 3) {
+            free?.();
+          }
+          await all;
+        },
+        limits: { steps: 1, timeoutMs: 20_000 },
+      });
+      const asks = await Promise.all([d.ask(), d.ask(), d.ask()]);
+      expect(asks.map((a) => a.reply?.status)).toStrictEqual([
+        "done",
+        "done",
+        "done",
+      ]);
+    }, 60_000);
+  }
+);

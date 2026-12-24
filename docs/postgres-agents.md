@@ -208,7 +208,7 @@ By default, agents cannot read the wiki or documents. A manager with `manage_age
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
-The server chooses which read operations to offer according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, up to three reads within the reply deadline. A fourth provider call can only give the answer. After any read, the agent cannot propose a channel or ask a structured question on that turn.
+The server chooses which read operations to offer according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, over [as many steps as the limits allow](#limits-of-an-answer-that-looks-things-up). After any read, the agent cannot propose a channel or ask a structured question on that turn.
 
 | Operation | Result sent to the provider |
 | --- | --- |
@@ -320,9 +320,24 @@ The service gets the usual conversation context through the original request, in
 
 ## Queue and restart
 
-One process runs the queue for an installation. Up to two calls run at once. A person can have three replies waiting or running across all conversations. Requests time out after 45 seconds. An answer that used a [connected service](postgres-connectors.md#in-an-answer) has 90 seconds in all, and each of its requests still has 45. An agent with a higher [reasoning effort](#ai-providers) has these times doubled (medium) or multiplied by four (high), up to 3 minutes in all. It holds one of the two calls all that time. An answer that waits for its turn in a [subscription](#subscriptions) has its own time from when the turn comes, and waits up to 3 minutes, holding one of the two calls too. The same goes for summaries, the wiki and questions about documents, which hold neither. On restart the worker resumes pending replies and marks interrupted requests without sending them again. An approved call to a service that was running ends as `unknown`. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
+One process runs the queue for an installation. Up to four replies run at once. A person can have three waiting or running across all conversations. Requests time out after 45 seconds. An agent with a higher [reasoning effort](#ai-providers) has that doubled (medium) or multiplied by four (high). An answer that looked something up has 5 minutes in all, and holds one of the four places all that time. An answer that waits for its turn in a [subscription](#subscriptions) has its own time from when the turn comes, and waits up to 3 minutes, holding its place too. The same goes for summaries, the wiki and questions about documents, which hold none. On restart the worker resumes pending replies and marks interrupted requests without sending them again. An approved call to a service that was running ends as `unknown`. A [restore](postgres-restore.md) marks both pending and running calls as interrupted because the original server may already have sent them.
 
 If dispatch or saving the answer fails in the database, the worker checks access again before posting a short interruption notice. If even the notice fails, the worker updates just the status to release the person's slot. After an outage the next queue run or new request retries that status update. It never resends the request to the provider.
+
+## Limits of an answer that looks things up
+
+An agent may look things up, one at a time, in the wiki, the documents, its recipes and earlier threads, or in a [connected service](postgres-connectors.md#in-an-answer). It goes on until it answers or reaches one of these, all in `AGENT_LIMITS` (`src/shared/agents.ts`):
+
+| Limit | Value |
+| --- | --- |
+| Lookups in one answer | 12 |
+| Time of the whole answer | 5 minutes, without its wait for a turn in a subscription |
+| Tokens of all its calls to the AI provider | 200,000, as the provider counts them. Without a count, the most the call may have used |
+| The same lookup with the same result as before | 1 time |
+
+None of them throws away what the agent found. The next call to the provider carries no tool that looks things up and asks for the answer with what there is, saying what it could not check. It goes while there is still time for a lookup and the answer: with 90 seconds left, more with a higher effort, or once half of the longest wait for a subscription is gone. An agent that asks for one more lookup all the same ends as `incomplete`, and a call that never comes back ends as `timeout`. The [month's limit](postgres-reports.md) counts before each call and stops an answer halfway.
+
+Who may see what is checked again before each call and before the answer is published, over everything it read so far. The person can stop the answer at any step.
 
 ## In the browser
 
