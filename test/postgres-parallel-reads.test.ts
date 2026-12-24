@@ -32,6 +32,7 @@ import { sealer } from "../src/core/postgres/sealing";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, ReplyStep } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
@@ -271,7 +272,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return rows.length;
       };
-      return { ask, grant, reply, s, said, say, sent, settle, steps, tracker };
+      const last = async (): Promise<string | undefined> => {
+        const { rows } = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+          [dm.id]
+        );
+        return rows[0]?.text;
+      };
+      return {
+        ask,
+        grant,
+        last,
+        reply,
+        s,
+        said,
+        say,
+        sent,
+        settle,
+        steps,
+        tracker,
+      };
     };
 
     it("reads what one answer asks for, each result with its call, and loses none to one that fails", async () => {
@@ -519,7 +539,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(performance.now() - began).toBeLessThan(12_000);
       expect(d.tracker.calls).toHaveLength(2);
       expect(d.sent).toHaveLength(1);
-      await expect(d.said()).resolves.toBe(before);
+      // As with any answer that fails, only the note that says so.
+      await expect(d.said()).resolves.toBe(before + 1);
+      await expect(d.last()).resolves.toBe(failureNote("interrupted"));
     }, 60_000);
 
     it("shows one step for all of them, the first it could make", async () => {
