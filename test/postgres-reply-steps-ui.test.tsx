@@ -256,6 +256,11 @@ describe("an agent at work, where its answer will be", () => {
     });
     expect(row()).toBeNull();
 
+    // One that failed at once: the page never heard that it began.
+    await hears(reply({ status: "pending" }));
+    await comes(answer());
+    expect(row()).toBeNull();
+
     await hears(reply({ id: "r2" }));
     answers = { agentReplies: () => [reply({ id: "r2" })] };
     await comes(answer({ id: "m3" }));

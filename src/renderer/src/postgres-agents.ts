@@ -125,7 +125,9 @@ export function loadAgentReplies(conversationId: string): void {
 // together. It may be the answer to someone else there, so the server is asked again.
 export function answerCame({ author, conversationId, id, threadId }: Message): void {
   const list = replies.get(conversationId)
-  const answered = list?.findLast((r) => r.status === 'running' && author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId)
+  const here = list?.filter((r) => author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId)
+  // One that failed at once may end before the page hears that it began.
+  const answered = here?.findLast((r) => r.status === 'running') ?? here?.findLast((r) => r.status === 'pending')
   if (!list || !answered) {
     return
   }
