@@ -1937,18 +1937,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("sends nothing its person lost, or changed, while it waited", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");
+      const reached = vi.spyOn(s.programs, "answer");
       const waiting = async (change?: string | (() => Promise<void>)) => {
         const agent = await s.agent(through(id));
         let go: (() => void) | undefined;
         held = new Promise((resolve) => {
           go = resolve;
         });
+        reached.mockClear();
         const asked = s.ask(agent.id);
         const dm = await s.agents.openDm(member, agent.id);
-        await vi.waitFor(async () => {
-          const [now] = await s.replies.replies(member, dm.id);
-          expect(now?.status).toBe("running");
-        });
+        // Its reply is running before that. What changes until then ends it
+        // for another reason.
+        await vi.waitFor(
+          () => {
+            expect(reached).toHaveBeenCalledOnce();
+          },
+          { timeout: 10_000 }
+        );
         if (typeof change === "string") {
           await sql.query(change, [dm.id, agent.id]);
         }

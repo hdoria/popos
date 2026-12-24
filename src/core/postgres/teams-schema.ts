@@ -1,24 +1,11 @@
 // 0053: teams of people and what each gives them (teams.ts).
-import { sql } from 'drizzle-orm'
-import { bigint, boolean, check, index, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, pgTable, primaryKey, text } from 'drizzle-orm/pg-core'
 import { agents, conversations, invites, people } from './schema'
+import { teams } from './team-schema'
+
+export { teams } from './team-schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
-
-export const teams = pgTable(
-  'teams',
-  {
-    id: text('id').primaryKey(),
-    name: text('name').notNull(),
-    createdBy: text('created_by').references(() => people.id),
-    createdAt: int8('created_at').notNull(),
-    updatedAt: int8('updated_at').notNull()
-  },
-  () => [
-    check('teams_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 60))')),
-    uniqueIndex('teams_by_name').on(sql.raw('lower(name)'))
-  ]
-)
 
 export const teamPeople = pgTable(
   'team_people',

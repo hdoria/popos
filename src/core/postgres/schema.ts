@@ -96,7 +96,7 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
-// 0078: the devices told of what arrives while the app is closed (push-devices.ts).
+// 0079: the devices told of what arrives while the app is closed (push-devices.ts).
 export const pushDevices = pgTable(
   'push_devices',
   {
@@ -889,5 +889,6 @@ export const companyAccounts = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
+export { teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'
