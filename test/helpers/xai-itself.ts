@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { parseJson } from "../../src/core/engines/cli";
 import { listen } from "./fake-claude";
-import { ProviderItself } from "./provider-itself";
+import { APART, ProviderItself } from "./provider-itself";
 import type { Asked } from "./provider-itself";
 
 // The sign-in it came with, by the refresh token given with it.
@@ -113,7 +113,73 @@ function calls(res: ServerResponse): void {
   res.end();
 }
 
+// Its answer, a part at a time.
+async function writes(
+  res: ServerResponse,
+  parts: readonly string[]
+): Promise<void> {
+  let said = 0;
+  const say = (type: string, more: object): void => {
+    const event = { sequence_number: said, type, ...more };
+    said += 1;
+    res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
+  };
+  const text = parts.join("");
+  const whole = { annotations: [], text, type: "output_text" };
+  const item = {
+    content: [whole],
+    id: "msg_1",
+    role: "assistant",
+    status: "completed",
+    type: "message",
+  };
+  const response = {
+    created_at: 1,
+    id: "resp_1",
+    model: "grok-4.6",
+    object: "response",
+    output: [],
+    parallel_tool_calls: false,
+    status: "in_progress",
+    tool_choice: "auto",
+    tools: [],
+  };
+  const at = { content_index: 0, item_id: item.id, output_index: 0 };
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  say("response.created", { response });
+  say("response.output_item.added", {
+    item: { ...item, content: [], status: "in_progress" },
+    output_index: 0,
+  });
+  say("response.content_part.added", { ...at, part: { ...whole, text: "" } });
+  for (const delta of parts) {
+    say("response.output_text.delta", { ...at, delta });
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await delay(APART);
+  }
+  say("response.output_text.done", { ...at, text });
+  say("response.content_part.done", { ...at, part: whole });
+  say("response.output_item.done", { item, output_index: 0 });
+  say("response.completed", {
+    response: {
+      ...response,
+      output: [item],
+      status: "completed",
+      usage: {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 7,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: 17,
+      },
+    },
+  });
+  res.end();
+}
+
 export class FakeXai extends ProviderItself {
+  // The parts it writes an answer in. Unset: it asks for a tool.
+  parts: readonly string[] | undefined;
   // Whether it gives a code to sign in with, and whether the person at its
   // page allows the sign-in: undefined while they decide.
   offers = true;
@@ -198,7 +264,11 @@ export class FakeXai extends ProviderItself {
           .end('{"code":"unauthenticated","error":"No such sign-in"}');
         return;
       }
-      calls(res);
+      if (this.parts === undefined) {
+        calls(res);
+      } else {
+        await writes(res, this.parts);
+      }
       return;
     }
     const renewing = asked.body.includes("grant_type=refresh_token");

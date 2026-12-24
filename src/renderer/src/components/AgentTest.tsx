@@ -8,7 +8,7 @@ import type { Agent } from "../../../shared/types";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
-import { openDialog, toast } from "../store";
+import { navigate, toast } from "../store";
 import { message } from "./Invite";
 import { Icon } from "./ui";
 
@@ -71,7 +71,7 @@ export const AgentInTest = ({ agent }: { agent: Agent }): ReactNode =>
         <button
           className="btn btn--sm"
           onClick={() => {
-            openDialog({ agentId: agent.id, kind: "agent-editor" });
+            navigate({ id: agent.id, kind: "agent" });
           }}
           type="button"
         >

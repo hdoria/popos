@@ -23,6 +23,8 @@ export interface FakeGrokCall {
 
 export interface FakeGrokAnswer {
   text?: string;
+  // Writes this much, then `answer` gives the rest.
+  goesOn?: boolean;
   // What the model asks of `use_tool`, or of the tool it names.
   asks?: { name?: string; input: unknown }[];
   // It reads how a tool is used first.
@@ -118,7 +120,7 @@ if (url !== undefined) {
   const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
   tools = (await res.json()).result.tools;
 }
-const streamed = (type) => args.includes("--include-partial-messages") && say({ type: "stream_event", event: { type } });
+const streamed = (type, more) => args.includes("--include-partial-messages") && say({ type: "stream_event", event: { type, ...more } });
 const turn = async () => {
   const answer = await ask("turn", {
     account: signedInAs(), args, env: process.env, tools, prompt: JSON.parse(read(after("--prompt-file"))),
@@ -146,8 +148,9 @@ if (answer.hang) {
   await new Promise(() => {});
 }
 const usage = { input_tokens: 10, output_tokens: 6, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+let written = "";
 const message = (content, stop_reason) => {
-  streamed("message_start");
+  if (written === "") streamed("message_start");
   streamed("message_stop");
   say({ type: "assistant", message: { role: "assistant", content, stop_reason, usage } });
 };
@@ -158,6 +161,13 @@ while (answer.searches || answer.again) {
   if (!answer.again) break;
   answer = await turn();
 }
+while (answer.goesOn) {
+  if (written === "") streamed("message_start");
+  streamed("content_block_delta", { index: 0, delta: { type: "text_delta", text: answer.text } });
+  written += answer.text;
+  answer = await turn();
+}
+if (written !== "") answer = { ...answer, text: written + answer.text };
 const asks = (answer.asks ?? []).map((a, i) => use(a.name ?? "use_tool", a.input, i));
 if (answer.error === undefined || answer.text !== undefined) {
   const text = answer.text === undefined ? [] : [{ type: "text", text: answer.text }];

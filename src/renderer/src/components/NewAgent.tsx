@@ -2,7 +2,7 @@
 // what it does (a draft an AI service writes from a sentence, a template or a
 // blank page, with the technical choices folded).
 // Nothing reaches the server before the last button, which opens the agent's
-// conversation. Editing one is AgentEditor (PostgresAgents.tsx).
+// conversation. Editing one is its page (PostgresAgentPage.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -384,7 +384,7 @@ export const NewAgentDialog = ({
 
   return (
     <Modal
-      className="agent-editor new-agent"
+      className="new-agent"
       onClose={onClose}
       title={L("ui.postgresAgents.newTitle")}
     >

@@ -119,6 +119,41 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       }
     );
 
+    // The list at its narrowest (SIDEBAR_MIN), at its default width, and wide.
+    it.each([200, 260, 480])(
+      "keeps where the workspace is on one line, with the list at %i",
+      async (width) => {
+        const view = await browser.newPage({
+          reducedMotion: "reduce",
+          viewport: { height: 800, width: 1280 },
+        });
+        await view.setContent(
+          page("praia", "normal", "mac")
+            .replace("<html", `<html style="--sidebar-w:${width}px"`)
+            .replace(
+              '<span class="workspace__logo">G</span>',
+              `<div class="workspace-picker ws-menu"><button class="workspace-picker__button">
+              <span class="workspace__logo">G</span>
+              <span class="workspace__text"><span class="workspace__name">Grupo</span>
+              <span class="workspace__where"><svg width="11" height="11"></svg> no servidor</span></span>
+              <span class="ws-menu__caret"><svg width="12" height="12"></svg></span>
+            </button></div>`
+            )
+        );
+        const [text, where] = await view.evaluate(() =>
+          [".workspace__text", ".workspace__where"].map((selector) => {
+            const { height, top } = document
+              .querySelector(selector)!
+              .getBoundingClientRect();
+            return { height, middle: top + height / 2 };
+          })
+        );
+        await view.close();
+        expect(where!.height).toBeLessThan(18);
+        expect(Math.abs(text!.middle - 30)).toBeLessThanOrEqual(1);
+      }
+    );
+
     it.each(["normal", "compact"])(
       "ends in one place without a landscape, in %s",
       async (density) => {

@@ -216,7 +216,11 @@ async function show(
 }
 const lines = () =>
   [...document.querySelectorAll(".composer-wrap")].map(
-    (field) => field.querySelector("[data-testid=typing-line]")?.textContent
+    (field) => field.querySelector(".typing-line__words")?.textContent
+  );
+const faces = () =>
+  [...document.querySelectorAll(".typing-line .avatar")].map(
+    (face) => face.querySelector("img")?.getAttribute("src") ?? face.textContent
   );
 const writes = async (
   personId: string,
@@ -301,6 +305,28 @@ describe("who else is writing", () => {
     expect(lines()).toStrictEqual(["Noa and Bia are writing…"]);
     await writes("rui");
     expect(lines()).toStrictEqual(["3 people are writing…"]);
+  });
+
+  it("shows their faces beside the names, a picture where they chose one, and three at most", async () => {
+    await show();
+    const picture = "data:image/webp;base64,UklGRhoAAABXRUJQ";
+    const eve = { about: "", id: "eve", name: "Eve", role: "member" } as const;
+    await act(async () => {
+      emit({
+        people: [
+          ...people.map((p) => (p.id === "noa" ? { ...p, picture } : p)),
+          eve,
+        ],
+        type: "people",
+      });
+    });
+    await writes("noa");
+    await writes("rui");
+    expect(faces()).toStrictEqual([picture, "R"]);
+    await writes("bia");
+    await writes("eve");
+    expect(faces()).toStrictEqual([picture, "R", "B"]);
+    expect(lines()).toStrictEqual(["4 people are writing…"]);
   });
 
   it("goes by itself when nothing more is said of them, each at their time", async () => {
