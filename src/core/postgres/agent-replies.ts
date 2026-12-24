@@ -198,7 +198,7 @@ interface ReplyRow {
   truncated: boolean
   shares_files: boolean
   shares_personal_docs: boolean
-  picked: Message['picked'] | null
+  picked: NonNullable<Message['picked']> | null
   finished_at: string | null
   created_at: string
 }
