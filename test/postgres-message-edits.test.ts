@@ -28,6 +28,7 @@ import {
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { ChannelSummaries } from "../src/core/postgres/channel-summaries";
 import { DmSummaries } from "../src/core/postgres/dm-summaries";
+import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type {
   AgentService,
@@ -60,6 +61,7 @@ import {
   loadProof,
   prepareProof,
   revocationsOf,
+  scratchDatabase,
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
@@ -935,6 +937,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             (e) => e.type === "conversation" && e.conversation.id === dm
           );
         expect(told).not.toHaveProperty("conversation.summary");
+      }, 60_000);
+
+      it("takes a private conversation's from before the migration as an AI service's, of all there was by then", async () => {
+        const scratch = await scratchDatabase(alpha, sql);
+        try {
+          const all = loadMigrations();
+          const at = all.findIndex((m) => m.name === "message_edits");
+          await migrate(scratch.pool, all.slice(0, at));
+          await scratch.pool.query(`
+            INSERT INTO people (id, name, role, created_at) VALUES ('ana', 'Ana', 'owner', 1);
+            INSERT INTO conversations (id, kind, name, owner, created_at, summary, summary_at) VALUES
+              ('old', 'dm', 'a', 'ana', 1, 'The code is 7741', 20), ('empty', 'dm', 'b', 'ana', 1, '', 20), ('none', 'dm', 'c', 'ana', 1, NULL, NULL);
+            INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+              ('first', 'old', 'person', 'ana', 'The code is 7741', 10, NULL), ('last', 'old', 'person', 'ana', 'Thanks', 20, NULL),
+              ('aside', 'old', 'person', 'ana', 'An aside', 20, 'first'), ('later', 'old', 'person', 'ana', 'Later', 21, NULL),
+              ('other', 'empty', 'person', 'ana', 'Hi', 10, NULL), ('more', 'none', 'person', 'ana', 'Hi', 10, NULL)`);
+          await migrate(scratch.pool, all);
+          const { rows } = await scratch.pool.query(
+            `SELECT c.id, m.id AS through FROM conversations c LEFT JOIN messages m ON m.seq = c.summary_through ORDER BY c.id`
+          );
+          expect(rows).toStrictEqual([
+            { id: "empty", through: null },
+            { id: "none", through: null },
+            { id: "old", through: "last" },
+          ]);
+        } finally {
+          await scratch.drop();
+        }
       }, 60_000);
 
       it("drops a private conversation's that an AI service made of the words an edit changed, even touched up since", async () => {

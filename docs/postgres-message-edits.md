@@ -57,7 +57,9 @@ Um resumo feito por IA pode repetir o que a mensagem dizia. Por isso:
 | Da conversa privada, feito por IA a partir da mensagem | Sai, também se a pessoa tiver acertado o texto depois | Igual |
 | Da conversa privada, escrito à mão desde o começo | Fica: é um texto da própria pessoa | Sai, se foi escrito depois da mensagem |
 
-Antes de apagar numa conversa privada, a tela avisa quando o resumo vai junto. Um resumo que a IA estava fazendo com o texto antigo não é guardado. Os resumos de conversa privada anteriores à migração não dizem quem os fez, e contam como escritos à mão.
+Antes de apagar numa conversa privada, a tela avisa quando o resumo vai junto. Um resumo que a IA estava fazendo com o texto antigo não é guardado.
+
+Os resumos de conversa privada anteriores à migração não dizem quem os fez. Todos contam como feitos por IA a partir do que havia na conversa quando foram salvos: saem na edição e na remoção de uma mensagem anterior a eles, mesmo os escritos à mão. Perder um resumo é melhor do que deixar nele, sem ninguém saber, o texto que alguém tirou. Quem esvazia o resumo e escreve de novo passa a ter um escrito à mão.
 
 Quem quiser pede um resumo novo, que já nasce sem o texto antigo.
 
@@ -71,7 +73,7 @@ A lista de citações de uma resposta de agente aponta para a mensagem. Quem abr
 
 ## No banco
 
-A migração `0068_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `messages`. Uma mensagem apagada mantém a linha, para a conversa que nasceu dela continuar no lugar, e o banco recusa que ela tenha texto. Duas colunas guardam o que a edição não deixaria mais saber: `sent_with_handles`, em `messages`, diz se a mensagem citava alguém quando foi enviada; `summary_through`, em `conversations`, diz até que mensagem a IA leu para fazer o resumo privado.
+A migração `0068_message_edits.sql` acrescenta `edited_at` e `deleted_at` a `messages`. Uma mensagem apagada mantém a linha, para a conversa que nasceu dela continuar no lugar, e o banco recusa que ela tenha texto. Duas colunas guardam o que a edição não deixaria mais saber: `sent_with_handles`, em `messages`, diz se a mensagem citava alguém quando foi enviada; `summary_through`, em `conversations`, diz até que mensagem a IA leu para fazer o resumo privado, e a migração a preenche nos resumos que já existiam.
 
 As páginas usam `editMessage` e `deleteMessage`. A mudança chega como `message_changed`, com a mensagem inteira como está agora, só a quem a lê.
 

@@ -9,7 +9,13 @@ ALTER TABLE messages
   ADD COLUMN sent_with_handles boolean,
   ADD CONSTRAINT messages_deleted CHECK (deleted_at IS NULL OR (text = '' AND edited_at IS NULL));
 
--- The last message the AI service read for a private conversation's summary. None: written by hand, or made before this.
+-- The last message the AI service read for a private conversation's summary. None: written by hand.
 ALTER TABLE conversations
   ADD COLUMN summary_through bigint,
   ADD CONSTRAINT conversations_summary_through CHECK (summary_through IS NULL OR summary IS NOT NULL);
+
+-- Nothing says who wrote the summaries from before this. They count as the AI service's, made of all that was there
+-- when they were saved: better to lose one written by hand than to leave in one the words someone took back.
+UPDATE conversations c
+   SET summary_through = (SELECT max(m.seq) FROM messages m WHERE m.conversation_id = c.id AND m.thread_id IS NULL AND m.at <= c.summary_at)
+ WHERE c.summary <> '';
