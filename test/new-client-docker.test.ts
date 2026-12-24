@@ -23,6 +23,12 @@ const ends = async (code: number, command: Promise<{ code: number | null; out: s
 const run = promisify(execFile)
 const docker = async (...args: string[]): Promise<string> => (await run('docker', args, { env: dockerEnv(process.env), maxBuffer: 1 << 24 })).stdout.trim()
 
+// What the command that looks at them all prints for a program. It has to end with 1: neither has a backup here.
+const lookAt = async (root: string): Promise<string> => {
+  const { stdout } = await run('sh', ['-c', 'npx -y tsx@4.23.16 ops/installations.ts --json --min-free 0 --root "$1"; test $? -eq 1', 'sh', root], { cwd: REPO })
+  return stdout
+}
+
 describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made by new-client', () => {
   const tag = randomBytes(4).toString('hex')
   const proxy = `popos-proof-proxy-${tag}`
@@ -508,6 +514,31 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
       expect([readOnly, drop, security], name).toEqual(['true', '[ALL]', '[no-new-privileges:true]'])
     }
   })
+
+  it('shows how both are in one look, and which one stopped', async () => {
+    const number: unknown = expect.any(Number)
+    const noBackup: unknown = expect.stringMatching(/^backup: .*not set up/u)
+    const well = (slug: string): Record<string, unknown> => ({
+      backupAt: null, database: 'healthy', databaseBytes: number, image, problems: [noBackup],
+      replies: { oldestMs: 0, running: 0, waiting: 0 }, server: 'healthy', slug, url: `https://${domain[slug]!}:${httpsPort}`
+    })
+    const host = { checkedAt: number, disk: { freeBytes: number, totalBytes: number }, problems: [] }
+    const [before, running] = [await identity(alpha), await containers(alpha)]
+    const both = await lookAt(root)
+    expect(JSON.parse(both)).toStrictEqual({ ...host, installations: [well(alpha), well(beta)] })
+    await expect(identity(alpha)).resolves.toStrictEqual(before)
+    await expect(containers(alpha)).resolves.toBe(running)
+
+    await docker('stop', `popos-${beta}-server-1`)
+    const one = await lookAt(root)
+    const exited: unknown = expect.stringMatching(/^Exited/u)
+    const server: unknown = expect.stringMatching(/^server: Exited/u)
+    const stopped = { ...well(beta), problems: [server, `site: https://${domain[beta]!}:${httpsPort}: it answered 502`, noBackup], server: exited }
+    expect(JSON.parse(one)).toStrictEqual({ ...host, installations: [well(alpha), stopped] })
+    said += both + one
+    await docker('start', `popos-${beta}-server-1`)
+    await ends(0, newClient([beta]))
+  }, 180_000)
 
   it('changes nothing on a second run', async () => {
     const [before, running] = [await identity(alpha), await containers(alpha)]

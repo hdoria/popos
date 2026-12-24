@@ -196,6 +196,36 @@ TUCANO_SMTP_PASSWORD='the password'
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
 
+## See how they all are
+
+```bash
+npm run installations
+```
+
+```text
+INSTALLATION  VERSION           SERVER                    DATABASE         REPLIES               BACKUP     ADDRESS
+acme          0.8.1-ed59070a17  healthy                   healthy, 2.5 GB  2 waiting, 1 running  5.0 h ago  https://chat.acme.com
+globex        0.8.1-ed59070a17  Exited (0) 2 minutes ago  healthy, 0.3 GB  0 waiting, 0 running  5.1 h ago  https://chat.globex.com
+Disk: 41.2 GB free of 80.0 GB (51%)
+PROBLEM globex: server: Exited (0) 2 minutes ago
+PROBLEM globex: site: https://chat.globex.com: it answered 502
+```
+
+It looks at every installation in the root and at the disk with Docker's volumes. Each of these is a problem:
+
+- the server or the database is missing, stopped or not healthy;
+- a folder with an installation's name has no `settings.env` that can be read;
+- the server runs another image than the one in `settings.env`, or the installation never finished: run `new-client` again;
+- a message has waited more than 10 minutes for its agent;
+- the site doesn't answer through the proxy with this company's brand and a certificate that checks out. It is asked on the host, so it says nothing about the domain's DNS or a firewall;
+- a [backup](backup.md) isn't set up, or `backup -- status` would complain about it (`--max-hours`);
+- less than 10% of the disk is free (`--min-free`), or it couldn't be measured;
+- a restore didn't finish.
+
+It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
+
+The command runs on the host, as whoever controls Docker, and no installation can ask for it. It changes nothing, reads each database in a read-only session, and shows only states, sizes, counts and ages: no conversation, document or name of a person.
+
 ## Remove one
 
 By hand, on purpose. Take a last [backup](backup.md) and keep it off the host if anyone may want the data. The order matters: the proxy leaves the network before the network goes. Use your `--root` in place of `~/.config/popos/installations`.
@@ -241,7 +271,8 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- Calls, corporate sign-in and monitoring.
+- Calls and corporate sign-in.
+- A history of how each installation was, and alerts of its own: [`installations`](#see-how-they-all-are) shows how they are now.
 - A command that [removes an installation](#remove-one).
 
 ## Test it

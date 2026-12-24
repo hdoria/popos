@@ -149,7 +149,7 @@ jobs:
       # Before the packages: docs/new-client.md promises that a host doesn't need them.
       - name: Open each command in a clone without packages
         run: |
-          for command in new-client backup restore; do
+          for command in new-client installations backup restore; do
             npm run "$command" -- --help
           done
       - run: npm ci

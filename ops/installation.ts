@@ -16,8 +16,10 @@ export type Tls = 'public' | 'internal'
 export type Env = Record<string, string>
 
 // Lowercase, as Compose wants its project names. It names the containers, the volumes and the directory for good.
+export const isSlug = (name: string): boolean => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name) && name.length <= 32
+
 export function checkSlug(slug: string): string {
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 32) throw new Error(`The slug "${slug}" must have up to 32 lowercase letters, digits and single hyphens, starting with a letter, such as acme or acme-labs`)
+  if (!isSlug(slug)) throw new Error(`The slug "${slug}" must have up to 32 lowercase letters, digits and single hyphens, starting with a letter, such as acme or acme-labs`)
   return slug
 }
 

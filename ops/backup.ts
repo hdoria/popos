@@ -18,7 +18,7 @@ import { readAccessList } from '../src/core/postgres/standing'
 import { Age, output, start, type Sum, together } from './age'
 import { copyName, discard, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, PEOPLE_FILE, prunable, publish } from './copies'
 import { checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
-import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, UsageError, volumesOf } from './new-client'
+import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, rootFlag, UsageError, volumesOf } from './new-client'
 import { atOnePoint, PsqlSession } from './snapshot'
 
 export const USAGE = `Usage: npm run backup -- <command>
@@ -105,7 +105,7 @@ function readSettings(layout: Layout, slug: string): Settings {
   const env = readEnv(settingsPath(layout))
   const recipients = (env['POPOS_BACKUP_RECIPIENTS'] ?? '').split(' ').filter(Boolean)
   const dir = env['POPOS_BACKUP_DIR']
-  if (!recipients.length || !dir) throw new Error(`Backups of ${slug} are not set up. Run: npm run backup -- setup ${slug} --recipient age1... --dir <folder>`)
+  if (!recipients.length || !dir) throw new Error(`Backups of ${slug} are not set up. Run: npm run backup -- setup ${slug} --recipient age1... --dir <folder>${rootFlag(layout.root)}`)
   const keepDays = Number(env['POPOS_BACKUP_KEEP_DAYS'] ?? 30)
   if (!Number.isInteger(keepDays) || keepDays < 1) throw new Error(`POPOS_BACKUP_KEEP_DAYS in ${settingsPath(layout)} must be a whole number of days`)
   return { recipients: recipients.map(checkRecipient), dir: checkDir(dir, layout.root), send: env['POPOS_BACKUP_SEND'] || undefined, keepDays }
@@ -366,17 +366,21 @@ export async function runRegistry(slug: string, root: string, c: Context): Promi
   return sent
 }
 
+// How old the copies of an installation are, and whether they go anywhere off this host.
+export function copiesOf(slug: string, root: string, o: { maxHours: number; now: number }): { rows: ReturnType<typeof freshness>; sends: boolean } {
+  const settings = readSettings(installed(root, slug), slug)
+  return { rows: freshness(join(settings.dir, slug), o), sends: settings.send !== undefined }
+}
+
 // True when every copy is recent and whole, here and off the host. Without a destination it never is: what an earlier
 // one took only grows old.
 export function runStatus(slug: string, root: string, maxHours: number, c: Pick<Context, 'say' | 'now'>): boolean {
-  const layout = installed(root, slug)
-  const settings = readSettings(layout, slug)
   const now = c.now()
-  const rows = freshness(join(settings.dir, slug), { now, maxHours })
+  const { rows, sends } = copiesOf(slug, root, { maxHours, now })
   for (const row of rows) c.say(`${row.ok ? 'ok   ' : 'STALE'} ${row.what.padEnd(23)} ${row.at === undefined ? 'never' : `${((now - row.at) / HOUR).toFixed(1)} h ago (${copyName(row.at)})`}`)
   for (const { damaged } of rows) if (damaged) c.say(`WARNING: ${damaged.dir}, the newest copy, is damaged: ${damaged.problem}`)
-  if (!settings.send) c.say(NOT_SENT)
-  return !!settings.send && rows.every((row) => row.ok)
+  if (!sends) c.say(NOT_SENT)
+  return sends && rows.every((row) => row.ok)
 }
 
 // Runs one command until it ends or is told to stop. Stopping removes what was half made before leaving.
