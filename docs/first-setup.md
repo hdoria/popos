@@ -44,7 +44,7 @@ The monthly AI limit isn't checked here. An agent stays in the list when the mon
 
 When no agent answers them, the card says so and offers a conversation with whoever invited them. If that is a member, who can't connect an AI, or someone who is gone, it offers the owner instead. The list changes by itself when an agent, its AI or what people may do changes.
 
-The card goes away for good once they write something, in any conversation, or close it. That is kept with the invite in their preferences (`people.prefs.onboarding.guest.landed`), so it holds on another device. The owner never sees it, and neither does anyone who joined before and already wrote something.
+The card goes away for good once they write something, in any conversation, or close it. That is kept with the invite in their preferences (`people.prefs.onboarding.guest.landed`), so it holds on another device. A card already open there goes the next time the page loads or the list is read again. The owner never sees it, and neither does anyone who joined before and already wrote something.
 
 ## Methods
 

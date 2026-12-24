@@ -456,6 +456,48 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await expect(questions.count()).resolves.toBe(0);
     await shots(owner, "8-answer");
 
+    // As full as the card gets, on short and narrow screens: it gives way to
+    // the composer, and its last button is still reached.
+    const long = "Maximiliana".repeat(5);
+    await admin.query(
+      "INSERT INTO agents (id, name, handle, role, created_at, updated_at) SELECT n, n, n, 'Atendimento', 2, 2 FROM unnest($1::text[]) n",
+      [["caio", "davi", "lia"]]
+    );
+    await admin.query("UPDATE people SET name = $1 WHERE role = 'owner'", [
+      long,
+    ]);
+    const crowded = await join("Duda Ficticia");
+    const full = crowded.getByRole("region", { name: "Boas-vindas, Duda" });
+    await full.getByRole("button", { name: "Conversar com lia" }).waitFor();
+    for (const [width, height] of [
+      [375, 553],
+      [320, 568],
+      [844, 390],
+    ] as const) {
+      await crowded.setViewportSize({ height, width });
+      // The page takes a moment to follow the new size.
+      await expect
+        .poll(
+          async () =>
+            await crowded
+              .locator(".composer")
+              .evaluate(
+                (e) => e.getBoundingClientRect().bottom <= window.innerHeight
+              ),
+          { message: `the composer at ${String(width)} by ${String(height)}` }
+        )
+        .toBeTruthy();
+      await fits(crowded);
+      await full.getByRole("button", { name: "Fechar" }).click({ trial: true });
+      if (SHOTS !== "") {
+        await crowded.screenshot({
+          animations: "disabled",
+          path: path.join(SHOTS, `12-full-${String(width)}.png`),
+        });
+      }
+    }
+    await admin.query("DELETE FROM agents WHERE name <> 'Nina'");
+
     // Over for good: the agent and the key may go, and it doesn't come back.
     await expect(agents()).resolves.toStrictEqual(["Nina"]);
     await admin.query("UPDATE agents SET archived_at = 1");

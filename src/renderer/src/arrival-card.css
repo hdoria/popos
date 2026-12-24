@@ -1,11 +1,10 @@
 /* What receives someone an invite just brought (components/ArrivalCard.tsx). */
 .arrival-card {
-  flex: none;
+  /* On a short screen it shrinks and scrolls, so the composer stays in view. */
+  flex: 0 1 auto;
   box-sizing: border-box;
   width: calc(100% - 40px);
   max-width: 560px;
-  /* Never more than the conversation can spare on a small screen. */
-  max-height: 70%;
   overflow-y: auto;
   margin: 24px auto 8px;
   padding: 20px;
@@ -74,6 +73,15 @@
   justify-content: space-between;
   gap: 8px;
   margin-top: 16px;
+}
+/* A name takes up to 60 letters. */
+.arrival-card footer .btn {
+  height: auto;
+  min-width: 0;
+  min-height: 32px;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: reduce) {
   .arrival-card {

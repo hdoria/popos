@@ -9502,7 +9502,7 @@
   "ui.arrivalCard.talkTo": "{name} ile konuş",
   "ui.arrivalCard.sayHi": "{name} kişisine merhaba de",
   "ui.arrivalCard.more": "Diğer ajanlar kenar çubuğunda.",
-  "ui.arrivalCard.whoReads": "Bir ajanla doğrudan sohbeti yalnızca sen okursun. Kanalı herkes okur.",
+  "ui.arrivalCard.whoReads": "Bir ajanla doğrudan sohbeti yalnızca sen okursun. Burada yazılanları kanaldaki herkes okur.",
   "shared.agentTemplates.blank": "Boş",
   "shared.agentTemplates.support": "Müşteri desteği",
   "shared.agentTemplates.sales": "Satış",

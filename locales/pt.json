@@ -9216,7 +9216,7 @@
   "ui.arrivalCard.talkTo": "Falar com {name}",
   "ui.arrivalCard.sayHi": "Dar oi para {name}",
   "ui.arrivalCard.more": "Os outros agentes estão na barra lateral.",
-  "ui.arrivalCard.whoReads": "Na conversa direta com um agente, só você lê. No canal, todos leem.",
+  "ui.arrivalCard.whoReads": "Na conversa direta com um agente, só você lê. Aqui, todos no canal leem.",
   "ui.postgresAgents.cancelReply": "Parar resposta",
   "ui.postgresAgents.stopped": "Você interrompeu a resposta de {name}.",
   "ui.postgresAgents.truncated": "A resposta de {name} ficou incompleta.",

@@ -26,10 +26,6 @@ import "../arrival-card.css";
 // The others are in the sidebar.
 const SHOWN = 4;
 
-const failed = (error: unknown): void => {
-  toast(message(error));
-};
-
 // Who answers them, read again when anything that decides it changes: an AI,
 // an agent or its choice of AI, what people may do. In the app itself, as the
 // agent's own conversation asks for it too (StarterQuestions.tsx).
@@ -46,7 +42,9 @@ export const useArrivalNews = (): void => {
     const same =
       last.ai === ai && last.agents === agents && last.people === people;
     if (last.ai !== null && ai !== null && !same) {
-      settleArrival().catch(failed);
+      // They asked for nothing, so nothing is said: the list stays as it is
+      // until the next change or the next page.
+      settleArrival().catch(() => null);
     }
   }, [agents, ai, people]);
 };
@@ -150,7 +148,7 @@ const Card = ({ arrival }: { arrival: Arrival }): ReactNode => {
   return (
     <section aria-labelledby={heading} className="arrival-card">
       <h2 id={heading}>{L("ui.arrivalCard.title", { name: first })}</h2>
-      <p className="arrival-card__lead">
+      <p aria-live="polite" className="arrival-card__lead">
         {by !== undefined && (
           <>{L("ui.arrivalCard.invitedBy", { name: by.name })} </>
         )}
