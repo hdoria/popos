@@ -285,7 +285,9 @@ export class PostgresPeople {
       if (typeof meant === 'string') {
         await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use' })
       }
-      await setEmail(c, id, email, now)
+      if (email !== undefined) {
+        await setEmail(c, id, email, now)
+      }
       await keepKey(c, key, { label: more.label, now, personId: id })
       await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
       return {

@@ -1022,6 +1022,42 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "keeps its date when confirmed again, so no other device hears of a change",
+      async () => {
+        const { person } = await newcomer();
+        const start = Date.now();
+        const [email, next] = [address(), address()];
+        const dates = [];
+        for (const [at, to] of [email, email, next].entries()) {
+          const now = start + at * 2 * MINUTE;
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await mine.ask(confirming(person, to), now);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await emptied();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const done = await mine.confirm(
+            confirming(person, to),
+            lastCode(to),
+            now
+          );
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const read = await mine.read(confirming(person, to, "d_other"), now);
+          dates.push([
+            "confirmedAt" in done && done.confirmedAt,
+            read.confirmedAt,
+          ]);
+        }
+        const changed = start + 4 * MINUTE;
+        expect(dates).toStrictEqual([
+          [start, start],
+          [start, start],
+          [changed, changed],
+        ]);
+      },
+      LATE
+    );
+
+    it(
       "is free again once its person is removed",
       async () => {
         const { email, person } = await resident();
