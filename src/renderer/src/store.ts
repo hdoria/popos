@@ -1054,6 +1054,10 @@ function apply(e: CoreEvent): void {
   }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
+  // No screen shows a call yet (docs/postgres-calls.md).
+  if (e.type === 'call' || e.type === 'call_ended') {
+    return
+  }
   set((s) => {
     switch (e.type) {
       case 'node':

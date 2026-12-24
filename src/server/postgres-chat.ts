@@ -720,7 +720,7 @@ export class PostgresChatPages {
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  ((e.type === 'agent_replies' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+  ((e.type === 'agent_replies' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'call' || e.type === 'call_ended' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.
@@ -807,6 +807,7 @@ export function postgresSnapshot(opening: Opening, o: { name: string; installati
     conversations: opening.conversations,
     messages: opening.messages,
     ...(opening.since ? { since: opening.since } : {}),
+    ...(opening.calls ? { calls: opening.calls } : {}),
     connectors: [],
     approvals: [],
     memories: opening.memories ?? [],
