@@ -1,15 +1,10 @@
-// What an agent is here and how it looks, in its editor on PostgreSQL
-// (PostgresAgents.tsx). The server draws no picture of the person's own, so the
-// picker offers the colors, the characters and their finishes.
-import { useEffect, useId, useRef, useState } from "react";
+// What an agent is here and how it looks on PostgreSQL, where it is made
+// (NewAgentJob.tsx) and on its page (AgentProfile.tsx).
 import type { ReactNode } from "react";
 
 import { AGENT_COLORS, AGENT_LIMITS } from "../../../shared/agents";
 import type { AgentLook } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
-import type { Agent } from "../../../shared/types";
-import { ColorPicker, LookPicker, lookSummary } from "./LookPicker";
-import { AgentAvatar } from "./ui";
 
 export function AgentRoleField({
   onChange,
@@ -45,76 +40,3 @@ export const lookOf = ({
   color,
   customColor,
 }: AgentLook): AgentLook => ({ avatar, avatarFinish, color, customColor });
-
-export function AgentLookField({
-  name,
-  onChange,
-  value,
-}: {
-  name: string;
-  onChange: (look: AgentLook) => void;
-  value: AgentLook;
-}): ReactNode {
-  const [open, setOpen] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  // Only the look closes: while it is open, the dialog leaves Esc to it
-  // (Modal.tsx), and the page behind hears nothing.
-  useEffect(() => {
-    const close = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setOpen(false);
-        toggle.current?.focus();
-      }
-    };
-    if (open) {
-      window.addEventListener("keydown", close, true);
-    }
-    return () => {
-      window.removeEventListener("keydown", close, true);
-    };
-  }, [open]);
-  const agent = { name: name.trim() || "?", ...value };
-  const patch = (change: Partial<Agent>): void => {
-    onChange(lookOf({ ...agent, ...change }));
-  };
-  return (
-    <div className={open ? "field agent-look-open" : "field"}>
-      <span className="field__label" id={`${id}-label`}>
-        {L("ui.pages.look")}
-      </span>
-      <div className="agent-look">
-        <AgentAvatar agent={agent} size={32} still />
-        <span className="grow">{lookSummary(agent).join(" · ")}</span>
-        <button
-          aria-controls={open ? `${id}-panel` : undefined}
-          aria-describedby={`${id}-label`}
-          aria-expanded={open}
-          className="btn btn--sm"
-          onClick={() => {
-            setOpen(!open);
-          }}
-          ref={toggle}
-          type="button"
-        >
-          {L(open ? "ui.agentIdentity.done" : "ui.agentIdentity.change")}
-        </button>
-      </div>
-      {open && (
-        <div
-          aria-labelledby={`${id}-label`}
-          className="agent-look__panel"
-          id={`${id}-panel`}
-          role="group"
-        >
-          <span className="field__label">{L("ui.pages.color")}</span>
-          <ColorPicker agent={agent} patch={patch} />
-          <span className="field__label">{L("ui.pages.face")}</span>
-          <LookPicker agent={agent} patch={patch} pictures={false} />
-        </div>
-      )}
-    </div>
-  );
-}

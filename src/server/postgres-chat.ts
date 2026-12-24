@@ -723,7 +723,7 @@ export class PostgresChatPages {
 const about = (e: CoreEvent, conversationId: string): boolean =>
   ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
-  ((e.type === 'agent_replies' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
+  ((e.type === 'agent_replies' || e.type === 'agent_draft' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
 // What reaches a line, after the opening it waits for. News that its person no longer manages agents comes after
 // everything queued before it: what the line still holds of their instructions, from before, goes with it.

@@ -738,8 +738,11 @@ h3 {
 .settings-where b { font-weight: 500; color: var(--text); }
 .settings-where .btn { flex: none; }
 /* On a server: its name, and under it that it's on the server (the way back is in this menu). */
-.workspace__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.workspace__where { display: flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 1.1; color: var(--text-3); }
+.workspace__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; container: workspace-text / inline-size; }
+.workspace__where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.1; color: var(--text-3); }
+.workspace__where svg { vertical-align: -1px; }
+/* A narrow list beside a Mac's window buttons has room for the name alone: two lines leave the header's line. */
+@container workspace-text (max-width: 80px) { .workspace__where { display: none; } }
 .workspace-picker__check { display: flex; align-items: center; width: 14px; flex-shrink: 0; }
 .workspace-picker__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 5px; }
 .workspace-picker__actions { display: flex; align-items: center; gap: 4px; }
@@ -23576,6 +23579,14 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 }
 .side-panel--thread .typing-line {
   inset-inline: 16px;
+}
+.typing-line__faces {
+  display: inline-flex;
+  flex: none;
+}
+.typing-line__faces .avatar + .avatar {
+  margin-left: -5px;
+  box-shadow: 0 0 0 1.5px var(--bg);
 }
 .typing-line__words {
   min-width: 0;

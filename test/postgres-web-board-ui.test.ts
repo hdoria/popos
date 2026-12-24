@@ -186,7 +186,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await page.getByText('Lia está escrevendo a resposta.').waitFor()
     await shot('dm-writing-1280')
     await page.getByRole('button', { name: 'Parar resposta' }).click()
-    await page.locator('.agent-status').waitFor({ state: 'detached' })
+    await page.locator('.reply-rows .msg').waitFor({ state: 'detached' })
     await expect.poll(async () => (await admin.query<{ status: string; answer_id: string | null; reason: string | null }>('SELECT status, answer_id, reason FROM agent_replies')).rows).toEqual([{ status: 'cancelled', answer_id: null, reason: null }])
 
     // Nothing comes after the stop, not even once the service would answer, and a reload shows no line.
@@ -197,7 +197,7 @@ describe.skipIf(!ready)('the board on PostgreSQL in the browser', () => {
     await page.reload()
     await page.locator(FIELD).waitFor()
     await page.getByText(TITLE, { exact: true }).waitFor()
-    expect(await page.locator('.agent-status').count()).toBe(0)
+    expect(await page.locator('.reply-rows .msg').count()).toBe(0)
     expect(await page.getByText(/Resposta simulada/).count()).toBe(0)
     await shot('dm-stopped-1280')
     await openBoard()
@@ -436,7 +436,7 @@ async function privateChat(page: Page): Promise<void> {
   await card.getByText('TypeScript', { exact: true }).waitFor()
   await card.locator('.ask__foot .btn--primary').click()
   await card.waitFor({ state: 'detached' })
-  await page.locator('.agent-status').waitFor({ state: 'detached' })
+  await page.locator('.reply-rows .msg').waitFor({ state: 'detached' })
   await toggle.click()
   await expect.poll(() => summary.inputValue()).toBe('resumo de exemplo')
   await page.getByRole('button', { name: 'Resumir agora' }).click()

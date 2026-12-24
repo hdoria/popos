@@ -1,0 +1,236 @@
+// What becomes of each call when the model asks for several at once
+// (src/core/postgres/reply-lookups.ts): which lookups are made, and what every
+// other call is told. With no database and no network.
+import { describe, expect, it } from "vitest";
+
+import { isRecord, severalAtOnce } from "../src/core/ai/service";
+import {
+  exchangeOf,
+  madeIn,
+  outOfTime,
+  readsIn,
+  roundOf,
+} from "../src/core/postgres/reply-lookups";
+import type { Round } from "../src/core/postgres/reply-lookups";
+import type { ReadTool } from "../src/shared/agent-knowledge-tools";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
+import { SERVICE_TOOL_NAMES } from "../src/shared/agent-service-tools";
+
+const READS: ReadTool[] = [
+  "docs_read",
+  "search_memories",
+  "search_threads",
+  "wiki_read",
+  "wiki_search",
+];
+
+type Call = [name: string, args: unknown];
+const wiki = (query: string): Call => ["wiki_search", { query }];
+const service = (name: string, id = 1): Call => [
+  "service_read",
+  { arguments: JSON.stringify({ id }), service: name, tool: "read_issue" },
+];
+const tools = (name: string): Call => [
+  "service_tools",
+  { query: "", service: name },
+];
+const PROPOSE: Call = [
+  "service_propose",
+  { arguments: "{}", service: "Tracker", tool: "close_issue" },
+];
+const TASK: Call = ["create_task", { title: "Call the shop" }];
+
+const roundWith = (calls: Call[], room = 12): Round | undefined =>
+  roundOf(
+    calls.map(([name, args]) => ({
+      arguments: typeof args === "string" ? args : JSON.stringify(args),
+      name,
+    })),
+    { callIds: calls.map((_, i) => `call_${i}`), items: ["as it came"] },
+    { reads: READS, room, services: SERVICE_TOOL_NAMES }
+  );
+
+const asked = (calls: Call[], room?: number): Round => {
+  const round = roundWith(calls, room);
+  if (round === undefined) {
+    throw new Error("nothing goes on");
+  }
+  return round;
+};
+
+// For each call: "made", "same" as an earlier one, or why it wasn't.
+const became = (round: Round): unknown[] =>
+  round.lookups.map((l) => {
+    if (l.same !== undefined) {
+      return "same";
+    }
+    if (l.output === undefined) {
+      return "made";
+    }
+    const said: unknown = JSON.parse(l.output);
+    return isRecord(said) ? said.error : said;
+  });
+
+describe("the calls of one answer", () => {
+  it("are all made when they only read the team's own", () => {
+    const round = asked([wiki("a"), ["wiki_read", { page: "B" }], wiki("c")]);
+    expect(became(round)).toStrictEqual(["made", "made", "made"]);
+    expect(readsIn(round)).toHaveLength(3);
+  });
+
+  it("don't lose the good ones to one that makes no sense", () => {
+    expect(
+      became(
+        asked([
+          wiki("a"),
+          ["wiki_search", "{not json"],
+          ["wiki_read", {}],
+          ["list_skills", { query: "" }],
+          wiki("b"),
+        ])
+      )
+    ).toStrictEqual([
+      "made",
+      "not_available",
+      "not_available",
+      "not_available",
+      "made",
+    ]);
+  });
+
+  it("look the same thing up once, with the same answer for each", () => {
+    const round = asked([wiki("a"), wiki("b"), wiki("a"), wiki(" a ")]);
+    expect(became(round)).toStrictEqual(["made", "made", "same", "same"]);
+    const { exchange, looked } = exchangeOf(round, ["on a", "on b"]);
+    expect(exchange).toStrictEqual({
+      items: ["as it came"],
+      results: [
+        { callId: "call_0", output: "on a" },
+        { callId: "call_1", output: "on b" },
+        { callId: "call_2", output: "on a" },
+        { callId: "call_3", output: "on a" },
+      ],
+    });
+    // Twice in one round is not going around in circles.
+    expect(looked).toHaveLength(2);
+    expect(new Set(looked).size).toBe(2);
+  });
+
+  it("stop at what is left of the answer's lookups", () => {
+    const calls = [wiki("a"), wiki("b"), wiki("a"), wiki("c")];
+    expect(became(asked(calls, 2))).toStrictEqual([
+      "made",
+      "made",
+      "same",
+      "lookup_limit",
+    ]);
+  });
+
+  it("read one source, the first one asked for", () => {
+    const team = [wiki("a"), service("Tracker"), tools("Tracker")];
+    expect(became(asked(team))).toStrictEqual([
+      "made",
+      "one_source_per_answer",
+      "made",
+    ]);
+    const services = [
+      tools("Mail"),
+      service("Tracker"),
+      wiki("a"),
+      service("Mail"),
+      service("tRACKER", 2),
+    ];
+    expect(became(asked(services))).toStrictEqual([
+      "made",
+      "made",
+      "one_source_per_answer",
+      "one_source_per_answer",
+      "made",
+    ]);
+  });
+
+  it("look up notes or earlier threads only alone", () => {
+    const notes: Call = ["search_memories", { query: "shop" }];
+    const threads: Call = ["search_threads", { query: "shop" }];
+    const first = [notes, wiki("a"), threads, tools("Mail")];
+    expect(became(asked(first))).toStrictEqual([
+      "made",
+      "one_at_a_time",
+      "one_at_a_time",
+      "one_at_a_time",
+    ]);
+    const later = [tools("Mail"), notes, wiki("a")];
+    expect(became(asked(later))).toStrictEqual([
+      "made",
+      "one_at_a_time",
+      "made",
+    ]);
+  });
+
+  it("propose nothing next to a lookup, whichever comes first", () => {
+    expect(became(asked([PROPOSE, wiki("a"), TASK]))).toStrictEqual([
+      "not_with_lookups",
+      "made",
+      "not_with_lookups",
+    ]);
+  });
+
+  it("make no file next to a lookup or another file, which is no lookup itself", () => {
+    const file: Call = [
+      FILE_TOOL,
+      { format: "pdf", message: "Here it is.", name: "Prices" },
+    ];
+    expect(became(asked([file, wiki("a")]))).toStrictEqual([
+      "not_with_lookups",
+      "made",
+    ]);
+    expect(became(asked([file, file]))).toStrictEqual([
+      "one_at_a_time",
+      "one_at_a_time",
+    ]);
+    // Alone, it is the reply that makes it.
+    expect(roundWith([file])).toBeUndefined();
+    expect(severalAtOnce([{ name: FILE_TOOL }])).toBeFalsy();
+    expect(
+      severalAtOnce([{ name: FILE_TOOL }, { name: "wiki_search" }])
+    ).toBeTruthy();
+  });
+
+  it("propose nothing when there is more than one to propose", () => {
+    for (const calls of [
+      [TASK, TASK],
+      [PROPOSE, PROPOSE],
+      [TASK, PROPOSE],
+    ]) {
+      const round = asked(calls);
+      expect(became(round)).toStrictEqual(["one_at_a_time", "one_at_a_time"]);
+      expect(madeIn(round)).toStrictEqual([]);
+    }
+  });
+
+  it("leave a single call to what reads it", () => {
+    expect(became(asked([wiki("a")]))).toStrictEqual(["made"]);
+    expect(became(asked([PROPOSE]))).toStrictEqual(["made"]);
+    expect(roundWith([TASK])).toBeUndefined();
+    expect(roundWith([["wiki_search", "{not json"]])).toBeUndefined();
+  });
+
+  it("say so when time ran out before one of them", () => {
+    const round = asked([service("Mail"), service("Mail", 2)]);
+    const [first, second] = round.lookups;
+    if (first === undefined || second === undefined) {
+      throw new Error("two calls are needed");
+    }
+    first.output = "found";
+    outOfTime(second);
+    const { exchange, looked } = exchangeOf(round, []);
+    expect(exchange.results[0]).toStrictEqual({
+      callId: "call_0",
+      output: "found",
+    });
+    expect(exchange.results[1]?.callId).toBe("call_1");
+    expect(exchange.results[1]?.output).toContain("time_limit");
+    // Not made: it counts as no lookup.
+    expect(looked).toHaveLength(1);
+  });
+});

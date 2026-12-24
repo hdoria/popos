@@ -108,7 +108,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                 name: "wiki_search",
               },
             ],
-            continuation: { callId: `call_${n}`, items: [] },
+            continuation: { callIds: [`call_${n}`], items: [] },
             cut: false,
             ok: true,
             text: "",

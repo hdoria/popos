@@ -205,6 +205,11 @@ export class ClaudeOutput {
     }
   }
 
+  // The text so far.
+  get said(): string {
+    return this.text;
+  }
+
   get held(): PlanAnswer | undefined {
     return this.whole ? this.answered() : undefined;
   }
@@ -239,6 +244,9 @@ export class ClaudeOutput {
     }
     switch (event.type) {
       case "message_start": {
+        // Asked again half way, it writes the answer anew.
+        this.text = "";
+        this.blocks.clear();
         const { message } = event;
         const usage = isRecord(message) ? message.usage : undefined;
         if (isRecord(usage)) {

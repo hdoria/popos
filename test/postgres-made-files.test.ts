@@ -80,6 +80,7 @@ const makes = (args: object = {}) => {
     type: "function_call",
   };
 };
+const both = () => [makes(), makes({ name: "Other" })];
 const names = (body: Body | undefined): string[] =>
   body?.tools?.map((tool) => tool.name) ?? [];
 
@@ -444,8 +445,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     }, 60_000);
 
+    it("makes neither of two asked for at once, then the one asked for alone", async () => {
+      const { ask, dm } = await setup("two-at-once");
+      steps = [both, () => makes(), () => says("# The plan")];
+      await expect(ask()).resolves.toMatchObject({ status: "done" });
+      expect(JSON.stringify(bodies[1]?.input)).toContain("one_at_a_time");
+      await expect(kept(dm)).resolves.toBe(1);
+
+      // It is told so once in an answer.
+      const again = await setup("two-at-once-again");
+      steps = [both, both];
+      await expect(again.ask()).resolves.toMatchObject({
+        reason: "incomplete",
+        status: "failed",
+      });
+      expect(bodies).toHaveLength(2);
+      await expect(kept(again.dm)).resolves.toBe(0);
+    }, 60_000);
+
     it.each([
-      ["two files at once", () => [makes(), makes({ name: "Other" })]],
       ["a format of its own", () => makes({ format: "exe" })],
       ["a path besides the name", () => makes({ path: "/etc" })],
     ])(

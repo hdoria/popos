@@ -4,6 +4,7 @@
 // have billed it. What fails comes back as a code (ReplyFailure), never the
 // provider's words, the request or the key, which nothing here logs or keeps.
 import type { AgentFileKind } from "../../shared/agent-files";
+import { FILE_TOOL } from "../../shared/agent-made-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import type { ReplyFailure } from "../../shared/agents";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
@@ -28,16 +29,19 @@ export interface ReplyTurn {
 }
 
 // Calls are stateless: the next round replays the provider's own output
-// (including any opaque reasoning) with the result for this exact call id.
+// (including any opaque reasoning) with a result for each of its call ids.
 // Neither part is a message or a receipt. Both live only inside the run, and
 // only the provider and model that wrote them ever get them back.
 export interface ReadContinuation {
-  callId: string;
+  // One for each call, in the order of the calls.
+  callIds: string[];
   items: unknown[];
 }
 
-export interface ReadExchange extends ReadContinuation {
-  output: string;
+export interface ReadExchange {
+  items: unknown[];
+  // What each call came to, in the same order.
+  results: { callId: string; output: string }[];
 }
 
 export interface ReplyRequest {
@@ -58,6 +62,9 @@ export interface ReplyRequest {
   // Told by such a service when this starts to wait for its turn, and when it
   // gets it.
   waits?: (waiting: boolean) => void;
+  // Told the whole text so far as it is written, by a service that says it.
+  // What comes back at the end is the answer, whatever was told.
+  wrote?: (text: string) => void;
 }
 
 export type ServiceFailure = Exclude<
@@ -323,10 +330,45 @@ const argumentsOf = (v: unknown): string | undefined => {
   return isRecord(v) ? JSON.stringify(v) : undefined;
 };
 
+const readsOnly = (name: string): boolean =>
+  name !== "service_propose" &&
+  name !== FILE_TOOL &&
+  Object.hasOwn(LOOKUP_TOOLS, name);
+
+// Whether the model may call several tools in one answer: only where some of
+// them just read. Whatever proposes or asks goes alone.
+export const severalAtOnce = (
+  tools: readonly { name: string }[] = []
+): boolean => tools.some((t) => readsOnly(t.name));
+
+// An answer goes on when it calls a tool with a result to give back, or more
+// than one tool, which the server turns back (postgres/reply-lookups.ts). Each
+// call needs an id of its own: a result can't be tied to a call without one.
+export function continuationOf(
+  {
+    calls,
+    ids,
+    items,
+  }: { calls: ToolCall[]; ids: unknown[]; items: unknown[] },
+  tools: readonly FunctionTool[],
+  idShape = /^[\u0021-\u007E]{1,256}$/u
+): ReadContinuation | undefined {
+  const callIds = ids.filter(
+    (id): id is string => typeof id === "string" && idShape.test(id)
+  );
+  const offered = calls.filter((c) => tools.some((t) => t.name === c.name));
+  return (offered.length > 1 ||
+    offered.some((c) => Object.hasOwn(LOOKUP_TOOLS, c.name))) &&
+    callIds.length === calls.length &&
+    new Set(callIds).size === calls.length &&
+    JSON.stringify(items).length <= MAX_REPLAY
+    ? { callIds, items }
+    : undefined;
+}
+
 // The rules of the Responses reader (openai-responses.ts) for the other
 // providers: calls count only when tools were offered and the answer is whole,
-// a malformed call never turns a multi-call answer into one valid proposal,
-// and only one call to a tool with a result to give back can go on.
+// and a malformed call never turns a multi-call answer into one valid proposal.
 export function settle(answer: Answer, tools: FunctionTool[]): ReplyOutcome {
   const text = answer.text.trim();
   if (answer.end === "refused") {
@@ -353,22 +395,16 @@ export function settle(answer: Answer, tools: FunctionTool[]): ReplyOutcome {
       ? { cut: false, ok: true, text }
       : { ok: false, reason: "empty" };
   }
-  const [only] = calls;
-  const callId = answer.calls[0]?.id;
-  const goesOn =
-    calls.length === 1 &&
-    only !== undefined &&
-    Object.hasOwn(LOOKUP_TOOLS, only.name) &&
-    tools.some((t) => t.name === only.name) &&
-    typeof callId === "string" &&
-    /^[\u0021-\u007E]{1,256}$/u.test(callId) &&
-    JSON.stringify(answer.items).length <= MAX_REPLAY;
+  const continuation = continuationOf(
+    { calls, ids: answer.calls.map((c) => c.id), items: answer.items },
+    tools
+  );
   return {
     calls,
     cut: false,
     ok: true,
     text,
-    ...(goesOn ? { continuation: { callId, items: answer.items } } : {}),
+    ...(continuation === undefined ? {} : { continuation }),
   };
 }
 

@@ -542,6 +542,23 @@ const HOWS: Record<string, () => Promise<unknown>> = {
       true
     ),
   }),
+  // An answer written a part at a time, and what was told of it meanwhile.
+  words: async () => {
+    await set("a", { plan: "max" });
+    anthropic.parts = ["Good ", "morning"];
+    const told: string[] = [];
+    const said = await accounts.answer(
+      of("a"),
+      {
+        ...round,
+        wrote: (text) => {
+          told.push(text);
+        },
+      },
+      never
+    );
+    return { said: said.ok ? said.text : said.reason, told };
+  },
 };
 
 mkdirSync(DIR, { mode: 0o700, recursive: true });
