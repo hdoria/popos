@@ -263,14 +263,16 @@ const OneMemory = ({
   );
 };
 
-// Of one agent, or of every one this person sees. `hit`: the words searched for, and `none` what to say when no memory
-// has them.
+// Of one agent, or of every one this person sees, after `head`. `hit`: the words searched for, and `none` what stands for
+// all of it when no memory has them.
 export const AgentMemories = ({
   agentId,
+  head,
   hit,
   none,
 }: {
   agentId?: string;
+  head?: ReactNode;
   hit?: (memory: { text: string }) => boolean;
   none?: ReactNode;
 }): ReactNode => {
@@ -282,15 +284,24 @@ export const AgentMemories = ({
   );
   const answer = useAnswer(read, rev);
   if (answer.value === undefined || answer.failed) {
-    return <Waiting answer={answer} />;
+    return (
+      <>
+        {head}
+        <Waiting answer={answer} />
+      </>
+    );
   }
   const { memories, more } = answer.value;
   const found = memories.filter((m) => hit?.(m) ?? true);
-  if (found.length === 0) {
-    return none ?? <p className="muted small">{L("ui.agentMemories.none")}</p>;
+  if (found.length === 0 && none !== undefined) {
+    return none;
   }
   return (
     <>
+      {head}
+      {found.length === 0 && (
+        <p className="muted small">{L("ui.agentMemories.none")}</p>
+      )}
       <ul className="agent-memories">
         {found.map((m) => (
           <OneMemory
@@ -309,7 +320,7 @@ export const AgentMemories = ({
 };
 
 // On the Memory page, after what the person wrote for themselves, of which `found` says whether any has the `words`
-// searched for. When nothing has them, the page says so once.
+// searched for. With none here, the section goes, as theirs do; with none anywhere, the page says so once.
 export const MemoriesOfAgents = ({
   found,
   hit,
@@ -321,22 +332,26 @@ export const MemoriesOfAgents = ({
   shown: boolean;
   words: string;
 }): ReactNode => {
-  const none =
-    words === "" ? undefined : (
-      <p className="read-empty">
-        {L("ui.memory.noMemoryWith")} “{words}”.
-      </p>
-    );
+  const nowhere = !found && words !== "" && (
+    <p className="read-empty">
+      {L("ui.memory.noMemoryWith")} “{words}”.
+    </p>
+  );
   if (!shown || !serves("agentMemories")) {
-    return found ? null : none;
+    return nowhere;
   }
   return (
     <section className="read-group">
-      <h2>
-        {L("ui.agentMemories.title")}
-        <span>{L("ui.agentMemories.lead")}</span>
-      </h2>
-      <AgentMemories hit={hit} none={none} />
+      <AgentMemories
+        head={
+          <h2>
+            {L("ui.agentMemories.title")}
+            <span>{L("ui.agentMemories.lead")}</span>
+          </h2>
+        }
+        hit={hit}
+        {...(words === "" ? {} : { none: nowhere })}
+      />
     </section>
   );
 };
