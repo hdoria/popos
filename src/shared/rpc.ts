@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { TeamBoard, TeamCard, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
@@ -485,6 +486,18 @@ export interface Api {
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
   teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
+  // Each team's board (src/shared/team-board.ts), for its people, the owner and admins. Pages read one again on 'team_board'.
+  // The teams whose board the caller sees.
+  teamBoards: () => { id: string; name: string }[]
+  teamBoard: (p: { team: string }) => TeamBoard
+  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
+  // Above another card of that column, or at its end.
+  moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
+  removeTeamCard: (p: { team: string; id: string }) => void
+  // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
+  // with cards is never taken away.
+  setTeamColumns: (p: { team: string; columns: TeamColumnInput[]; was: TeamColumn[] }) => TeamColumn[]
   // The AI providers agents answer through (src/shared/ai-providers.ts), PostgreSQL's. The owner's and administrators', but
   // for aiOptions: whoever manages agents. A key goes in and is never given back. Pages read them again on 'ai'.
   aiSettings: () => AiSettings
@@ -646,6 +659,8 @@ export type CoreEvent =
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   // PostgreSQL: the address this person signs in with changed: their pages read myEmail() again.
   | { type: 'my_email' }
+  // PostgreSQL: a team's board changed (id: the team's): whoever sees it reads teamBoard() again.
+  | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
   | { type: 'company_sign_in' }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
@@ -655,7 +670,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -248,7 +248,7 @@ Asked for a file, an agent can make one and attach it to its answer: a Word docu
 
 To keep the file in a folder of [Documents](postgres-documents.md#saving-a-chat-attachment), use **Keep in Documents** on it, as with a person's attachment: the folder's permissions and approval apply. An agent saving a file there by itself, and versions of the same file, are not here yet.
 
-Migration `0078_agent_made_files.sql` lets a reply's receipt name `make_file`.
+Migration `0079_agent_made_files.sql` lets a reply's receipt name `make_file`.
 
 ## Reading the wiki and documents
 
