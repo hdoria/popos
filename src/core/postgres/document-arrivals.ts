@@ -50,7 +50,7 @@ export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, 
     return
   }
   // Without an answer the file stays where it is, like one that got no suggestion.
-  const service = await o.services.resolve(db, null)
+  const service = await o.services.resolve(db, null, [w.actor.id])
   if (typeof service === 'string') {
     return
   }

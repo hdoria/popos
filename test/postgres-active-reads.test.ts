@@ -45,12 +45,15 @@ function reads(source: string): string[] {
 const sources = (dir: string): string[] =>
   readdirSync(join(ROOT, dir), { withFileTypes: true, recursive: true }).filter((e) => e.isFile() && /\.ts$/.test(e.name)).map((e) => join(e.parentPath, e.name))
 
+// The tables' own definitions, which hold the column rather than ask it.
+const DEFINITIONS = new Set(['src/core/postgres/schema.ts', 'src/core/postgres/people-schema.ts'])
+
 describe('whether someone has access on PostgreSQL', () => {
   it('is read from people.active outside the places that ask who left', () => {
     const found = Object.fromEntries(
       [...sources('src/core/postgres'), ...sources('src/server'), ...sources('ops')]
         .map((path) => [relative(ROOT, path).replaceAll('\\', '/'), reads(readFileSync(path, 'utf8'))] as const)
-        .filter(([path, all]) => all.length && path !== 'src/core/postgres/schema.ts')
+        .filter(([path, all]) => all.length && !DEFINITIONS.has(path))
     )
     const unexpected = Object.entries(found).filter(([path, all]) => all.length !== ALLOWED[path]?.reads).map(([path, all]) => `${path} (${all.length}):\n  ${all.join('\n  ')}`)
     expect(unexpected.join('\n'), 'read people.active instead, or say here why someone suspended counts').toBe('')

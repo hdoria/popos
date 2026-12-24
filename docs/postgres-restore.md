@@ -92,7 +92,7 @@ A provider's key may have been replaced or removed after the snapshot. Every [AI
 
 ### Signing in to subscriptions again
 
-A copy doesn't carry the sign-ins of the [subscriptions](postgres-agents.md#subscriptions). Every account comes back as "Needs sign-in", with its name and the agents that chose it. An administrator signs in to each one, or removes it. An ordinary restart changes nothing.
+A copy doesn't carry the sign-ins of the [subscriptions](postgres-agents.md#subscriptions). Every account comes back as "Needs sign-in", with its name and the agents that chose it, and answers only its person, who may have stopped sharing it after the snapshot. That person signs in again. An administrator can remove it. An ordinary restart changes nothing.
 
 ### Checking connectors
 

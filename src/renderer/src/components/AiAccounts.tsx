@@ -1,14 +1,23 @@
 // The subscriptions of an installation (docs/adr/0012), beside its providers'
-// keys (AiProviders.tsx): each account by the name it was given, how it
-// stands, what is left of its plan, signing in again and removing it.
-import { useState } from "react";
+// keys (AiProviders.tsx): each account by the name it was given, whose it is,
+// whom it answers, how it stands, what is left of its plan, signing in again
+// and removing it. Only its own person signs in to it or lets it answer
+// everyone, while they run the installation. After that they still see and
+// remove theirs.
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 
 import { ofCompany, PLANS } from "../../../shared/ai-accounts";
-import type { AiAccount, AiSignIn } from "../../../shared/ai-accounts";
+import type {
+  AiAccount,
+  AiAudience,
+  AiSignIn,
+  PlanProvider,
+} from "../../../shared/ai-accounts";
+import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
-import { toast } from "../store";
+import { toast, useStore } from "../store";
 import { AiAccountDialog } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
@@ -22,6 +31,9 @@ const failed = (e: unknown): void => {
 function stateOf(a: AiAccount): { label: string; tone: string } {
   if (a.signingIn) {
     return { label: L("ui.aiAccounts.signingIn"), tone: "tag" };
+  }
+  if (a.answers === "nobody") {
+    return { label: L("ui.aiAccounts.paused"), tone: "tag" };
   }
   return {
     limited: { label: L("ui.aiAccounts.limited"), tone: "tag tag--warn" },
@@ -69,9 +81,17 @@ function usageOf(a: AiAccount, now = Date.now()): string[] {
   ];
 }
 
-function hintOf(a: AiAccount): string | undefined {
+function hintOf(a: AiAccount, runs: boolean): string | undefined {
+  if (a.answers === "nobody") {
+    return L("ui.aiAccounts.nobody", { person: a.owner });
+  }
   if (a.state === "signed-out") {
-    return L("ui.aiAccounts.signedOutHint");
+    if (!runs) {
+      return L("ui.aiAccounts.signedOutMember");
+    }
+    return a.mine
+      ? L("ui.aiAccounts.signedOutHint")
+      : L("ui.aiAccounts.signedOutOther", { person: a.owner });
   }
   if (a.state === "ready") {
     return undefined;
@@ -81,12 +101,69 @@ function hintOf(a: AiAccount): string | undefined {
     : L("ui.aiAccounts.limitedUntil", { when: when(a.until) });
 }
 
+const everyoneRule = (provider: PlanProvider): string =>
+  ({
+    anthropic: L("ui.aiAccounts.everyoneRule"),
+    openai: L("ui.aiAccounts.everyoneRuleOpenai"),
+  })[provider];
+
+// Whom it answers. An administrator can bring someone else's back to them
+// alone, never the other way: then there is nothing to choose, only to read.
+function Audience({
+  account: a,
+  disabled,
+  onPick,
+  runs,
+}: {
+  account: AiAccount;
+  disabled: boolean;
+  runs: boolean;
+  onPick: (audience: AiAudience) => void;
+}): ReactNode {
+  const id = useId();
+  if (a.answers === "nobody") {
+    return null;
+  }
+  const alone = a.mine
+    ? L("ui.aiAccounts.onlyMe")
+    : L("ui.aiAccounts.onlyPerson", { person: a.owner });
+  if (a.answers === "owner" && !(a.mine && runs)) {
+    return (
+      <span className="ai-accounts__audience small">
+        <span className="muted">{L("ui.aiAccounts.answers")}</span>
+        <span>{alone}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="ai-accounts__audience small">
+      <label className="muted" htmlFor={id}>
+        {L("ui.aiAccounts.answers")}
+        <span className="sr-only"> {a.name}</span>
+      </label>
+      <select
+        className="truncate"
+        disabled={disabled}
+        id={id}
+        onChange={(e) => {
+          onPick(e.target.value === "everyone" ? "everyone" : "owner");
+        }}
+        value={a.answers}
+      >
+        <option value="owner">{alone}</option>
+        <option value="everyone">{L("ui.aiAccounts.everyone")}</option>
+      </select>
+    </span>
+  );
+}
+
+// `onSignIn`: left out for whoever no longer runs the installation.
 function Account({
   account: a,
   onSignIn,
 }: {
   account: AiAccount;
-  onSignIn: (signIn: AiSignIn) => void;
+  onSignIn?: (signIn: AiSignIn) => void;
 }): ReactNode {
   const [busy, setBusy] = useState(false);
   const run = async (work: () => Promise<unknown>): Promise<void> => {
@@ -111,9 +188,31 @@ function Account({
       });
     }
   };
+  const pick = async (audience: AiAudience): Promise<void> => {
+    const sure =
+      audience === "owner" ||
+      (await confirmDialog({
+        body: L("ui.aiAccounts.everyoneBody", {
+          company: AI_CATALOG[a.provider].name,
+          rule: everyoneRule(a.provider),
+        }),
+        confirm: L("ui.aiAccounts.everyoneConfirm"),
+        danger: true,
+        title: L("ui.aiAccounts.everyoneTitle", { name: a.name }),
+      }));
+    if (sure) {
+      await run(async () => {
+        await call("setAiAccountAudience", { audience, id: a.id });
+      });
+    }
+  };
   const state = stateOf(a);
-  const hint = hintOf(a);
+  const runs = onSignIn !== undefined;
+  const hint = hintOf(a, runs);
   const details = [
+    a.mine
+      ? L("ui.aiAccounts.yours")
+      : L("ui.aiAccounts.of", { person: a.owner }),
     `${PLANS[a.provider].name}${a.plan === undefined ? "" : ` ${a.plan}`}`,
     ...(a.agents > 0 ? [L("ui.aiProviders.usedBy", { n: a.agents })] : []),
   ].join(" · ");
@@ -132,22 +231,32 @@ function Account({
         {ofCompany(a) && (
           <span className="small">{L("ui.aiAccounts.company")}</span>
         )}
+        <Audience
+          account={a}
+          disabled={busy}
+          onPick={(audience) => {
+            pick(audience).catch(failed);
+          }}
+          runs={runs}
+        />
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>
-        <button
-          className="btn btn--sm"
-          disabled={busy}
-          onClick={() => {
-            run(async () => {
-              onSignIn(await call("signInAiAccount", { id: a.id }));
-            }).catch(failed);
-          }}
-          type="button"
-        >
-          {L("ui.aiAccounts.signIn")}
-          {named}
-        </button>
+        {a.mine && onSignIn !== undefined && (
+          <button
+            className="btn btn--sm"
+            disabled={busy}
+            onClick={() => {
+              run(async () => {
+                onSignIn(await call("signInAiAccount", { id: a.id }));
+              }).catch(failed);
+            }}
+            type="button"
+          >
+            {L("ui.aiAccounts.signIn")}
+            {named}
+          </button>
+        )}
         <button
           className="btn btn--ghost btn--sm"
           disabled={busy}
@@ -211,6 +320,43 @@ export function AiAccountsCard({
           }}
         />
       )}
+    </Card>
+  );
+}
+
+// For someone who connected one while they ran the installation, and no longer
+// does. Nothing where there is none.
+export function MyAiAccountsCard(): ReactNode {
+  const rev = useStore((s) => s.aiRev);
+  const [accounts, setAccounts] = useState<readonly AiAccount[]>([]);
+  useEffect(() => {
+    let live = true;
+    const read = async (): Promise<void> => {
+      try {
+        const found = await call("myAiAccounts");
+        if (live) {
+          setAccounts(found);
+        }
+      } catch {
+        // The last list stays until the next change.
+      }
+    };
+    read().catch(failed);
+    return () => {
+      live = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the list is old
+  }, [rev]);
+  return accounts.length === 0 ? null : (
+    <Card
+      lead={L("ui.aiAccounts.mineLead")}
+      title={L("ui.aiAccounts.mineTitle")}
+    >
+      <div className="table">
+        {accounts.map((a) => (
+          <Account account={a} key={a.id} />
+        ))}
+      </div>
     </Card>
   );
 }

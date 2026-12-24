@@ -4,6 +4,7 @@
 import type { PoolClient } from "pg";
 
 import type { AuditKind } from "../../shared/administration";
+import type { AiAudience } from "../../shared/ai-accounts";
 import type { AiChoice } from "../../shared/ai-providers";
 import { isAdmin } from "../policy-people";
 import { actorOf, audit, refuse } from "./administration";
@@ -61,6 +62,7 @@ export const note = async (
     provider: string;
     target?: string;
     model?: string;
+    audience?: AiAudience;
     name?: string;
   }
 ): Promise<void> => {

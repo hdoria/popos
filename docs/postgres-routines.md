@@ -8,7 +8,7 @@ A personal routine belongs to one person. Even an administrator cannot inspect s
 
 An owner or administrator can create a shared routine for a channel. People who see both the channel and the agent can see the schedule and subscribe. The server returns only the caller's own subscription. Moving the schedule to another channel clears subscriptions. The agent replies in a thread. Only subscribers who can still read the channel get an unread marker for the answer. A personal routine can mark the answer unread for its owner.
 
-The last administrator to save a shared routine is the person whose permissions the clock checks. A manual run uses the person who clicks Run now. A person leaving the team pauses their schedules. Another administrator can review and save a shared one. Purging private data removes personal schedules, including those that posted in channels. The [restore proof](postgres-restore.md) pauses all schedules.
+The last administrator to save a shared routine is the person whose permissions the clock checks. A manual run uses the person who clicks Run now. When the agent answers through a [subscription](postgres-agents.md#whom-a-subscription-answers) that answers only its person, a shared routine runs only if that person both saved it last and is who it runs for. A person leaving the team pauses their schedules. Another administrator can review and save a shared one. Purging private data removes personal schedules, including those that posted in channels. The [restore proof](postgres-restore.md) pauses all schedules.
 
 ## How many an agent may have
 

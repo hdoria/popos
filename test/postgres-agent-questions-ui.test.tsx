@@ -7,6 +7,8 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AgentQuestionView, questionClientId } from '../src/shared/agent-questions'
 import type { AgentReplyView } from '../src/shared/agents'
+import { L } from '../src/shared/lang'
+import type { Decision } from '../src/shared/questions'
 import type { Agent } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
@@ -41,6 +43,7 @@ const question = (more: Partial<AgentQuestionView> = {}): AgentQuestionView => (
 const reply = (q?: AgentQuestionView): AgentReplyView => ({ id: 'r1', agentId: 'a1', conversationId: 'dm', requestId: 'm1', status: 'done', answerId: 'm2', createdAt: 1, ...(q ? { question: q } : {}) })
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 const click = (b: Element): Promise<void> => act(async () => void b.dispatchEvent(new window.Event('click', { bubbles: true })))
+const explain = () => [...document.querySelectorAll('[data-question] .ask__foot button')].find((b) => b.textContent === L('ui.decisions.explainBetter'))!
 const sends = () => calls.filter((c) => c.method === 'sendMessage').map((c) => c.params as { conversationId: string; text: string; clientId: string })
 
 describe('an agent question over the field on PostgreSQL', () => {
@@ -81,6 +84,26 @@ describe('an agent question over the field on PostgreSQL', () => {
     await flush()
     expect(calls.filter(c => c.method === 'submitDecisions')).toEqual([
       { method: 'submitDecisions', params: { messageId: 'm2', answers: [{ text: 'TypeScript' }, { chosen: [0] }] } }
+    ])
+  })
+
+  it('asks for a clearer question with an answer the server takes, whatever the kind of question', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentReplies', 'answerDecision', 'submitDecisions', 'cancelQuestion'] } })
+    const decisions: Decision[] = [{ kind: 'text', question: 'Language?' }, { kind: 'single', options: [{ label: 'Web' }], question: 'Platform?' }]
+    stored = [reply(question({ answers: [null, null], decisions }))]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+    })
+    await click(explain())
+    await flush()
+    await click(explain())
+    await flush()
+    const said = L('ui.decisions.explainBetterAnswer')
+    // Only these fields count for each kind (cleanAnswer, src/shared/questions.ts).
+    expect(calls.filter((c) => c.method === 'answerDecision').map((c) => c.params)).toStrictEqual([
+      { answer: { text: said }, index: 0, messageId: 'm2' },
+      { answer: { other: said }, index: 1, messageId: 'm2' }
     ])
   })
 

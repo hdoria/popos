@@ -123,7 +123,7 @@ On Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`, then `clau
 
 PopOS and Tucano are separate apps: each has its own folder, data and links, and both can be installed on the same computer.
 
-**On a server** (a VPS, to keep routines running while your computer sleeps): Tucano can also run without a window and be used from a browser. There's a Docker image (`ghcr.io/eduwxyz/tucano`), the one the Tucano Pro servers run. See [docs/server.md](docs/server.md).
+**On a server** (a VPS, say): this fork runs without a window, and people use it from a browser or the [desktop client](docs/desktop-client.md). It needs a PostgreSQL database of its own. Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID`, then build and start the image from this repository with Docker Compose. The server's `owner` command creates the owner once, and `pair` makes a one-time link that signs a device in. See [docs/server.md](docs/server.md).
 
 PopOS doesn't update itself yet. Build and install the new version over the old one: the app keeps its servers.
 

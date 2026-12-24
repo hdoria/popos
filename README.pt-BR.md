@@ -123,7 +123,7 @@ No Windows, no PowerShell: `irm https://claude.ai/install.ps1 | iex` e depois `c
 
 O PopOS e o Tucano são apps separados: cada um tem a sua pasta, os seus dados e os seus links, e os dois podem ficar no mesmo computador.
 
-**Num servidor** (uma VPS, pras rotinas continuarem rodando com o seu computador dormindo): o Tucano também roda sem janela, e você usa pelo navegador. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
+**Num servidor** (uma VPS, por exemplo): este fork roda sem janela, e as pessoas usam pelo navegador ou pelo [cliente desktop](docs/desktop-client.md). Ele precisa de um banco PostgreSQL só dele. Defina `TUCANO_DATABASE_URL` e `TUCANO_INSTALLATION_ID`, depois monte e ligue a imagem deste repositório com o Docker Compose. O comando `owner` do servidor cria o dono uma vez, e o `pair` faz um link de uso único que conecta um dispositivo. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
 
 O PopOS ainda não se atualiza sozinho. Monte e instale a versão nova por cima da antiga: o app mantém os servidores.
 

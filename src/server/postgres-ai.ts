@@ -53,6 +53,7 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
   });
 
   const { accounts } = ai;
+  on("myAiAccounts", async (actorId) => await accounts.mine(actorId));
   on("connectAiAccount", async (actorId, p) => {
     const made = await accounts.connect(actorId, p);
     pages.aiChanged();
@@ -71,6 +72,10 @@ export function serveAi(pages: Pages, ai: PostgresAiConnections): void {
     const signed = await accounts.finish(actorId, p);
     pages.aiChanged();
     return signed;
+  });
+  on("setAiAccountAudience", async (actorId, p) => {
+    await accounts.setAudience(actorId, p);
+    pages.aiChanged();
   });
   on("cancelAiAccount", async (actorId, p) => {
     await accounts.cancel(actorId, p);
