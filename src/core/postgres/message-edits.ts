@@ -286,7 +286,8 @@ async function forgetSummaries(
   };
 }
 
-// Who reads the conversation now.
+// Who reads the conversation now. Whose private conversation it is comes with all they see, as in a send (chat.ts):
+// access_in names only the agents of a channel.
 async function readersOf(
   c: PoolClient,
   conversation: Conversation,
@@ -299,8 +300,9 @@ async function readersOf(
     name: string;
     role: Role;
   }>(
-    "SELECT id, name, role, about, access_in(id, access, $1) AS access FROM people WHERE active",
-    [conversation.id]
+    `SELECT id, name, role, about, CASE WHEN id = $2 THEN effective_access(id, access) ELSE access_in(id, access, $1) END AS access
+       FROM people WHERE active`,
+    [conversation.id, conversation.owner ?? null]
   );
   return rows
     .map(({ access, ...person }): Person => ({

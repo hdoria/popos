@@ -38,6 +38,7 @@ import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
+import { EVERYTHING } from "../src/shared/access";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Snapshot } from "../src/shared/rpc";
@@ -529,6 +530,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         people: [owner.id, member.id],
       });
       await expect(refusal(remove(other, message))).resolves.toBe("ok");
+    }, 60_000);
+
+    it("tells a person who sees only chosen agents of what changed in their own conversation with one", async () => {
+      const { agent } = await desk();
+      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+        member.id,
+        { ...EVERYTHING, agents: [agent.id], mode: "picked" },
+      ]);
+      try {
+        const dm = await other.call<string>("openDm", { agentId: agent.id });
+        const message = await send(other, dm, "The password is 7741");
+        const call = await called(1);
+        call.answer(text("Noted"));
+        await s.settle();
+        await edit(other, message, "The password is in the safe");
+        await waitFor("the edit", () => changes(other).length === 1);
+        expect(changes(other)[0]).toMatchObject({
+          id: message,
+          text: "The password is in the safe",
+        });
+        const summaries = new DmSummaries(s.pool, s.pages.chat);
+        await summaries.save(member.id, dm, "Where the password is");
+        const heard = other.events().length;
+        await remove(other, message);
+        await waitFor("the deletion", () => changes(other).length === 2);
+        expect(changes(other)[1]).toMatchObject({ id: message, text: "" });
+        await waitFor("the summary's news", () =>
+          other
+            .events()
+            .slice(heard)
+            .some(
+              (e) =>
+                e.type === "conversation" &&
+                e.conversation.id === dm &&
+                e.conversation.summary === undefined
+            )
+        );
+        expect(changes(boss)).toStrictEqual([]);
+      } finally {
+        await sql.query("UPDATE people SET access = NULL WHERE id = $1", [
+          member.id,
+        ]);
+      }
     }, 60_000);
 
     it("tells a page still opening nothing of a channel its person left meanwhile", async () => {
