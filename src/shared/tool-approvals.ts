@@ -134,7 +134,8 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
 }
 
 const oneLine = (text: string): string => text.replaceAll(/[\p{Cc}\s]+/gu, ' ')
-const manyLines = (text: string): string => text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' ')
+// One empty line at most between two others: a page of them would leave what comes after out of sight on the card.
+const manyLines = (text: string): string => text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' ').replaceAll(/\n(?: *\n){2,}/gu, '\n\n')
 
 // A day of the calendar as YYYY-MM-DD: empty when there is none, undefined when it isn't one.
 function dayOf(day: unknown): string | undefined {

@@ -213,6 +213,13 @@ describe("the to-do an agent proposes", () => {
     expect(readTask({ title: "Call" })?.args).toStrictEqual({ title: "Call" });
   });
 
+  it("leaves nothing below a page of empty lines, where the card would scroll", () => {
+    const notes = `Ask about:\n\n- the price${"\n \t\r\n".repeat(300)}- the bank details`;
+    expect(readTask({ notes, title: "Call" })?.args).toMatchObject({
+      notes: "Ask about:\n\n- the price\n\n- the bank details",
+    });
+  });
+
   it("cuts what passes the limits of the board, which the person reads before approving", () => {
     const args = readTask({
       notes: "n".repeat(MAX_TASK_NOTES + 1),

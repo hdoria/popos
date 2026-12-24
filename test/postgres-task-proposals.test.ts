@@ -312,8 +312,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(kept).not.toHaveProperty("conversationId");
       await waitFor("the news of the board", () => boards(page) === 1);
-      expect(boards(boss)).toBe(0);
+      // Asked last, so that news on its way would be here by now.
       await expect(boss.call("tasks")).resolves.toStrictEqual([]);
+      expect(boards(boss)).toBe(0);
 
       // The team's history: who approved what of which agent, never its words.
       const entries = await boss.call<ActivityEntry[]>("activity", {
