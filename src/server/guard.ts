@@ -2,6 +2,7 @@
 // a request it can't read gets a 400 instead of taking it down, guessing the token is
 // slowed to nothing, and the page answers only its own origin, never inside another site's frame.
 import type { IncomingMessage } from 'node:http'
+import { networkInterfaces } from 'node:os'
 import type { Person } from '../shared/types'
 
 // Guessing: after this many wrong tokens from one address in the window, that address waits.
@@ -91,15 +92,41 @@ export async function signIn(o: {
   return guess()
 }
 
+// The address the connection came from. Any of 127.0.0.0/8 is this machine, and a program on it could ask from a new
+// one each time: they count as one.
+const LOOPBACK = '127.0.0.1'
+function peer(req: Pick<IncomingMessage, 'socket'>): string {
+  const address = req.socket.remoteAddress ?? ''
+  return /^(?:::ffff:)?127\./iu.test(address) ? LOOPBACK : address
+}
+
 // Who is asking. Behind a reverse proxy (TUCANO_TRUST_PROXY=1) every request comes from the
 // proxy, so the address it was asked from is the last one it added to X-Forwarded-For. Without
 // it, that header is the asker's own word and counts for nothing.
 export function clientIp(req: Pick<IncomingMessage, 'headers' | 'socket'>, trustProxy: boolean): string {
-  const direct = req.socket.remoteAddress ?? ''
+  const direct = peer(req)
   if (!trustProxy) return direct
   const fwd = req.headers['x-forwarded-for']
   const last = (Array.isArray(fwd) ? fwd.join(',') : (fwd ?? '')).split(',').pop()?.trim()
   return last || direct
+}
+
+const ownAddresses = (): string[] => Object.values(networkInterfaces()).flatMap((nets) => (nets ?? []).map((n) => n.address))
+
+// The same, as the settings say. With the proxy in another container or machine (TUCANO_PROXY_ELSEWHERE=1), what
+// connects from this one is not it, such as a program an agent's subscription runs here: it counts as this machine,
+// one visitor by whichever of its addresses, and what it says of the address is not read.
+export function visitorAddress(env: NodeJS.ProcessEnv, own: () => string[] = ownAddresses): (req: Pick<IncomingMessage, 'headers' | 'socket'>) => string {
+  const trust = env.TUCANO_TRUST_PROXY === '1'
+  if (!trust || env.TUCANO_PROXY_ELSEWHERE !== '1') {
+    return (req) => clientIp(req, trust)
+  }
+  return (req) => {
+    const from = peer(req)
+    // From and to the same address is this machine too: an interface that is down isn't in its list, and still answers.
+    const here = from === LOOPBACK || from === req.socket.localAddress || own().includes(from.replace(/^::ffff:(?=\d+\.)/iu, '').replace(/%.*$/u, ''))
+    return here ? LOOPBACK : clientIp(req, true)
+  }
 }
 
 // A page of another origin (another person's Tucano on a sibling subdomain, for one) may not

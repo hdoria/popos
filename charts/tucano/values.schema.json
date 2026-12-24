@@ -134,6 +134,13 @@
             "1"
           ]
         },
+        "TUCANO_PROXY_ELSEWHERE": {
+          "enum": [
+            "",
+            "0",
+            "1"
+          ]
+        },
         "TUCANO_LOCALE": {
           "enum": [
             "",

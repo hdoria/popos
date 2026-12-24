@@ -96,6 +96,10 @@ it('puts the server on the network it makes for it, and never on the one that in
   const [client, proxy] = ['compose.yaml', 'proxy.yaml'].map((file) => readFileSync(join(REPO, 'deploy', file), 'utf8')) as [string, string]
   expect(client).toContain(`name: ${networkName('${POPOS_SLUG}')}\n    external: true`)
   expect(client).not.toContain('POPOS_PROXY')
+  // That proxy is another container. Two settings, since an installation keeps its image: one from before the second
+  // still believes the proxy.
+  expect(client).toContain("      TUCANO_TRUST_PROXY: '1'\n")
+  expect(client).toContain("      TUCANO_PROXY_ELSEWHERE: '1'\n")
   // The proxy's own keeps its name and its key, or moving an old installation would make the proxy again.
   expect(proxy).toMatch(/networks: \[sites\][^]*\n  sites:\n    name: \$\{POPOS_PROXY\}\n/)
 })

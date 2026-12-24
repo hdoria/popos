@@ -243,7 +243,7 @@ start_popos_installation() {
   docker run -d --name "tucano-$name" --restart unless-stopped --init --stop-timeout 30 \
     --env-file "$HOME/.config/popos/$name.env" \
     -e "TUCANO_INSTALLATION_ID=team-$name" -e "TUCANO_INSTALLATION_NAME=Team $name" \
-    -e "TUCANO_URL=https://$name.tucano.example.com" -e TUCANO_TRUST_PROXY=1 \
+    -e "TUCANO_URL=https://$name.tucano.example.com" -e TUCANO_TRUST_PROXY=1 -e TUCANO_PROXY_ELSEWHERE=1 \
     -p "127.0.0.1:$port:7337" \
     -v "tucano-$name-state:/state" -v "tucano-$name-revocations:/revocations" \
     --read-only --tmpfs /tmp:size=128m,mode=1777 --cap-drop=ALL \
@@ -369,6 +369,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_PORT` | `7337` | |
 | `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints, and where services send people back to |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
+| `TUCANO_PROXY_ELSEWHERE` | off | `1` when that proxy runs in another container, on another machine, or on the host in front of a port Docker publishes. The server then counts every connection from its own container or machine as one visitor and ignores its `X-Forwarded-For`, so a [subscription's](#subscriptions) program can't change address to get around the limit on wrong guesses. Leave it off when the two share a network: both straight on one machine, `--network host`, or the same pod |
 | `TUCANO_LOCALE` | `pt` | The installation's language for what the server names itself, such as the first channel (`en`, `pt`, `tr`) |
 | `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
 | `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
