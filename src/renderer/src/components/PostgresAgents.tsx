@@ -22,6 +22,7 @@ import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { AgentAiField } from './AgentAi'
 import { AgentLookField, AgentRoleField, lookOf } from './AgentIdentityFields'
 import { message } from './Invite'
+import { LeadOut } from './LeadOut'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
 import { ToolProposals } from './PostgresToolApprovals'
@@ -233,7 +234,7 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
   if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete' || r.reason === 'interrupted')) {
     return { text: L('ui.channelAnswers.notChosen'), tone: 'fail' }
   }
-  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.postgresAgents.theAgent') : name }), tone: 'fail' }
+  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.channelAnswers.chooser') : name }), tone: 'fail' }
   return undefined
 }
 
@@ -258,7 +259,8 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     <>
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
-      <ReplyLines replies={replies} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
+      <ReplyLines replies={replies.filter((r) => !r.leadOut)} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
+      {access.service === 'available' && !paused && <LeadOut because={FAILURE_KEYS} reply={replies.find((r) => r.leadOut)} />}
     </>
   )
 }
@@ -378,7 +380,8 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   }
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
   const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
-  const last = replies[0]
+  // A lead still reading takes no one's place: it may end without a word, and what was asked before it keeps its line.
+  const last = replies.find((r) => r.reading === undefined)
   // One message may have called several agents. The server returns the latest attempt for each.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && !names.find((a) => a.id === r.agentId)?.archived)
   const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined

@@ -32,9 +32,12 @@ Because no one asked for it by name, it never gets in the way:
 - The server tells it to answer only what is meant for it. When it has nothing to add, nothing goes to the channel, and whoever wrote sees the wait end.
 - When it can't be called, the message goes out as usual. That covers a text too long for an agent, three replies already waiting, a missing permission and paused agents.
 - Its replies take none of the three places that person has for the agents they call, and wait behind those.
+- Leads read one message at a time in the whole installation, however many replies it can write at once. One waiting for its turn at a subscription holds that place too. What someone asks for finds the other places free, and waits for one reading at most when they share a subscription.
 - When an edit makes the message too long for it, or puts an `@` in it, the lead stops, even once it began.
 - The board shows nothing of it until it answers. What it read in silence is counted in [Behind the scenes](postgres-reports.md#behind-the-scenes), without a name.
 - When its answer fails, no notice goes to the channel. Only whoever wrote sees the reason, with **Try again**. That attempt always answers.
+- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel. It goes once the lead answers there again or, for a subscription that serves only some people, once the last person it left out is served or no longer reads the channel.
+- What ends without a word, or is stopped (by an edit, a removal, a pause or the person), leaves their last request as it was, with its **Try again** or **Continue**.
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
 
@@ -45,16 +48,17 @@ The choice is checked again before the request leaves and before the answer is p
 Everything above holds for the agent it chooses too. What differs is how it gets there:
 
 - The AI chooses among the agents fixed in the channel that whoever wrote sees, not set aside, released and, in a thread, that already answered in it. With one, it is called at once, with no question. With none, nobody is.
-- The question goes to the installation's default AI, whatever AI those agents use: without one, or when it is a subscription this person can't use, the choice fails and only they see why. It carries what an agent would read there, shortened, and each agent's name, handle, role and first line of instructions. It has no tools.
-- The reply waits in the same queue and place from the start, so stopping it, pausing agents, an edit and a restart work as for any other. Until the AI answers it holds one of the agents it is choosing among. If that one leaves the channel meanwhile, the choice stops.
+- The question goes to the installation's default AI, whatever AI those agents use. When it can't be asked and trying again wouldn't help, whoever may change the channel's choice sees why, over the field, as for a lead. The same goes for an agent it chose that can't answer. The question carries what an agent would read there, shortened, and each agent's name, handle, role and first line of instructions. It has no tools.
+- The question and the answer are one reading, in the same place as a lead's: only one goes at a time in the whole installation, and none takes the place of what someone asked for.
+- The reply waits in the same queue from the start, so stopping it, pausing agents, an edit and a restart work as for any other. Until the AI answers it holds one of the agents it is choosing among. If that one leaves the channel meanwhile, the choice stops.
 - Each question counts toward the month's limit and appears on its own line in [Behind the scenes](postgres-reports.md#behind-the-scenes).
 - When what comes back is not an agent on the list, nobody answers and whoever wrote can try again or mention one. Asked again, the AI chooses again, without the note they wrote for the agent.
 
-The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, or with a single agent and no question, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0079_channel_choice.sql` adds what it saves.
+The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, or with a single agent and no question, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0080_channel_choice.sql` adds what it saves.
 
 #### Where it is
 
-The code is in `src/core/postgres/channel-routing.ts`. Migration `0078_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
+The code is in `src/core/postgres/channel-routing.ts`. Migration `0079_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
 
 ## Role, look and instructions
 

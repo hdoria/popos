@@ -148,7 +148,7 @@ export const activity = pgTable(
   (t) => [index('activity_by_time').on(t.at)]
 )
 
-// 0079: only the AI's own choice brings a reason.
+// 0080: only the AI's own choice brings a reason.
 const PICKED_WHY_CHECK = sql.raw(`((picked_why IS NULL) OR ((picked IS NOT NULL) AND (picked = 'auto'::text) AND ((length(picked_why) >= 1) AND (length(picked_why) <= 120))))`)
 
 // closed: only its people read it. pair: a conversation between two people.
@@ -171,7 +171,7 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0078, 0079: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    // 0079, 0080: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
     answers: text('answers', { enum: ['mention', 'lead', 'auto'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
@@ -230,7 +230,7 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0078, 0079: why the agent that wrote it was called, when no one had mentioned it.
+    // 0079, 0080: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why')
   },
@@ -451,7 +451,7 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0078, 0079: why this agent, when no one had mentioned it.
+    // 0079, 0080: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
     pickedWhy: text('picked_why'),
     createdAt: int8('created_at').notNull(),
@@ -889,5 +889,6 @@ export const companyAccounts = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
+export { teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'
