@@ -609,7 +609,7 @@ describe("deleting", () => {
         );
       const opening = {
         ...mine,
-        author: { ...mine.author, kind },
+        author: { id: "me", kind },
         id: "m-opening",
       };
       const reply = { ...theirs, id: "m-reply", threadId: opening.id };
