@@ -366,7 +366,8 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   }
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
   const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
-  const last = replies[0]
+  // A lead still reading takes no one's place: it may end without a word, and what was asked before it keeps its line.
+  const last = replies.find((r) => r.picked === undefined || !open.includes(r))
   // One message may have called several agents. The server returns the latest attempt for each.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && !names.find((a) => a.id === r.agentId)?.archived)
   const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined

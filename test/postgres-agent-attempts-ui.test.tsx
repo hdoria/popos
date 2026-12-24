@@ -109,6 +109,15 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     await click(document.querySelector(`button[aria-label="${L('ui.postgresAgents.dismiss')}"]`)!)
     await news(reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
+    // Nor does a lead's reading that ends without a word bring it back.
+    const reading = reply('l1', 'running', { requestId: 'm2', picked: 'lead', createdAt: 2 })
+    await news(reading, reply('r1', 'cancelled'))
+    expect(document.querySelector('.agent-status')).not.toBeNull()
+    await news(reply('r1', 'cancelled'))
+    expect(retry()).toBeUndefined()
+    // One not dismissed stays on screen through it.
+    await news(reading, reply('r2', 'cancelled', { requestId: 'm3' }))
+    expect(retry()).toBeDefined()
     expect(attempt).not.toHaveBeenCalled()
   })
 
