@@ -186,6 +186,8 @@ export interface State {
   aiRev: number
   connectionsRev: number
   myEmailRev: number
+  // The company's provider, or my account there, changed (components/CompanySignIn.tsx).
+  companySignInRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   // Goes up when a message is edited or deleted: an open search asks again.
   messagesRev: number
@@ -254,6 +256,7 @@ let state: State = {
   aiRev: 0,
   connectionsRev: 0,
   myEmailRev: 0,
+  companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
   docsRev: 0,
@@ -1237,6 +1240,9 @@ function apply(e: CoreEvent): void {
       }
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
+      }
+      case 'company_sign_in': {
+        return { ...s, companySignInRev: s.companySignInRev + 1 }
       }
       case 'connections': {
         return { ...s, connectionsRev: s.connectionsRev + 1 }

@@ -116,6 +116,19 @@ describe('the server on the internet', () => {
     expect(l.blocked('1.1.1.1')).toBe(false)
   })
 
+  it('takes back what was counted before knowing how it would end', () => {
+    const d = new Doors()
+    d.forgive('company', '1.1.1.1')
+    for (let i = 0; i < MAX_FAILS; i += 1) {
+      d.fail('company', '1.1.1.1')
+    }
+    expect(d.blocked('company', '1.1.1.1')).toBeTruthy()
+    d.forgive('company', '1.1.1.1')
+    expect(d.blocked('company', '1.1.1.1')).toBeFalsy()
+    d.fail('company', '1.1.1.1')
+    expect(d.blocked('company', '1.1.1.1')).toBeTruthy()
+  })
+
   // Someone at the same address (an office, a phone network) trying invite codes doesn't lock the
   // owner or a person with a key out: invite codes are counted on their own door.
   it('counts wrong invite codes apart from wrong tokens and keys', () => {
