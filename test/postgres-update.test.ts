@@ -203,6 +203,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("brings back the login of each WhatsApp number, and lets nobody else in", async () => {
+      const link = "wa_0f6b1d1c2e3a4b5c8d9e0f1a2b3c4d5e";
+      const superuser = await as("superuser");
+      for (const role of [link, "stranger"]) {
+        // oxlint-disable-next-line no-await-in-loop -- One connection, one at a time.
+        await superuser.query(
+          `CREATE ROLE ${role} LOGIN PASSWORD '${identity.appPassword}'`
+        );
+      }
+      await superuser.query(`GRANT CONNECT ON DATABASE popos TO ${link}`);
+      await run(SET_ASIDE);
+      await move();
+      await run(PUT_BACK);
+      await psql(rolesSql(identity));
+      const enters = async (user: string): Promise<string> => {
+        const client = new Client({
+          ...admin,
+          database: "popos",
+          password: identity.appPassword,
+          user,
+        });
+        client.on("error", ended);
+        await client.connect();
+        clients.push(client);
+        const { rows } = await client.query<{ who: string }>(
+          "SELECT current_user AS who"
+        );
+        return rows[0]?.who ?? "";
+      };
+      await expect(enters(link)).resolves.toBe(link);
+      await expect(enters("stranger")).rejects.toThrow("permission denied");
+    });
+
     it.each(SET_ASIDE.map((_, done) => ({ done })))(
       "opens it again when the copy stopped after $done of its statements",
       async ({ done }) => {

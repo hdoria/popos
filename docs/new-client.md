@@ -207,13 +207,13 @@ npm run update -- acme
 
 `update` builds the image from this checkout, or takes the one given with `--image`, while the site is open. Then, for each installation:
 
-1. It checks what a dry run checks: the installation answers now, the version it runs is still on this host, and the disk has room for a copy of its database.
-2. It makes an encrypted [backup](backup.md), if backups are set up. If they aren't, it says so and goes on.
+1. It checks what a dry run checks: the installation answers now, on [a network of its own](#installations-from-before-each-had-its-own-network), the version it runs is still on this host, the checkout brings the same major version of PostgreSQL, and the disk has room for a copy of its database.
+2. It makes an encrypted [backup](backup.md), if backups are set up, and looks at the disk again. If they aren't, it says so and goes on.
 3. It closes the site. Visitors see a short page that tries again by itself. Agents get up to 60 seconds to end the answers they started (`--wait`). An answer cut short says so in its conversation.
 4. It stops the server, copies the database beside itself and starts the new version, which applies its migrations.
 5. The new version has to be healthy, stay up for 10 seconds and answer through the proxy with the company's brand. Only then does the site open and the copy go.
 
-If anything fails before the site opens, the database and the version from before come back, and so does the site. Nobody was let into the new version, so nothing that someone wrote is lost. What the failed server said is in `<root>/acme/update-failed.log`, which can hold the company's data, so read it before you share it.
+If anything fails before the site opens, the database and the version from before come back, and so does the site. Nobody was let into the new version, so nothing that someone wrote is lost. What the failed server said is in `<root>/acme/update-failed.log`, which can hold the company's data, so read it before you share it. When it can't be kept, the command says so and goes back all the same.
 
 Give several names, or `--all`, to move them one at a time. The first that doesn't end well leaves the rest as they are. The command exits with `0` only when every one asked for runs the version and its address answers.
 
@@ -222,6 +222,8 @@ If the run is killed, or the host restarts, run the command again. It goes back 
 What to know before:
 
 - **How long it is closed.** The time to copy the database and start the server. The copy is a copy of files, so it takes as long as the disk does.
+- **A long migration.** The new version has at most three minutes to be ready, its migrations included, and one that needs longer goes back every time. Move that one with `new-client -- acme --image <ref>`, after a [backup](backup.md): when that command gives up waiting, the server goes on with its migrations.
+- **Only the database goes back.** The state volume stays as the new version left it: `server.key`, pairing codes and the folders of the AI accounts.
 - **The outside keeps going.** For the seconds that the new version is being tried, its connections to the outside are already on. A routine that was due may run, and a WhatsApp message may arrive. If the version then goes back, the database forgets both: the routine can run a second time, and the message is not in the app.
 - **Deploy files.** `deploy/compose.yaml` comes from this checkout, for the new version and for the one it goes back to.
 - **After the site opens there is no way back** by this command, because people have written on the new version. A [restore](backup.md#restore) of the backup made in step 2 loses what was written since.

@@ -11,6 +11,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
+import { syncDirectory } from "../src/core/postgres/revocations";
 import { output, start } from "./age";
 import { command, runBackup } from "./backup";
 import {
@@ -21,6 +22,7 @@ import {
   DATABASE,
   layoutOf,
   MIGRATION_ROLE,
+  networkName,
   proxyAt,
   readEnv,
   readIdentity,
@@ -39,11 +41,13 @@ import {
   checkHost,
   chooseImage,
   composeIn,
+  containersOf,
   defaultRoot,
   dockerEnv,
   dockerUntil,
   install,
   lines,
+  networksOn,
   REPO,
   rootFlag,
   UP,
@@ -83,6 +87,9 @@ export const SET_ASIDE = [
   ...KEEP_OUT,
   drop(BEFORE),
   `CREATE DATABASE ${BEFORE} OWNER ${MIGRATION_ROLE} TEMPLATE ${DATABASE} STRATEGY FILE_COPY ALLOW_CONNECTIONS false;`,
+  // A copy doesn't bring who may connect, and each WhatsApp number has a login
+  // of its own (src/core/postgres/whatsapp-session.ts).
+  `DO $$ DECLARE who regrole; BEGIN FOR who IN SELECT a.grantee FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = '${DATABASE}' AND a.privilege_type = 'CONNECT' AND a.grantee <> 0 LOOP EXECUTE format('GRANT CONNECT ON DATABASE ${BEFORE} TO %s', who); END LOOP; END $$;`,
   LET_IN,
 ];
 export const IS_ASIDE = `SELECT count(*) FROM pg_database WHERE datname = '${BEFORE}';`;
@@ -226,8 +233,11 @@ function underWay(layout: Layout): Under | undefined {
   return read;
 }
 
+// On the disk before the next step: one that the power took back would send a
+// database that people wrote on to the version from before.
 function mark(layout: Layout, under: Under): void {
   writeFile(layout.update, `${JSON.stringify(under)}\n`);
+  syncDirectory(layout.dir);
 }
 
 function keepImage({ layout }: One, image: string): void {
@@ -336,6 +346,7 @@ async function finish(one: One): Promise<void> {
   await open(one);
   await one.psql(FORGET);
   rmSync(one.layout.update);
+  syncDirectory(one.layout.dir);
 }
 
 // The new version works, so whatever fails from here on doesn't undo it.
@@ -347,6 +358,19 @@ async function settle(one: One, root: string, to: string): Promise<void> {
       `${saying(error)}\n${one.slug} stays on ${version(to)}, which works, but its site may still be closed. Once that is solved, run: npm run update -- ${one.slug}${rootFlag(root)}`,
       { cause: error }
     );
+  }
+}
+
+// Only to know why later, so going back doesn't wait for it to work.
+async function keepLog(one: One, id: string, d: Deps): Promise<boolean> {
+  try {
+    writeFile(one.layout.updateLog, await d.logs(id));
+    return true;
+  } catch (error) {
+    d.say(
+      `${one.slug}: WARNING: what the server said could not be kept: ${saying(error)}`
+    );
+    return false;
   }
 }
 
@@ -368,12 +392,13 @@ async function goBack(
   const again = `npm run update -- ${slug}${rootFlag(root)}`;
   // Not when only the version from before has run, or runs again already.
   const tried = one.settings.POPOS_IMAGE === under.to;
+  let kept = false;
   try {
     const [id = ""] = lines(
       await one.client(["ps", "--all", "--quiet", "server"])
     );
     if (id && tried) {
-      writeFile(one.layout.updateLog, await d.logs(id));
+      kept = await keepLog(one, id, d);
     }
     await one.client(["stop", "server"]);
     await one.client([...UP, "database"]);
@@ -391,7 +416,7 @@ async function goBack(
   d.say(
     `${slug}: back on ${version(under.from)}, and its site is open. Nobody was let into ${version(under.to)}, so nothing that someone wrote is lost`
   );
-  if (tried && existsSync(one.layout.updateLog)) {
+  if (kept) {
     d.say(`${slug}: what the server said is in ${one.layout.updateLog}`);
   }
 }
@@ -428,9 +453,74 @@ const has = async (run: Docker, image: string): Promise<boolean> => {
 };
 
 const FREE = 1_000_000_000;
+const SERVER_VERSION = "SHOW server_version_num;";
 
 function noted(): void {
   // What new-client would do is not what is asked here.
+}
+
+// The next version answers on this network, and so does this one once it starts
+// again. An installation from before each had its own still answers on the one it
+// shares, and only new-client moves it.
+async function checkNetwork(one: One, root: string): Promise<void> {
+  const { proxySettings, run, slug } = one;
+  const name = networkName(slug);
+  const networks = await networksOn(run);
+  const network = networks.find((n) => n.name === name);
+  const isOn = async (project: string, service: string): Promise<boolean> => {
+    const containers = await containersOf(run, project, service);
+    const running = containers.filter((container) => container.running);
+    return (
+      running.length > 0 &&
+      running.every(({ on }) => on.get(name) === network?.id)
+    );
+  };
+  if (
+    !network ||
+    !(await isOn(`popos-${slug}`, "server")) ||
+    !(await isOn(proxySettings.name, "caddy"))
+  ) {
+    throw new Error(
+      `its server and the proxy are not both on the network ${name}, where the next version answers. Run this first: npm run new-client -- ${slug}${rootFlag(root)}`
+    );
+  }
+}
+
+// PostgreSQL opens only the files of its own major version, so neither version
+// of the server would have a database.
+async function checkPostgres(one: One): Promise<void> {
+  const images = await one.client(["config", "--images"]);
+  const next = /(?:^|\/)postgres:(?<major>\d+)/mu.exec(images)?.groups?.major;
+  const now = Math.floor(Number(await one.psql(SERVER_VERSION)) / 10_000);
+  if (Number(next) !== now) {
+    throw new Error(
+      `its database runs on PostgreSQL ${now} and this checkout brings ${next ?? "another"}, which can't open it`
+    );
+  }
+}
+
+// The copy, and room for what the new version writes.
+async function checkRoom(one: One): Promise<void> {
+  const bytes = Number(
+    await one.psql(`SELECT pg_database_size('${DATABASE}');`)
+  );
+  const disk = lines(
+    await one.client([
+      "exec",
+      "-T",
+      "database",
+      "df",
+      "-P",
+      "-k",
+      "/var/lib/postgresql",
+    ])
+  ).at(-1);
+  const free = Number(disk?.split(/\s+/u)[3]) * 1024;
+  if (!(free >= bytes + FREE)) {
+    throw new Error(
+      `the copy of its database takes ${gigabytes(bytes)}, and ${gigabytes(free)} are free. It needs ${gigabytes(FREE)} more than the copy`
+    );
+  }
 }
 
 // Everything that can be known before anything stops.
@@ -449,6 +539,7 @@ async function check(one: One, root: string, to: string): Promise<void> {
       `its server is not healthy now (${state}), so there is no version to go back to. See why first, or move it without a way back: npm run new-client -- ${slug} --image ${to}${rootFlag(root)}`
     );
   }
+  await checkNetwork(one, root);
   // Asked now, so a proxy that is down isn't taken for a version that fails.
   if (!(await answers(one))) {
     throw new Error("its server answers now with another brand");
@@ -458,27 +549,8 @@ async function check(one: One, root: string, to: string): Promise<void> {
       `the image it runs, ${from}, is no longer on this host, so it could not go back to it`
     );
   }
-  const bytes = Number(
-    await one.psql(`SELECT pg_database_size('${DATABASE}');`)
-  );
-  const disk = lines(
-    await one.client([
-      "exec",
-      "-T",
-      "database",
-      "df",
-      "-P",
-      "-k",
-      "/var/lib/postgresql",
-    ])
-  ).at(-1);
-  const free = Number(disk?.split(/\s+/u)[3]) * 1024;
-  // The copy, and room for what the new version writes.
-  if (!(free >= bytes + FREE)) {
-    throw new Error(
-      `the copy of its database takes ${gigabytes(bytes)}, and ${gigabytes(free)} are free. It needs ${gigabytes(FREE)} more than the copy`
-    );
-  }
+  await checkPostgres(one);
+  await checkRoom(one);
 }
 
 async function siteProblem(one: One, d: Deps): Promise<string | undefined> {
@@ -583,6 +655,8 @@ async function updateOne(
       return true;
     }
     await keepCopy(one, root, d);
+    // The encrypted copy can be on the same disk.
+    await checkRoom(one);
   } catch (error) {
     d.signal.throwIfAborted();
     d.say(`${slug}: not touched, ${saying(error)}`);

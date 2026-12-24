@@ -193,7 +193,7 @@ interface Container {
 }
 // The containers of a Compose service: more than one when a run was killed while Compose replaced it. One that
 // `compose run` left has the same service, but Compose doesn't start or remove it with the others, and neither does this.
-async function containersOf(run: Docker, project: string, service: string): Promise<Container[]> {
+export async function containersOf(run: Docker, project: string, service: string): Promise<Container[]> {
   const labels = [`project=${project}`, `service=${service}`, 'oneoff=False'].flatMap((label) => ['--filter', `label=com.docker.compose.${label}`])
   const listed = lines(await run(['ps', '--all', '--no-trunc', ...labels, '--format', '{{.ID}} {{.State}}']))
   return await Promise.all(listed.map(async (l) => {

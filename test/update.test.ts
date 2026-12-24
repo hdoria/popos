@@ -95,6 +95,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   interface Host {
     // What each database holds, and whether anyone can connect.
     databases: Map<string, { holds: string[]; open: boolean }>;
+    // The containers on the installation's own network, when there is one.
+    network: ("server" | "proxy")[] | undefined;
     // Answers under way when it is asked.
     replies: number[];
     server: { image: string; state: string } | undefined;
@@ -111,6 +113,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   let said: string[] = [];
   let bytes = 5000;
   let free = 100 * GIGABYTE;
+  let postgres = "18";
   let clock = 0;
   // The last call that does anything, as if the run had been killed there: with
   // `after`, the call did its work and the run never heard of it.
@@ -181,6 +184,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       return before ? "1" : "0";
     } else if (text.includes("pg_database_size")) {
       return String(bytes);
+    } else if (text.includes("server_version_num")) {
+      return "180007";
     } else if (text.includes("agent_replies")) {
       return String(replies.length > 1 ? replies.shift() : (replies[0] ?? 0));
     }
@@ -199,6 +204,9 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     }
     if (args[0] === "ps") {
       return it_.server ? `${slug}-server` : "";
+    }
+    if (args.includes("--images")) {
+      return `${NEW}\npostgres:${postgres}.7-trixie@sha256:768da55b`;
     }
     if (args.includes("df")) {
       return `Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 ${free / 1024} 1% /`;
@@ -247,10 +255,27 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     }
     if (line.startsWith("network ls")) {
       return [...hosts.keys()]
+        .filter((slug) => host(slug).network)
         .map((slug) => {
           const id = readEnv(layout(slug).identity).TUCANO_INSTALLATION_ID;
           return `${networkName(slug)}\tn-${slug}\t${id}`;
         })
+        .join("\n");
+    }
+    // The containers of a Compose service, and the networks of one of them.
+    if (line.startsWith("ps --all --no-trunc")) {
+      const project = /project=popos-(?<name>\S+)/u.exec(line)?.groups?.name;
+      return `${project === "proxy" ? "the-proxy" : `${project}-server`} running`;
+    }
+    if (line.startsWith("inspect --format {{range $name")) {
+      const id = args.at(-1);
+      return [...hosts]
+        .flatMap(([slug, { network }]) =>
+          (network ?? [])
+            .map((who) => (who === "proxy" ? "the-proxy" : `${slug}-server`))
+            .filter((on) => on === id)
+            .map(() => `${networkName(slug)}\tn-${slug}`)
+        )
         .join("\n");
     }
     if (line.startsWith("image ls")) {
@@ -329,6 +354,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     writeFileSync(at.site, site);
     hosts.set(slug, {
       databases: new Map([["popos", { holds: ["history"], open: true }]]),
+      network: ["server", "proxy"],
       replies: [0],
       server: { image: OLD, state: "0 healthy" },
       site,
@@ -383,6 +409,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     said = [];
     bytes = 5000;
     free = 100 * GIGABYTE;
+    postgres = "18";
     clock = 0;
     killAt = { after: false, call: Infinity };
     failing = undefined;
@@ -454,6 +481,35 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       expect(said.at(-1)).toContain(log);
     }
   );
+
+  it.each<[string, () => Partial<Deps>]>([
+    [
+      "Docker can't read it",
+      () => ({
+        logs: async () => await Promise.reject(new Error("a damaged log")),
+      }),
+    ],
+    [
+      "there is no room for it",
+      () => {
+        // Stands in for a disk that takes no file.
+        mkdirSync(layout("acme").updateLog);
+        return {};
+      },
+    ],
+  ])("goes back without what the server said when %s", async (_, breaks) => {
+    ways.set(NEW, "unhealthy");
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        ...breaks(),
+      })
+    ).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+    expect(said.join("\n")).toContain("could not be kept");
+    expect(said.at(-1)).toContain("nothing that someone wrote is lost");
+  });
 
   // The last call before the site opens is the one that nothing else follows.
   it.each([
@@ -647,6 +703,42 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       "0.5 GB are free",
       () => {
         free = GIGABYTE / 2;
+      },
+    ],
+    [
+      // The backup took what was there.
+      "0.6 GB are free",
+      () => {
+        writeFileSync(path.join(layout("acme").dir, "backup.env"), "");
+        backup = async () => {
+          free = 0.6 * GIGABYTE;
+          return await Promise.resolve(true);
+        };
+      },
+    ],
+    [
+      // From before each installation had a network of its own.
+      "npm run new-client -- acme",
+      () => {
+        host("acme").network = undefined;
+      },
+    ],
+    [
+      "not both on the network popos-acme_proxy",
+      () => {
+        host("acme").network = ["proxy"];
+      },
+    ],
+    [
+      "network popos-acme_proxy, where the next version answers",
+      () => {
+        host("acme").network = ["server"];
+      },
+    ],
+    [
+      "runs on PostgreSQL 18 and this checkout brings 19",
+      () => {
+        postgres = "19";
       },
     ],
     [
