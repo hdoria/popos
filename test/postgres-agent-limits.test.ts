@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { AgentService, ReplyRequest } from "../src/core/ai/service";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
@@ -38,6 +39,8 @@ interface Options {
   // Asks for one more lookup even when there is none to ask for.
   stubborn?: boolean;
   tokens?: number;
+  // Answers as a subscription does: a call that waited is checked again, and not sent if it may no longer go.
+  waited?: boolean;
 }
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
@@ -80,12 +83,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const setup = async (o: Options = {}) => {
       const calls: { ends: boolean; tools: string[] }[] = [];
       const service: AgentService = {
+        ...(o.waited === true ? { account: "plan" } : {}),
         model: "test",
         reply: async (request) => {
           const n = calls.length + 1;
           const tools = (request.tools ?? []).map((t) => t.name);
           calls.push({ ends: request.instructions.includes(ENDS), tools });
           await o.during?.(n, request);
+          if (o.waited === true && (await request.still?.()) !== true) {
+            return { ok: false, reason: "unavailable", unsent: true };
+          }
           const used = o.tokens === undefined ? {} : { tokens: o.tokens };
           if (!tools.includes("wiki_search") && o.stubborn !== true) {
             return { cut: false, ok: true, text: `Found ${n - 1}`, ...used };
@@ -137,7 +144,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
         return { reply: await view(), said: rows.map((r) => r.text) };
       };
-      return { agent, agents, ask, calls, replies, view };
+      // The person takes back the first thing they wrote there.
+      const takeBack = async () => {
+        const { rows } = await pool.query<{ id: string }>(
+          "SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'person' ORDER BY seq LIMIT 1",
+          [dm.id]
+        );
+        const edits = new PostgresMessageEdits(pool, chat, () => {});
+        await edits.delete(
+          member,
+          { messageId: rows[0]?.id ?? "" },
+          Date.now()
+        );
+      };
+      return { agent, agents, ask, calls, replies, takeBack, view };
     };
 
     it("looks up as many things as an answer may, then answers with them", async () => {
@@ -172,6 +192,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const d = await setup({ limits: { workTokens: 1500 } });
       const { said } = await d.ask();
       expect(said).toStrictEqual(["Found 1"]);
+    }, 60_000);
+
+    it("counts nothing for a call that waited and never went", async () => {
+      const d = await setup({
+        during: async (n) => {
+          if (n === 5) {
+            await d.takeBack();
+          }
+        },
+        limits: { steps: 2, workTokens: 1500 },
+        tokens: 40,
+        waited: true,
+      });
+      await d.ask();
+      // The second lookup waited while a message it carried was deleted. It is made up again, and is still a lookup.
+      const { reply } = await d.ask();
+      expect(reply).toMatchObject({ status: "done" });
+      expect(d.calls.map((c) => c.ends)).toStrictEqual([
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        true,
+      ]);
     }, 60_000);
 
     it("stops once the same lookup brings the same back, and goes on while it brings something new", async () => {

@@ -84,7 +84,7 @@ import type { AttachmentKind } from './attachments'
 import { FILES_RULE, filesNote } from './files-note'
 import { audit, lockAdministration, shareAdministration } from './administration'
 import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
-import { roomFor } from './ai-limit'
+import { roomFor, usedBy } from './ai-limit'
 import { knowledgeFor, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
@@ -955,8 +955,8 @@ export class AgentReplies implements ChatAgents {
         return { outcome }
       }
       const ms = Math.round(performance.now() - started)
-      // Without a count, the most it may have used, as for the month's limit.
-      state.tokens += outcome.tokens ?? roomFor(asked, service.asks)
+      // As for the month's limit: the most it may have used without a count, and nothing if it never went.
+      state.tokens += usedBy(outcome, roomFor(asked, service.asks))
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name
       return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }

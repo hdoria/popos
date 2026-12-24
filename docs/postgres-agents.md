@@ -338,13 +338,13 @@ If dispatch or saving the answer fails in the database, the worker checks access
 
 ## Limits of an answer that looks things up
 
-An agent may look things up, one at a time, in the wiki, the documents, its recipes and earlier threads, or in a [connected service](postgres-connectors.md#in-an-answer). It goes on until it answers or reaches one of these, all in `AGENT_LIMITS` (`src/shared/agents.ts`):
+An agent may look things up, one at a time, in the wiki, the documents and its recipes, or in a [connected service](postgres-connectors.md#in-an-answer). A search of [earlier threads](#looking-up-an-earlier-thread) or of the person's notes keeps its own rule. The agent goes on until it answers or reaches one of these, all in `AGENT_LIMITS` (`src/shared/agents.ts`):
 
 | Limit | Value |
 | --- | --- |
 | Lookups in one answer | 12 |
 | Time of the whole answer | 5 minutes, without its wait for a turn in a subscription |
-| Tokens of all its calls to the AI provider | 200,000, as the provider counts them. Without a count, the most the call may have used |
+| Tokens of all its calls to the AI provider | 200,000, as the provider counts them. Without a count, the most the call may have used. Read between calls, so the one that reaches it and the one that answers can go over |
 | The same lookup with the same result as before | 1 time |
 
 None of them throws away what the agent found. The next call to the provider carries no tool that looks things up and asks for the answer with what there is, saying what it could not check. It goes while there is still time for a lookup and the answer: with 90 seconds left, more with a higher effort, or once half of the longest wait for a subscription is gone. An agent that asks for one more lookup all the same ends as `incomplete`, and a call that never comes back ends as `timeout`. The [month's limit](postgres-reports.md) counts before each call and stops an answer halfway.
