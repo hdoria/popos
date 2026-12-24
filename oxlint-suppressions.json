@@ -16921,7 +16921,7 @@
       "count": 24
     },
     "import/no-cycle": {
-      "count": 12
+      "count": 11
     },
     "jsx-a11y/click-events-have-key-events": {
       "count": 3
@@ -19112,7 +19112,7 @@
       "count": 6
     },
     "curly": {
-      "count": 96
+      "count": 92
     },
     "eqeqeq": {
       "count": 1
@@ -19148,7 +19148,7 @@
       "count": 3
     },
     "no-use-before-define": {
-      "count": 44
+      "count": 42
     },
     "no-void": {
       "count": 31
@@ -19202,7 +19202,7 @@
       "count": 22
     },
     "typescript/consistent-return": {
-      "count": 3
+      "count": 2
     },
     "typescript/consistent-type-definitions": {
       "count": 1
@@ -19214,7 +19214,7 @@
       "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 231
+      "count": 229
     },
     "typescript/no-dynamic-delete": {
       "count": 3
@@ -19226,7 +19226,7 @@
       "count": 3
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 14
+      "count": 13
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 4
@@ -19235,7 +19235,7 @@
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 145
+      "count": 144
     },
     "typescript/strict-void-return": {
       "count": 10
