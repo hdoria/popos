@@ -6,7 +6,7 @@ This module stores agents, private conversations and pending replies for one ins
 
 - Creating and editing an agent and reading its instructions require `manage_agents`. The administration log records ids and the names of changed fields.
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
-- In a team channel, mention an agent by handle. A message without a mention goes to no agent, unless the channel has a [lead agent](#when-no-one-is-mentioned). Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+- In a team channel, mention an agent by handle. A message without a mention goes to no agent, unless the channel has a [lead agent or lets the AI choose one](#when-no-one-is-mentioned). Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 - When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent, until someone chooses who answers there. Both conditions must still hold at dispatch and publication.
 
 ### When no one is mentioned
@@ -15,6 +15,7 @@ Whoever may edit a channel chooses, in its settings, who answers a message that 
 
 - **Only who is mentioned.** No agent answers by itself, even for someone alone in the installation. A team's channel starts this way.
 - **A lead agent.** One of the agents [fixed in the channel](postgres-channels.md#who-answers-when-no-one-is-mentioned) reads each of those messages and answers the ones it can help with.
+- **Automatic choice.** The AI reads each of those messages and says which of the channel's agents answers it, or that none does.
 
 The lead is called as if whoever wrote had mentioned it, so the choice gives it nothing new. It answers with that person's access, only if they see the agent and hold `talk_to_agents`. It counts toward the [month's limit](postgres-reports.md#monthly-limit). Each message it reads is a request to the AI service, even when it ends up saying nothing, and the settings say so.
 
@@ -38,6 +39,20 @@ Because no one asked for it by name, it never gets in the way:
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
 
 The choice is checked again before the request leaves and before the answer is published. Changing the lead, or going back to mentions, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
+
+#### When the AI chooses
+
+Everything above holds for the agent it chooses too. What differs is how it gets there:
+
+- The AI chooses among the agents fixed in the channel that whoever wrote sees, not set aside, released and, in a thread, that already answered in it. With one, it is called at once, with no question. With none, nobody is.
+- The question goes to the installation's default AI, whatever AI those agents use: without one, or when it is a subscription this person can't use, the choice fails and only they see why. It carries what an agent would read there, shortened, and each agent's name, handle, role and first line of instructions. It has no tools.
+- The reply waits in the same queue and place from the start, so stopping it, pausing agents, an edit and a restart work as for any other. Until the AI answers it holds one of the agents it is choosing among. If that one leaves the channel meanwhile, the choice stops.
+- Each question counts toward the month's limit and appears on its own line in [Behind the scenes](postgres-reports.md#behind-the-scenes).
+- When what comes back is not an agent on the list, nobody answers and whoever wrote can try again or mention one. Asked again, the AI chooses again, without the note they wrote for the agent.
+
+The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). A reason that names another agent on the list is left out, because not everyone who reads it may see that agent. The code is in `src/core/postgres/agent-choice.ts`, and migration `0079_channel_choice.sql` adds what it saves.
+
+#### Where it is
 
 The code is in `src/core/postgres/channel-routing.ts`. Migration `0078_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
 

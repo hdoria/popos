@@ -100,15 +100,15 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 
 ### Who answers when no one is mentioned
 
-`setChannelAnswers({ id, answers, agentId? })` chooses who answers a message that mentions no one: `mention` for no agent, or `lead` with the ID of one agent fixed in the channel. [What a lead does](postgres-agents.md#when-no-one-is-mentioned) is in the agents' guide.
+`setChannelAnswers({ id, answers, agentId? })` chooses who answers a message that mentions no one: `mention` for no agent, `lead` with the ID of one agent fixed in the channel, or `auto` for the one the AI chooses for each message among those fixed there. [What each one does](postgres-agents.md#when-no-one-is-mentioned) is in the agents' guide.
 
 - The same people choose as fix the agents. A pair and a DM have no such choice; the database refuses it too.
 - The lead must be fixed in the channel, seen by the caller, not set aside and released. Otherwise nothing changes and the page hears why.
 - `setChannelMembers` without the lead sets the channel to `mention` in the same transaction.
-- Each `conversation` carries `answers`, and `lead` for readers who see that agent. The others know a lead exists, not which, until it answers: an answer names its author and says it came from the lead, for everyone who reads it.
+- Each `conversation` carries `answers`, and `lead` for readers who see that agent. The others know a lead exists, not which, until it answers: an answer names its author and says it came from the lead, or was chosen by the AI, for everyone who reads it.
 - Saving the same choice sends no event.
 
-The columns are `conversations.answers` and `conversations.lead_agent_id`, from migration `0078_channel_answers.sql`. An empty `answers` is what every channel had before it.
+The columns are `conversations.answers` and `conversations.lead_agent_id`, from migrations `0078_channel_answers.sql` and `0079_channel_choice.sql`. An empty `answers` is what every channel had before it.
 
 ## Permissions and locks
 

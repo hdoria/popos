@@ -1234,7 +1234,8 @@ export class AgentReplies implements ChatAgents {
       }
       if (m.id === row.request_id) {
         calling = turn
-        if (row.parent_reply_id) {
+        // Directions are for the agent, once it is known which.
+        if (row.parent_reply_id && row.picked !== 'choosing') {
           const extra = await this.followUp(c, row, a.seq, floor, this.limits.context - used)
           if (!extra) return undefined
           follow.push(...extra)

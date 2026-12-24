@@ -229,6 +229,10 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
     return undefined
   }
   if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
+  // None was fit for it, or what came back named none: an @ settles it.
+  if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete')) {
+    return { text: L('ui.channelAnswers.notChosen'), tone: 'fail' }
+  }
   if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.postgresAgents.theAgent') : name }), tone: 'fail' }
   return undefined
 }

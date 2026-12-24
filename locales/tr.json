@@ -6926,6 +6926,7 @@
   "ui.channelAnswers.auto": "Otomatik seçim",
   "ui.channelAnswers.autoAbout": "Yapay zekâ @ olmadan yazılanları okur ve kanaldaki hangi ajanın yardımcı olabileceğini seçer. İnsanlar kendi aralarında konuşurken kimse yanıt vermez.",
   "ui.channelAnswers.choosing": "Kimin yanıt vereceği seçiliyor.",
+  "ui.channelAnswers.notChosen": "Kimin yanıtlayacağı seçilemedi. Bir ajandan @ ile bahset ya da yeniden dene.",
   "ui.channelAnswers.considering": "{name} yanıt verip vermeyeceğine bakıyor.",
   "ui.channelAnswers.cost": "@ her zaman belirttiği kişiyi çağırır. Liderle veya otomatik seçimle, @ içermeyen her mesaj kimse yanıt vermese bile yapay zekâ kullanır.",
   "ui.channelAnswers.hint": "@ olmadan, yardımcı olabilirse {name} yanıt verir",

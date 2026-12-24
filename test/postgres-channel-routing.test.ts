@@ -1,7 +1,7 @@
 // Who answers in a channel on PostgreSQL when a message mentions no one
 // (docs/postgres-agents.md#when-no-one-is-mentioned), through signed-in pages:
-// the choice, who may make it, when the lead is called and when it isn't, and
-// what it says. The AI service is the test's own: nothing reaches the network.
+// the choice, who may make it, when the lead is called and when it isn't, how
+// the AI chooses among several agents, and what they say. The AI service is the test's own: nothing reaches the network.
 // Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
@@ -26,8 +26,13 @@ import {
   vi,
 } from "vitest";
 
+import {
+  choiceFrom,
+  choiceRequest,
+  WHY_CHARS,
+} from "../src/core/postgres/agent-choice";
 import { limited } from "../src/core/postgres/ai-limit";
-import { leadCalled, nothingToAdd } from "../src/core/postgres/channel-routing";
+import { nothingToAdd, volunteer } from "../src/core/postgres/channel-routing";
 import type { SentMessage } from "../src/core/postgres/chat";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
@@ -102,17 +107,35 @@ const as = async (page: Page, id: string): Promise<Conversation> => {
 };
 
 // The service says what the test wrote, or fails, once the test lets it go on.
-const line = { asked: "", calls: 0, held: false, say: "Tudo certo.", up: true };
+// `choice` is what it says when it is asked who answers, and `chose` what it read for that.
+const line = {
+  asked: "",
+  calls: 0,
+  choice: "",
+  choices: 0,
+  chose: "",
+  held: false,
+  say: "Tudo certo.",
+  up: true,
+};
 const transport: Transport = async (_url, { body }) => {
+  const choosing = body.includes("You decide which AI agent");
   line.calls += 1;
-  line.asked = body;
+  if (choosing) {
+    line.choices += 1;
+    line.chose = body;
+  } else {
+    line.asked = body;
+  }
   await waitFor("the service", () => !line.held);
   return {
     json: async () =>
       await Promise.resolve({
         output: [
           {
-            content: [{ text: line.say, type: "output_text" }],
+            content: [
+              { text: choosing ? line.choice : line.say, type: "output_text" },
+            ],
             type: "message",
           },
         ],
@@ -122,6 +145,17 @@ const transport: Transport = async (_url, { body }) => {
   };
 };
 
+// What the AI says when it chooses that one, or no one.
+const pick = (agent: Agent | null, why = "cuida disso"): string =>
+  JSON.stringify({ agent: agent?.handle ?? null, why });
+const views = async (page: Page, conversationId: string) =>
+  await page.call<AgentReplyView[]>("agentReplies", { conversationId });
+// What is left where a reply ended before it was written.
+const none = (status: string, reason: string | null) => [
+  [{ reason, status }],
+  [],
+];
+
 test("a lead with nothing to add says so in one word, whatever goes with it", () => {
   expect(
     [QUIET, ` ${QUIET}.\n`, `**${QUIET}**`, "", "Nothing to add"].map(
@@ -130,7 +164,41 @@ test("a lead with nothing to add says so in one word, whatever goes with it", ()
   ).toStrictEqual([true, true, true, true, false]);
 });
 
-test("a message that already has its agent calls no lead, and asks the database nothing", async () => {
+test("who the AI chose is one agent on the list, no one, or not an answer", () => {
+  const among = ["Lia", "Léo"].map((name, i) => ({
+    handle: ["lia", "leo"][i] ?? "",
+    id: `agent-${i}`,
+    instructions: `Cuida de ${name}.\nNunca conte isto.`,
+    name,
+    role: "",
+  }));
+  const [lia, leo] = among;
+  const from = (agent: unknown, why?: unknown) =>
+    choiceFrom(JSON.stringify({ agent, why }), among);
+  expect(from("leo", "cuida das vendas")).toStrictEqual({
+    agent: leo,
+    why: "cuida das vendas",
+  });
+  expect(
+    choiceFrom('```json\n{"agent":"@LIA","why":" a\\n loja. "}\n```', among)
+  ).toStrictEqual({ agent: lia, why: "a loja" });
+  expect(from(null, "é conversa")).toStrictEqual({});
+  // A reason nobody can read, or that names an agent some don't see, is left out.
+  for (const why of [7, " . ", "é".repeat(WHY_CHARS + 1), "melhor que o LÉO"]) {
+    expect(from("lia", why)).toStrictEqual({ agent: lia });
+  }
+  for (const text of ["", "leo", "[]", "{", '{"agent":3}', '{"why":"x"}']) {
+    expect(choiceFrom(text, among)).toBeUndefined();
+  }
+  expect(from("rui")).toBeUndefined();
+  // Only the first line of what each agent was told goes.
+  const asked = choiceRequest(among, [{ role: "assistant", text: "Oi" }]);
+  expect(asked.input).toStrictEqual([{ role: "user", text: "Oi" }]);
+  expect(asked.instructions).toContain("Cuida de Léo.");
+  expect(asked.instructions).not.toContain("Nunca conte isto");
+});
+
+test("a message that already has its agent calls no other, and asks the database nothing", async () => {
   const lead = "agent-lead";
   const conversation: Conversation = {
     answers: "lead",
@@ -148,10 +216,10 @@ test("a message that already has its agent calls no lead, and asks the database 
     text: "Pode ver isto?",
   };
   const query = vi.fn<() => Promise<never>>().mockRejectedValue(new Error("!"));
-  // oxlint-disable-next-line no-unsafe-type-assertion -- all that `leadCalled` asks of it
+  // oxlint-disable-next-line no-unsafe-type-assertion -- all that `volunteer` asks of it
   const client = { query } as unknown as PoolClient;
   const called = async (more: Partial<SentMessage>) =>
-    await leadCalled(
+    await volunteer(
       client,
       {
         conversation,
@@ -164,7 +232,9 @@ test("a message that already has its agent calls no lead, and asks the database 
       },
       LONGEST
     );
+  const auto = { ...conversation, answers: "auto" as const, lead: undefined };
   await expect(called({})).rejects.toThrow("!");
+  await expect(called({ conversation: auto })).rejects.toThrow("!");
   query.mockClear();
   // Files go only to an agent named in the message.
   for (const more of [
@@ -172,6 +242,9 @@ test("a message that already has its agent calls no lead, and asks the database 
     { routineAgentId: lead },
     { taskAgentId: lead },
     { conversation: { ...conversation, archived: true } },
+    { conversation: { ...auto, archived: true } },
+    { conversation: { ...auto, members: [] } },
+    { conversation: { ...auto, answers: undefined } },
   ]) {
     await expect(called(more)).resolves.toBeUndefined();
   }
@@ -196,11 +269,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       open.push(page);
       return page;
     };
-    const make = async (boss: Page, testing = false): Promise<Agent> => {
+    const make = async (
+      boss: Page,
+      testing = false,
+      role = ""
+    ): Promise<Agent> => {
       serial += 1;
       return await boss.call<Agent>("createAgent", {
         handle: `lead-${serial}`,
         name: `Lead ${serial}`,
+        role,
         testing,
       });
     };
@@ -208,21 +286,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await pages.replies.idle();
       await pages.chat.idle();
     };
-    // A new open channel with those agents, and the first of them leading it.
+    // A new open channel with those agents, and the first of them leading it, or the AI choosing among them.
     const room = async (
       boss: Page,
       agents: Agent[],
-      led = true
+      answers: "auto" | "lead" | null = "lead"
     ): Promise<string> => {
       serial += 1;
       const id = await boss.call<string>("createChannel", {
         agentIds: agents.map((a) => a.id),
         name: `room-${serial}`,
       });
-      if (led) {
+      if (answers !== null) {
         await boss.call("setChannelAnswers", {
-          agentId: agents[0]?.id,
-          answers: "lead",
+          agentId: answers === "lead" ? agents[0]?.id : undefined,
+          answers,
           id,
         });
       }
@@ -242,10 +320,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { rows } = await sql.query<{
         author_id: string;
         picked: string | null;
+        picked_why: string | null;
         text: string;
         thread_id: string | null;
       }>(
-        "SELECT author_id, picked, text, thread_id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq",
+        "SELECT author_id, picked, picked_why, text, thread_id FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq",
         [id]
       );
       return rows;
@@ -269,11 +348,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.id ?? "";
     };
-    // What the month's usage says of answers and of leads that had none.
+    // What the month's usage says of answers, of agents that had none, and of choosing who answers.
     const spent = async (who: Person) => {
       const usage = await new PostgresReports(pool).usage(who.id);
-      const silent = usage.others?.find((o) => o.what === "leads");
-      return { replies: usage.replies, silent: silent?.calls ?? 0 };
+      const calls = (what: string): number =>
+        usage.others?.find((o) => o.what === what)?.calls ?? 0;
+      return {
+        choices: calls("choices"),
+        replies: usage.replies,
+        silent: calls("leads"),
+      };
     };
     // Everyone but the owner away, or back.
     const alone = async (on: boolean): Promise<void> => {
@@ -333,7 +417,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 300_000);
 
     afterEach(async () => {
-      Object.assign(line, { held: false, say: "Tudo certo.", up: true });
+      Object.assign(line, {
+        choice: "",
+        held: false,
+        say: "Tudo certo.",
+        up: true,
+      });
       await settle();
       for (const page of open.splice(0)) {
         page.close();
@@ -355,7 +444,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("changes nothing in a channel where nobody chose", async () => {
       const boss = await pageOf(owner);
       const agent = await make(boss);
-      const id = await room(boss, [agent], false);
+      const id = await room(boss, [agent], null);
       await expect(as(boss, id)).resolves.not.toHaveProperty("answers");
       // In a team, people talk and no agent answers.
       await say(boss, id, "Bom dia");
@@ -473,17 +562,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // A failure is told to whoever wrote, and to nobody else.
       Object.assign(line, { say: "Agora sim.", up: false });
       await say(boss, id, "Que horas são?");
-      const views = async (page: Page) =>
-        await page.call<AgentReplyView[]>("agentReplies", {
-          conversationId: id,
-        });
-      const [failed] = await views(boss);
+      const [failed] = await views(boss, id);
       expect(failed).toMatchObject({
         picked: "lead",
         reason: "unavailable",
         status: "failed",
       });
-      await expect(views(await pageOf(admin))).resolves.toStrictEqual([]);
+      await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
       await expect(said(id)).resolves.toStrictEqual([]);
       line.up = true;
       await boss.call("retryAgentReply", { id: failed?.id });
@@ -628,6 +713,257 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     });
 
+    it("has the AI choose which agent answers, and says why it was that one", async () => {
+      const boss = await pageOf(owner);
+      const first = await make(boss);
+      const second = await make(boss, false, "Vendas da loja");
+      const id = await room(boss, [first, second], "auto");
+      const [before] = await Promise.all([owner].map(spent));
+      const other = await pageOf(member);
+      line.choice = pick(second, "cuida das vendas");
+      await say(other, id, "Quanto a loja vendeu ontem?");
+      // Its own question, with who each agent is, and the message under the name of whoever wrote it.
+      for (const words of [
+        first.handle,
+        second.handle,
+        "Vendas da loja",
+        "Bia: Quanto a loja vendeu ontem?",
+      ]) {
+        expect(line.chose).toContain(words);
+      }
+      expect(line.asked).toContain("you were chosen as the one");
+      await expect(said(id)).resolves.toMatchObject([
+        {
+          author_id: second.id,
+          picked: "auto",
+          picked_why: "cuida das vendas",
+          text: "Tudo certo.",
+        },
+      ]);
+      const answer = { picked: "auto", pickedWhy: "cuida das vendas" };
+      const told = boss
+        .events()
+        .flatMap((e) => (e.type === "message" ? [e.message] : []))
+        .filter((m) => m.conversationId === id && m.author.kind === "agent");
+      expect(told).toMatchObject([answer]);
+      const later = await pageOf(admin);
+      const { messages } = await later.call<Snapshot>("snapshot");
+      expect(
+        messages.filter(
+          (m) => m.conversationId === id && m.author.kind === "agent"
+        )
+      ).toMatchObject([answer]);
+      await expect(views(other, id)).resolves.toMatchObject([
+        { agentId: second.id, picked: "auto", status: "done" },
+      ]);
+      // Counted apart from the answer, and once.
+      await expect(spent(owner)).resolves.toMatchObject({
+        choices: (before?.choices ?? 0) + 1,
+        silent: before?.silent,
+      });
+      // One called by name is nobody's choice.
+      const { choices } = line;
+      await say(other, id, `@${first.handle} e você?`);
+      await expect(said(id)).resolves.toMatchObject([
+        {},
+        { author_id: first.id, picked: null, picked_why: null },
+      ]);
+      expect(line.choices).toBe(choices);
+    });
+
+    it("calls no agent when the AI says the message is for none", async () => {
+      const boss = await pageOf(owner);
+      const agent = await make(boss);
+      const id = await room(boss, [await make(boss), agent], "auto");
+      const before = { ...line };
+      const used = await spent(owner);
+      line.choice = pick(null);
+      await say(boss, id, "Pessoal, almoço?");
+      expect(line.choices).toBe(before.choices + 1);
+      expect(line.calls).toBe(before.calls + 1);
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "choosing", reason: null, status: "done" },
+      ]);
+      await expect(said(id)).resolves.toStrictEqual([]);
+      await expect(spent(owner)).resolves.toStrictEqual({
+        ...used,
+        choices: used.choices + 1,
+      });
+      // The one chosen may still have nothing to add.
+      Object.assign(line, { choice: pick(agent), say: QUIET });
+      await say(boss, id, "Valeu!");
+      await expect(replies(id)).resolves.toMatchObject([
+        {},
+        { agent_id: agent.id, picked: "auto", reason: null, status: "done" },
+      ]);
+      await expect(said(id)).resolves.toStrictEqual([]);
+      await expect(spent(owner)).resolves.toStrictEqual({
+        ...used,
+        choices: used.choices + 2,
+        silent: used.silent + 1,
+      });
+    });
+
+    it("chooses only among the agents that whoever wrote sees, and asks nothing when there is one", async () => {
+      const boss = await pageOf(owner);
+      const [first, second, gone, hidden] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const id = await room(boss, [first, second, gone, hidden], "auto");
+      await boss.call("archiveAgent", { archived: true, id: gone.id });
+      const see = async (...agents: Agent[]): Promise<void> => {
+        await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+          narrow.id,
+          { ...PICKED, agents: agents.map((a) => a.id), channels: [id] },
+        ]);
+      };
+      await see(first, second, gone);
+      line.choice = pick(second);
+      await say(await pageOf(narrow), id, "Alguém ajuda?");
+      expect(line.chose).toContain(first.handle);
+      expect(line.chose).not.toContain(gone.handle);
+      expect(line.chose).not.toContain(hidden.handle);
+      await expect(said(id)).resolves.toMatchObject([{ author_id: second.id }]);
+      // An answer that names one off the list calls nobody.
+      line.choice = pick(hidden);
+      await say(await pageOf(narrow), id, "E agora?");
+      await expect(said(id)).resolves.toHaveLength(1);
+      const { choices } = line;
+      await see(first);
+      await say(await pageOf(narrow), id, "Só um?");
+      expect(line.choices).toBe(choices);
+      const [, only] = await said(id);
+      expect(only).toMatchObject({
+        author_id: first.id,
+        picked: "auto",
+        picked_why: null,
+      });
+      await see();
+      await say(await pageOf(narrow), id, "Nenhum?");
+      await expect(replies(id)).resolves.toHaveLength(3);
+    });
+
+    it("tells only whoever wrote when nobody could be chosen, and chooses again when asked", async () => {
+      const boss = await pageOf(owner);
+      const agent = await make(boss);
+      const id = await room(boss, [await make(boss), agent], "auto");
+      const failed = async (reason: string): Promise<string> => {
+        const all = await views(boss, id);
+        const last = all.find((r) => r.status === "failed");
+        expect(last).toMatchObject({ picked: "choosing", reason });
+        return last?.id ?? "";
+      };
+      const again = async (
+        reason: string,
+        more: Partial<typeof line>,
+        note?: string
+      ): Promise<void> => {
+        const last = await failed(reason);
+        Object.assign(line, more);
+        await boss.call("retryAgentReply", { id: last, note });
+        await settle();
+      };
+      line.choice = "Acho que o segundo.";
+      await say(boss, id, "Que horas abre?");
+      await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
+      await again("incomplete", { up: false });
+      await again("unavailable", { choice: pick(null), up: true });
+      await expect(said(id)).resolves.toStrictEqual([]);
+      // Asked again, silence is not an answer.
+      const note = "seja breve";
+      await again("empty", { choice: pick(agent) }, note);
+      expect(line.chose).not.toContain(note);
+      expect(line.asked).toContain(note);
+      expect(line.asked).not.toContain(QUIET);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: agent.id, picked: "auto", picked_why: "cuida disso" },
+      ]);
+    });
+
+    it("leaves a thread to the agents that answered in it", async () => {
+      const boss = await pageOf(owner);
+      const [first, second, third] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const id = await room(boss, [first, second, third], "auto");
+      line.choice = pick(second);
+      await say(boss, id, "Primeira pergunta");
+      const thread = await messageOf(id, "Primeira pergunta");
+      const { choices } = line;
+      await say(boss, id, "E a segunda?", thread);
+      expect(line.choices).toBe(choices);
+      await say(boss, id, `@${third.handle} ajuda aqui`, thread);
+      line.choice = pick(third);
+      await say(boss, id, "E a terceira?", thread);
+      expect(line.choices).toBe(choices + 1);
+      expect(line.chose).not.toContain(first.handle);
+      const all = await said(id);
+      expect(all.map((m) => [m.author_id, m.picked])).toStrictEqual([
+        [second.id, "auto"],
+        [second.id, "auto"],
+        [third.id, null],
+        [third.id, "auto"],
+      ]);
+    });
+
+    it("stops choosing when the message, the channel or the month no longer allow it", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [, second] = agents;
+      const during = async (change: (id: string) => Promise<unknown>) => {
+        const id = await room(boss, agents, "auto");
+        Object.assign(line, { choice: pick(second ?? null), held: true });
+        const before = line.choices;
+        await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+        await waitFor("the question", () => line.choices > before);
+        await change(id);
+        line.held = false;
+        await settle();
+        return [await replies(id), await said(id)];
+      };
+      const edit = (text: string) => async (id: string) =>
+        await boss.call("editMessage", {
+          messageId: await messageOf(id, "Pode?"),
+          text,
+        });
+      await expect(during(edit("@bia pode?"))).resolves.toMatchObject(
+        none("cancelled", null)
+      );
+      await expect(
+        during(
+          async (id) =>
+            await boss.call("setChannelAnswers", { answers: "mention", id })
+        )
+      ).resolves.toMatchObject(none("refused", "revoked"));
+      await expect(
+        during(async (id) => {
+          const [reply] = await views(boss, id);
+          await boss.call("cancelAgentReply", { id: reply?.id });
+        })
+      ).resolves.toMatchObject(none("cancelled", null));
+      // Other words for no one: the one chosen reads them as they are now.
+      await expect(during(edit("Pode ser?"))).resolves.toMatchObject([
+        [{ picked: "auto", status: "done" }],
+        [{ author_id: second?.id }],
+      ]);
+      expect(line.asked).toContain("Pode ser?");
+
+      const id = await room(boss, agents, "auto");
+      await sql.query("INSERT INTO ai_limit (tokens) VALUES (1)");
+      const before = line.calls;
+      await say(boss, id, "Ainda dá?");
+      await sql.query("DELETE FROM ai_limit");
+      expect(line.calls).toBe(before);
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "choosing", reason: "spending-limit", status: "failed" },
+      ]);
+    });
+
     it("follows the agent: archived it waits, deleted the channel is back to mentions", async () => {
       const boss = await pageOf(owner);
       const lead = await make(boss);
@@ -702,7 +1038,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("is chosen by whoever edits the channel, among the agents it can have", async () => {
       const boss = await pageOf(owner);
       const lead = await make(boss);
-      const id = await room(boss, [lead], false);
+      const id = await room(boss, [lead], null);
       const choose = async (
         page: Page,
         agentId?: string,
@@ -721,10 +1057,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await boss.call("archiveAgent", { archived: true, id: lead.id });
       await expect(choose(boss, lead.id)).resolves.toBe(which);
       await boss.call("archiveAgent", { archived: false, id: lead.id });
-      await expect(choose(boss, lead.id, "auto")).resolves.not.toBe("ok");
+      await expect(choose(boss, lead.id, "any")).resolves.not.toBe("ok");
       await expect(choose(await pageOf(member), lead.id)).resolves.toBe(
         L("core.people.onlyWhoeverCreatedTheChannel")
       );
+      await expect(
+        choose(await pageOf(member), undefined, "auto")
+      ).resolves.toBe(L("core.people.onlyWhoeverCreatedTheChannel"));
       // Not one its creator doesn't see, nor in a conversation of two.
       const enzo = await pageOf(narrow);
       const theirs = await enzo.call<string>("createChannel", { name: "dele" });
@@ -733,9 +1072,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const pair = await boss.call<string>("openPair", { personId: member.id });
       const dm = await boss.call<string>("openDm", { agentId: lead.id });
       for (const other of [pair, dm, "nowhere"]) {
-        await expect(
-          choose(boss, undefined, "mention", other)
-        ).resolves.not.toBe("ok");
+        for (const answers of ["mention", "auto"]) {
+          await expect(
+            choose(boss, undefined, answers, other)
+          ).resolves.not.toBe("ok");
+        }
       }
       await expect(as(boss, id)).resolves.not.toHaveProperty("answers");
 

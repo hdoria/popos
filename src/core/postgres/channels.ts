@@ -184,12 +184,12 @@ export class PostgresChannels {
     })
   }
 
-  // Who answers a message that mentions no one (channel-routing.ts), by whoever may edit the channel: no agent, or the
-  // lead, one of the agents fixed there that the caller sees, not set aside and released.
+  // Who answers a message that mentions no one (channel-routing.ts), by whoever may edit the channel: no agent, the one
+  // the AI chooses, or the lead, one of the agents fixed there that the caller sees, not set aside and released.
   async setChannelAnswers(who: Pick<Person, 'id'>, p: { id: string; answers: NonNullable<Conversation['answers']>; agentId?: string }): Promise<void> {
     await this.edit(who.id, p.id, 'channel', async (c, conv, at) => {
-      if (p.answers === 'mention') {
-        return conv.answers === 'mention' ? undefined : { answers: 'mention', leadAgentId: null }
+      if (p.answers !== 'lead') {
+        return conv.answers === p.answers ? undefined : { answers: p.answers, leadAgentId: null }
       }
       const lead = p.agentId
       const released = await releasedAgents(c)

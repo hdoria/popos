@@ -11669,6 +11669,7 @@
   "ui.channelAnswers.auto": "Escolha automática",
   "ui.channelAnswers.autoAbout": "A IA lê o que for escrito sem @ e escolhe qual agente do canal pode ajudar. Ninguém responde quando a conversa é entre pessoas.",
   "ui.channelAnswers.choosing": "Escolhendo quem responde.",
+  "ui.channelAnswers.notChosen": "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.",
   "ui.channelAnswers.considering": "{name} está vendo se responde.",
   "ui.channelAnswers.cost": "Um @ sempre chama quem ele marca. Com um líder ou com a escolha automática, cada mensagem sem @ usa IA, mesmo quando ninguém responde.",
   "ui.channelAnswers.hint": "Sem @, {name} responde se puder ajudar",
