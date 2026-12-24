@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it, test } from 'vitest'
-import { caddyfile, checkDomain, checkRoot, checkSlug, checkTunnel, layoutOf, networkName, parseEnv, parsePort, readEnv, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
+import { caddyfile, checkDomain, checkRoot, checkSlug, checkTunnel, layoutOf, networkName, parseEnv, parsePort, proxyAt, proxyLine, readEnv, readIdentity, setEnv, siteText, takeTurn } from '../ops/installation'
 import { type Docker, dockerEnv, failure, newClient, parseOptions, UsageError } from '../ops/new-client'
 import { POSTGRES_IMAGE } from './helpers/postgres-proof'
 
@@ -78,6 +78,15 @@ it('asks for its own certificate only when told to, and never serves the health 
   expect(siteText('acme', 'chat.acme.com', 'public')).not.toContain('tls')
   expect(siteText('acme', 'chat.acme.com', 'internal')).toContain('tls internal')
   expect(siteText('acme', 'chat.acme.com', 'public')).toContain('respond /readyz 404')
+})
+
+test('says how the proxy of the host will serve, whatever was asked for certificates', () => {
+  const own = 'certificates of its own authority'
+  expect(proxyLine(proxyAt({}), 'public')).toBe("  proxy       popos-proxy on ports 80 and 443, certificates from Let's Encrypt")
+  expect(proxyLine(proxyAt({ POPOS_PROXY: 'edge' }), 'internal')).toBe(`  proxy       edge on ports 80 and 443, ${own}`)
+  // Behind the tunnel Cloudflare has the public certificate.
+  const tunnel = proxyAt({ POPOS_HTTP_PORT: '127.0.0.1:8080', POPOS_HTTPS_PORT: '127.0.0.1:8443', POPOS_TUNNEL: 'cloudflare' })
+  expect(proxyLine(tunnel, 'public')).toBe(`  proxy       popos-proxy on ports 127.0.0.1:8080 and 127.0.0.1:8443, behind Cloudflare's tunnel, ${own}`)
 })
 
 test("reads Cloudflare's word on who is visiting only behind its tunnel, for every site at once", () => {

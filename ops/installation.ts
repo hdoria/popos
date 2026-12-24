@@ -438,13 +438,19 @@ export function parsePort(value: string, name: string): { host: string; port: nu
   return { host: !host || host === '0.0.0.0' ? '127.0.0.1' : host, port }
 }
 
-// Where the host's proxy listens and whether it is behind a tunnel, from its settings.env. Checked before anything is made.
-export function proxyAt(settings: Env): { httpPort: string; https: { host: string; port: number }; httpsPort: string; tunnel: boolean } {
+// The host's proxy: its name, where it listens and whether it is behind a tunnel, from its settings.env. Checked before anything is made.
+export function proxyAt(settings: Env): { name: string; httpPort: string; https: { host: string; port: number }; httpsPort: string; tunnel: boolean } {
   const httpPort = settings.POPOS_HTTP_PORT ?? '80'
   const httpsPort = settings.POPOS_HTTPS_PORT ?? '443'
   parsePort(httpPort, 'POPOS_HTTP_PORT')
   const https = parsePort(httpsPort, 'POPOS_HTTPS_PORT')
-  return { httpPort, https, httpsPort, tunnel: checkTunnel(settings.POPOS_TUNNEL, [httpPort, httpsPort]) }
+  return { name: settings.POPOS_PROXY ?? 'popos-proxy', httpPort, https, httpsPort, tunnel: checkTunnel(settings.POPOS_TUNNEL, [httpPort, httpsPort]) }
+}
+
+// How the proxy will serve an installation, as a command says it before it does anything.
+export function proxyLine({ name, httpPort, httpsPort, tunnel }: ReturnType<typeof proxyAt>, tls: Tls): string {
+  const certificates = tunnel || tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"
+  return `  proxy       ${name} on ports ${httpPort} and ${httpsPort}, ${tunnel ? "behind Cloudflare's tunnel, " : ''}${certificates}`
 }
 
 // What the operator sets in Cloudflare, by the names its panel uses.
