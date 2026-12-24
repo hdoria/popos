@@ -134,6 +134,7 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. For Grok, signing out only deletes the new sign-in. If the server itself stops before that, the account also keeps the one it had, and the new one's folder is deleted by the next start, without signing out with the provider. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder. Grok forgets the sign-in here and doesn't tell xAI.
 - **Renaming an account** is for whoever may remove it: its person, or anyone who runs the installation. Names are the installation's, so a name another account has is refused, whatever its case, even when the person can't see that account. Agents that use it keep using it.
+- **Which account answered** is in each round's receipt by its id, never its name. [Executions](postgres-reports.md#executions) names it, as it is called now, or says it was removed.
 
 ### Whom a subscription answers
 
