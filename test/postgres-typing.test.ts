@@ -436,6 +436,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(heard(boss, id).map((e) => e.at - start)).toStrictEqual([GAP - 1]);
     }, 60_000);
 
+    it("takes few turns for one person, whatever threads their page makes up", async () => {
+      const id = await room();
+      const typing = new PostgresTyping(s.pool, s.pages.chat);
+      const turns = vi.spyOn(s.pages.chat, "changeChannel");
+      const start = Date.now();
+      // How many turns forty calls took. Someone outside the channel is refused in each.
+      const flood = async (who: Person, now: number): Promise<number> => {
+        turns.mockClear();
+        await Promise.all(
+          Array.from({ length: 40 }, async (_, n) => {
+            const p = { conversationId: id, threadId: `made-up-${now}-${n}` };
+            await refusal(typing.typing(who.id, p, now));
+          })
+        );
+        return turns.mock.calls.length;
+      };
+      await expect(flood(owner, start)).resolves.toBeLessThan(10);
+      await expect(flood(third, start)).resolves.toBeLessThan(10);
+      // It holds back nobody else, and them only for a while.
+      await typing.typing(member.id, { conversationId: id }, start);
+      await typing.typing(owner.id, { conversationId: id }, start + 1);
+      await typing.typing(owner.id, { conversationId: id }, start + GAP);
+      turns.mockRestore();
+      await waitFor("the member's news", () => heard(boss, id).length === 1);
+      await after(boss, id, other);
+      expect(heard(other, id).map((e) => e.at - start)).toStrictEqual([GAP]);
+    }, 60_000);
+
     it("says nothing late to a page still opening, nor to who has left", async () => {
       const id = await room();
       const opening = await s.page(member, true);

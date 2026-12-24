@@ -11,6 +11,10 @@ import type { ChatDelivery, PostgresChat } from "./chat";
 import { storedMessage } from "./message-store";
 import { historyLimit } from "./opening";
 
+// How many places one person is heard in within TYPING.gapMs, over all their windows. The place is what a page says it
+// is: without this, one that makes up a new thread each time would take the conversation's turn each time.
+const MOST_PLACES = 8;
+
 export interface Writing {
   conversationId: string;
   // The message that started the thread they are writing in.
@@ -30,7 +34,7 @@ export class PostgresTyping {
   private readonly pool: Pool;
   private readonly chat: PostgresChat;
   // When each person was last heard writing in each place, the oldest first.
-  private readonly heard = new Map<string, number>();
+  private readonly heard = new Map<string, { at: number; personId: string }>();
 
   constructor(pool: Pool, chat: PostgresChat) {
     this.pool = pool;
@@ -38,9 +42,7 @@ export class PostgresTyping {
   }
 
   async typing(personId: string, p: Writing, now: number): Promise<void> {
-    if (
-      this.again(JSON.stringify([personId, p.conversationId, p.threadId]), now)
-    ) {
+    if (this.enough(personId, p, now)) {
       return;
     }
     // Most of what is typed is to an agent, in a conversation nobody else reads: that takes no turn there.
@@ -92,18 +94,22 @@ export class PostgresTyping {
     });
   }
 
-  // Whether they were just heard there. A clock set back forgets what it heard ahead.
-  private again(where: string, now: number): boolean {
-    for (const [key, at] of this.heard) {
+  // Whether they were just heard there, or in too many places. A clock set back forgets what it heard ahead.
+  private enough(personId: string, p: Writing, now: number): boolean {
+    for (const [key, { at }] of this.heard) {
       if (Math.abs(now - at) < TYPING.gapMs) {
         break;
       }
       this.heard.delete(key);
     }
-    if (this.heard.has(where)) {
+    const where = JSON.stringify([personId, p.conversationId, p.threadId]);
+    const places = [...this.heard.values()].filter(
+      (one) => one.personId === personId
+    );
+    if (this.heard.has(where) || places.length >= MOST_PLACES) {
       return true;
     }
-    this.heard.set(where, now);
+    this.heard.set(where, { at: now, personId });
     return false;
   }
 }

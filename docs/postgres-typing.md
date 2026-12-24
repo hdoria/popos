@@ -19,11 +19,11 @@ O aviso some sozinho, sem que ninguém diga que a pessoa parou. A página repete
 
 Depois de enviar uma mensagem, a página pode avisar da próxima já aos 2 segundos do último aviso, porque a mensagem que chegou tirou a linha.
 
-O servidor não repassa a mesma pessoa no mesmo lugar duas vezes em menos de 1,5 segundo. Um aviso que esperou 7 segundos ou mais pela vez na fila da conversa não sai, porque a pessoa já pode ter parado. Uma página que ainda está abrindo não recebe o que passou enquanto abria.
+O servidor não repassa a mesma pessoa no mesmo lugar duas vezes em menos de 1,5 segundo, nem ouve a mesma pessoa em mais de 8 lugares nesse tempo, somadas as janelas dela. O que passa disso é ignorado antes de entrar na fila da conversa, exista ou não o lugar. Um aviso que esperou 7 segundos ou mais pela vez na fila da conversa não sai, porque a pessoa já pode ter parado. Uma página que ainda está abrindo não recebe o que passou enquanto abria.
 
 ## Ocultar a própria escrita
 
-Em **Pessoas**, a opção **Mostrar quando estou escrevendo** vem ligada. Desligada, ninguém é avisado, seja qual for a janela. A pessoa continua vendo os outros. A escolha é da conta, e o servidor confere a cada chamada.
+Em **Pessoas**, a opção **Mostrar quando estou escrevendo** vem ligada. Desligada, ninguém é avisado, seja qual for a janela. Desligar não apaga a linha que os outros já veem: ela some sozinha em até 7 segundos. A pessoa continua vendo os outros. A escolha é da conta, e o servidor confere a cada chamada.
 
 O popos não mostra quem está com a página aberta. Quem está escrevendo é a única presença que os outros veem.
 
