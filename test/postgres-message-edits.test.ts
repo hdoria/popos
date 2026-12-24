@@ -787,6 +787,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       }, 60_000);
 
+      it("keeps a thread's when what changed came after it, and one its person wrote", async () => {
+        const id = await room();
+        const store = new ThreadSummaries(s.pool, model);
+        const opening = await send(boss, id, "Which door?");
+        await send(other, id, "The side one", { threadId: opening });
+        await summed(store.summarize(owner.id, opening), "The side door");
+        const later = await send(other, id, "It is locked", {
+          threadId: opening,
+        });
+        const summary = async () => {
+          const [message] = await read(boss, id);
+          return message?.threadSummary?.text;
+        };
+        await edit(other, later, "It is open");
+        await expect(summary()).resolves.toBe("The side door");
+        await remove(other, later);
+        await expect(summary()).resolves.toBe("The side door");
+
+        const second = await send(boss, id, "Which floor?");
+        await send(other, id, "The first", { threadId: second });
+        await store.edit(owner.id, second, "Written by hand", 0);
+        const byHand = async () => {
+          const messages = await read(boss, id);
+          return messages.find((m) => m.id === second)?.threadSummary?.text;
+        };
+        await expect(byHand()).resolves.toBe("Written by hand");
+        await edit(boss, second, "Which stairs?");
+        await expect(byHand()).resolves.toBe("Written by hand");
+      }, 60_000);
+
       it("doesn't keep one that was being made of words that changed meanwhile", async () => {
         const id = await room();
         const channels = new ChannelSummaries(s.pool, model);
@@ -897,6 +927,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             )
         );
 
+        // One in a thread is no part of it, though it reads what came later.
+        const aside = await send(boss, dm, "An aside", { threadId: early });
+        const third = await called(3);
+        third.answer(text("Right"));
+        await s.settle();
+        await send(boss, dm, "Back to it");
+        const fourth = await called(4);
+        fourth.answer(text("Go on"));
+        await s.settle();
+        await make("The whole of it");
+        await edit(boss, aside, "Another aside");
+        await remove(boss, aside);
+        await expect(recap(boss, dm)).resolves.toBe("The whole of it");
+        await summaries.save(owner.id, dm, "");
+
         // Emptied and written again by hand, it is the person's.
         await make("Ends in June");
         await summaries.save(owner.id, dm, "");
@@ -919,21 +964,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.settle();
         await expect(replyTo(quiet)).resolves.toBeUndefined();
 
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be literal.",
+          description: "How to translate",
+          name: `drafts-${(serial += 1)}`,
+        });
         const request = await send(boss, dm, "Translate the first draft");
         const call = await called(1);
         expect(call.sent).toContain("Translate the first draft");
         await edit(boss, request, "Translate the second draft");
         expect(call.aborted()).toBeFalsy();
-        call.answer(text("Here it is"));
+        call.answer(tool("list_skills", { query: "" }));
+        const rest = await called(2);
+        expect(rest.sent).toContain("Translate the first draft");
+        expect(rest.sent).not.toContain("second draft");
+        rest.answer(text("Here it is"));
         await s.settle();
         await expect(replyTo(request)).resolves.toMatchObject({
           status: "done",
         });
-        expect(s.calls).toHaveLength(1);
+        expect(s.calls).toHaveLength(2);
 
         // The next answer reads what the message says now.
         await send(boss, dm, "And the third");
-        const next = await called(2);
+        const next = await called(3);
         expect(next.sent).toContain("Translate the second draft");
         expect(next.sent).not.toContain("first draft");
         next.answer(text("That too"));
@@ -954,10 +1010,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           status: "pending",
         });
         await edit(boss, queued, "Look at this");
+        await expect(replyTo(queued)).resolves.toMatchObject({
+          status: "cancelled",
+        });
         busy.answer(text("Done"));
         await s.settle();
-        await expect(replyTo(queued)).resolves.not.toMatchObject({
-          status: "done",
+        await expect(replyTo(queued)).resolves.toMatchObject({
+          status: "cancelled",
         });
         expect(s.calls).toHaveLength(1);
       }, 60_000);
@@ -1146,6 +1205,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const kept = await send(boss, dm, "Still here");
         const next = await called(2);
         expect(next.sent).not.toMatch(/Under way|Waiting/u);
+        expect(JSON.parse(next.sent)).toHaveProperty("input.length", 1);
         next.answer(text("And so am I"));
         await s.settle();
         await remove(boss, kept);
@@ -1186,6 +1246,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(replyTo(request)).resolves.toMatchObject({
           status: "done",
         });
+        // The next answer goes with what stands, and no empty turn in the place of the one deleted.
+        await send(boss, dm, "Now make it shorter");
+        const after = await called(4);
+        expect(JSON.parse(after.sent)).toHaveProperty("input.length", 4);
+        after.answer(text("Shorter"));
+        await s.settle();
       }, 60_000);
 
       it("makes up again a call that waited for its turn while a message was deleted", async () => {
@@ -1255,7 +1321,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             // The second request begins by looking for the thread.
             return n === 2
               ? {
-                  calls: [tool("search_threads", { query: "harvest" })],
+                  calls: [
+                    {
+                      arguments: JSON.stringify({ query: "harvest" }),
+                      name: "search_threads",
+                    },
+                  ],
                   continuation: { callId: "call_1", items: [] },
                   cut: false,
                   ok: true,
@@ -1507,9 +1578,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         before: Date.now() + 1000,
         conversationId: id,
       });
-      expect(page.messages.map((m) => m.text)).toStrictEqual([
-        "Written after",
-        "",
+      expect(page.messages).toMatchObject([
+        { editedAt: opened[0]?.editedAt, text: "Written after" },
+        { deletedAt: opened[1]?.deletedAt, text: "" },
       ]);
       // The general channel was never touched.
       await expect(read(later, general)).resolves.not.toHaveLength(0);
