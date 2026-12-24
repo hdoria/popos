@@ -178,6 +178,7 @@ import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { ReplyRows } from './ReplyRows'
 import { useAgentsOff } from '../agents-off'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 
@@ -440,7 +441,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         )}
 
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -582,13 +583,13 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
 const MESSAGE_BATCH = 16
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
 
-type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }
+type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: MessageListProps): ReactNode {
+function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -872,6 +873,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
+      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
