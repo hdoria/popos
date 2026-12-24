@@ -11,6 +11,7 @@ import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
+import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
 import { SKINS } from './skins'
 import { CHANNEL_ANSWERS } from './types'
@@ -404,6 +405,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  webPush: {},
+  setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   firstSetup: {},
   putOffFirstSetup: { later: 'b' },
   arrival: {},
@@ -481,6 +484,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   sendMessage: { text: MB, clientId: 100 },
   react: { emoji: 16 },
   typing: { conversationId: 200, threadId: 200 },
+  setWebPush: { lang: 20, endpoint: 1024, p256dh: 200, auth: 100 },
   answerQuestion: { text: MB },
   setTopic: { topic: 500 },
   renameChannel: { name: 200, label: 200, topic: 500 },

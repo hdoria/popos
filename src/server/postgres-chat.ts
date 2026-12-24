@@ -13,7 +13,9 @@
 //   Closing the line disconnects the page and what it had open.
 // - /rpc?c=<line>: one call of the page, `{ id, method, params }`, answered on that line. Only the person's own
 //   line takes it (410 otherwise), only from this server's pages (403), up to what the call may carry (413, rpc-body.ts).
-// - /viewing?c=<line>: the conversation the page has open, for ChatSessions.viewing: its person's latest page wins.
+// - /viewing?c=<line>: the conversation the page has open, for ChatSessions.viewing: its person's latest page wins. Or
+//   that the page went out of sight (`hidden`), when it has none. `word` counts what a page said: two of its requests
+//   may arrive in the other order, and the older one no longer counts.
 // - /artifact/<id>/<name>: a picture or a file a person attached, for whoever reads its message now
 //   (postgres-attachments.ts).
 //
@@ -39,7 +41,7 @@ import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
-import type { PostgresChat } from '../core/postgres/chat'
+import type { PostgresChat, PostgresChatOptions } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
@@ -96,6 +98,8 @@ interface Line {
   reopen: () => void
   end: () => void
   waiting: boolean
+  // The latest word its page said on /viewing.
+  word: number
   // How many times its person lost a conversation since the line opened (the chat's onLeave, at the commit): an
   // opening read before the latest of them is read again before it goes out.
   access: number
@@ -159,8 +163,9 @@ export class PostgresChatPages {
   constructor(
     private readonly pool: Pool,
     revocations: RevocationLog,
-    // agents: the AI service its agents answer through (unset: they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors } }
+    // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
+    // they don't), and limits for tests.
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors } }
   ) {
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -172,6 +177,7 @@ export class PostgresChatPages {
         if (batch <= this.staleAgentsThrough) out = out.filter(({ event }) => event.type !== 'agent' && event.type !== 'agent_access')
         sessions?.deliver(out, batch)
       },
+      ...(o.arrived ? { arrived: o.arrived } : {}),
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
@@ -521,7 +527,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [], former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -588,14 +594,21 @@ export class PostgresChatPages {
     body(req, VIEWING_MAX_BODY).then(
       async (text) => {
         if (line.muted) return void res.writeHead(401, BASE_HEADERS).end()
-        let conversationId: unknown
+        let said: { conversationId?: unknown; hidden?: unknown; word?: unknown } | null
         try {
-          conversationId = (JSON.parse(text) as { conversationId?: unknown } | null)?.conversationId
+          said = JSON.parse(text) as typeof said
         } catch {
           return void res.writeHead(400, BASE_HEADERS).end()
         }
+        if (typeof said?.word === 'number') {
+          if (said.word < line.word) {
+            res.writeHead(204, BASE_HEADERS).end()
+            return
+          }
+          line.word = said.word
+        }
         try {
-          await this.sessions.viewing(line.session, typeof conversationId === 'string' ? conversationId : null)
+          await (said?.hidden === true ? this.sessions.hide(line.session) : this.sessions.viewing(line.session, typeof said?.conversationId === 'string' ? said.conversationId : null))
           res.writeHead(204, BASE_HEADERS).end()
         } catch (error) {
           // The page closed meanwhile: nothing to say. The database failed: the page keeps what it had open.

@@ -68,6 +68,10 @@ export interface Layout {
   password: string // postgres-password: the PostgreSQL superuser's. Written once
   settings: string // settings.env: what Compose fills deploy/compose.yaml with
   report: string // restore-report.txt: what ops/restore.ts took away again, until the operator deletes it
+  // update.json: how far ops/update.ts got, only while it moves the installation to another version.
+  update: string
+  // update-failed.log: what the last version that didn't work said.
+  updateLog: string
   proxy: string
   proxySettings: string
   proxyConf: string
@@ -81,6 +85,7 @@ export function layoutOf(root: string, slug: string): Layout {
   const proxyConf = join(proxy, 'conf')
   return {
     root, dir, restoring: join(root, `_restoring-${slug}`), identity: join(dir, 'installation.env'), password: join(dir, 'postgres-password'), settings: join(dir, 'settings.env'), report: join(dir, 'restore-report.txt'),
+    update: join(dir, 'update.json'), updateLog: join(dir, 'update-failed.log'),
     proxy, proxySettings: join(proxy, 'settings.env'), proxyConf, site: join(proxyConf, 'sites', `${slug}.caddy`)
   }
 }
@@ -412,6 +417,27 @@ ${tls === 'internal' ? '\ttls internal\n' : ''}${toHttps}	respond /readyz 404
 		flush_interval -1
 		header_up X-Forwarded-For {client_ip}
 	}
+}
+`
+}
+
+const CLOSED = {
+  en: ['Updating', 'Back in a few minutes. This page tries again by itself.'],
+  pt: ['Em atualização', 'Volta em alguns minutos. Esta página tenta de novo sozinha.'],
+  tr: ['Güncelleniyor', 'Birkaç dakika içinde geri dönecek. Bu sayfa kendiliğinden yeniden dener.']
+} as const
+
+// What everyone gets while another version is tried (ops/update.ts). Nothing passes on to the server.
+export function closedText(domain: string, tls: Tls, locale: string): string {
+  const language = (['pt', 'tr'] as const).find((name) => locale.startsWith(name)) ?? 'en'
+  const [title, text] = CLOSED[language]
+  return `${domain} {
+${tls === 'internal' ? '\ttls internal\n' : ''}	header {
+		Cache-Control no-store
+		Content-Type "text/html; charset=utf-8"
+		Retry-After 30
+	}
+	respond \`<!doctype html><html lang="${language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="15"><title>${title}</title><body style="font-family:system-ui;margin:20vh auto;max-width:28rem;padding:1rem;text-align:center"><h1>${title}</h1><p>${text}</p>\` 503
 }
 `
 }

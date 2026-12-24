@@ -76,6 +76,7 @@ import { withReactions } from './reaction-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
+import type { Arrival } from './push'
 import type { ChannelRevocation, Revocation, RevocationLog } from './revocations'
 import { transaction } from './transaction'
 import { Refusal } from './refusal'
@@ -135,6 +136,9 @@ export interface PostgresChatOptions {
   // in the order their changes were queued, across conversations: one numbered at most `posted` was queued
   // before `posted` was read.
   deliver?: (out: ChatDelivery[], batch: number) => void | Promise<void>
+  // A message was written, after its commit, and who is looking at its conversation. It must not throw, and nothing
+  // waits for it (push.ts).
+  arrived?: (arrival: Arrival) => void
   // Agents that answer in its conversations; unset, people talk and no agent answers.
   agents?: ChatAgents
 }
@@ -652,6 +656,9 @@ export class PostgresChat {
       if (!out) return undefined
       this.post(conversationId, out.events)
       if ((out.by === 'person' || out.by === 'routine') && out.message) this.options.agents?.committed(out.message)
+      if (out.by !== 'sent-before') {
+        this.options.arrived?.({ message: out.message, viewing: (id) => this.viewing.get(id) === conversationId })
+      }
       return out.message
     })
   }
