@@ -1011,11 +1011,22 @@ function apply(e: CoreEvent): void {
         else delete settings.workspacePicture
         return { ...s, settings }
       }
-      case 'settings':
-        // On PostgreSQL a personal change never includes the installation's shared picture.
-        return withSettings(s, onPostgres() && s.settings.workspacePicture
-          ? { ...e.settings, workspacePicture: s.settings.workspacePicture }
+      case 'agents_paused': {
+        const settings = { ...s.settings }
+        if (e.paused) {
+          settings.paused = true
+        } else {
+          delete settings.paused
+        }
+        return { ...s, settings }
+      }
+      case 'settings': {
+        // On PostgreSQL a personal change never includes what is the installation's: its picture, and the agents' pause.
+        const { paused, workspacePicture } = s.settings
+        return withSettings(s, onPostgres()
+          ? { ...e.settings, ...(workspacePicture === undefined ? {} : { workspacePicture }), ...(paused === undefined ? {} : { paused }) }
           : e.settings)
+      }
       case 'connector':
         return { ...s, connectors: upsert(s.connectors, e.connector) }
       case 'connector_removed':
@@ -1622,6 +1633,16 @@ export function updateSettings(patch: Partial<Omit<Settings, 'engines'>>): void 
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'updateSettings', { patch })
 }
 
+// Pauses every agent here, or lets them work again. On PostgreSQL the server ends what is under way and tells every
+// page (`agents_paused`), this one too.
+export function pauseAgents(paused: boolean): void {
+  if (onPostgres()) {
+    void fire(L('ui.store.iCouldntSaveTheSetting'), 'pauseAgents', { paused })
+  } else {
+    updateSettings({ paused })
+  }
+}
+
 // Leve or Completo, for this person (settings.viewMode). The screens of one don't exist in the
 // other: switching lands on Leve's Início, or on Completo's first channel.
 export const LEVE_KINDS: readonly View['kind'][] = ['home', 'pedidos', 'feito', 'arquivos', 'decide', 'conversas', 'time', 'pessoas', 'espera', 'pergunta', 'rotina']
@@ -1913,7 +1934,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
   // team chat, attachments without a prompt, or an unavailable service.
   const threads = !threadId && conv?.threads && (conv.kind === 'dm' || !mentionsOnly(state)) &&
-    (!onPostgres() || (agentsCanAnswer() && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
+    (!onPostgres() || (agentsCanAnswer() && state.settings.paused !== true && text.trim() && (conv.kind === 'dm' || agentsMentioned(mentionedHandles(text), state.agents).some(isTeam))))
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {

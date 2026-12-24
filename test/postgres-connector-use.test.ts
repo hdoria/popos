@@ -735,6 +735,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
+    it("does not send an approved call once every agent is paused, and lets one that left end", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const p = await d.proposal();
+      fake.beforeList = async () => {
+        await s.replies.pause(owner, true);
+      };
+      await expect(d.approve(p.id)).resolves.toBe("revoked");
+      expect(fake.calls).toStrictEqual([]);
+
+      delete fake.beforeList;
+      await s.replies.pause(owner, false);
+      const next = await d.proposal();
+      fake.answers[WRITE.name] = async () => {
+        await s.replies.pause(owner, true);
+        return text("Created");
+      };
+      await expect(d.approve(next.id)).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
+      await s.replies.pause(owner, false);
+    }, 60_000);
+
     it("sends nothing once access went while the call was on its way out", async () => {
       const fake = await service();
       const held = new EventTarget();

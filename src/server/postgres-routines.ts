@@ -79,6 +79,7 @@ export class RoutineClock {
       `SELECT id, owner, next_at, scope FROM routines
        WHERE enabled AND next_at IS NOT NULL AND next_at <= $1 AND schedule IS NOT NULL AND owner IS NOT NULL
          AND ($2::bigint IS NULL OR (next_at, id) > ($2, $3))
+         AND NOT EXISTS (SELECT 1 FROM agent_pause WHERE paused_at IS NOT NULL)
        ORDER BY next_at, id LIMIT $4`,
       [now, after?.next_at ?? null, after?.id ?? null, BATCH]
     )

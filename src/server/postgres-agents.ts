@@ -14,6 +14,8 @@
 //   service, answered, failed or cancelled) their pages hear it (`agent_replies`), after the change committed.
 // - cancelAgentReply: whoever asked stops their own reply while it waits or is with the service, in a conversation
 //   they still read; anyone else's id is not found. Only their pages hear it, after the commit.
+// - pauseAgents: the owner or an administrator stops every agent at once, or lets them work again
+//   (src/core/postgres/agent-pause.ts). Every page hears it (`agents_paused`), and the opening's settings say it.
 // - decideApproval: whoever asked approves or refuses what an agent's answer proposed (a closed channel with only
 //   them in it, src/core/postgres/tool-approvals.ts), as it rides on their reply. Nothing is approved for good
 //   (`always`, `askEach`): each proposal is decided once, by that person alone. Their pages hear it after the commit.
@@ -39,7 +41,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { CoreEvent, Method, Params } from '../shared/rpc'
 import type { Person } from '../shared/types'
 
-export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
+export const AGENT_METHODS = ['openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'deleteAgent', 'agentReplies', 'cancelAgentReply', 'pauseAgents', 'retryAgentReply', 'continueAgentReply', 'decideApproval', 'answerQuestion', 'answerDecision', 'submitDecisions', 'cancelQuestion'] as const satisfies readonly Method[]
 
 type Answer = (call: { person: Person; params: unknown; now: number }) => Promise<unknown>
 
@@ -57,13 +59,21 @@ const REFUSAL_TEXT: Record<AgentRefusalCode, string> = {
 
 export const agentRefusalText = (error: AgentRefusal): string => L(REFUSAL_TEXT[error.code])
 
+// A call's params in the shape its method takes, or a Refusal the page shows.
+function checked<M extends (typeof AGENT_METHODS)[number]>(method: M, params: unknown): Params<M> {
+  const wrong = paramsError(method, params) ?? limitError(method, params)
+  if (wrong) throw new Refusal(wrong)
+  return params as Params<M>
+}
+
 export class PostgresAgentPages {
   // One read of a person's replies in a conversation at a time, so their pages hear them in the order they changed.
   private readonly reading = new Map<string, Promise<void>>()
+  private pauseRevision = 0
 
   constructor(
     private readonly pool: Pool,
-    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; reopen?: (personId: string) => void; log: (what: string, error: unknown) => void }
+    private readonly o: { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals; reopen?: (personId: string) => void; tell?: (event: CoreEvent) => void; log: (what: string, error: unknown) => void }
   ) {}
 
   // The methods a page calls, each checked for its shape before the domain checks who may.
@@ -105,6 +115,16 @@ export class PostgresAgentPages {
       }],
       ['cancelQuestion', async ({ person, params, now }) => replies.changeQuestion(person.id, checked('cancelQuestion', params).messageId, null, now)],
       ['cancelAgentReply', async ({ person, params, now }) => replies.cancel(person.id, checked('cancelAgentReply', params).id, now)],
+      ['pauseAgents', async ({ person, params, now }) => {
+        const { paused } = checked('pauseAgents', params)
+        const revision = await replies.pause(person.id, paused, now)
+        // Two changes can answer out of the order they committed in: pages keep the last one committed.
+        if (revision === undefined || revision <= this.pauseRevision) {
+          return
+        }
+        this.pauseRevision = revision
+        this.o.tell?.({ type: 'agents_paused', paused })
+      }],
       ['retryAgentReply', async ({ person, params, now }) => {
         const p = checked('retryAgentReply', params)
         await replies.retry(person.id, p.id, p.note, now)
@@ -183,11 +203,4 @@ export class PostgresAgentPages {
       if (this.reading.get(key) === next) this.reading.delete(key)
     })
   }
-}
-
-// A call's params in the shape its method takes, or a Refusal the page shows.
-function checked<M extends (typeof AGENT_METHODS)[number]>(method: M, params: unknown): Params<M> {
-  const wrong = paramsError(method, params) ?? limitError(method, params)
-  if (wrong) throw new Refusal(wrong)
-  return params as Params<M>
 }

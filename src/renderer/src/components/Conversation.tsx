@@ -159,6 +159,7 @@ import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { useAgentsOff } from '../agents-off'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -4396,11 +4397,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const personOptions = mention && !isDm && team ? peopleHandles(people).filter((x) => x.person.id !== you && (readers === undefined || readers.split(' ').includes(x.person.id)) && x.handle.startsWith(fold(mention.query))) : []
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
-  const agentService = useAgentAccess()?.service
-  const agentsOff = agentService === 'unavailable'
+  const agentsOff = useAgentsOff()
   // On PostgreSQL, in a DM with an agent that answers: the person may send this message's pictures and PDFs to it,
   // only by choosing so, each message (src/shared/agent-files.ts). The server decides what goes; this only offers it.
-  const shareable = onPostgres() && isDm && agentService === 'available' && !!members.length && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
+  const shareable = onPostgres() && isDm && agentsOff === undefined && !!members.length && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
   // Consent belongs to the exact selection in this draft. A changed selection needs a new click.
   const [approvedFiles, setApprovedFiles] = useState<typeof images>()
   const shareFiles = shareable && images === approvedFiles
@@ -4409,7 +4409,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
   const dmAgent = isDm && members.length === 1 && isTeam(members[0]!) ? members[0] : undefined
-  const docsOffered = onPostgres() && serves('docs') && agentService === 'available' && !!dmAgent
+  const docsOffered = onPostgres() && serves('docs') && agentsOff === undefined && !!dmAgent
   const [docsFor, setDocsFor] = useState<{ text: string; items: typeof images }>()
   const sharePersonalDocs = docsOffered && docsFor?.text === text && docsFor.items === images
   useEffect(() => setDocsFor(undefined), [draft, text, images, docsOffered, dmAgent?.id])
@@ -4508,7 +4508,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       {dragging && !inThread && <DropOverlay who={L('ui.conversation.agentsSeeTheContentAlong')} />}
       {mention && (options.length > 0 || outsiders.length > 0) && (
         <div className="mention-menu" role="listbox">
-          {agentsOff && agentOptions.length > 0 && <div className="mention-menu__hint">{L('ui.postgresAgents.serviceOffMention')}</div>}
+          {agentsOff !== undefined && agentOptions.length > 0 && <div className="mention-menu__hint">{agentsOff}</div>}
           {options.map((o, i) => (
             <button
               key={o.key}

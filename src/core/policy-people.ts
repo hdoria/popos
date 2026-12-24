@@ -109,6 +109,7 @@ export const NEEDS: Record<Method, Need> = {
   createAgent: 'anyone', // PostgreSQL only: the core refuses them
   updateAgent: 'anyone',
   cancelAgentReply: 'anyone',
+  pauseAgents: 'admin',
   retryAgentReply: 'anyone',
   continueAgentReply: 'anyone',
   agentReplies: 'anyone',

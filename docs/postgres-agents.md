@@ -267,6 +267,26 @@ The person whose message called an agent can stop that reply while it waits or r
 
 The desktop's `stopRun` stops any run its viewer can see and marks the agent's message as stopped. This server has no agent message until the answer, and keeps a reply to its requester. Only the requester can stop it. Managers and administrators cannot stop someone else's reply here.
 
+## Pausing every agent
+
+The owner or an administrator can stop every agent at once from the menu at the top of the sidebar, and let them work again from the same menu or from the notice in the sidebar. Any other person is refused, even with `manage_agents`. The page calls `pauseAgents({ paused })`. The code is in `src/core/postgres/agent-pause.ts` and `AgentReplies.pause`.
+
+While agents are paused:
+
+- Replies that were waiting or with the service end as `cancelled`, as if each person had [stopped theirs](#stopping-a-reply). The server aborts their requests, and nothing that comes back later is written. The provider may already have received, and billed, a request.
+- People keep talking. A message to an agent is saved and gets no reply, then or later.
+- Trying again, continuing an answer, starting a to-do and running a routine are refused.
+- The routine clock runs nothing and leaves each deadline in place.
+- Approving what an agent proposed is refused. The proposal keeps waiting until it expires, and refusing it still works. An approved call to a connected service that has not left yet ends as `revoked`. One that has left runs to its end.
+
+The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents.
+
+Resuming sends nothing again. The person who asked can [try again](#trying-again-and-continuing-an-answer). A routine whose time passed during the pause runs once if it is up to 12 hours late, as [after downtime](postgres-routines.md#dispatch-and-recovery).
+
+`agent_pause` ([migration 0066](../db/migrations/0066_agent_pause.sql)) holds the state in one row, so a restart keeps it. A restored copy also starts with the pause it had. The change takes the administration's lock alone. A message, an attempt, a routine, a to-do and an approval each hold that lock shared from before they read the pause until they commit. Each one commits before the pause, which then stops what it started, or finds the agents paused.
+
+After the commit every open page gets an `agents_paused` event, and a new page reads the state in its opening. The [team history](postgres-team-history.md) records `agent.paused` and `agent.resumed` with who did it. Asking for the state the agents are already in changes and records nothing.
+
 ## Trying again and continuing an answer
 
 The requester can try again after a failure or cancellation. They can continue a text answer that stopped at the provider's token limit or the server's character limit. The chat offers these actions on the latest request while the service is available. The requester must still have access to the agent, the conversation and the original request. A channel request from before the first invitation cannot start a new attempt.
@@ -294,6 +314,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
 | `cancelAgentReply({ id })` | Stops one of this person's waiting or running replies, as described in [Stopping a reply](#stopping-a-reply) | the person who asked |
+| `pauseAgents({ paused })` | Stops every agent, or lets them work again, as described in [Pausing every agent](#pausing-every-agent) | Owner or administrator |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |
 | `continueAgentReply({ id })` | Continue a truncated answer | the requester |
 | `decideApproval({ id, decision })` | Approves or refuses a proposal; approving makes its closed channel in the same transaction | the person who asked |
@@ -319,8 +340,8 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
-npx vitest run test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts --maxWorkers=1
+npx vitest run test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/postgres-agent-pause-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 
 These tests use a simulated service. They need no provider's key. They cover permission changes before dispatch and before delivery, concurrent messages, the membership boundary, isolation and restart.

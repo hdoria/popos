@@ -48,6 +48,7 @@ import {
   watchRoutine,
   windowless
 } from '../store'
+import { useAgentsOff } from '../agents-off'
 import { useAgentAccess, useBoardReplies } from '../postgres-agents'
 import { onPostgres, serves, serverTimeZone } from '../served'
 import { AdminOnly } from './People'
@@ -188,6 +189,8 @@ function useRoutineAccess() {
   const agents = useStore((s) => s.agents.filter(isTeam))
   const conversations = useStore((s) => s.conversations)
   const available = !pg || service === 'available'
+  // While agents are paused, routines are still made and changed: only none runs.
+  const agentsOff = useAgentsOff()
   const canCreate = serves('saveRoutine') && agents.length > 0 && available
   const mayChange = (r: Routine): boolean => r.scope === 'channel' ? admin : (!pg && admin) || !r.owner || r.owner === you
   const ready = (r: Routine): boolean => {
@@ -199,8 +202,8 @@ function useRoutineAccess() {
       ? r.scope !== 'channel' && c.name === r.agentId && (!c.owner || c.owner === you)
       : takesRoutine(c, r.agentId)
   }
-  const mayRun = (r: Routine): boolean => serves('runRoutine') && mayChange(r) && ready(r)
-  return { pg, you, admin, agents, conversations, available, canCreate, mayChange, ready, mayRun }
+  const mayRun = (r: Routine): boolean => serves('runRoutine') && agentsOff === undefined && mayChange(r) && ready(r)
+  return { pg, you, admin, agents, conversations, available, agentsOff, canCreate, mayChange, ready, mayRun }
 }
 
 type Access = ReturnType<typeof useRoutineAccess>
@@ -218,7 +221,7 @@ let lastView: View = 'week'
 
 export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const access = useRoutineAccess()
-  const { pg, agents, available, canCreate } = access
+  const { pg, agents, agentsOff, canCreate } = access
   const saved = useStore((s) => s.routines)
   const routines = useMemo(() => {
     if (!pg) return saved
@@ -318,7 +321,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
       title={L('ui.routines.routines')}
       actions={
         <>
-          {pg && <span className="muted small">{!available ? L('ui.postgresAgents.serviceOffMention') : !agents.length ? L('ui.pages.noAgentsYet') : serverClock()}</span>}
+          {pg && <span className="muted small">{agentsOff ?? (!agents.length ? L('ui.pages.noAgentsYet') : serverClock())}</span>}
           <button className="btn btn--primary btn--sm" disabled={!canCreate} title={L('ui.routines.newRoutineN')} onClick={() => create()}>
             <Icon name="plus" size={14} /> {L('ui.routines.newRoutine')}
           </button>

@@ -211,7 +211,7 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
 }
 
 // Over the field: replies in progress and what the person can do with the latest request. An agent's DM
-// without an AI service says that the message is kept and no answer will come.
+// without an AI service, or while agents are paused, says that the message is kept and no answer will come.
 export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
   const access = useAgentAccess()
   const replies = useAgentReplies(conversationId)
@@ -219,6 +219,7 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   // the service went offline. Between two people an agent can never be called.
   const pair = useStore((s) => s.conversations.some((c) => c.id === conversationId && c.pair))
   const hasAgents = useStore((s) => s.agents.length > 0)
+  const paused = useStore((s) => s.settings.paused === true)
   // A retry or continuation can become available again when another tab restores an agent.
   const archived = useStore((s) => s.agents.filter((a) => a.archived).map((a) => a.id).join(' '))
   const enabled = !!access && !pair && hasAgents
@@ -230,7 +231,7 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     <>
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
-      <ReplyLines replies={replies} offline={access.service !== 'available'} dmAgent={dmAgent} />
+      <ReplyLines replies={replies} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
     </>
   )
 }
@@ -310,7 +311,7 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
   )
 }
 
-function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; offline: boolean; dmAgent?: Agent }): ReactNode {
+function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReplyView[]; offline: boolean; paused: boolean; dmAgent?: Agent }): ReactNode {
   const names = useStore((s) => s.agents)
   const [closed, setClosed] = useState<string | null>(null)
   // Stops asked of the server and not yet answered: the button waits, and the line stays until the server's news.
@@ -328,12 +329,14 @@ function ReplyLines({ replies, offline, dmAgent }: { replies: AgentReplyView[]; 
         })
       )
   }
-  if (offline) {
-    if (!dmAgent) return null
+  if (offline || paused) {
+    // In a channel, only for whoever has a reply that the pause stopped there: the sidebar tells everyone.
+    if (!dmAgent && (offline || !replies.some((r) => r.requestId === replies[0]?.requestId && canAttempt(r)))) return null
+    const text = dmAgent ? L(offline ? 'ui.postgresAgents.serviceOffDm' : 'ui.postgresAgents.pausedDm', { name: dmAgent.name }) : L('ui.postgresAgents.paused')
     return (
       <div className="agent-status is-off" role="status">
-        <Icon name="bell" size={13} />
-        <span>{L('ui.postgresAgents.serviceOffDm', { name: dmAgent.name })}</span>
+        <Icon name={offline ? 'bell' : 'pause'} size={13} />
+        <span>{text}</span>
       </div>
     )
   }

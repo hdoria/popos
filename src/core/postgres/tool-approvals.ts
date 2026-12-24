@@ -30,6 +30,7 @@ import { outcomeLine, type Proposal, type ProposalStatus, proposalView, TOOL_LIM
 import { permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import { agentsPaused, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
@@ -108,7 +109,7 @@ async function stillMay(c: PoolClient, row: Row): Promise<Asked | undefined> {
   const db = drizzleOn(c)
   const [now] = await db.select({ status: toolApprovals.status }).from(toolApprovals).where(eq(toolApprovals.id, row.id)).for('update')
   const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
-  return now?.status === 'running' && reply
+  return now?.status === 'running' && reply && !(await agentsPaused(c))
     ? await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId })
     : undefined
 }
@@ -206,6 +207,8 @@ export class ToolApprovals {
         await told('refused')
         return { row: await end('refused', { decidedBy: actorId }), events: [] }
       }
+      // Still waiting afterwards: it can be approved once agents work again, within its time.
+      await refuseWhilePaused(c)
       const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
       const asked = reply && (await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId }))
       if (proposal.tool === 'service_propose') {
