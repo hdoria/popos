@@ -190,6 +190,15 @@ const toJob = async (name = "Susie"): Promise<void> => {
   await type(field("ui.postgresAgents.name"), name);
   await submit();
 };
+// The second click of a double click, and whether the dialog stopped it.
+const again = async (key: string): Promise<boolean> => {
+  const second = new window.Event("click", { bubbles: true, cancelable: true });
+  Object.assign(second, { detail: 2 });
+  await settle(() => {
+    button(key).dispatchEvent(second);
+  });
+  return second.defaultPrevented;
+};
 const places = (): (string | null)[] =>
   [...document.querySelectorAll(".agent-first button")].map(
     (b) => b.textContent
@@ -301,6 +310,29 @@ describe("making an agent on PostgreSQL", () => {
     await submit();
     await submit();
     expect(sent).toMatchObject([{ handle: "li-wei", name: "李" }]);
+  });
+
+  it("goes back to the name's handle when the typed one is erased", async () => {
+    await open();
+    await type(field("ui.postgresAgents.name"), "Susie");
+    await click(button("ui.newAgent.changeHandle"));
+    await type(field("ui.postgresAgents.handle"), "sus");
+    await type(field("ui.postgresAgents.handle"), "");
+    await submit();
+    await submit();
+    expect(sent).toMatchObject([{ name: "Susie" }]);
+    expect(sent[0]).not.toHaveProperty("handle");
+  });
+
+  it("does nothing on the second click of a double click", async () => {
+    const close = vi.fn<() => void>();
+    await open(close);
+    // The name's step again: its button closes the dialog on a single click.
+    await again("ui.dialogs.cancel");
+    expect(close).not.toHaveBeenCalled();
+    await toJob();
+    await expect(again("ui.postgresAgents.create")).resolves.toBeTruthy();
+    expect(sent).toStrictEqual([]);
   });
 
   it("says in the first step that another agent has the handle", async () => {

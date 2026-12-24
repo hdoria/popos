@@ -40,6 +40,10 @@ interface Who {
   name: string;
 }
 
+// The handle's field takes the focus when it opens. Once the step was left, the
+// name takes it again.
+type HandleState = "closed" | "opened" | "kept";
+
 interface Options {
   ai?: AiChoice | null;
   effort?: AgentEffort;
@@ -84,20 +88,20 @@ const Preview = ({ role, who }: { role: string; who: Who }): ReactNode => {
 };
 
 const HandleField = ({
+  field,
   invalid,
   onChange,
   onOpen,
-  open,
   who,
 }: {
+  field: HandleState;
   invalid: boolean;
   onChange: (who: Who) => void;
   onOpen: () => void;
-  open: boolean;
   who: Who;
 }): ReactNode => {
   const handle = handleOf(who);
-  if (!open) {
+  if (field === "closed") {
     return handle === "" ? null : (
       <p className="hint new-agent__handle">
         <span>{L("ui.newAgent.callIt", { handle })}</span>
@@ -114,7 +118,7 @@ const HandleField = ({
         <span className="muted">@</span>
         <input
           aria-invalid={invalid}
-          autoFocus
+          autoFocus={field === "opened"}
           className="grow"
           maxLength={32}
           onChange={(event) => {
@@ -134,10 +138,10 @@ const WhoStep = ({
   who,
   ...handle
 }: {
+  field: HandleState;
   invalid: boolean;
   onChange: (who: Who) => void;
   onOpen: () => void;
-  open: boolean;
   who: Who;
 }): ReactNode => {
   const face = { name: who.name.trim() || "?", ...who.look };
@@ -295,7 +299,7 @@ export const NewAgentDialog = ({
     Partial<Record<AgentTemplateId, AgentJob>>
   >({});
   const [options, setOptions] = useState<Options>({ wiki: false });
-  const [handleOpen, setHandleOpen] = useState(false);
+  const [handleField, setHandleField] = useState<HandleState>("closed");
   const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -323,13 +327,14 @@ export const NewAgentDialog = ({
   const advance = (): void => {
     const handle = handleOf(who);
     if (!HANDLE.test(handle)) {
-      setHandleOpen(true);
+      setHandleField("opened");
       setError(L("ui.newAgent.badHandle"));
     } else if (agents.some((a) => a.handle.toLowerCase() === handle)) {
-      setHandleOpen(true);
+      setHandleField("opened");
       setError(L("ui.newAgent.takenHandle", { handle }));
     } else {
       setError(null);
+      setHandleField(handleField === "closed" ? "closed" : "kept");
       setStep("job");
     }
   };
@@ -363,7 +368,6 @@ export const NewAgentDialog = ({
       setSaving(false);
       setError(message(error_));
       if (error_ instanceof Refused && error_.code === "name-taken") {
-        setHandleOpen(true);
         setStep("who");
       }
     }
@@ -396,15 +400,15 @@ export const NewAgentDialog = ({
           <div className="new-agent__fields" key={step}>
             {step === "who" ? (
               <WhoStep
-                invalid={handleOpen && error !== null}
+                field={handleField}
+                invalid={error !== null}
                 onChange={(value) => {
                   setWho(value);
                   setError(null);
                 }}
                 onOpen={() => {
-                  setHandleOpen(true);
+                  setHandleField("opened");
                 }}
-                open={handleOpen}
                 who={who}
               />
             ) : (
