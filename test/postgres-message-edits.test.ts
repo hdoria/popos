@@ -1311,6 +1311,66 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(rows).toStrictEqual([{ n: 1 }]);
       }, 60_000);
 
+      it("sends the words of an edit made while its first call waited for its turn", async () => {
+        const turns: (() => void)[] = [];
+        const sent: string[] = [];
+        const plan: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            await new Promise<void>((resolve) => {
+              turns.push(resolve);
+            });
+            if (request.still && !(await request.still())) {
+              return { ok: false, reason: "unavailable" };
+            }
+            sent.push(JSON.stringify(request.input));
+            return { cut: false, ok: true, text: "Here it is" };
+          },
+        };
+        const w = await server(plan);
+        const page = await w.page(owner);
+        const turn = async (times: number) => {
+          await waitFor(`turn ${times}`, () => turns.length >= times);
+          return turns[times - 1];
+        };
+        const { agent, dm } = await desk();
+        const earlier = await send(page, dm, "The code is 7741");
+        (await turn(1))?.();
+        await w.settle();
+        const request = await send(page, dm, "Write to Rui");
+        const go = await turn(2);
+        await edit(page, earlier, "The code is in the safe");
+        await edit(page, request, "Write to Ana");
+        go?.();
+        (await turn(3))?.();
+        await w.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+        expect(sent).toHaveLength(2);
+        expect(sent[1]).toContain("The code is in the safe");
+        expect(sent[1]).toContain("Write to Ana");
+        expect(sent[1]).not.toContain("7741");
+        expect(sent[1]).not.toContain("Rui");
+
+        // An edit that no longer calls it: nothing goes.
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id]]
+        );
+        const quiet = await send(page, id, `@${agent.handle} look at this`);
+        const last = await turn(4);
+        await edit(page, quiet, "Never mind");
+        last?.();
+        await w.settle();
+        await expect(replyTo(quiet)).resolves.toMatchObject({
+          status: "refused",
+        });
+        expect(sent).toHaveLength(2);
+        expect(turns).toHaveLength(4);
+      }, 60_000);
+
       it("still opens the thread it had just found, when that call is made up again", async () => {
         const turns: (() => void)[] = [];
         const asked: ReplyRequest[] = [];

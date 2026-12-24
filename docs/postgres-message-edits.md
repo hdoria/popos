@@ -38,7 +38,8 @@ A partir da resposta seguinte, o agente lê o texto novo de uma mensagem editada
 
 Uma resposta em andamento segue estas regras:
 
-- **Edição do pedido:** o agente termina com o texto que já leu, também se o novo não citar mais ele.
+- **Edição de uma mensagem que ele leu:** o agente termina com o texto que já leu, também se o novo não citar mais ele.
+- **Edição enquanto a primeira chamada espera a vez na assinatura:** nada saiu para o serviço de IA ainda. A chamada é montada de novo com o texto novo, e o antigo não sai. Valem as duas regras abaixo, como antes de ele começar.
 - **Edição que tira a citação do agente, antes de ele começar:** ele não é mais chamado. Vale também quando outro agente entra no lugar dele, e o que entrou não é chamado.
 - **Edição que deixa só os arquivos, antes de ele começar:** ele não é mais chamado, porque arquivo sem texto não chama ninguém.
 - **Remoção do pedido:** a resposta é cancelada, e a chamada ao serviço de IA, interrompida.

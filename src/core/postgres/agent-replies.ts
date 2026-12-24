@@ -123,12 +123,13 @@ export interface AgentRepliesOptions {
 interface Reading {
   contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'> & { background?: ReplyTurn }
-  // What each message said when it first read them. One edited meanwhile changes nothing here; the words of one
-  // deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
+  // What each message said when it first read them. Once some of it went out, one edited meanwhile changes nothing
+  // here; the words of one deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
   words?: Map<string, string>
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
-  // How much of the above the last round left out. More went while a call waited for its turn: it is made up again.
+  // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
+  // and words changed: it is made up again.
   left?: number
   again?: boolean
   notes?: ReplyNotes
@@ -721,7 +722,7 @@ export class AgentReplies implements ChatAgents {
         const same = isDeepStrictEqual(state.initial, context)
           && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
           && await stillGranted(c, a, state.uses)
-        state.again = same && withheld.count !== state.left
+        state.again = same && (withheld.count !== state.left || (withheld.edited && state.exchanges.length === 0))
         return same && !state.again
       })
       state.revoked = !stands && state.moved === undefined && state.again !== true && !call.signal.aborted
@@ -814,6 +815,11 @@ export class AgentReplies implements ChatAgents {
       if (state.again === true && !call.signal.aborted && !this.stopped && !this.cancelled.has(row.id)) {
         // Nothing of it went out: this round is made up again, without what was deleted, from what it had looked up.
         state.again = false
+        if (state.exchanges.length === 0) {
+          // Nor of the whole answer: it reads everything anew, as when it begins.
+          state.words = undefined
+          state.initial = undefined
+        }
         if (state.next) {
           state.results.pop()
           state.exchanges.pop()
@@ -974,8 +980,8 @@ export class AgentReplies implements ChatAgents {
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go. What the agent knows
   // of the person in private comes apart, as the turn that goes first. What became of the channels it proposed goes with
   // the messages that proposed them. `withheld`: what of it goes, without the messages deleted since the first round and
-  // the summary that went with one, and how many those are.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[]; withheld: { background?: ReplyTurn; count: number; input: ReplyTurn[] } } | undefined> {
+  // the summary that went with one, how many those are, and whether others say something else by now.
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[]; withheld: { background?: ReplyTurn; count: number; edited: boolean; input: ReplyTurn[] } } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -1010,6 +1016,7 @@ export class AgentReplies implements ChatAgents {
     }
     const { words } = state
     const withdrawn = new Set<ReplyTurn>()
+    let edited = false
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
     const names = new Map(
       [
@@ -1034,6 +1041,8 @@ export class AgentReplies implements ChatAgents {
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
       if (m.deleted) {
         withdrawn.add(turn)
+      } else if (words.get(m.id) !== m.text) {
+        edited = true
       }
       if (m.id === row.request_id) {
         calling = turn
@@ -1081,7 +1090,7 @@ export class AgentReplies implements ChatAgents {
       input,
       ...privately(background),
       sent: background?.sent ?? [],
-      withheld: { ...privately(kept), count: withdrawn.size + Number(forgotten), input: input.filter((t) => !withdrawn.has(t)) }
+      withheld: { ...privately(kept), count: withdrawn.size + Number(forgotten), edited, input: input.filter((t) => !withdrawn.has(t)) }
     }
   }
 
