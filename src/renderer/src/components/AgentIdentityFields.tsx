@@ -4,7 +4,7 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 
-import { AGENT_LIMITS } from "../../../shared/agents";
+import { AGENT_COLORS, AGENT_LIMITS } from "../../../shared/agents";
 import type { AgentLook } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
 import type { Agent } from "../../../shared/types";
@@ -34,6 +34,11 @@ export function AgentRoleField({
   );
 }
 
+// What a new agent starts with: one of the colors, so that they differ.
+export const newLook = (): AgentLook => ({
+  color: AGENT_COLORS[Math.floor(Math.random() * AGENT_COLORS.length)] ?? "sky",
+});
+
 export const lookOf = ({
   avatar,
   avatarFinish,
@@ -41,7 +46,6 @@ export const lookOf = ({
   customColor,
 }: AgentLook): AgentLook => ({ avatar, avatarFinish, color, customColor });
 
-// Undefined: a new agent whose look nobody chose, so the server picks its color.
 export function AgentLookField({
   name,
   onChange,
@@ -49,11 +53,11 @@ export function AgentLookField({
 }: {
   name: string;
   onChange: (look: AgentLook) => void;
-  value: AgentLook | undefined;
+  value: AgentLook;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const panel = useId();
-  const agent = { name: name.trim() || "?", ...(value ?? { color: "sky" }) };
+  const agent = { name: name.trim() || "?", ...value };
   const patch = (change: Partial<Agent>): void => {
     onChange(lookOf({ ...agent, ...change }));
   };
@@ -61,12 +65,8 @@ export function AgentLookField({
     <div className="field">
       <span className="field__label">{L("ui.pages.look")}</span>
       <div className="agent-look">
-        {value && <AgentAvatar agent={agent} size={32} still />}
-        <span className="grow">
-          {value
-            ? lookSummary(agent).join(" · ")
-            : L("ui.agentIdentity.automatic")}
-        </span>
+        <AgentAvatar agent={agent} size={32} still />
+        <span className="grow">{lookSummary(agent).join(" · ")}</span>
         <button
           aria-controls={panel}
           aria-expanded={open}

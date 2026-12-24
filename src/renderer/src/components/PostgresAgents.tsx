@@ -18,7 +18,7 @@ import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { AgentAiField } from './AgentAi'
-import { AgentLookField, AgentRoleField, lookOf } from './AgentIdentityFields'
+import { AgentLookField, AgentRoleField, lookOf, newLook } from './AgentIdentityFields'
 import { message } from './Invite'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
@@ -48,9 +48,9 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const [handle, setHandle] = useState(agent?.handle ?? '')
   const [instructions, setInstructions] = useState(agent?.instructions ?? '')
   const [readWiki, setReadWiki] = useState<boolean | undefined>(undefined)
-  // As with the wiki: sent only once touched here.
+  // As with the wiki: sent only once touched here. A new agent says the color it is shown with.
   const [role, setRole] = useState<string>()
-  const [look, setLook] = useState<AgentLook>()
+  const [look, setLook] = useState<AgentLook | undefined>(() => (id === undefined ? newLook() : undefined))
   // The same. Null is the installation's default.
   const [ai, setAi] = useState<AiChoice | null | undefined>(undefined)
   const wikiShown = readWiki ?? agent?.wiki === 'read'
@@ -141,7 +141,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         <span className="hint">{L('ui.postgresAgents.handleHint')}</span>
       </label>
       <AgentRoleField value={role ?? agent?.role ?? ''} onChange={(value) => { setRole(value); setError(null) }} />
-      <AgentLookField name={name} value={look ?? (agent && lookOf(agent))} onChange={(value) => { setLook(value); setError(null) }} />
+      <AgentLookField name={name} value={look ?? lookOf(agent ?? newLook())} onChange={(value) => { setLook(value); setError(null) }} />
       <label className="field">
         <span className="field__label">{L('ui.postgresAgents.instructions')}</span>
         <textarea rows={6} value={instructions} maxLength={AGENT_LIMITS.instructions} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />

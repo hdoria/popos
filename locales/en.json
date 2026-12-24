@@ -8473,7 +8473,6 @@
   "ui.teamHistory.usedService": "asked {agent}, which read {name} with {tool}",
   "ui.teamHistory.serviceAction": "{outcome, select, refused {refused {agent}''s request to run {tool} in {name}} done {approved {agent} running {tool} in {name}} failed {approved {agent} running {tool} in {name}, and it failed} unknown {approved {agent} running {tool} in {name}, with an unknown result} other {approved {agent} running {tool} in {name}, and it did not run}}",
   "ui.agentIdentity.roleHint": "Everyone here sees it, and the AI reads it before the instructions.",
-  "ui.agentIdentity.automatic": "Color picked automatically",
   "ui.agentIdentity.change": "Change",
   "ui.agentIdentity.done": "Done",
   "ui.agentAi.label": "AI model",

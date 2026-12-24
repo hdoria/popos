@@ -160,6 +160,7 @@ describe("an agent's role, look and instructions in its editor", () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await act(async () => {
       root.unmount();
       await Promise.resolve();
@@ -193,14 +194,17 @@ describe("an agent's role, look and instructions in its editor", () => {
     expect(params.look).not.toHaveProperty("picture");
   });
 
-  it("lets the server pick the color of a new agent until someone chooses one", async () => {
+  it("gives a new agent the color it is shown with, and keeps it when only a face is picked", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99);
     await open();
     expect(labelled("ui.pages.look").textContent).toContain(
-      L("ui.agentIdentity.automatic")
+      L("ui.pages.graphite")
     );
     await type(input("ui.postgresAgents.name"), "Helper");
-    await expect(save()).resolves.toStrictEqual({
-      instructions: "",
+    await click(find(".agent-look button"));
+    await click(find(`[aria-label="${L("ui.pages.felt")}"]`));
+    await expect(save()).resolves.toMatchObject({
+      look: { avatarFinish: "felt", color: "graphite" },
       name: "Helper",
     });
   });
