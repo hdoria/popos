@@ -192,13 +192,14 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       // few conversations show it, and a thousand would only wait for the database that many times in a row.
       const counted = countingPool(app)
       const id = 'member'
+      const { sent: plain } = await counted.record(async () => await openingFor(counted.pool, { id }))
       const { out: seen, sent } = await counted.record(async () => {
         const opening = await openingFor(counted.pool, { id })
         for (const c of opening.conversations) await unreadCounts(counted.pool, [c.id], [id])
         return opening.conversations.length
       })
       expect(repeated(sent)).toHaveLength(1)
-      expect(sent.length).toBeGreaterThan(seen)
+      expect(sent).toHaveLength(plain.length + seen)
     })
 
     describe('message history at the page boundary', () => {

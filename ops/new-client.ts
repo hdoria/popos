@@ -427,10 +427,11 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   await dropStranded(run, proxyName, 'caddy')
   await proxy(['create'])
   const { apart, steps } = proxyPlan(root, await networksOn(run), await containersOf(run, proxyName, 'caddy'))
+  // Before the steps, so a step that fails still says which sites are down.
+  down.push(...without(apart).map(({ name, todo }) => `The site of ${name} is down, because the proxy is not on its network: ${todo}`))
   for (const step of steps) {
     await run(step)
   }
-  down.push(...without(apart).map(({ name, todo }) => `The site of ${name} is down, because the proxy is not on its network: ${todo}`))
   await proxy([...UP])
   writeFile(caddy, caddyfile(tunnel), 0o644)
   say('Proxy ready')
