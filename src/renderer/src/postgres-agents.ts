@@ -5,6 +5,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
+import type { Message } from '../../shared/types'
 import { call } from './rpc'
 import { serves } from './served'
 
@@ -118,4 +119,17 @@ export function loadAgentReplies(conversationId: string): void {
     },
     () => undefined
   )
+}
+
+// An agent's message comes before the news that its reply ended: what it was doing goes at once, so the two never show
+// together. It may be the answer to someone else there, so the server is asked again.
+export function answerCame({ author, conversationId, id, threadId }: Message): void {
+  const list = replies.get(conversationId)
+  const answered = list?.findLast((r) => r.status === 'running' && author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId)
+  if (!list || !answered) {
+    return
+  }
+  replies.set(conversationId, list.map((r) => (r === answered ? { ...r, status: 'done', answerId: id } : r)))
+  wake()
+  loadAgentReplies(conversationId)
 }

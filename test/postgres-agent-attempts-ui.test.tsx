@@ -47,7 +47,7 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
   const open = async (replies: AgentReplyView[], methods: Method[] = ['retryAgentReply', 'continueAgentReply']) => {
     stored = replies
     setServed({ postgres: { methods: ['agentReplies', ...methods] } })
-    await act(async () => root.render(<><ReplyRows conversationId="dm" threadId={undefined} /><AgentReplyStatus conversationId="dm" /></>))
+    await act(async () => root.render(<><ReplyRows conversationId="dm" /><AgentReplyStatus conversationId="dm" /></>))
   }
   beforeEach(() => {
     attempt.mockReset().mockResolvedValue(undefined)

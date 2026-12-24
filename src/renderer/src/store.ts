@@ -89,7 +89,7 @@ import { onPostgres, serves, setServed } from './served'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, answerCame, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -1048,6 +1048,9 @@ function apply(e: CoreEvent): void {
     }
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
+  if (e.type === 'message') {
+    answerCame(e.message)
+  }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
   set((s) => {

@@ -39,7 +39,7 @@ const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres
 const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
 const { ReplyRows } = await import('../src/renderer/src/components/ReplyRows')
 // The end of the conversation, and what is over its field.
-const page = <><ReplyRows conversationId="dm" threadId={undefined} /><AgentReplyStatus conversationId="dm" /></>
+const page = <><ReplyRows conversationId="dm" /><AgentReplyStatus conversationId="dm" /></>
 
 const reply = (id: string, status: ReplyStatus): AgentReplyView => ({ id, agentId: 'a1', conversationId: 'dm', requestId: `m-${id}`, status, createdAt: 1 })
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))

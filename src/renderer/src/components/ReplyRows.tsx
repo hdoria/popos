@@ -1,51 +1,88 @@
 // On PostgreSQL, an agent's answer from the moment it is asked, at the end of the conversation or of the thread where
 // it will be: whose it is, what the agent is doing, for how long, and Stop. The message takes its place once it is
-// written (docs/postgres-agents.md). Only whoever asked has it.
+// written (docs/postgres-agents.md). One for a thread that isn't open shows in the conversation, with the way there.
+// Only whoever asked has it.
+import { useState } from "react";
 import type { ReactNode } from "react";
 
 import type { AgentReplyView, ReplyStep } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
 import { useAgentAccess, useAgentReplies } from "../postgres-agents";
-import { useReplyStop } from "../reply-stop";
+import { call } from "../rpc";
 import { serves } from "../served";
-import { useStore } from "../store";
+import { openThread, toast, useStore } from "../store";
 import { useVisibleClock } from "../visible-clock";
-import { said } from "./PostgresAgents";
+import { message } from "./Invite";
 import { AgentAvatar, duration, Icon } from "./ui";
 
-const STEPS: Record<Exclude<ReplyStep["kind"], "service">, string> = {
-  documents: "ui.replyRows.documents",
-  memories: "ui.replyRows.memories",
-  skills: "ui.replyRows.skills",
-  threads: "ui.replyRows.threads",
-  wiki: "ui.replyRows.wiki",
+// What it reads: beside the agent's name, and in a sentence with it, for a screen reader.
+const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
+  documents: ["ui.replyRows.documents", "ui.postgresAgents.stepDocuments"],
+  memories: ["ui.replyRows.memories", "ui.postgresAgents.stepMemories"],
+  skills: ["ui.replyRows.skills", "ui.postgresAgents.stepSkills"],
+  threads: ["ui.replyRows.threads", "ui.postgresAgents.stepThreads"],
+  wiki: ["ui.replyRows.wiki", "ui.postgresAgents.stepWiki"],
 };
 
-// Beside the agent's name, so without it. A page open since before an update may not know the step: it is thinking.
-function doing({ picked, status, step }: AgentReplyView): string {
+function doing({ picked, status, step }: AgentReplyView): [string, string] {
+  // It may have nothing to add: nobody asked it.
   if (picked !== undefined) {
-    return L("ui.replyRows.considering");
+    return ["ui.replyRows.considering", "ui.channelAnswers.considering"];
   }
   if (status === "pending") {
-    return L("ui.replyRows.queued");
+    return ["ui.replyRows.queued", "ui.postgresAgents.queued"];
   }
   if (step?.kind === "service") {
-    return L("ui.replyRows.service", { service: step.name });
+    return ["ui.replyRows.service", "ui.postgresAgents.stepService"];
   }
-  return L(
-    step !== undefined && Object.hasOwn(STEPS, step.kind)
-      ? STEPS[step.kind]
-      : "ui.conversation.thinking"
+  // A page open since before an update may not know the step: it is thinking.
+  return step !== undefined && Object.hasOwn(STEPS, step.kind)
+    ? STEPS[step.kind]
+    : ["ui.conversation.thinking", "ui.postgresAgents.writing"];
+}
+
+function StopReply({ id }: { id: string }): ReactNode {
+  const [asking, setAsking] = useState(false);
+  // Until the server's news, nothing else changes.
+  const stop = async (): Promise<void> => {
+    setAsking(true);
+    try {
+      await call("cancelAgentReply", { id });
+    } catch (error) {
+      toast(message(error));
+    }
+    setAsking(false);
+  };
+  return (
+    <button
+      aria-label={L("ui.postgresAgents.cancelReply")}
+      className="btn btn--xs btn--ghost"
+      disabled={asking}
+      onClick={() => {
+        void stop();
+      }}
+      type="button"
+    >
+      <Icon name="stop" size={11} /> {L("ui.conversation.stop")}
+    </button>
   );
 }
 
-function ReplyRow({ reply }: { reply: AgentReplyView }): ReactNode {
+function ReplyRow({
+  elsewhere,
+  reply,
+}: {
+  // The thread it answers in, when that isn't here.
+  elsewhere: string | undefined;
+  reply: AgentReplyView;
+}): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.id === reply.agentId));
   const waited = useVisibleClock(true) - reply.createdAt;
-  const { stop, stopping } = useReplyStop();
   const name = agent?.name ?? L("ui.postgresAgents.theAgent");
+  const service = reply.step?.kind === "service" ? reply.step.name : "";
+  const [short, sentence] = doing(reply);
   return (
-    <article aria-busy="true" className="msg msg--agent">
+    <article className="msg msg--agent">
       <div className="msg__gutter">
         {agent !== undefined && (
           <AgentAvatar
@@ -60,27 +97,26 @@ function ReplyRow({ reply }: { reply: AgentReplyView }): ReactNode {
           <span className="msg__author">{name}</span>
         </div>
         <p className="sr-only" role="status">
-          {said(reply, name)?.text}
+          {L(sentence, { name, service })}
         </p>
         <div className="steps__live">
           <span aria-hidden="true" className="steps__pulse" />
           <span aria-hidden="true" className="steps__now shimmer">
-            {doing(reply)}
+            {L(short, { service })}
           </span>
           {waited >= 1000 && (
             <span className="steps__elapsed">{duration(waited)}</span>
           )}
-          {serves("cancelAgentReply") && (
+          {serves("cancelAgentReply") && <StopReply id={reply.id} />}
+          {elsewhere !== undefined && (
             <button
-              aria-label={L("ui.postgresAgents.cancelReply")}
               className="btn btn--xs btn--ghost"
-              disabled={stopping.has(reply.id)}
               onClick={() => {
-                stop(reply.id);
+                openThread(elsewhere);
               }}
               type="button"
             >
-              <Icon name="stop" size={11} /> {L("ui.conversation.stop")}
+              <Icon name="thread" size={11} /> {L("ui.conversation.viewThread")}
             </button>
           )}
         </div>
@@ -91,10 +127,17 @@ function ReplyRow({ reply }: { reply: AgentReplyView }): ReactNode {
 
 export function ReplyRows({
   conversationId,
-  threadId,
+  rootId,
+  threadOpen,
+  threads = false,
 }: {
   conversationId: string;
-  threadId: string | undefined;
+  // Of the thread this list is of; none, the conversation's own.
+  rootId?: string | undefined;
+  // The thread on screen beside it, which shows its own.
+  threadOpen?: string | undefined;
+  // Whether answers in threads stay in them, rather than in the conversation's order.
+  threads?: boolean;
 }): ReactNode {
   const access = useAgentAccess();
   const replies = useAgentReplies(conversationId);
@@ -102,22 +145,25 @@ export function ReplyRows({
   if (access === null) {
     return null;
   }
+  const here = ({ status, threadId }: AgentReplyView): boolean =>
+    (status === "pending" || status === "running") &&
+    (rootId === undefined
+      ? threadId === undefined || threadId !== threadOpen
+      : threadId === rootId);
   // The latest comes first from the server, and last in a conversation.
   const open =
     access.service === "available" && !paused
-      ? replies
-          .filter(
-            (r) =>
-              (r.status === "pending" || r.status === "running") &&
-              r.threadId === threadId
-          )
-          .toReversed()
+      ? replies.filter(here).toReversed()
       : [];
   // Always there, even empty: the last messages would come in again each time it came or went.
   return (
     <div className="reply-rows">
       {open.map((r) => (
-        <ReplyRow key={r.id} reply={r} />
+        <ReplyRow
+          elsewhere={threads && rootId === undefined ? r.threadId : undefined}
+          key={r.id}
+          reply={r}
+        />
       ))}
     </div>
   );

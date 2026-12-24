@@ -1,6 +1,6 @@
 // An agent at work, at the end of the conversation or thread where its answer will be (components/ReplyRows.tsx): its
 // face and name, what it is doing in the page's own words, and "thinking" where the server says nothing, or something
-// this page doesn't know. Over the field, only what goes on in a thread that isn't open.
+// this page doesn't know. One for a thread that isn't open shows in the conversation, with the way there.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import { toAgent } from "../src/shared/agents";
 import type { AgentReplyView } from "../src/shared/agents";
 import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
+import type { Message } from "../src/shared/types";
 
 type Answers = { [M in Method]?: () => Result<M> };
 let answers: Answers = {};
@@ -59,7 +60,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 const { setServed } = await import("../src/renderer/src/served");
-const { agentNews, setAgentAccess } =
+const { agentNews, answerCame, setAgentAccess } =
   await import("../src/renderer/src/postgres-agents");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
@@ -80,12 +81,31 @@ const doing = (): string =>
   row()?.querySelector(".steps__now")?.textContent ?? "";
 const heard = (): string =>
   row()?.querySelector('[role="status"]')?.textContent ?? "";
-const over = (): string =>
-  document.querySelector(".agent-status__line")?.textContent ?? "";
 
 const hears = async (...next: AgentReplyView[]): Promise<void> => {
   await act(async () => {
     agentNews({ conversationId: "dm", replies: next, type: "agent_replies" });
+    await Promise.resolve();
+  });
+};
+
+const ways = (): (string | undefined)[] =>
+  [...document.querySelectorAll("#list .msg")].map((r) =>
+    [...r.querySelectorAll("button")]
+      .map((b) => b.textContent.trim())
+      .find((words) => words === L("ui.conversation.viewThread"))
+  );
+const answer = (more: object = {}): Message => ({
+  at: Date.now(),
+  author: { id: "a1", kind: "agent" },
+  conversationId: "dm",
+  id: "m2",
+  text: "Here it is",
+  ...more,
+});
+const comes = async (message: Message): Promise<void> => {
+  await act(async () => {
+    answerCame(message);
     await Promise.resolve();
   });
 };
@@ -97,15 +117,12 @@ describe("an agent at work, where its answer will be", () => {
       root.render(
         <>
           <div id="list">
-            <ReplyRows conversationId="dm" threadId={undefined} />
+            <ReplyRows conversationId="dm" threadOpen={openThread} threads />
           </div>
-          <AgentReplyStatus
-            conversationId="dm"
-            {...(openThread === undefined ? {} : { openThread })}
-          />
+          <AgentReplyStatus conversationId="dm" />
           <div id="thread">
             {openThread !== undefined && (
-              <ReplyRows conversationId="dm" threadId={openThread} />
+              <ReplyRows conversationId="dm" rootId={openThread} threads />
             )}
           </div>
         </>
@@ -210,17 +227,39 @@ describe("an agent at work, where its answer will be", () => {
     ]);
   });
 
-  it("stays in the thread where it answers, and over the field only while that thread isn't open", async () => {
-    await hears(reply({ threadId: "t1" }));
-    expect(row()).toBeNull();
-    expect(over()).toBe(L("ui.postgresAgents.writing", { name: "Desk" }));
+  it("shows in the channel with the way to its thread, and only in the thread once that is open", async () => {
+    await hears(reply({ threadId: "t1" }), reply({ id: "r0" }));
+    expect(ways()).toStrictEqual([undefined, L("ui.conversation.viewThread")]);
     await show("t2");
+    expect(ways()).toHaveLength(2);
     expect(row("#thread")).toBeNull();
-    expect(over()).not.toBe("");
     await show("t1");
+    expect(ways()).toStrictEqual([undefined]);
+    expect(row("#thread .reply-rows")).not.toBeNull();
+    expect(row("#thread")?.textContent).not.toContain(
+      L("ui.conversation.viewThread")
+    );
+  });
+
+  it("goes as the answer comes, before the news, and comes back if that answered someone else", async () => {
+    answers = { agentReplies: () => [reply({ status: "done" })] };
+    await comes(answer({ author: { id: "me", kind: "person" } }));
+    await comes(answer({ author: { id: "a2", kind: "agent" } }));
+    await comes(answer({ threadId: "t1" }));
+    expect(row()).not.toBeNull();
+    act(() => {
+      answerCame(answer());
+    });
     expect(row()).toBeNull();
-    expect(row("#thread")).not.toBeNull();
-    expect(over()).toBe("");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(row()).toBeNull();
+
+    await hears(reply({ id: "r2" }));
+    answers = { agentReplies: () => [reply({ id: "r2" })] };
+    await comes(answer({ id: "m3" }));
+    expect(row()).not.toBeNull();
   });
 
   it("goes when the server can't answer any more", async () => {
