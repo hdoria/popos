@@ -109,6 +109,7 @@ export const NEEDS: Record<Method, Need> = {
   openPair: 'anyone',
   setTopic: 'anyone',
   setChannelMembers: 'anyone',
+  setChannelAnswers: 'anyone',
   deleteConversation: 'target', // one's DM; a channel, admins
   openDm: 'anyone',
   createAgent: 'anyone', // PostgreSQL only: the core refuses them
@@ -443,6 +444,12 @@ export const NEEDS: Record<Method, Need> = {
   setTeamManagers: 'anyone',
   setTeamGrants: 'anyone',
   teamLosses: 'anyone',
+  teamBoards: 'anyone',
+  teamBoard: 'anyone',
+  saveTeamCard: 'anyone',
+  moveTeamCard: 'anyone',
+  removeTeamCard: 'anyone',
+  setTeamColumns: 'anyone',
   aiSettings: 'anyone',
   aiOptions: 'anyone',
   connectAiProvider: 'anyone',
