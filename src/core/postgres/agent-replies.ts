@@ -499,7 +499,7 @@ export class AgentReplies implements ChatAgents {
         const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
         const conv = await conversationAt(c, conversationId)
         const ownerId = await ownerIdIn(c)
-        if (!conv || !sees(person, conv, ownerId)) refuseAgent('not-found')
+        if (!conv || !sees(person, conv, ownerId)) return refuseAgent('not-found')
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies r WHERE conversation_id = $1 AND requested_by = $2
           AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id) AND NOT ${WORDLESS}
           ORDER BY created_at DESC, id`, [conversationId, person.id])
