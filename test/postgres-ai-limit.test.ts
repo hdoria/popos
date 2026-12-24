@@ -27,6 +27,7 @@ import {
   vi,
 } from "vitest";
 
+import { planService } from "../src/core/ai/plan-service";
 import { replayedTools } from "../src/core/ai/service";
 import type {
   AgentService,
@@ -44,8 +45,10 @@ import { serveAi } from "../src/server/postgres-ai";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
-import { isAiLimit, MAX_AI_LIMIT } from "../src/shared/ai-limit";
+import { AGENT_LIMITS } from "../src/shared/agents";
+import { isAiLimit, LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
 import type { MonthlyLimit } from "../src/shared/ai-limit";
+import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import type {
   ActivityEntry,
@@ -83,6 +86,8 @@ const owner = person(FIXTURE.owner, "Ana", "owner");
 const admin = person("person-admin", "Caio", "admin");
 const bia = person("person-bia", "Bia", "member");
 const PEOPLE = new Map([owner, admin, bia].map((p) => [p.id, p]));
+
+type Plan = Parameters<typeof planService>[1];
 
 const request: ReplyRequest = {
   input: [{ role: "user", text: "Hello?" }],
@@ -123,8 +128,6 @@ const holding = (outcome: ReplyOutcome) => {
     reply,
   };
 };
-const yes = async () => await Promise.resolve(true);
-const no = async () => await Promise.resolve(false);
 const limitOf = async (page: Page): Promise<MonthlyLimit | undefined> => {
   const { limit } = await page.call<UsageReport>("usage");
   return limit;
@@ -139,10 +142,10 @@ describe("the room a call takes", () => {
     const withFiles = (...files: ReturnType<typeof file>[]): number =>
       roomFor({ ...request, input: [{ files, role: "user", text: "Hello?" }] });
     expect(withFiles(file("image", 1), file("image", 5_000_000))).toBe(
-      ROOM + 4000
+      ROOM + 10_000
     );
-    expect(withFiles(file("pdf", 1))).toBe(ROOM + 3000);
-    expect(withFiles(file("pdf", 300_001))).toBe(ROOM + 3001);
+    expect(withFiles(file("pdf", 1))).toBe(ROOM + 5000);
+    expect(withFiles(file("pdf", 100_001))).toBe(ROOM + 5001);
   });
 
   it("counts what a later round replays and the tools it offers", () => {
@@ -154,6 +157,29 @@ describe("the room a call takes", () => {
     expect(roomFor({ ...request, reads })).toBe(more(reads));
     expect(roomFor({ ...request, tools })).toBe(more(tools));
     expect(more(tools)).toBeGreaterThan(ROOM + 50);
+    // A program that may ask the model again to use a tool takes it each time.
+    expect(roomFor({ ...request, tools }, 3)).toBe(3 * more(tools));
+    expect(roomFor(request, 3)).toBe(ROOM);
+  });
+
+  it("is never less than what the page says is too little for a call", () => {
+    expect(
+      roomFor({ ...request, maxOutputTokens: AGENT_LIMITS.outputTokens })
+    ).toBe(LEAST_ROOM + 10);
+  });
+
+  it("is for as many times as each subscription may ask its model", () => {
+    const asks = (["anthropic", "openai", "xai"] as const).map(
+      (provider) =>
+        planService(
+          { account: "a", model: AI_CATALOG[provider].models[0].id, provider },
+          {
+            answer: vi.fn<Plan["answer"]>(),
+            answered: vi.fn<Plan["answered"]>(),
+          }
+        )?.asks
+    );
+    expect(asks).toStrictEqual([undefined, undefined, 3]);
   });
 });
 
@@ -206,19 +232,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // One call of a service that answers `reply`.
     const calling = async (
       reply: AgentService["reply"],
-      o: Partial<AgentService & ReplyRequest & { signal: AbortSignal }> = {}
-    ): Promise<ReplyOutcome> => {
-      const { account, signal, still } = o;
-      const service: AgentService = {
-        model: "small",
-        ...(account === undefined ? {} : { account }),
-        reply,
-      };
-      return await limited(service, pool, failed).reply(
-        { ...request, ...(still === undefined ? {} : { still }) },
-        signal ?? AbortSignal.timeout(20_000)
+      signal = AbortSignal.timeout(20_000)
+    ): Promise<ReplyOutcome> =>
+      await limited({ model: "small", reply }, pool, failed).reply(
+        request,
+        signal
       );
-    };
 
     beforeAll(async () => {
       process.env.TUCANO_LOCALE = "en";
@@ -273,6 +292,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ["answered without a count", answered(), ROOM],
       ["failed with a count", { ok: false, reason: "refusal", tokens: 3 }, 3],
       ["ran out of time", { ok: false, reason: "timeout" }, ROOM],
+      // The count of what went in, before the answer was over.
+      ["was cut", { ok: false, reason: "timeout", tokens: 3 }, ROOM],
+      [
+        "lost its account halfway",
+        { ok: false, reason: "account-private", tokens: 3 },
+        ROOM,
+      ],
+      [
+        "was cut past its room",
+        { ok: false, reason: "network", tokens: ROOM + 9 },
+        ROOM + 9,
+      ],
+      ["never left", { ok: false, reason: "timeout", unsent: true }, 0],
+      ["never arrived", { ok: false, reason: "network", unsent: true }, 0],
       ["was lost on the way", { ok: false, reason: "network" }, ROOM],
       ["met a failing service", { ok: false, reason: "unavailable" }, ROOM],
       ["met a busy service", { ok: false, reason: "rate-limited" }, 0],
@@ -287,36 +320,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(failed).not.toHaveBeenCalled();
     });
 
-    it("counts a call through a subscription only once its words may go", async () => {
-      const account = "account-1";
-      const lost: ReplyOutcome = { ok: false, reason: "account-private" };
-      const asking: AgentService["reply"] = async (r) => {
-        await r.still?.();
-        return lost;
-      };
-      // Ended before its turn came, or told not to go.
-      await calling(giving(lost), { account, still: yes });
-      await calling(asking, { account, still: no });
-      await expect(used()).resolves.toBe(0);
-      // Ended halfway through: nobody can say what it used.
-      await expect(calling(asking, { account, still: yes })).resolves.toBe(
-        lost
-      );
-      await expect(used()).resolves.toBe(ROOM);
-    });
-
     it("sends nothing, and counts nothing, for a call already over", async () => {
       const reply = giving(answered(7));
-      await expect(
-        calling(reply, { signal: AbortSignal.abort() })
-      ).resolves.toStrictEqual({ ok: false, reason: "timeout" });
+      await expect(calling(reply, AbortSignal.abort())).resolves.toStrictEqual({
+        ok: false,
+        reason: "timeout",
+        unsent: true,
+      });
       expect(reply).not.toHaveBeenCalled();
       await expect(used()).resolves.toBe(0);
     });
 
     it("sends what fits exactly, and nothing for one token less", async () => {
       const reply = giving(answered());
-      const over = { ok: false, reason: "spending-limit" };
+      const over = { ok: false, reason: "spending-limit", unsent: true };
       await limitTo(ROOM - 1);
       await expect(calling(reply)).resolves.toStrictEqual(over);
       expect(reply).not.toHaveBeenCalled();
@@ -393,6 +410,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(calling(unsent)).resolves.toStrictEqual({
           ok: false,
           reason: "unavailable",
+          unsent: true,
         });
         expect(unsent).not.toHaveBeenCalled();
         expect(failed).toHaveBeenCalledOnce();
@@ -715,7 +733,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("starts from what this month's counts say, on an installation already in use", async () => {
+    it("starts from the counts there are, each in its month, on an installation already in use", async () => {
       const { drop, pool: old } = await scratchDatabase(alpha, sql);
       try {
         const all = loadMigrations();
@@ -737,9 +755,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             SELECT 'wiki', 'm', 5, 1, 'ok', start FROM times UNION ALL SELECT 'wiki', 'm', 500, 1, 'ok', start - 1 FROM times`);
         await migrate(old, all);
         const { rows } = await old.query(
-          "SELECT month = to_char(now(), 'YYYY-MM') AS this_month, tokens::int AS tokens FROM ai_months"
+          `SELECT month = to_char(now(), 'YYYY-MM') AS this_month, month = to_char(now() - interval '1 month', 'YYYY-MM') AS last_month, tokens::int AS tokens
+             FROM ai_months ORDER BY month DESC`
         );
-        expect(rows).toStrictEqual([{ this_month: true, tokens: 15 }]);
+        expect(rows).toStrictEqual([
+          { last_month: false, this_month: true, tokens: 15 },
+          { last_month: true, this_month: false, tokens: 1500 },
+        ]);
         const limits = await old.query("SELECT 1 FROM ai_limit");
         expect(limits.rows).toStrictEqual([]);
       } finally {

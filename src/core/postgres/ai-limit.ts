@@ -25,11 +25,13 @@ export function monthOf(at: number): string {
 // How much a call may use, known only once it is over. On the high side: a
 // token is about four bytes of English and three of most other languages.
 const BYTES_A_TOKEN = 3;
-const PICTURE_TOKENS = 2000;
-const PDF_TOKENS = 3000;
-const PDF_BYTES_A_TOKEN = 100;
+const PICTURE_TOKENS = 5000;
+// By its size, for want of its pages: a scanned page weighs far more than one
+// of words. A long PDF of words alone may use more than its room.
+const PDF_TOKENS = 5000;
+const PDF_BYTES_A_TOKEN = 20;
 
-export function roomFor(request: ReplyRequest): number {
+export function roomFor(request: ReplyRequest, asks = 1): number {
   const { input, instructions, reads = [], tools = [] } = request;
   const words = JSON.stringify([
     instructions,
@@ -44,14 +46,14 @@ export function roomFor(request: ReplyRequest): number {
         ? Math.max(PDF_TOKENS, Math.ceil(f.data.length / PDF_BYTES_A_TOKEN))
         : PICTURE_TOKENS
     );
-  return files.reduce(
+  const once = files.reduce(
     (n, v) => n + v,
     Math.ceil(Buffer.byteLength(words) / BYTES_A_TOKEN) + roomyLimit(request)
   );
+  return tools.length > 0 ? once * asks : once;
 }
 
-// The service turned the call away: nothing was used. Any other failure without
-// a count may have been billed, and keeps its room.
+// The service turned the call away: without a count, nothing was used.
 const UNUSED: ReadonlySet<ServiceFailure> = new Set([
   "account-managed",
   "plan-limit",
@@ -61,9 +63,27 @@ const UNUSED: ReadonlySet<ServiceFailure> = new Set([
   "signed-out",
 ]);
 
+// It broke halfway: what was counted until then isn't all that may be billed.
+const BROKEN: ReadonlySet<ServiceFailure> = new Set([
+  "account-private",
+  "network",
+  "timeout",
+  "unavailable",
+]);
+
+// Without a count, whatever may have been billed keeps its room.
 function used(outcome: ReplyOutcome, room: number): number {
-  const unused = !outcome.ok && UNUSED.has(outcome.reason);
-  return outcome.tokens ?? (unused ? 0 : room);
+  const { ok, tokens } = outcome;
+  if (ok) {
+    return tokens ?? room;
+  }
+  if (outcome.unsent === true) {
+    return 0;
+  }
+  if (BROKEN.has(outcome.reason)) {
+    return Math.max(tokens ?? 0, room);
+  }
+  return tokens ?? (UNUSED.has(outcome.reason) ? 0 : room);
 }
 
 // One statement: of two calls that arrive together, the second reads what the
@@ -98,45 +118,24 @@ export function limited(
   pool: Pool,
   failed?: (error: unknown) => void
 ): AgentService {
-  const inTime = async (
-    request: ReplyRequest,
-    signal: AbortSignal
-  ): Promise<{ outcome: ReplyOutcome; sent: boolean }> => {
-    if (signal.aborted) {
-      return { outcome: { ok: false, reason: "timeout" }, sent: false };
-    }
-    // A subscription's program asks `still` last, and sends nothing without it.
-    const { still } = request;
-    let sent = service.account === undefined;
-    const outcome = await service.reply(
-      still === undefined
-        ? request
-        : {
-            ...request,
-            still: async () => {
-              sent = await still();
-              return sent;
-            },
-          },
-      signal
-    );
-    return { outcome, sent };
-  };
   return {
     ...service,
     reply: async (request, signal) => {
+      if (signal.aborted) {
+        return { ok: false, reason: "timeout", unsent: true };
+      }
       const month = monthOf(Date.now());
-      const room = roomFor(request);
+      const room = roomFor(request, service.asks);
       try {
         if (!(await take(pool, month, room))) {
-          return { ok: false, reason: "spending-limit" };
+          return { ok: false, reason: "spending-limit", unsent: true };
         }
       } catch (error) {
         failed?.(error);
-        return { ok: false, reason: "unavailable" };
+        return { ok: false, reason: "unavailable", unsent: true };
       }
-      const { outcome, sent } = await inTime(request, signal);
-      const left = room - (sent ? used(outcome, room) : 0);
+      const outcome = await service.reply(request, signal);
+      const left = room - used(outcome, room);
       if (left !== 0) {
         try {
           await giveBack(pool, month, left);

@@ -10,7 +10,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
-import { MAX_AI_LIMIT } from "../src/shared/ai-limit";
+import { LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { UsageReport } from "../src/shared/types";
@@ -175,6 +175,8 @@ const send = async (event: string, el?: Element | null): Promise<void> => {
 const submit = async (): Promise<void> => {
   await send("submit", document.querySelector(".usage-limit form"));
 };
+const alarm = (): string | undefined =>
+  document.querySelector("[role=alert]")?.textContent;
 const asked = () => calls.filter(([m]) => m === "setAiLimit");
 
 test("without a limit it shows what was used and offers one", async () => {
@@ -225,15 +227,17 @@ test.each([
 });
 
 test.each([
-  [0, 1000, 0, false],
-  // Never full while there is some left.
-  [999, 1000, 99, false],
+  [0, LEAST_ROOM, 0, false],
+  // Some left, and no call fits in it: never 100%.
+  [1, LEAST_ROOM, 0, true],
+  [1_000_000 - LEAST_ROOM, 1_000_000, 99, false],
+  [999_999, 1_000_000, 99, true],
   [1000, 1000, 100, true],
   [1200, 1000, 100, true],
   // Nothing may be used, and nothing was.
   [0, 0, 100, true],
 ])(
-  "with %d of %d used it says %d%%, reached: %s",
+  "with %d of %d used it says %d%%, no room left: %s",
   async (used, of, percent, full) => {
     limit = { limit: of, used };
     await show(<UsagePage />);
@@ -260,6 +264,25 @@ test("it is taken away only when the server says so, and says what went wrong", 
   await news({ limit: null, used: 0 });
   expect(button("ui.aiLimit.remove")).toBeUndefined();
   expect(field().value).toBe("");
+});
+
+test("numbers that can't be read again stay, with what was typed", async () => {
+  limit = { limit: 700_000, used: 0 };
+  await show(<UsagePage />);
+  await write("900000");
+  const { usage } = answers;
+  answers.usage = () => {
+    throw new Error("Not now");
+  };
+  await news({ limit: 700_000, used: 5 });
+  expect(alarm()).toBe(L("ui.peopleRoles.couldntLoad"));
+  expect(field().value).toBe("900000");
+  expect(said()).toContain(L("ui.aiLimit.left", { left: "700k", percent: 0 }));
+  Object.assign(answers, { usage });
+  await news({ limit: 700_000, used: 700_000 });
+  expect(alarm()).toBeUndefined();
+  expect(field().value).toBe("900000");
+  expect(said()).toContain(L("ui.aiLimit.reached"));
 });
 
 const entry = (id: string, detail: Record<string, number>) => ({

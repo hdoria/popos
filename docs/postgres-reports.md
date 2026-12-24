@@ -53,21 +53,23 @@ An owner or administrator can set how many tokens the AI services may use here e
 
 It covers every call to an AI service on the installation: replies, a reply's later rounds, routines, summaries, the wiki, questions about documents and the reading of a file that arrived. It doesn't matter who asked or whether a key or a subscription answers. Checking a key or signing in to a subscription doesn't count. `usage().limit` carries the limit and the month's count. That count covers everyone, so it can be higher than `total`, and it names nobody.
 
-Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0068_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and a fixed allowance per file. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
+Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0068_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
+
+The allowance is an estimate: 5,000 tokens per picture, and for a PDF one per 20 bytes with a minimum of 5,000. A long PDF with only words in it can use more than its room. The month then ends above the limit by that much, and the next call stops.
 
 | How the call ended | What stays counted |
 | --- | --- |
 | With a count from the provider | That count, even above the room it took |
-| Without a count, on a timeout, a stopped reply or an error in the middle | All the room it took, since it may have been billed |
-| Turned away, out of plan, signed out, or never connected | Nothing |
+| On a timeout, a stopped reply or an error in the middle, or without a count | All the room it took, since it may have been billed |
+| Turned away, out of plan, signed out, or never sent | Nothing |
 
-This is why calls can stop a little before the limit, and why a provider failing over and over can use it up. An administrator can raise the limit at any time.
+A call that waits its turn in a subscription holds its room while it waits. This is why calls can stop a little before the limit, and why a provider failing over and over can use it up. An administrator can raise the limit at any time.
 
 At the limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki and questions say the same to whoever asked. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
 
 The count belongs to the month in which the call left, by the server's clock. Deleting a conversation or purging a person doesn't lower it. If the count can't be read, nothing is sent and the call fails as `unavailable`. If it can't be corrected afterwards, the answer goes out and the whole room stays counted. A restored backup comes back with the limit and the count it had.
 
-On an installation already in use, the count starts from the tokens recorded this month.
+On an installation already in use, the count starts from the tokens recorded so far.
 
 ## Executions
 

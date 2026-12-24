@@ -4,8 +4,10 @@
 
 /* oxlint-disable no-await-in-loop -- one case at a time, so a failure names its own */
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { RequestListener } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
@@ -596,7 +598,7 @@ describe("the way out", () => {
   });
 
   // Whoever keeps count of what was used needs to know: src/core/postgres/ai-limit.ts.
-  it("says a request that never arrived used nothing, and nothing of one cut in the middle", async () => {
+  it("says when a request never arrived, and nothing of one cut in the middle", async () => {
     // Nobody listens on the port of a server that has closed.
     const closed = createServer();
     closed.listen(0, "127.0.0.1");
@@ -607,11 +609,37 @@ describe("the way out", () => {
     if (address === null || typeof address === "string") {
       throw new Error("no port");
     }
-    await expect(
-      asking(`http://127.0.0.1:${address.port}`)
-    ).resolves.toStrictEqual({ ok: false, reason: "network", tokens: 0 });
+    const never = { ok: false, reason: "network", unsent: true };
+    // The second name has two addresses on most machines, and fails at both.
+    for (const host of ["127.0.0.1", "localhost"]) {
+      await expect(
+        asking(`http://${host}:${address.port}`)
+      ).resolves.toStrictEqual(never);
+    }
 
     let arrived = 0;
+    // Its certificate is nobody's: the connection ends before the request.
+    const unknown = createSecureServer(
+      {
+        cert: readFileSync("test/fixtures/test-root.crt"),
+        key: readFileSync("test/fixtures/test-root.key"),
+      },
+      () => {
+        arrived += 1;
+      }
+    );
+    unknown.listen(0, "127.0.0.1");
+    await once(unknown, "listening");
+    const secure = unknown.address();
+    if (secure === null || typeof secure === "string") {
+      throw new Error("no port");
+    }
+    await expect(
+      asking(`https://127.0.0.1:${secure.port}`)
+    ).resolves.toStrictEqual(never);
+    unknown.close();
+    expect(arrived).toBe(0);
+
     const cut = await reaching((req) => {
       arrived += 1;
       req.socket.destroy();

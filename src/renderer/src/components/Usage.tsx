@@ -103,10 +103,9 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
       </button>
     }>
       <p className="muted small">{L('ui.usage.visibleReceipts', { zone: serverTimeZone() ?? 'UTC' })}</p>
-      {failed ? (
-        <p role="alert" className="read-empty">{L('ui.peopleRoles.couldntLoad')}</p>
-      ) : !u ? (
-        <p className="read-empty">{L('ui.usage.doingTheMath')}</p>
+      {failed && <p role="alert" className="read-empty">{L('ui.peopleRoles.couldntLoad')}</p>}
+      {!u ? (
+        !failed && <p className="read-empty">{L('ui.usage.doingTheMath')}</p>
       ) : (
         <>
           {executions && <button className="btn btn--ghost btn--sm usage-jump" onClick={toExecutions}>{L('ui.usage.seeExecutions')}</button>}

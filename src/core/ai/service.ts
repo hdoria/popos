@@ -80,8 +80,9 @@ export type ReplyOutcome = { tokens?: number } & (
       calls?: ToolCall[];
       continuation?: ReadContinuation;
     }
-  // `until`: when a plan's limit renews.
-  | { ok: false; reason: ServiceFailure; until?: number }
+  // `until`: when a plan's limit renews. `unsent`: nothing of the request
+  // reached the model, so it used nothing.
+  | { ok: false; reason: ServiceFailure; until?: number; unsent?: true }
 );
 
 export interface AgentService {
@@ -95,6 +96,8 @@ export interface AgentService {
   // How much its model may be asked to think. Unset: only the little it is
   // asked for anyway.
   readonly efforts?: readonly AgentEffort[];
+  // How many times one call with tools may ask the model. Unset: once.
+  readonly asks?: number;
   // Settles once, whatever the provider does; never rejects. `signal` ends the
   // call: it then comes back as a timeout.
   reply: (request: ReplyRequest, signal: AbortSignal) => Promise<ReplyOutcome>;
@@ -212,21 +215,29 @@ function failureOf(status: number): ServiceFailure | undefined {
   return status < 200 || status >= 300 ? "rejected" : undefined;
 }
 
-// No connection was made, so the provider never had the request and it used
-// nothing. Any other failure on the way, such as one cut in the middle, says no
-// such thing.
+// No connection was made, so the provider never had the request. Any other
+// failure on the way, such as one cut in the middle, says no such thing.
+const NOT_REACHED: ReadonlySet<unknown> = new Set(["connect", "getaddrinfo"]);
 const NO_CONNECTION: ReadonlySet<unknown> = new Set([
-  "EAI_AGAIN",
-  "ECONNREFUSED",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "ENOTFOUND",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
-const neverArrived = (error: unknown): boolean =>
-  error instanceof Error &&
-  isRecord(error.cause) &&
-  NO_CONNECTION.has(error.cause.code);
+function neverArrived(error: unknown): boolean {
+  const cause = error instanceof Error ? error.cause : undefined;
+  // One for each address of the name.
+  const causes: unknown[] =
+    cause instanceof AggregateError ? cause.errors : [cause];
+  return causes.every(
+    (c) =>
+      isRecord(c) && (NOT_REACHED.has(c.syscall) || NO_CONNECTION.has(c.code))
+  );
+}
 
 // One request and its answer as an outcome. `read` reads a 2xx body; a body
 // that is not JSON is the provider failing.
@@ -245,11 +256,10 @@ export async function exchange(
       signal,
     });
   } catch (error) {
-    const reason = signal.aborted ? "timeout" : "network";
     return {
       ok: false,
-      reason,
-      ...(neverArrived(error) ? { tokens: 0 } : {}),
+      reason: signal.aborted ? "timeout" : "network",
+      ...(neverArrived(error) ? { unsent: true } : {}),
     };
   }
   const failure = failureOf(answer.status);

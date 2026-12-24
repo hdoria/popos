@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 
-import { isAiLimit, MAX_AI_LIMIT } from "../../../shared/ai-limit";
+import { isAiLimit, LEAST_ROOM, MAX_AI_LIMIT } from "../../../shared/ai-limit";
 import type { MonthlyLimit } from "../../../shared/ai-limit";
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
@@ -12,9 +12,9 @@ import { message } from "./Invite";
 import { tokens } from "./ui";
 
 function Meter({ limit, used }: { limit: number; used: number }): ReactNode {
-  const full = used >= limit;
+  const full = limit - used < LEAST_ROOM;
   // Never "100%" while there is still some left.
-  const percent = full ? 100 : Math.floor((used / limit) * 100);
+  const percent = used >= limit ? 100 : Math.floor((used / limit) * 100);
   return (
     <div
       className={full ? "usage-limit__state is-danger" : "usage-limit__state"}

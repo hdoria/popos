@@ -12,15 +12,16 @@ CREATE TABLE ai_months (
   tokens bigint NOT NULL CHECK (tokens >= 0)
 );
 
--- This month, from the counts there are.
+-- From the counts there are. Every month of them: near its turn, the server's clock and this one's may be in two.
 INSERT INTO ai_months (month, tokens)
-SELECT to_char(now(), 'YYYY-MM'), coalesce(sum(tokens), 0)
+SELECT to_char(to_timestamp(at / 1000.0), 'YYYY-MM'), sum(tokens)
   FROM (
     SELECT x.tokens, r.finished_at AS at FROM reply_receipts x JOIN agent_replies r ON r.id = x.reply_id
     UNION ALL
     SELECT tokens, at FROM ai_usage
   ) used
- WHERE at >= extract(epoch FROM date_trunc('month', now())) * 1000;
+ WHERE at IS NOT NULL AND tokens IS NOT NULL
+ GROUP BY 1;
 
 -- What an agent says once the limit is reached.
 ALTER TABLE agent_replies DROP CONSTRAINT agent_replies_reason_check;

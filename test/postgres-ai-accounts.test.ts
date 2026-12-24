@@ -48,6 +48,7 @@ import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { AdministrationRefusal } from "../src/shared/administration";
+import { LEAST_ROOM } from "../src/shared/ai-limit";
 import { AI_CATALOG, modelsOf } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import type { AgentEffort } from "../src/shared/effort";
@@ -155,6 +156,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ) => FakeAnswer | Promise<FakeAnswer>;
     const ends: (() => Promise<unknown>)[] = [];
     let logged: unknown[][] = [];
+    // What the months count (postgres-ai-limit).
+    const counted = async (): Promise<number> => {
+      const { rows } = await sql.query<{ tokens: number }>(
+        "SELECT coalesce(sum(tokens), 0)::int AS tokens FROM ai_months"
+      );
+      return rows[0]?.tokens ?? 0;
+    };
     const keepLog = (...args: unknown[]): void => {
       logged.push(args);
     };
@@ -1480,6 +1488,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await s.connect("Claude Hugo");
       const agent = await s.agent(through(id));
       respond = () => ({ hang: true });
+      const before = await counted();
       const asked = s.ask(agent.id);
       await vi.waitFor(
         () => {
@@ -1494,6 +1503,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await vi.waitFor(() => {
         expect(existsSync(claude.calls[0]?.env.HOME ?? "/")).toBeFalsy();
       });
+      // It said only what went in: the answer may be billed too.
+      respond = () => ({ text: "Here" });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
+      await expect(counted()).resolves.toBeGreaterThan(before + LEAST_ROOM);
     }, 60_000);
 
     it("doesn't answer through an account whose workspace sets how Codex runs, and says so", async () => {
@@ -1831,6 +1844,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       expect(claude.calls).toHaveLength(1);
+      const before = await counted();
+      expect(before).toBeGreaterThan(0);
       for (const change of [
         "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1 AND $2 <> ''",
         "UPDATE agents SET archived_at = 1 WHERE $1 <> '' AND id = $2",
@@ -1869,6 +1884,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "failed",
       });
       expect(claude.calls).toHaveLength(1);
+      await expect(counted()).resolves.toBe(before);
     }, 60_000);
 
     it("tells the model who is asking, and whose the account it answers through is", async () => {

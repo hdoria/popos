@@ -10480,7 +10480,7 @@
   "ui.aiLimit.usedNoLimit": "tokens neste mês, sem limite",
   "ui.aiLimit.usedOf": "de {limit} tokens neste mês",
   "ui.aiLimit.left": "{percent}% usado, faltam {left}. Cada chamada precisa de espaço para tudo o que pode gastar, então elas podem parar um pouco antes do limite.",
-  "ui.aiLimit.reached": "Limite atingido: agentes, resumos, wiki e documentos param de usar a IA até o mês virar ou o limite subir.",
+  "ui.aiLimit.reached": "Não cabe mais nenhuma chamada: agentes, resumos, wiki e documentos param de usar a IA até o mês virar ou o limite subir.",
   "ui.aiLimit.field": "Tokens por mês",
   "ui.aiLimit.hint": "Um número inteiro. Zero para todas as chamadas.",
   "ui.aiLimit.preview": "{amount} tokens. Zero para todas as chamadas.",
