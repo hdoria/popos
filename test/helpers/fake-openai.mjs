@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // Loaded with `node --import` into a server a test starts (test/postgres-web-agents-ui.test.ts), never into a real
 // one: the server's own OpenAI client (src/core/postgres/openai-responses.ts) goes out through fetch, and here fetch
 // answers the Responses API itself, so nothing reaches OpenAI. It answers only a request made with the fixture key,
@@ -19,10 +20,11 @@ globalThis.fetch = async (input, init = {}) => {
     throw new Error('This test server reaches no one outside this machine')
   }
   const body = JSON.parse(init.body)
-  // Strict tools. Only DMs may ask a question and summaries have no tools.
+  // Strict tools, several at once only where some just read. Only DMs may ask a question and summaries have no tools.
   const names = (body.tools ?? []).map((t) => t.name)
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
-  const tools = body.tools === undefined || (body.parallel_tool_calls === false && new Set(names).size === names.length &&
+  const offered = new Set(names)
+  const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
     body.tools.every((t) => t.strict === true && (['create_task', ...reads].includes(t.name) || t.name === 'create_channel' || (t.name === 'ask_question' && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''

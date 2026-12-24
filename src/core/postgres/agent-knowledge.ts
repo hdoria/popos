@@ -257,36 +257,38 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
   })
 }
 
-export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next?: ReadCall, searchable: Memory[] = []) {
-  if (next?.name === 'search_threads' || next?.name === 'read_thread' || reads[0]?.call.name === 'search_threads') {
-    return threadKnowledge(c, a, reads, next)
+export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next: readonly ReadCall[] = [], searchable: Memory[] = []) {
+  const [only] = next
+  if (only?.name === 'search_threads' || only?.name === 'read_thread' || reads[0]?.call.name === 'search_threads') {
+    const found = next.length > 1 ? undefined : await threadKnowledge(c, a, reads, only)
+    return found && { offered: found.offered, results: found.result ? [found.result] : [] }
   }
   // The first call can search private notes. No other tool can supply the
   // query or use the result. Keep identifiers out of the provider's input.
   const privateChat = a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId
-  if (next?.name === 'search_memories') {
-    if (!privateChat || reads.length || !searchable.length) return undefined
+  if (only?.name === 'search_memories') {
+    if (next.length > 1 || !privateChat || reads.length || !searchable.length) return undefined
     const notes: NonNullable<KnowledgeRead['notes']> = []
     let room = TEXT
-    for (const { id, text } of rankMemories(searchable, next.query, 5)) {
+    for (const { id, text } of rankMemories(searchable, only.query, 5)) {
       if (text.length > room) break
       notes.push({ id, text })
       room -= text.length
     }
     const output = JSON.stringify({ notes: notes.map(m => m.text) })
-    return { offered: [], result: { call: next, output, notes } }
+    return { offered: [], results: [{ call: only, output, notes }] }
   }
   if (reads.some(r => r.call.name === 'search_memories')) {
     const notes = reads[0]?.notes
-    if (!privateChat || next || reads.length !== 1 || !notes) return undefined
+    if (!privateChat || only || reads.length !== 1 || !notes) return undefined
     const current = new Map((await memoriesOf(c, a.person.id, true)).map(m => [m.id, m]))
     for (const note of notes) {
       const row = current.get(note.id)
       if (!row || row.text !== note.text) return undefined
     }
-    return { offered: [], result: undefined }
+    return { offered: [], results: [] }
   }
-  const calls = [...reads.map(r => r.call), ...(next ? [next] : [])]
+  const calls = [...reads.map(r => r.call), ...next]
   // Roles and the conversation are locked already. Joining by invitation
   // takes the names lock and also changes the audience of an open channel.
   const needsDocs = calls.some(k => DOCS.includes(k.name))
@@ -323,10 +325,17 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
     if (used.some(r => versions.get(r.id) !== r.updatedAt)) return undefined
   }
   if (calls.some(call => !offered.includes(call.name)) || !(await stillReadable(db, folders, reads))) return undefined
-  if (!next) return { offered, result: undefined }
-  switch (next.name) {
-    case 'list_skills': case 'read_skill': return { offered, result: await recipeResult(db, scope, next) }
-    case 'wiki_index': case 'wiki_search': case 'wiki_read': return { offered, result: await wikiResult(db, next) }
-    default: return { offered, result: await documentResult(db, folders, next) }
+  const lookUp = async (call: ReadCall): Promise<KnowledgeRead> => {
+    switch (call.name) {
+      case 'list_skills': case 'read_skill': return await recipeResult(db, scope, call)
+      case 'wiki_index': case 'wiki_search': case 'wiki_read': return await wikiResult(db, call)
+      default: return await documentResult(db, folders, call)
+    }
   }
+  const results: KnowledgeRead[] = []
+  for (const call of next) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- they share this transaction and its one connection
+    results.push(await lookUp(call))
+  }
+  return { offered, results }
 }
