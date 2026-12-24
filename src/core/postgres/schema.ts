@@ -120,7 +120,7 @@ export const invites = pgTable(
     joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false),
     // 0060: whom it is for, when whoever made it said so.
     email: text('email'),
-    // 0069: whether the message with it left. null: none was asked for.
+    // 0070: whether the message with it left. null: none was asked for.
     emailed: boolean('emailed')
   },
   (t) => [
@@ -510,6 +510,22 @@ export const messageAttachments = pgTable(
   ]
 )
 
+// 0069: a person's reactions to a message (src/shared/reactions.ts).
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    emoji: text('emoji').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.personId, t.emoji] }),
+    check('message_reactions_emoji_check', sql.raw('((length(emoji) >= 1) AND (length(emoji) <= 16))')),
+    index('message_reactions_by_person').on(t.personId)
+  ]
+)
+
 const PROPOSAL_TOOLS = ['create_channel', 'service_propose'] as const
 
 // 0009, 0057: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
@@ -656,7 +672,7 @@ export const connectorAccess = pgTable(
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
-// 0069 added 'invite'.
+// 0070 added 'invite'.
 const EMAIL_KINDS = ['sign-in', 'confirm', 'changed', 'invite'] as const
 const ADDRESS_LENGTH = '((length(email) >= 3) AND (length(email) <= 254))'
 
@@ -721,7 +737,7 @@ export const emailOutbox = pgTable(
     email: text('email').notNull(),
     expiresAt: int8('expires_at').notNull(),
     id: text('id').primaryKey(),
-    // 0069
+    // 0070
     inviteId: text('invite_id').references(() => invites.hash, {
       onDelete: 'cascade',
     }),
