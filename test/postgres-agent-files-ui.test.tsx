@@ -173,6 +173,21 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(shareOf()).toBeTruthy()
   })
 
+  // It answers only in a DM until it is released, so a channel never sends it anything.
+  it('is not offered in a channel for an agent still in test', async () => {
+    fake = { ...fake, agents: [lia, { ...rex, testing: true }] }
+    await act(async () => {
+      draftFor('ch1').setItems([picture])
+    })
+    await render('ch1', [lia])
+    await type('@rex look')
+    expect(choice()).toBeNull()
+    await type('@lia @rex look')
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain('Lia')
+    expect(document.querySelector('.composer__bar')?.textContent).not.toContain('Rex')
+  })
+
   it('is offered without an @ where a channel’s one agent answers someone alone', async () => {
     await act(async () => {
       draftFor('ch1').setItems([picture])

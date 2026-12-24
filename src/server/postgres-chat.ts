@@ -102,6 +102,8 @@ interface Line {
   held: CoreEvent[]
   // Who its page was last told has no access any more, by id (former-names.ts).
   former: string
+  // Whether its page was last told its person manages agents.
+  manages: boolean
 }
 
 // An opening, and the line's `access` when its read began.
@@ -186,7 +188,7 @@ export class PostgresChatPages {
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
     this.replies = built.replies
     this.tools = built.tools
-    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
+    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
@@ -440,10 +442,12 @@ export class PostgresChatPages {
   }
 
   // Gaining or losing conversations invalidates the whole snapshot, including
-  // held events. Reconnect every tab with its existing device key.
-  reopenPerson(personId: string): void {
+  // held events. Reconnect every tab with its existing device key. `regained`: only the
+  // tabs that don't know yet their person manages agents, whose DMs with agents in test come back.
+  // One still opening stays: tellAccess has its opening read after the change.
+  reopenPerson(personId: string, regained = false): void {
     for (const line of [...this.lines.values()]) {
-      if (line.person === personId) line.reopen()
+      if (line.person === personId && !(regained && (line.manages || line.holding > 0))) line.reopen()
     }
   }
 
@@ -514,7 +518,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [], former: '' }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, holding: 1, held: [], former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -617,7 +621,9 @@ export class PostgresChatPages {
         const got = await this.read(line, person, params)
         if (line.muted) return
         if (got.access === line.access) {
-          line.former = idsOf((got.value as Pick<Snapshot, 'former'>).former ?? [])
+          const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
+          line.former = idsOf(former ?? [])
+          line.manages = postgres?.agents?.manage === true
           return line.send({ id, result: got.value })
         }
       }
@@ -710,7 +716,12 @@ function tell(line: Line, event: CoreEvent): void {
   if (line.muted) return
   // The first snapshot reads both fields together. Older details could reveal or erase instructions.
   if (line.waiting && (event.type === 'agent' || event.type === 'agent_access')) return
-  if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
+  if (event.type === 'agent_access') {
+    line.manages = event.access.manage
+    if (!line.manages) {
+      forgetAgentAccess(line)
+    }
+  }
   // Who is writing is news for a few seconds only: kept for an opening on its way, it would come late.
   if (line.holding && event.type === 'typing') {
     return

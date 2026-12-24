@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
+import type { Permission } from "../../../shared/administration";
 import { missingFor } from "../../../shared/agents";
 import type { ConnectionsView } from "../../../shared/connections";
 import { agentMay } from "../../../shared/doc-access";
@@ -29,6 +30,7 @@ import {
   useStore,
   youPerson,
 } from "../store";
+import { ReleaseAgent } from "./AgentTest";
 import { useDocs } from "./docs/useDocs";
 import { Card, Page } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
@@ -171,7 +173,7 @@ const toPeople = (): void => {
 };
 
 // The people who reach it now: they see the agent, with what their teams add,
-// and may write to agents.
+// and may write to agents. In test, whoever manages agents and sees it.
 const PeopleOfAgent = ({
   agent,
   people,
@@ -184,10 +186,14 @@ const PeopleOfAgent = ({
   const held = new Map(
     answer.value?.people.map((p) => [p.id, p.permissions ?? []])
   );
+  const testing = agent.testing === true;
+  const reaches = (holds: Permission[]): boolean =>
+    testing
+      ? holds.includes("manage_agents")
+      : missingFor("channel", holds).length === 0;
   const reach = people.filter(
     (p) =>
-      seesAgent(withTeams(p), agents, agent.id) &&
-      missingFor("channel", held.get(p.id) ?? []).length === 0
+      seesAgent(withTeams(p), agents, agent.id) && reaches(held.get(p.id) ?? [])
   );
   return (
     <Card
@@ -198,7 +204,7 @@ const PeopleOfAgent = ({
           to={L("ui.peopleRoles.title")}
         />
       }
-      lead={L("ui.agentPage.peopleLead")}
+      lead={L(testing ? "ui.agentTest.peopleLead" : "ui.agentPage.peopleLead")}
       title={L("ui.peopleRoles.people")}
     >
       {answer.value === undefined || answer.failed ? (
@@ -209,11 +215,12 @@ const PeopleOfAgent = ({
             <li key={p.id}>
               <PersonAvatar id={p.id} initials={initials(p.name)} size={22} />
               <span>{p.name}</span>
-              {missingFor("dm", held.get(p.id) ?? []).length > 0 && (
-                <span className="muted small">
-                  {L("ui.agentPage.channelsOnly")}
-                </span>
-              )}
+              {!testing &&
+                missingFor("dm", held.get(p.id) ?? []).length > 0 && (
+                  <span className="muted small">
+                    {L("ui.agentPage.channelsOnly")}
+                  </span>
+                )}
             </li>
           ))}
         </ul>
@@ -454,6 +461,13 @@ const RoutinesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   );
 };
 
+const stateOf = (agent: Agent): string => {
+  if (agent.archived) {
+    return ` · ${L("ui.agentPage.archived")}`;
+  }
+  return agent.testing === true ? ` · ${L("ui.agentTest.badge")}` : "";
+};
+
 export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
   const access = useAgentAccess();
   const agent = useStore((s) => agentById(s, id));
@@ -476,6 +490,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
     <Page
       actions={
         <>
+          <ReleaseAgent agent={agent} />
           {!agent.archived && (
             <button
               className="btn btn--sm"
@@ -488,7 +503,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
             </button>
           )}
           <button
-            className="btn btn--primary btn--sm"
+            className={`btn btn--sm${agent.testing === true ? "" : " btn--primary"}`}
             onClick={() => {
               openDialog({ agentId: agent.id, kind: "agent-editor" });
             }}
@@ -501,7 +516,7 @@ export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
       subtitle={
         <>
           {agent.role !== "" && `${agent.role} · `}@{agent.handle}
-          {agent.archived && ` · ${L("ui.agentPage.archived")}`}
+          {stateOf(agent)}
         </>
       }
       title={

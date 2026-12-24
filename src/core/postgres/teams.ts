@@ -152,7 +152,7 @@ export class PostgresTeams {
           ]
           return from.length ? [{ id, origins: from }] : []
         }
-        const agents = (await c.query<{ id: string }>('SELECT id FROM agents WHERE archived_at IS NULL ORDER BY created_at, id')).rows
+        const agents = (await c.query<{ id: string }>('SELECT id FROM agents WHERE archived_at IS NULL AND NOT testing ORDER BY created_at, id')).rows
         const channels = (await c.query<{ id: string }>(`SELECT c.id FROM conversations c WHERE ${OPEN_CHANNEL} ORDER BY c.created_at, c.id`)).rows
         return { personId: person.id, agents: agents.flatMap((a) => origins(a.id, chosen?.agents)), channels: channels.flatMap((x) => origins(x.id, chosen?.channels)) }
       },
@@ -268,14 +268,14 @@ export class PostgresTeams {
     })
   }
 
-  // What the team gives: active agents and open team channels. A closed channel, a conversation between two people, a
+  // What the team gives: active agents, released to the team, and open team channels. An agent in test, a closed channel, a conversation between two people, a
   // DM and an id that doesn't exist are refused alike, so asking tells nothing about them.
   setGrants(actorId: string, teamId: string, change: { agents: Change<string>; channels: Change<string> }, now = Date.now()): Promise<TeamEffects> {
     return this.change(async (c) => {
       const agents = changeOf(change.agents, isRef, MAX_TEAM_CHANGE)
       const channels = changeOf(change.channels, isRef, MAX_TEAM_CHANGE)
       const { actor } = await this.editing(c, actorId, teamId)
-      const open = await c.query('SELECT 1 FROM agents WHERE id = ANY($1) AND archived_at IS NULL', [agents.add])
+      const open = await c.query('SELECT 1 FROM agents WHERE id = ANY($1) AND archived_at IS NULL AND NOT testing', [agents.add])
       const rooms = await c.query(`SELECT 1 FROM conversations c WHERE c.id = ANY($1) AND ${OPEN_CHANNEL}`, [channels.add])
       if (open.rowCount !== agents.add.length || rooms.rowCount !== channels.add.length) refuse('invalid')
       let detail: Record<string, unknown> = {}

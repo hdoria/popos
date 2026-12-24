@@ -50,7 +50,7 @@
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, isNull, sql } from 'drizzle-orm'
+import { and, isNull, not, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
@@ -410,7 +410,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
-  // conversation between two people), among those not set aside that the person sees.
+  // conversation between two people), among those not set aside that the person sees. An agent in test answers only in
+  // a DM: in a channel, everyone there would read it.
   private async called(c: PoolClient, s: SentMessage): Promise<{ id: string }[]> {
     const conv = s.conversation
     if (conv.kind === 'dm') {
@@ -435,7 +436,7 @@ export class AgentReplies implements ChatAgents {
     const candidates = await drizzleOn(c)
       .select({ id: agents.id, handle: agents.handle })
       .from(agents)
-      .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
+      .where(and(isNull(agents.archivedAt), not(agents.testing), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
     const seen = agentsMentioned(handles, candidates.filter((a) => seesAgent(s.person, [], a.id)))
     if (seen.length > this.limits.mentions) refuseAgent('limit')
     return seen

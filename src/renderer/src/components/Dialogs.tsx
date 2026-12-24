@@ -3,7 +3,7 @@
 // menu and the channel's header open the same ones.
 import { L } from '../../../shared/lang'
 import { Fragment, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent, type ReactNode } from 'react'
-import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
+import { pairOther, personName, openPair, conversationRevision, conversationTitle, agentById, amAdmin, reportAdmin, archiveAgent, canEditChannel, completoStart, deleteAgent, initials, isReleased, isTeam, keepsChannel, leaveChannel, passChannel, roleLabel, setChannelPeople, makeWithTuca, openThread, openTuca, createChannel, finishConnectorAuth, getState, navigate, openDialog, openDm, saveChannel, setChannelMembers, shortcut, teamMode, threadsChoice, useStore, type Agent, type Conversation, type State, type View } from '../store'
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
@@ -398,7 +398,7 @@ function ChannelPeopleDialog({ conv, onClose }: { conv: Conversation; onClose: (
 }
 
 function MembersDialog({ id, name, members, onClose }: { id: string; name: string; members: string[]; onClose: () => void }): ReactNode {
-  const agents = useStore((s) => s.agents.filter(isTeam))
+  const agents = useStore((s) => s.agents.filter(isReleased))
   const [picked, setPicked] = useState<string[]>(members)
   const [error, setError] = useState<string | null>(null)
   const toggle = (a: string): void => setPicked(picked.includes(a) ? picked.filter((x) => x !== a) : [...picked, a])

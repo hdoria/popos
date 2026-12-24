@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from 'react'
 import { cleanAccess, EVERYTHING } from '../../../shared/access'
 import { L } from '../../../shared/lang'
-import { isTeam, type Person, type PersonAccess } from '../../../shared/types'
+import { isReleased, type Person, type PersonAccess } from '../../../shared/types'
 import { call } from '../rpc'
 import { toast, useStore } from '../store'
 import { TeamAdds } from './AccessOrigins'
@@ -15,7 +15,7 @@ const NONE: PersonAccess = { mode: 'picked', agents: [], channels: [], sectors: 
 // Both the new selection and the version the editor saw cover only editable grants. The server preserves
 // unavailable grants under its lock. Never silently drop a choice which disappeared while editing.
 export function useMemberAccess(initial: PersonAccess = NONE) {
-  const agents = useStore((s) => s.agents.filter(isTeam))
+  const agents = useStore((s) => s.agents.filter(isReleased))
   const channels = useStore((s) => openGroups(s.conversations))
   const visible = (a: PersonAccess): PersonAccess =>
     a.mode === 'all' ? EVERYTHING : cleanAccess({ ...a, mode: 'picked', sectors: [] }, agents.map((x) => x.id), channels.map((x) => x.id))
