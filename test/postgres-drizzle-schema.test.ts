@@ -240,4 +240,17 @@ describe.skipIf(!PROOF)('the Drizzle schema of PostgreSQL', () => {
     expect(refused).toBe('refused')
     expect((await admin.query('SELECT 1 FROM activity WHERE id = $1', [id])).rowCount).toBe(0)
   })
+
+  it('throws a query that failed as the database said it, without the query or the values it carried', async () => {
+    const message = { id: 'm-none', conversationId: 'c-none', authorKind: 'person', authorId: 'p-none', text: 'Between the two of us', at: 1 }
+    const failed: unknown = await transaction(app, async (c) => {
+      await drizzleOn(c).insert(schema.messages).values(message)
+    }).catch((error: unknown) => error)
+    // A conversation that isn't there: foreign_key_violation, which the server logs by its code.
+    expect(failed).toMatchObject({ code: '23503' })
+    expect(failed).not.toHaveProperty('query')
+    expect(failed).not.toHaveProperty('params')
+    const said = String(failed)
+    expect(['insert into', message.id, message.conversationId, message.authorId, message.text].filter((part) => said.includes(part))).toStrictEqual([])
+  })
 })

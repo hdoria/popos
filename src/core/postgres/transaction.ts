@@ -1,9 +1,10 @@
 // One transaction on one connection of an installation's pool, for the PostgreSQL stores.
 import type { Pool, PoolClient } from 'pg'
+import { databaseError } from './drizzle'
 
 // `fn` in one transaction: committed when it returns something other than a refusal (a string), rolled back
 // when it refuses or throws. `begin` opens it (a read-only snapshot, say). A connection that failed is not
-// given back for reuse.
+// given back for reuse. A query that failed is thrown as the database said it, whoever wrote it (databaseError).
 export async function transaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>, begin = 'BEGIN'): Promise<T> {
   const client = await pool.connect()
   let broken: Error | undefined
@@ -14,7 +15,7 @@ export async function transaction<T>(pool: Pool, fn: (c: PoolClient) => Promise<
     return out
   } catch (error) {
     await client.query('ROLLBACK').catch((e: Error) => void (broken = e))
-    throw error
+    throw databaseError(error)
   } finally {
     client.release(broken)
   }
