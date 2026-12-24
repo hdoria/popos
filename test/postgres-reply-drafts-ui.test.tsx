@@ -1,4 +1,4 @@
-// The words of an answer while it is written, as the page shows them (components/ReplyDrafts.tsx): only where the
+// The words of an answer while it is written, as the page shows them (components/ReplyRows.tsx): only where the
 // answer goes, and never together with the message that takes their place.
 import { parseHTML } from "linkedom";
 import { act } from "react";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { State } from "../src/renderer/src/store";
 import { toAgent } from "../src/shared/agents";
 import type { AgentReplyView } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
 import type { Message } from "../src/shared/types";
 
 const desk = toAgent(
@@ -42,14 +43,13 @@ Object.assign(globalThis, {
 const { createRoot } = await import("react-dom/client");
 const {
   agentNews,
-  draftEnded,
+  answerCame,
   draftNews,
   onlyStepsMoved,
   setAgentAccess,
   wasDraft,
 } = await import("../src/renderer/src/postgres-agents");
-const { ReplyDrafts } =
-  await import("../src/renderer/src/components/ReplyDrafts");
+const { ReplyRows } = await import("../src/renderer/src/components/ReplyRows");
 
 const reply = (more: Partial<AgentReplyView> = {}): AgentReplyView => ({
   agentId: "a1",
@@ -74,9 +74,9 @@ const answer = (more: Partial<Message> = {}): Message => ({
   ...more,
 });
 const shown = (): string[] =>
-  [...document.querySelectorAll("article")].map(
-    (a) => a.querySelector(".md")?.textContent ?? ""
-  );
+  [...document.querySelectorAll(".md")].map((words) => words.textContent);
+const doing = (): string =>
+  document.querySelector(".steps__now")?.textContent ?? "";
 
 const writes = (draft: string, replyId = "r1") => {
   draftNews({
@@ -97,13 +97,7 @@ describe("an answer while it is written, on the page", () => {
   let root: ReturnType<typeof createRoot>;
   const opens = async (threadId?: string): Promise<void> => {
     await act(async () => {
-      root.render(
-        <ReplyDrafts
-          conversationId="dm"
-          threadId={threadId}
-          words={(text) => text}
-        />
-      );
+      root.render(<ReplyRows conversationId="dm" rootId={threadId} threads />);
       await Promise.resolve();
     });
   };
@@ -138,6 +132,8 @@ describe("an answer while it is written, on the page", () => {
     });
     expect(shown()).toStrictEqual(["Good morning"]);
     expect(document.querySelector("article")?.textContent).toContain("Desk");
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    expect(doing()).toBe(L("ui.replyRows.writing"));
     // Its model was asked again, from the start.
     await hears(() => {
       writes("");
@@ -161,16 +157,16 @@ describe("an answer while it is written, on the page", () => {
     });
     // Someone else's, and the agent's own somewhere else, take nothing's place.
     await hears(() => {
-      draftEnded(answer({ author: { id: "p1", kind: "person" } }));
-      draftEnded(answer({ author: { id: "a2", kind: "agent" } }));
-      draftEnded(answer({ threadId: "m0" }));
-      draftEnded(answer({ conversationId: "other" }));
-      draftEnded(answer({ text: "Here you go, Bia" }));
+      answerCame(answer({ author: { id: "p1", kind: "person" } }));
+      answerCame(answer({ author: { id: "a2", kind: "agent" } }));
+      answerCame(answer({ threadId: "m0" }));
+      answerCame(answer({ conversationId: "other" }));
+      answerCame(answer({ text: "Here you go, Bia" }));
     });
     expect(shown()).toStrictEqual(["Good morning"]);
     expect(wasDraft("m2")).toBeFalsy();
     await hears(() => {
-      draftEnded(answer());
+      answerCame(answer());
     });
     expect(shown()).toStrictEqual([]);
     expect(wasDraft("m2")).toBeTruthy();
@@ -191,7 +187,7 @@ describe("an answer while it is written, on the page", () => {
     expect(shown()).toStrictEqual([]);
     await hears(() => {
       writes("Good morning, all");
-      draftEnded(answer());
+      answerCame(answer());
       agentNews(news(reply({ draft: "Good morning" })));
     });
     expect(shown()).toStrictEqual([]);
@@ -218,6 +214,7 @@ describe("an answer while it is written, on the page", () => {
       agentNews(news(reply({ draft: "In here", threadId: "m0" })));
     });
     expect(shown()).toStrictEqual([]);
+    expect(doing()).toBe(L("ui.replyRows.writing"));
     await opens("m0");
     expect(shown()).toStrictEqual(["In here"]);
   });

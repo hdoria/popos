@@ -178,9 +178,9 @@ import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
-import { ReplyDrafts } from './ReplyDrafts'
+import { ReplyRows } from './ReplyRows'
 import { useAgentsOff } from '../agents-off'
-import { managesAgents, useAgentAccess, useReplyDrafts, wasDraft } from '../postgres-agents'
+import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -441,7 +441,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         )}
 
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -583,13 +583,13 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
 const MESSAGE_BATCH = 16
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
 
-type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }
+type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: MessageListProps): ReactNode {
+function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -722,11 +722,10 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
   const last = messages.at(-1)
-  const drafting = useReplyDrafts(conversationId, rootId).length
   useLayoutEffect(() => {
     const el = ref.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [last, messages.length, drafting])
+  }, [last, messages.length])
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -735,7 +734,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     })
     for (const row of el.children) watch.observe(row)
     return () => watch.disconnect()
-  }, [shown, windowed.from, windowed.to, lead, replies, loading, drafting])
+  }, [shown, windowed.from, windowed.to, lead, replies, loading])
 
   // Older messages came in above: what was on screen stays where it was (unless the browser kept it already).
   useLayoutEffect(() => {
@@ -874,7 +873,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
-      <ReplyDrafts conversationId={conversationId} threadId={rootId} words={draftWords} />
+      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>

@@ -2,7 +2,7 @@
 // this server, whether this person makes and edits them, and the replies they asked for, conversation by
 // conversation, as the server last said. Kept apart from the store's state: only PostgreSQL sends them, and only
 // the agents' own lines read them. They decide what the page offers, never what the server allows.
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { AgentReplyView, BoardReplyProgress } from '../../shared/agents'
 import type { AgentAccess, CoreEvent } from '../../shared/rpc'
 import type { Message } from '../../shared/types'
@@ -34,7 +34,7 @@ function remember(id: string, list: AgentReplyView[]): void {
 }
 
 let pendingAtOpen = new Set<string>()
-// How many times the server said something of a conversation's replies: a read that started before is older news.
+// How many times something was said of a conversation's replies, by the news or by an answer: a read that started before is older.
 const said = new Map<string, number>()
 // Their last news of each conversation. Never what a read brought, which may be ahead of the news still to come.
 const news = new Map<string, AgentReplyView[]>()
@@ -100,7 +100,7 @@ export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent
 }
 
 // Empty when its model was asked again, from the start.
-const writing = (r: AgentReplyView): boolean => (r.draft ?? '') !== ''
+export const writing = (r: AgentReplyView): boolean => (r.draft ?? '') !== ''
 
 function heardWords(conversationId: string, replyId: string, draft: string): void {
   const heard = words.get(conversationId) ?? new Map<string, string>()
@@ -121,25 +121,6 @@ export function draftNews({ conversationId, draft, replyId }: Extract<CoreEvent,
 const settled = new Set<string>()
 export const wasDraft = (messageId: string): boolean => settled.has(messageId)
 
-// An agent's message arrived: the words it goes on from leave at once, before the news that its reply ended. Its answer
-// to someone else doesn't go on from them.
-export function draftEnded({ author, conversationId, id, text, threadId }: Pick<Message, 'id' | 'author' | 'conversationId' | 'text' | 'threadId'>): void {
-  const became = (r: AgentReplyView): boolean => writing(r) && author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId && text.startsWith((r.draft ?? '').trimEnd())
-  const list = replies.get(conversationId)
-  if (list?.some(became) !== true) {
-    return
-  }
-  settled.add(id)
-  replies.set(conversationId, list.map((r) => {
-    if (!became(r)) {
-      return r
-    }
-    heardWords(conversationId, r.id, '')
-    return { ...r, draft: '' }
-  }))
-  wake()
-}
-
 const readAccess = (): AgentAccess | null => access
 export const agentsCanAnswer = (): boolean => access?.service === 'available'
 export const useAgentAccess = (): AgentAccess | null => useSyncExternalStore(subscribe, readAccess, readAccess)
@@ -158,12 +139,6 @@ export function useAgentReplies(conversationId: string): AgentReplyView[] {
   return useSyncExternalStore(subscribe, read, read)
 }
 
-// Those being written there, or in one of its threads, whose words show.
-export function useReplyDrafts(conversationId: string, threadId?: string): AgentReplyView[] {
-  const list = useAgentReplies(conversationId)
-  return useMemo(() => list.filter((r) => r.status === 'running' && writing(r) && r.threadId === threadId), [list, threadId])
-}
-
 // Reads the person's replies in a conversation once (opened, or came back): what is still waiting shows again.
 export function loadAgentReplies(conversationId: string): void {
   if (!access || !serves('agentReplies')) return
@@ -177,4 +152,25 @@ export function loadAgentReplies(conversationId: string): void {
     },
     () => undefined
   )
+}
+
+// An agent's message comes before the news that its reply ended: what it was doing goes at once, so the two never show
+// together. It may be the answer to someone else there, so the server is asked again, and what was asked before is left.
+// It never is, to one that shows words it doesn't go on from.
+export function answerCame({ author, conversationId, id, text, threadId }: Message): void {
+  const list = replies.get(conversationId)
+  const here = list?.filter((r) => author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId && text.startsWith((r.draft ?? '').trimEnd()))
+  // One that failed at once may end before the page hears that it began.
+  const answered = here?.findLast((r) => r.status === 'running') ?? here?.findLast((r) => r.status === 'pending')
+  if (!list || !answered) {
+    return
+  }
+  if (writing(answered)) {
+    settled.add(id)
+    heardWords(conversationId, answered.id, '')
+  }
+  replies.set(conversationId, list.map((r) => (r === answered ? { ...r, status: 'done', answerId: id } : r)))
+  said.set(conversationId, (said.get(conversationId) ?? 0) + 1)
+  wake()
+  loadAgentReplies(conversationId)
 }
