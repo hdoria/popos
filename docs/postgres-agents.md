@@ -256,7 +256,7 @@ An agent can propose three actions: `create_channel` and `create_task`, describe
 `create_task` proposes one to-do for the [board](postgres-tasks.md) of the person who asked. It takes a `title`, and only what the person said of `notes`, of a `due` day and of whether the agent itself does it (`agent_does_it`).
 
 - The proposal keeps the title and the notes as the board would, cleaned and cut to its limits, without hidden text. The card shows them whole, and approving saves exactly those words. A title that ends up empty proposes nothing.
-- The due day is written `YYYY-MM-DD`. The tool's description gives the service today's date in UTC, so that "Friday" becomes a day. A day that does not exist proposes nothing. It is saved as 10:00 UTC, which is the same day from Hawaii to New Zealand.
+- The due day is written `YYYY-MM-DD`. The tool's description gives the service the date where the server runs, so that "Friday" becomes a day. A day that does not exist proposes nothing. It is saved as 10:00 UTC, which is the same day from Hawaii to New Zealand.
 - `agent_does_it` picks the agent that proposed it. No other agent can be picked, and nothing starts: the person presses Start on the board.
 - Approving saves the to-do through `addTask`, the rule behind `saveTask`: on top of the list, up to 500. The person's pages read the board again, and the card opens it.
 - An administrator sees in the [team's history](postgres-team-history.md) that a person approved a to-do and which agent proposed it. The title and the notes never go there.

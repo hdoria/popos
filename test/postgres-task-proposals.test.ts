@@ -336,7 +336,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await page.call("startTask", { id: kept?.id });
       await s.say(page, dm, "and?");
-      expect(JSON.stringify(s.asked.at(-1)?.input)).toContain("January 15");
+      expect(JSON.stringify(s.asked.at(-1)?.input)).toContain("15 de janeiro");
       await expect(page.call("tasks")).resolves.toStrictEqual([]);
     }, 90_000);
 
