@@ -17,6 +17,7 @@ import {
 } from '../store'
 import { readSession, writeSession } from '../session'
 import { Modal } from './Modal'
+import { RailButton } from './RailButton'
 import { Icon, duration } from './ui'
 import { useVisibleClock } from '../visible-clock'
 
@@ -276,15 +277,10 @@ export function ActivityButton(): ReactNode {
 
   return (
     <>
-      <button
-        className="desk-bell icon-btn icon-btn--sm"
-        title={L('ui.desktop.activity')}
-        aria-label={L('ui.desktop.activity')}
-        onClick={() => show(true)}
-      >
-        <Icon name="bell" size={14} />
-        {count > 0 ? <b>{count}</b> : running && <i />}
-      </button>
+      <RailButton className="desk-bell" label={L('ui.desktop.activity')} badge={count} onClick={() => show(true)}>
+        <Icon name="bell" size={18} />
+        {!count && running && <i />}
+      </RailButton>
       {open && createPortal(<Activity {...away} initial={count ? 'attention' : 'activity'} onClose={() => show(false)} />, document.body)}
     </>
   )

@@ -139,8 +139,12 @@ if (answer.floods) setInterval(() => taken.at(0), 1000);
 const taken = Buffer.alloc((answer.takes ?? 0) * 1024 * 1024, 1);
 if (answer.hang) {
   begins();
-  const child = spawn("sleep", ["300"], { stdio: "ignore" });
-  writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
+  try {
+    const child = spawn("sleep", ["300"], { stdio: "ignore" });
+    writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
+  } catch {
+    // A held one starts nothing, and says no more all the same.
+  }
   setInterval(() => taken.at(0), 1000);
 } else if (answer.floods) {
   // Until it is ended.

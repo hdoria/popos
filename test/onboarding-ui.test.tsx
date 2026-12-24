@@ -485,14 +485,14 @@ describe('after the introduction', () => {
 describe('the sidebar and the missions', () => {
   const geral = { id: 'ch1', kind: 'channel', name: 'geral', members: ['a1'] } as State['conversations'][number]
   const lia: Agent = { id: 'a1', name: 'Lia', handle: 'lia', role: 'Agenda', color: 'violet', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false }
-  const labels = (): string[] => [...document.querySelectorAll('.nav-item__label')].map((x) => x.textContent ?? '')
+  const labels = (): string[] => [...document.querySelectorAll('.rail__row .rail__label, .nav-item__label')].map((x) => x.textContent ?? '')
 
-  // The workspace's name at the top opens its menu; Conectores and Configurações sit at the foot.
+  // The workspace's name at the top opens its menu; Conectores sits at the list's foot, Configurações at the rail's.
   const openMenu = (): Promise<void> => click(document.querySelector('.workspace-picker__button')!)
   const menuItems = (): string[] => [...document.querySelectorAll('[role="menu"] .menu__item')].map((x) => x.textContent ?? '')
   const tabs = (): string[] => [...document.querySelectorAll('.hub__tab')].map((x) => x.textContent ?? '')
 
-  it('starts short on a new install: the Tuca, what waits on you, the channel, the agent, the missions; Conectores and the settings at the foot', async () => {
+  it('starts short on a new install: the Tuca, what waits on you, the channel, the agent, the missions; Conectores at the foot, the settings at the rail\'s', async () => {
     fake = state({ agents: [lia], conversations: [geral], settings: { onboarding: { done: true, fresh: true } } })
     await render(<Sidebar />)
     // The Tuca heads the agents, and the org chart closes them. The Loja is there from the start: no mission brings it.
@@ -500,7 +500,7 @@ describe('the sidebar and the missions', () => {
     expect(text()).toContain('Missões')
     expect(text()).toContain('Próxima: fale com Lia')
     expect(document.querySelector('.sidebar__tool--connectors')?.textContent).toBe('Conectores')
-    await click(document.querySelector('.sidebar__gear')!)
+    await click(document.querySelector('.rail__gear')!)
     expect(store.navigate).toHaveBeenCalledWith({ kind: 'settings' })
     await openMenu()
     expect(menuItems().join(' | ')).not.toMatch(/Conectores|Configurações/)
@@ -570,15 +570,15 @@ describe('taking items out of the top of the sidebar', () => {
   const geral = { id: 'ch1', kind: 'channel', name: 'geral', members: ['a1'] } as State['conversations'][number]
   const lia: Agent = { id: 'a1', name: 'Lia', handle: 'lia', role: 'Agenda', color: 'violet', instructions: '', modelId: 'sonnet', effort: 'low', limit: 1, used: 0, grants: {}, memory: 'auto', computer: false, archived: false }
   const waiting = { id: 'ap1', state: 'pending', agentId: 'a1' } as State['approvals'][number]
-  const labels = (): string[] => [...document.querySelectorAll('.sidebar__scroll > .top-row .nav-item__label')].map((x) => x.textContent ?? '')
-  const row = (name: string): Element => [...document.querySelectorAll('.top-row')].find((r) => r.querySelector('.nav-item__label')?.textContent === name)!
+  const labels = (): string[] => [...document.querySelectorAll('.rail__row .rail__label')].map((x) => x.textContent ?? '')
+  const row = (name: string): Element => [...document.querySelectorAll('.rail__row')].find((r) => r.querySelector('.rail__label')?.textContent === name)!
   const openMenu = (): Promise<void> => click(document.querySelector('.workspace-picker__button')!)
   // Configurações › Aparência › Na barra lateral: every part, ticked while it's in the sidebar.
   const parts = (): [string, boolean][] => [...document.querySelectorAll('.sidebar-parts [role="checkbox"]')].map((x) => [x.querySelector('.sidebar-parts__text > span')?.textContent ?? '', x.getAttribute('aria-checked') === 'true'])
   const boxes = (): Element[] => [...document.querySelectorAll('.sidebar-parts [role="checkbox"]')]
   const settled = { done: true }
 
-  it('takes an item out from itself: a right click, or its "•••", then "Tirar da barra"', async () => {
+  it('takes an item out from itself: a right click, then "Tirar da barra"', async () => {
     fake = state({ agents: [lia], conversations: [geral], settings: { onboarding: settled } })
     await render(<Sidebar />)
     expect(labels()).toEqual(['Aprovações', 'Quadro', 'Conhecimento', 'Operação', 'Loja'])
@@ -595,9 +595,6 @@ describe('taking items out of the top of the sidebar', () => {
     fake = { ...fake, settings: { ...fake.settings, sidebarHidden: ['board'] } }
     ;(vi.mocked(store.toast).mock.calls[0]![1] as { run: () => void }).run()
     expect(store.updateSettings).toHaveBeenLastCalledWith({ sidebarHidden: [] })
-    // The "•••" opens the same menu.
-    await click(row('Operação').querySelector('.top-row__more')!)
-    expect(document.querySelector('.menu')?.textContent).toContain('Tirar da barra')
   })
 
   it('leaves out what was taken out, and lists everything in the settings to bring it back', async () => {
@@ -656,23 +653,20 @@ describe('taking items out of the top of the sidebar', () => {
     expect(labels()).toContain('Aprovações')
     expect(row('Aprovações').className).toContain('is-back')
     expect(row('Aprovações').textContent).toContain('Você tinha tirado da barra. Some de novo quando nada esperar por você.')
-    expect(row('Aprovações').querySelector('.top-row__more')).toBeNull()
   })
 
-  it('says under the top items what was taken out, and puts each back where it was on a click', async () => {
+  it('says under the pages what was taken out, and puts each back where it was on a click', async () => {
     fake = state({ agents: [lia], conversations: [geral], settings: { onboarding: settled, sidebarHidden: ['board', 'operations'] } })
     await render(<Sidebar />)
-    const toggle = document.querySelector('.tucked__toggle')!
-    expect(toggle.textContent).toBe('2 escondidos')
-    expect(document.querySelectorAll('.tucked__item')).toHaveLength(0)
-    await click(toggle)
-    expect([...document.querySelectorAll('.tucked__item .nav-item__label')].map((x) => x.textContent)).toEqual(['Quadro', 'Operação'])
-    await click(document.querySelectorAll('.tucked__item')[1]!)
+    expect(document.querySelector('.menu')).toBeNull()
+    await click(/^2 escondidos$/u)
+    expect([...document.querySelectorAll('.menu [role="menuitem"]')].map((x) => x.textContent)).toEqual(['Quadro', 'Operação'])
+    await click(document.querySelectorAll('.menu [role="menuitem"]')[1]!)
     expect(store.updateSettings).toHaveBeenCalledWith({ sidebarHidden: ['board'] })
-    // Nothing taken out, no line.
+    // Nothing taken out, no button.
     fake = state({ agents: [lia], conversations: [geral], settings: { onboarding: settled } })
     await render(<Sidebar />)
-    expect(document.querySelector('.tucked')).toBeNull()
+    expect(document.querySelector('.rail')?.textContent).not.toMatch(/escondido/u)
   })
 
   it('brings Conhecimento back by itself while a memory suggestion waits in it', async () => {
@@ -680,7 +674,7 @@ describe('taking items out of the top of the sidebar', () => {
     fake = state({ agents: [lia], conversations: [geral], memories: [suggested], settings: { onboarding: settled, sidebarHidden: ['knowledge'] } })
     await render(<Sidebar />)
     expect(row('Conhecimento').className).toContain('is-back')
-    expect(document.querySelector('.tucked')).toBeNull() // it's in the sidebar, not among those taken out
+    expect(document.querySelector('.rail')?.textContent).not.toMatch(/escondido/u) // it's in the sidebar, not among those taken out
   })
 
   it('keeps only what this sidebar has in the settings: no Quadro before there are agents', async () => {

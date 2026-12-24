@@ -365,8 +365,9 @@ h3 {
 .app {
   position: relative;
   display: grid;
-  /* --sidebar-w: the width the person dragged the sidebar to (SidebarResize). */
-  grid-template-columns: var(--sidebar-w, 248px) 1fr;
+  /* --rail-w: the column of icons (rail.css). --sidebar-w: the width the person dragged the list
+     beside it to (SidebarResize). */
+  grid-template-columns: calc(var(--rail-w) + var(--sidebar-w, 248px)) 1fr;
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
 }
@@ -375,7 +376,7 @@ h3 {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--sidebar-w, 248px) - 5px);
+  left: calc(var(--rail-w) + var(--sidebar-w, 248px) - 5px);
   width: 9px;
   z-index: 5;
   cursor: col-resize;
@@ -568,12 +569,19 @@ h3 {
 /* ---------- sidebar ---------- */
 .sidebar {
   background: var(--sidebar);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / var(--rail-w) minmax(0, 1fr);
   min-height: 0;
   user-select: none;
 }
+.sidebar__list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .sidebar__drag {
+  grid-column: 1 / -1;
   height: 40px;
   flex: none;
   -webkit-app-region: drag;
@@ -10272,7 +10280,7 @@ button.rep-line__who:hover strong {
     top: 0;
     bottom: 0;
     left: 0;
-    width: min(300px, 86vw);
+    width: min(340px, 90vw);
     z-index: 60;
     padding-top: env(safe-area-inset-top);
     transform: translateX(-102%);
@@ -10738,14 +10746,12 @@ button.rep-line__who:hover strong {
 .drop-zone.is-live {
   position: relative;
 }
-.top-row.is-picked,
 .channel-row.is-picked,
 .agent-row.is-picked,
 .agent-sector__head.is-picked {
   opacity: 0.45;
   cursor: grabbing;
 }
-.top-row.is-over::after,
 .channel-row.is-over::after,
 .agent-row.is-over::after,
 .agent-sector__head.is-over::after,
@@ -14474,11 +14480,6 @@ button.agent-card__now:hover {
   background: var(--i-accent);
   color: var(--on-solid);
 }
-.nav-item.is-fresh {
-  background: var(--i-peach);
-  color: var(--i-link);
-  font-weight: 600;
-}
 .missions {
   flex: 1;
   overflow-y: auto;
@@ -17101,7 +17102,7 @@ button.agent-card__now:hover {
 .ws-menu__list .menu__item:hover .ws-menu__box .icon {
   color: var(--accent);
 }
-/* An item at the top of the sidebar: its "•••" shows on hover, like an agent's gear. */
+/* The Tuca's row: its "•••" shows on hover, like an agent's gear. */
 .top-row {
   position: relative;
 }
@@ -17122,63 +17123,7 @@ button.agent-card__now:hover {
 .top-row:focus-within > .nav-item {
   padding-right: 32px;
 }
-/* Under the top items, what was taken out of them: a quiet line that opens to them, dimmed. */
-.tucked {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.tucked__toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 3px 9px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-.tucked__toggle:hover {
-  color: var(--text-2);
-  background: var(--hover);
-}
-.tucked__toggle .icon {
-  transition: rotate var(--dur-fast) var(--ease-out);
-}
-.tucked.is-open .tucked__toggle .icon {
-  rotate: 90deg;
-}
-.tucked__item {
-  color: var(--text-3);
-}
-.tucked__item > .icon,
-.tucked__item > svg {
-  opacity: 0.6;
-}
-.tucked__back {
-  font-size: 11px;
-  color: var(--text-3);
-  opacity: 0;
-}
-.tucked__item:hover .tucked__back,
-.tucked__item:focus-visible .tucked__back {
-  opacity: 1;
-  color: var(--accent);
-}
-/* Aprovações taken out, back while something waits: marked, with a line on why it's there. */
-.top-row.is-back > .nav-item {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--text);
-}
-.top-row__back {
-  margin: 2px 0 4px;
-  padding: 0 9px 0 34px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--text-3);
-}
-/* The foot: the update note when there is one, then Conectores by name and the Settings gear. */
+/* The foot: the update note when there is one, then Conectores and the Cofre by name. */
 .sidebar__foot:empty {
   display: none;
 }
@@ -17186,11 +17131,6 @@ button.agent-card__now:hover {
   display: flex;
   flex-direction: column;
   gap: 1px;
-}
-.sidebar__tools {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 .sidebar__tool {
   flex: 1 1 auto;
@@ -17206,8 +17146,6 @@ button.agent-card__now:hover {
   text-align: left;
 }
 .sidebar__tool:hover, .sidebar__tool.is-active { background: var(--hover); color: var(--text); }
-.sidebar__gear { color: var(--text-2); }
-.sidebar__gear.is-active { background: var(--hover); color: var(--text); }
 
 /* The AGENTES header: the org chart and the "+". */
 .section__actions {
@@ -21874,7 +21812,7 @@ button.agent-card__now:hover {
 }
 
 /* ---------- sidebar: tuca row, organograma, channel menu ---------- */
-/* A channel's "•••", on hover like the top items'. */
+/* A channel's "•••", on hover. */
 .channel-row {
   position: relative;
 }
