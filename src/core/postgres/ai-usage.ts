@@ -4,6 +4,7 @@
 import type { Pool } from "pg";
 
 import type { AiProvider } from "../../shared/ai-providers";
+import { keptHere } from "../ai/service";
 import type { AgentService } from "../ai/service";
 import type { UsagePurpose } from "./ai-schema";
 
@@ -50,8 +51,7 @@ export function measured(
     reply: async (request, signal) => {
       const started = performance.now();
       const outcome = await service.reply(request, signal);
-      // The month's limit kept it here: there was no call.
-      if (!outcome.ok && outcome.reason === "spending-limit") {
+      if (keptHere(service, outcome)) {
         return outcome;
       }
       await spent({

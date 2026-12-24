@@ -39,6 +39,8 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { limited, monthOf, roomFor } from "../src/core/postgres/ai-limit";
+import { measured } from "../src/core/postgres/ai-usage";
+import type { AiUse } from "../src/core/postgres/ai-usage";
 import { drizzleOn } from "../src/core/postgres/drizzle";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresRoutines } from "../src/core/postgres/routines";
@@ -159,6 +161,17 @@ const sumOf = (taking = (): void => {}) => {
   return { month, pool: pool as unknown as Pool };
 };
 
+// How many calls whoever counts them hears of.
+const told = async (outcome: ReplyOutcome, account?: string) => {
+  const spent = vi.fn<(use: AiUse) => Promise<void>>();
+  await measured(
+    { account, model: "small", reply: giving(outcome) },
+    { personId: "p", purpose: "wiki" },
+    spent
+  ).reply(request, AbortSignal.timeout(20_000));
+  return spent.mock.calls.length;
+};
+
 describe("a call whose room took a while", () => {
   it("isn't sent once what allowed it is over, and gives its room back", async () => {
     let stands = true;
@@ -200,6 +213,21 @@ describe("a call whose room took a while", () => {
     });
     expect(reply).not.toHaveBeenCalled();
     expect(month).toStrictEqual({ held: 0, tokens: 0 });
+  });
+
+  it("is told of as a call only when there was one, or a subscription had no room", async () => {
+    const no = { ok: false, unsent: true } as const;
+    await expect(
+      Promise.all([
+        told({ ...no, reason: "unavailable" }),
+        told({ ...no, reason: "timeout" }),
+        told({ ...no, reason: "spending-limit" }),
+        told({ ...no, reason: "spending-limit" }, "a"),
+        told({ ...no, reason: "network" }),
+        told({ ok: false, reason: "timeout" }),
+        told({ ...no, reason: "unavailable" }, "a"),
+      ])
+    ).resolves.toStrictEqual([0, 0, 0, 0, 1, 1, 1]);
   });
 
   it("isn't sent once it was stopped, and gives its room back", async () => {
@@ -892,6 +920,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       await expect(last(s, dm)).resolves.toMatchObject({
         reason: "revoked",
+        receipts: [],
         said: [],
         status: "refused",
       });

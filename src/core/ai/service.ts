@@ -110,6 +110,19 @@ export interface AgentService {
   reply: (request: ReplyRequest, signal: AbortSignal) => Promise<ReplyOutcome>;
 }
 
+// The server kept the call to itself, so there was none to tell of. One that
+// tried to reach its provider and could not was a call; so is one that a
+// subscription had no room for (docs/postgres-reports.md).
+export const keptHere = (
+  { account }: AgentService,
+  outcome: ReplyOutcome
+): boolean =>
+  !outcome.ok &&
+  (outcome.reason === "spending-limit" ||
+    (account === undefined &&
+      outcome.unsent === true &&
+      outcome.reason !== "network"));
+
 export interface HttpAnswer {
   status: number;
   // Its body, or a rejection: not JSON, or longer than any answer here.
