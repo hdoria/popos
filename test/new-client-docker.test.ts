@@ -153,12 +153,12 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     })
     return { cut: () => cut, stop: () => void req.destroy() }
   }
-  // Another version: the image that both run, with one more migration.
-  async function newer(name: string, number: number, change: string[] = []): Promise<string> {
+  // Another version: the one before it, with one more migration.
+  async function newer(before: string, name: string, number: number, change: string[] = []): Promise<string> {
     const file = join(base, `${String(number).padStart(4, '0')}_${name}.sql`)
     writeFileSync(file, `CREATE TABLE ${name} (n integer);\n`)
     chmodSync(file, 0o644)
-    const from = await docker('create', '--label', `popos.proof=${tag}`, image)
+    const from = await docker('create', '--label', `popos.proof=${tag}`, before)
     await docker('cp', file, `${from}:/opt/tucano/db/migrations/`)
     const made = `popos-proof-${tag}:${name}`
     await docker('commit', ...change.flatMap((c) => ['--change', c]), from, made)
@@ -629,8 +629,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
 
   it('moves to another version, and goes back by itself from one that was cut short or never answers', async () => {
     const next = loadMigrations().length + 1
-    const good = await newer('later_version', next)
-    const bad = await newer('worse_version', next + 1, ['HEALTHCHECK --interval=1s --timeout=5s --retries=1 CMD exit 1'])
+    const good = await newer(image, 'later_version', next)
+    const bad = await newer(good, 'worse_version', next + 1, ['HEALTHCHECK --interval=1s --timeout=5s --retries=1 CMD exit 1'])
     const before = await identity(beta)
     const beside = await containers(alpha)
     const state = async (): Promise<Record<string, string>> => {
@@ -640,7 +640,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
         databases: await sql(beta, "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'popos%'"),
         image: await docker('inspect', '--format', '{{.Config.Image}} {{.State.Health.Status}}', `popos-${beta}-server-1`),
         site: String(status),
-        tables: await sql(beta, "SELECT string_agg(tablename, ' ') FROM pg_tables WHERE tablename LIKE '%_version'")
+        tables: await sql(beta, "SELECT string_agg(tablename, ' ') FROM pg_tables WHERE tablename IN ('later_version', 'worse_version')")
       }
     }
     const as = (now: string, tables: string): Record<string, string> => ({ ...before, databases: 'popos', image: `${now} healthy`, site: '200', tables })
@@ -666,7 +666,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(failed.out).toContain('back on')
     expect(failed.code).toBe(1)
     await expect(state()).resolves.toStrictEqual(as(good, 'later_version'))
-    expect(existsSync(layoutOf(root, beta).updateLog)).toBeTruthy()
+    // It only says this after its migrations.
+    expect(readFileSync(layoutOf(root, beta).updateLog, 'utf-8')).toContain('Database: PostgreSQL, installation')
     await expect(containers(alpha)).resolves.toBe(beside)
   }, 600_000)
 
