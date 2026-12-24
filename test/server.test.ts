@@ -198,8 +198,8 @@ describe('the server on the internet', () => {
       await once(page, 'listening')
       const nets = Object.values(networkInterfaces()).flatMap((n) => n ?? [])
       const own = nets.filter((n) => n.family === 'IPv4').map((n) => n.address)
-      // Windows lets nothing leave for loopback from another address.
-      const toLoopback = process.platform === 'win32' ? ['127.0.0.1'] : own
+      // Windows lets nothing leave for loopback from another address, and on macOS one from a VPN's address hangs.
+      const toLoopback = process.platform === 'linux' ? own : ['127.0.0.1']
       const answers = await Promise.all([
         ...own.map(async (address) => await ask(address)),
         ...toLoopback.map(async (address) => await ask('127.0.0.1', address)),
