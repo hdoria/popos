@@ -130,6 +130,8 @@ import { PersonAvatar } from './PersonPicture'
 import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
+import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
+import { editOf, forgetEdit } from '../own-messages'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -147,10 +149,13 @@ import { LeveReactions, ReactionRow, ReactionTools, reactable } from './Reaction
 import { idsOf, shownMessages, spanOf, type RoutineRunPair, type Shown } from '../routine-runs'
 import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
+import { TypingLine } from './TypingLine'
 import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedStepsCard } from './Decisions'
 import { AskStrip } from './AskStrip'
+import { useReadThread } from './Notices'
 import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
 import { AgentCardButton } from './AgentCard'
+import { AgentFirstSteps } from './AgentFirstSteps'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
 import { BackstageLine, WorkLine, lineOf, partsOfDelegations, partsOfSteps, useMine } from './Backstage'
@@ -812,6 +817,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           )}
           <p className="muted">{dmName ? L('ui.conversation.whatDoYouNeed') : L('ui.conversation.writeAndWhoeverIsInTheChannel')}</p>
         </div>
+        {dmAgent && <AgentFirstSteps agent={dmAgent} />}
         {dmAgent && <AgentWorkList agent={dmAgent} />}
       </div>
     )
@@ -976,7 +982,7 @@ const backstageRow = (message: Message): ReactNode => <MessageRow message={messa
 // `plain`: as a thread's own heading, where a request reads whole.
 // `earlier`: the replies this one goes on from (continuations), shown in its activity instead of on their own.
 export const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, ask, askReplies, fold = false, earlier = NO_REPLIES }: { message: Message; grouped: boolean; replies?: Message[]; plain?: boolean; ask?: Message; askReplies?: Message[]; fold?: boolean; earlier?: Message[] }): ReactNode {
-  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen, reacts } = useStore((s) => ({
+  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen, reacts, mine } = useStore((s) => ({
     me: s.me, team: teamMode(s), leve: isLeve(s),
     agent: message.author.kind === 'agent' ? agentById(s, message.author.id) : undefined,
     approval: message.run?.approvalId ? s.approvals.find((a) => a.id === message.run!.approvalId) : undefined,
@@ -984,8 +990,18 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     other: message.author.kind === 'person' && !isMine(s, message.author) ? personName(s, message.author.id) : undefined,
     liveBrowser: message.author.kind === 'agent' && liveBrowserOn(s, message),
     threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id,
-    reacts: reactable(s, message)
+    reacts: reactable(s, message),
+    mine: plain !== true && changeable(s, message)
   }))
+  const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
+  const editing = mine && opened
+  const edit = (): void => {
+    setOpened(true)
+  }
+  const doneEditing = (): void => {
+    forgetEdit(message.id)
+    setOpened(false)
+  }
   const attached = useStore((s) => (message.author.kind === 'person' ? attachedTo(s, message.id) : NO_ATTACHED))
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
@@ -1031,7 +1047,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // A shared source copies only a final message's text. The server checks access again at save time.
   const keepText = onPostgres() && serves('wikiKeepMessage') && where === 'open' && !!message.text.trim() &&
     (message.author.kind === 'person' || (message.author.kind === 'agent' && (!message.run || message.run.status === 'done')))
-  const hasFooter = keepText || reacts || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
+  const hasFooter = keepText || reacts || (mine && !editing) || stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
   const resumable = !!message.run && (message.run.status === 'paused' || (CUT.includes(message.run.status) && canContinue(message.run)))
   const retryable = !!message.run && (['failed', 'stopped', 'interrupted'].includes(message.run.status) || (message.run.status === 'limit_reached' && (!agent || !overMonthlyLimit(agent.used, agent.limit))))
 
@@ -1079,16 +1095,23 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     ) : null
     if (message.author.kind === 'person' && !other) {
       // "Alguém novo" asks with a lead-in the Tuca reads; the bubble shows only what the person wrote.
+      const ownTools = mine && !editing && (
+        <span className="lvm__tools">
+          <OwnMessageTools message={message} onEdit={edit} />
+        </span>
+      )
       const own = text.replace(/^(Quero alguém novo no time|I want someone new on the team): /, '')
       return (
         <div className="lvm lvm--me" data-id={message.id}>
-          {own && (
-            <div className="lvm__bubble">
-              <div className="md lvm__text">
-                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
+          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+            {own && (
+              <div className="lvm__bubble">
+                <div className="md lvm__text">
+                  <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </MessageWords>
           {attached.length > 0 && (
             <div className="artifacts artifacts--mine">
               {attached.map((a) => (
@@ -1096,7 +1119,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
               ))}
             </div>
           )}
-          {reacts && <LeveReactions message={message} end />}
+          {reacts ? <LeveReactions message={message} end>{ownTools}</LeveReactions> : ownTools}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
       )
@@ -1123,7 +1146,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {working && !handedTo.length && (agent?.kind === 'tuca' || !shownSteps(run) ? !text && <LeveThinking /> : <LeveWork message={message} agent={agent} own />)}
           {/* Decided, the line goes first: the reply after it is what came of the yes (or the no). */}
           {approval && approval.state !== 'pending' && <LeveApproval approval={approval} agent={agent} />}
-          {words}
+          <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+            {words}
+          </MessageWords>
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
@@ -1243,20 +1268,22 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        {text && quiet ? null : text ? (
-          <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
-            {agent && message.run?.status !== 'working' ? (
-              <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
-            ) : (
-              <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.author.kind === 'agent' ? readable(text) : text)}</MessageMarkdown>
-            )}
-            {ytIds.length > 0 && (
-              <div className="yt-cards">
-                {ytIds.map((id) => <YouTubePreviewCard key={id} id={id} />)}
-              </div>
-            )}
-          </ReadingText>
-        ) : null}
+        <MessageWords message={message} editing={editing} hasFiles={attached.length > 0} onDone={doneEditing}>
+          {text && quiet ? null : text ? (
+            <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
+              {agent && message.run?.status !== 'working' ? (
+                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
+              ) : (
+                <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(message.author.kind === 'agent' ? readable(text) : text)}</MessageMarkdown>
+              )}
+              {ytIds.length > 0 && (
+                <div className="yt-cards">
+                  {ytIds.map((id) => <YouTubePreviewCard key={id} id={id} />)}
+                </div>
+              )}
+            </ReadingText>
+          ) : null}
+        </MessageWords>
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -1339,6 +1366,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
                 {copyable && <CopyMarkdown text={message.text} />}
                 {(onPostgres() ? keepText : message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt)) && <KeepInWiki messageId={message.id} icon />}
                 {reacts && <ReactionTools message={message} end={isMe} />}
+                {mine && !editing && <OwnMessageTools message={message} onEdit={edit} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
               </span>
             )}
@@ -1411,7 +1439,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const worded = done.filter((m) => threadPreviewText(m.text).length > 0)
   const closing = steps.length ? resultsIn(worded, steps) : []
   const lastWithText = worded.at(-1)
-  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
+  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && m.deletedAt === undefined && saidAt(m) > seen).length
 
   // Lead speaker: prefer the currently working agent, else the latest agent who spoke, else latest author, else delegator.
   // (On work done between agents, the one that brings the result, whoever else spoke after it.)
@@ -2222,7 +2250,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
   const last = done.at(-1)
   // New: what others said after I last had the thread open (while it's open, nothing is).
   const seen = useStore((s) => s.threadSeen[message.id] ?? 0)
-  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
+  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && m.deletedAt === undefined && saidAt(m) > seen).length
   const go = (): void => openThread(message.id)
   return (
     <>
@@ -2291,6 +2319,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     seeThread(rootId)
     return () => seeThread(rootId)
   }, [rootId, latest])
+  useReadThread(rootId, root?.conversationId === conv.id)
   // Esc closes it, unless something on top (a menu, a window) takes the key first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -4652,6 +4681,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           </button>
         </div>
       </div>
+      <TypingLine conversationId={conversationId} threadId={threadId} />
     </div>
   )
 }

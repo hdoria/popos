@@ -17,6 +17,10 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
 - Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
 
+**O convite sai por e-mail** quando ele tem um endereço e a instalação tem `TUCANO_URL`. A mensagem diz o nome do produto, onde entrar e que um código vai chegar ali. Ela não leva o link do convite, que abre uma conta para quem o tiver. Também não diz quem convidou, o papel nem nada que alguém digitou: quem convida escolhe o destinatário, e um texto livre viraria spam em nome da empresa. Sem `TUCANO_URL`, ou com um endereço que só abre no próprio servidor (`127.0.0.1`, que o `docker-compose.yml` preenche, ou `localhost`), só o link existe, como antes. O link continua aparecendo para quem convida, com ou sem e-mail.
+
+A lista de convites diz se a mensagem está saindo, saiu ou não saiu. "Saiu" quer dizer que o servidor de e-mail aceitou, e não que alguém leu. Gerar outro link manda de novo e cancela o anterior. A mensagem só vai se o convite ainda valer na hora do envio: cancelado, usado, vencido ou de um endereço que já é de alguém, ela é descartada. Cancelar, renovar ou usar o convite apaga a mensagem que ainda espera, e o endereço com ela.
+
 Quem convida é avisado se o endereço já é de alguém da equipe. Isso conta a quem pode convidar que aquele endereço tem conta. Aceitamos, porque a alternativa é um convite que nunca vai funcionar e ninguém sabe por quê. A página pública não conta nada disso.
 
 ## O código
@@ -37,11 +41,13 @@ Endereço conhecido, desconhecido, suspenso ou removido recebe a mesma resposta.
 
 ## A fila
 
-A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São até 5 envios, com esperas de 10, 30, 60 e 120 segundos, e nunca depois que o código venceu.
+A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São até 5 envios, com esperas de 10, 30, 60 e 120 segundos, e nunca depois que o código venceu. A de um convite espera até um dia, para passar por uma noite com o servidor desligado.
+
+Saem até 4 mensagens ao mesmo tempo, os códigos antes dos convites. Os convites ocupam no máximo 3 desses lugares, porque um código vale só 10 minutos: com um servidor de e-mail lento, muitos convites de uma vez não podem segurar a entrada de ninguém.
 
 Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
 
-Quando o servidor de e-mail recusa ou não responde, só fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que o código não saiu, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta.
+Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que o código não saiu, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta. No convite, a lista mostra a falha a quem pode convidar, que já vê o endereço.
 
 ## Os limites
 
@@ -53,9 +59,13 @@ Quando o servidor de e-mail recusa ou não responde, só fica sabendo quem está
 | Um navegador que já entrou com aquele e-mail | 10 em 15 minutos, à parte dos estranhos |
 | Todos esses navegadores, por e-mail | 40 por dia, e depois contam como estranhos |
 | Quem confirma o próprio e-mail | 5 por hora, 15 por dia |
-| Códigos de entrada que saem pelo servidor de e-mail | 3000 por hora |
+| Convites por e-mail, por endereço | 3 por hora, 6 por dia |
+| Convites por e-mail, por quem convida | 30 por hora, 100 por dia |
+| Códigos de entrada e convites que saem pelo servidor de e-mail | 3000 por hora |
 
 O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo sorteado, e o banco guarda o hash. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
+
+Passado o limite de convites por e-mail, o convite é criado do mesmo jeito, e a tela pede a quem convidou que mande o link.
 
 O teto geral conta só a mensagem que vai mesmo sair, na hora de entregá-la ao servidor de e-mail. Se contasse pedidos, poucas redes com endereços inventados travariam a entrada de todos. Passado o teto, a mensagem não sai, o log diz isso sem o endereço, e quem pediu lê a mesma resposta de sempre. Uma rede é um endereço IPv4 ou um bloco IPv6 de 48 bits. As contagens ficam no banco sob um HMAC.
 
@@ -84,4 +94,5 @@ O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa
 - Quem controla a caixa de e-mail entra como a pessoa. É o preço de não ter senha, e vale também para o domínio inteiro da empresa.
 - Quem controla o servidor SMTP lê os códigos. Por isso o TLS é obrigatório fora da própria máquina, e uma restauração não traz a configuração de SMTP da cópia: ela nomeia as variáveis para o administrador pôr de volta.
 - Atrás de um proxy, o servidor precisa de `TUCANO_TRUST_PROXY=1`. Sem isso, todos contam como uma rede só. O `new-client` já configura.
-- Ficam para depois: enviar o convite por e-mail, remover o próprio e-mail sem pôr outro e os passos de primeiro acesso.
+- A migração 68 também impede a volta. Uma instalação que já tem SMTP e `TUCANO_URL` passa a mandar os convites por e-mail ao atualizar.
+- Ficam para depois: remover o próprio e-mail sem pôr outro e os passos de primeiro acesso.

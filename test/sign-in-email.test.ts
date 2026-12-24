@@ -12,7 +12,8 @@ import { networkOf } from "../src/core/postgres/email-limits";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import { DEFAULT_PAGE_BRAND } from "../src/server/brand";
 import { mailConfig } from "../src/server/mail-config";
-import { askedFrom, emailText } from "../src/server/sign-in-email";
+import { openSite } from "../src/server/open-site";
+import { askedFrom, emailText, emailWriter } from "../src/server/sign-in-email";
 import { signInPage } from "../src/server/sign-in-page";
 import type { SignInStep } from "../src/server/sign-in-page";
 import { inLang, LANGS } from "../src/shared/lang";
@@ -133,6 +134,65 @@ describe("the messages", () => {
       expect(`${subject}${text}`).not.toMatch(/https?:|www\.|[{}<>]/u);
       // Lock screens show the subject.
       expect(subject).not.toContain("012345");
+    }
+  });
+
+  // Whoever makes an invite picks the address, so nothing of theirs is in it.
+  it.each(LANGS)(
+    "say where to open an invite, and nothing else (%s)",
+    (lang) => {
+      const site = "https://popos.example.com/";
+      const { subject, text } = emailText(
+        { code: "012345", device: "Chrome · macOS", kind: "invite", lang },
+        site
+      );
+      expect(text.match(/https?:\S+/gu)).toStrictEqual([site]);
+      expect(text).toMatch(/^https:\/\/popos\.example\.com\/$/mu);
+      // Nor how long it lasts: it may be hours old by the time it arrives.
+      expect(text).not.toMatch(/\b7\b/u);
+      expect(`${subject}${text}`).not.toMatch(/012345|Chrome|[{}<>]/u);
+      expect(subject).not.toBe("");
+    }
+  );
+
+  it("invite nobody without the address to open, and still carry the codes", () => {
+    const write = emailWriter(undefined);
+    expect(write({ kind: "invite", lang: "pt" })).toBeUndefined();
+    const { text } = write({ code: "012345", kind: "sign-in", lang: "pt" }) ?? {
+      text: "",
+    };
+    expect(text).toContain("012345");
+  });
+
+  it("send people only where they can go: never to the server itself", () => {
+    for (const site of [
+      "https://popos.example.com",
+      "https://popos.example.com:8443",
+      "http://popos.local:7337",
+      "http://192.168.0.7:7337",
+      "http://[fd00::7]:7337",
+      "https://localhost.example.com",
+      "https://127.example.com",
+    ]) {
+      expect(openSite(site)).toBe(site);
+    }
+    for (const site of [
+      "",
+      "http://127.0.0.1:7337",
+      "http://127.1:7337",
+      "http://127.0.53.2",
+      "http://localhost:7337",
+      "http://LOCALHOST.:7337",
+      "http://popos.localhost",
+      "http://0.0.0.0:7337",
+      "http://[::1]:7337",
+      "http://[::]:7337",
+      "http://[::ffff:127.0.0.1]:7337",
+      "popos.example.com",
+      "popos.example.com:7337",
+      "ftp://popos.example.com",
+    ]) {
+      expect(openSite(site)).toBeUndefined();
     }
   });
 

@@ -13,6 +13,7 @@
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
+import type { InviteEmails } from '../core/postgres/invite-email'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresTeams } from '../core/postgres/teams'
 import { type AccessView, AdministrationRefusal, type RefusalCode } from '../shared/administration'
@@ -49,14 +50,15 @@ type Answer<M extends Method> = (person: Person, params: Params<M>, now: number)
 
 // `pairing`: makes a one-time link that signs a device in as this person, good for so many minutes. Without it no
 // account can be opened again, so none is suspended. `subscriptions`: hear of every change to someone's access, with
-// the accounts that went with them (PostgresAiAccounts.follow).
+// the accounts that went with them (PostgresAiAccounts.follow). `emails`: sends an invite to the email it was made for.
 export function servePeople(
   pages: PostgresChatPages,
   pool: Pool,
   pairing?: (personId: string, minutes: number, by: string) => PairingLink,
-  subscriptions?: Pick<PostgresAiAccounts, 'follow'>
+  subscriptions?: Pick<PostgresAiAccounts, 'follow'>,
+  emails?: InviteEmails
 ): void {
-  const admin = new PostgresAdministration(pool)
+  const admin = new PostgresAdministration(pool, emails)
   const teams = new PostgresTeams(pool)
   serveDevices(pages, pool)
 
@@ -92,6 +94,9 @@ export function servePeople(
       // The removal already committed. A failed refresh is recovered by the next opening.
       void pages.chat.refreshChannel(id, effects.keeperMessages?.[id]).catch(() => {})
     }
+    if (invites === true) {
+      emails?.kick()
+    }
     if (invites || effects.invitesRevoked.length) pages.tell({ type: 'invites', ...(effects.summaryFloor ? { summaryFloor: effects.summaryFloor } : {}) })
   }
 
@@ -104,15 +109,15 @@ export function servePeople(
   on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
-    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.email === undefined ? {} : { email: p.email }), ...(p.access !== undefined ? { access: p.access } : {}), ...(p.teams === undefined ? {} : { teams: p.teams }) }, now)
+    const { id, code, expiresAt, mail, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.email === undefined ? {} : { email: p.email }), ...(p.access !== undefined ? { access: p.access } : {}), ...(p.teams === undefined ? {} : { teams: p.teams }) }, now)
     after(effects, { invites: true })
-    return { id, code, expiresAt }
+    return { id, code, expiresAt, ...(mail ? { mail } : {}) }
   })
   on('revokeInvite', async (person, p, now) => after(await admin.revokeInvite(person.id, p.id, now), { invites: true }))
   on('renewInvite', async (person, p, now) => {
-    const { id, code, expiresAt, ...effects } = await admin.renewInvite(person.id, p.id, now)
+    const { id, code, expiresAt, mail, ...effects } = await admin.renewInvite(person.id, p.id, now)
     after(effects, { invites: true })
-    return { id, code, expiresAt }
+    return { id, code, expiresAt, ...(mail ? { mail } : {}) }
   })
   // A change to a role names the role as the page read it: one changed since is refused, never written over.
   on('saveRole', async (person, p, now) => {
@@ -201,7 +206,7 @@ export function servePeople(
 
   // Derive the change from the locked row, never a tab's copy of the full settings.
   // Setting a mark twice is harmless. Concurrent changes to other sections survive.
-  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'>): Promise<void> => {
+  const saveDisplay = async (id: string, change: Params<'setMyTheme'> | Params<'setMyLanguage'> | Params<'setMyFold'> | { typingHidden: boolean }): Promise<void> => {
     const mark = 'key' in change
     const patch = mark
       ? `jsonb_build_object('folded',
@@ -228,6 +233,9 @@ export function servePeople(
   on('setMyFold', async (person, { key, marked }) => {
     if (!isPersonalFold(key)) refuse('invalid')
     await saveDisplay(person.id, { key, marked })
+  })
+  on('setMyTyping', async (person, { hidden }) => {
+    await saveDisplay(person.id, { typingHidden: hidden })
   })
 }
 

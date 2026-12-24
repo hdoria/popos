@@ -23,7 +23,7 @@ import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput,
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { TucaLeave, Task, TaskInput, Os, Account, AccountEngine, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { AccountState } from './account'
-import type { AccessView, PendingInvite, Permission, RoleView } from './administration'
+import type { AccessView, InviteMail, PendingInvite, Permission, RoleView } from './administration'
 import type { PeopleAndRoles, Theme } from './people-view'
 import type { PairingLink } from './servers'
 import type { SocialLinks } from './social'
@@ -103,7 +103,10 @@ export interface Api {
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
-  typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready
+  // PostgreSQL: new words for a message of mine, or none: deleted, with its files, for everyone.
+  editMessage: (p: { messageId: string; text: string }) => void
+  deleteMessage: (p: { messageId: string }) => void
+  typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
   stopRun(p: { messageId: string }): void
   cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
   retryRun(p: { messageId: string; note?: string }): void // note: a direction for the new try
@@ -410,7 +413,7 @@ export interface Api {
   setDelegation(p: { to: string | null; until?: number }): void // someone answers and approves for me until then; null ends it
   createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; email?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number } // name: whom it is for (the page fills it in)
   revokeInvite(p: { id: string }): void
-  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number } // a new link for an invite not used yet: the old one stops, the new one says the same
+  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // a new link for an invite not used yet: the old one stops, the new one says the same
   listInvites(): Invite[]
   removedPeople(p?: { includeUnpurged?: boolean }): (Person & { removedAt: number; purgedAt?: number })[] // admins see recent departures. The PostgreSQL owner can include older accounts awaiting erasure.
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
@@ -428,6 +431,8 @@ export interface Api {
   connectHarness(p: { harness: Connectable; replace?: boolean }): Promise<HarnessConnect> // the desktop: a new key, written into that harness's config
   harnessNoticeSeen(): void // the inbox's "Claude Code criou…" read
   joinedNoticeSeen(p: { personId: string }): void // the inbox's "<Nome> entrou no time" dismissed
+  // These messages of the inbox (Inbox.notices) are read, or all that are in a thread, on every device of mine: one or the other.
+  readNotices: (p: { ids?: string[]; threadId?: string }) => void
   removePerson(p: { id: string }): void // access ends immediately and any open connections close
   setRole(p: { id: string; role: Exclude<Role, 'owner'> }): void
   setPersonEmail(p: { id: string; email: string }): void // the email someone signs in with on a server (Pessoas › Pedir e-mail), while they haven't confirmed one
@@ -439,7 +444,7 @@ export interface Api {
   myAccess(): AccessView
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
-  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess; teams?: string[] }): { id: string; code: string; expiresAt: number } // an admin's, only the owner. `teams`: a member's, those whoever invites may add people to
+  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess; teams?: string[] }): { id: string; code: string; expiresAt: number; mail?: InviteMail } // an admin's, only the owner. `teams`: a member's, those whoever invites may add people to
   saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now
@@ -468,6 +473,8 @@ export interface Api {
   removeAiProvider: (p: { provider: KeyProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
+  // What AI services may use here in a month, in tokens; null: no limit. usage() says where it is.
+  setAiLimit: (p: { tokens: number | null }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its
   // sign-in on the provider's own page.
   connectAiAccount: (p: { provider: PlanProvider; name: string }) => { id: string; signIn: AiSignIn }
@@ -507,6 +514,8 @@ export interface Api {
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
+  // PostgreSQL: whether nobody is told when I am writing.
+  setMyTyping: (p: { hidden: boolean }) => void
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
   activity(p: { personId?: string; kind?: string; before?: number; beforeId?: string }): ActivityEntry[] // admins: newest first, a page at a time (before: the last page's oldest `at`)
   inbox(): Inbox
@@ -555,6 +564,10 @@ export type CoreEvent =
   | { type: 'message'; message: Message; attemptStart?: true }
   // PostgreSQL: every reaction on a message this person reads, as they are now.
   | { type: 'message_reactions'; conversationId: string; messageId: string; reactions: NonNullable<Message['reactions']> }
+  // PostgreSQL: a message this person reads was edited or deleted, or lost its thread's summary. As it is now, whole.
+  | { type: 'message_changed'; message: Message }
+  // PostgreSQL: someone else is writing there, at `at` by the server's clock, which dates the messages too.
+  | { type: 'typing'; conversationId: string; threadId?: string; personId: string; at: number }
   | { type: 'delta'; id: string; text: string } // appended to message text while streaming
   | { type: 'thinking'; id: string; text: string } // appended to what the model is thinking, shown apart from the reply
   | { type: 'agent'; agent: Agent }
@@ -604,7 +617,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

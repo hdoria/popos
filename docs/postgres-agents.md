@@ -10,13 +10,24 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## Role, look and instructions
 
-Whoever holds `manage_agents` sets these three. The editor starts a new agent with one of the eight colors.
+Whoever holds `manage_agents` sets these three.
 
 - The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
 - The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
 - The **instructions** hold up to 50,000 characters and 100,000 bytes.
 
 Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
+
+## Making an agent
+
+**New agent** asks for the agent in two steps, and nothing reaches the server before **Create agent**. The code is in `src/renderer/src/components/NewAgent.tsx`.
+
+1. **Who it is.** The name, a color and a face. A new agent starts with one of the eight colors. The handle comes from the name until someone types another one under **Change**. The person can't continue with a malformed handle, or with one that belongs to an agent they can see. The server checks again, against people's names too, and its refusal brings the person back to this step.
+2. **What it does.** The instructions and the role, blank or from a template. Trying another template keeps what was typed over the first. **More options** holds the wiki, the model and the effort. It opens by itself when the model needs attention, such as an account that wouldn't answer for everyone.
+
+The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
+
+The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`).
 
 ## An agent's page
 
@@ -60,7 +71,11 @@ The worker reads context from the original request's thread, independently of th
 
 A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
-The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. A [subscription](#subscriptions) can make a request wait for its turn, so the worker repeats those checks just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
+The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. Summaries, the wiki, questions about documents and files that arrive repeat their own checks the same way.
+
+With a provider's key, one more short transaction then chooses what answers again. If the provider was removed, its key replaced or its model changed during the wait, nothing is sent. The request fails, and whoever asked can try again.
+
+A small gap remains. The text leaves right after the last of these transactions ends, with no lock held. A change to the provider that commits in that instant doesn't stop it, nor does a change to access or to the text that commits while the provider is read again. A change after dispatch cannot recall text already sent. The worker checks access again when writing the answer.
 
 The initial context covers at most 12 messages and 12,000 characters in the same conversation and thread, through the message that called the agent. In a closed channel the membership records the last message sequence already present at entry. That sequence separates messages written in the same millisecond. For older memberships without a sequence, the worker excludes earlier context tied with the entry time.
 
@@ -103,10 +118,11 @@ The owner and administrators connect providers in **People and roles**, under **
 - **An agent's model** is picked in its editor by whoever has `manage_agents`. Members don't see which model an agent uses. The picker says nothing about keys.
 - **An agent's reasoning effort** (low, medium or high) is picked under its model, by whoever has `manage_agents`. A new agent has low. The editor offers only the efforts the provider documents for the model in use. Kimi, Z.ai and, behind OpenRouter, Kimi, GLM and DeepSeek have no medium. DeepSeek with its own key, Mistral, GPT-5.4 mini and GLM-5.3 FlashX have nothing to pick. An agent keeps its choice when the model changes. If the new model doesn't take it, the agent uses the closest one below, and the editor says so. Medium gives an answer twice the time and up to 10,240 tokens to think with, high four times and 24,576. Low has 4,096. Summaries, the wiki and questions about documents always use low. Members don't see the effort. The code is in `src/shared/effort.ts`, and migration `0064_agent_effort.sql` adds the column.
 - **A provider that is removed**, waits for a check after a restore, or has a key the server can't read stops its agents with `provider-unavailable`. They keep their choice and never move to another provider by themselves.
+- **The month's limit**, set in Usage, covers keys and subscriptions alike. A call that doesn't fit in it isn't sent: a reply ends as `spending-limit`, with a note from the agent. [What counts toward it](postgres-reports.md#monthly-limit).
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
-- **A change in the middle of a reply.** A call already sent ends with the key it left with. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
+- **A change in the middle of a reply.** A call already sent ends with the key it left with. One still waiting to go when its key is removed or replaced isn't sent. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
 
-Every provider follows the rules on this page: one tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key.
+Every provider follows the rules on this page: one tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
 
 ## Subscriptions
 
@@ -259,6 +275,8 @@ Migration 0026 adds the decisions and their draft answers. The reply message and
 
 The server returns the caller's open DM questions and tool proposals, plus documents awaiting an administrator's review. Each read checks the caller and current access. The question id in the inbox is the agent message id used by the answer methods. The page refreshes on changes to the documents, agents, replies and membership, and when a decision expires. The server sends the time remaining until the first deadline so a fast client clock cannot trigger repeated inbox requests. Decisions still go through the same handlers as in the conversation.
 
+The inbox also returns the channel messages the caller has only to read, in a list of their own: [mentions and answers in threads](postgres-notices.md).
+
 ## Stopping a reply
 
 The person whose message called an agent can stop that reply while it waits or runs, through `cancelAgentReply({ id })` with the id from `agentReplies`. The code is in `src/core/postgres/agent-replies.ts` (`AgentReplies.cancel`).
@@ -330,7 +348,7 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that over the field. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 

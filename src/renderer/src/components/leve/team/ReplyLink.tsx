@@ -25,7 +25,7 @@ export function LeveReplyLink({ message, replies }: { message: Message; replies:
   })
   const working = said.some((m) => m.run?.status === 'working')
   const waits = said.findLast((m) => m.run?.status === 'waiting_input' || m.run?.status === 'waiting_approval')
-  const fresh = open ? 0 : done.filter((m) => !isMine({ you }, m.author) && (m.run?.endedAt ?? m.at) > seen).length
+  const fresh = open ? 0 : done.filter((m) => !isMine({ you }, m.author) && m.deletedAt === undefined && (m.run?.endedAt ?? m.at) > seen).length
   if (said.length === 0)
     return (
       <button className={`lvt-reply ${open ? 'is-on' : ''}`} onClick={() => openThread(message.id)}>
@@ -38,7 +38,7 @@ export function LeveReplyLink({ message, replies }: { message: Message; replies:
       {fresh > 0 && <span className="lv-dot" aria-label={L('ui.leve.team.replyLink.thereIsANewReply')} />}
       {each && last && lastWho && (
         <span className="lvt-replies-link__last">
-          <strong>{lastWho}:</strong> {firstLine(last.text, 90)}
+          <strong>{lastWho}:</strong> {last.deletedAt === undefined ? firstLine(last.text, 90) : L('ui.ownMessage.deleted')}
         </span>
       )}
       <span className="lvt-replies-link__count">

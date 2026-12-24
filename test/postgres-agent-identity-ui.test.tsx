@@ -45,7 +45,7 @@ const port = {
     method: string;
     params: Record<string, unknown>;
   }): void => {
-    if (asked.method === "createAgent" || asked.method === "updateAgent") {
+    if (asked.method === "updateAgent") {
       sent.push(asked.params);
     }
     const result = asked.method === "aiOptions" ? options : {};
@@ -165,13 +165,11 @@ const levels = (): (string | null)[] =>
 describe("an agent's role, look and instructions in its editor", () => {
   let root: Root;
   const open = async (
-    id?: string,
+    id: string,
     onClose = vi.fn<() => void>()
   ): Promise<void> => {
     await act(async () => {
-      root.render(
-        <AgentEditor onClose={onClose} {...(id === undefined ? {} : { id })} />
-      );
+      root.render(<AgentEditor id={id} onClose={onClose} />);
       await Promise.resolve();
     });
   };
@@ -256,35 +254,6 @@ describe("an agent's role, look and instructions in its editor", () => {
       L("ui.pages.defaultFace2"),
       L("ui.pages.felt"),
     ]);
-  });
-
-  it("saves the color a new agent is shown with, though nobody touched it", async () => {
-    vi.spyOn(Math, "random").mockReturnValueOnce(0.99).mockReturnValue(0);
-    await open();
-    await type(input("ui.postgresAgents.name"), "Helper");
-    expect(labelled("ui.pages.look").textContent).toContain(
-      L("ui.pages.graphite")
-    );
-    await expect(save()).resolves.toStrictEqual({
-      instructions: "",
-      look: { color: "graphite" },
-      name: "Helper",
-    });
-  });
-
-  it("keeps the color of a new agent when only a face is picked", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.99);
-    await open();
-    expect(labelled("ui.pages.look").textContent).toContain(
-      L("ui.pages.graphite")
-    );
-    await type(input("ui.postgresAgents.name"), "Helper");
-    await click(find(".agent-look button"));
-    await click(find(`[aria-label="${L("ui.pages.felt")}"]`));
-    await expect(save()).resolves.toMatchObject({
-      look: { avatarFinish: "felt", color: "graphite" },
-      name: "Helper",
-    });
   });
 
   it("takes instructions up to the server's limit and says when they are long", async () => {

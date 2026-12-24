@@ -110,6 +110,7 @@ const asked = async (p: Promise<unknown>): Promise<string> => {
   return said === "ok" ? "answered" : says(said);
 };
 const REFUSED = "account-private: said";
+const LIMIT = "core.ai.spendingLimit";
 
 // In the place of the providers' programs: every sign-in works at once, and while
 // `holding`, an answer waits for `release` or for its end.
@@ -452,7 +453,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             new PostgresWikiCuration(s.pool, s.ai).generate(person, source.id)
           );
           // What it makes of the answer is not at stake here.
-          return said === L(PAGE) ? says(said) : "answered";
+          return [L(PAGE), L(LIMIT)].includes(said) ? says(said) : "answered";
         },
       },
       "a question about documents": {
@@ -543,6 +544,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
                 { person_id: owner, purpose },
               ]
         );
+      },
+      60_000
+    );
+
+    // The limit itself: postgres-ai-limit.
+    it.each(Object.entries(PATHS))(
+      "asks nothing past the month's limit, through %s",
+      async (_name, { no, run }) => {
+        const s = await server();
+        await s.connect("everyone");
+        await sql.query("DELETE FROM ai_usage; DELETE FROM ai_months");
+        await s.ai.setLimit(owner, 0);
+        try {
+          await expect(run(s, owner)).resolves.toBe(
+            new Map([
+              [L(PAGE), L(LIMIT)],
+              [
+                REFUSED,
+                `spending-limit: ${L("core.agentNotes.spendingLimit")}`,
+              ],
+            ]).get(no) ?? no
+          );
+        } finally {
+          await s.ai.setLimit(owner, null);
+        }
+        expect(programs.asked).toStrictEqual([]);
+        // Not a use of any AI: nothing is counted.
+        const { rows } = await sql.query(
+          "SELECT purpose FROM ai_usage UNION ALL SELECT month FROM ai_months"
+        );
+        expect(rows).toStrictEqual([]);
       },
       60_000
     );

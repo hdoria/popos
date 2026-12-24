@@ -14,6 +14,8 @@ As regras ficam em `src/core/postgres/message-reactions.ts`, e `src/server/postg
 
 Reage-se à mensagem de uma pessoa ou de um agente, em canal ou em conversa lateral, também à própria. As linhas do sistema e os pedidos das rotinas não têm reação, porque não são de ninguém. As conversas privadas com um agente também não, porque ali ninguém mais lê.
 
+Uma mensagem apagada perde as reações que tinha e não recebe outras.
+
 Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca existiu. Isso vale para quem está fora do canal e para o que foi escrito antes do histórico que a pessoa lê.
 
 ## O que uma reação não faz
@@ -38,7 +40,7 @@ Uma reação que um dia sair da lista continua nas mensagens que já a têm, dep
 
 ## No banco
 
-A migração `0069_message_reactions.sql` cria a tabela `message_reactions`, com uma linha por mensagem, pessoa e reação. As linhas saem do banco junto com a mensagem.
+A migração `0069_message_reactions.sql` cria a tabela `message_reactions`, com uma linha por mensagem, pessoa e reação. As linhas saem do banco junto com a mensagem, também quando quem a escreveu [a apaga](postgres-message-edits.md) e só o lugar dela fica.
 
 As páginas usam `react`, com a mensagem, a reação e se ela fica ou sai.
 

@@ -36,6 +36,7 @@ import type { Pool } from 'pg'
 import { paramsError } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
+import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -194,6 +195,15 @@ export class PostgresChatPages {
       const wrong = paramsError('joinedNoticeSeen', params)
       if (wrong) throw new Refusal(wrong)
       if (await dismissJoinedNotice(pool, person.id, (params as Params<'joinedNoticeSeen'>).personId, now)) {
+        this.tell({ type: 'inbox' }, person.id)
+      }
+    })
+    this.methods.set('readNotices', async ({ person, params, now }) => {
+      const wrong = paramsError('readNotices', params)
+      if (wrong !== undefined) {
+        throw new Refusal(wrong)
+      }
+      if (await readNotices(pool, person.id, params, now)) {
         this.tell({ type: 'inbox' }, person.id)
       }
     })
@@ -549,7 +559,7 @@ export class PostgresChatPages {
             if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
           },
           (error: unknown) => {
-            if (!line.muted) line.send({ id, error: this.said(method, error), ...(error instanceof Refusal && error.code ? { code: error.code } : {}) })
+            if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
           }
         )
       },
@@ -672,7 +682,7 @@ export class PostgresChatPages {
 
 // Whether an event is about this conversation: a message there, or the conversation itself (not its removal).
 const about = (e: CoreEvent, conversationId: string): boolean =>
-  (e.type === 'message' && e.message.conversationId === conversationId) ||
+  ((e.type === 'message' || e.type === 'message_changed') && e.message.conversationId === conversationId) ||
   (e.type === 'conversation' && e.conversation.id === conversationId) ||
   ((e.type === 'agent_replies' || e.type === 'thread_summary' || e.type === 'message_reactions' || e.type === 'channel_summary_changed') && e.conversationId === conversationId)
 
@@ -691,6 +701,10 @@ function tell(line: Line, event: CoreEvent): void {
   // The first snapshot reads both fields together. Older details could reveal or erase instructions.
   if (line.waiting && (event.type === 'agent' || event.type === 'agent_access')) return
   if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
+  // Who is writing is news for a few seconds only: kept for an opening on its way, it would come late.
+  if (line.holding && event.type === 'typing') {
+    return
+  }
   if (line.holding) line.held.push(event)
   else line.send({ event })
 }
@@ -716,6 +730,7 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language and theme when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
+  const { typingHidden } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
@@ -733,6 +748,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     theme,
     language,
     ...(folded.length ? { folded } : {}),
+    ...(typingHidden === true ? { typingHidden } : {}),
     viewMode: 'completo',
     onboarding: { done: true }
   }

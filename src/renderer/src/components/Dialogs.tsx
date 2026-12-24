@@ -7,6 +7,7 @@ import { conversationRevision, conversationTitle, agentById, amAdmin, reportAdmi
 import { AgentAvatar, Icon, MeAvatar, type IconName } from './ui'
 import { WorkspaceManager } from './WorkspaceManager'
 import { Modal } from './Modal'
+import { NewAgentDialog } from './NewAgent'
 import { AgentEditor, talkTo } from './PostgresAgents'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
@@ -111,7 +112,10 @@ function DialogBody(): ReactNode {
   if (dialog?.kind === 'oauth') return <OAuthDialog id={dialog.id} url={dialog.url} onClose={close} />
   if (dialog?.kind === 'feedback') return <FeedbackDialog {...(dialog.image ? { image: dialog.image } : {})} {...(dialog.draft ? { draft: dialog.draft } : {})} {...(dialog.from ? { from: dialog.from } : {})} onClose={close} />
   if (dialog?.kind === 'new-channel') return serves('createChannel') ? <SettingsDialog onClose={() => getState().dialog?.kind === 'new-channel' && close()} /> : null
-  if (dialog?.kind === 'agent-editor') return serves('createAgent', 'updateAgent') ? <AgentEditor key={dialog.agentId ?? 'new'} {...(dialog.agentId ? { id: dialog.agentId } : {})} onClose={close} /> : null
+  if (dialog?.kind === 'agent-editor') {
+    if (!serves('createAgent', 'updateAgent')) return null
+    return dialog.agentId ? <AgentEditor key={dialog.agentId} id={dialog.agentId} onClose={close} /> : <NewAgentDialog onClose={close} />
+  }
   if (!dialog || !conv) return null
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
@@ -646,9 +650,9 @@ const messagesFor = (q: string, conversationId?: string): Promise<MessageHit[]> 
     e instanceof Error && /busy/.test(e.message) ? new Promise<MessageHit[]>((done) => setTimeout(() => done(call('searchMessages', { q, ...(conversationId && { conversationId }) }).catch(() => [])), 600)) : []
   )
 function searchRevision(s: State, id?: string): string | null {
-  if (!id) return s.docsRev + '/' + s.wikiRev
+  if (!id) return s.docsRev + '/' + s.wikiRev + '/' + s.messagesRev
   if (onPostgres() && !s.conversations.some(c => c.id === id)) return null
-  return id + '/' + conversationRevision(id)
+  return id + '/' + conversationRevision(id) + '/' + s.messagesRev
 }
 export function useFoundHits(q: string, conversationId?: string): { hits: Hit[]; pending: boolean } {
   // Invalidate results on a change of audience, even with the search box still open.

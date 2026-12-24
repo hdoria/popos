@@ -5,6 +5,7 @@
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import { modelOf } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
+import { TURNS } from "../engines/grok-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
 import { records, roomyLimit, settle, turnsOf } from "./service";
 import type {
@@ -47,6 +48,7 @@ function outcomeOf(
       ok: false,
       reason: signal.aborted ? "timeout" : FAILURES[answer.reason],
       ...(answer.until === undefined ? {} : { until: answer.until }),
+      ...(answer.unsent === true ? { unsent: true } : {}),
       ...tokens,
     };
   }
@@ -73,6 +75,7 @@ export function planService(
   return (
     model && {
       account: choice.account,
+      ...(choice.provider === "xai" ? { asks: TURNS } : {}),
       efforts: model.efforts,
       model: model.id,
       provider: choice.provider,
