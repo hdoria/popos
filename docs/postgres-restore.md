@@ -68,6 +68,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Disable wiki reading for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
    - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
+   - Take everyone out of the calls in the copy. Any media room that is still there closes when the server starts.
    - Expire open questions in private chats. A person may already have answered them after the copy.
    - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. A call to a connected service that was running becomes `unknown`.
    - Delete every key in `person_keys`.

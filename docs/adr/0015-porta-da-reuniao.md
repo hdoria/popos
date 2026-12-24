@@ -1,0 +1,37 @@
+# A porta da reunião é o PopOS
+
+**Decisão de 24/12/2026.** O navegador nunca fala com o LiveKit sem passar pelo PopOS. A conexão de sinalização chega ao servidor do PopOS, no mesmo endereço da página, e ele confere a pessoa, o aparelho e a conversa no banco a cada conexão e reconexão. Só o áudio e o vídeo vão direto ao LiveKit. O serviço de voz (`agentes-voice`) continua sendo o único que controla o LiveKit, como diz a [decisão sobre o acesso às reuniões](0004-acesso-as-reunioes.md).
+
+As regras de iniciar, entrar, sair e recusar estão em [Reuniões](../postgres-calls.md). A porta, o corte e as telas chegam em entregas seguintes. Até lá, nenhum servidor oferece reuniões.
+
+## Por que não basta tirar a pessoa da sala
+
+Medimos no LiveKit 1.14.1, com áudio de verdade:
+
+- Tirar a pessoa pela API para o áudio em milissegundos, mas ela volta com a credencial que já tinha, ou com uma renovada antes da remoção.
+- A revogação de credenciais do LiveKit (`token_revocation`) fica só na memória e deixa passar as emitidas no minuto anterior.
+- Fechar só a sinalização para o áudio de um cliente comum em cerca de 0,3 segundo, mas a pessoa continua na sala.
+
+Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala e confirma que ela saiu.
+
+## Como funciona
+
+1. A credencial que o navegador manda não vale nada. Em cada conexão, o servidor pede ao serviço de voz uma credencial nova, de um minuto, e a entrega ao LiveKit no lugar da outra. O cookie da pessoa não segue adiante.
+2. Cada pessoa ocupa um lugar por reunião. Entrar com outro aparelho tira o anterior.
+3. Quando alguém perde o acesso, o servidor calcula de novo quem pode ficar. Quem ainda lê a conversa por outra equipe continua.
+4. Se a saída não se confirma em poucos segundos, a reunião acaba para todos. Se nem isso se confirma, o servidor derruba todas as conexões de sinalização e tenta de novo até confirmar, também depois de reiniciar. Enquanto isso, a conversa não abre outra reunião.
+
+A porta do LiveKit que recebe a sinalização e os comandos fica numa rede privada, junto do serviço de voz. Só as portas de mídia são públicas.
+
+## Consequências
+
+- Se o serviço de voz estiver fora do ar na hora do corte, quem usa o aplicativo normal para de ouvir quando a sinalização cai. Um cliente adulterado pode continuar ouvindo até o serviço voltar.
+- A sinalização de todas as reuniões passa pelo processo do PopOS. Áudio e vídeo não passam.
+- Uma falha da mídia não afeta o chat. As salas são abertas e fechadas fora das transações das conversas.
+- O PopOS e o serviço de voz são programas separados que conversam por HTTP. Nenhum código passa de um para o outro.
+
+## O que foi descartado
+
+- **O navegador falar direto com o LiveKit, com credenciais curtas.** Quem saiu volta enquanto a credencial vale, e o LiveKit renova a de quem está dentro.
+- **O LiveKit avisar o PopOS por webhook.** Seria mais uma porta de entrada, e um aviso perdido deixaria alguém ouvindo.
+- **O servidor do PopOS controlar o LiveKit sem o serviço de voz.** Repetiria aqui o que ele já faz, e os agentes que vierem a participar de reuniões precisam dele de qualquer modo.
