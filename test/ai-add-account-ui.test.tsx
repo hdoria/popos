@@ -417,6 +417,64 @@ describe("AI accounts, added from one button", () => {
     await settle();
   });
 
+  it("asks for the same name again only once the account it left is gone", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    const ending = later<null>();
+    answers.cancelAiAccount = async () => {
+      await ending.answer;
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Voltar", dialog()));
+    await click(button("Claude", dialog()));
+    expect(text(dialog())).toContain("Preparando");
+    expect(asked("connectAiAccount")).toHaveLength(1);
+    ending.give(null);
+    await settle();
+    const name = { name: "Claude de Renata", provider: "anthropic" };
+    expect(asked("connectAiAccount")).toStrictEqual([name, name]);
+  });
+
+  it("makes no account for whoever goes back before the last one is gone", async () => {
+    answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
+    const ending = later<null>();
+    answers.cancelAiAccount = async () => {
+      await ending.answer;
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Voltar", dialog()));
+    await click(button("ChatGPT", dialog()));
+    await click(button("Voltar", dialog()));
+    ending.give(null);
+    await settle();
+    expect(asked("connectAiAccount")).toHaveLength(1);
+  });
+
+  it("says nothing of a retry that failed after it was left", async () => {
+    answers.connectAiAccount = () => ({
+      id: "acc-9",
+      signIn: { attempt: "try-1", reason: "expired", state: "failed" },
+    });
+    const retried = later<null>();
+    answers.signInAiAccount = async () => {
+      await retried.answer;
+      throw new Error("the account is gone");
+    };
+    await show({});
+    await click(button("Adicionar conta"));
+    await click(button("Claude", dialog()));
+    await click(button("Começar de novo", dialog()));
+    await click(button("Voltar", dialog()));
+    retried.give(null);
+    await settle();
+    expect(getState().toasts.map((t) => t.text)).not.toContain(
+      "the account is gone"
+    );
+  });
+
   it("takes no second retry, and ends the one that comes after going back", async () => {
     answers.connectAiAccount = () => ({
       id: "acc-9",

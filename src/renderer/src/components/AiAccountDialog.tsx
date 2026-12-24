@@ -694,25 +694,34 @@ export function AiAccountDialog({
     cancel().catch(failed);
     onClose();
   };
+  // The account it went back from, on its way out: its name is free after it.
+  const leaving = useRef(Promise.resolve());
   const back = (): void => {
     setStep({ kind: "choose" });
-    cancel().catch(failed);
+    const before = leaving.current;
+    const ending = cancel().catch(failed);
+    leaving.current = (async () => {
+      await before;
+      await ending;
+    })();
   };
   const make = async (provider: PlanProvider): Promise<void> => {
     making.current += 1;
     setCurrent(null);
     const mine = making.current;
     const still = (): boolean => making.current === mine;
+    const names = namesFor(provider, person);
+    setStep({ kind: "plan", name: names[0], provider });
+    await leaving.current;
+    if (!still()) {
+      return;
+    }
     try {
-      const made = await connectAs(
-        provider,
-        namesFor(provider, person),
-        (name) => {
-          if (still()) {
-            setStep({ kind: "plan", name, provider });
-          }
+      const made = await connectAs(provider, names, (name) => {
+        if (still()) {
+          setStep({ kind: "plan", name, provider });
         }
-      );
+      });
       if (still()) {
         setCurrent(made);
       } else {
@@ -759,7 +768,9 @@ export function AiAccountDialog({
         await call("cancelAiAccount", { attempt: signIn.attempt, id });
       }
     } catch (error) {
-      failed(error);
+      if (making.current === mine) {
+        failed(error);
+      }
     }
     setRetrying(false);
   };
