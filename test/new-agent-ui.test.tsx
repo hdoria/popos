@@ -7,6 +7,8 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DRAFT_JOB } from "../src/shared/agent-draft";
+import type { AgentDraft } from "../src/shared/agent-draft";
 import { AGENT_TEMPLATES, jobFrom } from "../src/shared/agent-templates";
 import { AGENT_LIMITS, toAgent } from "../src/shared/agents";
 import type { AiOptions } from "../src/shared/ai-providers";
@@ -51,7 +53,14 @@ let refusal: { code?: string; error: string } | undefined;
 let held: (() => void) | undefined;
 let hold = false;
 let sent: Record<string, unknown>[] = [];
+let drafts: Record<string, unknown>[] = [];
+let draft: { error: string } | { result: AgentDraft };
 let role: Person["role"] = "owner";
+const DRAFT: AgentDraft = {
+  access: [{ kind: "documents", what: "The leave policy" }],
+  instructions: "Answer about leave.",
+  role: "HR helper",
+};
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: (asked: {
@@ -60,6 +69,10 @@ const port = {
     params: Record<string, unknown>;
   }): void => {
     const answer = (): void => {
+      if (asked.method === "draftAgent") {
+        port.onmessage({ data: { ...draft, id: asked.id } });
+        return;
+      }
       port.onmessage({
         data:
           asked.method === "createAgent" && refusal !== undefined
@@ -72,10 +85,12 @@ const port = {
     };
     if (asked.method === "createAgent") {
       sent.push(asked.params);
-      if (hold) {
-        held = answer;
-        return;
-      }
+    } else if (asked.method === "draftAgent") {
+      drafts.push(asked.params);
+    }
+    if (hold && asked.method !== "aiOptions") {
+      held = answer;
+      return;
     }
     queueMicrotask(answer);
   },
@@ -184,6 +199,7 @@ const submit = async (): Promise<void> => {
     );
   });
 };
+const main = (): Element => find('button[type="submit"]');
 const alert = (): string | undefined =>
   document.querySelector('[role="alert"]')?.textContent ?? undefined;
 const toJob = async (name = "Susie"): Promise<void> => {
@@ -198,6 +214,13 @@ const again = async (key: string): Promise<boolean> => {
     button(key).dispatchEvent(second);
   });
   return second.defaultPrevented;
+};
+const press = async (detail: number): Promise<void> => {
+  const event = new window.Event("mousedown", { bubbles: true });
+  Object.assign(event, { detail });
+  await settle(() => {
+    find(".modal").dispatchEvent(event);
+  });
 };
 const places = (): (string | null)[] =>
   [...document.querySelectorAll(".agent-first button")].map(
@@ -215,12 +238,20 @@ describe("making an agent on PostgreSQL", () => {
     await show(<NewAgentDialog onClose={onClose} />);
   };
 
+  const describeJob = async (text = "Answers about leave"): Promise<void> => {
+    await open();
+    await toJob();
+    await type(field("ui.newAgent.describeLabel"), text);
+  };
+
   beforeEach(async () => {
     options = { accounts: [], default: null, providers: [] };
     refusal = undefined;
     held = undefined;
     hold = false;
     sent = [];
+    drafts = [];
+    draft = { result: DRAFT };
     role = "owner";
     openDm.mockReset().mockResolvedValue();
     navigate.mockReset();
@@ -228,6 +259,8 @@ describe("making an agent on PostgreSQL", () => {
     agents = [desk];
     await connect(vi.fn<() => void>());
     setAgentAccess({ manage: true, service: "available" });
+    // A server that writes no drafts, but for the tests of one.
+    setServed({ postgres: { methods: ["aiOptions", "createAgent"] } });
     root = createRoot(find("#root"));
   });
 
@@ -435,6 +468,226 @@ describe("making an agent on PostgreSQL", () => {
     await open();
     await toJob();
     expect(find("details").hasAttribute("open")).toBeTruthy();
+  });
+
+  describe("from a description", () => {
+    beforeEach(() => {
+      setServed({
+        postgres: { methods: ["aiOptions", "createAgent", "draftAgent"] },
+      });
+    });
+
+    it("writes a draft to review, and makes the agent only when told to", async () => {
+      await describeJob("  Answers about leave ");
+      expect(document.querySelectorAll("textarea")).toHaveLength(1);
+      expect(main().textContent).toBe(L("ui.newAgent.draft"));
+      await submit();
+      expect(drafts).toStrictEqual([{ job: "Answers about leave" }]);
+      expect(sent).toStrictEqual([]);
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+      expect(field("ui.pages.role").getAttribute("value")).toBe(DRAFT.role);
+      expect(find(".new-agent__access").textContent).toContain(
+        "The leave policy"
+      );
+      expect(main().textContent).toBe(L("ui.postgresAgents.create"));
+      await type(field("ui.newAgent.whatItDoes"), "Answer about sick leave.");
+      await submit();
+      expect(drafts).toHaveLength(1);
+      expect(sent).toMatchObject([
+        { instructions: "Answer about sick leave.", role: DRAFT.role },
+      ]);
+      // What it seems to need is only shown.
+      expect(sent[0]).not.toHaveProperty("access");
+      expect(sent[0]).not.toHaveProperty("wiki");
+    });
+
+    it("asks for nothing while there is too little to go by", async () => {
+      await describeJob(` ${"x".repeat(DRAFT_JOB.min - 1)} `);
+      expect(main().hasAttribute("disabled")).toBeTruthy();
+      await submit();
+      expect(drafts).toStrictEqual([]);
+      expect(sent).toStrictEqual([]);
+    });
+
+    it("says why there is no draft, keeps the description and takes another try", async () => {
+      draft = { error: "Limit reached" };
+      await describeJob();
+      await submit();
+      expect(alert()).toContain("Limit reached");
+      expect(field("ui.newAgent.describeLabel").textContent).toBe(
+        "Answers about leave"
+      );
+      // It is the draft's, not the name's.
+      await click(button("ui.newAgent.back"));
+      expect(alert()).toBeUndefined();
+      await submit();
+      draft = { result: DRAFT };
+      await submit();
+      expect(alert()).toBeUndefined();
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+    });
+
+    it("asks once at a time, and keeps the draft for whoever looked elsewhere", async () => {
+      hold = true;
+      await describeJob();
+      await submit();
+      await submit();
+      expect(drafts).toHaveLength(1);
+      expect(main().textContent).toBe(L("ui.newAgent.drafting"));
+      await click(button("shared.agentTemplates.blank"));
+      await type(field("ui.newAgent.whatItDoes"), "Mine.");
+      await settle(() => {
+        held?.();
+      });
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe("Mine.");
+      await click(button("ui.newAgent.describe"));
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+      expect(sent).toStrictEqual([]);
+    });
+
+    it("writes another over the draft, and leaves it as it was when that fails", async () => {
+      await describeJob();
+      await submit();
+      await type(field("ui.newAgent.whatItDoes"), "Edited.");
+      draft = { error: "Failed" };
+      await click(button("ui.newAgent.redraft"));
+      expect(alert()).toContain("Failed");
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe("Edited.");
+      draft = { result: { access: [], instructions: "Another.", role: "" } };
+      await click(button("ui.newAgent.redraft"));
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe("Another.");
+      expect(document.querySelector(".new-agent__access")).toBeNull();
+    });
+
+    it("is offered only while an AI service can answer", async () => {
+      setAgentAccess({ manage: true, service: "unavailable" });
+      await open();
+      await toJob();
+      expect(document.body.textContent).not.toContain(
+        L("ui.newAgent.describe")
+      );
+      expect(main().textContent).toBe(L("ui.postgresAgents.create"));
+    });
+
+    it("keeps what was typed on screen when the service is turned off meanwhile", async () => {
+      hold = true;
+      await describeJob();
+      await submit();
+      await settle(() => {
+        setAgentAccess({ manage: true, service: "unavailable" });
+      });
+      expect(field("ui.newAgent.describeLabel").textContent).toBe(
+        "Answers about leave"
+      );
+      await click(button("shared.agentTemplates.blank"));
+      await type(field("ui.newAgent.whatItDoes"), "Mine.");
+      await settle(() => {
+        setAgentAccess({ manage: true, service: "available" });
+        held?.();
+      });
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe("Mine.");
+      hold = false;
+      await submit();
+      expect(sent).toMatchObject([{ instructions: "Mine." }]);
+    });
+
+    it("still leads back to a draft once the service is off and the description erased", async () => {
+      await describeJob();
+      await submit();
+      await type(field("ui.newAgent.describeLabel"), "");
+      await click(button("shared.agentTemplates.blank"));
+      await settle(() => {
+        setAgentAccess({ manage: true, service: "unavailable" });
+      });
+      await click(button("ui.newAgent.describe"));
+      expect(field("ui.newAgent.whatItDoes").textContent).toBe(
+        DRAFT.instructions
+      );
+    });
+
+    it("drops what the server said of the agent when another draft is asked for", async () => {
+      await describeJob();
+      await submit();
+      refusal = { error: "Full" };
+      await submit();
+      expect(alert()).toContain("Full");
+      await click(button("ui.newAgent.redraft"));
+      expect(alert()).toBeUndefined();
+    });
+
+    it("writes it with the model picked for the agent", async () => {
+      options = { accounts: [], default: null, providers: ["anthropic"] };
+      await describeJob();
+      const select = find("details select");
+      const picked = find("details optgroup option");
+      await settle(() => {
+        Object.defineProperty(select, "value", {
+          value: picked.getAttribute("value"),
+        });
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      await submit();
+      expect(drafts).toMatchObject([{ ai: { provider: "anthropic" } }]);
+      await click(button("ui.newAgent.redraft"));
+      expect(drafts[1]).toStrictEqual(drafts[0]);
+    });
+
+    it("leaves the buttons focusable while it writes, and says when it is done", async () => {
+      hold = true;
+      await describeJob();
+      await submit();
+      expect(main().hasAttribute("disabled")).toBeFalsy();
+      expect(main().getAttribute("aria-disabled")).toBe("true");
+      expect(find('[role="status"]').textContent).toBe(
+        L("ui.newAgent.drafting")
+      );
+      await settle(() => {
+        held?.();
+      });
+      expect(find('[role="status"]').textContent).toBe(
+        L("ui.newAgent.drafted")
+      );
+      await click(button("ui.newAgent.redraft"));
+      const writing = button("ui.newAgent.drafting");
+      expect(writing.hasAttribute("disabled")).toBeFalsy();
+      await click(writing);
+      await submit();
+      expect(drafts).toHaveLength(2);
+      expect(sent).toStrictEqual([]);
+      await settle(() => {
+        held?.();
+      });
+      // Typing over the description says it no more.
+      await type(field("ui.newAgent.describeLabel"), "Answers about pay");
+      expect(find('[role="status"]').textContent).toBe("");
+    });
+
+    it("asks for no other draft while the agent is being made", async () => {
+      await describeJob();
+      await submit();
+      hold = true;
+      await submit();
+      expect(sent).toHaveLength(1);
+      expect(
+        button("ui.newAgent.redraft").hasAttribute("disabled")
+      ).toBeTruthy();
+    });
+  });
+
+  // The first press of a double click may shrink the dialog under the pointer.
+  it("closes on a press outside, but not on the second of a double click", async () => {
+    const close = vi.fn<() => void>();
+    await open(close);
+    await press(2);
+    expect(close).not.toHaveBeenCalled();
+    await press(1);
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("closes when the person may no longer manage agents", async () => {

@@ -54,7 +54,7 @@ export function UsagePage(): ReactNode {
 
 // What the AI did outside a reply, for everyone together: how much, never for whom.
 function OutsideReplies({ others }: { others: NonNullable<UsageReport['others']> }): ReactNode {
-  const names = { documents: L('ui.usage.documents'), summaries: L('ui.usage.summaries'), wiki: L('ui.usage.wiki') }
+  const names = { agents: L('ui.usage.agentDrafts'), documents: L('ui.usage.documents'), summaries: L('ui.usage.summaries'), wiki: L('ui.usage.wiki') }
   return (
     <section className="read-group usage-card">
       <h2>{L('ui.usage.behindTheScenes')}</h2>

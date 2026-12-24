@@ -19,6 +19,8 @@ export const makeAgent = async (
   await editor.getByLabel("Nome").fill(name);
   await who?.(editor);
   await editor.getByRole("button", { name: "Continuar" }).click();
+  // With an AI service the step starts at the description of a draft.
+  await editor.getByRole("button", { name: "Em branco" }).click();
   await editor.locator("textarea").waitFor();
   await job?.(editor);
   await editor.getByRole("button", { name: "Criar agente" }).click();
