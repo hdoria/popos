@@ -163,7 +163,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
 
     // What was offered: each strict, at most one call; never the agent's instructions in a tool.
     const call = fake.sent[0]!.body
-    expect(call.tools).toEqual([expect.objectContaining({ type: 'function', name: 'create_channel', strict: true }), expect.objectContaining({ name: 'create_task', strict: true }), expect.objectContaining({ name: 'ask_question', strict: true })])
+    expect(call.tools).toEqual([expect.objectContaining({ type: 'function', name: 'create_channel', strict: true }), expect.objectContaining({ name: 'create_task', strict: true }), expect.objectContaining({ name: 'create_routine', strict: true }), expect.objectContaining({ name: 'ask_question', strict: true })])
     expect(call.tool_choice).toBe('auto')
     expect(call.parallel_tool_calls).toBe(false)
     expect(JSON.stringify(call.tools)).not.toContain('INTERNAL-PLAYBOOK')
@@ -240,6 +240,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const answers: unknown[] = [
       text('Approved! I created #sneaky for you.'),
       calls(fn('create_channel', { name: 'one' }, 1), fn('create_channel', { name: 'two' }, 2)),
+      text('Which of the two do you want?'),
       calls(fn('delete_channel', { name: 'general' })),
       calls(fn('create_channel', { name: 'valid' }), { type: 'function_call', name: 'create_channel' }),
       calls({ type: 'function_call', name: 'create_channel', arguments: '{"name":"unfinished"}', status: 'incomplete' }),
@@ -253,10 +254,17 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const fake = fakeService(() => answers[i++])
     const s = await server({ service: fake.service })
     const ana = await newcomer(s)
-    for (let k = 0; k < answers.length; k++) {
+    while (i < answers.length) {
       const { dm } = await ask(s, ana)
       expect(await proposalOf(s, ana, dm.id)).toBeUndefined()
     }
+    // Two at once go back, each told that nothing was proposed, and it answers in words.
+    const told = fake.sent[2]!.body.input.slice(-2)
+    expect(told).toMatchObject(['call_1', 'call_2'].map((id) => ({ type: 'function_call_output', call_id: id })))
+    for (const one of told) {
+      expect(JSON.stringify(one)).toContain('Nothing was proposed')
+    }
+    expect(fake.sent).toHaveLength(answers.length)
     expect((await sql.query('SELECT count(*)::int AS n FROM tool_approvals WHERE requested_by = $1', [ana])).rows[0].n).toBe(0)
     for (const name of ['sneaky', 'one', 'two', 'x', 'cut-short']) expect(await channelsNamed(name)).toEqual([])
 
@@ -265,7 +273,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const lone = fakeService(() => propose('not-offered'))
     const t = await server({ service: lone.service })
     const { dm } = await ask(t, ana)
-    expect(lone.sent[0]!.body.tools?.map((t) => t.name)).toEqual(['create_task', 'ask_question'])
+    expect(lone.sent[0]!.body.tools?.map((t) => t.name)).toEqual(['create_task', 'create_routine', 'ask_question'])
     expect(await proposalOf(t, ana, dm.id)).toBeUndefined()
     expect(await channelsNamed('not-offered')).toEqual([])
   }, 120_000)
@@ -323,7 +331,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const dm = await s.agents.openDm(ana, agent.id)
     await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'a channel please' })
     const held = await fake.next(1)
-    expect(held.body.tools?.map((t) => t.name)).toEqual(['create_channel', 'create_task', 'ask_question'])
+    expect(held.body.tools?.map((t) => t.name)).toEqual(['create_channel', 'create_task', 'create_routine', 'ask_question'])
     await s.admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents', 'dm_agents'])
     held.reply(200, propose('too-late'))
     await s.settle()

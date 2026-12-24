@@ -19,7 +19,7 @@ import { mailSaid } from './mail-settings'
 
 export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
 export const WAIT_SECONDS = '180'
-const UP = ['up', '--detach', '--wait', '--wait-timeout', WAIT_SECONDS]
+export const UP = ['up', '--detach', '--wait', '--wait-timeout', WAIT_SECONDS]
 
 export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> --brand <folder> [options]
 
@@ -193,7 +193,7 @@ interface Container {
 }
 // The containers of a Compose service: more than one when a run was killed while Compose replaced it. One that
 // `compose run` left has the same service, but Compose doesn't start or remove it with the others, and neither does this.
-async function containersOf(run: Docker, project: string, service: string): Promise<Container[]> {
+export async function containersOf(run: Docker, project: string, service: string): Promise<Container[]> {
   const labels = [`project=${project}`, `service=${service}`, 'oneoff=False'].flatMap((label) => ['--filter', `label=com.docker.compose.${label}`])
   const listed = lines(await run(['ps', '--all', '--no-trunc', ...labels, '--format', '{{.ID}} {{.State}}']))
   return await Promise.all(listed.map(async (l) => {
@@ -314,6 +314,9 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   const layout = layoutOf(root, slug)
   const project = `popos-${slug}`
   if (existsSync(layout.restoring)) throw new Error(`A restore of ${slug} did not finish: ${layout.restoring}. Run npm run restore again, which first removes what that one made`)
+  if (existsSync(layout.update)) {
+    throw new Error(`An update of ${slug} did not finish. End it first, which goes back to the version from before if it has to: npm run update -- ${slug}${rootFlag(root)}`)
+  }
 
   // Everything is read and checked before anything of the installation is written.
   const settings = readEnv(layout.settings)

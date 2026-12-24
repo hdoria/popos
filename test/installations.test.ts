@@ -516,6 +516,20 @@ describe.skipIf(process.platform === "win32")(
       ]);
     });
 
+    it("an update that stopped halfway is ended by its own command", async () => {
+      writeFileSync(layoutOf(root, "acme").update, "{}");
+      settingsOf("acme", { POPOS_IMAGE: "popos-server:9.9.9" });
+      const ends = `npm run update -- acme --root ${root}`;
+      const host = await status();
+      const [first, second] = problemsOf(host, "acme") ?? [];
+      expect(first).toBe(
+        `update: under way, or one that did not finish. If it is not running: ${ends}`
+      );
+      expect(second).toContain("and its settings say 9.9.9");
+      expect(second).toContain(`Run: ${ends}`);
+      expect(problemsOf(host, "globex")).toStrictEqual([]);
+    });
+
     it("suggests no --root for the usual one", async () => {
       vi.stubEnv("HOME", base);
       onTestFinished(() => {

@@ -7,6 +7,7 @@ import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { PushLevel } from './push'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
@@ -561,6 +562,10 @@ export interface Api {
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
+  // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
+  // subscribes with; and to change it, with what the browser gave, or 'off'.
+  webPush: () => { level: PushLevel; publicKey: string }
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
@@ -629,6 +634,8 @@ export type CoreEvent =
   | { type: 'agent'; agent: Agent }
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
   | { type: 'agent_replies'; conversationId: string; replies: AgentReplyView[] } // PostgreSQL: the replies this person asked for there, as they change
+  // PostgreSQL: the whole text so far of one of them, while it is written.
+  | { type: 'agent_draft'; conversationId: string; replyId: string; draft: string }
   | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
   // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again.
   | { type: 'ai' }
@@ -678,7 +685,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -1,7 +1,7 @@
 // Google's Interactions API (ai.google.dev/api/interactions-api), with
 // store: false: a read round resends every step as it came, thoughts and their
-// signatures included. It has no switch for one call per answer; an answer with
-// more than one goes nowhere, as with every provider (settle).
+// signatures included, then the results. It has no switch for one call per
+// answer, so more than one can come even where only one may go.
 import type { AiModel } from "../../shared/ai-providers";
 import {
   exchange,
@@ -63,12 +63,12 @@ function bodyOf(request: ReplyRequest, model: AiModel): unknown {
       ...turnsOf(request).map(stepOf),
       ...reads.flatMap((r) => [
         ...r.items,
-        {
-          call_id: r.callId,
-          name: callNames(r.items)[0],
-          result: [{ text: r.output, type: "text" }],
+        ...r.results.map(({ callId, output }, i) => ({
+          call_id: callId,
+          name: callNames(r.items)[i],
+          result: [{ text: output, type: "text" }],
           type: "function_result",
-        },
+        })),
       ]),
     ],
     model: model.id,

@@ -228,7 +228,7 @@ const comments = async (page, theme) => {
   await frame(page, `comment-changed-${theme}`, ".tb-talk");
   await mine.getByRole("button", { exact: true, name: "Cancelar" }).click();
 
-  const field = page.getByLabel("Novo comentário");
+  const field = page.getByLabel("Escreva um comentário");
   await field.fill("Mandei as duas contas agora.");
   await field.press("Control+Enter");
   await until(page, '[data-comment="new"]');
@@ -299,7 +299,7 @@ const phone = async (page) => {
   await page.locator('[data-card="quote"]').click();
   await until(page, '[data-comment="last"]');
   await frame(page, "phone-card", ".bd-side");
-  await page.getByLabel("Novo comentário").scrollIntoViewIfNeeded();
+  await page.getByLabel("Escreva um comentário").scrollIntoViewIfNeeded();
   await frame(page, "phone-comments", ".tb-talk");
 };
 

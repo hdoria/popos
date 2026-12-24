@@ -65,6 +65,7 @@ export function AgentAiField({
   onChange,
   onEffort,
   onAttention,
+  title,
   value,
 }: {
   effort: AgentEffort;
@@ -72,6 +73,8 @@ export function AgentAiField({
   onEffort: (effort: AgentEffort) => void;
   // Someone gets no answer as it is, which a folded field would hide.
   onAttention?: () => void;
+  // A section of a page, when there is something to pick.
+  title?: string;
   value: AiChoice | null;
 }): ReactNode {
   const rev = useStore((s) => s.aiRev);
@@ -128,7 +131,7 @@ export function AgentAiField({
   const used = value ?? options.default;
   const model = used ? modelOf(used) : undefined;
   const note = warning ?? (used && takes(used));
-  return (
+  const fields = (
     <>
       <label className="field">
         <span className="field__label">{L("ui.agentAi.label")}</span>
@@ -157,5 +160,17 @@ export function AgentAiField({
         <AgentEffortField model={model} onChange={onEffort} value={effort} />
       )}
     </>
+  );
+  return title === undefined ? (
+    fields
+  ) : (
+    <section className="lgroup">
+      <div className="lgroup__head">
+        <h2>{title}</h2>
+      </div>
+      <div className="lgroup__box">
+        <div className="agent-page__model">{fields}</div>
+      </div>
+    </section>
   );
 }

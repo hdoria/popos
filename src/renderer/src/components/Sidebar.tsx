@@ -73,7 +73,8 @@ import { canRevoke } from './People'
 import { cancelInvite, inviteDates, inviteSummary, renewAndShow } from './InviteFlow'
 import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess, useAgentBusy } from '../postgres-agents'
-import { talkTo, useCanDeleteAgents } from './PostgresAgents'
+import { openAgentSettings, useCanDeleteAgents } from './AgentArchive'
+import { talkTo } from './PostgresAgents'
 
 // Every face in the sidebar, the Tuca's and the people's too: who is on the team stands out from the menu,
 // whose rows keep their small icons (styles.css).
@@ -242,11 +243,11 @@ export function Sidebar(): ReactNode {
   const team = teamMode({ people })
   const admin = amAdmin({ people, you })
   const owner = amOwner({ people, you })
-  // On PostgreSQL agents are made and edited in a dialog of their own, by whoever the server says manages them
+  // On PostgreSQL agents are made in a dialog of their own (NewAgent.tsx) and edited on their page, by whoever the server says manages them
   // (postgres-agents.ts); elsewhere, on their page, by an admin.
   const agentAccess = useAgentAccess()
   const makesAgents = agentAccess ? managesAgents(admin) : admin && serves('saveAgent')
-  const newAgent = (): void => (agentAccess ? openDialog({ kind: 'agent-editor' }) : makeAgent())
+  const newAgent = (): void => (agentAccess ? openDialog({ kind: 'new-agent' }) : makeAgent())
   const me = youPerson({ people, you })
   // A new install's sidebar starts short and grows with the missions (Missions.tsx).
   const parts = useSidebarParts()
@@ -404,7 +405,7 @@ export function Sidebar(): ReactNode {
   // One menu for an agent's row: what the DM's menu had and what the agent's had.
   const agentMenu = (agent: Agent, dm: Conversation | undefined): MenuItem[] => agent.deleted ? (dm ? dmMenu(dm, agent.name) : []) : agentAccess ? [
     ...(!agent.archived ? [{ label: L('ui.sidebar.sendAMessage'), icon: 'send' as const, onClick: () => talkTo(agent.id) }] : []),
-    ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? (deletesAgents ? L('ui.sidebar.nameSSettings', { name: agent.name }) : L('ui.sidebar.reactivate')) : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openDialog({ kind: 'agent-editor', agentId: agent.id }) }] : []),
+    ...((agent.archived ? restoresAgents : makesAgents) ? [{ label: agent.archived ? (deletesAgents ? L('ui.sidebar.nameSSettings', { name: agent.name }) : L('ui.sidebar.reactivate')) : L('ui.sidebar.edit'), icon: 'edit' as const, onClick: () => openAgentSettings(agent) }] : []),
     ...(dm ? dmMenu(dm, agent.name) : [])
   ] : [
     { label: L('ui.sidebar.sendAMessage'), icon: 'send', onClick: () => void openDm(agent.id) },
@@ -872,7 +873,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
     if (dm) navigate({ kind: 'conversation', id: dm })
     else if (!agent.archived) talkTo(id)
     else if (!pgAccess) navigate({ kind: 'agent', id })
-    else if (!agent.deleted && pgManages && serves('archiveAgent')) openDialog({ kind: 'agent-editor', agentId: id })
+    else if (!agent.deleted && pgManages && serves('archiveAgent')) openAgentSettings(agent)
   }
   return (
     <>
@@ -897,7 +898,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
         )}
       </button>
       {!agent.deleted && (!pgAccess || (pgManages && (!agent.archived || serves('archiveAgent')))) && (
-        <button className="icon-btn icon-btn--sm agent-row__gear" title={settingsLabel} aria-label={settingsLabel} onClick={() => (pgAccess ? openDialog({ kind: 'agent-editor', agentId: id }) : navigate({ kind: 'agent', id }))}>
+        <button className="icon-btn icon-btn--sm agent-row__gear" title={settingsLabel} aria-label={settingsLabel} onClick={() => (pgAccess ? openAgentSettings(agent) : navigate({ kind: 'agent', id }))}>
           <Glyph name="sliders" size={14} />
         </button>
       )}
