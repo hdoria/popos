@@ -121,8 +121,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let serial = 0;
     const open: Page[] = [];
 
-    const pageOf = async (who: Person): Promise<Page> => {
-      const page = await openPage(base, { "x-person": who.id });
+    const pageOf = async (who: Person, late = false): Promise<Page> => {
+      const page = await openPage(base, { "x-person": who.id }, late);
       open.push(page);
       return page;
     };
@@ -405,6 +405,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await holdRole(picked.id, true);
       await holdRole(picked.id, false);
       expect(kept.ended()).toBeFalsy();
+      // Nor does a page still to be told what its person sees.
+      const opening = await pageOf(keeper, true);
+      await pages.peopleChanged();
+      const { conversations } = await opening.call<Snapshot>("snapshot");
+      expect(conversations.map((c) => c.id)).toContain(dm);
+      expect(opening.ended()).toBeFalsy();
       await holdRole(keeper.id, false);
       const waiting = await pageOf(keeper);
       await waiting.call("snapshot");

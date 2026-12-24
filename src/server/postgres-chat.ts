@@ -443,9 +443,10 @@ export class PostgresChatPages {
   // Gaining or losing conversations invalidates the whole snapshot, including
   // held events. Reconnect every tab with its existing device key. `regained`: only the
   // tabs that don't know yet their person manages agents, whose DMs with agents in test come back.
+  // One still opening stays: tellAccess has its opening read after the change.
   reopenPerson(personId: string, regained = false): void {
     for (const line of [...this.lines.values()]) {
-      if (line.person === personId && !(regained && line.manages)) line.reopen()
+      if (line.person === personId && !(regained && (line.manages || line.holding > 0))) line.reopen()
     }
   }
 
