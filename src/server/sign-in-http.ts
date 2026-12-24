@@ -25,6 +25,8 @@ import type { SignInStep } from "./sign-in-page";
 
 export interface SignInDoor {
   brand: PageBrand;
+  // Whether people may come in with the company's account too (docs/adr/0014).
+  company: boolean;
   // Unset on a server with no SMTP server: nobody signs in by email there.
   emails?: EmailSignIn | undefined;
   langOf: (req: IncomingMessage, picked: unknown) => Lang;
@@ -82,7 +84,7 @@ const secure = (req: IncomingMessage): boolean =>
 const cookieName = (req: IncomingMessage, name: string): string =>
   secure(req) ? `__Host-popos-${name}` : `popos-${name}`;
 
-function cookie(req: IncomingMessage, name: string): string | undefined {
+export function cookie(req: IncomingMessage, name: string): string | undefined {
   const prefix = `${cookieName(req, name)}=`;
   return (req.headers.cookie ?? "")
     .split(";")
@@ -91,13 +93,16 @@ function cookie(req: IncomingMessage, name: string): string | undefined {
     ?.slice(prefix.length);
 }
 
-const setCookie = (
+// `sameSite`: Lax for the one that must come back with someone another site
+// sends here (company-sign-in-http.ts).
+export const setCookie = (
   req: IncomingMessage,
   name: string,
   value: string,
-  seconds: number
+  seconds: number,
+  sameSite: "Lax" | "Strict" = "Strict"
 ): string =>
-  `${cookieName(req, name)}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${seconds}${secure(req) ? "; Secure" : ""}`;
+  `${cookieName(req, name)}=${value}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${seconds}${secure(req) ? "; Secure" : ""}`;
 
 // ---------- answers ----------
 
@@ -111,11 +116,11 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
     .end(JSON.stringify(value));
 };
 
-const empty = (res: ServerResponse, status: number): void => {
+export const empty = (res: ServerResponse, status: number): void => {
   res.writeHead(status, BASE_HEADERS).end();
 };
 
-function back(
+export function back(
   res: ServerResponse,
   to: string,
   cookies: readonly string[] = []
@@ -167,7 +172,13 @@ function show(
 ): void {
   const html = inLang(lang, () =>
     signInPage(
-      { brand: v.door.brand, error: o.error, lang, removed: o.removed },
+      {
+        brand: v.door.brand,
+        company: v.door.company,
+        error: o.error,
+        lang,
+        removed: o.removed,
+      },
       step
     )
   );

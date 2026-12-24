@@ -3,6 +3,7 @@ import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
+import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
@@ -41,6 +42,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
       SELECT hash, person_id, $2 FROM keys ON CONFLICT (hash) DO NOTHING`, [id, now])
 
   await forgetEmailOf(c, id)
+  await forgetCompanyAccount(c, id)
   await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
   await clearPersonalItems(db, id)
   // What the installation spent stays, without whom it was for.

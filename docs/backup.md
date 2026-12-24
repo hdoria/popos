@@ -130,7 +130,7 @@ Then set up backups on the new host. The copy doesn't bring them.
 
 Compose reads `settings.env`, so nothing there is used as the copy wrote it. The domain, the TLS mode, the limits, the language and the time zone are read, checked and written to a new file. A value that isn't one of those is replaced by the usual one, with a warning. The paths are this host's.
 
-From `server.env` it takes `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL`. It names any other setting it finds, for you to add by hand if it is yours. That includes the `TUCANO_SMTP_*` settings. No one's sign-in address comes back either: each person confirms theirs again after coming in with a link. The image is the one given with `--image` or built from this checkout, never the one the copy names. A `--dry-run` shows it.
+From `server.env` it takes `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL`. It names any other setting it finds, for you to add by hand if it is yours. That includes the `TUCANO_SMTP_*` settings. No one's sign-in address comes back either: each person confirms theirs again after coming in with a link. Nor does the [company's sign-in](server.md#signing-in-with-the-companys-account): the owner connects the provider again, and each person links their account. The image is the one given with `--image` or built from this checkout, never the one the copy names. A `--dry-run` shows it.
 
 ### Who gets in afterwards
 

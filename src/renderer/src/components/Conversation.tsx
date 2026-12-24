@@ -24,6 +24,7 @@ import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
+import { agentsMentioned, mentionedHandles } from '../../../shared/agents'
 import { asSaid, saidAt, type Run, type SkillChange } from '../../../shared/types'
 import { CUT, isWorkless, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
@@ -4555,13 +4556,27 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const options: { key: string; handle: string; agent?: Agent; person?: Person }[] = [...agentOptions.map((a) => ({ key: a.id, handle: a.handle, agent: a })), ...personOptions.map((x) => ({ key: x.person.id, handle: x.handle, person: x.person }))]
   const outsiders = mention && !pgChannel ? allAgents.filter((a) => !members.includes(a) && a.handle.startsWith(mention.query.toLowerCase())) : []
   const agentsOff = useAgentsOff()
-  // On PostgreSQL, in a DM with an agent that answers: the person may send this message's pictures and PDFs to it,
-  // only by choosing so, each message (src/shared/agent-files.ts). The server decides what goes; this only offers it.
-  const shareable = onPostgres() && isDm && agentsOff === undefined && !!members.length && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
-  // Consent belongs to the exact selection in this draft. A changed selection needs a new click.
-  const [approvedFiles, setApprovedFiles] = useState<typeof images>()
-  const shareFiles = shareable && images === approvedFiles
-  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable])
+  // On PostgreSQL, with an agent that answers: the person may send this message's pictures and PDFs to the agents it
+  // calls, only by choosing so, each message (src/shared/agent-files.ts). The server decides what goes; this only offers it.
+  const callsWith = (typed: string): Agent[] => {
+    if (isDm || plainPair || pair) {
+      return isDm ? members.slice(0, 1) : []
+    }
+    const handles = mentionedHandles(typed)
+    if (handles.length > 0) {
+      return agentsMentioned(handles, allAgents)
+    }
+    // Alone here, a channel's one agent is called without an @ (`called` in src/core/postgres/agent-replies.ts).
+    const pinned = calledOnly || typed.trim() === '' ? [] : members.filter(isTeam)
+    return pinned.length === 1 ? pinned : []
+  }
+  const callees = onPostgres() ? callsWith(text) : []
+  const calleeIds = callees.map((a) => a.id).join(' ')
+  const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => !isFile(a) || /\.pdf$/i.test(a.name))
+  // Consent belongs to the exact selection in this draft, and to whom it goes. Another selection or agent needs a new click.
+  const [approvedFiles, setApprovedFiles] = useState<{ items: typeof images; to: string }>()
+  const shareFiles = shareable && images === approvedFiles?.items && calleeIds === approvedFiles.to
+  useEffect(() => setApprovedFiles(undefined), [draft, images, shareable, calleeIds])
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
   // attachments, this place and this agent. Any change takes it back; a send that went clears the field, and it.
@@ -4615,8 +4630,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
     if (uploading || leaving) return
-    const share = shareFiles && draft.read().items === approvedFiles
     const now = draft.read()
+    const share = shareFiles && now.items === approvedFiles?.items && callsWith(now.text).map((a) => a.id).join(' ') === approvedFiles.to
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
     setMention(null)
@@ -4762,8 +4777,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           <AttachButton add={(files) => void addFiles(files)} />
           {shareable && (
             <label className="row" title={L('ui.postgresAgents.shareFilesHint')}>
-              <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? images : undefined)} />
-              <span className="composer__hint">{L('ui.postgresAgents.shareFiles', { name: members[0]?.name ?? L('ui.postgresAgents.theAgent') })}</span>
+              <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? { items: images, to: calleeIds } : undefined)} />
+              <span className="composer__hint">{L('ui.postgresAgents.shareFiles', { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}</span>
             </label>
           )}
           {docsOffered && (

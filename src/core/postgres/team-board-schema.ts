@@ -1,4 +1,4 @@
-// The tables in 0076_team_board.sql (team-board.ts). As in schema.ts, checks
+// The tables in 0077_team_board.sql (team-board.ts). As in schema.ts, checks
 // use PostgreSQL's spelling so the catalog test compares them exactly.
 import { sql } from "drizzle-orm";
 import {

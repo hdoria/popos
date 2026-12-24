@@ -139,7 +139,18 @@ let minute = START;
 beforeEach(() => {
   // Each a while after the one before, so what a page said there doesn't count here.
   minute += 60_000;
-  vi.useFakeTimers({ now: minute });
+  // Not the animation frames: here they are setTimeout, and gsap, which the page
+  // brings, would stop one kind of timer with the other's clear.
+  vi.useFakeTimers({
+    now: minute,
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
   typing.mockReset().mockResolvedValue(undefined);
   hide.mockReset().mockResolvedValue(undefined);
   send.mockReset().mockResolvedValue(undefined);
