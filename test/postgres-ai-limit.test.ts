@@ -134,6 +134,85 @@ const limitOf = async (page: Page): Promise<MonthlyLimit | undefined> => {
   return limit;
 };
 
+// The month as a sum, without a database: each statement adds or takes away
+// what it was given. `taking` runs while a call waits for its room.
+const sumOf = (taking = (): void => {}) => {
+  const month = { held: 0, tokens: 0 };
+  const pool = {
+    query: async (sql: string, [, tokens, held]: [string, number, number?]) => {
+      if (sql.startsWith("INSERT")) {
+        await Promise.resolve();
+        taking();
+        month.tokens += tokens;
+        month.held += tokens;
+      } else {
+        month.tokens -= tokens;
+        month.held -= held ?? 0;
+      }
+      return { rowCount: 1 };
+    },
+  };
+  // oxlint-disable-next-line no-unsafe-type-assertion -- all that `limited` asks of it
+  return { month, pool: pool as unknown as Pool };
+};
+
+describe("a call whose room took a while", () => {
+  it("isn't sent once what allowed it is over, and gives its room back", async () => {
+    let stands = true;
+    const still = vi.fn<() => Promise<boolean>>(
+      async () => await Promise.resolve(stands)
+    );
+    const { month, pool } = sumOf(() => {
+      stands = false;
+    });
+    const reply = giving(answered(7));
+    const service = limited({ model: "small", reply }, pool);
+    const ask = async (more: Partial<ReplyRequest>) =>
+      await service.reply({ ...request, ...more }, AbortSignal.timeout(20_000));
+    const unsent = { ok: false, reason: "unavailable", unsent: true };
+    await expect(ask({ still })).resolves.toStrictEqual(unsent);
+    expect(still).toHaveBeenCalledOnce();
+    // Nor is one that can't say whether it stands.
+    await expect(ask({ still: undefined })).resolves.toStrictEqual(unsent);
+    expect(reply).not.toHaveBeenCalled();
+    expect(month).toStrictEqual({ held: 0, tokens: 0 });
+  });
+
+  it("isn't sent once it was stopped, and gives its room back", async () => {
+    // By a key and by a subscription.
+    for (const more of [{}, { account: "a" }]) {
+      const stop = new AbortController();
+      const { month, pool } = sumOf(() => {
+        stop.abort();
+      });
+      const reply = giving(answered(7));
+      await expect(
+        limited({ ...more, model: "small", reply }, pool).reply(
+          request,
+          stop.signal
+        )
+      ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+      expect(reply).not.toHaveBeenCalled();
+      expect(month).toStrictEqual({ held: 0, tokens: 0 });
+    }
+  });
+
+  it("leaves a subscription to ask by itself, right before it sends", async () => {
+    const still = vi.fn<() => Promise<boolean>>(
+      async () => await Promise.resolve(false)
+    );
+    const reply = giving(answered(7));
+    const { month, pool } = sumOf();
+    await limited({ account: "a", model: "small", reply }, pool).reply(
+      { ...request, still },
+      AbortSignal.timeout(20_000)
+    );
+    expect(still).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledOnce();
+    expect(month).toStrictEqual({ held: 0, tokens: 7 });
+  });
+});
+
 describe("the room a call takes", () => {
   it("is all it may use: its words, its files and the longest answer", () => {
     expect(roomFor(request)).toBe(ROOM);
@@ -757,6 +836,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         limit: null,
         used: taken,
       });
+    }, 60_000);
+
+    it("sends nothing when its access ends while it waits for its room", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const agent = await agentOf(boss);
+      const dm = await boss.call<string>("openDm", { agentId: agent.id });
+      const lock = await sql.connect();
+      try {
+        await lock.query("BEGIN; LOCK TABLE ai_months");
+        await boss.call("sendMessage", { conversationId: dm, text: "Hello?" });
+        await waitFor("the wait for its room", async () => {
+          const { rows } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE relation = 'ai_months'::regclass AND NOT granted"
+          );
+          return rows.length > 0;
+        });
+        await sql.query(
+          "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1",
+          [dm]
+        );
+        await lock.query("COMMIT");
+      } finally {
+        lock.release(true);
+      }
+      await expect(last(s, dm)).resolves.toMatchObject({
+        reason: "revoked",
+        said: [],
+        status: "refused",
+      });
+      expect(s.calls).toStrictEqual([]);
+      await expect(used()).resolves.toBe(0);
+      await expect(held()).resolves.toBe(0);
     }, 60_000);
 
     it("counts what was used by conversations and people no longer here", async () => {

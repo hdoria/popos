@@ -111,6 +111,19 @@ async function giveBack(
   );
 }
 
+// Taking the room is a wait, outside the locks the call was made under: what
+// allowed it may be over by now. A subscription asks by itself, right before
+// its program starts (plan-service.ts).
+async function mayGo(
+  service: AgentService,
+  request: ReplyRequest,
+  signal: AbortSignal
+): Promise<boolean> {
+  const stands =
+    service.account !== undefined || (await request.still?.()) === true;
+  return stands && !signal.aborted;
+}
+
 // The same service, within the month's limit. `failed` hears of a count that
 // could not be kept: before a call, nothing is sent; after it, the call goes on
 // counting for all the room it took.
@@ -135,7 +148,13 @@ export function limited(
         failed?.(error);
         return { ok: false, reason: "unavailable", unsent: true };
       }
-      const outcome = await service.reply(request, signal);
+      const outcome: ReplyOutcome = (await mayGo(service, request, signal))
+        ? await service.reply(request, signal)
+        : {
+            ok: false,
+            reason: signal.aborted ? "timeout" : "unavailable",
+            unsent: true,
+          };
       const spent = used(outcome, room);
       const held = Math.max(0, spent - (outcome.tokens ?? 0));
       if (spent !== room || held !== room) {
