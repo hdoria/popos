@@ -558,7 +558,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0078: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0079: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -871,5 +871,6 @@ export const companyAccounts = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
+export { teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

@@ -17,8 +17,8 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   checkUpdates: (): void => ipcRenderer.send('server:update-check'),
   // Back to this computer's Tucano, on Settings › Servers: where it's lent to the server.
   openLending: (): void => ipcRenderer.send('server:lend'),
-  // The way back, in the page's own workspace menu: this computer's workspaces and the servers (names
-  // and ids only), told again when they change; where to go, picked there; and whether the page draws
+  // The way back, in the page's own workspace menu: this computer's workspaces and the servers
+  // (DesktopPlaces), told again when they change; where to go, picked there; and whether the page draws
   // it now (then the app's bar over it goes away). os: for the window's buttons, on a Mac, over the page.
   places: (): Promise<unknown> => ipcRenderer.invoke('server:places'),
   onPlaces: (cb: () => void): (() => void) => {
@@ -28,6 +28,8 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   },
   go: (place: unknown): void => ipcRenderer.send('server:go', place),
   own: (on: boolean): void => ipcRenderer.send('server:own', on),
+  // This server's workspace name and picture, for the other servers' pages to show it by.
+  face: (face: unknown): void => { ipcRenderer.send('server:face', face) },
   os: process.platform,
   installUpdate: (): void => ipcRenderer.send('server:update-install')
 })
