@@ -17,7 +17,7 @@ const env = { ...process.env, TUCANO_DATA: data, TUCANO_SEED: '1', TUCANO_FAKE_E
 const app = await electron.launch({ args: ['.'], env })
 const win = await app.firstWindow()
 await win.waitForSelector('.sidebar')
-await win.locator('.sidebar [aria-label="Settings"]').click()
+await win.locator('.rail__gear').click()
 await win.waitForSelector('.settings-groups__bar', { timeout: 20000 })
 await win.waitForTimeout(600)
 

@@ -16359,7 +16359,7 @@
       "count": 7
     },
     "react/button-has-type": {
-      "count": 5
+      "count": 4
     },
     "react/hook-use-state": {
       "count": 6
@@ -20415,19 +20415,16 @@
       "count": 2
     },
     "curly": {
-      "count": 26
+      "count": 25
     },
     "import/consistent-type-specifier-style": {
-      "count": 17
+      "count": 13
     },
     "no-nested-ternary": {
-      "count": 11
+      "count": 4
     },
     "no-sequences": {
-      "count": 3
-    },
-    "no-shadow": {
-      "count": 1
+      "count": 2
     },
     "no-use-before-define": {
       "count": 11
@@ -20445,7 +20442,7 @@
       "count": 1
     },
     "react/button-has-type": {
-      "count": 21
+      "count": 18
     },
     "react/jsx-handler-names": {
       "count": 1
@@ -20454,7 +20451,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 65
+      "count": 57
     },
     "typescript/no-misused-promises": {
       "count": 1
@@ -20466,7 +20463,7 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 38
+      "count": 34
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -22159,7 +22156,7 @@
       "count": 2
     },
     "react/button-has-type": {
-      "count": 15
+      "count": 13
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
@@ -22171,7 +22168,7 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 19
+      "count": 17
     },
     "typescript/no-non-null-assertion": {
       "count": 3
