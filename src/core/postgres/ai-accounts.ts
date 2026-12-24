@@ -82,6 +82,12 @@ interface Call {
 
 const PRIVATE: PlanAnswer = { ok: false, reason: "private" };
 
+// A sign-in, by the account it is to and who makes it.
+interface SigningIn {
+  account: string;
+  actorId: string;
+}
+
 // What a failure says of the account. The others say nothing of it.
 const TELLS: Partial<Record<PlanFailure, AiAccountState>> = {
   limit: "limited",
@@ -100,6 +106,8 @@ function nameOf(v: unknown): string {
   }
   return name;
 }
+
+const elsewhere = (): Refusal => new Refusal(L("core.ai.signInElsewhere"));
 
 // The page tries another name on its code alone, in any language.
 const nameTaken = (name: string): Refusal =>
@@ -212,6 +220,10 @@ export class PostgresAiAccounts {
   private readonly programs: PlanPrograms;
   private readonly o: AiAccountsOptions;
   private readonly calls = new Set<Call>();
+  // The last sign-in started, and the one that starts once its new account is
+  // written.
+  private last: SigningIn | undefined;
+  private next: SigningIn | undefined;
 
   constructor(pool: Pool, o: AiAccountsOptions) {
     this.pool = pool;
@@ -455,17 +467,51 @@ export class PostgresAiAccounts {
     const may = async (c: PoolClient): Promise<void> => {
       await administrator(c, actorId);
     };
-    await this.change(may, async (_c, db) => {
-      const made = await db
-        .insert(aiAccounts)
-        .values({ createdAt: now, id, name, owner: actorId, provider })
-        .onConflictDoNothing()
-        .returning({ id: aiAccounts.id });
-      if (made.length === 0) {
-        throw nameTaken(name);
+    const its = { account: id, actorId };
+    try {
+      await this.change(may, async (_c, db) => {
+        const made = await db
+          .insert(aiAccounts)
+          .values({ createdAt: now, id, name, owner: actorId, provider })
+          .onConflictDoNothing()
+          .returning({ id: aiAccounts.id });
+        if (made.length === 0) {
+          throw nameTaken(name);
+        }
+        this.makeRoom(its);
+        this.next = its;
+      });
+      return { id, signIn: this.start(actorId, { id, provider }) };
+    } finally {
+      if (this.next === its) {
+        this.next = undefined;
       }
-    });
-    return { id, signIn: this.start(actorId, { id, provider }) };
+    }
+  }
+
+  // One sign-in at a time in the whole server: each is a program beside the
+  // calls, for as long as a person takes at the provider's page. One's own
+  // gives way, since its page may be long closed. Someone else's doesn't, nor
+  // one whose code was given.
+  private makeRoom(its: SigningIn): void {
+    if (this.next !== undefined) {
+      throw elsewhere();
+    }
+    const { last } = this;
+    if (last === undefined || last.account === its.account) {
+      return;
+    }
+    const state = this.programs.signInNow(last.account)?.state;
+    if (state !== "preparing" && state !== "waiting") {
+      return;
+    }
+    if (
+      last.actorId !== its.actorId ||
+      this.programs.finishing(last.account) !== undefined
+    ) {
+      throw elsewhere();
+    }
+    this.programs.cancel(last.account);
   }
 
   // Another sign-in to an account there is. What it has goes on answering until
@@ -475,12 +521,14 @@ export class PostgresAiAccounts {
     if (this.programs.finishing(id) !== undefined) {
       throw new Refusal(L("core.ai.accountBusy"));
     }
+    this.makeRoom({ account: id, actorId });
     return this.start(actorId, account);
   }
 
   // What is made is kept as asked for by whoever started it, now.
   private start(actorId: string, account: PlanAccount): AiSignIn {
     const askedAt = Date.now();
+    this.last = { account: account.id, actorId };
     return this.programs.signIn(account, {
       ended: () => {
         this.o.changed?.();

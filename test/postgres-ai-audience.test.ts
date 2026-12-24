@@ -178,9 +178,7 @@ class Programs implements PlanPrograms {
 
   signInNow = vi.fn<PlanPrograms["signInNow"]>(() => ({
     attempt: "attempt",
-    state: "waiting",
-    url: "https://claude.ai/fixture",
-    userCode: "ABCD-1234",
+    state: "done",
   }));
 }
 
@@ -626,6 +624,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(refusal(refused())).resolves.toBe(notYours);
       }
       expect(programs.code).not.toHaveBeenCalled();
+      programs.signInNow.mockReturnValueOnce({
+        attempt: "attempt",
+        state: "waiting",
+        url: "https://claude.ai/fixture",
+        userCode: "ABCD-1234",
+      });
       await expect(
         accounts.signInNow(ana, { attempt: "attempt", id })
       ).resolves.toMatchObject({
