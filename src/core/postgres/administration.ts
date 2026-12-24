@@ -80,6 +80,8 @@ export interface Effects {
   invitesRevoked: string[]
   // What a suspension stopped, for the server to end what is still under way.
   stopped?: Stopped
+  // Whoever left or was removed had routines on: they are off now, in the channels others read too.
+  routinesOff?: true
   // The subscriptions that went with their person, for the server to sign out of.
   accounts?: PlanAccount[]
 }
@@ -801,7 +803,7 @@ export class PostgresAdministration {
     const removed = await c.query("UPDATE people SET removed_at = $2, suspended_at = NULL, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
     if (!removed.rowCount) refuse('not-found')
     // Shared routines stay in the channel. An administrator must take over before they run again.
-    await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1', [personId])
+    const off = await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1 AND enabled', [personId])
     // Keep the membership rows for the historical limits. The remaining readers need a new
     // list even when the departing person did not look after the channel.
     const { rows } = await c.query<{ id: string; keeper: boolean }>(
@@ -832,6 +834,7 @@ export class PostgresAdministration {
     return {
       notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
       ...(accounts.length ? { accounts } : {}),
+      ...((off.rowCount ?? 0) > 0 ? { routinesOff: true as const } : {}),
       ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),
       ...(Object.keys(keeperMessages).length ? { keeperMessages } : {})
     }

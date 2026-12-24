@@ -129,7 +129,7 @@ Memory usually runs out first: 14 installations at the starting limits may use 2
 { "default-address-pools": [{ "base": "10.201.0.0/16", "size": 24 }] }
 ```
 
-The proxy keeps no access log. Its error log leaves out what comes after `?` in an address, since pairing and invitation links carry their codes there.
+The proxy keeps no access log. Its error log leaves out what comes after `?` in an address, and the `Referer` header with the page the request came from, since pairing and invitation links carry their codes there. An older installation gets this the next time `new-client` runs on its host.
 
 If something else already uses ports 80 and 443, create `<root>/_proxy/settings.env` before the first run. Let's Encrypt still has to reach the domain on port 80 or 443.
 
