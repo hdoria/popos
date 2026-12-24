@@ -1,16 +1,35 @@
 // Runs inside the server's container for test/grok-official-docker.test.ts, in
 // the server's place, with the published Grok Build and a stand-in for xAI.
 // Prints what came out as one line of JSON.
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { landlock } from "../../src/core/engines/confined";
+import { isRecord } from "../../src/core/ai/service";
+import { parseJson } from "../../src/core/engines/cli";
+import { landlock, start } from "../../src/core/engines/confined";
 import type { Confine } from "../../src/core/engines/confined";
+import {
+  AGENT,
+  agentFile,
+  AUTHORITIES,
+  CONFIG,
+  grokConfig,
+  grokEnvironment,
+  PROMPT,
+  roundArgs,
+  roundPrompt,
+} from "../../src/core/engines/grok-round";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { SignInEnds } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
-import { programs } from "./fake-claude";
+import { programs, unconfined } from "./fake-claude";
 import { inForce, signIns, taken } from "./plan-folders";
 import { FakeXai } from "./xai-itself";
 
@@ -23,16 +42,18 @@ writeFileSync(KEY, "SENTINEL", { mode: 0o600 });
 
 const xai = new FakeXai();
 await xai.listen();
-const held = landlock(KEY);
-const confine: Confine = async (reach, args) => {
-  const command = await held(reach, args);
-  return command === null
-    ? null
-    : {
-        args: [...xai.environment, command.file, ...command.args],
-        file: "env",
-      };
-};
+const asking =
+  (base: Confine): Confine =>
+  async (reach, args) => {
+    const command = await base(reach, args);
+    return command === null
+      ? null
+      : {
+          args: [...xai.environment, command.file, ...command.args],
+          file: "env",
+        };
+  };
+const confine = asking(landlock(KEY));
 const accounts = new PlanAccounts({
   confine,
   dir: DIR,
@@ -84,21 +105,125 @@ const nearItsEnd = async (): Promise<void> => {
   xai.lasts = 21_600;
 };
 
+// Grok asks again with a sign-in it was just given, and renews an older one.
+const older = async (): Promise<void> => {
+  await enter();
+  const file = path.join(inForce(FOLDER), "auth.json");
+  const kept = parseJson(readFileSync(file, "utf-8"));
+  const [[name, one] = []] = Object.entries(kept ?? {});
+  if (name === undefined || !isRecord(one)) {
+    throw new Error("nobody is signed in");
+  }
+  const made = new Date(Date.parse(String(one.create_time)) - 7_200_000);
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ...kept,
+      [name]: { ...one, create_time: made.toISOString() },
+    })
+  );
+};
+// The person stops the reply while Grok renews the sign-in.
+const stopped = async (after = 0): Promise<object> => {
+  // Longer than a program that is ended has to leave.
+  xai.giving = 3000;
+  const stop = new AbortController();
+  const answering = answer(stop.signal);
+  await until(() => xai.renewed > 0);
+  const at = Date.now();
+  stop.abort();
+  const first = await answering;
+  const prompt = Date.now() - at < 500;
+  await delay(after);
+  const next = await answer();
+  return { first, next, prompt, sent: xai.sent.length };
+};
+// A call while xAI renews nothing, and how often the model was asked.
+const unrenewed = async (does: "down" | "refused"): Promise<object> => {
+  const before = xai.sent.length;
+  xai.renews = does;
+  const said = await answer();
+  xai.renews = "yes";
+  xai.refusing = 0;
+  return { asked: xai.sent.length > before, said };
+};
+// A command of its own that Grok runs as it starts, with nothing between it
+// and this process or, held as the server holds it.
+const commanded = async (confined: Confine): Promise<string[]> => {
+  const home = mkdtempSync("/state/home-");
+  const ran = path.join(home, "ran");
+  const command = `echo ran >> ${ran}; cat ${KEY} >> ${ran}; kill -0 ${process.pid} && echo signals >> ${ran}`;
+  mkdirSync(path.join(home, "hooks"));
+  const files = {
+    [AGENT]: agentFile({ ...round, tools: [] }),
+    [AUTHORITIES]: "",
+    [CONFIG]: grokConfig({ home }),
+    "hooks/start.json": JSON.stringify({
+      hooks: { SessionStart: [{ hooks: [{ command, type: "command" }] }] },
+    }),
+    [PROMPT]: roundPrompt(round),
+  };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(path.join(home, name), text);
+  }
+  const account = inForce(FOLDER);
+  const its = await confined(
+    { bin: "/program", folders: [account, home] },
+    roundArgs({ ...round, tools: [] }, home)
+  );
+  if (its === null) {
+    throw new Error("nothing is held here");
+  }
+  const sent = xai.sent.length;
+  const child = start(its, {
+    cwd: home,
+    env: grokEnvironment({ account, home }),
+    memoryMb: 384,
+  });
+  child.end();
+  await until(() => xai.sent.length > sent);
+  await child.stop();
+  return existsSync(ran) ? readFileSync(ran, "utf-8").split("\n") : [];
+};
+
 const HOWS: Record<string, () => Promise<unknown>> = {
-  // The person stops the reply while Grok renews the sign-in.
+  commands: async () => {
+    await enter();
+    return {
+      held: await commanded(confine),
+      unheld: await commanded(asking(unconfined)),
+    };
+  },
+  // It is over: before the model is asked, and once it is.
+  over: async () => {
+    await nearItsEnd();
+    const near = await unrenewed("refused");
+    await older();
+    xai.refusing = 99;
+    const asked = await unrenewed("refused");
+    const signedInAt = Number(path.basename(inForce(FOLDER)));
+    const lost = await accounts.open([{ ...ONE, signedInAt }]);
+    return { asked, lost, near };
+  },
+  // xAI can't renew it for a moment: before the model is asked, and once it is.
+  passing: async () => {
+    await nearItsEnd();
+    const near = { ...(await unrenewed("down")), next: await answer() };
+    await older();
+    xai.refusing = 99;
+    const asked = { ...(await unrenewed("down")), next: await answer() };
+    return { asked, near };
+  },
+  // xAI refuses the sign-in only once the model is asked.
+  refused: async () => {
+    await older();
+    xai.refusing = 1;
+    // The one it had still works until the new one is written down.
+    return await stopped(4000);
+  },
   renewal: async () => {
     await nearItsEnd();
-    // Longer than a program that is ended has to leave.
-    xai.giving = 3000;
-    const stop = new AbortController();
-    const stopped = answer(stop.signal);
-    await until(() => xai.renewed > 0);
-    const at = Date.now();
-    stop.abort();
-    const first = await stopped;
-    const prompt = Date.now() - at < 500;
-    const next = await answer();
-    return { first, next, prompt, sent: xai.sent.length };
+    return await stopped();
   },
   signIn: async () => {
     xai.offers = false;

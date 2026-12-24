@@ -122,6 +122,10 @@ export class FakeXai {
   // seconds.
   giving = 0;
   lasts = 21_600;
+  // How many of the next questions to the model it refuses the sign-in of, and
+  // what it does when asked to renew one.
+  refusing = 0;
+  renews: "yes" | "refused" | "down" = "yes";
   // Those it gave at its page, and those it renewed: each one once, for the
   // one it gave last.
   given = 0;
@@ -189,7 +193,19 @@ export class FakeXai {
     };
     this.asked.push(asked);
     if (asked.method === "POST" && isModels(asked.url)) {
+      if (this.refusing > 0) {
+        this.refusing -= 1;
+        res
+          .writeHead(401, { "content-type": "application/json" })
+          .end('{"code":"unauthenticated","error":"No such sign-in"}');
+        return;
+      }
       calls(res);
+      return;
+    }
+    const renewing = asked.body.includes("grant_type=refresh_token");
+    if (renewing && this.renews === "down") {
+      res.writeHead(503).end();
       return;
     }
     const body = asked.url.endsWith("/oauth2/token")
@@ -210,7 +226,10 @@ export class FakeXai {
     const asked = new URLSearchParams(body);
     if (asked.get("grant_type") === "refresh_token") {
       // As xAI would: the one it gave last, and only that.
-      if (asked.get("refresh_token") !== this.latest) {
+      if (
+        this.renews === "refused" ||
+        asked.get("refresh_token") !== this.latest
+      ) {
         return { error: "invalid_grant" };
       }
       this.renewed += 1;
