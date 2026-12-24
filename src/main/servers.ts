@@ -32,10 +32,10 @@ interface Saved {
 // draws the way back in its own workspace menu says so (own), and then fills the window: an older
 // server's page, or one that isn't drawn yet (it doesn't answer, it's still loading), keeps the bar.
 export const BAR = 40
-// Where a Mac's window buttons go: in the middle of the bar, or of the page's own header, 60 px tall
-// (--head-h in completo.css), when the page fills the window.
+// Where a Mac's window buttons, 14 px tall, go: in the middle of the bar, or of the page's own header when the page fills
+// the window. That one is 60 px tall (--head-h in completo.css) and grows with the page's zoom.
 export const BUTTONS_IN_BAR = { x: 16, y: 12 }
-const BUTTONS_IN_PAGE = { x: 16, y: 23 }
+const buttonsInPage = (zoom: number): { x: number; y: number } => ({ x: 16, y: Math.round(30 * zoom) - 7 })
 // How long a server's page may wait for the server's first answer before it's taken as not loading.
 const HANG_MS = 15_000
 
@@ -162,7 +162,16 @@ export class Servers {
   // A server's page draws the way back in its own menu (on), or stopped (its menu is gone: the
   // first run's screens, a page going away). The bar comes back the moment it stops.
   own(id: string, on: boolean): void {
-    if (this.owned.has(id) === on || !this.views.has(id)) return
+    if (!this.views.has(id)) {
+      return
+    }
+    if (this.owned.has(id) === on) {
+      // Said again when the page's zoom changes: the buttons go with its header.
+      if (on && this.active === id) {
+        this.place()
+      }
+      return
+    }
     // A page that doesn't say how it shows is from an older server, with no way to the app's own page: the bar has it.
     if (on && !this.faces.has(id)) {
       return
@@ -279,7 +288,7 @@ export class Servers {
     const view = this.active ? this.views.get(this.active) : undefined
     const fills = !!view && this.owned.has(this.active!)
     if (process.platform === 'darwin') {
-      win.setWindowButtonPosition(fills ? BUTTONS_IN_PAGE : BUTTONS_IN_BAR)
+      win.setWindowButtonPosition(fills ? buttonsInPage(view.webContents.getZoomFactor()) : BUTTONS_IN_BAR)
     }
     if (!view) return void win.setTitle(PRODUCT.displayName)
     const { width, height } = win.getContentBounds()

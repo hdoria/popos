@@ -15920,7 +15920,7 @@
   },
   "src/main/servers.ts": {
     "curly": {
-      "count": 65
+      "count": 64
     },
     "import/consistent-type-specifier-style": {
       "count": 3

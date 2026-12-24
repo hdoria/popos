@@ -280,6 +280,8 @@ ipcMain.on('server:go', (e, raw: unknown) => {
   if (place?.kind === 'server') void servers.show(place.id).catch(console.error)
   if (place?.kind === 'connect') {
     servers.showLocal()
+    // The server's page had the keyboard, and it's gone.
+    mainWindow?.webContents.focus()
   }
 })
 // On a Mac, a server's page that draws the way back itself (its workspace menu is on screen) fills the window, with

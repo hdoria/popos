@@ -223,8 +223,21 @@ try {
   await until('on screen after a restart', () => page.evaluate(() => document.body.classList.contains('on-server')))
   const reopened = await until('the server page', () => serverView(app))
   await until('signed in after a restart', async () => signedIn() > again && (await inView(app, reopened, "document.getElementById('ok')?.textContent")) === 'signed in')
-  await page.click('#back')
   ok('opens the saved server again after a restart')
+
+  // Focus itself can't be read here: the app runs behind the others, and Playwright says every page has it.
+  /** @type {import('playwright').ElectronApplication} */
+  const restarted = app
+  await restarted.evaluate(({ BrowserWindow }) => {
+    const [win] = BrowserWindow.getAllWindows()
+    win.webContents.focus = () => {
+      win.setTitle('focused')
+    }
+  })
+  await inView(app, reopened, "window.tucanoDesktop.go({ kind: 'connect' })")
+  await page.waitForSelector('body:not(.on-server)')
+  await until('the keyboard there', async () => await restarted.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle() === 'focused'))
+  ok("goes to the connection page from the server's own page, with the keyboard")
 
   const id = JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8'))[0].id
   await page.click('#servers li button:last-of-type')

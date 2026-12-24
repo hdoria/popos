@@ -40,6 +40,8 @@ function useWindowButtons(over: boolean): void {
     const gone = new AbortController()
     const fit = (): void => {
       root.style.setProperty('--buttons-w', `${(90 * window.innerWidth) / window.outerWidth}px`)
+      // The app centres the buttons in the header, which grows with the zoom.
+      window.tucano.places?.own(true)
     }
     if (over) {
       root.dataset.os = 'mac'
