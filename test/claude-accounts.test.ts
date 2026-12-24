@@ -914,6 +914,22 @@ describe.runIf(unix)("signing in", () => {
     }
   });
 
+  it("is over when the folder of the one before can't be deleted", async () => {
+    await signIn(ONE, `${GOOD}one`);
+    const kept = path.join(inForce(folderOf(ONE)), "kept");
+    mkdirSync(kept);
+    writeFileSync(path.join(kept, "file"), "");
+    chmodSync(kept, 0o500);
+    try {
+      await signIn(ONE, `${GOOD}two`);
+      expect(host.signInNow(ONE)).toBeUndefined();
+      expect(host.finishing(ONE)).toBeUndefined();
+      expect(existsSync(kept)).toBeTruthy();
+    } finally {
+      chmodSync(kept, 0o700);
+    }
+  });
+
   it("doesn't wait for a sign-out it takes no part in", async () => {
     await host.close();
     const reached = new Gate();

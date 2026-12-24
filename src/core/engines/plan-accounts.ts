@@ -483,7 +483,7 @@ export class PlanAccounts {
       return { lost: error };
     }
     if (placed?.old !== undefined) {
-      await this.folders.drop(placed.old);
+      await this.dropped(placed.old);
     }
     return { signed: o.signed };
   }
@@ -497,6 +497,11 @@ export class PlanAccounts {
     } catch {
       // Nothing to sign out of, or to sign out with.
     }
+    await this.dropped(folder);
+  }
+
+  // Never rejects: a sign-in is over whether or not its folder could go.
+  private async dropped(folder: string): Promise<void> {
     try {
       await this.folders.drop(folder);
     } catch {

@@ -118,7 +118,7 @@ The owner and administrators connect Claude, ChatGPT and Grok subscriptions in *
 
 Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
 
-The server has one sign-in under way at a time, since each keeps a program running until the person is done. While someone signs in to another subscription, connecting one or signing in again is refused with a note to try later. A sign-in left open ends by itself 10 minutes after its page is shown. Whoever starts a second one leaves their own first one.
+The server has one sign-in under way at a time, since each keeps a program running until the person is done. While someone signs in to another subscription, connecting one or signing in again is refused with a note to try later. A sign-in left open ends by itself 10 minutes after its page is shown. The first one with a provider may take up to 15 minutes more, while its program is fetched. Whoever starts a second one leaves their own first one.
 
 ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
