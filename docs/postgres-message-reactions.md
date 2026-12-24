@@ -38,7 +38,7 @@ Uma reação que um dia sair da lista continua nas mensagens que já a têm, dep
 
 ## No banco
 
-A migração `0068_message_reactions.sql` cria a tabela `message_reactions`, com uma linha por mensagem, pessoa e reação. As linhas saem do banco junto com a mensagem.
+A migração `0069_message_reactions.sql` cria a tabela `message_reactions`, com uma linha por mensagem, pessoa e reação. As linhas saem do banco junto com a mensagem.
 
 As páginas usam `react`, com a mensagem, a reação e se ela fica ou sai.
 

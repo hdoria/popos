@@ -369,8 +369,11 @@ describe.skipIf(!ready)('channels and pairs in the browser on PostgreSQL', () =>
     expect(ownerWatch.methods).toContain('createChannel')
 
     // Restarted: the phone comes back with its channel and its conversation, and the owner still without it.
+    // Both pages start over by themselves, and that would cut short a `goto` of the test at that moment.
+    const startedOver = Promise.all([caio.waitForEvent('domcontentloaded'), owner.waitForEvent('domcontentloaded')])
     await stop()
     await start()
+    await startedOver
     await caio.goto(`${url()}/`)
     await caio.locator(FIELD).waitFor()
     await caio.locator('.mobile-nav').click()

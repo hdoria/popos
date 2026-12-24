@@ -498,7 +498,9 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
       expect((await rpc(ownerKey, ownerPage.id, '{}', { origin: 'https://elsewhere.example' })).status).toBe(403)
       expect((await fetch(`${origin(server)}/events`, { headers: { ...headers(ownerKey), origin: 'https://elsewhere.example' } })).status).toBe(403)
       expect((await rpc(ownerKey, ownerPage.id, 'not json')).status).toBe(400)
-      // Past RPC_MAX_BODY (8 MB of text and the base64 of a message's files, src/server/postgres-chat.ts).
+      // Past what the call may carry: 8 MB of text, and the base64 of a message's files where they go (src/server/rpc-body.ts).
+      const words = await rpc(ownerKey, ownerPage.id, JSON.stringify({ id: 8, method: 'markRead', params: { conversationId: ROOM, more: 'x'.repeat(9 * 1024 * 1024) } }))
+      expect(words.status).toBe(413)
       expect((await rpc(ownerKey, ownerPage.id, JSON.stringify({ id: 9, method: 'sendMessage', params: { conversationId: ROOM, text: 'x'.repeat(23 * 1024 * 1024) } }))).status).toBe(413)
       expect((await fetch(`${origin(server)}/viewing?c=${ownerPage.id}`, { method: 'POST', headers: headers(ownerKey), body: 'x'.repeat(8 * 1024) })).status).toBe(413)
       // Signed out, nothing.

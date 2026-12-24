@@ -92,6 +92,9 @@ describe('Claude Code stream', () => {
     expect(args[args.indexOf('--tools') + 1]).toBe('')
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
     expect(args[args.indexOf('--system-prompt') + 1]).toBe('x')
+    const at = args.indexOf('--system-prompt')
+    const fromFile = claudeArgs({ model: 'sonnet', effort: 'medium', system: { file: '/run/system.txt' } })
+    expect(fromFile).toStrictEqual(args.toSpliced(at, 2, '--system-prompt-file', '/run/system.txt'))
     expect(args).not.toContain('--bare')
   })
 

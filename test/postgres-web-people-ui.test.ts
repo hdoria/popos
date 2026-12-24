@@ -33,14 +33,14 @@ interface Watch {
   methods: Set<string>
   failed: string[]
   errors: string[]
-  // While this person's access changes. The server retires their pages' lines at the commit, and a call already on its
-  // way to one is answered 410 (postgres-chat.ts): the page starts again and asks for everything anew. At any other
-  // moment a 410 is a failure.
-  accessChanging: boolean
+  // While this page's line goes away: the person's access changes and the server retires it at the commit, or the
+  // server restarts. A call on the old line is answered 410 (postgres-chat.ts): the page starts again and asks for
+  // everything anew. At any other moment a 410 is a failure.
+  lineChanging: boolean
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [], accessChanging: false }
+  const w: Watch = { methods: new Set(), failed: [], errors: [], lineChanging: false }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -48,11 +48,22 @@ function watch(page: Page): Watch {
   })
   page.on('response', (r) => {
     const path = new URL(r.url()).pathname
-    const retired = r.status() === 410 && path === '/rpc' && w.accessChanging
+    const retired = r.status() === 410 && path === '/rpc' && w.lineChanging
     if (r.status() >= 400 && path !== '/favicon.ico' && !retired) w.failed.push(`${r.status()} ${path}`)
   })
   page.on('pageerror', (e) => w.errors.push(e.message))
   return w
+}
+
+// `change` ends once every one of these pages has started again.
+async function whileLinesChange(watches: Watch[], change: () => Promise<void>): Promise<void> {
+  for (const w of watches) {
+    w.lineChanging = true
+  }
+  await change()
+  for (const w of watches) {
+    w.lineChanging = false
+  }
 }
 
 describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
@@ -283,12 +294,12 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await editor.locator('select').selectOption('picked')
     await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).check()
     const saveSelection = async (): Promise<void> => {
-      memberWatch.accessChanging = true
-      const refreshed = member.waitForEvent('domcontentloaded')
-      await editor.getByRole('button', { name: 'Salvar' }).click()
-      await editor.waitFor({ state: 'hidden' })
-      await refreshed
-      memberWatch.accessChanging = false
+      await whileLinesChange([memberWatch], async () => {
+        const refreshed = member.waitForEvent('domcontentloaded')
+        await editor.getByRole('button', { name: 'Salvar' }).click()
+        await editor.waitFor({ state: 'hidden' })
+        await refreshed
+      })
       await member.locator(FIELD).waitFor()
     }
     await saveSelection()
@@ -486,14 +497,20 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     for (const page of [owner, member]) await showsPicture(page)
     expect(await pictureRow(member).count()).toBe(0)
 
-    // After a restart, both come back with their own theme and the shared picture.
-    await stop()
-    await start()
-    for (const page of [owner, member]) {
-      await page.reload()
-      await card(page, 'Seu acesso').waitFor()
-      await showsPicture(page)
-    }
+    // After a restart, both come back with their own theme and the shared picture. The other two pages
+    // start over by themselves. Until then a page can still ask on its old line, for example to read
+    // again an inbox that the restart cut short, and the new server answers 410.
+    await whileLinesChange([ownerWatch, memberWatch, adminWatch, phoneWatch], async () => {
+      const startedOver = Promise.all([adminPage.waitForEvent('domcontentloaded'), phone.waitForEvent('domcontentloaded')])
+      await stop()
+      await start()
+      for (const page of [owner, member]) {
+        await page.reload()
+        await card(page, 'Seu acesso').waitFor()
+        await showsPicture(page)
+      }
+      await startedOver
+    })
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
 

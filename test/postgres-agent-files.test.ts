@@ -12,6 +12,8 @@ import type { Pool } from 'pg'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
+import { PostgresChannels } from '../src/core/postgres/channels'
+import { FILES_RULE } from '../src/core/postgres/files-note'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
@@ -32,6 +34,7 @@ const image = (name: string, data = PNG) => ({ name, mime: 'image/png', data: b6
 const file = (name: string, data: Buffer) => ({ name, data: b64(data) })
 
 interface Body {
+  instructions: string
   input: { role: string; content: string | { type: string; text?: string; image_url?: string; filename?: string; file_data?: string }[] }[]
 }
 
@@ -72,7 +75,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
       await wired.replies.idle()
       await wired.chat.idle()
     }
-    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), settle, ...wired }
+    return { pool, people: new PostgresPeople(pool), admin: new PostgresAdministration(pool), channels: new PostgresChannels(pool, wired.chat), settle, ...wired }
   }
   type Server = Awaited<ReturnType<typeof server>>
   let n = 0
@@ -111,17 +114,18 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
 
-  it('sends nothing but text unless the person asks, and then only this message’s pictures and PDFs', async () => {
+  it('sends no file unless the person asks, and then only this message’s pictures and PDFs', async () => {
     const fake = fakeService()
     const s = await server(alpha, { service: fake.service })
     const ana = await newcomer(s)
     const agent = await s.agents.create(FIXTURE.owner, { name: 'Reader', handle: 'reader' })
     const dm = await s.agents.openDm(ana, agent.id)
 
-    // Off by default: the picture stays in the chat, the agent gets the words alone.
+    // Off by default: the picture stays in the chat, and the agent gets the words and that there was one.
     await send(s, ana, { conversationId: dm.id, text: 'an old picture, just for the record', images: [image('old.png', OLD_PNG)] })
     await s.settle()
-    expect(fake.bodies[0]!.input.at(-1)).toEqual({ role: 'user', content: 'an old picture, just for the record' })
+    expect(fake.bodies[0]!.input.at(-1)).toEqual({ role: 'user', content: "an old picture, just for the record\n[Came with this message, and you can't open: 1 picture]" })
+    expect(fake.bodies[0]!.instructions).toContain(FILES_RULE)
     expect(fake.raw[0]).not.toContain(b64(OLD_PNG))
     expect((await replyOf(await lastRequest(dm.id)))?.shares_files).toBe(false)
 
@@ -134,7 +138,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     const turn = body.input.at(-1)!
     expect(turn.role).toBe('user')
     expect(turn.content).toEqual([
-      { type: 'input_text', text: 'what do these say?' },
+      { type: 'input_text', text: "what do these say?\n[Came with this message, and you can't open: 1 text file]" },
       { type: 'input_image', image_url: `data:image/png;base64,${b64(PNG)}`, detail: 'auto' },
       { type: 'input_file', filename: 'document-2.pdf', file_data: `data:application/pdf;base64,${b64(PDF)}` }
     ])
@@ -149,11 +153,70 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     expect(fake.bodies).toHaveLength(2)
     expect(await refusal(send(s, ana, { conversationId: dm.id, text: 'what do these say?', images: [image('photo.png')], files: [file('invoice.pdf', PDF), file('notes.txt', Buffer.from('plain notes'))], clientId: 'send-1' }))).toBe(L('core.postgresChat.sendConflict'))
 
-    // The next message, without asking, sends none of them again.
+    // The next message, without asking, sends none of them again. Those it read, it isn't told it can't open.
     await send(s, ana, { conversationId: dm.id, text: 'thanks' })
     await s.settle()
+    expect(fake.bodies[2]!.input.map((t) => t.content)).toContain("what do these say?\n[Came with this message, and you can't open: 1 text file]")
     expect(fake.raw[2]).not.toContain(b64(PNG))
     expect(fake.raw[2]).not.toContain(b64(PDF))
+  }, 60_000)
+
+  it('tells an agent of the files it was to get when that call failed, and never of the ones it read, in another attempt', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Again', handle: 'again' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    await send(s, ana, { conversationId: dm.id, text: 'read this', files: [file('invoice.pdf', PDF)], shareFiles: true })
+    await s.settle()
+    const request = await lastRequest(dm.id)
+    const { rows: [first] } = await sql.query<{ id: string }>('SELECT id FROM agent_replies WHERE request_id = $1', [request])
+
+    // The answer was cut: it goes on from what it read.
+    await sql.query('UPDATE agent_replies SET truncated = true WHERE id = $1', [first!.id])
+    await s.replies.continue(ana, first!.id)
+    await s.settle()
+    expect(fake.raw).toHaveLength(2)
+    expect(fake.raw[1]).toContain('read this')
+    expect(fake.raw[1]).not.toContain("can't open")
+
+    // No answer came of the call that had the file: the next attempt goes without it, and says so.
+    await sql.query('DELETE FROM agent_replies WHERE parent_reply_id = $1', [first!.id])
+    await sql.query("UPDATE agent_replies SET status = 'failed', reason = 'unavailable', truncated = false WHERE id = $1", [first!.id])
+    await s.replies.retry(ana, first!.id)
+    await s.settle()
+    expect(fake.raw).toHaveLength(3)
+    expect(fake.raw[2]).not.toContain(b64(PDF))
+    expect(fake.bodies[2]!.input.map((t) => t.content)).toContain("read this\n[Came with this message, and you can't open: 1 PDF]")
+  }, 60_000)
+
+  it('tells the agent how many files of each kind came with a message in a channel, and never their names', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    await s.agents.create(FIXTURE.owner, { name: 'Clerk', handle: 'clerk' })
+    const conversationId = await s.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-told', people: [ana] })
+    const person = await s.people.person(ana)
+
+    // Nothing to tell: neither the line nor the rule.
+    await send(s, ana, { conversationId, text: '@clerk hello' })
+    await s.settle()
+    expect(fake.raw[0]).not.toContain("can't open")
+
+    // Files on their own call no agent, and the next one that is called hears of them.
+    await send(s, ana, { conversationId, text: '', images: [image('secret plan.png'), image('another.png')], files: [file('invoice.pdf', PDF), file('table.csv', Buffer.from('a,b\n1,2'))] })
+    await s.settle()
+    expect(fake.raw).toHaveLength(1)
+    await send(s, ana, { conversationId, text: '@clerk what does it say?', files: [file('notes.txt', Buffer.from('plain notes'))] })
+    await s.settle()
+    expect(fake.bodies[1]!.instructions).toContain(FILES_RULE)
+    expect(fake.bodies[1]!.input.slice(-2)).toStrictEqual([
+      { role: 'user', content: `${person!.name}: [Came with this message, and you can't open: 2 pictures, 1 PDF, 1 CSV file]` },
+      { role: 'user', content: `${person!.name}: @clerk what does it say?\n[Came with this message, and you can't open: 1 text file]` }
+    ])
+    for (const kept of ['secret plan', 'another.png', 'invoice', 'table.csv', 'notes.txt', 'plain notes', b64(PNG), b64(PDF)]) {
+      expect(fake.raw[1]).not.toContain(kept)
+    }
   }, 60_000)
 
   it('refuses the choice outside a DM, without words, with nothing to send, or over the limits, writing nothing', async () => {

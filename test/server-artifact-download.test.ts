@@ -3,7 +3,7 @@
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { AttachmentFile } from '../src/core/postgres/history'
+import type { AttachmentDetails, AttachmentFile } from '../src/core/postgres/history'
 import { isAttachmentPath, serveAttachment } from '../src/server/postgres-attachments'
 import { attachment } from '../src/server/guard'
 
@@ -12,20 +12,23 @@ const PICTURE = '183d08c8-c908-4afc-a460-21718c0c9d6c'
 const OTHER = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 const DOCX = 'Report.docx'
 const ACCENTED = 'relatório (png alta).png'
+const stored = (file: Omit<AttachmentDetails, 'size'>, text: string): AttachmentFile => ({ ...file, size: Buffer.byteLength(text), data: Buffer.from(text) })
 const files = new Map<string, AttachmentFile>([
-  [ID, { name: DOCX, kind: 'file', mime: 'application/octet-stream', data: Buffer.from('PK docx bytes') }],
-  [PICTURE, { name: ACCENTED, kind: 'image', mime: 'image/png', data: Buffer.from('png bytes') }],
-  [OTHER, { name: 'secret.txt', kind: 'text', mime: 'text/plain', data: Buffer.from('not yours') }]
+  [ID, stored({ name: DOCX, kind: 'file', mime: 'application/octet-stream' }, 'PK docx bytes')],
+  [PICTURE, stored({ name: ACCENTED, kind: 'image', mime: 'image/png' }, 'png bytes')],
+  [OTHER, stored({ name: 'secret.txt', kind: 'text', mime: 'text/plain' }, 'not yours')]
 ])
 const member = { id: 'bia', name: 'Bia', role: 'member', about: '' } as const
 let server: Server
 let base: string
 let allowed = true
+// The attachments whose bytes were read.
+let read: string[] = []
 
 // The raw path goes out as written: fetch would tidy `..` away before the server ever saw it.
-const get = (path: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> =>
+const get = (path: string, method = 'GET'): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> =>
   new Promise((resolve, reject) => {
-    const req = request(`${base}${path}`, { path }, (res) => {
+    const req = request(`${base}${path}`, { path, method }, (res) => {
       const parts: Buffer[] = []
       res.on('data', (c: Buffer) => parts.push(c))
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(parts) }))
@@ -38,8 +41,16 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     if (!isAttachmentPath(url.pathname)) return void res.writeHead(418).end()
+    const mayRead = (who: { id: string }): boolean => allowed && who.id === member.id
     serveAttachment({
-      attachmentFile: async (who, id) => allowed && who.id === member.id ? files.get(id) : undefined
+      attachmentDetails: async (who, id) => {
+        const file = mayRead(who) ? files.get(id) : undefined
+        return file && { name: file.name, kind: file.kind, mime: file.mime, size: file.size }
+      },
+      attachmentFile: async (who, id) => {
+        read.push(id)
+        return mayRead(who) ? files.get(id) : undefined
+      }
     }, req, res, url, member, () => true, error => { throw error })
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
@@ -77,6 +88,24 @@ describe('an artifact, downloaded from a server', () => {
     expect(r.headers['content-type']).toBe('image/png')
     expect(r.headers['content-security-policy']).toBe("sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'")
     expect(r.headers['content-disposition']).toMatch(/^inline;/)
+  })
+
+  it('says what a download would, without reading its bytes, when only the headers are asked for', async () => {
+    const path = `/artifact/${PICTURE}/${encodeURIComponent(ACCENTED)}`
+    const whole = await get(path)
+    read = []
+    const head = await get(path, 'HEAD')
+    const renamed = await get(`/artifact/${PICTURE}/another.png`, 'HEAD')
+    allowed = false
+    const refused = await get(path, 'HEAD')
+    allowed = true
+    expect(read).toStrictEqual([])
+    expect(head.status).toBe(200)
+    expect(head.body).toHaveLength(0)
+    expect(head.headers['content-length']).toBe(String(whole.body.length))
+    expect({ ...head.headers, date: '' }).toStrictEqual({ ...whole.headers, date: '' })
+    expect(renamed.status).toBe(404)
+    expect(refused.status).toBe(404)
   })
 
   it('is not found for someone who may not see it, download or not', async () => {
