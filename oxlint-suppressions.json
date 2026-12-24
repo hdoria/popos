@@ -61597,10 +61597,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 8
-    },
-    "no-promise-executor-return": {
-      "count": 1
+      "count": 6
     },
     "no-sequences": {
       "count": 1
@@ -61611,20 +61608,14 @@
     "prefer-named-capture-group": {
       "count": 1
     },
-    "promise/param-names": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 2
     },
     "typescript/promise-function-async": {
       "count": 1
     },
-    "typescript/strict-void-return": {
-      "count": 1
-    },
     "unicorn/consistent-function-scoping": {
-      "count": 4
+      "count": 3
     },
     "unicorn/import-style": {
       "count": 1
