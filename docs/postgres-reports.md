@@ -47,6 +47,28 @@ Summaries, wiki pages, questions about documents and the reading of a file that 
 
 The comparison covers the prior month up to the equivalent day and minute, capped at that month’s end. Without any known token count in the comparable prior period, `lastMonth` is absent.
 
+### Monthly limit
+
+An owner or administrator can set how many tokens the AI services may use here each calendar month, in Usage or with `setAiLimit({ tokens })`. Without a limit nothing stops, and the month is counted all the same. Zero stops every call. `null` takes the limit away. Each change leaves an entry in the [team history](postgres-team-history.md), with the value before and after.
+
+It covers every call to an AI service on the installation: replies, a reply's later rounds, routines, summaries, the wiki, questions about documents and the reading of a file that arrived. It doesn't matter who asked or whether a key or a subscription answers. Checking a key or signing in to a subscription doesn't count. `usage().limit` carries the limit and the month's count. That count covers everyone, so it can be higher than `total`, and it names nobody.
+
+Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0068_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and a fixed allowance per file. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
+
+| How the call ended | What stays counted |
+| --- | --- |
+| With a count from the provider | That count, even above the room it took |
+| Without a count, on a timeout, a stopped reply or an error in the middle | All the room it took, since it may have been billed |
+| Turned away, out of plan, signed out, or never connected | Nothing |
+
+This is why calls can stop a little before the limit, and why a provider failing over and over can use it up. An administrator can raise the limit at any time.
+
+At the limit, a reply ends as `spending-limit` with a note from the agent, and summaries, the wiki and questions say the same to whoever asked. A file still arrives, without a suggestion. Nothing is tried again by itself: once the limit goes up or the month turns, whoever asked can try again.
+
+The count belongs to the month in which the call left, by the server's clock. Deleting a conversation or purging a person doesn't lower it. If the count can't be read, nothing is sent and the call fails as `unavailable`. If it can't be corrected afterwards, the answer goes out and the whole room stays counted. A restored backup comes back with the limit and the count it had.
+
+On an installation already in use, the count starts from the tokens recorded this month.
+
 ## Executions
 
 `executions({ days, agentId, status, beforeAt, beforeId })` accepts 1 to 35 rolling days. The optional status filter groups successful attempts under `ok`, failures under `failed` and other completed attempts under `stopped`. The list includes visible archived authors. Attempts without receipts use elapsed time since start or, if unavailable, creation.
@@ -57,4 +79,4 @@ Pass the row ID as `messageId` to `executionSteps`. The ID is the answer’s mes
 
 ## Verification
 
-Run `npm test -- test/postgres-operations-reports.test.ts` for the rules. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-operations-reports.test.ts` for the [two-installation proof](postgres-proof.md), including revocation, membership boundaries, tied pages, partial usage and private decisions.
+Run `npm test -- test/postgres-operations-reports.test.ts` for the rules, and `test/postgres-ai-limit.test.ts` for the monthly limit. With Docker available, run `POSTGRES_PROOF=1 npm test -- test/postgres-operations-reports.test.ts` for the [two-installation proof](postgres-proof.md), including revocation, membership boundaries, tied pages, partial usage and private decisions.

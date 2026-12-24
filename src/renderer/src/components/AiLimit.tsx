@@ -44,6 +44,7 @@ function LimitForm({ limit }: { limit: number | null }): ReactNode {
   const [busy, setBusy] = useState(false);
   const asked = draft.trim() === "" ? undefined : Number(draft);
   const next = isAiLimit(asked) ? asked : undefined;
+  const able = !busy && next !== undefined && next !== limit;
   // The page reads its numbers again on the event every change sends.
   const save = async (value: number | null): Promise<void> => {
     setBusy(true);
@@ -59,7 +60,7 @@ function LimitForm({ limit }: { limit: number | null }): ReactNode {
       className="usage-limit__form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (next !== undefined) {
+        if (able) {
           void save(next);
         }
       }}
@@ -88,11 +89,7 @@ function LimitForm({ limit }: { limit: number | null }): ReactNode {
         </span>
       </label>
       <div className="usage-limit__actions">
-        <button
-          className="btn btn--sm"
-          disabled={busy || next === undefined || next === limit}
-          type="submit"
-        >
+        <button className="btn btn--sm" disabled={!able} type="submit">
           {L("ui.aiLimit.save")}
         </button>
         {limit !== null && (
