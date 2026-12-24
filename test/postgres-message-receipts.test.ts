@@ -370,10 +370,11 @@ describe.skipIf(!PROOF)('a message sent again on PostgreSQL', () => {
       await send('page-while-running')
       await expect(receiptsIn(id)).resolves.toBe(1)
       vi.advanceTimersByTime(24 * 60 * 60_000)
-      await expect.poll(async () => await receiptsIn(id)).toBe(0)
+      // The day also runs every minute's sweep at once, and their queries reach the database before this one.
+      await expect.poll(async () => await receiptsIn(id), { timeout: 30_000 }).toBe(0)
     } finally {
       await pages.stop()
       vi.useRealTimers()
     }
-  })
+  }, 60_000)
 })
