@@ -1,8 +1,11 @@
 // How long whoever asked a model waits for it. A subscription answers one call
 // at a time, so a call may wait for its turn behind one that thinks for long:
 // that time is apart from its own, and has its own limit over all its calls.
+import { once } from "node:events";
+
 import { AGENT_LIMITS } from "../../shared/agents";
 import { EFFORT_NEEDS } from "../../shared/effort";
+import type { AgentService, ReplyOutcome, ReplyRequest } from "./service";
 
 export class CallTime {
   // How long it has waited for its turn, so far.
@@ -52,17 +55,33 @@ export class CallTime {
   }
 }
 
-// The same for one call that is asked once, as AbortSignal.timeout would.
-export function oneCall(): {
-  signal: AbortSignal;
-  waits: (waiting: boolean) => void;
-} {
+// One question to a model, and its answer or its end in time. Whoever asks only
+// once asks here, so that no call has a limit without a wait of its own.
+export async function askOnce(
+  service: AgentService,
+  request: Omit<ReplyRequest, "waits">,
+  signal?: AbortSignal
+): Promise<ReplyOutcome> {
   const { timeoutMs } = AGENT_LIMITS;
   const late = new AbortController();
   const time = new CallTime(timeoutMs * EFFORT_NEEDS.high.times, () => {
     late.abort();
   });
+  const over =
+    signal === undefined ? late.signal : AbortSignal.any([signal, late.signal]);
+  // Whatever the service does with its signal.
+  const stopped = async (): Promise<ReplyOutcome> => {
+    await once(over, "abort");
+    return { ok: false, reason: "timeout" };
+  };
   const from = Date.now();
   time.start(() => from + time.waited + timeoutMs - Date.now());
-  return { signal: late.signal, waits: time.waits };
+  try {
+    return await Promise.race([
+      service.reply({ ...request, waits: time.waits }, over),
+      stopped(),
+    ]);
+  } finally {
+    time.end();
+  }
 }

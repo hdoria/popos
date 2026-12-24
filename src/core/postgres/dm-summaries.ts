@@ -1,7 +1,7 @@
 // Manual and requested summaries are confined to one DM. A generation has no tools and no attachments.
 // The provider is called while the right to send still holds. Wait outside the transaction, then check again.
 import { isDeepStrictEqual } from 'node:util'
-import { oneCall } from '../ai/call-time'
+import { askOnce } from '../ai/call-time'
 import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { AGENT_LIMITS } from '../../shared/agents'
@@ -66,17 +66,15 @@ export class DmSummaries {
         // What was said to this agent goes only to the provider the agent itself uses.
         const agent = await activeAgent(c, dm.name)
         const service = await serviceOrRefuse(this.services, drizzleOn(c), owner, agent?.ai)
-        const time = oneCall()
         return {
           version: dm.summaryAt ?? null,
-          response: service.reply({
-            waits: time.waits,
+          response: askOnce(service, {
             instructions, input, maxOutputTokens: AGENT_LIMITS.outputTokens,
             still: still(this.pool, async (again) => {
               await reach(again, owner, id, true, askedAt)
               return isDeepStrictEqual({ input, last }, await recent(again, id, last))
             })
-          }, time.signal)
+          })
         }
       })
       const result = await response

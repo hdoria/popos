@@ -110,6 +110,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('personal notes, summarie
       await summaries.generate(member, dm.id)
       expect(requests.at(-1)!.input).toEqual([{ role: 'user', text: 'hello Iris' }, { role: 'assistant', text: answer.text }])
       expect(requests.at(-1)!.tools).toBeUndefined()
+      expect(requests.at(-1)!.waits).toBeTypeOf('function')
       expect((await w.agents.openDm(member, agent.id)).summary).toBe(answer.text)
       await notes.save(member, { op: 'forget', id }, Date.now())
       expect(await send(member, dm.id, 'hello again')).not.toContain('private reference')

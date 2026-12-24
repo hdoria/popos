@@ -1,7 +1,7 @@
 // Only an administrator's explicit request can send a team source to the provider. The model
 // supplies prose, never an operation, destination, decision or tool call.
 import { isDeepStrictEqual } from 'node:util'
-import { oneCall } from '../ai/call-time'
+import { askOnce } from '../ai/call-time'
 import { and, eq, inArray, ne } from 'drizzle-orm'
 import type { Pool } from 'pg'
 import { AGENT_LIMITS } from '../../shared/agents'
@@ -100,8 +100,7 @@ export class PostgresWikiCuration extends PostgresWiki {
         reading = initial.source.id
         sent = initial
         this.reading.add(reading)
-        const time = oneCall()
-        return { initial, response: service.reply({ ...request(initial), still, waits: time.waits }, time.signal) }
+        return { initial, response: askOnce(service, { ...request(initial), still }) }
       })
       const result = await response
       refuseUnanswered(result)

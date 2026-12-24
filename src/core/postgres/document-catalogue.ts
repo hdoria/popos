@@ -1,7 +1,7 @@
 // A suggestion only. The caller supplies the current excerpt and editable team folders under
 // the document locks, and checks access again before showing or applying any suggestion.
 import { AGENT_LIMITS } from '../../shared/agents'
-import { oneCall } from '../ai/call-time'
+import { askOnce } from '../ai/call-time'
 import { L } from '../../shared/lang'
 import { isoDay, validDate } from '../../shared/types'
 import { cleanFileName, invalid, refuse } from './documents-rules'
@@ -85,20 +85,16 @@ export async function catalogueDocument(service: AgentService | undefined, p: Ca
   const candidates = p.folders.slice(0, 40)
   const ids = candidates.map(f => f.id)
   const folders = candidates.map(({ path }, i) => ({ n: i + 1, path }))
-  const time = oneCall()
-  const call = AbortSignal.any([signal, time.signal])
-  const stopped = new Promise<undefined>(resolve => call.addEventListener('abort', () => resolve(undefined), { once: true }))
-  let reply: ReplyOutcome | undefined
+  let reply: ReplyOutcome
   try {
-    reply = await Promise.race([stopped, service.reply({
+    reply = await askOnce(service, {
       instructions: L('core.documentCatalogue.instructions'),
       input: [{ role: 'user', text: JSON.stringify({ today, name, text, folders }) }],
       maxOutputTokens: AGENT_LIMITS.outputTokens,
-      ...(p.still ? { still: p.still } : {}),
-      waits: time.waits
-    }, call)])
+      ...(p.still ? { still: p.still } : {})
+    }, signal)
   } catch {
     return failed()
   }
-  return call.aborted || !reply ? failed() : proposal(reply, ids, name, today)
+  return signal.aborted ? failed() : proposal(reply, ids, name, today)
 }
