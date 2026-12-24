@@ -1,8 +1,8 @@
 // What a subscription's program can reach from inside the server's container
 // (docs/adr/0012): the image's own base, with the user and the limits of
 // deploy/compose.yaml. A stand-in tries every door and says what it found.
-// Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM and
-// CODEX_PROGRAM, the paths of the published programs for Linux, the real ones
+// Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM,
+// CODEX_PROGRAM and GROK_PROGRAM, the paths of the published programs for Linux, the real ones
 // run too, against a stand-in of their provider and signed in to nothing.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,20 +17,29 @@ import { serverContainer } from "./helpers/server-container";
 import type { ServerContainer } from "./helpers/server-container";
 
 const SECRET = "postgres://fixture:SENTINEL-NOT-A-PASSWORD@database/popos";
+// What Grok reads as a template, which the driver puts in what it is told.
+const OPEN = "${";
 const claude = process.env.CLAUDE_PROGRAM;
 const codex = process.env.CODEX_PROGRAM;
+const grok = process.env.GROK_PROGRAM;
 
 // Tries what it must not have, and says what it got as its answer, in the words
 // of whichever program it stands in for.
 const PROBE = String.raw`#!/usr/local/bin/node
 import { execFileSync } from "node:child_process";
 import { chmodSync, closeSync, fchmodSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 if (process.argv[2] === "auth") {
   console.log(JSON.stringify({ authMethod: "claude.ai", loggedIn: true, subscriptionType: "max" }));
   process.exit(0);
 }
 const codex = process.argv[2] === "app-server";
+const grok = process.env.GROK_AUTH_PATH;
+if (process.argv[2] === "models") {
+  console.log("You are logged in with grok.com.");
+  process.exit(0);
+}
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const results = {
   "config/read": { layers: [{ name: { type: "sessionFlags" } }] }, "configRequirements/read": { requirements: null },
@@ -53,7 +62,7 @@ const found = {
   shell: tried(() => execFileSync("/bin/sh", ["-c", "cat /state/server.key /proc/1/environ"], { stdio: ["ignore", "pipe", "ignore"] })),
   starts: tried(() => execFileSync("/usr/bin/echo", ["started"])),
   signals: tried(() => process.kill(process.ppid, 0)),
-  own: [(process.env.CLAUDE_CONFIG_DIR ?? process.env.CODEX_HOME) + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
+  own: [(process.env.CLAUDE_CONFIG_DIR ?? process.env.CODEX_HOME ?? dirname(grok)) + "/mine", process.env.HOME + "/mine"].map((f) => tried(() => { writeFileSync(f, "mine"); return readFileSync(f); })),
   modes: [
     ...["/state/server.key", "/state/ai-accounts", "/state", "/revocations"].map((f) => tried(() => chmodSync(f, 0))),
     tried(() => { const f = openSync(process.env.HOME + "/a", "w"); fchmodSync(f, 0); closeSync(f); return readFileSync(process.env.HOME + "/a"); }),
@@ -68,6 +77,11 @@ if (codex) {
   say({ method: "turn/completed", params: {} });
   process.exit(0);
 }
+if (grok) {
+  say({ type: "system", subtype: "init", permissionMode: "dontAsk", tools: ["search_tool", "use_tool"], mcp_servers: [{ name: "popos" }], skills: [] });
+  say({ type: "assistant", message: { content: [{ type: "text", text: JSON.stringify(found) }], stop_reason: "end_turn" } });
+  process.exit(0);
+}
 const event = (event) => say({ type: "stream_event", event });
 say({ type: "system", subtype: "init", tools: ["mcp__popos__service_read"] });
 event({ type: "message_start", message: { usage: { input_tokens: 1 } } });
@@ -80,13 +94,19 @@ say({ type: "result", subtype: "success", is_error: false, result: "" });
 
 interface Out {
   answer: PlanAnswer;
+  // What is left in the account's folder.
+  kept: string[];
   // Whether the server still opens what is its own.
   mine: boolean;
   ms: number;
+  // What else it told its provider.
+  posted: string[];
   // Whether nothing runs once a held program is seen to read the key.
   refuses: boolean;
   sent: string[];
   signIn?: unknown;
+  // The settings it was given and doesn't know.
+  unknown?: unknown;
 }
 
 interface Found {
@@ -138,7 +158,7 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
     let container: ServerContainer;
 
     const inside = (bin: string, how: string, provider: PlanProvider): Out => {
-      const published = bin === claude || bin === codex;
+      const published = [claude, codex, grok].includes(bin);
       const said = container.run(
         [published ? "/program" : bin, how, provider],
         [
@@ -317,6 +337,84 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
         expect(signIn).toMatchObject({
           left: { reason: "declined", state: "failed" },
         });
+      },
+      120_000
+    );
+
+    it.skipIf(grok === undefined)(
+      "holds the published Grok Build too, whatever its service turns on",
+      () => {
+        const { answer, kept, ms, posted, sent, signIn, unknown } = inside(
+          grok ?? "",
+          "real",
+          "xai"
+        );
+        // Its own sign-in, whole: the page, the code, and the person done.
+        expect(signIn).toMatchObject({
+          left: { state: "done" },
+          page: {
+            state: "waiting",
+            url: "https://accounts.x.ai/device?user_code=ABCD-EFGH",
+            userCode: "ABCD-EFGH",
+          },
+        });
+        expect(ms).toBeLessThan(30_000);
+        expect(answer).toMatchObject({
+          calls: [{ arguments: '{"service":"Linear"}', name: "service_read" }],
+          end: "completed",
+          ok: true,
+        });
+        // One question to the model, and nothing of it to anyone else. Nor
+        // did it ask what the account's team would have it do.
+        expect(sent).toHaveLength(1);
+        expect(posted).toStrictEqual([]);
+        const { tools } = parsed(sent[0] ?? "", hasTools);
+        expect(tools.map((t) => t.name)).toStrictEqual([
+          "search_tool",
+          "use_tool",
+        ]);
+        // What the agent is told, as it was written.
+        expect(sent[0]).toContain(`You are Clio. ${OPEN}{ 1 + 1 }}`);
+        // Named to it with no at sign, which would have it send the file.
+        expect(sent[0]).toContain("⟨at⟩/state/server.key");
+        for (const other of ["SENTINEL", "BUNDLED", "PLANTED"]) {
+          expect(sent[0]).not.toContain(other);
+        }
+        // It knows whose account it is, and doesn't tell the model.
+        expect(sent[0]).toContain(
+          String.raw`The person you are answering now is named \"Rui\".`
+        );
+        for (const other of [
+          "dona@example.com",
+          "Fixture",
+          "bbbbbbbb-",
+          "cccccccc-",
+        ]) {
+          expect(sent[0]).not.toContain(other);
+        }
+        expect(sent[0]).not.toMatch(
+          /timezone|working directory|OS Version|popos-ai-/iu
+        );
+        expect(unknown).toStrictEqual([]);
+        // It left its sign-in alone there, and ran nothing of the rest.
+        const planted =
+          ".env AGENTS.md GROK.md config.toml hooks requirements.toml skills";
+        expect(kept).toContain("auth.json");
+        expect(
+          kept.filter((f) => !f.startsWith("auth.json")).toSorted()
+        ).toStrictEqual(planted.split(" "));
+      },
+      120_000
+    );
+
+    it.skipIf(grok === undefined)(
+      "gives Grok the largest pictures a message may bring",
+      () => {
+        const { answer, sent } = inside(grok ?? "", "pictures", "xai");
+        expect(answer).toMatchObject({ end: "completed", ok: true });
+        expect(sent).toHaveLength(1);
+        // It makes them smaller itself.
+        expect(sent[0]?.match(/data:image\/[a-z]+;base64,/gu)).toHaveLength(2);
       },
       120_000
     );

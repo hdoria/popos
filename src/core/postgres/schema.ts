@@ -342,7 +342,7 @@ export const agents = pgTable(
     // 0061: what it is here, and how it looks; no look, the color made from its id.
     role: text('role').notNull().default(''),
     look: jsonb('look').$type<AgentLook>(),
-    // 0063: how much its model thinks before it answers.
+    // 0064: how much its model thinks before it answers.
     effort: text('effort', { enum: AGENT_EFFORTS }).notNull().default('low'),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),

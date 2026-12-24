@@ -1,10 +1,10 @@
 // Agents answering through subscriptions (docs/adr/0012) in the app's real
 // page, on the built server (out/) and PostgreSQL, in Chromium. The server runs
 // in its image's own base with the user and the limits of deploy/compose.yaml,
-// so what it starts is held by the kernel as in production. Two Claude accounts
-// and a ChatGPT one are connected with no terminal, one agent reads a service
-// and asks before it writes, and a plan's limit, a lost sign-in and a removal
-// are said on screen. Claude Code and Codex are stand-ins
+// so what it starts is held by the kernel as in production. Two Claude accounts,
+// a ChatGPT one and a Grok one are connected with no terminal, one agent reads a
+// service and asks before it writes, and a plan's limit, a lost sign-in and a
+// removal are said on screen. The programs are stand-ins
 // (test/helpers/programs-in-place.ts) and so is the service. Needs `npm run build`, Chromium (Playwright) and Docker: runs only
 // with POSTGRES_PROOF=1.
 
@@ -44,6 +44,8 @@ import {
   USER_CODE,
 } from "./helpers/fake-codex";
 import type { FakeCodex, FakeSettings } from "./helpers/fake-codex";
+import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
+import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
@@ -79,7 +81,8 @@ const FIRST = `${GOOD}first-II99`;
 const SECOND = `${GOOD}second-JJ10`;
 const REFUSED = "refused-code-KK11";
 const CHATGPT = "chatgpt-sign-in-LL12";
-const SECRETS = [TOKEN, FIRST, SECOND, REFUSED, CHATGPT];
+const GROK = "grok-sign-in-NN14";
+const SECRETS = [TOKEN, FIRST, SECOND, REFUSED, CHATGPT, GROK];
 const TOOLS = [
   {
     annotations: { readOnlyHint: true },
@@ -200,7 +203,8 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
   let service: FakeRemote;
   let claude: FakeClaude;
   let codex: FakeCodex;
-  // Whoever is at ChatGPT's page, for one sign-in.
+  let grok: FakeGrok;
+  // Whoever is at ChatGPT's page, or Grok's, for one sign-in.
   let ana = new Person();
   // What the workspace of whoever signs in there sets.
   let workspace: FakeSettings = {};
@@ -262,6 +266,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const env = {
       FAKE_CLAUDE: "/proof/claude.mjs",
       FAKE_CODEX: "/proof/codex.mjs",
+      FAKE_GROK: "/proof/grok.mjs",
       TUCANO_CONNECTOR_INTERNAL_ORIGINS: service.origin,
       TUCANO_DATA: "/state",
       TUCANO_DATABASE_URL: `postgres://${c.user}:${db.secrets.adminPassword}@${c.host}:${String(c.port)}/${c.database}`,
@@ -418,6 +423,11 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     });
     asPublished(claude.bin);
     asPublished(codex.bin);
+    grok = await fakeGrok(files, {
+      answer: () => ({ text: "Respondo pelo Grok." }),
+      signIn: async () => await ana.signIn(),
+    });
+    asPublished(grok.bin);
     chmodSync(files, 0o755);
     execFileSync("chmod", ["-R", "a+rX", files]);
     port = await freePort();
@@ -429,6 +439,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     spawnSync("docker", ["rm", "--force", container]);
     claude?.close();
     codex?.close();
+    grok?.close();
     await service?.close();
     await admin?.end();
     if (files !== "") {
@@ -449,7 +460,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
-    for (const name of ["Lia", "Theo", "Caio"]) {
+    for (const name of ["Lia", "Theo", "Caio", "Nina"]) {
       await page.getByRole("button", { name: "Novo agente" }).click();
       await editor.locator("input").first().fill(name);
       await editor.locator(".modal__input input").fill(name.toLowerCase());
@@ -548,6 +559,20 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await dialog.waitFor({ state: "detached" });
     await account(page, "ChatGPT Equipe").getByText("Pronta").waitFor();
 
+    // Grok's opens with the code in it, and asks the person to compare them.
+    ana = new Person();
+    await connect("Grok Equipe");
+    await dialog.getByRole("radio", { name: "Grok" }).click();
+    await dialog.getByText("Leia antes os termos da xAI").waitFor();
+    await both(page, "account-name-grok");
+    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await dialog.getByText(GROK_CODE).waitFor();
+    await expect(link.getAttribute("href")).resolves.toBe(GROK_PAGE);
+    await both(page, "account-device-grok");
+    ana.acts(GROK);
+    await dialog.waitFor({ state: "detached" });
+    await account(page, "Grok Equipe").getByText("Pronta").waitFor();
+
     // ---------- an account and a model for each agent ----------
     const ids = await admin.query<{ id: string; name: string }>(
       "SELECT id, name FROM ai_accounts"
@@ -582,6 +607,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await pick("Lia", "Claude Ana");
     await pick("Theo", "Claude Equipe");
     await pick("Caio", "ChatGPT Equipe", ["openai gpt-6.2-sol", "GPT-6.2 Sol"]);
+    await pick("Nina", "Grok Equipe", ["xai grok-4.6", "Grok 4.6"]);
     await account(page, "Claude Ana").getByText("1 agente").waitFor();
 
     // ---------- the service, for one of them ----------
@@ -628,6 +654,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await openDm("Caio");
     await say("Bom dia");
     await page.getByText("Respondo pelo ChatGPT.").waitFor();
+    await openDm("Nina");
+    await say("Bom dia");
+    await page.getByText("Respondo pelo Grok.").waitFor();
     await openDm("Lia");
     await say("O que está aberto no Linear sobre o contrato?");
     await page
@@ -651,8 +680,9 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     // the server.
     expect(claude.calls.length).toBeGreaterThan(3);
     expect(codex.calls).toHaveLength(1);
-    for (const call of [...claude.calls, ...codex.calls]) {
-      expect([FIRST, SECOND, CHATGPT]).toContain(call.account);
+    expect(grok.calls).toHaveLength(1);
+    for (const call of [...claude.calls, ...codex.calls, ...grok.calls]) {
+      expect([FIRST, SECOND, CHATGPT, GROK]).toContain(call.account);
       expect(
         Object.keys(call.env).filter(
           (name) => name.startsWith("TUCANO_") && name !== "TUCANO_MCP_URL"
@@ -726,7 +756,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await expect
       .poll(folders)
       .toStrictEqual(
-        [idOf("Claude Equipe"), idOf("ChatGPT Equipe")].toSorted()
+        ["Claude Equipe", "ChatGPT Equipe", "Grok Equipe"].map(idOf).toSorted()
       );
     const before = claude.calls.length;
     await openDm("Lia");

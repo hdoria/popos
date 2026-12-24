@@ -1,8 +1,8 @@
 // Signing in to a subscription (docs/adr/0012), with no terminal: whose plan
 // it is and a name for the account, then the provider's own page in another
 // tab. Claude's page gives a code to bring back here, which goes to the
-// provider's own program on the server and is kept nowhere else. ChatGPT's
-// asks for the one shown here.
+// provider's own program on the server and is kept nowhere else. ChatGPT's and
+// Grok's ask for the one shown here.
 import { useEffect, useId, useState } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 
@@ -56,7 +56,14 @@ const rulesOf = (provider: PlanProvider): string =>
   ({
     anthropic: L("ui.aiAccounts.rules"),
     openai: L("ui.aiAccounts.rulesOpenai"),
+    xai: L("ui.aiAccounts.rulesXai"),
   })[provider];
+
+// What may be in the way at a page that takes a code.
+const pageHintOf = (provider: PlanProvider): string =>
+  provider === "xai"
+    ? L("ui.aiAccounts.deviceHintXai")
+    : L("ui.aiAccounts.deviceHint");
 
 const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
   ({
@@ -235,10 +242,12 @@ function PageLink({ url }: { url: string }): ReactNode {
 function DeviceStep({
   code,
   onClose,
+  provider,
   url,
 }: {
   code: string;
   onClose: () => void;
+  provider: PlanProvider;
   url: string;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
@@ -270,7 +279,7 @@ function DeviceStep({
         </button>
       </p>
       <PageLink url={url} />
-      <p className="hint">{L("ui.aiAccounts.deviceHint")}</p>
+      <p className="hint">{pageHintOf(provider)}</p>
       <p className="muted small" role="status">
         {L("ui.aiAccounts.waiting")}
       </p>
@@ -335,16 +344,23 @@ function CodeStep({
 
 const WaitingStep = ({
   onClose,
+  provider,
   url,
   userCode,
   ...rest
 }: Parameters<typeof CodeStep>[0] & {
+  provider: PlanProvider;
   userCode: string | undefined;
 }): ReactNode =>
   userCode === undefined ? (
     <CodeStep {...rest} onClose={onClose} url={url} />
   ) : (
-    <DeviceStep code={userCode} onClose={onClose} url={url} />
+    <DeviceStep
+      code={userCode}
+      onClose={onClose}
+      provider={provider}
+      url={url}
+    />
   );
 
 // Where the sign-in stands, read again while it can change on its own.
@@ -461,6 +477,7 @@ export function AiAccountDialog({
           onCode={(code) => {
             finish(current.id, signIn.attempt, code).catch(failed);
           }}
+          provider={provider}
           url={signIn.url}
           userCode={signIn.userCode}
         />

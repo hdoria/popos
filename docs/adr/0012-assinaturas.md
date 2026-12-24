@@ -1,20 +1,22 @@
 # Agentes que respondem por assinatura
 
-**Decisão de 23/12/2026.** O dono e os administradores conectam assinaturas Claude e ChatGPT pela tela, sem terminal e sem chave de API. Pode haver várias, cada uma com um nome. Cada agente escolhe a conta e o modelo, ou usa o padrão da instalação. As [chaves de API](0010-provedores-de-ia-e-chaves.md) continuam como opção.
+**Decisão de 23/12/2026.** O dono e os administradores conectam assinaturas Claude, ChatGPT e Grok pela tela, sem terminal e sem chave de API. Pode haver várias, cada uma com um nome. Cada agente escolhe a conta e o modelo, ou usa o padrão da instalação. As [chaves de API](0010-provedores-de-ia-e-chaves.md) continuam como opção.
 
 O funcionamento está em [assinaturas](../postgres-agents.md#subscriptions).
 
 ## O programa oficial, no lugar da API
 
-Quem fala com a Anthropic é o Claude Code, e quem fala com a OpenAI é o Codex, os dois como publicados, sem modificação. O servidor os executa como processos filhos, no mesmo contêiner. Ele não chama a API com o token da assinatura.
+Quem fala com a Anthropic é o Claude Code, com a OpenAI é o Codex e com a xAI é o Grok Build, os três como publicados, sem modificação. O servidor os executa como processos filhos, no mesmo contêiner. Ele não chama a API com o token da assinatura.
 
-Os programas não vão na imagem. A licença do Claude Code não dá a outros o direito de redistribuir, e instalá-lo num produto pede os termos comerciais da Anthropic. A do Codex (Apache-2.0) permitiria, mas ele segue o mesmo caminho, que evita 320 MB para quem não o usa. O servidor baixa uma versão fixa no primeiro uso, direto de quem publica, confere tamanho e SHA-256 e guarda no volume de estado. Atualizar a versão é mudar o código. A atualização automática fica desligada.
+Os programas não vão na imagem. A licença do Claude Code não dá a outros o direito de redistribuir, e instalá-lo num produto pede os termos comerciais da Anthropic. As do Codex e do Grok (Apache-2.0) permitiriam, mas eles seguem o mesmo caminho, que evita 320 MB e 186 a 218 MB para quem não os usa. O servidor baixa uma versão fixa no primeiro uso, direto de quem publica, confere tamanho e SHA-256 e guarda no volume de estado. Atualizar a versão é mudar o código. A atualização automática fica desligada.
 
 ## A entrada
 
 No Claude, a pessoa abre a página da Anthropic, autoriza e cola na tela o código que a página mostra. O servidor passa o código à entrada do programa que o pediu. Ele não vai para o banco, para o log nem para outra página, vale para aquela tentativa e serve uma vez.
 
 No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na página da OpenAI, e o Codex fica sabendo sozinho. A outra entrada do Codex volta para um endereço da própria máquina, que num servidor não é a da pessoa. A OpenAI recomenda a entrada por código nesses casos e a chama de beta. A pessoa precisa ligá-la nas configurações de segurança do ChatGPT, ou o administrador do workspace.
+
+No Grok também: a página é a da xAI, e a tela mostra o código que ela deve pedir. Se a xAI não der um código, o Grok espera por um navegador na própria máquina, onde não há ninguém: a tela diz que a xAI não deu o código. Sair da conta apaga a credencial daqui, mas o programa não avisa a xAI. Para encerrar o acesso lá, a pessoa usa o site dela.
 
 A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta.
 
@@ -24,15 +26,17 @@ Se a gravação falha, o servidor relê o banco antes de desfazer, porque ele po
 
 Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Se essa entrada já não é a que vale, por ter sido trocada ou desfeita, o que a chamada diz dela, que acabou ou chegou ao limite, não conta para a conta.
 
-A primeira versão com assinaturas guardava a única entrada na própria pasta da conta. Ao subir, o servidor move essa pasta inteira para o lugar da entrada em vigor, sem abrir nada, e a conta continua valendo. São duas trocas de nome, e um servidor que para entre elas termina no próximo início. Uma conta registrada cuja credencial não está na pasta passa a pedir nova entrada antes de alguém perguntar algo. Voltar àquela versão depois disso pede uma entrada nova em cada conta.
+A primeira versão com assinaturas guardava a única entrada na própria pasta da conta. Ao subir, o servidor move essa pasta inteira para o lugar da entrada em vigor, sem abrir nada, e a conta continua valendo. São duas trocas de nome, e um servidor que para entre elas termina no próximo início. Uma conta registrada cuja credencial não está na pasta, ou ficou vazia nela, passa a pedir nova entrada antes de alguém perguntar algo. Voltar àquela versão depois disso pede uma entrada nova em cada conta.
 
-O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
+O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. No Grok, a entrada vale se ele sai com 0 e a credencial está na pasta à parte; só um dos dois não confirma nada. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
 
 A credencial é escrita e lida só pelo programa, numa pasta da conta com permissão 0700, uma por entrada. O servidor não abre esses arquivos. Ele sabe que a conta está pronta porque pergunta ao programa, e guarda no banco só o nome do plano, nunca o e-mail.
 
 **O e-mail da conta chega ao modelo.** O próprio Claude Code (2.1.356) escreve no pedido de quem é a conta, como se fosse o usuário, e não tem opção para tirar. Também manda à Anthropic, fora do texto, o identificador da conta. O PopOS acrescenta à rodada uma instrução: o e-mail é de quem conectou a assinatura, não de quem pergunta, e não serve de identidade, autoria nem filtro, nem deve ser revelado. A instrução diz também o nome de quem pergunta. Uma instrução reduz o risco e não o elimina: alguém pode convencer o modelo a dizer o e-mail. Uma prova com o programa oficial registra o que ele manda e falha quando isso mudar.
 
 O Codex (0.172.0) não diz ao modelo nada da conta. O identificador dela e a credencial vão à OpenAI fora do texto, como em qualquer pedido da assinatura. A mesma instrução vai nas rodadas dele, e a mesma prova registra o que ele manda.
+
+O Grok (1.0.116) também não diz ao modelo nada da conta. O e-mail e o identificador dela vão à própria xAI, em cabeçalhos dos pedidos de configuração, fora do texto. A mesma instrução vai nas rodadas dele, e a mesma prova confere que nenhum dos dois está no pedido ao modelo.
 
 O e-mail do Claude some com um token feito por `claude setup-token`. Não foi usado porque o PopOS teria de receber e guardar a credencial.
 
@@ -65,13 +69,27 @@ Lidas em 23/12/2026.
 
 Como no Claude, oferecer a função a clientes pede confirmação por escrito, aqui da OpenAI.
 
+## O que dizem as regras da xAI
+
+**Os termos de uso da xAI não foram lidos.** Em 23/12/2026 as páginas em `x.ai/legal` recusaram a leitura automática (erro 403), e a recusa não foi contornada. Alguém precisa lê-las antes de oferecer o Grok a clientes ou deixar uma conta responder a todos. A tela pede essa leitura à pessoa antes da entrada.
+
+O que a documentação do próprio programa diz, lida no mesmo dia:
+
+| Texto oficial | Aqui |
+| --- | --- |
+| O Grok Build pode ser usado sem tela, em scripts e robôs, ou dentro de outros aplicativos ([visão geral](https://docs.grok.com/build/overview), [uso sem tela](https://docs.grok.com/build/cli/headless-scripting)) | O servidor o executa assim, como publicado |
+| Não copiar o `auth.json` para pastas compartilhadas, chamados ou conversas (guia de autenticação do programa) | Fica na pasta da conta, escrito e lido só pelo programa |
+| A licença do programa é Apache-2.0 | Baixado de `x.ai`, sem modificação |
+
+Nenhum desses textos diz se a assinatura de uma pessoa pode responder a outras. Aplica-se a mesma cautela das outras duas: a conta começa só para a dona, e o aviso ao ampliar diz que os termos podem não permitir.
+
 ## Para quem cada assinatura responde
 
-As regras das duas empresas pedem que cada pessoa use a própria conta. Há também um motivo prático: com entrada por assinatura, o Claude Code põe o e-mail da conta no pedido ao modelo, em toda rodada, e nenhuma opção desliga isso. O Codex não faz isso: o teste com o programa publicado confere que o e-mail da entrada não está no pedido.
+As regras da Anthropic e da OpenAI pedem que cada pessoa use a própria conta. Há também um motivo prático: com entrada por assinatura, o Claude Code põe o e-mail da conta no pedido ao modelo, em toda rodada, e nenhuma opção desliga isso. O Codex e o Grok não fazem isso: o teste com os programas publicados confere o que vai no pedido.
 
 Por isso a conta é de quem entrou nela e, de início, **responde só a essa pessoa**. Responder a todos é escolha dela, depois de um aviso. Administradores podem voltar para "Só para mim" ou remover, nunca ampliar a conta de outra pessoa nem entrar nela de novo. A dona vê, restringe e remove a própria conta com qualquer papel. Conectar, entrar de novo e ampliar são só de quem administra a instalação.
 
-- **Decide quem pediu a resposta**, não quem escreveu o que está no contexto. A verificação fica no único lugar por onde o servidor escolhe quem responde, e quem chama tem de dizer por quem pede. Ela é refeita quando a chamada sai da fila, logo antes do envio.
+- **Decide quem pediu a resposta**, não quem escreveu o que está no contexto. A verificação fica no único lugar por onde o servidor escolhe quem responde, e quem chama tem de dizer por quem pede. Ela é refeita quando a chamada sai da fila, logo antes do envio. O Grok lê a pergunta de um arquivo e a envia assim que abre, então nele a última verificação é logo antes de abrir o programa. Uma mudança depois disso encerra o processo.
 - **Rotina** tem duas pessoas: quem escreveu o pedido e por quem ela roda. Uma conta "Só para mim" exige que as duas sejam a dona dela. Senão, um administrador usaria a conta de outro escrevendo uma rotina, ou rodando a dele.
 - **A recusa** não diz de quem é a conta, o nome, o plano nem se ela está funcionando.
 - **Suspender** a dona para a conta para todos, também no meio de uma resposta. **Remover** a pessoa apaga a conta: ninguém mais poderia entrar nela nem responder por ela. Quem deixa de ser administrador fica com a conta só para si.
@@ -93,7 +111,7 @@ Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria
 
 O Landlock cobre arquivos, não o resto do que um processo do mesmo usuário pode fazer. Um filtro seccomp, também aplicado pelo `setpriv`, cobre três coisas:
 
-- **Não abre outro processo.** Só cria as próprias threads. Um comando que alguém mande o programa rodar nem começa, e não sobra nada vivo depois da rodada, do cancelamento ou do prazo. Sem isso, um comando que limpasse o próprio ambiente e trocasse de sessão continuava rodando depois que o servidor encerrava o programa.
+- **Não abre outro processo.** Só cria as próprias threads. Um comando que alguém mande o programa rodar nem começa, e não sobra nada vivo depois da rodada, do cancelamento ou do prazo. Sem isso, um comando que limpasse o próprio ambiente e trocasse de sessão continuava rodando depois que o servidor encerrava o programa. Um hook do próprio Grok, posto na pasta da chamada, leu o `server.key` e mandou sinais ao servidor sem a proteção, e com ela não rodou.
 - **Não alcança outro processo.** Um sinal, uma prioridade ou um limite só valem para ele mesmo. Os do servidor e os do programa de outra conta são recusados.
 - **Não fecha arquivos.** Um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. A mudança de permissão não tem efeito, e o programa recebe sucesso, porque também ajusta a dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
 
@@ -105,8 +123,12 @@ Em volta disso:
 - O programa não descreve ao modelo a máquina em que roda.
 - As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las ([abaixo](#o-que-o-workspace-da-conta-manda)).
 - O Codex sai se não conhecer uma das opções que recebe (`--strict-config`). Sem isso, uma chave que mudasse de nome numa versão nova seria ignorada em silêncio.
-- Antes de cada execução, a pasta da conta fica só com a credencial (`.credentials.json` no Claude, `auth.json` no ChatGPT) e, no ChatGPT, o número que o Codex dá a si mesmo (`installation_id`). Um `settings.json`, `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte.
+- Antes de cada execução, a pasta da conta fica só com a credencial (`.credentials.json` no Claude, `auth.json` no ChatGPT) e, no ChatGPT, o número que o Codex dá a si mesmo (`installation_id`). Um `settings.json`, `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte. A do Grok não é limpa: ele só lê dali a credencial, porque a pasta de configuração dele é a da chamada, e duas chamadas podem usá-la ao mesmo tempo. Limpá-la no início de uma tiraria a trava, ou a entrada que a outra está escrevendo. A prova com o programa oficial deixa esses arquivos ali, com um hook, e nenhum vale.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
+- O serviço da xAI pode mandar ao Grok configurações, skills e agentes próprios. Tudo isso é desligado nas opções da chamada, e a abertura do programa é conferida: só `search_tool` e `use_tool`, só o servidor de ferramentas do PopOS, nenhuma skill.
+- O administrador de um time da xAI pode ter configurações para todo Grok dele (servidores MCP, exigências, hooks), que venceriam as nossas. O programa não as busca, por uma opção no arquivo de configuração de cada chamada (`features.managed_config`): a mesma prova entra como membro de um time e falha se elas forem pedidas, o que acontece sem a opção. As da máquina, em `/etc/grok`, o programa lê sempre. A imagem não as tem, e onde elas existem o servidor não executa o Grok.
+- O Grok não tem uma opção que recuse uma configuração desconhecida. A prova pergunta ao programa publicado se ele conhece todas as que recebe, e a versão só muda com o código.
+- Do que estiver na pasta da conta, o Grok lê só a credencial. A prova planta ali instruções, skill, hook, MCP e `.env`, e nada disso vale.
 - Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
 - A saída de cada programa é lida até 4 MB, como a resposta de uma API, mais o tamanho do que ele recebeu, porque o Codex repete a mensagem com as imagens. A leitura termina com o programa mesmo que outro processo segure a saída aberta.
 
@@ -171,9 +193,11 @@ A configuração da máquina (`/etc/claude-code/managed-settings.json`) também 
 
 ## As mesmas regras para as ferramentas
 
-O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas ao Claude Code por um MCP local que só lista, e ao Codex na abertura da conversa. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
+O programa faz uma rodada do modelo e para. As ferramentas da rodada são mostradas ao Claude Code e ao Grok por um MCP local que só lista, e ao Codex na abertura da conversa. O Grok só alcança ferramentas de fora por duas dele, `search_tool`, que lê como uma funciona, e `use_tool`, que pede uma. A lista vai na instrução, e nenhuma das duas executa nada: não há quem aprove. Quando o modelo pede uma, o servidor encerra o processo e a executa pelo caminho de sempre: autorização, uma fonte por resposta, contexto privado sem `service_read`, limites, aprovação humana e execução única. A rodada seguinte é outro processo, que recebe a conversa e os resultados de novo.
 
-Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada.
+Nada passa de uma conversa a outra: sessão, memória e histórico do programa ficam desligados, e a pasta de trabalho é apagada. No Grok, a pasta inteira do programa é a da chamada, e só a credencial fica na da conta, com os arquivos de trava que ele cria ao lado dela.
+
+O Grok trata o texto que recebe como modelo de documento: `@caminho` anexa o arquivo, e `${` abre uma expressão. Os dois são escritos de outra forma antes de ir. No lugar de cada `@` vai uma marca que não está em nada do que a rodada leva, e a instrução diz o que ela é. Se o modelo a repetir na resposta ou no que pede a uma ferramenta, o servidor devolve o `@`. O que a pessoa escreveu fica como ela escreveu. Sem isso, uma mensagem com `@` traria um arquivo, e uma instrução com `${{` chegaria vazia. As imagens vão depois do texto, e ele as reduz quando são grandes.
 
 Uma chamada pode esperar a vez, e na primeira vez espera o programa ser baixado. Nesse tempo a pessoa pode perder o acesso ao que ia junto, ou alguém pode apagar ou mudar o texto. Por isso o servidor refaz as conferências logo antes de entregar a conversa ao programa. Se algo mudou, nada sai. Isso vale para as respostas dos agentes, os resumos, as perguntas a documentos, a catalogação e as páginas da wiki.
 
@@ -183,9 +207,9 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 
 | Situação | O que acontece |
 | --- | --- |
-| Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só |
-| Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
-| A Anthropic falhou ao renovar a entrada | O agente diz que não houve resposta. A conta não muda, e a pergunta seguinte tenta de novo |
+| Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só. O Grok não informa a hora, nem o nome do plano ou o quanto dele foi usado. Ele diz o limite só em palavras, sem código: valem as que o programa publicado conhece, e um erro com outras é falha passageira, não limite |
+| Entrada que não vale mais, dita pelo programa | A conta fica "Precisa entrar de novo" |
+| A Anthropic ou a xAI falhou ao renovar a entrada | O agente diz que não houve resposta. A conta não muda, e a pergunta seguinte tenta de novo |
 | O workspace da conta ChatGPT define como o programa roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
@@ -204,7 +228,8 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 - Quem administra o Claude de uma conta de empresa pode ver e desviar as conversas que passam por ela ([acima](#no-claude)).
 - O limite de processos é o do contêiner, dividido com o servidor. As threads do programa contam nele. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.
-- Os dois programas podem renovar a entrada no meio de uma chamada: antes de perguntar ao modelo ou quando o provedor a recusa na hora da pergunta (401). Encerrado aí, o programa perderia a nova depois de o provedor já ter invalidado a antiga. O Codex 0.172.0 não avisa que está renovando. Por isso, enquanto o modelo não começa a responder, e de novo quando a resposta cai e o programa pergunta outra vez, o servidor espera até 5 segundos para encerrá-lo. Quem cancelou não espera, mas o lugar da chamada, e a vez da conta, só ficam livres depois disso. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
+- O Grok renova a entrada ao abrir, quando faltam cinco minutos ou menos para ela vencer, e logo depois já pergunta ao modelo. Por isso cada chamada começa por `grok models`, que renova, diz se há alguém conectado e não pergunta nada ao modelo. Ele diz como a entrada estava antes de renovar, então um "não" é perguntado outra vez. Se a resposta continua "não", nada é enviado: sem isso, o Grok que não conseguiu renovar perguntava ao modelo sem credencial nenhuma, por minutos. A credencial que ficou na pasta diz qual dos dois casos é: quando a entrada acabou, o Grok deixa ali um registro vazio, e a conta pede nova entrada; senão, foi uma falha passageira. A conversa só vai para o programa depois disso, com as conferências refeitas. Duas chamadas ao mesmo tempo renovam uma vez só, pela trava do próprio Grok, então uma conta dele não precisa responder a uma por vez.
+- Os três programas podem renovar a entrada no meio de uma chamada: antes de perguntar ao modelo ou quando o provedor a recusa na hora da pergunta (401). Encerrado aí, o programa perderia a nova depois de o provedor já ter invalidado a antiga. O Codex 0.172.0 e o Grok 1.0.116 não avisam que estão renovando. Por isso, enquanto o modelo não começa a responder, e de novo quando a resposta cai ou o programa volta a perguntar, o servidor espera até 5 segundos para encerrá-lo. Quem cancelou não espera, mas o lugar da chamada, e a vez da conta, só ficam livres depois disso. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
 - Uma chamada também pode acabar antes de a conversa ser entregue: alguém a cancela, ou a última conferência diz que ela não pode mais ir. O Claude Code já renova ao abrir, então só abre depois dessa conferência, e a conversa vai em seguida. O Codex precisa abrir antes dela, para dizer como está a conta. Ele também pergunta à OpenAI sobre a conta por si só e, se ela recusa a entrada, renova sem avisar. Fechar a entrada padrão não resolve: na prova, ele saiu em 3 ms e perdeu a renovação. Por isso, antes de encerrá-lo sem ter perguntado nada ao modelo, o servidor espera a resposta de `account/read`, que o Codex só dá depois dessa renovação. A espera também vai até 5 segundos.
 - Uma conta de workspace cuja entrada não vale mais pode aparecer como falha sem resposta, e não como "Precisa entrar de novo", porque o Codex falha antes ao baixar a configuração.
 - O Claude Code diz a mesma coisa de uma entrada que acabou e de uma que ele só não conseguiu renovar. Quando acabou, ele a apaga da pasta. Por isso o servidor só pede nova entrada depois de `auth status` dizer que não há ninguém ali.
@@ -224,6 +249,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 ## Consequências
 
 - O host precisa de Linux com kernel 6.2 ou mais novo e Landlock ligado. Num Mac, sem Docker, as assinaturas não respondem.
-- Uma chamada usa cerca de 150 MB nos dois programas. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
-- A primeira conexão baixa cerca de 330 MB no Claude e 92 MB no ChatGPT, que ocupam 320 MB depois de abertos.
+- Uma chamada usa cerca de 150 MB no Claude Code e no Codex, e 105 MB no Grok. Duas ao mesmo tempo cabem em 1 GB com o servidor. As outras esperam a vez.
+- A primeira conexão baixa cerca de 330 MB no Claude, 92 MB no ChatGPT, que ocupam 320 MB depois de abertos, e 186 MB (ARM) ou 218 MB (x64) no Grok.
+- O Grok só entra por assinatura. Uma chave da xAI continua possível pelo OpenRouter.
 - Uma versão nova do programa pede uma versão nova do PopOS.

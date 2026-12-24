@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AGENT_LIMITS, toAgent } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
-import type { AiOptions, AiProvider } from "../src/shared/ai-providers";
+import type { AiOptions, KeyProvider } from "../src/shared/ai-providers";
 import { FACE } from "../src/shared/felt";
 import { L } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
@@ -150,7 +150,7 @@ const save = async (): Promise<Record<string, unknown>> => {
   return params;
 };
 
-const using = (model: string, provider: AiProvider): void => {
+const using = (model: string, provider: KeyProvider): void => {
   options = {
     accounts: [],
     default: { model, provider },

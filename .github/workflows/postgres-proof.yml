@@ -178,7 +178,7 @@ jobs:
       - run: npm ci
       - name: Fetch the programs as the server does
         run: |
-          for provider in anthropic openai; do
+          for provider in anthropic openai xai; do
             npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
           done
           chmod -R a+rX "$RUNNER_TEMP/cli"
@@ -186,7 +186,7 @@ jobs:
         env:
           CONFINED_PROOF: '1'
         run: |
-          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)"
+          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts
+          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts

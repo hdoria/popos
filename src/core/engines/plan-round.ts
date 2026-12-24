@@ -37,8 +37,9 @@ export interface PlanRound {
   maxOutputTokens: number;
   // Whom the answer is for, by name.
   asker?: string;
-  // Asked once the program is ready and waits for its input, which is only
-  // given on a yes: the round may have waited long for its turn.
+  // Asked once the program is ready and waits for its input, or right before
+  // it starts when it waits for none. Nothing is sent without a yes: the round
+  // may have waited long for its turn.
   still: () => Promise<boolean>;
   // Told when the round starts to wait for its turn, and when it gets it: the
   // time another answer takes is not this one's.

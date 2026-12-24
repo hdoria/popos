@@ -4,15 +4,15 @@ import { describe, expect, it } from "vitest";
 
 import { serviceFor } from "../src/core/ai/providers";
 import type { Transport } from "../src/core/ai/service";
-import { AI_CATALOG, AI_PROVIDERS } from "../src/shared/ai-providers";
-import type { AiProvider } from "../src/shared/ai-providers";
+import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
+import type { AiProvider, KeyProvider } from "../src/shared/ai-providers";
 import { effortWith } from "../src/shared/effort";
 import type { AgentEffort } from "../src/shared/effort";
 import { says } from "./helpers/provider-answers";
 
 // The body of what goes to a provider for one answer of up to 500 tokens.
 const sentFor = async (
-  provider: AiProvider,
+  provider: KeyProvider,
   model: string,
   effort?: AgentEffort
 ): Promise<unknown> => {
@@ -35,7 +35,7 @@ const sentFor = async (
 };
 
 // Its first model on the list that takes the most efforts.
-const thinker = (provider: AiProvider): string => {
+const thinker = (provider: KeyProvider): string => {
   const { models } = AI_CATALOG[provider];
   const most = Math.max(...models.map((m) => m.efforts.length));
   return models.find((m) => m.efforts.length === most)?.id ?? "";
@@ -43,7 +43,7 @@ const thinker = (provider: AiProvider): string => {
 
 // Written out from each provider's documentation, December 2026.
 const DOCUMENTED: Record<
-  AiProvider,
+  KeyProvider,
   (effort: AgentEffort, limit: number) => Record<string, unknown>
 > = {
   anthropic: (effort, limit) => ({
@@ -89,7 +89,7 @@ describe("how much an agent thinks", () => {
     expect(effortWith(all, undefined)).toBe("low");
   });
 
-  it.each(AI_PROVIDERS)(
+  it.each(KEY_PROVIDERS)(
     "goes to %s in its own words, with room for it",
     async (provider) => {
       const id = thinker(provider);
@@ -136,6 +136,10 @@ describe("how much an agent thinks", () => {
       "mistralai/mistral-large-4-0": "",
       "moonshotai/kimi-k3.1-pro": "low high",
       "z-ai/glm-5.4": "low high",
+    });
+    expect(offered("xai")).toStrictEqual({
+      "grok-4.5": "low medium high",
+      "grok-4.6": "low medium high",
     });
   });
 });
