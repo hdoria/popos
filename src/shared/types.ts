@@ -819,6 +819,8 @@ export interface Settings {
     loneCardHidden?: true // "Agora não" on the Leve's "Trabalhe com o seu time aqui": alone on a server on purpose
   }
   folded?: string[] // the ids of what I folded in the sidebar
+  // PostgreSQL: nobody is told when I am writing (docs/postgres-typing.md).
+  typingHidden?: boolean
   sidebarHidden?: string[] // what I took out of the sidebar: top items (sidebar-top.ts TOP_ITEMS) and channels as `channel:<id>`; unset: none
   lastImageFolder?: string // the folder the last picture was saved to, so the next one goes there in one click
   navOrder?: string[] // my order for the items at the top of the sidebar (sidebar-top.ts TOP_ITEMS); unset: as they come

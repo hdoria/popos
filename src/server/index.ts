@@ -40,6 +40,7 @@ import { serveWikiChanges } from './postgres-wiki-changes'
 import { serveTeamHistory } from './postgres-team-history'
 import { serveKnowledge } from './postgres-knowledge'
 import { serveTasks } from './postgres-tasks'
+import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
@@ -831,6 +832,7 @@ try {
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
+  serveTyping(postgresChat, pool)
   servePeople(postgresChat, pool, pairing, service.accounts)
   if (mail) {
     emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })

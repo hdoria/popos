@@ -79,6 +79,8 @@ import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
+import { heardMessage, heardTyping } from './typists'
+import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
@@ -913,6 +915,13 @@ function apply(e: CoreEvent): void {
   if (e.type === 'thinking') return state.settings.showThinking === true ? streamThought(e.id, e.text) : undefined
   if (e.type === 'browser_frame') return showFrame(e.lane, e.frame)
   if (e.type === 'tasks') return void (e.for === state.you && (state.tasks || state.view?.kind === 'board') && loadTasks())
+  if (e.type === 'typing') {
+    heardTyping(e, messagesIn(state, e.conversationId))
+    return
+  }
+  if (e.type === 'message') {
+    heardMessage(e.message)
+  }
   // A delayed update cannot restore a deleted agent. A new session starts from its own snapshot.
   if (onPostgres() && e.type === 'agent' && agentById(state, e.agent.id)?.deleted && !e.agent.deleted) return
   syncSkills(e)
@@ -1594,6 +1603,11 @@ export function setMyTheme(theme: Settings['theme']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTheme', { theme })
 }
 
+// Whether nobody is told when I am writing. It shows with the settings event: refused, it never looks hidden.
+export function setMyTyping(hidden: boolean): void {
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyTyping', { hidden })
+}
+
 // Changing language remounts the app. Wait for the settings event so a refusal leaves the page intact.
 export function setMyLanguage(language: Settings['language']): void {
   void fire(L('ui.store.iCouldntSaveTheSetting'), 'setMyLanguage', { language })
@@ -1969,7 +1983,11 @@ export const submitDecisions = (messageId: string, answers?: (Answer | null)[]):
 const typed = new Map<string, number>()
 export const typing = (conversationId: string, threadId?: string, opened = false): void => {
   const where = `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
-  if (!serves('typing') || Date.now() - (typed.get(where) ?? 0) < 20_000) return
+  if (!serves('typing') || Date.now() - (typed.get(where) ?? 0) < (onPostgres() ? TYPING.everyMs : 20_000)) return
+  // On PostgreSQL it's only for the others who read it, who aren't told by someone who asked for that.
+  if (onPostgres() && (opened || state.settings.typingHidden === true || state.conversations.find((c) => c.id === conversationId)?.kind === 'dm')) {
+    return
+  }
   typed.set(where, Date.now())
   void call('typing', { conversationId, ...(threadId ? { threadId } : {}), ...(opened ? { opened } : {}) }).catch(() => {})
 }

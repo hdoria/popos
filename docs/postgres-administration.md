@@ -24,6 +24,8 @@ The sidebar remembers the Channels, People and Agents sections, plus the list of
 
 `setMyLanguage` accepts a catalog code. `setMyFold` sets or clears one of four marks, without replacing the other sections. The server uses only the named preference and derives the person from the session. The same row and revision order these changes, the theme and profile edits. Only that person's pages receive the updated settings.
 
+People also has **Show when I'm writing**. Turned off, `setMyTyping` keeps [who is writing](postgres-typing.md) from being told of you. It is saved like the choices above.
+
 ### Your picture
 
 In People, pick or remove your picture. `setMyPicture` changes only the signed-in person's row, under the administration lock, so a removed person cannot set one. Send no picture, or an empty one, to remove it. The app shrinks a photo to a 128 px WebP before it sends it. The server accepts only an inline PNG, JPEG or WebP data URL of at most 40,000 characters whose first bytes match the declared type (`isPersonPictureContent` in `src/shared/person-picture.ts`). It refuses addresses, SVG and text sent under an image type. The column `people.picture` (migration 0014) also caps the length. After commit, a `person_picture` event updates just that member on connected pages. Openings and team changes include pictures only for current members. Removing someone clears their picture and their personal to-dos. The server checks the image header only. A client calling the API directly should strip metadata before upload. A picture change writes no audit row, as on SQLite.

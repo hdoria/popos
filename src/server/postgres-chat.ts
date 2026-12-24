@@ -695,6 +695,10 @@ function tell(line: Line, event: CoreEvent): void {
   // The first snapshot reads both fields together. Older details could reveal or erase instructions.
   if (line.waiting && (event.type === 'agent' || event.type === 'agent_access')) return
   if (event.type === 'agent_access' && !event.access.manage) forgetAgentAccess(line)
+  // Who is writing is news for a few seconds only: kept for an opening on its way, it would come late.
+  if (line.holding && event.type === 'typing') {
+    return
+  }
   if (line.holding) line.held.push(event)
   else line.send({ event })
 }
@@ -720,6 +724,7 @@ const noEngines = (): Record<EngineId, EngineStatus> => Object.fromEntries(ENGIN
 // The settings a page opens with: the chat at once (Completo, the introduction done), named after the person and
 // the installation, in the person's own language and theme when they chose one.
 export function postgresSettings(o: { name: string; installation: string; prefs: Record<string, unknown> }): Settings {
+  const { typingHidden } = o.prefs
   const saved = o.prefs['folded']
   const folded = Array.isArray(saved) ? [...new Set(saved.filter((k): k is string => typeof k === 'string' && isPersonalFold(k)))] : []
   const language: Lang = isLang(o.prefs['language']) ? o.prefs['language'] : lang()
@@ -737,6 +742,7 @@ export function postgresSettings(o: { name: string; installation: string; prefs:
     theme,
     language,
     ...(folded.length ? { folded } : {}),
+    ...(typingHidden === true ? { typingHidden } : {}),
     viewMode: 'completo',
     onboarding: { done: true }
   }
