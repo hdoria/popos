@@ -115,3 +115,29 @@
   top: 8px;
   right: 8px;
 }
+
+/* An agent's page (components/PostgresAgentPage.tsx). */
+.agent-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.agent-page__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.agent-page__people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-page__people li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

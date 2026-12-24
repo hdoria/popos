@@ -216,7 +216,7 @@ type View = 'week' | 'list'
 // The way of seeing them picked last, kept while the app is open: the week, the first time.
 let lastView: View = 'week'
 
-export function RoutinesPage(): ReactNode {
+export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const access = useRoutineAccess()
   const { pg, agents, available, canCreate } = access
   const saved = useStore((s) => s.routines)
@@ -230,7 +230,7 @@ export function RoutinesPage(): ReactNode {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [week, setWeek] = useState(() => startOfWeek(calendarNow()))
   const [open, setOpen] = useState<{ occ: Occ; rect: DOMRect } | null>(null)
-  const [only, setOnly] = useState<string | null>(null)
+  const [only, setOnly] = useState<string | null>(agent ?? null)
   const [problems, setProblems] = useState(false)
   const [showOff, setShowOff] = useState(false)
   const now = useNow()

@@ -325,6 +325,25 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect.poll(() => member.locator('.sidebar').innerText()).toContain('Lia Nova')
     await member.keyboard.press('Escape')
 
+    // Her page, from the card a click on her name opens: who may call her, and it comes back after a reload.
+    await owner.locator('.agent-row', { hasText: 'Lia Nova' }).locator('.nav-item').first().click()
+    await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
+    await owner.locator('button.topbar__name').click()
+    await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
+    const profile = owner.locator('.agent-page')
+    await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
+    await profile.locator('.agent-page__people li').first().waitFor()
+    expect(new URL(owner.url()).hash).toMatch(/^#\/agent\//u)
+    await owner.reload()
+    await profile.locator('.agent-page__people li').first().waitFor()
+    await shot(owner, 'owner-agent-page-1280')
+    // The same address says nothing to someone who doesn't manage agents.
+    const other = await member.context().newPage()
+    await other.goto(`${url()}/${new URL(owner.url()).hash}`)
+    await other.locator('.sidebar').waitFor()
+    await expect(other.locator('.agent-page').count()).resolves.toBe(0)
+    await other.close()
+
     // On a phone the owner reaches the editor from the DM's top bar, and it fits the screen.
     await owner.setViewportSize({ width: 390, height: 844 })
     await drawer(owner)
@@ -368,8 +387,10 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
     const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
-    for (const [who, w] of [['owner', ownerWatch], ['member', memberWatch]] as const) {
-      expect([...w.methods].filter((m) => !served.includes(m)), who).toEqual([])
+    // The agent's page asks these, and only of the owner here.
+    const page = ['peopleAndRoles', 'connections', 'docs']
+    for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
+      expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])
       expect(w.errors, who).toEqual([])
     }
