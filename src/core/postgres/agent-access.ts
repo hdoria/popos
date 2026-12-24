@@ -64,7 +64,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   }
   // A later attempt must never resurface the private part of a channel from before its first invite.
   if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(rows[0].at) < (await historyLimit(c))) return undefined
-  // A call without an @ was for the channel's lead (channel-routing.ts) or for the sole agent fixed in a solo channel.
+  // A call without an @ was for the channel's lead, for one of its agents the AI chose or is choosing among
+  // (channel-routing.ts), or for the sole agent fixed in a solo channel.
   // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
   if (rows[0].author_kind === 'routine') {
@@ -79,7 +80,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !(rows[0].sent_with_handles ?? mentionedHandles(rows[0].text).length > 0)) {
     if (conversation.answers) {
-      if (conversation.lead !== agent.id) {
+      const its = conversation.answers === 'auto' ? conversation.members.includes(agent.id) : conversation.lead === agent.id
+      if (!its) {
         return undefined
       }
     } else {

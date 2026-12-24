@@ -171,7 +171,8 @@ async function uncall(
       : agentsMentioned(mentionedHandles(message.text), rows).filter(
           (agent) => !named.has(agent.id)
         );
-  // Nobody asked for the lead's: it stops even once it began, when the new words are for someone or too long for it.
+  // Nobody asked for the lead's, or for the one the AI chose: it stops even once it began, when the new words are for
+  // someone or too long for it.
   const led = !forLead(text, AGENT_LIMITS.input);
   if (taken.length === 0 && !led) {
     return [];
@@ -360,7 +361,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, m.picked, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

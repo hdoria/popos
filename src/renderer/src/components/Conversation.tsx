@@ -164,7 +164,7 @@ import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
-import { PickedReason, useAnswersHint, useLeadGoesOn } from './ChannelAnswers'
+import { PickedReason, useAnswersHint, useGoesOn } from './ChannelAnswers'
 import { StarterQuestions } from './StarterQuestions'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
@@ -558,7 +558,7 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
       : L('ui.conversation.groupStartTitle', { name: conv.name })
   // On PostgreSQL no agent answers between two people (src/core/postgres/agent-replies.ts).
   const usual = conv.pair ? (onPostgres() ? L('ui.conversation.groupStartPairRuleNoAgents') : L('ui.conversation.groupStartPairRule', { leve })) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
-  const rule = conv.lead === undefined || answersHint === undefined ? usual : `${answersHint}.`
+  const rule = answersHint === undefined || conv.answers === 'mention' ? usual : `${answersHint}.`
   return (
     <div className="messages messages--empty">
       <div className="empty group-start">
@@ -4427,7 +4427,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const people = useStore((s) => s.people)
   const calledOnly = useStore(mentionsOnly) && !isDm
   const answersHint = useAnswersHint(conversationId)
-  const leadGoesOn = useLeadGoesOn(conversationId, threadId)
+  const goesOn = useGoesOn(conversationId, threadId)
   const pair = useStore((s) => !!s.conversations.find((c) => c.id === conversationId)?.pair)
   // Between two people on PostgreSQL, an @handle calls no agent: none is offered or colored.
   const plainPair = useStore((s) => pairOnPostgres(s, conversationId))
@@ -4801,7 +4801,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
-            {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? ((leadGoesOn ? answersHint : undefined) ?? L('ui.conversation.staysInThisThreadCallsSomeone')) : isDm ? '' : (answersHint ?? (calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))))}
+            {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? ((goesOn ? answersHint : undefined) ?? L('ui.conversation.staysInThisThreadCallsSomeone')) : isDm ? '' : (answersHint ?? (calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))))}
           </span>
           {working.length > 0 ? (
             <button className="btn btn--sm" onClick={() => working.forEach((id) => stopRun(id))}>

@@ -148,6 +148,9 @@ export const activity = pgTable(
   (t) => [index('activity_by_time').on(t.at)]
 )
 
+// 0079: only the AI's own choice brings a reason.
+const PICKED_WHY_CHECK = sql.raw(`((picked_why IS NULL) OR ((picked IS NOT NULL) AND (picked = 'auto'::text) AND ((length(picked_why) >= 1) AND (length(picked_why) <= 120))))`)
+
 // closed: only its people read it. pair: a conversation between two people.
 export const conversations = pgTable(
   'conversations',
@@ -168,8 +171,8 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0077: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
-    answers: text('answers', { enum: ['mention', 'lead'] }),
+    // 0078, 0079: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    answers: text('answers', { enum: ['mention', 'lead', 'auto'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
     createdBy: text('created_by').references(() => people.id),
@@ -184,7 +187,7 @@ export const conversations = pgTable(
     check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
     check('conversations_topic_check', sql.raw(`((topic IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(topic) >= 1) AND (length(topic) <= 500))))`)),
     check('conversations_threads_check', sql.raw(`((NOT threads) OR (NOT pair))`)),
-    check('conversations_answers_check', sql.raw(`((answers IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND (answers = ANY (ARRAY['mention'::text, 'lead'::text]))))`)),
+    check('conversations_answers_check', sql.raw(`((answers IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND (answers = ANY (ARRAY['mention'::text, 'lead'::text, 'auto'::text]))))`)),
     check('conversations_lead_check', sql.raw(`(((NOT (answers IS DISTINCT FROM 'lead'::text)) = (lead_agent_id IS NOT NULL)) AND ((lead_agent_id IS NULL) OR (lead_agent_id = ANY (agent_ids))))`)),
     // 0006: one DM per person and agent.
     uniqueIndex('conversations_one_dm').on(t.owner, t.name).where(sql.raw(`(kind = 'dm'::text)`))
@@ -227,12 +230,14 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0077: why the agent that wrote it was called, when no one had mentioned it.
-    picked: text('picked', { enum: ['lead'] })
+    // 0078, 0079: why the agent that wrote it was called, when no one had mentioned it.
+    picked: text('picked', { enum: ['lead', 'auto'] }),
+    pickedWhy: text('picked_why')
   },
   (t) => [
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
-    check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = 'lead'::text)))`)),
+    check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = ANY (ARRAY['lead'::text, 'auto'::text]))))`)),
+    check('messages_picked_why_check', PICKED_WHY_CHECK),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -446,8 +451,9 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0077: why this agent, when no one had mentioned it.
-    picked: text('picked', { enum: ['lead'] }),
+    // 0078, 0079: why this agent, when no one had mentioned it.
+    picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
+    pickedWhy: text('picked_why'),
     createdAt: int8('created_at').notNull(),
     startedAt: int8('started_at'),
     finishedAt: int8('finished_at')
@@ -459,7 +465,8 @@ export const agentReplies = pgTable(
     uniqueIndex('agent_replies_first_attempt').on(t.requestId, t.agentId).where(sql.raw('(parent_reply_id IS NULL)')),
     unique('agent_replies_parent_reply_id_key').on(t.parentReplyId),
     foreignKey({ columns: [t.parentReplyId], foreignColumns: [t.id] }).onDelete('cascade'),
-    check('agent_replies_picked_check', sql.raw(`(picked = 'lead'::text)`)),
+    check('agent_replies_picked_check', sql.raw(`(picked = ANY (ARRAY['lead'::text, 'auto'::text, 'choosing'::text]))`)),
+    check('agent_replies_picked_why_check', PICKED_WHY_CHECK),
     check('agent_replies_parent_check', sql.raw('(parent_reply_id <> id)')),
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),

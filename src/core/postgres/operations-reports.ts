@@ -24,9 +24,10 @@ const unavailable = (): never => { throw new Refusal(L('core.index.thatReplyIsnt
 
 type Reader = { id: string; owner: boolean; floor: number }
 
-// A channel's lead that read a message and had nothing to add. No row of its
-// own, not even for whoever wrote: `usage` counts it with what nobody sees.
-const silent = sql`r.picked IS NOT NULL AND r.status = 'done' AND r.answer_id IS NULL`
+// An agent nobody mentioned that read a message and had nothing to add, or a
+// choice of agent that ended without one. No row of its own, not even for
+// whoever wrote: `usage` counts it with what nobody sees.
+const silent = sql`r.picked IS NOT NULL AND (r.picked = 'choosing' OR (r.status = 'done' AND r.answer_id IS NULL))`
 
 // Owners and administrators see every agent in history, including archived
 // authors (visibleAgents). Neither role opens a closed channel or anyone
@@ -149,7 +150,7 @@ export class PostgresReports {
       // Nobody's words and nobody's name: the installation's total by purpose, for whoever may read this page.
       const others = await db.execute<OtherUsageRow>(sql`
         WITH calls AS (
-          SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' ELSE 'summaries' END AS what, tokens
+          SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' WHEN purpose = 'agent-choice' THEN 'choices' ELSE 'summaries' END AS what, tokens
             FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now}
           UNION ALL
           SELECT 'leads', x.tokens FROM ${agentReplies} r JOIN ${replyReceipts} x ON x.reply_id = r.id

@@ -153,7 +153,7 @@ export interface BoardReplyProgress {
   status: ReplyStatus
   answerId: string | null
   // No one mentioned it: work only once it answers.
-  picked?: 'lead' | null
+  picked?: 'lead' | 'auto' | 'choosing' | null
   finishedAt: number | null
   approvalUntil: number | null
   questionUntil?: number | null
@@ -174,8 +174,9 @@ export interface AgentReplyView {
   requestId: string // the person's message that called the agent
   threadId?: string // where the answer goes, when in a thread
   status: ReplyStatus
-  // No one mentioned it: it was the channel's lead.
-  picked?: 'lead'
+  // No one mentioned it: it was the channel's lead, or the one the AI chose there. `choosing`: it hasn't yet, and
+  // `agentId` is only one of those it is choosing among.
+  picked?: 'lead' | 'auto' | 'choosing'
   // Only while running, from the first thing it reads.
   step?: ReplyStep
   reason?: ReplyFailure

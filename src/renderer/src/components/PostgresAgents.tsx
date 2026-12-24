@@ -218,9 +218,10 @@ function doing(name: string, step?: ReplyStep): string {
 
 // What the line over the field says of one reply, and how it reads.
 function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
-  // It may have nothing to add: nobody asked it.
+  // It may have nothing to add: nobody asked it. Nor is there a name yet, while the AI chooses among several.
+  const choosing = r.picked === 'choosing'
   if (r.picked && (r.status === 'pending' || r.status === 'running')) {
-    return { text: L('ui.channelAnswers.considering', { name }), tone: r.status === 'pending' ? 'wait' : 'work' }
+    return { text: choosing ? L('ui.channelAnswers.choosing') : L('ui.channelAnswers.considering', { name }), tone: r.status === 'pending' ? 'wait' : 'work' }
   }
   if (r.status === 'pending') return { text: L('ui.postgresAgents.queued', { name }), tone: 'wait' }
   if (r.status === 'running') return { text: doing(name, r.step), tone: 'work' }
@@ -228,7 +229,7 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
     return undefined
   }
   if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
-  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name }), tone: 'fail' }
+  if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.postgresAgents.theAgent') : name }), tone: 'fail' }
   return undefined
 }
 
