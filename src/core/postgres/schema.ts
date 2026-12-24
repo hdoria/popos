@@ -70,6 +70,17 @@ export const workspacePicture = pgTable(
   ]
 )
 
+// 0067: whether every agent is paused, and since when.
+export const agentPause = pgTable(
+  'agent_pause',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    pausedAt: int8('paused_at'),
+    revision: int8('revision').notNull()
+  },
+  () => [check('agent_pause_singleton_check', sql.raw('singleton'))]
+)
+
 export { people } from './people-schema'
 
 // A person's access keys, by the hash of the key.
@@ -755,5 +766,5 @@ export const emailLimits = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
-export { teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
+export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

@@ -3425,6 +3425,7 @@ const api: Handlers = {
   createAgent: () => postgresOnly(),
   updateAgent: () => postgresOnly(),
   cancelAgentReply: () => postgresOnly(),
+  pauseAgents: () => postgresOnly(),
   retryAgentReply: () => postgresOnly(),
   continueAgentReply: () => postgresOnly(),
   agentReplies: () => postgresOnly(),

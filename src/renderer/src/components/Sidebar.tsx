@@ -25,6 +25,7 @@ import {
   openDm,
   pinMiniApp,
   shortcut,
+  pauseAgents,
   updateSettings,
   useStore,
   amAdmin,
@@ -521,7 +522,7 @@ export function Sidebar(): ReactNode {
         </button>
       )}
       {settings.paused && (
-        <button className="paused-banner" disabled={!admin} onClick={() => updateSettings({ paused: false })}>
+        <button className="paused-banner" disabled={!admin} onClick={() => pauseAgents(false)}>
           <Icon name="pause" size={13} /> {L('ui.sidebar.agentsPaused')}{admin && <> · <u>{L('ui.sidebar.resume')}</u></>}
         </button>
       )}

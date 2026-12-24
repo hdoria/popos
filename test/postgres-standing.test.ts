@@ -140,13 +140,13 @@ describe('what a restore takes away', () => {
     // An address people sign in with may have been replaced since: everyone confirms theirs again.
     // A subscription waits for a new sign-in: the old one is in no copy. An AI provider's key waits for a check, so the default model it answers for waits too. So does a connector, and its tools with it.
     const cleared = [
-      'connectors', 'connector_tools', 'connector_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'person_emails', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
+      'connectors', 'connector_tools', 'connector_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'person_emails', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages'
     ]
     const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']
     // Read by whoever reads where it is, or by its owner alone. What was deleted or moved since is back (docs/backup.md).
     const content = [
-      'activity', 'ai_usage', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_receipts', 'messages',
+      'activity', 'agent_pause', 'ai_usage', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_receipts', 'messages',
       'personal_memories', 'read_state', 'reply_receipts', 'routine_watchers', 'skill_versions', 'tasks', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
       'wiki_versions', 'workspace_picture'
     ]

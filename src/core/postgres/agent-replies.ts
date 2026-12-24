@@ -78,8 +78,10 @@ import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, TOOL_SPECS, type 
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
 import { filesRefusal } from '../../shared/ai-providers'
+import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
-import { shareAdministration } from './administration'
+import { audit, lockAdministration, shareAdministration } from './administration'
+import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
@@ -280,8 +282,9 @@ export class AgentReplies implements ChatAgents {
       // The closed card must disappear on every page even when the service is now offline.
       this.queued.set(s.message, { person: s.person.id, conversation: s.conversation.id })
     }
-    // A file without a prompt stays in the chat even when a service is available.
-    if (!s.message.text || this.services.state() === 'unavailable') return
+    // A file without a prompt stays in the chat even when a service is available. While agents are paused the message
+    // stands and nothing is queued, now or later.
+    if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) return
     await this.reserve(c, s.person.id, agents.length, now)
     for (const agent of agents) {
       await c.query(
@@ -332,6 +335,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
+      await refuseWhilePaused(c)
       await this.reserve(c, actorId, 1, now)
       // Sharing consent belongs to the original send. Both flags default to false.
       await c.query(
@@ -468,6 +472,25 @@ export class AgentReplies implements ChatAgents {
     // Committed: the call in flight here ends, and only whoever asked hears of it.
     this.abort(ended.id)
     this.tell(ended.requested_by, ended.conversation_id)
+  }
+
+  // The owner or an administrator stops every agent, or lets them work again (agent-pause.ts). The calls in progress
+  // end once it committed. Returns the state's revision, the same one when it was so already.
+  async pause(actorId: string, paused: boolean, now = Date.now()): Promise<number> {
+    const change = await transaction(this.pool, async (c) => {
+      await lockAdministration(c)
+      const actor = await presentPerson(c, actorId)
+      if (!actor || !isAdmin(actor)) {
+        throw new Refusal(adminError())
+      }
+      const done = await setPaused(c, paused, now)
+      if (done.changed) {
+        await audit(c, { actor: actor.id, at: now, kind: paused ? 'agent.paused' : 'agent.resumed', target: 'agents' })
+      }
+      return done
+    })
+    this.archived(change.ended)
+    return change.revision
   }
 
   // The archive has committed. Abort only the requests it ended, even if the agent is already

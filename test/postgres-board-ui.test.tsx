@@ -148,6 +148,12 @@ const enter = (field: HTMLElement): Promise<void> =>
     field.dispatchEvent(e)
     await new Promise((r) => setTimeout(r, 0))
   })
+const pause = async (paused: boolean): Promise<void> => {
+  await act(async () => {
+    setState((s) => ({ ...s, settings: { ...s.settings, paused } }))
+    await Promise.resolve()
+  })
+}
 const of = (method: string): unknown[] => calls.filter((c) => c.method === method).map((c) => c.params)
 
 describe('the board on PostgreSQL', () => {
@@ -220,6 +226,17 @@ describe('the board on PostgreSQL', () => {
     await key('Escape')
     await key('s')
     expect(of('startTask')).toEqual([])
+  })
+
+  it('offers no start while agents are paused, and again once they work', async () => {
+    await open({ tasks: [task('t1', { agentId: 'a1' })] })
+    await pause(true)
+    expect(startButtons()).toHaveLength(0)
+    await click(card('t1'))
+    expect(panel()!.textContent).toContain(L('ui.postgresAgents.paused'))
+    await pause(false)
+    expect(startButtons()).not.toHaveLength(0)
+    expect(panel()!.textContent).not.toContain(L('ui.postgresAgents.paused'))
   })
 
   it('counts a private reply as work before there is an answer and releases the agent on cancellation', async () => {

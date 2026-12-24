@@ -9085,7 +9085,7 @@
       "count": 28
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
@@ -20069,7 +20069,7 @@
       "count": 4
     },
     "no-nested-ternary": {
-      "count": 36
+      "count": 35
     },
     "no-plusplus": {
       "count": 3
@@ -20153,7 +20153,7 @@
       "count": 3
     },
     "unicorn/no-negated-condition": {
-      "count": 7
+      "count": 6
     },
     "unicorn/prefer-array-find": {
       "count": 1
@@ -26528,7 +26528,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 97
+      "count": 96
     },
     "typescript/strict-void-return": {
       "count": 4
@@ -26564,7 +26564,7 @@
       "count": 2
     },
     "unicorn/switch-case-braces": {
-      "count": 29
+      "count": 28
     }
   },
   "src/renderer/src/thought-reading.ts": {
@@ -27423,9 +27423,6 @@
     },
     "no-eq-null": {
       "count": 5
-    },
-    "no-use-before-define": {
-      "count": 14
     },
     "prefer-destructuring": {
       "count": 1
@@ -46816,7 +46813,7 @@
       "count": 4
     },
     "vitest/require-mock-type-parameters": {
-      "count": 6
+      "count": 5
     }
   },
   "test/postgres-member-access.test.ts": {

@@ -15,7 +15,8 @@ import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, tasksOf, type
 import { call } from '../rpc'
 import { answerDecision, cancelQuestion, continueRun, getState, isTeam, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { onPostgres, serves } from '../served'
-import { useAgentAccess, useBoardReplies } from '../postgres-agents'
+import { useAgentsOff } from '../agents-off'
+import { useBoardReplies } from '../postgres-agents'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, tokens as tokenWords } from './ui'
@@ -129,7 +130,7 @@ export function BoardPage(): ReactNode {
   const inbox = useInbox()
   const can = useCan()
   const pg = onPostgres()
-  const service = useAgentAccess()?.service
+  const agentsOff = useAgentsOff()
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000))
   useEffect(() => {
     void loadTasks()
@@ -152,7 +153,7 @@ export function BoardPage(): ReactNode {
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
   const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox, can }
   // A to-do starts where the server takes it, with an agent to give it to and, on PostgreSQL, agents that answer.
-  const canStart = serves('startTask') && team.length > 0 && (!pg || service === 'available')
+  const canStart = serves('startTask') && team.length > 0 && agentsOff === undefined
   const canSave = serves('saveTask')
 
   const [group, setGroup] = useState<Group>('none')
@@ -700,7 +701,7 @@ export function BoardPage(): ReactNode {
           void start(t)
         }
       } : undefined} />}
-      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} serviceOff={pg && service !== 'available'} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
+      {openTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} leave={leaveTask} canSave={canSave} canStart={canStart} {...(agentsOff === undefined ? {} : { agentsOff })} starting={starting.has(openTask.id)} onClose={() => setOpen(null)} save={save} onStart={(t) => void start(t)} onRemove={serves('removeTask') ? async (t) => {
         setOpen(null)
         await call('removeTask', { id: t.id }).catch((e: unknown) => toast(e instanceof Error && e.message ? e.message : L('ui.board.couldntDeleteTheTask')))
       } : undefined} />}
@@ -1170,7 +1171,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
 
 // ---------- a to-do, being written ----------
 
-function TaskPanel({ t, team, conversations, leave, canSave, canStart, serviceOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; serviceOff: boolean; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
+function TaskPanel({ t, team, conversations, leave, canSave, canStart, agentsOff, starting, onClose, save, onStart, onRemove }: { t: Task; team: Agent[]; conversations: Conversation[]; leave: { current: (() => Promise<boolean>) | null }; canSave: boolean; canStart: boolean; agentsOff?: string; starting: boolean; onClose: () => void; save: (t: Partial<Task> & { title: string }) => Promise<Task | undefined>; onStart: (t: Task) => void; onRemove?: (t: Task) => void }): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
@@ -1246,7 +1247,7 @@ function TaskPanel({ t, team, conversations, leave, canSave, canStart, serviceOf
         </div>
       </div>
       <div className="bd-side-foot">
-        <span className="cost">{serviceOff ? L('ui.postgresAgents.serviceOffMention') : L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
+        <span className="cost">{agentsOff ?? L('ui.board.createdAgo', { ago: ago(t.createdAt) })}</span>
         {onRemove && <button className="bd-btn quiet danger" onClick={() => onRemove(t)}>{L('ui.board.delete')}</button>}
         {canStart && <button className="bd-btn ink" disabled={starting} onClick={() => void words().then((x) => x && onStart(x))}>{L('ui.board.start')}</button>}
       </div>

@@ -104,7 +104,7 @@ export function servePeople(
   on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
-    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.email === undefined ? {} : { email: p.email }), ...(p.access !== undefined ? { access: p.access } : {}) }, now)
+    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.email === undefined ? {} : { email: p.email }), ...(p.access !== undefined ? { access: p.access } : {}), ...(p.teams === undefined ? {} : { teams: p.teams }) }, now)
     after(effects, { invites: true })
     return { id, code, expiresAt }
   })
