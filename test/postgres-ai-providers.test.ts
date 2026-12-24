@@ -42,7 +42,7 @@ import { answerRpc } from "../src/core/postgres/server-messages";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { AdministrationRefusal } from "../src/shared/administration";
-import { AgentRefusal } from "../src/shared/agents";
+import { AGENT_LIMITS, AgentRefusal } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
@@ -189,6 +189,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation?: ProofInstallation;
         probe?: number;
         serverKey?: Buffer;
+        timeoutMs?: number;
       } = {}
     ) => {
       const installation = o.installation ?? alpha;
@@ -234,7 +235,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         deliver: (out: ChatDelivery[]) => {
           heard.push(...out);
         },
-        limits: { timeoutMs: 5000 },
+        limits: { timeoutMs: o.timeoutMs ?? 5000 },
         revocations: revocationsOf(installation),
         service: ai,
       });
@@ -612,6 +613,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent).toHaveLength(2);
       expect(s.sent[0]?.headers).toContain(KEY);
       expect(s.sent[1]?.headers).toContain(OTHER_KEY);
+    }, 60_000);
+
+    it("asks for as much thinking as the agent says and its model takes, and waits for it", async () => {
+      const s = await server({ timeoutMs: 1500 });
+      await s.ai.connect(FIXTURE.owner, { key: KEY, provider: "anthropic" });
+      await s.ai.connect(FIXTURE.owner, { key: OTHER_KEY, provider: "zai" });
+      const agent = await s.agents.create(FIXTURE.owner, {
+        ai: CLAUDE,
+        effort: "high",
+        handle: "ponders",
+        name: "Ponders",
+      });
+      // Longer than an answer with little thinking may take.
+      s.answering.with = async () => {
+        await delay(2500);
+        return words("Thought through");
+      };
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
+      expect(s.sent.at(-1)?.body).toMatchObject({
+        max_tokens: AGENT_LIMITS.outputTokens + 24_576,
+        output_config: { effort: "high" },
+      });
+
+      await s.agents.update(FIXTURE.owner, agent.id, { effort: "low" });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({
+        reason: "timeout",
+        status: "failed",
+      });
+      expect(s.sent.at(-1)?.body).toMatchObject({
+        output_config: { effort: "low" },
+      });
+
+      // Z.ai refuses "medium", so its models get the level below.
+      await s.agents.update(FIXTURE.owner, agent.id, {
+        ai: { model: AI_CATALOG.zai.models[0].id, provider: "zai" },
+        effort: "medium",
+      });
+      s.answering.with = () => ({
+        choices: [
+          {
+            finish_reason: "stop",
+            message: { content: "Hi", role: "assistant" },
+          },
+        ],
+      });
+      await expect(s.ask(agent.id)).resolves.toMatchObject({ status: "done" });
+      expect(s.sent.at(-1)?.body).toMatchObject({ reasoning_effort: "low" });
     }, 60_000);
 
     it("never gives one model's words to another in the middle of an answer", async () => {

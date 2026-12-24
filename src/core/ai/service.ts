@@ -7,6 +7,8 @@ import type { AgentFileKind } from "../../shared/agent-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import type { ReplyFailure } from "../../shared/agents";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
+import { EFFORT_NEEDS } from "../../shared/effort";
+import type { AgentEffort } from "../../shared/effort";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 
 // A picture or PDF that goes with a turn, as the store read it: what
@@ -45,6 +47,8 @@ export interface ReplyRequest {
   // The tools this call may propose, if any.
   tools?: FunctionTool[];
   reads?: ReadExchange[];
+  // How much it may think, already one the model takes (effort.ts). Unset: low.
+  effort?: AgentEffort;
   // Whom the answer is for, by the name they have here.
   asker?: string;
   // Whether all of this may still go, by the checks it was made under. A
@@ -85,6 +89,9 @@ export interface AgentService {
   readonly account?: string;
   // The files its model takes. Unset: every picture and PDF a message sends.
   readonly takes?: Pick<AiModel, "images" | "pdfs" | "pictures">;
+  // How much its model may be asked to think. Unset: only the little it is
+  // asked for anyway.
+  readonly efforts?: readonly AgentEffort[];
   // Settles once, whatever the provider does; never rejects. `signal` ends the
   // call: it then comes back as a timeout.
   reply: (request: ReplyRequest, signal: AbortSignal) => Promise<ReplyOutcome>;
@@ -150,8 +157,9 @@ export const fetchTransport = async (
   };
 };
 
-// The room a model that thinks gets above the answer's own limit.
-export const THINKING_ROOM = 4096;
+// The output limit of a model that thinks: the answer's own, and room above it.
+export const roomyLimit = (request: ReplyRequest): number =>
+  request.maxOutputTokens + EFFORT_NEEDS[request.effort ?? "low"].room;
 
 const MAX_TOKENS = 2_147_483_647;
 const MAX_REPLAY = 256_000;

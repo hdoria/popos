@@ -77,7 +77,7 @@ describe('an agent as a page reads it', () => {
   })
 
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, effort: 'low' as const, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }

@@ -234,6 +234,7 @@ await accounts.open([
 ]);
 const round: PlanRound = {
   asker: "Rui",
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: codex ? "gpt-6.2-sol" : "claude-sonnet-5-6",

@@ -11,9 +11,10 @@
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
 import { LOOKUP_TOOLS } from '../../shared/agent-service-tools'
+import type { AgentEffort } from '../../shared/effort'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
-import { exchange, fetchTransport, THINKING_ROOM } from '../ai/service'
+import { exchange, fetchTransport, roomyLimit } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
 
@@ -37,12 +38,13 @@ function turnInput(t: ReplyTurn): { role: string; content: unknown } {
   return { role: t.role, content: [{ type: 'input_text', text: t.text }, ...parts] }
 }
 
-// `thinks`: a model of the list (src/shared/ai-providers.ts) that thinks before it answers is asked for little of it
-// and given room for it. The environment's own model is asked for nothing more than before.
-export function responsesService({ key, model, thinks = false }: { key: string; model: string; thinks?: boolean }, transport: Transport): AgentService {
+// `efforts`: how much a model of the list (src/shared/ai-providers.ts) that thinks before it answers may be asked to,
+// with room for it. The environment's own model is asked for nothing more than before.
+export function responsesService({ key, model, efforts }: { key: string; model: string; efforts?: readonly AgentEffort[] }, transport: Transport): AgentService {
   return {
     provider: 'openai',
     model,
+    ...(efforts ? { efforts } : {}),
     reply: (request, signal) => exchange(
       transport,
       {
@@ -55,9 +57,9 @@ export function responsesService({ key, model, thinks = false }: { key: string; 
             ...request.input.map(turnInput),
             ...(request.reads ?? []).flatMap((r) => [...r.items, { type: 'function_call_output', call_id: r.callId, output: r.output }])
           ],
-          max_output_tokens: request.maxOutputTokens + (thinks ? THINKING_ROOM : 0),
+          max_output_tokens: efforts ? roomyLimit(request) : request.maxOutputTokens,
           store: false,
-          ...(thinks ? { reasoning: { effort: 'low' } } : {}),
+          ...(efforts ? { reasoning: { effort: request.effort ?? 'low' } } : {}),
           ...(request.tools !== undefined && request.tools.length > 0 ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
         }
       },

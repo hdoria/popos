@@ -8,8 +8,8 @@ import {
   isRecord,
   records,
   replayedTools,
+  roomyLimit,
   settle,
-  THINKING_ROOM,
   turnsOf,
   wordIn,
 } from "./service";
@@ -53,8 +53,8 @@ function bodyOf(request: ReplyRequest, model: AiModel): unknown {
       : replayedTools(reads.flatMap((r) => callNames(r.items)));
   return {
     generation_config: {
-      max_output_tokens: request.maxOutputTokens + THINKING_ROOM,
-      thinking_level: "low",
+      max_output_tokens: roomyLimit(request),
+      thinking_level: request.effort ?? "low",
       ...(tools.length > 0
         ? { tool_choice: offered.length > 0 ? "auto" : "none" }
         : {}),
@@ -136,6 +136,7 @@ export function geminiService(
         }
       );
     },
+    efforts: model.efforts,
     takes: model,
   };
 }

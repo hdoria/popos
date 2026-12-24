@@ -9,6 +9,7 @@
 import type { Answer, Decision } from '../../shared/questions'
 import type { AgentLook } from '../../shared/agents'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
+import { AGENT_EFFORTS } from '../../shared/effort'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
@@ -341,6 +342,8 @@ export const agents = pgTable(
     // 0061: what it is here, and how it looks; no look, the color made from its id.
     role: text('role').notNull().default(''),
     look: jsonb('look').$type<AgentLook>(),
+    // 0063: how much its model thinks before it answers.
+    effort: text('effort', { enum: AGENT_EFFORTS }).notNull().default('low'),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
@@ -364,6 +367,7 @@ export const agents = pgTable(
     check('agents_instructions_check', sql.raw('(length(instructions) <= 50000)')),
     check('agents_role_check', sql.raw('(length(role) <= 80)')),
     check('agents_look_check', sql.raw(`((jsonb_typeof(look) = 'object'::text) AND (length((look)::text) <= 8000))`)),
+    check('agents_effort_check', sql.raw(`(effort = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text]))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
     uniqueIndex('agents_by_handle').on(t.handle)

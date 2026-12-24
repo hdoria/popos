@@ -4,6 +4,7 @@
 // program keeps nothing between calls and runs no tool: the server does, with
 // the checks it makes for every provider.
 import type { AgentFileKind } from "../../shared/agent-files";
+import type { AgentEffort } from "../../shared/effort";
 import type { Quota } from "../../shared/types";
 
 export interface PlanTurn {
@@ -27,6 +28,8 @@ export interface PlanLookup {
 
 export interface PlanRound {
   model: string;
+  // How much it may think.
+  effort: AgentEffort;
   system: string;
   turns: readonly PlanTurn[];
   lookups: readonly PlanLookup[];

@@ -1,15 +1,16 @@
 // Anthropic's Messages API (platform.claude.com/docs/en/api/messages).
 // Stateless: a read round replays the assistant's whole content, thinking
 // blocks unchanged, then the tool's result. The models listed think on their
-// own, so the effort is low and the output limit leaves room for it.
+// own, so the effort goes in every request and the output limit leaves room
+// for it.
 import type { AiModel } from "../../shared/ai-providers";
 import {
   exchange,
   isRecord,
   records,
   replayedTools,
+  roomyLimit,
   settle,
-  THINKING_ROOM,
   tokenSum,
   turnsOf,
   wordIn,
@@ -108,7 +109,7 @@ export function anthropicService(
         transport,
         {
           body: {
-            max_tokens: request.maxOutputTokens + THINKING_ROOM,
+            max_tokens: roomyLimit(request),
             messages: [
               ...turnsOf(request).map(messageOf),
               ...(request.reads ?? []).flatMap((r) => [
@@ -126,7 +127,7 @@ export function anthropicService(
               ]),
             ],
             model: model.id,
-            output_config: { effort: "low" },
+            output_config: { effort: request.effort ?? "low" },
             system: request.instructions,
             ...toolsOf(request),
           },
@@ -147,6 +148,7 @@ export function anthropicService(
         }
       );
     },
+    efforts: model.efforts,
     takes: model,
   };
 }

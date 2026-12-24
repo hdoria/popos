@@ -19,7 +19,7 @@ export const roundArgs = (round: PlanRound): string[] => [
   ...claudeArgs(
     {
       blocks: ["."],
-      effort: "low",
+      effort: round.effort,
       mcpUrl: "set",
       model: round.model,
       system: systemOf(round),

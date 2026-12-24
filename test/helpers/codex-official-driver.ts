@@ -48,6 +48,7 @@ const accounts = new PlanAccounts({
 const of = (id: string) => ({ id, provider: "openai" }) as const;
 const round: PlanRound = {
   asker: "Rui",
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "gpt-6.2-sol",

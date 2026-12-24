@@ -7,6 +7,8 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AGENT_LIMITS, toAgent } from "../src/shared/agents";
+import { AI_CATALOG } from "../src/shared/ai-providers";
+import type { AiOptions, AiProvider } from "../src/shared/ai-providers";
 import { FACE } from "../src/shared/felt";
 import { L } from "../src/shared/lang";
 import type { Agent } from "../src/shared/types";
@@ -34,6 +36,7 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 }));
 
 let desk: Agent;
+let options: AiOptions;
 let sent: Record<string, unknown>[] = [];
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
@@ -45,10 +48,7 @@ const port = {
     if (asked.method === "createAgent" || asked.method === "updateAgent") {
       sent.push(asked.params);
     }
-    const result =
-      asked.method === "aiOptions"
-        ? { accounts: [], default: null, providers: [] }
-        : {};
+    const result = asked.method === "aiOptions" ? options : {};
     queueMicrotask(() => {
       port.onmessage({ data: { id: asked.id, result } });
     });
@@ -150,6 +150,18 @@ const save = async (): Promise<Record<string, unknown>> => {
   return params;
 };
 
+const using = (model: string, provider: AiProvider): void => {
+  options = {
+    accounts: [],
+    default: { model, provider },
+    providers: [provider],
+  };
+};
+const levels = (): (string | null)[] =>
+  [...labelled("ui.agentEffort.label").querySelectorAll("option")].map((o) =>
+    o.getAttribute("value")
+  );
+
 describe("an agent's role, look and instructions in its editor", () => {
   let root: Root;
   const open = async (
@@ -166,6 +178,7 @@ describe("an agent's role, look and instructions in its editor", () => {
 
   beforeEach(async () => {
     desk = agent();
+    options = { accounts: [], default: null, providers: [] };
     sent = [];
     await connect(vi.fn<() => void>());
     setAgentAccess({ manage: true, service: "available" });
@@ -281,5 +294,55 @@ describe("an agent's role, look and instructions in its editor", () => {
       String(AGENT_LIMITS.instructions)
     );
     expect(find(".hint--warn").textContent).toContain("40.000");
+  });
+
+  it("offers the efforts the model takes and sends the one picked", async () => {
+    using(AI_CATALOG.anthropic.models[0].id, "anthropic");
+    desk = { ...agent(), effort: "medium" };
+    await open("a1");
+    expect(levels()).toStrictEqual(["low", "medium", "high"]);
+    expect(labelled("ui.agentEffort.label").textContent).toContain(
+      L("ui.agentEffort.hint")
+    );
+    const select = labelled("ui.agentEffort.label").querySelector("select");
+    if (select === null) {
+      throw new Error("no effort to pick");
+    }
+    await act(async () => {
+      Object.defineProperty(select, "value", {
+        configurable: true,
+        value: "high",
+        writable: true,
+      });
+      select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      await Promise.resolve();
+    });
+    await expect(save()).resolves.toMatchObject({ effort: "high" });
+  });
+
+  it("says when the model takes less than the agent asks, and leaves the agent's choice alone", async () => {
+    using("glm-5.4", "zai");
+    desk = { ...agent(), effort: "medium" };
+    await open("a1");
+    expect(levels()).toStrictEqual(["low", "high"]);
+    expect(labelled("ui.agentEffort.label").textContent).toContain(
+      L("ui.agentEffort.less", { asked: "Médio" })
+    );
+    await expect(save()).resolves.not.toHaveProperty("effort");
+  });
+
+  it("offers nothing to pick in a model that takes no effort, and says so only when it matters", async () => {
+    using("deepseek-flash", "deepseek");
+    await open("a1");
+    expect(document.body.textContent).not.toContain(L("ui.agentEffort.label"));
+    await act(async () => {
+      root.render(null);
+      await Promise.resolve();
+    });
+    desk = { ...agent(), effort: "high" };
+    await open("a1");
+    expect(document.body.textContent).toContain(
+      L("ui.agentEffort.none", { model: "DeepSeek Flash" })
+    );
   });
 });

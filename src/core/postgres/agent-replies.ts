@@ -67,6 +67,8 @@ import {
   type ReplyStatus
 } from '../../shared/agents'
 import type { AiChoice } from '../../shared/ai-providers'
+import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
+import type { AgentEffort } from '../../shared/effort'
 import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledge-tools'
 import type { ServiceCall } from '../../shared/agent-service-tools'
 import { SERVICE_LIMITS, SERVICE_TOOLS, serviceCall } from '../../shared/agent-service-tools'
@@ -132,6 +134,8 @@ interface Reading {
   moved?: Unanswered | 'interrupted'
   // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
+  // How much it thinks, from the first round on: the time it has goes by it.
+  effort?: AgentEffort
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
@@ -596,6 +600,7 @@ export class AgentReplies implements ChatAgents {
         return 'interrupted' as const
       }
       state.answers = answers
+      state.effort ??= effortWith(service.efforts, a.agent.effort)
       let notes: ReplyNotes | undefined
       if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
         notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
@@ -643,7 +648,7 @@ export class AgentReplies implements ChatAgents {
       const remaining = this.remaining(state)
       if (remaining <= 0) return 'timeout' as const
       const input = personal ? [personal, ...request.input] : request.input
-      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, remaining)
+      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, remaining)
       return { response, offered, asks, dm, reads, services: services.tools }
     })
   }
@@ -682,10 +687,11 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // The whole answer's time, longer once a service took part. No single wait is longer than timeoutMs.
+  // The whole answer's time, longer once a service took part or the more it thinks. No single wait is longer than timeoutMs.
   private remaining(state: Reading): number {
+    const { times } = EFFORT_NEEDS[state.effort ?? 'low']
     const total = state.uses.length ? this.limits.serviceTimeoutMs : this.limits.timeoutMs
-    return Math.min(this.limits.timeoutMs, (state.startedAt ?? Date.now()) + total - Date.now())
+    return Math.min(this.limits.timeoutMs * times, (state.startedAt ?? Date.now()) + total * times - Date.now())
   }
 
   // Whoever asked, while this reply is still theirs to answer (Permit, connector-use.ts).
@@ -698,7 +704,7 @@ export class AgentReplies implements ChatAgents {
 
   // Runs one call to a connected service between two rounds. The first use brings the longer time with it.
   private async serve(row: ReplyRow, call: AbortController, state: Reading, asked: ServiceCall): Promise<Served | 'revoked' | 'timeout'> {
-    const left = (state.startedAt ?? Date.now()) + this.limits.serviceTimeoutMs - Date.now()
+    const left = (state.startedAt ?? Date.now()) + this.limits.serviceTimeoutMs * EFFORT_NEEDS[state.effort ?? 'low'].times - Date.now()
     if (left <= 0) {
       return 'timeout'
     }

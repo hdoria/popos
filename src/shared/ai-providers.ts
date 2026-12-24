@@ -5,6 +5,8 @@
 // December 2026.
 
 import type { AiAccount, AiAccountOption } from "./ai-accounts";
+import { AGENT_EFFORTS } from "./effort";
+import type { AgentEffort } from "./effort";
 
 export const AI_PROVIDERS = [
   "openai",
@@ -36,16 +38,24 @@ export interface AiModel {
   pictures?: PictureLimits;
   pdfs: boolean;
   // Whether it thinks before it answers. Thinking counts toward the output
-  // limit, so these are asked for little of it and given room for it.
+  // limit, so these are told how much of it and given room for it.
   thinks: boolean;
+  // How much of it may be asked for, by its provider's documentation. None for
+  // a model that doesn't think, or is asked not to.
+  efforts: readonly AgentEffort[];
 }
 
 const model = (
   id: string,
   name: string,
   takes: "all" | "images" | "text",
-  { thinks = true, pictures }: Partial<AiModel> = {}
+  {
+    thinks = true,
+    efforts = thinks ? AGENT_EFFORTS : [],
+    pictures,
+  }: Partial<AiModel> = {}
 ): AiModel => ({
+  efforts,
   id,
   images: takes !== "text",
   name,
@@ -53,6 +63,12 @@ const model = (
   thinks,
   ...(pictures === undefined ? {} : { pictures }),
 });
+
+// What a provider documents for a model that has no middle. Z.ai refuses any
+// other word.
+const NO_MIDDLE: readonly AgentEffort[] = ["low", "high"];
+// Its documentation says nothing of more.
+const LITTLE: readonly AgentEffort[] = ["low"];
 
 const ZAI: PictureLimits = {
   below: 5_000_000,
@@ -103,9 +119,11 @@ export const AI_CATALOG: Record<
   },
   moonshot: {
     models: [
-      model("kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
-      model("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", "images"),
-      model("kimi-k3", "Kimi K3", "images"),
+      model("kimi-k3.1-pro", "Kimi K3.1 Pro", "images", { efforts: NO_MIDDLE }),
+      model("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", "images", {
+        efforts: LITTLE,
+      }),
+      model("kimi-k3", "Kimi K3", "images", { efforts: NO_MIDDLE }),
     ],
     name: "Kimi (Moonshot AI)",
   },
@@ -129,19 +147,35 @@ export const AI_CATALOG: Record<
       model("mistralai/mistral-large-4-0", "Mistral Large 4", "images", {
         thinks: false,
       }),
-      model("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "images"),
-      model("z-ai/glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
+      model("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro", "images", {
+        efforts: NO_MIDDLE,
+      }),
+      model("z-ai/glm-5.4", "GLM-5.4", "images", {
+        efforts: NO_MIDDLE,
+        pictures: ZAI,
+      }),
       model("minimax/minimax-m4", "MiniMax M4", "images"),
-      model("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "images"),
+      model("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "images", {
+        efforts: NO_MIDDLE,
+      }),
     ],
     name: "OpenRouter",
   },
   zai: {
     models: [
-      model("glm-5.4", "GLM-5.4", "images", { pictures: ZAI }),
-      model("glm-5.3-flash", "GLM-5.3 Flash", "images", { pictures: ZAI }),
-      model("glm-5.3-flashx", "GLM-5.3 FlashX", "images", { pictures: ZAI }),
-      model("glm-5.3", "GLM-5.3", "text"),
+      model("glm-5.4", "GLM-5.4", "images", {
+        efforts: NO_MIDDLE,
+        pictures: ZAI,
+      }),
+      model("glm-5.3-flash", "GLM-5.3 Flash", "images", {
+        efforts: NO_MIDDLE,
+        pictures: ZAI,
+      }),
+      model("glm-5.3-flashx", "GLM-5.3 FlashX", "images", {
+        efforts: LITTLE,
+        pictures: ZAI,
+      }),
+      model("glm-5.3", "GLM-5.3", "text", { efforts: NO_MIDDLE }),
     ],
     name: "Z.ai",
   },
