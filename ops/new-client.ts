@@ -29,7 +29,10 @@ export const USAGE = `Usage: npm run new-client -- <slug> --domain <host name> -
   --build           build the image from this checkout and move the installation to it
   --tls <mode>      public (Let's Encrypt, the default) or internal (the proxy's own authority)
 
-Running it again keeps the id, the keys and the data. --domain and --brand can be left out then.`
+Running it again keeps the id, the keys and the data. --domain and --brand can be left out then.
+
+It exits with 0 once this installation answers, even when another one's site is down. That one is only named at
+the end, with what to do.`
 
 export class UsageError extends Error {}
 

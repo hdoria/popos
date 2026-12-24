@@ -22,7 +22,7 @@ npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --dry
 npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Example Owner"
 ```
 
-The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again.
+The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again. The exit code is `0` once this installation answers, even when [another one's site is down](#when-the-proxy-stops): a script that watches every company has to read the last lines too.
 
 One run at a time can work on a host's installations. Another one started meanwhile stops and says so, before changing anything.
 
