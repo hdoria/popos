@@ -198,8 +198,11 @@ describe('the server on the internet', () => {
       await once(page, 'listening')
       const nets = Object.values(networkInterfaces()).flatMap((n) => n ?? [])
       const own = nets.filter((n) => n.family === 'IPv4').map((n) => n.address)
+      // Windows lets nothing leave for loopback from another address.
+      const toLoopback = process.platform === 'win32' ? ['127.0.0.1'] : own
       const answers = await Promise.all([
-        ...own.flatMap((address) => [ask(address), ask('127.0.0.1', address)]),
+        ...own.map(async (address) => await ask(address)),
+        ...toLoopback.map(async (address) => await ask('127.0.0.1', address)),
         ...nets.filter((n) => n.address === '::1').map(async (n) => await ask(n.address))
       ])
       expect(own).toContain('127.0.0.1')
