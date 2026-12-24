@@ -232,6 +232,7 @@ export class PostgresChatPages {
     if (this.replies.service() === 'available') this.clock.start()
     this.sweep = setInterval(() => {
       void expireQuestions(this.pool, Date.now()).catch((e) => this.log('question-expiry', e))
+      void this.expireProposals()
     }, 60_000)
     this.sweep.unref()
   }
@@ -249,6 +250,15 @@ export class PostgresChatPages {
   // A service agents may use was connected, changed or removed, or its sign-in ended.
   connectionsChanged(): void {
     this.tell({ type: 'connections' })
+  }
+
+  // One that fails is tried again a minute later. A proposal past its time reads as expired meanwhile.
+  private async expireProposals(): Promise<void> {
+    try {
+      await this.tools.expire(Date.now())
+    } catch (error) {
+      this.log('proposal-expiry', error)
+    }
   }
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.

@@ -352,6 +352,47 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     expect((await s.replies.replies(ana, other.id))[0]).toMatchObject({ status: 'failed', reason: 'unavailable' })
   }, 60_000)
 
+  it('ends the late ones by itself, tells whoever asked, and leaves alone one being decided', async () => {
+    const fake = fakeService(() => propose('Too Late'))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const first = await ask(s, ana)
+    const second = await ask(s, ana)
+    const refused = await ask(s, ana)
+    const [p1, p2, p3] = await Promise.all([first, second, refused].map(async ({ dm }) => await proposalOf(s, ana, dm.id)))
+    const [late, held, decided] = [p1?.id ?? '', p2?.id ?? '', p3?.id ?? '']
+    await s.tools.decide(ana, decided, 'refused')
+    const end = Math.max(p1?.expiresAt ?? 0, p2?.expiresAt ?? 0, p3?.expiresAt ?? 0)
+    await sql.query('UPDATE tool_approvals SET expires_at = $1 WHERE requested_by = $2', [end, ana])
+    s.told.length = 0
+    const heard = (): [string, string][] => s.told.filter(([who]) => who === ana)
+
+    await s.tools.expire(end - 1)
+    await expect(stored(late)).resolves.toMatchObject({ status: 'pending' })
+    expect(heard()).toStrictEqual([])
+
+    // A decision holds the second one: the sweep neither waits for it nor writes over it.
+    const deciding = await s.pool.connect()
+    try {
+      await deciding.query('BEGIN')
+      await deciding.query('SELECT 1 FROM tool_approvals WHERE id = $1 FOR UPDATE', [held])
+      await s.tools.expire(end)
+      await expect(stored(late)).resolves.toMatchObject({ decided: true, decided_by: null, status: 'expired' })
+      await expect(stored(held)).resolves.toMatchObject({ status: 'pending' })
+      expect(heard()).toStrictEqual([[ana, first.dm.id]])
+    } finally {
+      await deciding.query('ROLLBACK')
+      deciding.release()
+    }
+    await expect(stored(decided)).resolves.toMatchObject({ decided_by: ana, status: 'refused' })
+
+    // Deciding one that ended this way says so, and makes nothing. A server that starts ends what is left.
+    await expect(s.tools.decide(ana, late, 'approved')).resolves.toMatchObject({ state: 'expired', status: 'expired' })
+    await expect(channelsNamed('too-late')).resolves.toStrictEqual([])
+    await s.tools.start(end)
+    await expect(stored(held)).resolves.toMatchObject({ decided_by: null, status: 'expired' })
+  }, 90_000)
+
   it('keeps a pending proposal across a restart and makes one channel however many decisions race', async () => {
     const fake = fakeService(() => propose('Race Track'))
     const first = await server({ service: fake.service })

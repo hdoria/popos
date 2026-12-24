@@ -225,13 +225,13 @@ An agent can propose two actions: `create_channel`, described here, and `service
 - With a proposal, the agent posts a fixed note instead of the model's text. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again. Each reply holds at most one proposal.
 - Only the person who asked can decide, through `decideApproval`. "Always" is refused. The decision transaction locks the proposal and checks its expiry (24 hours). It then checks the person, their access to the source conversation and to the calling message, their permission to call the agent there and `create_channels`. It creates the channel through `makeChannel`, the same rule as `createChannel`: closed, with only that person. The channel and the decision commit together. The events for the new channel and the updated reply go out after the commit, only to that person.
 - A second decision, or two decisions in a race, finds the proposal decided and changes nothing. A lost permission or access, or leaving and rejoining the channel, ends the proposal as `revoked`. A name taken in a channel the person reads ends it as `failed`. No channel is created in either case.
+- A proposal nobody decided ends as `expired`. The server ends the late ones when it starts and once a minute, and a page left open hears it. Until then, reads and decisions check the time. A sweep skips a proposal that is being decided at that moment.
 
 Current limits:
 
 - `create_channel` is the only tool that changes the workspace. It takes no topic, agents or other people. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
 - The outcome of a proposal stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
-- Expiry is checked on read and on decision. No job sweeps stale proposals.
 - The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
 
 ## Questions in a DM

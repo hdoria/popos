@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import type { Pool } from 'pg'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { ToolApprovals } from '../src/core/postgres/tool-approvals'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import type { AgentReplyView } from '../src/shared/agents'
 import { L, setLang } from '../src/shared/lang'
@@ -41,13 +42,14 @@ describe.skipIf(!PROOF)('an agent proposal in the web chat on PostgreSQL', () =>
   let sql: Pool
   const pools: Pool[] = []
   const running: { pages: PostgresChatPages; http: Server; list: Page[] }[] = []
+  const logged: string[] = []
 
   const serve = async (withService = true) => {
     const pool = await startInstallation(alpha)
     pools.push(pool)
     const people = new PostgresPeople(pool)
     const service = withService ? openAiService({ TUCANO_OPENAI_API_KEY: KEY }, proposing()) : undefined
-    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: alpha.identity.name }, log: () => undefined, agents: { limits: { timeoutMs: 5_000 }, ...(service ? { service } : {}) } })
+    const pages = new PostgresChatPages(pool, revocationsOf(alpha), { installation: { name: alpha.identity.name }, log: (line) => { logged.push(line) }, agents: { limits: { timeoutMs: 5_000 }, ...(service ? { service } : {}) } })
     await pages.start()
     const http = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -111,6 +113,30 @@ describe.skipIf(!PROOF)('an agent proposal in the web chat on PostgreSQL', () =>
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(defaultRevocations(root))
   }, 120_000)
+
+  it('ends a proposal nobody decided on the page left open, a minute later when the database fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const s = await serve()
+      const owner = await s.page(FIXTURE.owner)
+      const agent = await owner.call<Agent>('createAgent', { handle: 'late-desk', name: 'Late desk' })
+      const dm = await owner.call<string>('openDm', { agentId: agent.id })
+      await owner.call('sendMessage', { conversationId: dm, text: 'a channel, please' })
+      await s.settle()
+      await waitFor('the proposal on their reply', () => proposalIn(owner, dm)?.status === 'pending')
+      await sql.query('UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1', [proposalIn(owner, dm)?.id])
+      logged.length = 0
+      vi.spyOn(ToolApprovals.prototype, 'expire').mockRejectedValueOnce(new Error('the database is down'))
+      vi.advanceTimersByTime(60_000)
+      await expect.poll(() => logged.join('\n')).toContain('proposal-expiry')
+      expect(proposalIn(owner, dm)?.status).toBe('pending')
+      vi.advanceTimersByTime(60_000)
+      await expect.poll(() => proposalIn(owner, dm)?.status).toBe('expired')
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  }, 60_000)
 
   it('shows the proposal to whoever asked alone, lets only them decide it once, and keeps it after a restart', async () => {
     const s = await serve()
