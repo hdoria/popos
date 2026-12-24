@@ -618,6 +618,8 @@ export interface Inbox {
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up
   // Messages of channels that call me, or answer in a thread I follow, not read yet, newest first (PostgreSQL).
   notices?: InboxNotice[]
+  // Older ones than those, not listed.
+  moreNotices?: true
   joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 

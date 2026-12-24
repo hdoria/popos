@@ -797,6 +797,9 @@ function withSettings(s: State, settings: Settings): State {
   return withMe({ ...s, settings })
 }
 
+// Whether what this conversation had to read is back with it: it is new here, or no longer set aside.
+const cameBack = (next: Conversation): boolean => next.kind === 'channel' && next.archived !== true && state.conversations.every((c) => c.id !== next.id || c.archived === true)
+
 let inboxRead = 0
 let expires: ReturnType<typeof setTimeout> | undefined
 let inboxRetry: ReturnType<typeof setTimeout> | undefined
@@ -927,6 +930,9 @@ function apply(e: CoreEvent): void {
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
     if (lost || e.type === 'docs' || e.type === 'agent_replies' || (e.type === 'inbox' && !e.inbox)) refreshInbox()
+    if (e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) {
+      refreshInbox('keep')
+    }
     if (e.type === 'inbox' && e.inbox) {
       inboxRead++
       trackExpiry(e.inbox)
@@ -1456,7 +1462,7 @@ export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals
 // The messages "For you" with nothing to decide: apart from the count above, which only what waits on me raises. One in
 // the thread open beside its conversation is being read.
 export const noticesToRead = (s: Pick<State, 'inbox' | 'conversations' | 'view' | 'panel'>): InboxNotice[] =>
-  (s.inbox.notices ?? []).filter((n) => s.conversations.some((c) => c.id === n.conversationId) &&
+  (s.inbox.notices ?? []).filter((n) => s.conversations.some((c) => c.id === n.conversationId && c.archived !== true) &&
     !(s.panel?.kind === 'thread' && s.panel.id === n.threadId && s.view?.kind === 'conversation' && s.view.id === n.conversationId))
 
 export function conversationTitle(s: State, c: Conversation): string {
@@ -2228,17 +2234,24 @@ export async function joinedNoticeSeen(personId: string): Promise<void> {
   set(s => ({ ...s, inbox: { ...s.inbox, joined: s.inbox.joined?.filter(j => j.personId !== personId || j.at !== shown.at) } }))
 }
 // These messages "For you" are read, on every device of mine. They leave the page once the server has it.
-export async function readNotices(ids: string[]): Promise<void> {
-  if (ids.length === 0 || !serves('readNotices', 'inbox')) {
+async function noticesRead(asked: Params<'readNotices'>, isRead: (n: InboxNotice) => boolean): Promise<void> {
+  if (!serves('readNotices', 'inbox')) {
     return
   }
   const opening = historyOpening
-  await call('readNotices', { ids })
+  await call('readNotices', asked)
   if (opening !== historyOpening) {
     return
   }
+  set((s) => (s.inbox.notices === undefined ? s : { ...s, inbox: { ...s.inbox, notices: s.inbox.notices.filter((n) => !isRead(n)) } }))
+}
+export async function readNotices(ids: string[]): Promise<void> {
   const read = new Set(ids)
-  set((s) => (s.inbox.notices === undefined ? s : { ...s, inbox: { ...s.inbox, notices: s.inbox.notices.filter((n) => !read.has(n.id)) } }))
+  await noticesRead({ ids }, (n) => read.has(n.id))
+}
+// All that is in a thread, the older ones the page doesn't list too.
+export async function readThreadNotices(threadId: string): Promise<void> {
+  await noticesRead({ threadId }, (n) => n.threadId === threadId || n.id === threadId)
 }
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
 export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')

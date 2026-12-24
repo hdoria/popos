@@ -170,12 +170,14 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     return m;
   };
 
-  const toRead = async (who: Someone): Promise<InboxNotice[]> => {
-    const { notices = [] } = await inboxFor(
+  const inbox = async (who: Someone): Promise<Inbox> =>
+    await inboxFor(
       pool,
       { waitingFor: async () => [], datesFor: async () => [] },
       who.id
     );
+  const toRead = async (who: Someone): Promise<InboxNotice[]> => {
+    const { notices = [] } = await inbox(who);
     return notices;
   };
   const said = async (who: Someone): Promise<string[]> => {
@@ -407,17 +409,23 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     const id = await room([ana, bia, caio]);
     const m = await say(ana, id, `${bia.at} ${caio.at}`);
     await expect(
-      readNotices(pool, caio.id, ["no-such-message"], 10)
+      readNotices(pool, caio.id, { ids: ["no-such-message"] }, 10)
     ).resolves.toBeFalsy();
-    await expect(readNotices(pool, ana.id, [m.id], 10)).resolves.toBeFalsy();
-    await expect(readNotices(pool, caio.id, [], 10)).resolves.toBeFalsy();
+    await expect(
+      readNotices(pool, ana.id, { ids: [m.id] }, 10)
+    ).resolves.toBeFalsy();
+    await expect(
+      readNotices(pool, caio.id, { ids: [] }, 10)
+    ).resolves.toBeFalsy();
     await expect(toRead(bia)).resolves.toHaveLength(1);
     await expect(
-      readNotices(pool, bia.id, [m.id, m.id], 10)
+      readNotices(pool, bia.id, { ids: [m.id, m.id] }, 10)
     ).resolves.toBeTruthy();
     await expect(toRead(bia)).resolves.toStrictEqual([]);
     await expect(toRead(caio)).resolves.toHaveLength(1);
-    await expect(readNotices(pool, bia.id, [m.id], 11)).resolves.toBeFalsy();
+    await expect(
+      readNotices(pool, bia.id, { ids: [m.id] }, 11)
+    ).resolves.toBeFalsy();
   });
 
   it("refuses what is no list of messages, and anyone without access", async () => {
@@ -432,20 +440,58 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       ["x".repeat(129)],
       Array.from({ length: INBOX_NOTICES + 1 }, (_, i) => String(i)),
     ];
+    const asked = [
+      ...wrong.map((ids) => ({ ids })),
+      ...["", "a\0b", "x".repeat(129), 1, null].map((threadId) => ({
+        threadId,
+      })),
+      { ids: ["x"], threadId: "x" },
+      undefined,
+    ];
     await Promise.all(
-      wrong.map(async (ids) => {
-        await expect(readNotices(pool, ana.id, ids, 1)).rejects.toMatchObject({
+      asked.map(async (what) => {
+        await expect(readNotices(pool, ana.id, what, 1)).rejects.toMatchObject({
           code: "invalid",
         });
       })
     );
-    await expect(readNotices(pool, "nobody", ["x"], 1)).rejects.toMatchObject({
+    await expect(
+      readNotices(pool, "nobody", { ids: ["x"] }, 1)
+    ).rejects.toMatchObject({
       code: "not-allowed",
     });
     await new PostgresAdministration(pool).suspendPerson(FIXTURE.owner, ana.id);
-    await expect(readNotices(pool, ana.id, ["x"], 1)).rejects.toMatchObject({
-      code: "not-allowed",
-    });
+    await expect(
+      readNotices(pool, ana.id, { ids: ["x"] }, 1)
+    ).rejects.toMatchObject({ code: "not-allowed" });
+  });
+
+  it("reads a whole thread at once, more of it than the page lists too", async () => {
+    const [ana, bia, caio] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const id = await room([ana, bia, caio]);
+    const start = await say(ana, id, `${bia.at} ${caio.at}, start here`);
+    const elsewhere = await say(ana, id, `${bia.at}, another`);
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, thread_id, author_kind, author_id, text, at) SELECT 'threaded-' || i, $1, $2, 'person', $3, 'n', $4::bigint + i FROM generate_series(1, $5::int) i`,
+      [id, start.id, ana.id, Date.now(), INBOX_NOTICES + 5]
+    );
+    await sql.query(
+      `INSERT INTO message_notices (person_id, message_id, why) SELECT $1, 'threaded-' || i, 'reply' FROM generate_series(1, $2::int) i`,
+      [bia.id, INBOX_NOTICES + 5]
+    );
+    await expect(
+      readNotices(pool, bia.id, { threadId: start.id }, 10)
+    ).resolves.toBeTruthy();
+    const left = await toRead(bia);
+    expect(left.map((x) => x.id)).toStrictEqual([elsewhere.id]);
+    await expect(toRead(caio)).resolves.toHaveLength(1);
+    await expect(
+      readNotices(pool, bia.id, { threadId: start.id }, 11)
+    ).resolves.toBeFalsy();
   });
 
   it("is gone, words and all, with the conversation, and says nothing of what comes after", async () => {
@@ -505,6 +551,18 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     await expect(toRead(owner)).resolves.toContainEqual(
       expect.objectContaining({ id: m.id })
     );
+    // What is said now in a thread from then is the owner's too: no one else opens it.
+    const reply = await say(owner, id, `${bia.at}, look`, m.id);
+    await expect(kept(bia)).resolves.toBe(2);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await sql.query("UPDATE messages SET at = $2 WHERE id = $1", [
+      m.id,
+      reply.at - 1,
+    ]);
+    await expect(said(bia)).resolves.toStrictEqual([
+      `mention ${bia.at}, look`,
+      `mention ${bia.at}, long ago`,
+    ]);
   });
 
   it("shows the newest, up to a limit, with the first words of a long message", async () => {
@@ -524,19 +582,19 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       `n ${INBOX_NOTICES + 5}`,
       "n 6",
     ]);
+    await expect(inbox(bia)).resolves.toHaveProperty("moreNotices", true);
     await readNotices(
       pool,
       bia.id,
-      shown.map((x) => x.id),
+      { ids: ["many-1", "many-2", "many-3", "many-4", "many-5"] },
       1
     );
-    await expect(said(bia)).resolves.toStrictEqual([
-      "mention n 5",
-      "mention n 4",
-      "mention n 3",
-      "mention n 2",
-      "mention n 1",
-    ]);
+    // As many as fit, and none left out.
+    const whole = await inbox(bia);
+    expect(whole.notices).toHaveLength(INBOX_NOTICES);
+    expect(whole).not.toHaveProperty("moreNotices");
+    await readNotices(pool, bia.id, { ids: shown.map((x) => x.id) }, 1);
+    await expect(said(bia)).resolves.toStrictEqual([]);
 
     // Cut between two emoji, whichever half of one the limit falls on.
     const smiles = "😀".repeat(3000);
@@ -548,6 +606,10 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       expect(text.length).toBeGreaterThan(199);
       expect(text.length).toBeLessThan(202);
     }
+    // More of it than was read to find its first words.
+    await say(ana, id, `${bia.at}, look${" ".repeat(1000)}at this`);
+    const [spaced] = await toRead(bia);
+    expect(spaced?.text).toBe(`${bia.at}, look…`);
   });
 
   it("leaves nothing when the message it belongs to does not stand, and goes with the person", async () => {

@@ -9,7 +9,13 @@ import { postgresSnapshot } from "../src/server/postgres-chat";
 import { INBOX_NOTICES } from "../src/shared/inbox-notices";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
-import type { Agent, Inbox, InboxNotice, Message } from "../src/shared/types";
+import type {
+  Agent,
+  Conversation,
+  Inbox,
+  InboxNotice,
+  Message,
+} from "../src/shared/types";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -56,6 +62,13 @@ const answered: InboxNotice = {
   text: "Done, it is in the folder.",
   at: 2,
 };
+const first: Message = {
+  id: "m-root",
+  conversationId: "room",
+  author: { kind: "person", id: "me" },
+  at: 1,
+  text: "Where is it?",
+};
 const empty: Inbox = { approvals: [], questions: [] };
 const question: Inbox["questions"][number] = {
   id: "ask",
@@ -86,15 +99,15 @@ const methods: Method[] = ["inbox", "readNotices", "markRead"];
 
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
-const read = vi.fn<(ids: string[]) => Promise<void>>();
+const read = vi.fn<(asked: Params<"readNotices">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
 };
 const answers: Answers = {
   inbox,
-  readNotices: async ({ ids }) => {
-    await read(ids);
+  readNotices: async (asked) => {
+    await read(asked);
   },
   snapshot: async () => await Promise.resolve(snapshot),
 };
@@ -234,25 +247,30 @@ describe("the page", () => {
     );
   });
 
-  it("says a message brought only files, and that the list stops at the newest", async () => {
-    await show(
-      Array.from({ length: INBOX_NOTICES }, (_, i) => ({
-        ...called,
-        id: `m-${i}`,
-        text: i ? "More" : "",
-      }))
-    );
+  it("says a message brought only files, and that there are older ones when there are", async () => {
+    const all = Array.from({ length: INBOX_NOTICES }, (_, i) => ({
+      ...called,
+      id: `m-${i}`,
+      text: i ? "More" : "",
+    }));
+    await show(all);
     expect(rows()[0]!.textContent).toContain(L("ui.notices.onlyFiles"));
-    expect(text()).toContain(L("ui.notices.newest", { count: INBOX_NOTICES }));
+    const older = L("ui.notices.newest", { count: INBOX_NOTICES });
+    expect(text()).not.toContain(older);
+    await news({
+      type: "inbox",
+      inbox: { ...empty, notices: all, moreNotices: true },
+    });
+    expect(text()).toContain(older);
   });
 
   it("marks one, then all the rest", async () => {
     await show([called, answered]);
     await click(button(L("ui.notices.markOne", { what: said(called, "Noa") })));
-    expect(read.mock.calls).toStrictEqual([[[called.id]]]);
+    expect(read.mock.calls).toStrictEqual([[{ ids: [called.id] }]]);
     expect(rows()).toHaveLength(1);
     await click(button(L("ui.notices.markAll")));
-    expect(read.mock.calls.at(-1)).toStrictEqual([[answered.id]]);
+    expect(read.mock.calls.at(-1)).toStrictEqual([{ ids: [answered.id] }]);
     expect(rows()).toHaveLength(0);
     expect(text()).toContain(L("ui.notices.nothingHere"));
   });
@@ -278,6 +296,30 @@ describe("the page", () => {
     await news({ type: "conversation_removed", id: "room" });
     expect(rows()).toHaveLength(0);
     expect(text()).not.toContain(answered.text);
+  });
+
+  it("lets go of a channel set aside, and brings it back with the channel", async () => {
+    await show([called]);
+    const channel = store.getState().conversations.find((c) => c.id === "room");
+    const back: Conversation = { ...channel!, archived: false };
+    await news({ type: "conversation", conversation: back });
+    expect(inbox).not.toHaveBeenCalled();
+    await news({
+      type: "conversation",
+      conversation: { ...back, archived: true },
+    });
+    expect(rows()).toHaveLength(0);
+
+    inbox.mockResolvedValue({ ...empty, notices: [called] });
+    await news({ type: "conversation", conversation: back });
+    expect(inbox).toHaveBeenCalledOnce();
+    expect(rows()).toHaveLength(1);
+    // Taken out and put in again: the server lists it only after.
+    inbox.mockResolvedValueOnce(empty);
+    await news({ type: "conversation_removed", id: "room" });
+    expect(rows()).toHaveLength(0);
+    await news({ type: "conversation", conversation: back });
+    expect(rows()).toHaveLength(1);
   });
 
   it("speaks only of decisions to a server without it", async () => {
@@ -317,27 +359,43 @@ describe("opening one", () => {
 
   it("reads what an open thread has, and what arrives there", async () => {
     await show([called, answered]);
-    const first: Message = {
-      id: "m-root",
-      conversationId: "room",
-      author: { kind: "person", id: "me" },
-      at: 1,
-      text: "Where is it?",
-    };
     await act(async () => {
       store.navigate({ kind: "conversation", id: "room" });
       emit({ type: "message", message: first });
       store.openThread(first.id);
       root.render(<ConversationView id="room" />);
     });
-    expect(read.mock.calls).toStrictEqual([[[answered.id]]]);
+    expect(read.mock.calls).toStrictEqual([[{ threadId: "m-root" }]]);
     inbox.mockResolvedValueOnce({
       ...empty,
       notices: [{ ...answered, id: "m-more", at: 5 }, called],
     });
     await news({ type: "inbox" });
-    expect(read.mock.calls.at(-1)).toStrictEqual([["m-more"]]);
+    expect(read).toHaveBeenCalledTimes(2);
     expect(store.getState().inbox.notices).toStrictEqual([called]);
+  });
+
+  it("reads nothing of a thread that isn't on the screen yet", async () => {
+    await show([answered]);
+    await act(async () => {
+      store.navigate({ kind: "conversation", id: "room" });
+      store.openThread(first.id);
+      root.render(<ConversationView id="room" />);
+    });
+    expect(read).not.toHaveBeenCalled();
+    await news({ type: "message", message: first });
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("reads what the page doesn't list of an open thread too", async () => {
+    await show([called], { waiting: { ...empty, moreNotices: true } });
+    await act(async () => {
+      store.navigate({ kind: "conversation", id: "room" });
+      emit({ type: "message", message: first });
+      store.openThread(first.id);
+      root.render(<ConversationView id="room" />);
+    });
+    expect(read.mock.calls).toStrictEqual([[{ threadId: "m-root" }]]);
   });
 });
 

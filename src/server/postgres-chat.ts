@@ -35,7 +35,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
-import { isRecord } from '../core/ai/service'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
 import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
@@ -208,8 +207,7 @@ export class PostgresChatPages {
       if (wrong !== undefined) {
         throw new Refusal(wrong)
       }
-      const ids = isRecord(params) ? params.ids : undefined
-      if (await readNotices(pool, person.id, ids, now)) {
+      if (await readNotices(pool, person.id, params, now)) {
         this.tell({ type: 'inbox' }, person.id)
       }
     })

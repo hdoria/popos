@@ -15,32 +15,36 @@ import {
   openThread,
   personName,
   readNotices,
+  readThreadNotices,
   toast,
   useStore,
 } from "../store";
 import type { State } from "../store";
 import { time } from "./ui";
 
-// An open thread reads what called me in it, and what arrives there.
-export function useReadThread(rootId: string): void {
+// A thread on the screen reads what called me in it, and what arrives there.
+// Shown is not the same as open: it may still be loading, or not be here.
+export function useReadThread(rootId: string, shown: boolean): void {
   const waiting = useStore((s) =>
     (s.inbox.notices ?? [])
       .filter((n) => n.threadId === rootId)
       .map((n) => n.id)
       .join(" ")
   );
+  // Of the ones the page doesn't list, some may be here.
+  const more = useStore((s) => s.inbox.moreNotices === true);
   useEffect(() => {
     const read = async (): Promise<void> => {
       try {
-        await readNotices(waiting.split(" "));
+        await readThreadNotices(rootId);
       } catch {
         // It stays "For you", and the next message there tries again.
       }
     };
-    if (waiting) {
+    if (shown && (waiting !== "" || more)) {
       void read();
     }
-  }, [waiting]);
+  }, [more, rootId, shown, waiting]);
 }
 
 function whoWrote(s: State, { author }: InboxNotice): string {
@@ -111,6 +115,7 @@ const ToRead = ({
 
 export const NoticesToRead = (): ReactNode => {
   const notices = useStore(noticesToRead);
+  const more = useStore((s) => s.inbox.moreNotices === true);
   const [busy, setBusy] = useState(false);
   const read = async (ids: string[]): Promise<void> => {
     setBusy(true);
@@ -141,7 +146,7 @@ export const NoticesToRead = (): ReactNode => {
           {L("ui.notices.markAll")}
         </button>
       </div>
-      {notices.length === INBOX_NOTICES && (
+      {more && (
         <p className="muted small">
           {L("ui.notices.newest", { count: INBOX_NOTICES })}
         </p>

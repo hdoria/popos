@@ -426,8 +426,8 @@ export interface Api {
   connectHarness(p: { harness: Connectable; replace?: boolean }): Promise<HarnessConnect> // the desktop: a new key, written into that harness's config
   harnessNoticeSeen(): void // the inbox's "Claude Code criou…" read
   joinedNoticeSeen(p: { personId: string }): void // the inbox's "<Nome> entrou no time" dismissed
-  // These messages of the inbox (Inbox.notices) are read, on every device of mine.
-  readNotices: (p: { ids: string[] }) => void
+  // These messages of the inbox (Inbox.notices) are read, or all that are in a thread, on every device of mine: one or the other.
+  readNotices: (p: { ids?: string[]; threadId?: string }) => void
   removePerson(p: { id: string }): void // access ends immediately and any open connections close
   setRole(p: { id: string; role: Exclude<Role, 'owner'> }): void
   setPersonEmail(p: { id: string; email: string }): void // the email someone signs in with on a server (Pessoas › Pedir e-mail), while they haven't confirmed one

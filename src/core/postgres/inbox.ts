@@ -51,10 +51,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     if (joined.length) {
       inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))
     }
-    const notices = await noticesFor(c, me)
-    if (notices.length > 0) {
-      inbox.notices = notices
-    }
+    Object.assign(inbox, await noticesFor(c, me))
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }
 

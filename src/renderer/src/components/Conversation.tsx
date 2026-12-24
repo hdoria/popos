@@ -2285,7 +2285,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
     seeThread(rootId)
     return () => seeThread(rootId)
   }, [rootId, latest])
-  useReadThread(rootId)
+  useReadThread(rootId, root?.conversationId === conv.id)
   // Esc closes it, unless something on top (a menu, a window) takes the key first.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {

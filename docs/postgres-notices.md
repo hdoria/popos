@@ -21,9 +21,9 @@ Segue uma thread quem escreveu a primeira mensagem, quem escreveu nela e quem fo
 
 ## O que a pessoa vê
 
-As 100 mensagens mais novas ainda não lidas, com quem escreveu, o canal, a hora e até 200 caracteres do texto. Acima disso a tela diz que há mais. Abrir uma leva à mensagem ou à thread em que ela está.
+As 100 mensagens mais novas ainda não lidas, com quem escreveu, o canal, a hora e até 200 caracteres do texto. Se houver outras, a tela diz. Abrir uma leva à mensagem ou à thread em que ela está.
 
-O número no botão "Pra você" continua a contar só o que espera uma decisão. O que há para ler acende um ponto, sem número.
+O número no botão "Pra você" continua a contar só o que espera uma decisão. O que há para ler acende um ponto, sem número, quando não há decisão pendente.
 
 ## Quando fica lida
 
@@ -33,18 +33,18 @@ O número no botão "Pra você" continua a contar só o que espera uma decisão.
 | Abre a thread, ou está com ela aberta quando a resposta chega | Tudo daquela thread |
 | Usa "Marcar como lido" ou "Marcar tudo como lido" | A mensagem, ou as da lista |
 
-Abrir o canal não lê as threads, porque elas ficam fechadas nele.
+Abrir o canal não lê as threads, porque elas ficam fechadas nele. Uma thread só conta como aberta quando a mensagem que a começou está na tela.
 
 A leitura fica no banco, e não no aparelho. Depois do commit, as outras páginas da pessoa recebem o evento `inbox` e leem a lista de novo. O evento não leva texto.
 
-`readNotices({ ids })` recebe até 100 ids de mensagem. O servidor usa a pessoa que entrou e só mexe nos avisos dela. Um id que não existe, já lido ou de outra pessoa tem a mesma resposta: nada muda.
+`readNotices` recebe `{ ids }`, com até 100 ids de mensagem, ou `{ threadId }`, que vale para a thread inteira, também para o que passou das 100 da lista. O servidor usa a pessoa que entrou e só mexe nos avisos dela. Um id que não existe, já lido ou de outra pessoa tem a mesma resposta: nada muda.
 
 ## Quem perde o acesso
 
 O aviso não guarda o texto. Ele aponta para a mensagem, e cada leitura da lista confere de novo se a pessoa lê aquela conversa. Quem sai do canal, perde o acesso a ele ou é suspenso deixa de ver o aviso e o trecho na mesma hora, também com a página aberta. Se o acesso volta, o que não tinha sido lido volta com ele.
 
-- Um canal arquivado não aparece na lista enquanto estiver arquivado.
-- Mensagens anteriores ao limite do histórico do time só aparecem para o dono, como no canal.
+- O que é de um canal arquivado sai da lista e volta com ele.
+- Mensagens anteriores ao limite do histórico do time, e respostas em threads que começaram antes dele, só aparecem para o dono, porque só ele as abre.
 - Apagar a mensagem ou a conversa apaga os avisos. Apagar os dados de uma pessoa removida apaga os dela.
 
 ## Dados

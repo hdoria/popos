@@ -1,12 +1,14 @@
 // The notices of notices.ts, for the person they are for: listed by the rules
 // the chat reads by, so whoever loses the conversation loses the notice and its
 // words, and marked as read on every device.
-import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { Pool, PoolClient } from "pg";
 
 import { refuseAgent } from "../../shared/agents";
 import { INBOX_NOTICES } from "../../shared/inbox-notices";
-import type { InboxNotice, Person } from "../../shared/types";
+import type { Inbox, InboxNotice, Person } from "../../shared/types";
+import { isRecord } from "../ai/service";
 import { shareAdministration } from "./administration";
 import { ownerIdIn, presentPerson } from "./agents";
 import { drizzleOn } from "./drizzle";
@@ -21,45 +23,61 @@ const WORDS = 200;
 const READ = 1000;
 const LONGEST_ID = 128;
 
-const areIds = (ids: unknown): ids is string[] =>
-  Array.isArray(ids) &&
-  ids.length <= INBOX_NOTICES &&
-  ids.every(
-    (id) =>
-      typeof id === "string" &&
-      id !== "" &&
-      id.length <= LONGEST_ID &&
-      !id.includes("\0")
-  );
+const isId = (id: unknown): id is string =>
+  typeof id === "string" &&
+  id !== "" &&
+  id.length <= LONGEST_ID &&
+  !id.includes("\0");
 
-// The notices of these messages are read. Another person's, or one already
-// read, has the same answer.
+// What is read: these messages, or a thread, which is the message that started
+// it and every answer there.
+type Reading = [where: string, value: string | string[]];
+function readingOf(asked: unknown): Reading | undefined {
+  const { ids, threadId } = isRecord(asked) ? asked : {};
+  if (ids === undefined) {
+    return isId(threadId)
+      ? ["m.id = $2 OR m.thread_id = $2", threadId]
+      : undefined;
+  }
+  const listed =
+    threadId === undefined &&
+    Array.isArray(ids) &&
+    ids.length <= INBOX_NOTICES &&
+    ids.every(isId);
+  return listed ? ["m.id = ANY($2::text[])", ids] : undefined;
+}
+
+// The notices of what is asked ({ ids } or { threadId }) are read. Another
+// person's, or one already read, has the same answer.
 export async function readNotices(
   pool: Pool,
   personId: string,
-  messageIds: unknown,
+  asked: unknown,
   now: number
 ): Promise<boolean> {
-  if (!areIds(messageIds)) {
+  const reading = readingOf(asked);
+  if (reading === undefined) {
     return refuseAgent("invalid");
   }
+  const [where, value] = reading;
   return await transaction(pool, async (c) => {
     await shareAdministration(c);
     if (!(await presentPerson(c, personId))) {
       refuseAgent("not-allowed");
     }
     const { rowCount } = await c.query(
-      `UPDATE message_notices SET read_at = $3
-        WHERE person_id = $1 AND message_id = ANY($2::text[]) AND read_at IS NULL`,
-      [personId, messageIds, now]
+      `UPDATE message_notices n SET read_at = $3 FROM messages m
+        WHERE n.person_id = $1 AND n.read_at IS NULL AND m.id = n.message_id AND (${where})`,
+      [personId, value, now]
     );
     return rowCount !== 0;
   });
 }
 
-function wordsOf(text: string): string {
+// `more`: the message goes on after this text.
+function wordsOf(text: string, more: boolean): string {
   const flat = text.replaceAll(/\s+/gu, " ").trim();
-  if (flat.length <= WORDS) {
+  if (flat.length <= WORDS && !more) {
     return flat;
   }
   // Never half of an emoji.
@@ -75,11 +93,11 @@ function authorOf(kind: string, id: string | null): InboxNotice["author"] {
 }
 
 // What this person has to read, newest first, in the conversations they read
-// now and of those only what they see.
+// now and of those only what they can open.
 export async function noticesFor(
   c: PoolClient,
   me: Person
-): Promise<InboxNotice[]> {
+): Promise<Pick<Inbox, "moreNotices" | "notices">> {
   const db = drizzleOn(c);
   const mine = and(
     eq(messageNotices.personId, me.id),
@@ -92,7 +110,7 @@ export async function noticesFor(
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .where(and(mine, eq(conversations.archived, false)));
   if (places.length === 0) {
-    return [];
+    return {};
   }
   const named = await conversationsNamed(
     c,
@@ -101,11 +119,12 @@ export async function noticesFor(
   const ownerId = await ownerIdIn(c);
   const readable = named.filter((conv) => sees(me, conv, ownerId));
   if (readable.length === 0) {
-    return [];
+    return {};
   }
-  // As visibleAt (message-routing.ts): before the history limit, a channel's
-  // messages are the owner's.
+  // As visibleAt and threadOf (message-routing.ts): before the history limit, a
+  // channel's messages are the owner's, and so are the threads started then.
   const since = me.role === "owner" ? 0 : await historyLimit(c);
+  const start = alias(messages, "start");
   const rows = await db
     .select({
       at: messages.at,
@@ -113,12 +132,14 @@ export async function noticesFor(
       authorKind: messages.authorKind,
       conversationId: messages.conversationId,
       id: messages.id,
+      more: sql<boolean>`char_length(${messages.text}) > ${READ}`,
       text: sql<string>`left(${messages.text}, ${READ})`,
       threadId: messages.threadId,
       why: messageNotices.why,
     })
     .from(messageNotices)
     .innerJoin(messages, eq(messages.id, messageNotices.messageId))
+    .leftJoin(start, eq(start.id, messages.threadId))
     .where(
       and(
         mine,
@@ -126,29 +147,39 @@ export async function noticesFor(
           messages.conversationId,
           readable.map((conv) => conv.id)
         ),
-        gte(messages.at, since)
+        gte(messages.at, since),
+        or(isNull(start.id), gte(start.at, since))
       )
     )
     .orderBy(desc(messages.at), desc(messages.seq))
-    .limit(INBOX_NOTICES);
-  return rows.map(
-    ({
-      at,
-      authorId,
-      authorKind,
-      conversationId,
-      id,
-      text,
-      threadId,
-      why,
-    }) => ({
-      at,
-      author: authorOf(authorKind, authorId),
-      conversationId,
-      id,
-      text: wordsOf(text),
-      ...(threadId === null ? {} : { threadId }),
-      why,
-    })
-  );
+    .limit(INBOX_NOTICES + 1);
+  if (rows.length === 0) {
+    return {};
+  }
+  const notices = rows
+    .slice(0, INBOX_NOTICES)
+    .map(
+      ({
+        at,
+        authorId,
+        authorKind,
+        conversationId,
+        id,
+        more,
+        text,
+        threadId,
+        why,
+      }): InboxNotice => ({
+        at,
+        author: authorOf(authorKind, authorId),
+        conversationId,
+        id,
+        text: wordsOf(text, more),
+        ...(threadId === null ? {} : { threadId }),
+        why,
+      })
+    );
+  return rows.length > INBOX_NOTICES
+    ? { moreNotices: true, notices }
+    : { notices };
 }
