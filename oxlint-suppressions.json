@@ -10535,7 +10535,7 @@
       "count": 2
     },
     "curly": {
-      "count": 29
+      "count": 26
     },
     "no-inline-comments": {
       "count": 3
@@ -10547,13 +10547,10 @@
       "count": 1
     },
     "no-use-before-define": {
-      "count": 4
+      "count": 3
     },
     "prefer-template": {
       "count": 3
-    },
-    "require-await": {
-      "count": 1
     },
     "require-unicode-regexp": {
       "count": 2
@@ -10570,16 +10567,10 @@
     "typescript/parameter-properties": {
       "count": 3
     },
-    "typescript/return-await": {
-      "count": 2
-    },
     "typescript/strict-boolean-expressions": {
-      "count": 5
+      "count": 3
     },
     "unicorn/import-style": {
-      "count": 1
-    },
-    "unicorn/no-await-expression-member": {
       "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
