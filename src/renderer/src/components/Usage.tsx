@@ -51,6 +51,26 @@ export function UsagePage(): ReactNode {
   return onPostgres() ? <ReceiptUsage key={access} access={access} /> : <UsageAndLimits />
 }
 
+// What the AI did outside a reply, for everyone together: how much, never for whom.
+function OutsideReplies({ others }: { others: NonNullable<UsageReport['others']> }): ReactNode {
+  const names = { documents: L('ui.usage.documents'), summaries: L('ui.usage.summaries'), wiki: L('ui.usage.wiki') }
+  return (
+    <section className="read-group usage-card">
+      <h2>{L('ui.usage.behindTheScenes')}</h2>
+      <p className="muted small usage-card__lead">{L('ui.usage.behindTheScenesAbout')}</p>
+      <div className="usage-list">
+        {others.map((o) => (
+          <div key={o.what} className="usage-list__row">
+            <span className="grow truncate">{names[o.what]}</span>
+            <span className="muted small">{o.calls === 1 ? L('ui.usage.n1Call') : L('ui.usage.callsCalls', { calls: o.calls })}</span>
+            <span className="mono small">{o.tokens === undefined ? '' : tokens(o.tokens)}</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 // Only the receipts this person may read. The agent's own counters, subscription and settings have no part here.
 function ReceiptUsage({ access }: { access: number }): ReactNode {
   const [u, setUsage] = useState<UsageReport | null>(null)
@@ -59,6 +79,7 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
   const wanted = useStore((s) => s.view?.kind === 'usage' ? s.view.executions : undefined)
   const agents = useStore((s) => s.agents)
   const executions = serves('executions')
+  const others = u?.others ?? []
   useEffect(() => {
     // An access change may have arrived after the render that scheduled this effect.
     const admin = reportAccess(getState(), 'usage')
@@ -88,9 +109,9 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
         <>
           {executions && <button className="btn btn--ghost btn--sm usage-jump" onClick={toExecutions}>{L('ui.usage.seeExecutions')}</button>}
           <Month u={u} />
-          {u.replies > 0 && (
+          {(u.replies > 0 || others.length > 0) && (
             <div className="usage-grid">
-              <section className="read-group usage-card">
+              {u.replies > 0 && <><section className="read-group usage-card">
                 <h2>{L('ui.usage.byAgent')}</h2>
                 <div className="usage-list">
                   {u.who.map((w) => {
@@ -106,7 +127,8 @@ function ReceiptUsage({ access }: { access: number }): ReactNode {
                   })}
                 </div>
               </section>
-              <Models u={u} />
+              <Models u={u} /></>}
+              {others.length > 0 && <OutsideReplies others={others} />}
             </div>
           )}
           {executions && <Executions key={JSON.stringify(wanted)} filter={wanted} />}

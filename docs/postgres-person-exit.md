@@ -18,6 +18,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 - Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
 - Requests to change something in a [connected service](postgres-connectors.md#approve-a-change), with their arguments, including those asked in channels.
 - The topic of a channel that an agent proposed to them, wherever they asked for it. The proposal and the channel's name stay, and so does the channel they approved, with its topic.
+- Their name on what the AI spent for them outside an agent's reply. [The totals](postgres-reports.md#behind-the-scenes) stay.
 - Profile description, picture, preferences, access settings and device records. Only revoked key hashes and their revocation records remain so an old cookie still gets a signed-out response.
 
 ## What stays

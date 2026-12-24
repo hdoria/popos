@@ -6,6 +6,8 @@ import type { AgentServiceState } from "../../shared/agents";
 import type { AiChoice } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
 import type { AgentService, ReplyOutcome } from "../ai/service";
+import { measured } from "./ai-usage";
+import type { AiUse } from "./ai-usage";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
 
@@ -42,6 +44,9 @@ export interface AiServices {
   ) => Promise<AgentService | Unanswered>;
   // Whether an agent may be given this choice: its provider is connected.
   offers: (db: Tx, choice: AiChoice) => Promise<boolean>;
+  // Keeps what a call outside an agent's answer spent. Never rejects: a missing
+  // measurement must not discard an answer.
+  spent: (use: AiUse) => Promise<void>;
 }
 
 // One service for everyone (the server's own, or a test's), or a resolver.
@@ -57,19 +62,37 @@ export function aiServices(source: AiSource): AiServices {
   return {
     offers: async () => await Promise.resolve(false),
     resolve: async () => await service,
+    spent: async () => {
+      await Promise.resolve();
+    },
     state: () => (source === undefined ? "unavailable" : "available"),
   };
 }
 
 // For what a person asks of the AI outside a conversation's reply: the
-// service, or a refusal their page shows.
+// service, whose calls count for them and that purpose, or why none answers.
+export async function measuredService(
+  services: AiServices,
+  db: Tx,
+  what: Pick<AiUse, "personId" | "purpose">,
+  choice: AiChoice | null = null
+): Promise<AgentService | Unanswered> {
+  const service = await services.resolve(db, choice, [what.personId]);
+  return typeof service === "string"
+    ? service
+    : measured(service, what, async (use) => {
+        await services.spent(use);
+      });
+}
+
+// The same, or a refusal their page shows.
 export async function serviceOrRefuse(
   services: AiServices,
   db: Tx,
-  askedBy: string,
+  what: Pick<AiUse, "personId" | "purpose">,
   choice: AiChoice | null = null
 ): Promise<AgentService> {
-  const service = await services.resolve(db, choice, [askedBy]);
+  const service = await measuredService(services, db, what, choice);
   if (typeof service !== "string") {
     return service;
   }

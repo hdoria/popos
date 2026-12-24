@@ -263,6 +263,11 @@ export class PostgresChatPages {
     void this.peopleChanged()
   }
 
+  // What a call outside an agent's answer spent could not be kept. The answer went on.
+  aiUsageFailed(error: unknown): void {
+    this.log('ai-usage', error)
+  }
+
   // A service agents may use was connected, changed or removed, or its sign-in ended.
   connectionsChanged(): void {
     this.tell({ type: 'connections' })

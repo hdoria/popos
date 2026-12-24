@@ -359,11 +359,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 120_000);
 
     // Every way a person gets the model to work here. Each gives what came of
-    // it: "answered", or the words of its refusal.
+    // it: "answered", or the words of its refusal. What is not an agent's answer
+    // counts for a purpose of its own.
     const PATHS: Record<
       string,
       {
         no: string;
+        purpose?: string;
         run: (s: Server, person: string) => Promise<string>;
       }
     > = {
@@ -384,6 +386,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       "a channel's summary": {
         no: L(PAGE),
+        purpose: "channel-summary",
         run: async (s, person) => {
           await s.chat.sendMessage(
             { id: member },
@@ -404,6 +407,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       "a DM's summary": {
         no: L(PAGE),
+        purpose: "dm-summary",
         run: async (s, person) => {
           const { id } = await s.agent(null);
           const dm = await s.agents.openDm(person, id);
@@ -436,6 +440,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       "a page of the wiki": {
         no: L(PAGE),
+        purpose: "wiki",
         run: async (s, person) => {
           const source = await new PostgresWikiSources(s.pool).addNote(person, {
             text: "The pear orchard opens in March.",
@@ -454,6 +459,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       "a question about documents": {
         no: L(PAGE),
+        purpose: "document-question",
         run: async (s, person) => {
           const docs = new PostgresDocuments(s.pool);
           const { folders } = await docs.tree(person);
@@ -475,6 +481,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       "a thread's summary": {
         no: L(PAGE),
+        purpose: "thread-summary",
         run: async (s, person) => {
           const said = await s.chat.sendMessage(
             { id: member },
@@ -494,6 +501,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       "a word to a file on its way in": {
         // The file arrives all the same, with nothing suggested.
         no: "arrived alone",
+        purpose: "document-catalogue",
         run: async (s, person) => {
           const before = programs.asked.length;
           await new PostgresDocuments(s.pool, { service: s.ai }).arrive(
@@ -511,9 +519,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(Object.entries(PATHS))(
       "answers its person through %s, and nobody else until they say so",
-      async (_name, { no, run }) => {
+      async (_name, { no, purpose, run }) => {
         const s = await server();
         const id = await s.connect();
+        await sql.query("DELETE FROM ai_usage");
         // Not even the installation's owner.
         await expect(run(s, owner)).resolves.toBe(no);
         expect(programs.asked).toStrictEqual([]);
@@ -523,6 +532,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.ai.accounts.setAudience(ana, { audience: "everyone", id });
         await expect(run(s, owner)).resolves.toBe("answered");
         expect(programs.asked).toStrictEqual([id, id]);
+
+        // One use for each call that went out, for whoever asked.
+        const { rows } = await sql.query(
+          "SELECT purpose, person_id FROM ai_usage ORDER BY id"
+        );
+        expect(rows).toStrictEqual(
+          purpose === undefined
+            ? []
+            : [
+                { person_id: ana, purpose },
+                { person_id: owner, purpose },
+              ]
+        );
       },
       60_000
     );

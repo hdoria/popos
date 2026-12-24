@@ -10,10 +10,11 @@ import { drizzleOn, type Tx } from './drizzle'
 import { historyLimit } from './opening'
 import { Refusal } from './refusal'
 import {
-  agentReports, checkExecutionQuery, executionPage, monthlyUsage, PAGE, type PageResult,
-  reportWeeks, type UsageRow, usageWindow, validId, type WeekRow
+  agentReports, checkExecutionQuery, executionPage, monthlyUsage, otherUsage, PAGE,
+  reportWeeks, usageWindow, validId
 } from './report-rules'
-import { agentQuestions, agentReplies, agents, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
+import type { OtherUsageRow, PageResult, UsageRow, WeekRow } from './report-rules'
+import { agentQuestions, agentReplies, agents, aiUsage, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
 import { transaction } from './transaction'
 
 const DAY = 86_400_000
@@ -139,7 +140,12 @@ export class PostgresReports {
         SELECT day, agent_id, model, sum(tokens) AS tokens, sum(ms) AS ms, count(DISTINCT reply_id)::int AS replies
           FROM rounds GROUP BY GROUPING SETS ((day, agent_id), (day, model))
          ORDER BY day, agent_id, model`)
-      return monthlyUsage(period, result.rows)
+      // Nobody's words and nobody's name: the installation's total by purpose, for whoever may read this page.
+      const others = await db.execute<OtherUsageRow>(sql`
+        SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' ELSE 'summaries' END AS what,
+               count(*)::int AS calls, sum(tokens) AS tokens
+          FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now} GROUP BY 1`)
+      return { ...monthlyUsage(period, result.rows), others: otherUsage(others.rows) }
     })
   }
 

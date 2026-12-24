@@ -96,7 +96,7 @@ export class PostgresWikiCuration extends PostgresWiki {
       const { initial, response } = await this.write(actorId, async (db, person) => {
         const initial = await material(db, person, target)
         if (this.reading.has(initial.source.id)) return busy()
-        const service = await serviceOrRefuse(this.services, db, actorId)
+        const service = await serviceOrRefuse(this.services, db, { personId: actorId, purpose: 'wiki' })
         reading = initial.source.id
         sent = initial
         this.reading.add(reading)

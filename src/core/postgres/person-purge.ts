@@ -6,7 +6,7 @@ import { L } from '../../shared/lang'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
-  agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
@@ -43,6 +43,8 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await forgetEmailOf(c, id)
   await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
   await clearPersonalItems(db, id)
+  // What the installation spent stays, without whom it was for.
+  await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
   await db.delete(documentArrivals).where(eq(documentArrivals.personId, id))
   await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
