@@ -39,8 +39,10 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
 import { aiKeys } from "../src/core/postgres/ai-keys";
 import { limited, monthOf, roomFor } from "../src/core/postgres/ai-limit";
+import { drizzleOn } from "../src/core/postgres/drizzle";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresRoutines } from "../src/core/postgres/routines";
+import { transaction } from "../src/core/postgres/transaction";
 import { serveAi } from "../src/server/postgres-ai";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
@@ -49,6 +51,7 @@ import { AGENT_LIMITS } from "../src/shared/agents";
 import { isAiLimit, LEAST_ROOM, MAX_AI_LIMIT } from "../src/shared/ai-limit";
 import type { MonthlyLimit } from "../src/shared/ai-limit";
 import { AI_CATALOG } from "../src/shared/ai-providers";
+import type { AiChoice } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
 import type {
   ActivityEntry,
@@ -174,6 +177,27 @@ describe("a call whose room took a while", () => {
     expect(still).toHaveBeenCalledOnce();
     // Nor is one that can't say whether it stands.
     await expect(ask({ still: undefined })).resolves.toStrictEqual(unsent);
+    expect(reply).not.toHaveBeenCalled();
+    expect(month).toStrictEqual({ held: 0, tokens: 0 });
+  });
+
+  it("isn't sent once another service would answer, and gives its room back", async () => {
+    let same = true;
+    const { month, pool } = sumOf(() => {
+      same = false;
+    });
+    const reply = giving(answered(7));
+    const chosen = async () => await Promise.resolve(same);
+    await expect(
+      limited({ model: "small", reply }, pool, undefined, chosen).reply(
+        request,
+        AbortSignal.timeout(20_000)
+      )
+    ).resolves.toStrictEqual({
+      ok: false,
+      reason: "unavailable",
+      unsent: true,
+    });
     expect(reply).not.toHaveBeenCalled();
     expect(month).toStrictEqual({ held: 0, tokens: 0 });
   });
@@ -573,6 +597,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           Buffer.from(alpha.secrets.serverKey, "base64"),
           alpha.identity.id
         ),
+        probe: async () =>
+          await Promise.resolve({
+            json: async () => await Promise.resolve({}),
+            status: 200,
+          }),
         programs: noPrograms(),
         transport,
       });
@@ -869,6 +898,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.calls).toStrictEqual([]);
       await expect(used()).resolves.toBe(0);
       await expect(held()).resolves.toBe(0);
+    }, 60_000);
+
+    it("sends nothing with a key that was removed or replaced, or to a model no longer chosen, since the call was prepared", async () => {
+      const s = await server();
+      const provider = "anthropic";
+      const [first, second] = AI_CATALOG[provider].models;
+      const saved = { key: `${KEY}-saved`, provider };
+      // Prepared as every way of asking does it, then changed before it goes.
+      const after = async (
+        choice: AiChoice | null,
+        change = async (): Promise<void> => {
+          await Promise.resolve();
+        }
+      ): Promise<ReplyOutcome> => {
+        const service = await transaction(
+          pool,
+          async (c) => await s.ai.resolve(drizzleOn(c), choice, [owner.id])
+        );
+        if (typeof service === "string") {
+          throw new TypeError(service);
+        }
+        await change();
+        return await service.reply(request, AbortSignal.timeout(20_000));
+      };
+      const unsent = { ok: false, reason: "unavailable", unsent: true };
+      const chosen = { model: first.id, provider };
+      try {
+        await s.ai.connect(owner.id, saved);
+        await after(chosen);
+        await after(null);
+        expect(s.calls).toHaveLength(2);
+        const before = await used();
+        await expect(
+          after(chosen, async () => {
+            await s.ai.connect(owner.id, saved);
+          })
+        ).resolves.toStrictEqual(unsent);
+        await expect(
+          after(null, async () => {
+            await s.ai.setDefault(owner.id, chosen);
+          })
+        ).resolves.toStrictEqual(unsent);
+        await expect(
+          after(null, async () => {
+            await s.ai.setDefault(owner.id, { model: second.id, provider });
+          })
+        ).resolves.toStrictEqual(unsent);
+        await expect(
+          after(chosen, async () => {
+            await s.ai.remove(owner.id, provider);
+          })
+        ).resolves.toStrictEqual(unsent);
+        expect(s.calls).toHaveLength(2);
+        await expect(used()).resolves.toBe(before);
+      } finally {
+        await sql.query("DELETE FROM ai_default; DELETE FROM ai_connections");
+      }
     }, 60_000);
 
     it("counts what was used by conversations and people no longer here", async () => {

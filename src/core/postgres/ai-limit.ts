@@ -117,20 +117,24 @@ async function giveBack(
 async function mayGo(
   service: AgentService,
   request: ReplyRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  chosen: () => Promise<boolean>
 ): Promise<boolean> {
   const stands =
-    service.account !== undefined || (await request.still?.()) === true;
+    service.account !== undefined ||
+    ((await request.still?.()) === true && (await chosen()));
   return stands && !signal.aborted;
 }
 
 // The same service, within the month's limit. `failed` hears of a count that
 // could not be kept: before a call, nothing is sent; after it, the call goes on
-// counting for all the room it took.
+// counting for all the room it took. `chosen`: whether this is still the
+// service that would answer; a subscription is not asked.
 export function limited(
   service: AgentService,
   pool: Pool,
-  failed?: (error: unknown) => void
+  failed?: (error: unknown) => void,
+  chosen = async (): Promise<boolean> => await Promise.resolve(true)
 ): AgentService {
   return {
     ...service,
@@ -148,7 +152,12 @@ export function limited(
         failed?.(error);
         return { ok: false, reason: "unavailable", unsent: true };
       }
-      const outcome: ReplyOutcome = (await mayGo(service, request, signal))
+      const outcome: ReplyOutcome = (await mayGo(
+        service,
+        request,
+        signal,
+        chosen
+      ))
         ? await service.reply(request, signal)
         : {
             ok: false,

@@ -1,7 +1,7 @@
 // Which AI service answers a request (docs/postgres-agents.md): the agent's own
 // choice, or the installation's default. Read again for every call, in the
-// transaction that checks who may have it, so a key replaced or a provider
-// removed counts from the next call on.
+// transaction that checks who may have it, and once more by a call that had to
+// wait: a key replaced or a provider removed counts for every call not yet sent.
 import type { AgentServiceState } from "../../shared/agents";
 import type { AiChoice } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
