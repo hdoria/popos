@@ -176,6 +176,42 @@ describe("an answer while it is written, on the page", () => {
     expect(wasDraft("m2")).toBeTruthy();
   });
 
+  it("never goes back to words a read brought late", async () => {
+    await opens();
+    await hears(() => {
+      agentNews(news(reply({ draft: "Good" })));
+      writes("Good morning");
+      agentNews(news(reply({ draft: "Good" })));
+    });
+    expect(shown()).toStrictEqual(["Good morning"]);
+    // One that doesn't bring them is from before the first, or from after this person lost them.
+    await hears(() => {
+      agentNews(news(reply()));
+    });
+    expect(shown()).toStrictEqual([]);
+    await hears(() => {
+      writes("Good morning, all");
+      draftEnded(answer());
+      agentNews(news(reply({ draft: "Good morning" })));
+    });
+    expect(shown()).toStrictEqual([]);
+  });
+
+  it("keeps what it heard while its first read was on the way", async () => {
+    await opens();
+    await hears(() => {
+      writes("Good morning");
+      agentNews(news(reply({ draft: "Good" })));
+    });
+    expect(shown()).toStrictEqual(["Good morning"]);
+    // Taken back meanwhile.
+    await hears(() => {
+      writes("");
+      agentNews(news(reply({ draft: "Good" })));
+    });
+    expect(shown()).toStrictEqual([]);
+  });
+
   it("keeps the words of a thread in it", async () => {
     await opens();
     await hears(() => {

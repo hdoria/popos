@@ -17,8 +17,14 @@ export function useBoardReplies(): ReadonlyMap<string, BoardReplyProgress[]> {
   return useSyncExternalStore(subscribe, readBoard, readBoard)
 }
 
+// The last words heard of each reply being written, by conversation: '' once they left. News of them comes in order,
+// and what a read brings may be older.
+const words = new Map<string, Map<string, string>>()
+
 function remember(id: string, list: AgentReplyView[]): void {
-  replies.set(id, list)
+  const heard = words.get(id)
+  // One read without words may be from after this person lost them: it is taken as it came.
+  replies.set(id, list.map((r) => (r.draft === undefined ? r : { ...r, draft: heard?.get(r.id) ?? r.draft })))
   board = new Map(board).set(id, list.filter((r) => !r.leadOut).map((r) => ({
     conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
     answerId: r.answerId ?? null, picked: r.picked ?? null, finishedAt: r.finishedAt ?? null,
@@ -44,6 +50,7 @@ export function forgetAgentReplies(id: string): void {
   said.set(id, (said.get(id) ?? 0) + 1)
   pendingAtOpen.delete(id)
   news.delete(id)
+  words.delete(id)
   replies.delete(id)
   if (board.has(id)) {
     board = new Map(board)
@@ -64,6 +71,7 @@ export function setAgentAccess(a: AgentAccess | undefined, pendingDms: string[] 
   }
   replies.clear()
   news.clear()
+  words.clear()
   said.clear()
   wake()
 }
@@ -81,6 +89,9 @@ export function onlyStepsMoved(e: Extract<CoreEvent, { type: 'agent_replies' }>)
 export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent_access' }>): void {
   if (e.type === 'agent_access') access = e.access
   else {
+    if (!e.replies.some((r) => r.status === 'running')) {
+      words.delete(e.conversationId)
+    }
     remember(e.conversationId, e.replies)
     news.set(e.conversationId, e.replies)
     said.set(e.conversationId, (said.get(e.conversationId) ?? 0) + 1)
@@ -91,8 +102,14 @@ export function agentNews(e: Extract<CoreEvent, { type: 'agent_replies' | 'agent
 // Empty when its model was asked again, from the start.
 const writing = (r: AgentReplyView): boolean => (r.draft ?? '') !== ''
 
-// The words so far of one of them. A page that doesn't know it yet gets them with the replies it is about to read.
+function heardWords(conversationId: string, replyId: string, draft: string): void {
+  const heard = words.get(conversationId) ?? new Map<string, string>()
+  words.set(conversationId, heard.set(replyId, draft))
+}
+
+// The words so far of one of them. A page that doesn't know it yet shows them with the replies it is about to read.
 export function draftNews({ conversationId, draft, replyId }: Extract<CoreEvent, { type: 'agent_draft' }>): void {
+  heardWords(conversationId, replyId, draft)
   const list = replies.get(conversationId)
   if (list?.some((r) => r.id === replyId && r.status === 'running') === true) {
     replies.set(conversationId, list.map((r) => (r.id === replyId ? { ...r, draft } : r)))
@@ -114,8 +131,11 @@ export function draftEnded({ author, conversationId, id, text, threadId }: Pick<
   }
   settled.add(id)
   replies.set(conversationId, list.map((r) => {
-    const { draft: _draft, ...rest } = r
-    return became(r) ? rest : r
+    if (!became(r)) {
+      return r
+    }
+    heardWords(conversationId, r.id, '')
+    return { ...r, draft: '' }
   }))
   wake()
 }
