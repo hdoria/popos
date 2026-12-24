@@ -59,6 +59,33 @@ export const claudeEnvironment = (o: {
   TMPDIR: o.home,
 });
 
+// Nothing listens there.
+const NOWHERE = "http://127.0.0.1:9";
+
+// To sign in and out. Claude Code asks for a workspace's settings only at
+// Anthropic's usual address, which neither needs: with another it never asks,
+// and what it sends to end a sign-in goes to Anthropic alone.
+export const accountEnvironment = (o: {
+  account: string;
+  home: string;
+}): Record<string, string> => ({
+  ...claudeEnvironment(o),
+  ANTHROPIC_BASE_URL: NOWHERE,
+});
+
+// To read what the folder has. It would ask Anthropic for the account's profile,
+// and renew the sign-in: here it reaches nobody.
+export const offlineEnvironment = (o: {
+  account: string;
+  home: string;
+}): Record<string, string> => ({
+  ...accountEnvironment(o),
+  HTTPS_PROXY: NOWHERE,
+  HTTP_PROXY: NOWHERE,
+  https_proxy: NOWHERE,
+  http_proxy: NOWHERE,
+});
+
 export const roundEnvironment = (
   round: PlanRound,
   o: { account: string; home: string; tools: string }
@@ -88,7 +115,7 @@ const FAILURES: Readonly<Record<string, PlanFailure>> = {
   billing_error: "rejected",
   invalid_request: "rejected",
   model_not_found: "rejected",
-  oauth_org_not_allowed: "signed-out",
+  oauth_org_not_allowed: "rejected",
   rate_limit: "limit",
 };
 
@@ -294,24 +321,28 @@ export class ClaudeOutput {
   }
 }
 
-// What `claude auth status` says of the folder it was given: whether it is
-// signed in with a subscription, and to which plan. Whose it is stays out of the
-// database and the page. The program itself tells the model (plan-round.ts).
-export function signedIn(json: string): SignedIn | undefined {
+// Signed in with a subscription, and to which plan. Whose it is stays out of
+// the database and the page. The program itself tells the model (plan-round.ts).
+export type ClaudeAccount = SignedIn | "nobody";
+
+// What `claude auth status` says of the folder it was given. Undefined when that
+// tells nothing, or it is signed in some other way.
+export function accountOf(json: string): ClaudeAccount | undefined {
   let status: unknown;
   try {
     status = JSON.parse(json);
   } catch {
     return undefined;
   }
-  if (
-    !isRecord(status) ||
-    status.loggedIn !== true ||
-    status.authMethod !== "claude.ai"
-  ) {
+  if (!isRecord(status)) {
     return undefined;
   }
-  return planNamed(status.subscriptionType);
+  if (status.loggedIn === false) {
+    return "nobody";
+  }
+  return status.loggedIn === true && status.authMethod === "claude.ai"
+    ? planNamed(status.subscriptionType)
+    : undefined;
 }
 
 // The page its sign-in prints, whole and at Anthropic's own address.

@@ -497,11 +497,11 @@ export class PostgresAiAccounts {
     return now?.attempt === attempt ? now : null;
   }
 
-  // The code the provider's page gave.
+  // The code the provider's page gave, and the plan it signed in to.
   async finish(
     actorId: string,
     p: AttemptOf & { code: string }
-  ): Promise<void> {
+  ): Promise<SignedIn> {
     await this.own(actorId, p.id);
     const code = p.code.trim();
     const signed =
@@ -515,6 +515,7 @@ export class PostgresAiAccounts {
           : L("core.ai.accountUnsure")
       );
     }
+    return signed;
   }
 
   // The first account of an installation where nothing answers by default

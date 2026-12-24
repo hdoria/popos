@@ -48,6 +48,8 @@ export interface FakeAnswer {
   sealed?: boolean;
   // Leaves with no answer.
   quits?: boolean;
+  // Its sign-in is over for good: it takes it out of the folder.
+  over?: boolean;
   // Says this many megabytes in one line that never ends.
   floods?: number;
 }
@@ -60,18 +62,21 @@ export const LOST = `${GOOD}lost`;
 
 const SCRIPT = String.raw`
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
+const stands = await (await fetch("BRAIN_URL/started", { method: "POST", body: JSON.stringify({
+  args, env: process.env, found: readdirSync(process.env.CLAUDE_CONFIG_DIR).toSorted(),
+}) })).json();
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 let input = "";
 if (args[0] === "auth") {
   if (args[1] === "status") {
-    const loggedIn = existsSync(file);
-    process.stdout.write(JSON.stringify(loggedIn
-      ? { loggedIn, authMethod: "claude.ai", subscriptionType: "max", email: "ana@example.com" }
-      : { loggedIn, authMethod: "none" }, null, 2) + "\n");
-    process.exit(loggedIn ? 0 : 1);
+    if (stands === "hangs") await new Promise(() => setInterval(() => {}, 1000));
+    process.stdout.write(typeof stands === "string" ? stands : JSON.stringify(stands ?? (existsSync(file)
+      ? { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max", email: "ana@example.com" }
+      : { loggedIn: false, authMethod: "none" }), null, 2) + "\n");
+    process.exit(0);
   }
   if (args[1] === "logout") { rmSync(file, { force: true }); process.exit(0); }
   process.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\nPAGE_URL\nPaste code here if prompted > ");
@@ -121,12 +126,17 @@ for (let mb = 0; mb < (answer.floods ?? 0); mb += 1) {
 if (answer.floods) setInterval(() => taken.at(0), 1000);
 const taken = Buffer.alloc((answer.takes ?? 0) * 1024 * 1024, 1);
 if (answer.hang) {
-  const child = spawn("sleep", ["300"], { stdio: "ignore" });
-  writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
+  try {
+    const child = spawn("sleep", ["300"], { stdio: "ignore" });
+    writeFileSync(process.env.CLAUDE_CONFIG_DIR + "/child.pid", String(child.pid));
+  } catch {
+    // A held one starts nothing, and says no more all the same.
+  }
   setInterval(() => taken.at(0), 1000);
 } else if (answer.floods) {
   // Until it is ended.
 } else if (answer.error) {
+  if (answer.over) rmSync(file, { force: true });
   if (answer.resetsAt) say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: answer.resetsAt } });
   say({ type: "assistant", error: answer.error, message: { content: [{ type: "text", text: "raw words of the program" }] } });
   say({ type: "result", subtype: "success", is_error: true, result: "raw words of the program" });
@@ -156,13 +166,30 @@ if (answer.hang) {
 }
 `;
 
+// Each time it was started, and what it found in the account's folder.
+export type FakeStart = Pick<FakeCall, "args" | "env"> & { found: string[] };
+
 export interface FakeClaude {
   bin: string;
   // Every call so far, oldest first.
   calls: FakeCall[];
+  // Every time it was started, for a call or for the account.
+  starts: FakeStart[];
   close: () => void;
 }
 
+// What it says of the account, in place of what its folder has: an answer, words
+// that are none, or nothing at all.
+export type FakeStanding = Record<string, unknown> | string;
+export const HANGS = "hangs";
+export const signedInTo = (plan: unknown): Record<string, unknown> => ({
+  authMethod: "claude.ai",
+  loggedIn: true,
+  subscriptionType: plan,
+});
+
+const isStart = (v: unknown): v is FakeStart =>
+  isRecord(v) && Array.isArray(v.args) && Array.isArray(v.found);
 const isCall = (v: unknown): v is FakeCall =>
   isRecord(v) && Array.isArray(v.input) && Array.isArray(v.tools);
 
@@ -178,12 +205,15 @@ export async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-// Writes the program in `dir`. `answer` is asked for each call.
+// Writes the program in `dir`. `answer` is asked for each call, and `standing`
+// each time it is started.
 export async function fakeClaude(
   dir: string,
-  answer: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>
+  answer: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>,
+  standing?: () => FakeStanding | undefined
 ): Promise<FakeClaude> {
   const calls: FakeCall[] = [];
+  const starts: FakeStart[] = [];
   const server = createServer((req, res) => {
     const reply = async (): Promise<void> => {
       let body = "";
@@ -191,6 +221,11 @@ export async function fakeClaude(
         body += String(piece);
       }
       const call: unknown = JSON.parse(body);
+      if (req.url === "/started" && isStart(call)) {
+        starts.push(call);
+        res.end(JSON.stringify(standing?.() ?? null));
+        return;
+      }
       if (!isCall(call)) {
         throw new Error("not a call of the stand-in");
       }
@@ -206,12 +241,13 @@ export async function fakeClaude(
     `#!${process.execPath}\n${SCRIPT.replace("PAGE_URL", PAGE)
       .replace("LOST_CODE", LOST)
       .replace("GOOD_CODE", GOOD)
-      .replace("BRAIN_URL", url)}`
+      .replaceAll("BRAIN_URL", url)}`
   );
   chmodSync(bin, 0o755);
   return {
     bin,
     calls,
+    starts,
     close: () => {
       server.close();
       server.closeAllConnections();
