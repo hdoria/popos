@@ -258,6 +258,7 @@ describe("the page", () => {
     expect(rows()[0]!.textContent).toContain(L("ui.notices.onlyFiles"));
     const older = L("ui.notices.newest", { count: INBOX_NOTICES });
     expect(text()).not.toContain(older);
+    expect(text()).not.toContain(L("ui.notices.nothingHere"));
     await news({
       type: "inbox",
       inbox: { ...empty, notices: all, moreNotices: true },
