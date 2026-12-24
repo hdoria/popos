@@ -21,7 +21,8 @@
 // again, since the service may have billed it. Nothing here logs.
 //
 // Tools (src/core/postgres/tool-approvals.ts): a call carries create_channel only for whoever holds create_channels
-// then, and create_task for everyone, whose board is theirs. An answer with one valid structured call is written as a fixed note with one pending proposal, in the same
+// then, create_task for everyone, whose board is theirs, and create_routine in the DM of whoever asked, where it would
+// answer. An answer with one valid structured call is written as a fixed note with one pending proposal, in the same
 // transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
 // says runs anything, and no answer runs a tool.
 //
@@ -729,8 +730,8 @@ export class AgentReplies implements ChatAgents {
       // External text cannot start a write here or pose a question. The final
       // round only answers, with no additional tool offered.
       const untouched = !state.exchanges.length
-      const offered = alone || !untouched ? [] : await offeredTools(c, a.person.id)
       const dm = a.conversation.kind === 'dm'
+      const offered = alone || !untouched ? [] : await offeredTools(c, a.person.id, dm)
       const asks = dm && !alone && untouched
       const personal = state.uses.length ? undefined : withheld.background
       state.last = this.closing(state)
@@ -1013,7 +1014,7 @@ export class AgentReplies implements ChatAgents {
           const may = await mayAct(c, a, proposal.args)
           return may === 'yes'
         }
-        return !proposal || (await offeredTools(c, row.requested_by)).includes(proposal.tool)
+        return !proposal || (await offeredTools(c, row.requested_by, a.conversation.kind === 'dm')).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, message.id, now, !!carries.truncated])
