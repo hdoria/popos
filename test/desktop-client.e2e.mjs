@@ -144,19 +144,42 @@ try {
 
   await until('the bar', () => page.evaluate(() => document.body.classList.contains('on-server')))
   assert.equal(await page.textContent('#bar-name'), `127.0.0.1:${port}`)
-  await inView(app, view, 'window.tucanoDesktop.own(true)')
-  await new Promise((r) => setTimeout(r, 200))
-  const top = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.map((v) => v.getBounds().y))
-  assert.deepEqual(top, [40])
-  ok("keeps the app's bar with the server's address over the server's page")
+  /** @type {import('playwright').ElectronApplication} */
+  const shown = app
+  const layout = async () => await shown.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap((w) => [w.contentView.children[0]?.getBounds().y, w.getWindowButtonPosition?.()?.y]))
+  // On a Mac the page fills the window once it draws the way back itself, with the window's buttons in its header.
+  // One that doesn't say how it shows is from an older server, without that way, and keeps the bar.
+  const mac = process.platform === 'darwin'
+  /** @type {(face: string) => Promise<unknown>} */
+  const drawsWayBack = async (face) => {
+    await inView(app, view, `{ const { face, own } = window.tucanoDesktop; ${face}; own(true) }`)
+    await new Promise((r) => setTimeout(r, 200))
+    return await layout()
+  }
+  assert.deepEqual(await drawsWayBack(''), mac ? [40, 12] : [40, undefined])
+  assert.deepEqual(await drawsWayBack("face({ name: 'Stand-in' })"), mac ? [0, 23] : [40, undefined])
+  await inView(app, view, 'window.tucanoDesktop.own(false)')
+  await until('the bar again', async () => String(await layout()).startsWith('40'))
+  ok("has the app's bar with the server's address, and on a Mac gives its place to a page that draws the way back")
 
   const exposed = JSON.parse(await inView(app, view, 'JSON.stringify({ app: typeof window.tucano, connect: typeof window.tucanoConnect, desktop: Object.keys(window.tucanoDesktop).sort() })'))
   assert.equal(exposed.app, 'undefined')
   assert.equal(exposed.connect, 'undefined')
-  assert.deepEqual(exposed.desktop, ['checkUpdates', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'openLending', 'os', 'own', 'places', 'updateState'])
-  const places = JSON.parse(await inView(app, view, 'window.tucanoDesktop.places().then(JSON.stringify)'))
+  assert.deepEqual(exposed.desktop, ['checkUpdates', 'face', 'go', 'installUpdate', 'notify', 'onOpen', 'onPlaces', 'onUpdate', 'openLending', 'os', 'own', 'places', 'updateState'])
+  const picture = 'data:image/png;base64,iVBORw0KGgo='
+  /** @type {import('../src/shared/servers').DesktopPlaces[]} */
+  const [places, remote] = JSON.parse(await inView(app, view, `(async () => {
+    const { face, places } = window.tucanoDesktop
+    face({ name: 'Popcode', picture: '${picture}' })
+    const inline = await places()
+    face({ name: 'Popcode', picture: 'https://127.0.0.1/pixel.png' })
+    return JSON.stringify([inline, await places()])
+  })()`))
   assert.deepEqual(places.workspaces, [])
   ok("gives the server's page only its notification bridge, with no workspace of this computer")
+  assert.deepEqual(places.servers[0].face, { name: 'Popcode', picture })
+  assert.deepEqual(remote.servers[0].face, { name: 'Popcode' })
+  ok("shows a server by the name and inline picture its page gives, never by a picture's address")
 
   const saved = JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8'))
   assert.equal(saved.length, 1)

@@ -11,13 +11,13 @@ import { IDENTITY } from '../shared/identity'
 import { PRODUCT } from '../shared/product'
 import { chirpOf } from '../shared/types'
 import { isOutsideLink } from '../shared/links'
-import { pairProblem, placeOf, serverNote, type DesktopPlaces } from '../shared/servers'
+import { pairProblem, placeOf, serverFace, serverNote, type DesktopPlaces } from '../shared/servers'
 import { electronPasswordStore, onPath } from '../core/platform'
 import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
 import { Door } from './door'
 import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
 import { chosenServer } from './server-setting'
-import { Servers } from './servers'
+import { BUTTONS_IN_BAR, Servers } from './servers'
 import { Updates } from './updates'
 import { placement } from './window-placement'
 
@@ -171,7 +171,7 @@ function createWindow(): BrowserWindow {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     autoHideMenuBar: process.platform !== 'darwin',
     ...(process.platform === 'linux' ? { icon: resource('icon.png') } : {}),
-    trafficLightPosition: { x: 16, y: 12 },
+    trafficLightPosition: BUTTONS_IN_BAR,
     webPreferences: { preload: join(import.meta.dirname, '../preload/connect.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false }
   })
   win.on('close', () => {
@@ -252,9 +252,13 @@ const door = new Door({
   changed: tellPage
 })
 
-// A server's page lists the servers in its own menu (src/preload/server.ts): names and ids only, never
-// a token or an address. No workspace of this computer's: there is none.
-const desktopPlaces = (): DesktopPlaces => ({ workspaces: [], servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open })) })
+// A server's page lists the servers (src/preload/server.ts): ids, addresses and how each one shows, never a
+// token. No workspace of this computer's: there is none.
+const desktopPlaces = (): DesktopPlaces => ({
+  workspaces: [],
+  servers: servers.summary().map((s) => ({ id: s.id, name: s.name, open: s.open, face: servers.face(s.id) })),
+  ...(process.platform === 'darwin' ? { windowButtons: mainWindow?.isFullScreen() !== true } : {})
+})
 let toldPlaces = ''
 function tellPlaces(): void {
   const now = JSON.stringify(desktopPlaces())
@@ -262,13 +266,46 @@ function tellPlaces(): void {
   toldPlaces = now
   servers.tell('server:places', null)
 }
+// A Mac's window has no buttons in full screen, so a page leaves them no room.
+app.on('browser-window-created', (_e, win) => {
+  win.on('enter-full-screen', tellPlaces)
+  win.on('leave-full-screen', tellPlaces)
+  tellPlaces()
+})
 ipcMain.handle('server:places', (e) => (fromServer(e) ? desktopPlaces() : null))
 ipcMain.on('server:go', (e, raw: unknown) => {
-  const place = fromServer(e) ? placeOf(raw) : null
+  // Only the server on screen: its menu is what was clicked.
+  const id = fromServer(e) ? servers.serverOf(e.sender, e.senderFrame?.url) : undefined
+  const place = servers.summary().some((s) => s.open && s.id === id) ? placeOf(raw) : null
   if (place?.kind === 'server') void servers.show(place.id).catch(console.error)
+  if (place?.kind === 'connect') {
+    servers.showLocal()
+  }
 })
-// server:own is not heard: the app's bar over a server's page always stays, so the person sees which
-// server is on screen, drawn by the app, and has the way back to the connection page.
+// On a Mac, a server's page that draws the way back itself (its workspace menu is on screen) fills the window, with
+// the window's buttons in its header; the bar comes back when it stops. Elsewhere the bar always stays.
+ipcMain.on('server:own', (e, on: unknown) => {
+  const frame = e.senderFrame
+  const id = frame && frame === e.sender.mainFrame ? servers.serverOf(e.sender, frame.url) : undefined
+  if (process.platform === 'darwin' && id !== undefined && typeof on === 'boolean') {
+    servers.own(id, on)
+  }
+})
+
+// A server's page says how it shows among the others, also with another one on screen. Told to the other pages at most
+// four times a second, however often it says it.
+let facesTold: NodeJS.Timeout | undefined
+ipcMain.on('server:face', (e, raw: unknown) => {
+  const frame = e.senderFrame
+  const id = frame && frame === e.sender.mainFrame ? servers.serverOf(e.sender, frame.url) : undefined
+  const face = serverFace(raw)
+  if (id !== undefined && face && servers.setFace(id, face)) {
+    facesTold ??= setTimeout(() => {
+      facesTold = undefined
+      tellPlaces()
+    }, 250)
+  }
+})
 
 // The connection page: the list without tokens, pairing after main's own dialog names the server,
 // opening, going back and forgetting (asked here too).

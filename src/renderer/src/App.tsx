@@ -62,7 +62,8 @@ export function App(): ReactNode {
   // The first setup is the only introduction in PopOS: Tucano's own (Intro.tsx) never opens, and stays to keep merging cleanly.
   const intro = useStore((s) => s.ready && s.firstSetup?.later === false)
   useFirstSetupNews()
-  // A server's page in the desktop app on a Mac: the window's buttons are over it, as over the app's own.
+  // For the shortcuts only. The room the styles leave for the window's buttons (<html data-os='mac'>) comes with the
+  // workspace menu (Workspaces.tsx), which is what puts them over this page.
   const mac = useStore((s) => s.platform === 'mac') || window.tucano?.places?.os === 'darwin'
   const navOpen = useStore((s) => s.navOpen)
   const tab = hubTab(view)
@@ -89,10 +90,6 @@ export function App(): ReactNode {
   useEffect(() => {
     document.documentElement.lang = tagOf(language)
   }, [language])
-
-  useEffect(() => {
-    document.documentElement.dataset['os'] = mac ? 'mac' : 'other'
-  }, [mac])
 
   useEffect(() => paintOmarchy(omarchy, theme), [omarchy, theme])
 

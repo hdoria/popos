@@ -15926,7 +15926,7 @@
       "count": 65
     },
     "import/consistent-type-specifier-style": {
-      "count": 4
+      "count": 3
     },
     "no-console": {
       "count": 3
@@ -16198,7 +16198,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-confusing-void-expression": {
       "count": 11
@@ -22694,7 +22694,7 @@
       "count": 1
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -22708,9 +22708,6 @@
     "jsx-a11y/interactive-supports-focus": {
       "count": 1
     },
-    "no-empty-function": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     },
@@ -22718,7 +22715,7 @@
       "count": 1
     },
     "no-void": {
-      "count": 3
+      "count": 2
     },
     "promise/always-return": {
       "count": 1
@@ -22727,7 +22724,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 2
+      "count": 1
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -22742,10 +22739,10 @@
       "count": 1
     },
     "typescript/consistent-return": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 17
+      "count": 16
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -35609,7 +35606,7 @@
       "count": 25
     },
     "typescript/no-unsafe-member-access": {
-      "count": 43
+      "count": 42
     },
     "typescript/no-unsafe-return": {
       "count": 17

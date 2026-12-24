@@ -826,7 +826,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     // In the desktop app: its workspaces and servers, in this page's own workspace menu (the app's bar
     // over the page goes away while the menu draws them). An older app has none of it: the bar stays.
     places: desktop && desktop.places
-      ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os }
+      ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
   }
 })()
