@@ -804,7 +804,8 @@ export class AgentReplies implements ChatAgents {
   private draft(row: ReplyRow, call: AbortController, state: Reading): Draft {
     return this.drafts.open(row.id, {
       every: this.limits.draftMs,
-      limit: this.limits.answer,
+      // One less, where a longer answer is cut.
+      limit: this.limits.answer - 1,
       stands: async () => await transaction(this.pool, async (c) => await this.permitted(c, row, call)) !== undefined,
       lost: () => {
         // It ended some other way: that one says why.
@@ -814,9 +815,13 @@ export class AgentReplies implements ChatAgents {
         }
       },
       shown: (draft) => {
-        this.chat?.announce([{ to: row.requested_by, event: { type: 'agent_draft', conversationId: row.conversation_id, replyId: row.id, draft } }], row.conversation_id)
+        this.showDraft(row, draft)
       }
     })
+  }
+
+  private showDraft(row: ReplyRow, draft: string): void {
+    this.chat?.announce([{ to: row.requested_by, event: { type: 'agent_draft', conversationId: row.conversation_id, replyId: row.id, draft } }], row.conversation_id)
   }
 
   // The checks of `dispatch`, made again on what it was about to send. A
@@ -944,7 +949,10 @@ export class AgentReplies implements ChatAgents {
         return this.fail(row, dispatched)
       }
       const { outcome, receipt } = await dispatched.response
-      const withdrawn = dispatched.draft?.close() === true
+      if (dispatched.draft?.close() === true && (!outcome.ok || (outcome.calls?.length ?? 0) > 0)) {
+        // What it wrote isn't the answer: it leaves the page before what comes in its place.
+        this.showDraft(row, '')
+      }
       if (state.again === true && !call.signal.aborted && !this.stopped && !this.cancelled.has(row.id)) {
         // Nothing of it went out: this round is made up again, without what was deleted, from what it had looked up.
         state.again = false
@@ -995,7 +1003,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       if (outcome.calls?.some(t => Object.hasOwn(SERVICE_TOOLS, t.name))) {
-        if (this.steps.went(row.id, serviceStep(asked, dispatched.connected)) || withdrawn) {
+        if (this.steps.went(row.id, serviceStep(asked, dispatched.connected))) {
           this.tell(row.requested_by, row.conversation_id)
         }
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
@@ -1007,7 +1015,7 @@ export class AgentReplies implements ChatAgents {
       if (outcome.calls?.some(t => Object.hasOwn(READ_TOOLS, t.name))) {
         if (!next) return this.fail(row, 'incomplete')
         state.next = next
-        if (this.steps.went(row.id, readStep(next.call.name)) || withdrawn) {
+        if (this.steps.went(row.id, readStep(next.call.name))) {
           this.tell(row.requested_by, row.conversation_id)
         }
         continue

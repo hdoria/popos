@@ -318,7 +318,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const first = await call();
       first.request.wrote?.("Let me look");
       await shows(member, dm, "Let me look");
-      const before = told.length;
       first.answer({
         calls: [
           {
@@ -338,12 +337,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         step: { kind: "wiki" },
       });
       expect(looking).not.toHaveProperty("draft");
-      expect(told.length).toBeGreaterThan(before);
+      expect(heard()).toStrictEqual([`${member}: Let me look`, `${member}: `]);
       // What it says now came from the wiki, whose access is checked again before the answer goes out.
       expect(second.request.wrote).toBeUndefined();
       second.answer(says("In the usual room"));
       await settle();
       await expect(said(dm)).resolves.toStrictEqual(["In the usual room"]);
+    }, 60_000);
+
+    it("takes the words back before a note that comes in their place", async () => {
+      await start();
+      const dm = await dmWith("draft-failing");
+      await send(dm);
+      const first = await call();
+      first.request.wrote?.("Half of");
+      await shows(member, dm, "Half of");
+      first.answer({ ok: false, reason: "unavailable" });
+      await settle();
+      const [note] = await said(dm);
+      expect(heard()).toStrictEqual([
+        `${member}: Half of`,
+        `${member}: `,
+        `message: ${note}`,
+      ]);
     }, 60_000);
 
     it("shows no words of a channel's lead that may stay quiet, nor of a routine", async () => {

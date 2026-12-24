@@ -433,7 +433,7 @@ Who may see what is checked again before each call and before the answer is publ
 Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. This works on a [subscription](#subscriptions). A provider's key still sends its whole answer at the end.
 
 - Before each time new words show, the server checks the same access as at dispatch. When the person may no longer have the answer, the call ends there, the reply is `refused` and the words leave the page. While no new words come, access is checked when a page reads the replies and before the answer goes out.
-- An agent that goes to read something, use a service or propose an action takes back what it had written. The step shows instead, and the answer comes whole at the end, after the server has [checked every source again](adr/0006-leitura-pelos-agentes.md#execução).
+- An agent that goes to read something, use a service or propose an action takes back what it had written. From then on only the step shows, and the answer comes whole at the end, after the server has [checked every source again](adr/0006-leitura-pelos-agentes.md#execução).
 - A channel's lead that may stay quiet, and a routine, show no words before the message.
 - The words live in the server's memory with the call in progress (`reply-drafts.ts`), never in the database or the log. A page that opens again gets the words so far. The message takes their place when it is published.
 - Stopping the answer, or a server that stops, throws away what wasn't published.
