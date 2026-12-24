@@ -305,8 +305,11 @@
 .dc-full__body.is-read { width: 100%; }
 .dc-full__body.is-read .side-panel__doc, .dc-full__body.is-read .side-panel__text { padding: 24px max(24px, calc((100% - 760px) / 2)) 32px; }
 /* macOS: the window buttons sit over the top-left corner, so the bar leaves room for them and still drags the window */
-:root[data-os='mac'] .dc-full__bar { padding-left: 84px; -webkit-app-region: drag; }
-:root[data-os='mac'] .dc-full__bar button { -webkit-app-region: no-drag; }
+:root[data-os='mac'] .dc-full__bar { height: 60px; padding-left: var(--buttons-w); -webkit-app-region: drag; }
+/* In focus they sit over the file's own bar, and so does the strip that moves the window (desktop.css): it goes below both. */
+:root[data-os='mac'] .app.is-focused .dc-doc__bar { padding-top: 50px; }
+/* The page's drag strip is still under this bar, and takes the clicks of what doesn't say no. */
+.dc-full__bar button { -webkit-app-region: no-drag; }
 @media (prefers-reduced-motion: reduce) { .dc-side { animation: none; } }
 
 /* ---------- narrow windows ---------- */

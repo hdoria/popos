@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
-import type { DesktopPlaces } from '../../../shared/servers'
 import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
 import { useServers } from './Servers'
+import { railServers, useDesktopPlaces } from './desktop-places'
 import { useSidebarParts } from './Missions'
 import { openFeedback } from './Feedback'
 import { setChannelHidden, topLabel, setHidden, useAvailable, useHidden, useHiddenChannels } from './sidebar-top'
@@ -32,23 +32,28 @@ export function WorkspaceMark({ name, picture, className, decorative = false }: 
   return <span className={className} aria-hidden={decorative || undefined}>{picture && !failed ? <img src={picture} alt="" onError={() => setFailed(true)} /> : name.slice(0, 1)}</span>
 }
 
-// On a server's page in the desktop app: this computer's workspaces and the servers, for the menu.
-// Elsewhere (the app's own page, a browser) none: null.
-function useDesktopPlaces(): DesktopPlaces | null {
-  const api = window.tucano?.places
-  const [places, setPlaces] = useState<DesktopPlaces | null>(null)
+// With the app's bar gone, a Mac's window buttons are over this page's header: the styles leave them room
+// (data-os, --buttons-w), the same on screen whatever the page's zoom, which resizes the page.
+function useWindowButtons(over: boolean): void {
   useEffect(() => {
-    if (!api) return
-    let alive = true
-    const load = (): void => void api.list().then((p) => alive && setPlaces(p), () => {})
-    load()
-    const off = api.onChanged(load)
-    return () => {
-      alive = false
-      off()
+    const root = document.documentElement
+    const gone = new AbortController()
+    const fit = (): void => {
+      root.style.setProperty('--buttons-w', `${(90 * window.innerWidth) / window.outerWidth}px`)
+      // The app centres the buttons in the header, which grows with the zoom.
+      window.tucano.places?.own(true)
     }
-  }, [api])
-  return places
+    if (over) {
+      root.dataset.os = 'mac'
+      fit()
+      window.addEventListener('resize', fit, { signal: gone.signal })
+    }
+    return () => {
+      gone.abort()
+      root.style.removeProperty('--buttons-w')
+      delete root.dataset.os
+    }
+  }, [over])
 }
 
 // What needs the person on the connectors' side: one line for the menu, empty when nothing does.
@@ -101,17 +106,26 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   // after it picks it in Settings), and without one it keeps the initial.
   const serverPicture = useStore((s) => s.settings.workspacePicture || undefined)
   const selectedPicture = onServer ? serverPicture : list?.workspaces.find((w) => w.id === selectedId)?.picture
+  // Leve keeps the app's bar: some of its screens hide this menu, and the way back with it.
+  const ways = leve ? null : places
   useEffect(() => {
-    if (!desktop || !places) return
+    if (!desktop || !ways) return
     desktop.own(true)
     return () => desktop.own(false)
-  }, [desktop, !!places])
+  }, [desktop, !!ways])
+  useWindowButtons(ways?.windowButtons === true)
+  useEffect(() => { desktop?.face?.({ name: name || window.location.host, picture: serverPicture }) }, [desktop, name, serverPicture])
+  // Leve has no rail: its menu always lists them.
+  const inRail = railServers(ways).length > 0
+  const pauses = admin && serves('pauseAgents')
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const api = window.tucano.workspaces
+  // On a server, someone who can't pause the agents may have nothing here: then it's only the name.
+  const opens = [leve, api, places && !inRail, pauses, omarchy, missionsHidden].some(Boolean)
   useEffect(() => {
     if (!open) return
     const outside = (event: MouseEvent): void => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
@@ -133,7 +147,7 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
   }
   return (
     <div className="workspace-picker ws-menu" ref={root}>
-      <button ref={button} className="workspace-picker__button" title={name} aria-label={L('ui.workspaces.nameWorkspacesAndSettings', { name })} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={button} className="workspace-picker__button" title={name} aria-label={opens ? L('ui.workspaces.nameWorkspacesAndSettings', { name }) : undefined} aria-haspopup={opens ? 'menu' : undefined} aria-expanded={opens ? open : undefined} disabled={!opens} onClick={() => setOpen(!open)}>
         <WorkspaceMark key={selectedPicture ?? ''} className="workspace__logo" name={name} picture={selectedPicture} />
         {leve ? (
           <>
@@ -153,11 +167,11 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
         ) : (
           <span className="workspace__name">{name}</span>
         )}
-        <span className="ws-menu__caret">
+        {opens && <span className="ws-menu__caret">
           <Icon name="caret" size={12} />
-        </span>
+        </span>}
       </button>
-      {open && <div className="workspace-picker__menu ws-menu__list" role="menu" aria-label={name} onKeyDown={(event) => {
+      {open && opens && <div className="workspace-picker__menu ws-menu__list" role="menu" aria-label={name} onKeyDown={(event) => {
         if (event.key === 'Escape') { setOpen(false); button.current?.focus() }
         if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault()
@@ -198,22 +212,27 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
           </button>
           <div className="menu__sep" role="separator" />
         </>}
-        {/* A server's page in the desktop app: the way back, the app's workspaces and the other servers. */}
-        {!api && desktop && places && <>
-          <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>
+        {/* A server's page in the desktop app: the way back, the app's workspaces and the other servers, unless the rail
+            has them (such an app has no workspaces of its own). */}
+        {!api && desktop && places && !inRail && <>
+          {places.workspaces.length > 0 && <div className="workspace-picker__head"><span className="ws-menu__label">{L('ui.workspaces.onThisComputer')}</span></div>}
           {places.workspaces.map((w) => <button key={w.id} className="menu__item" role="menuitem" onClick={pick(() => desktop.go({ kind: 'workspace', id: w.id }))}>
             <span className="ws-menu__logo" aria-hidden="true">{w.name.slice(0, 1)}</span>
             <span className="grow">{w.name}</span>
           </button>)}
-          <div className="workspace-picker__head workspace-picker__head--servers"><span className="ws-menu__label">{L('ui.workspaces.servers')}</span></div>
+          <div className={`workspace-picker__head ${places.workspaces.length > 0 ? 'workspace-picker__head--servers' : ''}`}><span className="ws-menu__label">{L('ui.workspaces.servers')}</span></div>
           {places.servers.map((s) => <button key={s.id} className="menu__item" role="menuitemradio" aria-checked={s.open} onClick={pick(() => { if (!s.open) desktop.go({ kind: 'server', id: s.id }) })}>
             <span className="ws-menu__logo is-server" aria-hidden="true"><Icon name="globe" size={12} /></span>
             {s.open ? <span className="grow">{name} <span className="muted small">{s.name}</span></span> : <span className="grow">{s.name}</span>}
             <span className="workspace-picker__check" aria-hidden="true">{s.open && <Icon name="check" size={14} />}</span>
           </button>)}
+          {/* What the app's bar had: its own page, with every server and how to add one. */}
+          {places.windowButtons !== undefined && <button type="button" className="menu__item ws-menu__quiet" role="menuitem" onClick={pick(() => { desktop.go({ kind: 'connect' }) })}>
+            {L('ui.servers.connectToAServer')}
+          </button>}
           <div className="menu__sep" role="separator" />
         </>}
-        {admin && serves('pauseAgents') && (
+        {pauses && (
           <button className="menu__item" role="menuitem" title={pause.title} onClick={pick(() => pauseAgents(!paused))}>
             <Icon name={paused ? 'play' : 'pause'} size={15} />
             <span className="grow">{pause.label}</span>

@@ -13,7 +13,8 @@ import { L } from '../shared/lang'
 import { PRODUCT } from '../shared/product'
 import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
-import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage, type ServerNote } from '../shared/servers'
+import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
+import type { ServerFace, ServerNote } from '../shared/servers'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -31,6 +32,10 @@ interface Saved {
 // draws the way back in its own workspace menu says so (own), and then fills the window: an older
 // server's page, or one that isn't drawn yet (it doesn't answer, it's still loading), keeps the bar.
 export const BAR = 40
+// Where a Mac's window buttons, 14 px tall, go: in the middle of the bar, or of the page's own header when the page fills
+// the window. That one is 60 px tall (--head-h in completo.css) and grows with the page's zoom.
+export const BUTTONS_IN_BAR = { x: 16, y: 12 }
+const buttonsInPage = (zoom: number): { x: number; y: number } => ({ x: 16, y: Math.round(30 * zoom) - 7 })
 // How long a server's page may wait for the server's first answer before it's taken as not loading.
 const HANG_MS = 15_000
 
@@ -79,6 +84,8 @@ function guard(ses: Session, origin: string): void {
 export class Servers {
   private views = new Map<string, WebContentsView>() // kept while the app runs: going back and forth is instant
   private owned = new Set<string>() // the servers whose page draws the way back itself, as it is now
+  // How each server's page last said it shows.
+  private readonly faces = new Map<string, ServerFace>()
   private active: string | null = null // the server on screen; null: this computer
   private host: BrowserWindow | null = null // the window the view is in now
   private guarded = new WeakSet<Session>()
@@ -138,10 +145,37 @@ export class Servers {
     return this.list().map((s) => ({ id: s.id, name: serverName(s.origin), origin: s.origin, open: this.active === s.id, node: !!s.node, own: this.owned.has(s.id) }))
   }
 
+  face(id: string): ServerFace | undefined {
+    return this.faces.get(id)
+  }
+
+  // Whether it changed.
+  setFace(id: string, face: ServerFace): boolean {
+    const was = this.faces.get(id)
+    if (!this.views.has(id) || (was?.name === face.name && was.picture === face.picture)) {
+      return false
+    }
+    this.faces.set(id, face)
+    return true
+  }
+
   // A server's page draws the way back in its own menu (on), or stopped (its menu is gone: the
   // first run's screens, a page going away). The bar comes back the moment it stops.
   own(id: string, on: boolean): void {
-    if (this.owned.has(id) === on || !this.views.has(id)) return
+    if (!this.views.has(id)) {
+      return
+    }
+    if (this.owned.has(id) === on) {
+      // Said again when the page's zoom changes: the buttons go with its header.
+      if (on && this.active === id) {
+        this.place()
+      }
+      return
+    }
+    // A page that doesn't say how it shows is from an older server, with no way to the app's own page: the bar has it.
+    if (on && !this.faces.has(id)) {
+      return
+    }
     if (on) this.owned.add(id)
     else this.owned.delete(id)
     if (this.active === id) this.place()
@@ -252,9 +286,13 @@ export class Servers {
     if (!win || win.isDestroyed()) return
     for (const [id, v] of this.views) if (id !== this.active) win.contentView.removeChildView(v)
     const view = this.active ? this.views.get(this.active) : undefined
+    const fills = !!view && this.owned.has(this.active!)
+    if (process.platform === 'darwin') {
+      win.setWindowButtonPosition(fills ? buttonsInPage(view.webContents.getZoomFactor()) : BUTTONS_IN_BAR)
+    }
     if (!view) return void win.setTitle(PRODUCT.displayName)
     const { width, height } = win.getContentBounds()
-    const top = this.owned.has(this.active!) ? 0 : BAR
+    const top = fills ? 0 : BAR
     view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
     win.contentView.addChildView(view)
     const s = this.list().find((x) => x.id === this.active)
@@ -496,6 +534,7 @@ export class Servers {
     if (!v) return
     this.views.delete(id)
     this.owned.delete(id)
+    this.faces.delete(id)
     if (this.host && !this.host.isDestroyed()) this.host.contentView.removeChildView(v)
     if (!v.webContents.isDestroyed()) v.webContents.close()
   }
