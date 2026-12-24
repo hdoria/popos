@@ -206,21 +206,31 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
   });
 
   it("turns errors into codes, tries once and repeats nothing it was told", async () => {
-    const cases: [number, string][] = [
+    // Whether its own failure is what it says: a gateway's word, or a 408, may
+    // come after the model began.
+    const cases: [number, string, boolean?][] = [
       [400, "rejected"],
       [401, "rejected"],
       [403, "rejected"],
       [429, "rate-limited"],
       [408, "unavailable"],
-      [500, "unavailable"],
-      [529, "unavailable"],
+      [502, "unavailable"],
+      [504, "unavailable"],
+      [524, "unavailable"],
+      [500, "unavailable", true],
+      [503, "unavailable", true],
+      [529, "unavailable", true],
     ];
-    for (const [status, reason] of cases) {
+    for (const [status, reason, unbilled] of cases) {
       const { ask, sent } = serving(provider, () => ({
         json: async () => ({ error: { message: `bad ${KEY}` } }),
         status,
       }));
-      await expect(ask()).resolves.toStrictEqual({ ok: false, reason });
+      await expect(ask()).resolves.toStrictEqual({
+        ok: false,
+        reason,
+        ...(unbilled === undefined ? {} : { unbilled }),
+      });
       expect(sent).toHaveLength(1);
     }
     const down = serving(provider, async () => {

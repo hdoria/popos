@@ -77,7 +77,7 @@ function used(outcome: ReplyOutcome, room: number): number {
   if (ok) {
     return tokens ?? room;
   }
-  if (outcome.unsent === true) {
+  if (outcome.unsent === true || outcome.unbilled === true) {
     return 0;
   }
   if (BROKEN.has(outcome.reason)) {
