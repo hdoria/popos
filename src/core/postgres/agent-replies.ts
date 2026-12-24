@@ -878,7 +878,12 @@ export class AgentReplies implements ChatAgents {
         }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(SERVICES_AT_ONCE, waiting.length) }, work))
+    try {
+      await Promise.all(Array.from({ length: Math.min(SERVICES_AT_ONCE, waiting.length) }, work))
+    } finally {
+      // One that threw takes the others with it too.
+      stop.abort()
+    }
     return ended ?? round.lookups.flatMap(l => uses.get(l.callId) ?? [])
   }
 
