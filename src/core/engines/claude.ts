@@ -45,7 +45,10 @@ export const GATEWAY_ENV = 'TUCANO_MCP_URL'
 // The one MCP server a turn is given. `search` off: its tools are few, and all go in the prompt.
 const GATEWAY = { name: GATEWAY_NAME, search: true }
 
-export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcpUrl' | 'web' | 'blocks' | 'images' | 'session'>, apiKeyHelper?: string, gate = GATEWAY): string[] {
+// `system` in a file stays out of the arguments: on a server, anyone on the machine can list them.
+type Said = Pick<Turn, 'model' | 'effort' | 'mcpUrl' | 'web' | 'blocks' | 'images' | 'session'> & { system: string | { file: string } }
+
+export function claudeArgs(turn: Said, apiKeyHelper?: string, gate = GATEWAY): string[] {
   const web = turn.web ? WEB_TOOLS : []
   const search = turn.mcpUrl && gate.search ? [TOOL_SEARCH] : []
   const allowed = [...(turn.mcpUrl ? [`mcp__${gate.name}`] : []), ...search, ...web]
@@ -60,7 +63,7 @@ export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcp
     '--include-partial-messages',
     '--model', turn.model,
     '--effort', turn.effort,
-    '--system-prompt', turn.system,
+    ...(typeof turn.system === 'string' ? ['--system-prompt', turn.system] : ['--system-prompt-file', turn.system.file]),
     '--tools', [...search, ...web].join(','),
     '--strict-mcp-config',
     '--setting-sources', '',

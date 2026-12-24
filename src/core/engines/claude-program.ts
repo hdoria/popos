@@ -9,6 +9,7 @@ import {
   roundEnvironment,
   roundInput,
   signInPage,
+  systemFile,
 } from "./claude-round";
 import type { ClaudeAccount } from "./claude-round";
 import type { Started } from "./confined";
@@ -80,7 +81,7 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
         // It may renew its sign-in as soon as it starts, and ended then would
         // lose it: it starts only once the conversation may go to it.
         const child = await run.launch(
-          roundArgs(round),
+          roundArgs(round, await systemFile(round, run.home)),
           roundEnvironment(round, { ...run, tools: list.url }),
           round.still
         );

@@ -8,8 +8,9 @@ import type { PlanAnswer, PlanRound } from "./plan-round";
 // How long a program ended while it may be renewing its sign-in has to do it.
 export const RENEW_MS = 5000;
 
-// One use of the program: the account's folder, an empty one that goes with
-// it, and how to start it held to those two. What it starts ends with it.
+// One use of the program: the account's folder, one of its own that starts
+// empty and goes with it, and how to start it held to those two. What it starts
+// ends with it.
 export interface Run {
   account: string;
   home: string;
