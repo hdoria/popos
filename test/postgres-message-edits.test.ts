@@ -1077,6 +1077,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.settle();
       }, 60_000);
 
+      it("goes on saying which files came with an edited message, and none of a deleted one", async () => {
+        const { dm } = await desk();
+        const plan = await send(boss, dm, "Read the plan", {
+          files: [{ data: base64("a plan"), name: "plan.txt" }],
+        });
+        const first = await called(1);
+        expect(first.sent).toContain("can't open: 1 text file");
+        first.answer(text("What does it say?"));
+        await s.settle();
+        const table = await send(boss, dm, "Read the table", {
+          files: [{ data: base64("a,b\n1,2"), name: "table.csv" }],
+        });
+        const second = await called(2);
+        expect(second.sent).toContain("can't open: 1 CSV file");
+        second.answer(text("And this one?"));
+        await s.settle();
+        await edit(boss, plan, "Read the first plan");
+        await remove(boss, table);
+        await send(boss, dm, "What did I send you?");
+        const third = await called(3);
+        expect(third.sent).toMatch(
+          /Read the first plan[^"]*can't open: 1 text file/u
+        );
+        expect(third.sent).not.toMatch(/Read the table|CSV file/u);
+        third.answer(text("A plan"));
+        await s.settle();
+      }, 60_000);
+
       it("doesn't call one whose mention an edit took out while it waited", async () => {
         const { agent, dm } = await desk();
         const id = await room();

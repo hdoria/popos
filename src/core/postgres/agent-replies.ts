@@ -53,7 +53,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, isNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
-import { AGENT_FILES, agentFiles, type AgentFilesRefusal } from '../../shared/agent-files'
+import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
 import {
   AGENT_LIMITS,
   type AgentLimits,
@@ -80,6 +80,8 @@ import type { Artifact, Memory, Message } from '../../shared/types'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
+import type { AttachmentKind } from './attachments'
+import { FILES_RULE, filesNote } from './files-note'
 import { audit, lockAdministration, shareAdministration } from './administration'
 import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { knowledgeFor, MAX_READS, type KnowledgeRead } from './agent-knowledge'
@@ -910,7 +912,7 @@ export class AgentReplies implements ChatAgents {
       const ms = Math.round(performance.now() - started)
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name
-      return { outcome, receipt: { provider: service.provider, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
+      return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {
@@ -1002,20 +1004,22 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; task: boolean }>(
+    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
+              ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
+              EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND r.shares_files AND (r.id = $11 OR r.status = 'done')) AS got,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3
           AND (author_kind IN ('person', 'agent') OR (id = $8 AND author_kind = 'routine'))
           AND (NOT $9::boolean OR id = $8)
-          AND (deleted_at IS NULL OR id = ANY($10))
+          AND (deleted_at IS NULL OR id = ANY($12))
           AND (id = $8 OR CASE WHEN $6::bigint IS NULL THEN at > $7 ELSE at >= $7 AND seq > $6 END)
           AND (($4::text IS NULL AND thread_id IS NULL) OR id = $4 OR thread_id = $4)
         ORDER BY seq DESC LIMIT $5`,
       // Read where the person wrote. A new thread for the answer has no earlier context.
-      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, [...(state.words?.keys() ?? [])]]
+      [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])]]
     )
     if (!state.words) {
       // Just before it began, an edit left it only its files, which alone call no one, or took out the @ that called.
@@ -1042,15 +1046,19 @@ export class AgentReplies implements ChatAgents {
     let calling: ReplyTurn | undefined
     let used = 0
     const shown: string[] = []
+    let unread = false
     for (const m of rows) {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id
-      const body = agentInput(words.get(m.id) ?? m.text, channel && m.task).slice(0, this.limits.input)
+      // The pictures and PDFs that go with this call, or went with one it answered, need no telling.
+      const note = filesNote(m.got ? m.files.filter((kind) => !isAgentFileKind(kind)) : m.files)
+      const body = [agentInput(words.get(m.id) ?? m.text, channel && m.task).slice(0, this.limits.input), note].filter(Boolean).join('\n')
       const who = names.get(m.author_id ?? '') ?? 'Someone'
       const text = own || !channel || m.author_kind === 'routine' ? body : `${m.author_kind === 'agent' ? `${who} (agent)` : who}: ${body}`
       // The calling message always goes; the ones before it while they fit.
       if (input.length && (used + text.length > this.limits.context || input.length + follow.length >= this.limits.contextMessages)) break
       used += text.length
       shown.unshift(m.id)
+      unread ||= note !== ''
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
       if (m.deleted) {
         withdrawn.add(turn)
@@ -1097,7 +1105,7 @@ export class AgentReplies implements ChatAgents {
     const task = follow.length
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions, proposed.length ? `Channels you proposed in this conversation, and what became of each:\n${proposed.join('\n')}` : ''].filter(Boolean).join('\n\n')
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions, unread ? FILES_RULE : '', proposed.length ? `Channels you proposed in this conversation, and what became of each:\n${proposed.join('\n')}` : ''].filter(Boolean).join('\n\n')
     return {
       instructions,
       input,
