@@ -327,6 +327,7 @@ export const COUNTED: Record<Method, boolean> = {
   whatsappReplaceKeys: true,
   // Only PopOS's PostgreSQL server answers these, and it keeps no usage data.
   react: false,
+  setChannelAnswers: false,
   createAgent: false,
   releaseAgent: false,
   updateAgent: false,
