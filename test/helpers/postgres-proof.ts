@@ -24,7 +24,8 @@ import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
 import { claimIdentity, type InstallationIdentity, keyFingerprint, openInstallation } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
-import { claimRegistry as claimInstallationRegistry, RevocationLog } from '../../src/core/postgres/revocations'
+import { claimRegistry as claimInstallationRegistry } from '../../src/core/postgres/registry-claim'
+import { RevocationLog } from '../../src/core/postgres/revocations'
 
 // The version for the proof and for each installation's server. 19.0 is out, but the 18 series
 // has had seven fixes; the digest pins the exact image.
