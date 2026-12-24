@@ -9160,6 +9160,7 @@
   "ui.personAccess.wontSee": "Não vai ver:",
   "ui.personAccess.xscountMore": "mais {xsCount}",
   "ui.personPicture.thatImageDidntOpenTryAnother": "Essa imagem não abriu. Tente outra, em PNG ou JPG.",
+  "ui.pictureFile.iCouldntUseThatImageTryAnother": "Não consegui usar essa imagem. Tente outra.",
   "ui.reach.askedAndWaiting": "Sem resposta desde {at}: “{text}”",
   "ui.reach.dontBringThisUp": "Não me avise disso",
   "ui.reach.iCouldntSaveThat": "Não consegui guardar isso.",

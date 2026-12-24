@@ -6726,6 +6726,7 @@
   "ui.personAccess.wontSee": "Görmeyecekler:",
   "ui.personAccess.xscountMore": "{xsCount} tane daha",
   "ui.personPicture.thatImageDidntOpenTryAnother": "Bu görsel açılmadı. PNG veya JPG olan başka bir tane dene.",
+  "ui.pictureFile.iCouldntUseThatImageTryAnother": "Bu görseli kullanamadım. Başka bir tane dene.",
   "ui.teamBoard.addColumn": "Yeni sütun",
   "ui.teamBoard.clash": "Siz yazarken başka biri bu kartı değiştirdi. Şu an böyle:",
   "ui.teamBoard.column": "Sütun",
