@@ -36,6 +36,8 @@ export const REFUSED: Record<RefusalCode, () => string> = {
   invalid: () => L('server.postgresPeople.thatRequestIsNotValid'),
   'name-taken': () => L('server.postgresPeople.thatNameIsTaken'),
   'name-long': () => L('server.postgresPeople.thatNameIsTooLong'),
+  'email-invalid': () => L('core.people.invalidEmail'),
+  'email-taken': () => L('core.people.emailTaken'),
   limit: () => L('server.postgresPeople.thereAreTooManyAlready'),
   changed: () => L('server.postgresPeople.thatChangedWhileYouWereEditing')
 }
@@ -97,7 +99,7 @@ export function servePeople(
   on('peopleAndRoles', (person) => admin.peopleAndRoles(person.id))
   on('openInvites', (person, _p, now) => admin.invites(person.id, now))
   on('invitePerson', async (person, p, now) => {
-    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.access !== undefined ? { access: p.access } : {}) }, now)
+    const { id, code, expiresAt, ...effects } = await admin.createInvite(person.id, { role: p.role, ...(p.name ? { name: p.name } : {}), ...(p.about ? { about: p.about } : {}), ...(p.email === undefined ? {} : { email: p.email }), ...(p.access !== undefined ? { access: p.access } : {}) }, now)
     after(effects, { invites: true })
     return { id, code, expiresAt }
   })

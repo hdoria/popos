@@ -1,5 +1,5 @@
-// The items at the top of the sidebar that a person may take out of it, from the item itself (a right
-// click, or its "•••"), and bring back where they were (the "N escondidos" line under them, the toast's
+// The pages in the sidebar's rail (Rail.tsx) that a person may take out of it, from the page itself (a
+// right click), and bring back where they were (the "N escondidos" button under them, the toast's
 // "Desfazer") or from Configurações › Aparência ("Na barra lateral"). It's only how the sidebar looks to
 // that person: the page is still there, and so is what leads to it.
 // Aprovações (Pra você) and Conhecimento may go too, but come back by themselves while something waits

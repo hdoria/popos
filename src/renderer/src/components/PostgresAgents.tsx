@@ -1,5 +1,5 @@
 // Agents on an installation whose data is in PostgreSQL (src/server/postgres-agents.ts): making and editing one
-// (name, @handle, instructions, whether it reads the team wiki) for whoever may manage agents, and what a
+// (name, @handle, role, look, instructions, whether it reads the team wiki) for whoever may manage agents, and what a
 // conversation says of the replies its person asked for: waiting, being written, failed or cancelled, and when this
 // server has no AI service. The server decides each of these; the page only says what it heard. A reply still
 // waiting or being written has a stop button for its person (cancelAgentReply); once the server says it is
@@ -7,8 +7,10 @@
 // agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_LIMITS, type AgentReplyView, type ReplyFailure } from '../../../shared/agents'
+import { AGENT_LIMITS } from '../../../shared/agents'
+import type { AgentLook, AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import type { AiChoice } from '../../../shared/ai-providers'
+import { instructionLengthNote, RECOMMENDED_INSTRUCTION_LENGTH } from '../../../shared/instructions'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
@@ -16,6 +18,7 @@ import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { AgentAiField } from './AgentAi'
+import { AgentLookField, AgentRoleField, lookOf, newLook } from './AgentIdentityFields'
 import { message } from './Invite'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
@@ -34,9 +37,9 @@ export function useCanDeleteAgents(): boolean {
   return onPostgres() && serves('deleteAgent') && (role === 'owner' || role === 'admin')
 }
 
-// The new agent's page, or an agent's: its name, the @handle it is called by, its instructions and whether it reads
-// the team wiki (off for a new one). Shown only to whoever manages agents; the server checks again on save. The wiki
-// goes with a save only once its box was touched here: an edit that leaves it alone keeps whatever the server has,
+// The new agent's page, or an agent's: its name, the @handle it is called by, its role and look, its instructions and
+// whether it reads the team wiki (off for a new one). Shown only to whoever manages agents; the server checks again on save. The wiki,
+// the role and the look go with a save only once touched here: an edit that leaves it alone keeps whatever the server has,
 // even a change another manager made while this page was open.
 export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void }): ReactNode {
   const agent = useStore((s) => (id ? agentById(s, id) : undefined))
@@ -45,8 +48,12 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const [handle, setHandle] = useState(agent?.handle ?? '')
   const [instructions, setInstructions] = useState(agent?.instructions ?? '')
   const [readWiki, setReadWiki] = useState<boolean | undefined>(undefined)
-  // As with the wiki: sent only once it was touched here. Null is the installation's default.
+  // As with the wiki: sent only once touched here. A new agent says the color it is shown with.
+  const [role, setRole] = useState<string>()
+  const [look, setLook] = useState<AgentLook | undefined>(() => (id === undefined ? newLook() : undefined))
+  // The same. Null is the installation's default.
   const [ai, setAi] = useState<AiChoice | null | undefined>(undefined)
+  const shownLook = look ?? (agent && lookOf(agent))
   const wikiShown = readWiki ?? agent?.wiki === 'read'
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -116,7 +123,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const save = (): void => {
     if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
     setSaving(true)
-    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai === undefined ? {} : { ai }) }
+    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), ...(role === undefined ? {} : { role }), ...(look === undefined ? {} : { look }), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai === undefined ? {} : { ai }) }
     const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
     done.then(() => onClose(), failed)
   }
@@ -134,10 +141,13 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         </span>
         <span className="hint">{L('ui.postgresAgents.handleHint')}</span>
       </label>
+      <AgentRoleField value={role ?? agent?.role ?? ''} onChange={(value) => { setRole(value); setError(null) }} />
+      {shownLook && <AgentLookField name={name} value={shownLook} onChange={(value) => { setLook(value); setError(null) }} />}
       <label className="field">
         <span className="field__label">{L('ui.postgresAgents.instructions')}</span>
-        <textarea rows={6} value={instructions} maxLength={4000} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />
+        <textarea rows={6} value={instructions} maxLength={AGENT_LIMITS.instructions} placeholder={L('ui.postgresAgents.instructionsPlaceholder')} onChange={(e) => (setInstructions(e.target.value), setError(null))} />
         <span className="hint">{L('ui.postgresAgents.instructionsHint')}</span>
+        {instructions.length > RECOMMENDED_INSTRUCTION_LENGTH && <span className="hint hint--warn">{instructionLengthNote(instructions.length)}</span>}
       </label>
       <label className="row">
         <input type="checkbox" checked={wikiShown} onChange={(e) => (setReadWiki(e.target.checked), setError(null))} />

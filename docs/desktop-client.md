@@ -43,6 +43,32 @@ The macOS, Linux and Windows installers omit the [server-side WhatsApp connector
 Release jobs skip the Go build, and Electron excludes binaries left in `build/whatsapp` by earlier tests.
 The server keeps device sessions in PostgreSQL. A desktop never needs the session database login.
 
+## Signing in
+
+The page asks for an email, then for the 6-digit code the server sends ([ADR 0013](adr/0013-entrada-por-e-mail.md)). Someone whose
+email has an invite waiting says their name and is in. Someone who already has a connected server skips all of it: the
+last one opens.
+
+`src/main/door.ts` keeps the state and `src/main/server-door.ts` talks to the server, with a 15-second limit and no
+redirects. The page draws what they send and gives back what was typed. It never sees the key or the secret of the
+request. Before asking for a code, main checks that this computer can seal the key.
+
+If the person is disconnected, the server's page asks for the email inside the app's window. Main seals the new key it
+gets there, so the next launch opens signed in.
+
+### The server's address
+
+Main takes the first of these that has one:
+
+1. `desktop.json` in the data folder: `{ "server": "https://popos.example.com" }`. For whoever installs the app on a
+   company's computers.
+2. `POPOS_SERVER` when the app is built: `POPOS_SERVER=https://popos.example.com npm run build`.
+3. `server` in `config/product.json`, empty in this repository.
+
+With none, the page asks for the address and checks that a PopOS answers there. **Use another address** is always one
+click away. Only https is accepted, or http on loopback. A wrong address stops the build, and one in `desktop.json` is
+ignored.
+
 ## Pairing
 
 A pairing link is either `popos://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
@@ -50,6 +76,10 @@ A `tucano://connect` link, from an older server or a phone's QR code, still work
 the Tucano app, never to this one.
 `parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
 connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
+
+An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://connect?url=<origin>&invite=<code>`, which
+the invite's page offers as **Open in the app**. After the same dialog, the app asks for the name on its own page. Only
+then is the invite spent.
 
 1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
@@ -61,8 +91,8 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 ## Isolation
 
-- The connection page reaches main through five calls: `servers:list` (no tokens), `connect:pair`, `servers:open`,
-  `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
+- The connection page reaches main through six calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
+  `servers:open`, `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
   `popos://desktop/connect`.
 - A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, and moving to
   another server. It never gets the connection page's bridge. Its session grants notifications, clipboard writes,
@@ -86,6 +116,9 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 - `test/desktop-packaging.test.ts` checks the release scripts and electron-builder's file filters on each target.
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
+- `test/door.test.ts` runs the way in against a stand-in server, and `test/desktop-door-page.test.ts` its page.
+- `test/postgres-email-desktop.test.ts` drives the built app against the built server, PostgreSQL and a stand-in SMTP
+  server: by email, by an invite's link and signing in again. It needs a screen, so CI skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs

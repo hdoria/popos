@@ -9,14 +9,17 @@ setLang(langOf('en-US'))
 
 type Server = { id: string; name: string; origin: string; open: boolean }
 
+const EMAIL_STEP = { fields: [{ label: 'Email', name: 'email', value: '' }], go: { do: 'email', label: 'Send code' }, host: 'popos.example.com', links: [{ do: 'elsewhere', label: 'Use another address' }], text: 'Type your email', title: 'Sign in to PopOS' }
+
 function load(o: { mac?: boolean; localKept?: boolean; servers?: Server[]; pair?: (link: string) => unknown } = {}) {
-  const html = connectPage({ mac: o.mac ?? false, localKept: o.localKept ?? false })
+  const html = connectPage({ lang: 'en', mac: o.mac ?? false, localKept: o.localKept ?? false })
   const { window, document } = parseHTML(html)
   let servers = o.servers ?? []
   let changed = (): void => {}
   const calls: unknown[][] = []
   const api = {
     list: async () => servers,
+    door: async () => EMAIL_STEP,
     pair: async (link: string) => (calls.push(['pair', link]), o.pair?.(link) ?? { result: 'paired' }),
     open: (id: string) => calls.push(['open', id]),
     back: () => calls.push(['back']),
@@ -37,7 +40,7 @@ describe('the connection page', () => {
     const item = page.document.querySelector('#servers li')!
     expect(item.querySelector('span')!.textContent).toBe('<img src=x onerror=alert(1)>')
     expect(page.document.querySelector('#servers img')).toBeNull()
-    expect(page.document.getElementById('none')!.hidden).toBe(true)
+    expect(page.document.getElementById('known')!.hidden).toBe(false)
     const [open, forget] = [...item.querySelectorAll('button')] as unknown as { onclick: () => void }[]
     open!.onclick()
     forget!.onclick()
@@ -48,7 +51,7 @@ describe('the connection page', () => {
     const page = load()
     await page.settle()
     expect(page.document.body.classList.contains('on-server')).toBe(false)
-    expect(page.document.getElementById('none')!.hidden).toBe(false)
+    expect(page.document.getElementById('known')!.hidden).toBe(true)
     page.set([{ id: 's1', name: 'ana.example.com', origin: 'https://ana.example.com', open: true }])
     await page.settle()
     expect(page.document.body.classList.contains('on-server')).toBe(true)

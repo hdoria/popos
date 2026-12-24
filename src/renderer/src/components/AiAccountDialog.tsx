@@ -8,6 +8,7 @@ import type { ReactNode, SyntheticEvent } from "react";
 
 import {
   ACCOUNT_NAME,
+  ofCompany,
   PLAN_PROVIDERS,
   PLANS,
   SIGN_IN_CODE,
@@ -45,8 +46,10 @@ const failed = (e: unknown): void => {
   toast(message(e));
 };
 
-const connected = (): void => {
-  toast(L("ui.aiAccounts.connected"), undefined, "ok");
+const connected = (a?: Parameters<typeof ofCompany>[0]): void => {
+  const more =
+    a !== undefined && ofCompany(a) ? ` ${L("ui.aiAccounts.company")}` : "";
+  toast(`${L("ui.aiAccounts.connected")}${more}`, undefined, "ok");
 };
 
 const rulesOf = (provider: PlanProvider): string =>
@@ -425,8 +428,8 @@ export function AiAccountDialog({
   ): Promise<void> => {
     setFinishing(true);
     try {
-      await call("finishAiAccount", { attempt, code, id });
-      connected();
+      const signed = await call("finishAiAccount", { attempt, code, id });
+      connected({ provider, ...signed });
       onClose();
     } catch (error) {
       setCurrent({ id, said: message(error), signIn: ended(attempt) });

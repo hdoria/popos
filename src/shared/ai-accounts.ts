@@ -60,6 +60,13 @@ export interface AiAccount {
   agents: number;
 }
 
+// An account of a company, by its plan alone: whoever runs its workspace may
+// set how Claude Code runs, here too (docs/adr/0012). Whether they did is not
+// asked. The page says so and nothing depends on it.
+const COMPANY_PLANS: ReadonlySet<unknown> = new Set(["team", "enterprise"]);
+export const ofCompany = (a: Pick<AiAccount, "plan" | "provider">): boolean =>
+  a.provider === "anthropic" && COMPANY_PLANS.has(a.plan);
+
 // What whoever manages agents picks from.
 // Never whose an account is.
 export type AiAccountOption = Pick<

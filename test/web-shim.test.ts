@@ -101,6 +101,14 @@ describe('the page when its access ends', () => {
     expect(text(en.body[0]!)).toContain(`This device has been signed out of ${PRODUCT.displayName}.`)
   })
 
+  it.each([['pt-BR', 'Entrar de novo', 'desconectado'], ['tr', 'Yeniden giriş yap', 'oturumu kapatıldı'], ['en', 'Sign in again', 'signed out'], ['fr', 'Sign in again', 'signed out']])('in %s, offers the way back in the same language as the rest', (lang, back, title) => {
+    const p = page(lang, async () => ({ status: 200 }))
+    p.access.answer(401)
+    const [main] = p.body
+    expect(main!.children.map((c) => c.textContent)).toStrictEqual([expect.stringContaining(title), expect.any(String), back])
+    expect(main!.children.at(-1)).toMatchObject({ tag: 'a', href: './' })
+  })
+
   it("names the server's brand from the page, as text, and only a name that passes the server's check", () => {
     const acme = page('en', async () => ({ status: 200 }), JSON.stringify({ name: 'Acme Works', shortName: 'Acme' }))
     acme.access.answer(401)

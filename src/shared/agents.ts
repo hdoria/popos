@@ -16,7 +16,11 @@ import { type Agent, type AgentColor, CODE_SPANS, type WikiAccess } from './type
 export const AGENT_LIMITS = {
   agents: 100, // active agents in an installation
   name: 40, // characters of an agent's name
-  instructions: 4000, // characters of an agent's instructions
+  // Characters of an agent's role.
+  role: 80,
+  instructions: 50_000, // characters of an agent's instructions
+  // The same in UTF-8. A subscription's program takes them as one argument, which Linux keeps under 128 KiB.
+  instructionBytes: 100_000,
   retryNote: 1000, // optional direction for this attempt only
   input: 4000, // characters of a message that calls an agent
   context: 12_000, // characters sent to the AI service, the instructions apart
@@ -178,11 +182,18 @@ export const AGENT_WIKI = ['none', 'read'] as const satisfies readonly WikiAcces
 export type AgentWiki = typeof AGENT_WIKI[number]
 export const isAgentWiki = (v: unknown): v is AgentWiki => (AGENT_WIKI as readonly unknown[]).includes(v)
 
+// How an agent looks, once whoever manages agents chose it: a color, and over the plain face a drawn character with its
+// finish. Unset on an agent: the color made from its id and the plain face.
+export type AgentLook = Pick<Agent, 'color'> & Partial<Pick<Agent, 'customColor' | 'avatar' | 'avatarFinish'>>
+
 // An agent as the store keeps it.
 export interface AgentRecord {
   id: string
   name: string
   handle: string
+  // What it is here, in a few words. Everyone who sees the agent reads it.
+  role?: string
+  look?: AgentLook
   instructions: string
   wiki: AgentWiki
   // Unset: the installation's default.
@@ -193,13 +204,13 @@ export interface AgentRecord {
   updatedAt: number
 }
 
-const COLORS: readonly AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
+export const AGENT_COLORS: readonly AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
 
 // The same color for the same agent, everywhere.
 function colorOf(id: string): AgentColor {
   let h = 0
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return COLORS[h % COLORS.length]!
+  return AGENT_COLORS[h % AGENT_COLORS.length]!
 }
 
 // An agent as the Tucano's screens read it (src/shared/types.ts Agent). Its instructions only for whoever may manage
@@ -207,11 +218,12 @@ function colorOf(id: string): AgentColor {
 // computer or budget of its own here.
 export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
   return {
+    color: colorOf(r.id),
+    ...r.look,
     id: r.id,
     name: r.name,
     handle: r.deleted ? '' : r.handle,
-    role: '',
-    color: colorOf(r.id),
+    role: r.deleted === true ? '' : (r.role ?? ''),
     instructions: withInstructions && !r.deleted ? r.instructions : '',
     modelId: '',
     effort: 'low',

@@ -27,6 +27,7 @@ import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
 import { modelsOf } from "../../src/shared/ai-providers";
+import { signedInFolder } from "./anthropic-itself";
 import { listen, programs, unconfined } from "./fake-claude";
 import { inForce, taken as keeps } from "./plan-folders";
 import { FakeXai } from "./xai-itself";
@@ -46,9 +47,9 @@ const OPEN = "${";
 const AT = 1;
 const ONE = `${DIR}/one/${AT}`;
 const TWO = `${DIR}/two/${AT}`;
-// The published program: with a key, signed in to a made-up subscription, or
-// that and given the largest pictures a message may bring.
-const real = how === "real" || how === "subscribed" || how === "pictures";
+// The published program, signed in to a made-up subscription: after a sign-in
+// of its own, or given the largest pictures a message may bring.
+const real = how === "real" || how === "pictures";
 
 mkdirSync(ONE, { mode: 0o700, recursive: true });
 mkdirSync(TWO, { mode: 0o700, recursive: true });
@@ -196,23 +197,20 @@ const base = how === "unconfined" ? unconfined : landlock(KEY);
 // The real one asks a stand-in of its provider, with what opens nothing.
 const confine: Confine = async (reach, args) => {
   const command = await base(reach, args);
-  if (codex && real && command !== null) {
-    const to = `openai_base_url="${url}/v1"`;
-    return args[0] === "app-server"
-      ? { ...command, args: [...command.args, "-c", to] }
-      : command;
+  if (!real || command === null) {
+    return command;
   }
-  const settings = grok
-    ? xai.environment
-    : [
-        `ANTHROPIC_BASE_URL=${url}`,
-        ...(how === "real" ? ["ANTHROPIC_API_KEY=sk-ant-not-a-key"] : []),
-      ];
-  return real && command !== null
-    ? {
-        args: [...settings, command.file, ...command.args],
-        file: "env",
-      }
+  const { args: held, file } = command;
+  if (grok) {
+    return { args: [...xai.environment, file, ...held], file: "env" };
+  }
+  if (codex && args[0] === "app-server") {
+    const to = ["-c", `openai_base_url="${url}/v1"`];
+    // Past its own way out, which leads to OpenAI alone.
+    return { args: ["NO_PROXY=127.0.0.1", file, ...held, ...to], file: "env" };
+  }
+  return !codex && args[0] === "-p"
+    ? { args: [`ANTHROPIC_BASE_URL=${url}`, file, ...held], file: "env" }
     : command;
 };
 const chunk = (kind: string, data: Buffer): Buffer => {
@@ -318,34 +316,8 @@ const signingIn = async (): Promise<object> => {
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
 const signIn = how === "real" || (grok && real) ? await signingIn() : undefined;
-if (how === "subscribed") {
-  // As its own sign-in leaves the folder (2.1.356), for a person nobody is.
-  const files = {
-    ".claude.json": {
-      hasCompletedOnboarding: true,
-      oauthAccount: {
-        accountUuid: "aaaaaaaa-0000-4000-8000-000000000001",
-        displayName: "Dona Fixture",
-        emailAddress: "dona@example.com",
-        organizationName: "Casa Fixture",
-        organizationUuid: "bbbbbbbb-0000-4000-8000-000000000002",
-      },
-    },
-    ".credentials.json": {
-      claudeAiOauth: {
-        accessToken: "not-a-token",
-        expiresAt: Date.now() + 8 * 3_600_000,
-        refreshToken: "not-a-token-either",
-        scopes: ["user:inference", "user:profile"],
-        subscriptionType: "max",
-      },
-    },
-  };
-  for (const [name, value] of Object.entries(files)) {
-    writeFileSync(path.join(ONE, name), JSON.stringify(value), {
-      mode: 0o600,
-    });
-  }
+if (!codex && !grok && real) {
+  signedInFolder(ONE, "max");
 }
 // As the sign-in of a member of a team, whose administrator has settings for it.
 if (grok && how === "real") {

@@ -9,6 +9,8 @@ export interface AgentRow {
   id: string
   name: string
   handle: string | null
+  role: string
+  look: AgentRecord['look'] | null
   instructions: string
   wiki: string
   ai_provider: AiProvider | null
@@ -21,13 +23,15 @@ export interface AgentRow {
 }
 
 // What every read of an agent selects, for toRecord.
-export const AGENT_COLUMNS = 'id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_at, updated_at, archived_at, deleted_at'
+export const AGENT_COLUMNS = 'id, name, handle, role, look, instructions, wiki, ai_provider, ai_model, ai_account, created_at, updated_at, archived_at, deleted_at'
 
 // A row as the store keeps it. A wiki value the migration's check would never let in reads as 'none'.
 export const toRecord = (r: AgentRow): AgentRecord => ({
   id: r.id,
   name: r.name,
   handle: r.handle ?? '',
+  ...(r.role === '' ? {} : { role: r.role }),
+  ...(r.look === null ? {} : { look: r.look }),
   instructions: r.instructions,
   wiki: isAgentWiki(r.wiki) ? r.wiki : 'none',
   ...(r.ai_provider !== null && r.ai_model !== null ? { ai: { provider: r.ai_provider, model: r.ai_model, ...(r.ai_account === null ? {} : { account: r.ai_account }) } } : {}),

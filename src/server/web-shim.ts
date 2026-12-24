@@ -57,10 +57,15 @@ export const ACCESS_SHIM = `const access = (() => {
   const show = () => {
     if (gone) return
     gone = true
-    const pt = document.documentElement.lang.startsWith('pt')
+    const { name, icon } = pageBrand()
+    const words = {
+      en: { title: 'This device has been signed out of ' + name + '.', why: 'To sign in again, get a code on another connected device or ask for a new invite.', back: 'Sign in again' },
+      pt: { title: 'Este aparelho foi desconectado de ' + name + '.', why: 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.', back: 'Entrar de novo' },
+      tr: { title: 'Bu cihazın ' + name + ' oturumu kapatıldı.', why: 'Yeniden giriş yapmak için bağlı başka bir cihazdan kod al veya yeni bir davet iste.', back: 'Yeniden giriş yap' }
+    }
+    const said = words[document.documentElement.lang.slice(0, 2)] || words.en
     const main = document.createElement('main')
     main.style.cssText = 'font:15px system-ui;max-width:460px;margin:20vh auto 0;padding:24px;line-height:1.5;border-top:3px solid var(--accent,currentColor)'
-    const { name, icon } = pageBrand()
     if (icon) {
       const mark = document.createElement('img')
       mark.src = icon
@@ -70,11 +75,15 @@ export const ACCESS_SHIM = `const access = (() => {
     }
     const title = document.createElement('h1')
     title.style.cssText = 'font-size:20px;margin:0 0 8px'
-    title.textContent = pt ? 'Este aparelho foi desconectado de ' + name + '.' : 'This device has been signed out of ' + name + '.'
+    title.textContent = said.title
     const why = document.createElement('p')
     why.style.cssText = 'opacity:.8;margin:0'
-    why.textContent = pt ? 'Para entrar de novo, gere um código em outro aparelho conectado ou peça um novo convite.' : 'To sign in again, get a code on another connected device or ask for a new invite.'
-    main.append(title, why)
+    why.textContent = said.why
+    const back = document.createElement('a')
+    back.href = './'
+    back.style.cssText = 'display:inline-block;margin:16px 0 0;padding:8px 0;color:inherit;font-weight:600'
+    back.textContent = said.back
+    main.append(title, why, back)
     document.body.replaceChildren(main)
     document.title = name
   }

@@ -1,24 +1,13 @@
-// A stand-in for OpenAI itself, at its own names: chatgpt.com, auth.openai.com
-// and any other a program asks for resolve to this machine, which answers with
-// a certificate the test made. So the published Codex goes the way it goes
-// with a real account. Runs inside a container with no network, whose resolver
-// is 127.0.0.1. Nothing here opens anything.
-import { createSocket } from "node:dgram";
-import { once } from "node:events";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { createServer } from "node:https";
+// A stand-in for OpenAI itself, for the published Codex: chatgpt.com and
+// auth.openai.com (provider-itself.ts).
+import { mkdirSync, writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { zstdDecompressSync } from "node:zlib";
 
 import { isRecord } from "../../src/core/ai/service";
-
-export interface Asked {
-  host: string;
-  url: string;
-  body: string;
-}
+import { ProviderItself } from "./provider-itself";
+import type { Asked } from "./provider-itself";
 
 // Settings a workspace sends, in TOML: its own, and what it requires.
 export interface Workspace {
@@ -64,15 +53,21 @@ function isOver(authorization: string | undefined): boolean {
 const layers = (contents: string | undefined): object[] =>
   contents === undefined ? [] : [{ contents, id: "fixture", name: "Casa" }];
 
-async function bodyOf(req: IncomingMessage): Promise<string> {
-  const pieces: Buffer[] = [];
-  for await (const piece of req as AsyncIterable<Buffer>) {
-    pieces.push(piece);
+// Begins to answer, and its connection is lost.
+function breaksOff(res: ServerResponse): void {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const type = "response.output_text.delta";
+  const item = { content: [], id: "msg_0", role: "assistant", type: "message" };
+  for (const said of [
+    { response: { id: "resp_0" }, type: "response.created" },
+    { item, output_index: 0, type: "response.output_item.added" },
+    { content_index: 0, delta: "H", item_id: "msg_0", output_index: 0, type },
+  ]) {
+    res.write(`event: ${said.type}\ndata: ${JSON.stringify(said)}\n\n`);
   }
-  const raw = Buffer.concat(pieces);
-  return (
-    req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(raw) : raw
-  ).toString("utf-8");
+  setTimeout(() => {
+    res.destroy();
+  }, 200);
 }
 
 function answers(res: ServerResponse, text: string): void {
@@ -99,10 +94,10 @@ function answers(res: ServerResponse, text: string): void {
   res.end();
 }
 
-export class FakeOpenAi {
-  readonly asked: Asked[] = [];
-  readonly names = new Set<string>();
+export class FakeOpenAi extends ProviderItself {
   workspace: Workspace = {};
+  // Where it answers for the account's workspace.
+  backend = "https://chatgpt.com";
   // The plan of whoever allows the access at the page. Nobody, when unset.
   allows: string | undefined;
   // How it answers when asked for a code to sign in with.
@@ -110,40 +105,28 @@ export class FakeOpenAi {
   // How long its answer takes once it gave a sign-in, or renewed one and no
   // longer takes the old.
   giving = 0;
-  // The one token it renews, and how many times it did.
+  // How many conversations it refuses, as if their sign-in were over: what a
+  // sign-in says of itself doesn't tell. And how many answers break off first.
+  refuses = 0;
+  breaks = 0;
+  // The one token it renews, the one it takes, and how many times it gave
+  // others.
   private renews = "R0";
+  private takes = "";
   renewed = 0;
 
-  // `certificate`: a folder with leaf.pem and leaf.key.
-  async listen(certificate: string): Promise<void> {
-    const names = createSocket("udp4");
-    names.on("message", (question, from) => {
-      names.send(this.resolved(question), from.port, from.address);
-    });
-    names.bind(53, "127.0.0.1");
-    await once(names, "listening");
-    const server = createServer(
-      {
-        cert: readFileSync(path.join(certificate, "leaf.pem")),
-        key: readFileSync(path.join(certificate, "leaf.key")),
-      },
-      (req, res) => {
-        void this.serve(req, res);
-      }
-    );
-    server.on("upgrade", (_req, socket) => {
-      socket.end("HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\n\r\n");
-    });
-    server.listen(443, "127.0.0.1");
-    await once(server, "listening");
-  }
-
   // Leaves `folder` as a person's sign-in would.
-  seed(folder: string, plan: string, o: { expired?: true } = {}): void {
+  seed(
+    folder: string,
+    plan: string,
+    o: { expired?: true; revoked?: true } = {}
+  ): void {
     mkdirSync(folder, { mode: 0o700, recursive: true });
     const expires = o.expired === true ? now() - HOUR : now() + 24 * HOUR;
     const signed = token(plan, { expires, n: 0 });
     this.renews = "R0";
+    // One taken back before its time: nothing in the folder says so.
+    this.takes = o.revoked === true ? "" : signed;
     writeFileSync(
       path.join(folder, "auth.json"),
       JSON.stringify({
@@ -167,45 +150,31 @@ export class FakeOpenAi {
       .map((a) => a.body);
   }
 
-  private resolved(question: Buffer): Buffer {
-    const labels: string[] = [];
-    let at = 12;
-    for (let size = question[at] ?? 0; size > 0; size = question[at] ?? 0) {
-      labels.push(question.subarray(at + 1, at + 1 + size).toString());
-      at += size + 1;
-    }
-    this.names.add(labels.join("."));
-    // IPv4 alone.
-    const known = question.readUInt16BE(at + 1) === 1;
-    const head = Buffer.from(question.subarray(0, 12));
-    head.writeUInt16BE(0x81_80, 2);
-    head.writeUInt16BE(1, 4);
-    head.writeUInt16BE(known ? 1 : 0, 6);
-    head.writeUInt32BE(0, 8);
-    const here = [0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 127, 0, 0, 1];
-    return Buffer.concat([
-      head,
-      question.subarray(12, at + 5),
-      Buffer.from(known ? here : []),
-    ]);
-  }
-
-  private async serve(
-    req: IncomingMessage,
+  protected async serve(
+    { authorization, body, method, url }: Asked,
     res: ServerResponse
   ): Promise<void> {
-    const body = await bodyOf(req);
-    const url = req.url ?? "";
-    this.asked.push({ body, host: req.headers.host ?? "", url });
     if (
-      req.method === "POST" &&
-      !isOver(req.headers.authorization) &&
+      method === "POST" &&
+      !isOver(authorization) &&
+      authorization === `Bearer ${this.takes}` &&
       /\/responses(?:\?|$)/u.test(url)
     ) {
-      answers(res, "Hi!");
-      return;
+      if (this.breaks > 0) {
+        this.breaks -= 1;
+        breaksOff(res);
+        return;
+      }
+      if (this.refuses === 0) {
+        answers(res, "Hi!");
+        return;
+      }
+      this.refuses -= 1;
     }
-    const [status, said] = await this.reply(url, body);
+    const [status, said] =
+      url.includes("/backend-api/") && authorization !== `Bearer ${this.takes}`
+        ? [401, { error: { code: "token_expired" } }]
+        : await this.reply(url, body);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
   }
@@ -236,7 +205,7 @@ export class FakeOpenAi {
               name: null,
               plan_type: "plus",
               structure: "personal",
-              workspace_backend_origin: "https://chatgpt.com",
+              workspace_backend_origin: this.backend,
             },
           ],
           default_account_id: id,
@@ -294,6 +263,7 @@ export class FakeOpenAi {
       expires: now() + 24 * HOUR,
       n: this.renewed + 1,
     });
+    this.takes = signed;
     return {
       access_token: signed,
       id_token: signed,

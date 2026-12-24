@@ -5,6 +5,37 @@
   margin-top: 12px;
 }
 
+.agent-look {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.agent-look__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.agent-look__panel .swatches {
+  flex-wrap: wrap;
+}
+.agent-look__panel > .field__label:not(:first-child) {
+  margin-top: 6px;
+}
+/* The characters scroll; the finishes are one row. */
+.agent-look__panel .looks:not([role="group"]) {
+  max-height: 184px;
+  overflow-y: auto;
+}
+.agent-look__panel .looks {
+  margin-bottom: 0;
+}
+
 .agent-editor textarea {
   resize: vertical;
   min-height: 120px;

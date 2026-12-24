@@ -156,8 +156,9 @@ describe('devices on PostgreSQL through the web server', () => {
     const bia = await open(key.bia)
     log.length = 0
     await laptop.call('removeDevice', { id: deviceIdOf(key.phone) })
-    // One transaction: the key went to revoked_keys and left person_keys, then committed, before any line ended.
-    expect(log).toEqual(['BEGIN', 'SELECT', 'SELECT', 'INSERT', 'DELETE', 'COMMIT'])
+    // One transaction: the key went to revoked_keys and left person_keys, its browser stopped counting apart in the
+    // sign-in limits, then committed, before any line ended.
+    expect(log).toEqual(['BEGIN', 'SELECT', 'SELECT', 'INSERT', 'DELETE', 'DELETE', 'COMMIT'])
     expect(revoked).toEqual([hashSecret(key.phone)])
     await waitFor('the phone’s lines end', () => phone.ended() && phoneAgain.ended())
     expect(laptop.ended()).toBe(false)

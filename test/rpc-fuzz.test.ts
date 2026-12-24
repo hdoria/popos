@@ -27,9 +27,7 @@ beforeAll(async () => {
   dataDir = core.dataDir
   owner = core.connect()
   await owner.call('snapshot')
-  // Booting a core with a server, under three other shards on the same Windows runner: 30 s was
-  // enough until this shard was starved, and the hook timed out there on an unchanged commit.
-}, process.platform === 'win32' ? 60_000 : 30_000)
+}, 30_000)
 afterAll(() => {
   process.off('unhandledRejection', onCrash)
   process.off('uncaughtException', onCrash)

@@ -4,7 +4,7 @@ O navegador e o desktop usam [um servidor por instalação](../adr/0005-nucleo-u
 
 ## Como conferir o que falta
 
-O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [contrato do Tucano em 35d257e0](https://github.com/eduwxyz/tucano/blob/35d257e03ec592c79be965b26eb8c79ea53ac144/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
+O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [contrato do Tucano em 587b1556](https://github.com/eduwxyz/tucano/blob/587b15564cfe69d8c0ee253e0510ef044bd641a9/src/shared/rpc.ts) por área. O [teste do contrato](../../test/postgres-rpc-parity.test.ts) compara a lista com os métodos declarados pelo fork. O [teste HTTP](../../test/postgres-web-chat.test.ts) confere os nomes anunciados por padrão e a recusa de chamadas diretas ao WhatsApp. O [teste com o conector simulado](../../test/postgres-web-whatsapp.test.ts) verifica os métodos adicionais com as sessões configuradas.
 
 | Grupo | Contagem | O que verificar |
 | --- | ---: | --- |
@@ -13,6 +13,7 @@ O [inventário](../../test/fixtures/tucano-rpc.json) agrupa os 322 métodos do [
 | Outro nome ou cobertura parcial | 12 | `retryAgentReply` e `continueAgentReply` usam o id da tentativa. `saveAgent` se divide em criação e edição. Convites usam `invitePerson` e `openInvites`. De `updateSettings`, cada pessoa pode mudar o tema, o idioma e as seções que recolhe na barra lateral com `setMyTheme`, `setMyLanguage` e `setMyFold`. O dono e os administradores podem trocar a imagem do workspace com `setWorkspacePicture`. Nos conectores, `connectService` cobre o catálogo e o endereço próprio, `reconnectService` cobre o token novo e a nova entrada, e `checkConnection` pede as ferramentas de novo. |
 | Sem correspondência RPC mapeada | 182 | O servidor PostgreSQL ainda não oferece `stepOutput`, `setPersonEmail` e `answerMyEmail`. Verifique se o cliente resolve a ação por outro caminho, como o download autenticado de anexos por HTTP. |
 | Exclusivos do fork | 54 | Incluem os substitutos acima, a gestão de papéis personalizados, as [equipes de pessoas](../postgres-teams.md), a [suspensão de contas](../postgres-suspension.md), os [provedores de IA e as assinaturas](../postgres-agents.md), os [conectores](../postgres-connectors.md) e o envio de uma nova versão de arquivo. Ficam fora dos 322. |
+| Exclusivos do fork com e-mail configurado | 3 | `myEmail`, `askMyEmail` e `confirmMyEmail` cadastram o e-mail com que a pessoa entra. O servidor só anuncia esses métodos com um [servidor SMTP](../server.md#signing-in-by-email). |
 
 A contagem mede nomes. Uma função pode usar vários métodos, e um método pode atender a só parte do que a tela oferece no Tucano. Por isso, só considere uma função pronta depois de testar a operação completa.
 

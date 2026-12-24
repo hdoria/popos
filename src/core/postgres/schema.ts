@@ -7,6 +7,7 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import type { Answer, Decision } from '../../shared/questions'
+import type { AgentLook } from '../../shared/agents'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
@@ -104,9 +105,13 @@ export const invites = pgTable(
     revokedAt: int8('revoked_at'),
     usedAt: int8('used_at'),
     usedBy: text('used_by').references(() => people.id),
-    joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false)
+    joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false),
+    // 0060: whom it is for, when whoever made it said so.
+    email: text('email')
   },
   (t) => [
+    check('invites_email_check', sql.raw('(((length(email) >= 3) AND (length(email) <= 254)) AND (email = lower(email)))')),
+    index('invites_pending_by_email').on(t.email).where(sql.raw('((email IS NOT NULL) AND (used_at IS NULL) AND (revoked_at IS NULL))')),
     check('invites_role_check', sql.raw(`(role = ANY (ARRAY['admin'::text, 'member'::text]))`)),
     check('invites_check', sql.raw('((used_at IS NULL) = (used_by IS NULL))')),
     // 0047
@@ -333,6 +338,9 @@ export const agents = pgTable(
     name: text('name').notNull(),
     handle: text('handle'),
     instructions: text('instructions').notNull().default(''),
+    // 0061: what it is here, and how it looks; no look, the color made from its id.
+    role: text('role').notNull().default(''),
+    look: jsonb('look').$type<AgentLook>(),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
@@ -353,7 +361,9 @@ export const agents = pgTable(
     check('agents_ai_check', sql.raw('((ai_provider IS NULL) = (ai_model IS NULL))')),
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
-    check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
+    check('agents_instructions_check', sql.raw('(length(instructions) <= 50000)')),
+    check('agents_role_check', sql.raw('(length(role) <= 80)')),
+    check('agents_look_check', sql.raw(`((jsonb_typeof(look) = 'object'::text) AND (length((look)::text) <= 8000))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
     uniqueIndex('agents_by_handle').on(t.handle)
@@ -623,6 +633,122 @@ export const connectorAccess = pgTable(
     check('connector_access_level_check', sql.raw(`(level = ANY (${textArray(CONNECTION_LEVELS)}))`))
   ]
 )
+
+// ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
+
+const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
+const EMAIL_KINDS = ['sign-in', 'confirm', 'changed'] as const
+const ADDRESS_LENGTH = '((length(email) >= 3) AND (length(email) <= 254))'
+
+export const personEmails = pgTable(
+  'person_emails',
+  {
+    confirmedAt: int8('confirmed_at').notNull(),
+    email: text('email').notNull(),
+    personId: text('person_id').primaryKey().references(() => people.id),
+  },
+  (t) => [
+    unique('person_emails_email_key').on(t.email),
+    check(
+      'person_emails_email_check',
+      sql.raw(`(${ADDRESS_LENGTH} AND (email = lower(email)))`)
+    ),
+  ]
+)
+
+export const emailCodes = pgTable(
+  'email_codes',
+  {
+    attempts: integer('attempts').notNull().default(0),
+    codeHash: text('code_hash').notNull(),
+    createdAt: int8('created_at').notNull(),
+    email: text('email').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    id: text('id').primaryKey(),
+    lang: text('lang').notNull(),
+    personId: text('person_id').references(() => people.id),
+    provenAt: int8('proven_at'),
+    purpose: text('purpose', { enum: EMAIL_CODE_PURPOSES }).notNull(),
+    unsent: boolean('unsent').notNull().default(false),
+  },
+  (t) => [
+    check('email_codes_attempts_check', sql.raw('(attempts >= 0)')),
+    check('email_codes_email_check', sql.raw(ADDRESS_LENGTH)),
+    check(
+      'email_codes_purpose_check',
+      sql.raw(`(purpose = ANY (${textArray(EMAIL_CODE_PURPOSES)}))`)
+    ),
+    check(
+      'email_codes_check',
+      sql.raw("((purpose = 'confirm'::text) = (person_id IS NOT NULL))")
+    ),
+    check('email_codes_check1', sql.raw('(expires_at > created_at)')),
+    index('email_codes_by_expiry').on(t.expiresAt),
+    index('email_codes_by_person')
+      .on(t.personId)
+      .where(sql.raw('(person_id IS NOT NULL)')),
+  ]
+)
+
+export const emailOutbox = pgTable(
+  'email_outbox',
+  {
+    attempts: integer('attempts').notNull().default(0),
+    codeId: text('code_id').references(() => emailCodes.id, {
+      onDelete: 'cascade',
+    }),
+    createdAt: int8('created_at').notNull(),
+    email: text('email').notNull(),
+    expiresAt: int8('expires_at').notNull(),
+    id: text('id').primaryKey(),
+    kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
+    lang: text('lang').notNull(),
+    nextAt: int8('next_at').notNull(),
+    personId: text('person_id').references(() => people.id),
+    sealed: text('sealed').notNull(),
+  },
+  (t) => [
+    check('email_outbox_attempts_check', sql.raw('(attempts >= 0)')),
+    check('email_outbox_email_check', sql.raw(ADDRESS_LENGTH)),
+    check(
+      'email_outbox_kind_check',
+      sql.raw(`(kind = ANY (${textArray(EMAIL_KINDS)}))`)
+    ),
+    check(
+      'email_outbox_check',
+      sql.raw("((kind = 'changed'::text) = (code_id IS NULL))")
+    ),
+    index('email_outbox_next').on(t.nextAt),
+    index('email_outbox_by_code')
+      .on(t.codeId)
+      .where(sql.raw('(code_id IS NOT NULL)')),
+  ]
+)
+
+export const knownBrowsers = pgTable(
+  'known_browsers',
+  {
+    createdAt: int8('created_at').notNull(),
+    id: text('id').primaryKey(),
+    keyHash: text('key_hash').notNull(),
+    personId: text('person_id').notNull().references(() => people.id),
+  },
+  (t) => [index('known_browsers_by_person').on(t.personId)]
+)
+
+export const emailLimits = pgTable(
+  'email_limits',
+  {
+    key: text('key').primaryKey(),
+    n: integer('n').notNull(),
+    since: int8('since').notNull(),
+  },
+  (t) => [
+    check('email_limits_n_check', sql.raw('(n > 0)')),
+    index('email_limits_since').on(t.since),
+  ]
+)
+
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
