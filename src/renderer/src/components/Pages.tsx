@@ -112,6 +112,7 @@ import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
 import { onPostgres, serves as answers } from '../served'
+import { Popover } from './Popover'
 import { ToolProposalCard } from './PostgresToolApprovals'
 import { NoticesToRead } from './Notices'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
@@ -1794,45 +1795,6 @@ export function ApprovalsPage(): ReactNode {
   const team = useStore(teamMode)
   if (team || onPostgres()) return <InboxPage />
   return <MyApprovals />
-}
-
-// A small panel under its button: open on click, gone on a click outside or Escape.
-export function Popover({ label, title, className = '', panelClass = '', disabled, children }: { label: ReactNode; title?: string; className?: string; panelClass?: string; disabled?: boolean; children: (close: () => void) => ReactNode }): ReactNode {
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLSpanElement>(null)
-  const panel = useRef<HTMLDivElement>(null)
-  const id = useId()
-  useEffect(() => {
-    if (!open) return
-    // Opened near the bottom of a scrolled list (the last message, over the composer), it scrolls in whole.
-    panel.current?.scrollIntoView?.({ block: 'nearest' })
-    const out = (e: MouseEvent): void => {
-      // A select's menu opens in a portal, outside the box: picking from it isn't a click away.
-      if (e.target instanceof Element && e.target.closest('.select__menu')) return
-      if (!box.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('mousedown', out)
-    window.addEventListener('keydown', esc)
-    return () => {
-      window.removeEventListener('mousedown', out)
-      window.removeEventListener('keydown', esc)
-    }
-  }, [open])
-  return (
-    <span ref={box} className="popover">
-      <button type="button" className={className} title={title} disabled={disabled} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        {label}
-      </button>
-      {open && (
-        <div ref={panel} id={id} role="dialog" aria-label={title} className={`popover__panel ${panelClass}`}>
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </span>
-  )
 }
 
 // The agent page's Ferramentas tab, with its "always allowed" rules open: where they're seen and taken back.

@@ -77,6 +77,7 @@ import { fromData } from '../../shared/store-data'
 import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
+import { asReacted, forgetReactions, noteReactions, withReactions } from './reacted-messages'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
@@ -573,9 +574,11 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
   }) : busy
   const before = state.history[conversationId]
   if (!before) return Promise.resolve()
+  const started = historyClock
   const p = call('olderMessages', { conversationId, before, ...(through ? { through } : {}) })
-    .then(({ messages, since }) => {
+    .then(({ messages: page, since }) => {
       if (read !== conversationRevision(conversationId)) return
+      const messages = asReacted(page, started)
       set((s) => {
         const { [conversationId]: _was, ...history } = s.history
         return { ...s, messages: { ...s.messages, [conversationId]: mergeMessages(messagesIn(s, conversationId), messages.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, messages), history: since ? { ...history, [conversationId]: since } : history }
@@ -602,7 +605,7 @@ export async function loadTasks(): Promise<void> {
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 export async function loadThread(rootId: string): Promise<void> {
   const read = historyClock
-  const list = await call('threadMessages', { rootId }).catch((): Message[] => [])
+  const list = asReacted(await call('threadMessages', { rootId }).catch((): Message[] => []), read)
   const id = list[0]?.conversationId
   if (!id || read < conversationRevision(id) || !state.conversations.some(c => c.id === id)) return
   set((s) => ({ ...s, messages: { ...s.messages, [id]: mergeMessages(messagesIn(s, id), list.map(m => visibleSummary(s, m))) }, artifacts: withAttached(s.artifacts, list) }))
@@ -950,6 +953,10 @@ function apply(e: CoreEvent): void {
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
     (e.type === 'agent_replies' && withdrawn(e.conversationId))
   )) return
+  if (e.type === 'message_reactions') {
+    historyClock += 1
+    noteReactions(e.messageId, e.reactions, historyClock)
+  }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
@@ -967,6 +974,11 @@ function apply(e: CoreEvent): void {
         const root = messageById(s, e.rootId, id)
         if (!conv || !root || !canReadThreadSummary(s, conv, root) || e.summary.at <= (root.threadSummary?.at ?? 0)) return s
         return { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), { ...root, threadSummary: e.summary }) } }
+      }
+      case 'message_reactions': {
+        const id = e.conversationId
+        const message = messageById(s, e.messageId, id)
+        return message ? { ...s, messages: { ...s.messages, [id]: upsertMessage(messagesIn(s, id), withReactions(message, e.reactions)) } } : s
       }
       case 'message': {
         if (e.attemptStart) thoughts.clear([e.message.id])
@@ -1277,6 +1289,7 @@ export async function start(): Promise<void> {
   thoughts.clear() // A replacement snapshot may no longer grant access to previously shown replies.
   historyOpening = ++historyClock
   removedAt.clear()
+  forgetReactions()
   loadingOlder.clear()
   lastIndex.clear()
   live.clear()

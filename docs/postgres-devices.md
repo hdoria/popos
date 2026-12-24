@@ -36,6 +36,19 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
 
 The person's other devices and other people's devices are not affected.
 
+## Signing out the device you are on
+
+`POST /sign-out` (`src/server/sign-out.ts`) disconnects the device whose key the request carries, the same way. The
+desktop app calls it when its person [forgets the server](desktop-client.md#reconnecting-switching-and-disconnecting).
+
+- It takes no parameters, so it can never end another device.
+- `204`: the key signs no one in any more, also when another request ended it first. `401`: no such key worked here. Both
+  carry the header `x-key-ended`, and the app trusts only that: what stands in front of a server, such as a network's own
+  sign-in page, can answer any address with any status.
+- `403` for another origin's page and `405` for another method: the key still works. `503` while the database fails: it
+  may still work.
+- The browser that signed in by email with this key stops being a known one, since the app clears all it kept.
+
 ## Integration contract
 
 - Sign-in: `PostgresChatPages.handle(req, res, url, person, device?)` takes the device id from the request's key:
@@ -62,3 +75,6 @@ The person's other devices and other people's devices are not affected.
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
 - `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
 - `test/postgres-devices-ui.test.tsx`: the card on the people page.
+- `test/server-sign-out.test.ts`, `test/sign-out.test.ts`, `test/servers-forget.test.ts` and
+  `test/servers-given-key.test.ts`: `POST /sign-out` and the desktop app's side of it, without a database.
+  `test/postgres-web-server.test.ts` runs both together on PostgreSQL.

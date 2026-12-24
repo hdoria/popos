@@ -245,7 +245,7 @@ export const unread = pgTable(
   (t) => [primaryKey({ columns: [t.personId, t.messageId] }), index('unread_by_message').on(t.messageId)]
 )
 
-// 0069: a message that calls a person by name, or answers in a thread they follow (notices.ts).
+// 0070: a message that calls a person by name, or answers in a thread they follow (notices.ts).
 export const messageNotices = pgTable(
   'message_notices',
   {
@@ -522,6 +522,22 @@ export const messageAttachments = pgTable(
     check('message_attachments_size_check', sql.raw('((size >= 1) AND (size <= 5242880))')),
     check('message_attachments_check', sql.raw('(octet_length(data) = size)')),
     uniqueIndex('message_attachments_by_message').on(t.messageId, t.ordinal)
+  ]
+)
+
+// 0069: a person's reactions to a message (src/shared/reactions.ts).
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    personId: text('person_id').notNull().references(() => people.id),
+    emoji: text('emoji').notNull(),
+    at: int8('at').notNull()
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.personId, t.emoji] }),
+    check('message_reactions_emoji_check', sql.raw('((length(emoji) >= 1) AND (length(emoji) <= 16))')),
+    index('message_reactions_by_person').on(t.personId)
   ]
 )
 

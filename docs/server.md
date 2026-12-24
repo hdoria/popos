@@ -322,6 +322,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
+| `POST /sign-out` | Ends the key the request came with, and no other ([devices](postgres-devices.md#signing-out-the-device-you-are-on)). Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
 | `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |
@@ -386,7 +387,7 @@ An agent can answer through a [Claude, ChatGPT or Grok subscription](postgres-ag
 
 - **Kernel.** Linux 6.2 or newer, with Landlock on. `cat /sys/kernel/security/lsm` lists `landlock` when it is. Ubuntu 24.04 and Debian 13 have both. The proof runs on x64 with kernel 6.8 and a newer one, and on ARM64, with Docker's default seccomp and AppArmor profiles, no capabilities and `no-new-privileges`.
 - **Without it** the accounts don't answer, and signing in says that the program couldn't be prepared. API keys still work. On macOS that is always so outside Docker.
-- **Memory.** A call takes about 150 MB, and 105 MB with Grok. The two calls the server runs at once by default fit in a container of 1 GB. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls and leave 256 MB for the server.
+- **Memory.** A call takes about 150 MB, and 105 MB with Grok. The two calls the server runs at once by default fit in a container of 1 GB. Beside them it runs at most one sign-in and one sign-out, each held to the same `TUCANO_AI_PROCESS_MEMORY`. For each one more in `TUCANO_AI_PROCESSES`, give the container 400 MB more. If you raise `TUCANO_AI_PROCESS_MEMORY`, multiply it by the number of calls, plus two for a sign-in and a sign-out to fit at their limit too, and leave 256 MB for the server.
 - **Disk and network.** The first sign-in of each kind fetches its program into the data directory. The three then take about 850 MB.
 
   | Program | Fetched from | Download | On disk | Talks to |

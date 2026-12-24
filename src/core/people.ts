@@ -385,6 +385,7 @@ export class People {
       case 'channel_summary_changed':
       case 'skills_changed':
       case 'thread_summary':
+      case 'message_reactions':
       case 'agent_replies':
       case 'agent_access':
       case 'ai':
