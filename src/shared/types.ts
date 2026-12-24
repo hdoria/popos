@@ -1792,7 +1792,7 @@ export interface UsageReport {
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
-  others?: { what: 'summaries' | 'wiki' | 'documents'; calls: number; tokens?: number }[]
+  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents'; calls: number; tokens?: number }[]
   // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
   limit?: MonthlyLimit
 }

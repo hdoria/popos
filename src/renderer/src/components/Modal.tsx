@@ -77,8 +77,9 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
       if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
     }
   }, [])
+  // The second press of a double click closes nothing: the first may have shrunk the card and left the shade there.
   return (
-    <div className="modal" ref={shade} onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
+    <div className="modal" ref={shade} onMouseDown={(e) => e.target === e.currentTarget && !(e.detail > 1) && close.current()}>
       <div className={`${variant === 'form' ? 'form-modal' : 'modal__card'} ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={title} ref={card}>
         {variant === 'dialog' && (
           <header className="modal__head">

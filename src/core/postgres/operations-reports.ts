@@ -144,7 +144,7 @@ export class PostgresReports {
          ORDER BY day, agent_id, model`)
       // Nobody's words and nobody's name: the installation's total by purpose, for whoever may read this page.
       const others = await db.execute<OtherUsageRow>(sql`
-        SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' ELSE 'summaries' END AS what,
+        SELECT CASE WHEN purpose = 'wiki' THEN 'wiki' WHEN purpose LIKE 'document-%' THEN 'documents' WHEN purpose = 'agent-draft' THEN 'agents' ELSE 'summaries' END AS what,
                count(*)::int AS calls, sum(tokens) AS tokens
           FROM ${aiUsage} WHERE at BETWEEN ${starts[0]} AND ${now} GROUP BY 1`)
       return { ...monthlyUsage(period, result.rows), others: otherUsage(others.rows), limit: await monthlyLimit(db, now) }
