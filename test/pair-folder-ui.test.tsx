@@ -14,7 +14,11 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 Object.assign(document, { oninput: null });
-Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
+Object.assign(window, {
+  // The page of a server, in a browser (src/server/web-shim.ts).
+  __TUCANO_WEB__: true,
+  tucano: { onNavigate() {}, viewing() {} },
+});
 const copied = vi.fn<(text: string) => Promise<void>>();
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
