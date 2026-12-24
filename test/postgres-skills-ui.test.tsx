@@ -1,7 +1,7 @@
 // The web app, with the real store and an in-process PostgreSQL RPC stand-in.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, test, vi } from 'vitest'
 import { toAgent } from '../src/shared/agents'
 import { L, setLang } from '../src/shared/lang'
 import type { CoreEvent, Method } from '../src/shared/rpc'
@@ -303,4 +303,20 @@ it('preserves desktop imports, linked skills, metrics and saves without a server
   await click('Edit')
   await click('Save')
   expect(call).toHaveBeenLastCalledWith('saveSkill', { skill: expect.objectContaining({ id: skill.id }) })
+})
+
+// How an agent's page opens it (#203).
+test('opens on the skill it is given, and on the list when that one is gone', async () => {
+  const lists = (): boolean => document.querySelector('.skill-line') !== null
+  await act(async () => {
+    root.render(<SkillsPage id={skill.id} />)
+    await Promise.resolve()
+  })
+  expect(lists()).toBeFalsy()
+  expect(document.body.textContent).toContain('weekly')
+  await act(async () => {
+    root.render(<SkillsPage id="gone" key="gone" />)
+    await Promise.resolve()
+  })
+  expect(lists()).toBeTruthy()
 })
