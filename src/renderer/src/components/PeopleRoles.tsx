@@ -31,6 +31,7 @@ import { MyPictureRow } from './MyPictureRow'
 import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
+import { PushCard } from './PushCard'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamsCard } from './Teams'
@@ -117,6 +118,7 @@ export function PeopleRolesPage(): ReactNode {
         <ProfileCard />
         <AppearanceCard />
         <DevicesCard />
+        <PushCard />
         {admin && !down && onPostgres() && serves('setWorkspacePicture') && (
           <Card title={L('ui.pages.workspace')}>
             <ServerPictureRow key={me.id} />

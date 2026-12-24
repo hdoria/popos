@@ -8,6 +8,7 @@ import { KEY_PROVIDERS } from './ai-providers'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
+import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
@@ -376,6 +377,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  webPush: {},
+  setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   setPersonAccess: { id: 's', access: 'o', wasAccess: 'o?' },
   purgePerson: { id: 's' },
   leave: {},
@@ -445,6 +448,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   sendMessage: { text: MB, clientId: 100 },
   react: { emoji: 16 },
   typing: { conversationId: 200, threadId: 200 },
+  setWebPush: { lang: 20, endpoint: 1024, p256dh: 200, auth: 100 },
   answerQuestion: { text: MB },
   setTopic: { topic: 500 },
   renameChannel: { name: 200, label: 200, topic: 500 },

@@ -19,7 +19,8 @@
 // open stops counting as read at once. If the latest page left still waits for answers, the person looks at
 // what that page ends with once they come, and not at what it had before: the conversation it leaves is never
 // marked read on the way, and a word said meanwhile, on any page, keeps its place. A word of the closed page
-// still waiting for its answer no longer takes effect in the chat.
+// still waiting for its answer no longer takes effect in the chat. A page out of sight (another tab, a locked phone)
+// counts as closed until it says again what it has open.
 import type { CoreEvent } from '../../shared/rpc'
 import type { Person } from '../../shared/types'
 import type { ChatDelivery, PostgresChat } from './chat'
@@ -39,10 +40,12 @@ interface Page {
   open: string | null
   applied: number
   waiting: Map<number, Promise<void>>
+  // When it went out of sight (0: never): the words it said until then count no more.
+  hidden: number
 }
 
 // How recent a page's word is: its latest that took effect or still waits (0: none).
-const latestWord = (page: Page): number => Math.max(page.applied, ...page.waiting.keys())
+const latestWord = (page: Page): number => Math.max(page.applied, ...[...page.waiting.keys()].filter((word) => word > page.hidden))
 
 export class ChatSessions {
   private readonly pages = new Map<ChatSession, Page>()
@@ -57,7 +60,7 @@ export class ChatSessions {
   // A page of this person (whom the server's sign-in found): from now on it gets the events for them.
   connect(person: Pick<Person, 'id'>, send: (event: CoreEvent) => void): ChatSession {
     const session: ChatSession = Object.freeze({ person: person.id })
-    this.pages.set(session, { person: person.id, send, from: this.chat.posted, open: null, applied: 0, waiting: new Map() })
+    this.pages.set(session, { person: person.id, send, from: this.chat.posted, open: null, applied: 0, waiting: new Map(), hidden: 0 })
     return session
   }
 
@@ -82,9 +85,9 @@ export class ChatSessions {
     if (!page) return Promise.reject(new Error('That page is no longer connected'))
     const mine = ++this.tick
     // A later selection on this page supersedes the request. Another page keeps its own selection.
-    const live = () => this.pages.has(session) && mine > page.applied
+    const live = () => this.pages.has(session) && mine > page.applied && mine > page.hidden
     const done = this.chat.view({ id: page.person }, conversationId, undefined, { kind: 'open', live }).then((reads) => {
-      if (mine < page.applied) return
+      if (mine < page.applied || mine < page.hidden) return
       page.applied = mine
       page.open = reads ? conversationId : null
     })
@@ -116,11 +119,33 @@ export class ChatSessions {
   async close(session: ChatSession): Promise<void> {
     const page = this.pages.get(session)
     if (!page) return
+    const said = latestWord(page) > 0
     this.pages.delete(session)
-    if (!latestWord(page)) return
-    if (page.open !== null) this.chat.unview({ id: page.person }, page.open)
+    if (said) await this.leave(page.person, page.open)
+  }
+
+  // A page went out of sight: as if it closed, and it still hears everything.
+  async hide(session: ChatSession): Promise<void> {
+    const page = this.pages.get(session)
+    if (!page) {
+      return
+    }
+    const said = latestWord(page) > 0
+    const { open } = page
+    this.tick += 1
+    page.hidden = this.tick
+    page.applied = 0
+    page.open = null
+    if (said) {
+      await this.leave(page.person, open)
+    }
+  }
+
+  // What the person looks at once a page no longer counts, which had `left` open.
+  private async leave(person: string, left: string | null): Promise<void> {
+    if (left !== null) this.chat.unview({ id: person }, left)
     for (;;) {
-      const latest = this.latestPage(page.person, latestWord)
+      const latest = this.latestPage(person, latestWord)
       if (latest?.waiting.size) {
         await Promise.all(latest.waiting.values())
         continue
@@ -128,8 +153,8 @@ export class ChatSessions {
       // The restore can wait behind a send or a row lock. Only restore the selection still in effect
       // when it can mark messages read. A later request that fails does not replace that selection.
       const open = latest?.open ?? null
-      const live = () => latest?.open === open && this.latestPage(page.person, (p) => p.applied) === latest
-      await this.chat.view({ id: page.person }, open, undefined, { kind: 'restore', live })
+      const live = () => latest?.open === open && this.latestPage(person, (p) => p.applied) === latest
+      await this.chat.view({ id: person }, open, undefined, { kind: 'restore', live })
       return
     }
   }

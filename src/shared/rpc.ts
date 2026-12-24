@@ -3,6 +3,7 @@ import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-account
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { PushLevel, PushSubscribed } from './push'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { MiniApp } from './types'
@@ -514,6 +515,10 @@ export interface Api {
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
+  // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
+  // subscribes with; and to change it, with what the browser gave, or 'off'.
+  webPush: () => { level: PushLevel; publicKey: string }
+  setWebPush: (p: Partial<PushSubscribed> & { lang?: string; level: PushLevel }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   leave(): void // someone (not the owner) leaves on their own: access ends, and their DMs, memories and own routines go now
