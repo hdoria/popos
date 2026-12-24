@@ -40,7 +40,7 @@ Vários avisos do mesmo tipo e da mesma conversa ocupam um lugar só na tela, co
 
 ## Quando para
 
-O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. Tudo o que encerra a chave apaga o registro na mesma transação: sair, [desconectar o aparelho](postgres-devices.md), [suspender](postgres-suspension.md) ou remover a pessoa e restaurar uma cópia. Antes de cada envio, também numa nova tentativa, o servidor confere se o registro ainda vale.
+O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere se o registro ainda vale.
 
 Também apaga o registro o serviço que responde que aquele endereço não existe mais (404 ou 410), e quem entra com outra conta no mesmo navegador e liga os avisos. Se a nova pessoa não ligar, a página cancela a inscrição antiga ao abrir.
 

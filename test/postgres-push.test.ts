@@ -293,7 +293,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       agents = new PostgresAgents(pool, pages.chat);
       serveChannels(pages, pool);
-      servePeople(pages, pool);
+      // Nobody is let back in here: a link that would is only what lets the
+      // server suspend.
+      servePeople(pages, pool, () => ({
+        browser: "",
+        code: "",
+        expiresAt: 0,
+        link: "",
+        phone: "",
+      }));
       servePush(pages, push);
       await pages.start();
       http = createServer((req, res) => {
@@ -559,15 +567,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await phone.subscribe("all");
           await other.subscribe("all");
           const channel = await room(bia, caio);
-          let ended = false;
+          let ended = "";
           // Its service is busy, and the device ends before the next try.
           service = async (endpoint) => {
             if (endpoint !== phone.endpoint) {
               return new Response(null, { status: 201 });
             }
-            if (!ended) {
-              ended = true;
-              await end(phone, bia);
+            if (ended === "") {
+              ended = await refusal(end(phone, bia));
             }
             return new Response(null, {
               headers: { "retry-after": "0" },
@@ -575,6 +582,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             });
           };
           await say(boss, channel, "one");
+          expect(ended).toBe("ok");
           await expect(kept(phone)).resolves.toBe(0);
           await say(boss, channel, "two");
           await expect(told(phone, other)).resolves.toStrictEqual([

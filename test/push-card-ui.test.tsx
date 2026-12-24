@@ -204,7 +204,7 @@ describe("what this device is told of", () => {
     expect(set).toHaveBeenCalledExactlyOnceWith({
       auth: "auth",
       endpoint: `https://push.example/${serial}`,
-      lang: "en",
+      lang: "pt",
       level: "mine",
       p256dh: "p256dh",
     });

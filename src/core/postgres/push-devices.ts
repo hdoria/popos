@@ -1,7 +1,7 @@
 // The devices a person asked to be told on while the app is closed, and which
 // of them a message is for (docs/postgres-push.md). A device is the key it
-// signed in with (devices.ts): once that key ends, whatever ended it, its row
-// is gone too, in the same transaction.
+// signed in with (devices.ts): once that key ends, or its person is removed,
+// its row is gone too, in the same transaction.
 import { and, eq, ne } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
@@ -40,8 +40,9 @@ interface TargetRow extends PushAddress {
   why: PushWhy;
 }
 
-// The key a device is, held so that it doesn't end meanwhile. Someone else's
-// device, or one already disconnected, is none.
+// The key a device is, held so that it doesn't end meanwhile: its person first,
+// as whoever removes or suspends them does. Someone else's device, or one
+// already disconnected, is none.
 async function keyOf(
   c: PoolClient,
   { device, personId }: OwnDevice
@@ -49,9 +50,15 @@ async function keyOf(
   if (device === undefined) {
     return undefined;
   }
+  const here = await c.query(
+    "SELECT 1 FROM people WHERE id = $1 AND active FOR SHARE",
+    [personId]
+  );
+  if (here.rowCount === 0) {
+    return undefined;
+  }
   const { rows } = await c.query<{ hash: string }>(
-    `SELECT k.hash FROM person_keys k JOIN people p ON p.id = k.person_id
-      WHERE k.person_id = $1 AND p.active ORDER BY k.hash FOR SHARE OF k`,
+    "SELECT hash FROM person_keys WHERE person_id = $1 ORDER BY hash FOR SHARE",
     [personId]
   );
   return rows.find(({ hash }) => deviceIdFromHash(hash) === device)?.hash;

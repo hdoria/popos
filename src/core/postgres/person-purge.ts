@@ -1,5 +1,5 @@
 // The caller holds the administration lock and has checked who may remove or purge.
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
@@ -7,7 +7,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
+  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -24,6 +24,9 @@ export async function clearPrivateContext(c: PoolClient, id: string): Promise<vo
   await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
     FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
   await clearPersonalItems(db, id)
+  // The keys stay until the purge, so these browsers read that they were signed out. Where they were told of messages
+  // goes now.
+  await db.delete(pushDevices).where(inArray(pushDevices.keyHash, db.select({ hash: personKeys.hash }).from(personKeys).where(eq(personKeys.personId, id))))
 }
 
 export async function purgeRemoved(c: PoolClient, id: string, now: number): Promise<void> {
