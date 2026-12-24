@@ -49,6 +49,7 @@ import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
 import { narrowAccountsOf, removeAccountsOf } from './ai-account-owners'
 import { drizzleOn } from './drizzle'
+import { keepTeams, teamsAsked, teamsOfInvite, teamsOnInvites } from './invite-teams'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
@@ -440,7 +441,12 @@ export class PostgresAdministration {
       async (c) => {
         const actor = await actorOf(c, actorId)
         need(actor, 'invite_members')
-        return pendingInvites(c, now, isAdmin(actor))
+        const pending = await pendingInvites(c, now, isAdmin(actor))
+        const teamed = await teamsOnInvites(c, actor)
+        return pending.map((i) => {
+          const teams = teamed.get(i.id)
+          return { ...i, ...(teams === undefined ? {} : { teams }), ...(teams === undefined && teamed.has(i.id) ? { canRenew: false as const } : {}) }
+        })
       },
       READ
     )
@@ -844,13 +850,18 @@ export class PostgresAdministration {
 
   // A new invite for a member, by whoever may invite, or for an admin, by the owner. Its code is shown once: only its
   // hash is kept, and is its id. With an email, whoever proves to read it may accept the invite too. It is never
-  // written on an account that exists: only its own person confirms one there (email-sign-in.ts).
-  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
+  // written on an account that exists: only its own person confirms one there (email-sign-in.ts). With teams, whoever
+  // accepts it comes into those (invite-teams.ts).
+  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess; teams?: string[] }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       if (p.role !== 'admin' && p.role !== 'member') refuse('invalid', L('core.people.pickAdminOrMember'))
       const access = await inviteAccess(c, actor, p.role, p.access)
+      const teams = await teamsAsked(c, actor, p.role, p.teams)
+      if (typeof teams === 'string') {
+        refuse(teams)
+      }
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
@@ -867,7 +878,8 @@ export class PostgresAdministration {
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
         [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access, email]
       )
-      await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role }, at: now })
+      await keepTeams(c, id, teams)
+      await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
       return { id, code, expiresAt, ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
     })
   }
@@ -888,7 +900,7 @@ export class PostgresAdministration {
   }
 
   // Another code for an invite no one used yet (lost, or past its week): the old code stops, the new one says the
-  // same for another week, made by whoever renewed it.
+  // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams.
   renewInvite(actorId: string, inviteId: string, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
@@ -897,13 +909,18 @@ export class PostgresAdministration {
         (await c.query<InviteRow & { email: string | null }>('SELECT hash, role, name, email, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
         refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
       const access = await inviteAccess(c, actor, old.role, old.scoped ? old.access : undefined)
+      const teams = await teamsAsked(c, actor, old.role, await teamsOfInvite(c, inviteId))
+      if (typeof teams === 'string') {
+        refuse(teams)
+      }
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, old.email])
-      await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role }, at: now })
+      await keepTeams(c, id, teams)
+      await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
       return { id, code, expiresAt, notices: [], invitesRevoked: [inviteId] }
     })
   }

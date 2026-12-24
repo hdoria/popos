@@ -137,6 +137,8 @@ export interface PendingInvite {
   createdAt: number
   expiresAt: number
   expired: boolean
+  // The names of the teams it puts whoever accepts it in, for someone who may add people to all of them.
+  teams?: string[]
   canRenew?: false
 }
 

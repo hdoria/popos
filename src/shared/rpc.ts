@@ -435,7 +435,7 @@ export interface Api {
   myAccess(): AccessView
   peopleAndRoles(): PeopleAndRoles // others' roles and permissions only for whoever manages people or roles
   openInvites(): PendingInvite[] // never their codes
-  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess }): { id: string; code: string; expiresAt: number } // an admin's, only the owner
+  invitePerson(p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; email?: string; access?: PersonAccess; teams?: string[] }): { id: string; code: string; expiresAt: number } // an admin's, only the owner. `teams`: a member's, those whoever invites may add people to
   saveRole(p: { id?: string; name: string; permissions: Permission[]; wasName?: string; wasPermissions?: Permission[] }): RoleView // a new role, or one changed for everyone who holds it; a change says the role as it was read (was…), and is refused if it changed since
   deleteRole(p: { id: string }): void // taken from everyone who held it
   setPersonRoles(p: { id: string; add: string[]; remove: string[] }): void // a member's custom roles given and taken away; the others stay as they are now

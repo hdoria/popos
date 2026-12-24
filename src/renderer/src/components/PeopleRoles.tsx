@@ -22,6 +22,7 @@ import { ConnectionsCard } from './Connections'
 import { confirmDialog } from './Dialogs'
 import { message } from './Invite'
 import { inviteDates } from './InviteFlow'
+import { InviteTeamsField, useInviteTeams } from './InviteTeams'
 import { MemberAccessButton, MemberAccessFields, useMemberAccess } from './MemberAccess'
 import { Modal } from './Modal'
 import { MyEmailRow } from './MyEmail'
@@ -404,7 +405,7 @@ function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: 
                     {i.about && <span className="muted"> · {i.about}</span>}
                     {i.email !== undefined && <span className="muted"> · {i.email}</span>}
                   </span>
-                  <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : ''].filter(Boolean).join(' · ')}</span>
+                  <span className="muted small">{[inviteDates(i, now), by ? L('ui.people.byName', { name: by }) : '', inTeams(i.teams)].filter(Boolean).join(' · ')}</span>
                 </div>
                 <div className="people-roles__actions">
                   {i.expired && <span className="tag tag--warn">{L('ui.peopleRoles.expired')}</span>}
@@ -432,7 +433,7 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   const renew = (): void => {
     setBusy(true)
     void call('renewInvite', { id: invite.id }).then(
-      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about) }),
+      (r) => openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(invite.name ? { name: invite.name } : {}), summary: summary(invite.role, invite.about, undefined, invite.teams) }),
       retry
     )
   }
@@ -460,7 +461,9 @@ function InviteActions({ invite, canRenew }: { invite: PendingInvite; canRenew: 
   )
 }
 
-const summary = (role: 'admin' | 'member', about: string, scope?: string): string => [roleLabel(role), about.trim(), scope].filter(Boolean).join(' · ')
+const inTeams = (teams: readonly string[] = []): string => (teams.length > 0 ? L('ui.invite.inTeams', { teams: teams.join(', ') }) : '')
+
+const summary = (role: 'admin' | 'member', about: string, scope?: string, teams?: readonly string[]): string => [roleLabel(role), about.trim(), scope, inTeams(teams)].filter(Boolean).join(' · ')
 
 // A new invite: whom for, what they do, and their role (an admin's only for the owner). Made, it shows its link
 // once, ready to copy or send.
@@ -472,6 +475,8 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const scope = useMemberAccess()
   const scoped = mayScope && role === 'member'
+  const teams = useInviteTeams()
+  const joins = role === 'member' ? teams.picked : []
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const disabled = busy || (scoped && scope.stale)
@@ -481,8 +486,8 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
     setError('')
     const grants = scoped ? scope.access : undefined
     const label = grants && (grants.mode === 'picked' ? L('ui.invite.seesWhatYouPicked') : L('ui.peopleRoles.allOpen'))
-    void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }) }).then(
-      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label) })),
+    void call('invitePerson', { role, ...(grants ? { access: grants } : {}), ...(name.trim() ? { name: name.trim() } : {}), ...(about.trim() ? { about: about.trim() } : {}), ...(email.trim() === '' ? {} : { email: email.trim() }), ...(joins.length > 0 ? { teams: joins.map((t) => t.id) } : {}) }).then(
+      (r) => (onClose(), openDialog({ kind: 'invite-ready', link: inviteLink(r.code), ...(name.trim() ? { name: name.trim() } : {}), summary: summary(role, about, label, joins.map((t) => t.name)) })),
       (e: unknown) => (setError(message(e)), setBusy(false))
     )
   }
@@ -520,7 +525,8 @@ function InviteDialog({ admins, mayScope, onClose }: { admins: boolean; mayScope
           ))}
         </div>
       </div>
-      {scoped && <MemberAccessFields scope={scope} busy={busy} />}
+      {scoped && <MemberAccessFields scope={scope} busy={busy} teamed={joins.some((t) => t.agents.length > 0 || t.channels.length > 0)} />}
+      {role === 'member' && <InviteTeamsField teams={teams} busy={busy} seesAll={!scoped || scope.draft.mode === 'all'} />}
       {error && <p className="note note--error">{error}</p>}
       <footer className="modal__foot">
         <span className="grow" />

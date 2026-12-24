@@ -325,7 +325,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   myAccess: {},
   peopleAndRoles: {},
   openInvites: {},
-  invitePerson: { role: '[member,admin]', name: 's?', about: 's?', email: 's?', access: 'o?' },
+  invitePerson: { role: '[member,admin]', name: 's?', about: 's?', email: 's?', access: 'o?', teams: 'S?' },
   saveRole: { id: 's?', name: 's', permissions: 'S', wasName: 's?', wasPermissions: 'S?' },
   deleteRole: { id: 's' },
   setPersonRoles: { id: 's', add: 'S', remove: 'S' },

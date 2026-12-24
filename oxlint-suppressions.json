@@ -9085,7 +9085,7 @@
       "count": 28
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
@@ -46825,7 +46825,7 @@
       "count": 4
     },
     "vitest/require-mock-type-parameters": {
-      "count": 6
+      "count": 5
     }
   },
   "test/postgres-member-access.test.ts": {
