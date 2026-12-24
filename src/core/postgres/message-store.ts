@@ -29,7 +29,8 @@ export async function insertMessage(c: PoolClient, message: NewMessage, unreadBy
     authorId: message.author.id,
     text: message.text,
     at: message.at,
-    threadId: message.threadId ?? null
+    threadId: message.threadId ?? null,
+    picked: message.picked ?? null
   })
   if (unreadBy.length) await db.insert(unread).select(sql`SELECT unnest(${sql.param(unreadBy)}::text[]), ${message.id}`)
 }
@@ -66,9 +67,9 @@ export async function pruneReceipts(pool: Pool, now: number): Promise<void> {
 // A message as a page reads it.
 export async function messageById(c: PoolClient, id: string): Promise<Message | undefined> {
   const [row] = await drizzleOn(c)
-    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, editedAt: messages.editedAt, deletedAt: messages.deletedAt })
+    .select({ id: messages.id, conversationId: messages.conversationId, authorKind: messages.authorKind, authorId: messages.authorId, text: messages.text, at: messages.at, threadId: messages.threadId, editedAt: messages.editedAt, deletedAt: messages.deletedAt, picked: messages.picked })
     .from(messages)
     .where(eq(messages.id, id))
     .limit(1)
-  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt) })
+  return row && toMessage({ id: row.id, conversation_id: row.conversationId, author_kind: row.authorKind as Message['author']['kind'], author_id: row.authorId, text: row.text, at: String(row.at), thread_id: row.threadId, edited_at: row.editedAt === null ? null : String(row.editedAt), deleted_at: row.deletedAt === null ? null : String(row.deletedAt), picked: row.picked })
 }
