@@ -92,7 +92,7 @@ Every method takes the id of the person acting, as the server's sign-in found it
 - **Giving.** Only the owner gives or takes a sensitive permission, by role or by base role. Anyone else gives or takes only permissions they hold themselves. Nobody raises their own permissions.
 - **People.** No one acts on the owner or on themselves through these methods. Only the owner acts on an admin or on a member who holds a sensitive permission. A removed person can't be changed and can't act.
 - **Base role.** Only the owner promotes a member to admin or makes an admin a member. Either change drops custom roles. A member's selection is suspended during their time as an admin and applies again on demotion.
-- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin.
+- **Invites.** Holders of `invite_members` can list and revoke member invites. Restricted members cannot create or renew them. Only the owner and admins can configure or renew a selection. Only the owner can invite an admin. An invite can carry [teams](postgres-teams.md#equipes-no-convite), only those its maker may add people to.
 
 ## What a change leaves behind
 
@@ -102,7 +102,7 @@ Each change runs in one transaction after an advisory lock (`ADMINISTRATION_LOCK
 - **Losing `invite_members`**, by any change, takes back in the same transaction the invites that person made and that no one has used yet. An invite made while its maker loses the permission is refused, or taken back with that loss.
 - **Removing a person** sets `removed_at`, drops their custom roles, takes them out of every team and takes back their pending invites. From the commit, `PostgresPeople.authenticate` refuses their keys and `removedKey` says they were removed. Their name stays reserved. See [leaving and purging personal data](postgres-person-exit.md) and [team history](postgres-team-history.md).
 - **[Suspending a person](postgres-suspension.md)** sets `suspended_at`, deletes their device keys, takes back their pending invites, cancels the agent replies they asked for, expires their approvals and questions, and pauses their routines. Everything else of theirs stays. Reactivating clears it and brings none of that back.
-- **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description and access for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
+- **Renewing an invite** checks the selection again, takes the old code back and issues a new one with the same role, name, description, access and teams for another week. An active invite keeps its place. Renewing an expired one requires a free place under the limit of 100 active invites.
 
 Each change returns, after the commit, what the server must do:
 
@@ -150,6 +150,6 @@ The first file needs no database. It checks the rules and that the migration's l
 
 ## Not here yet
 
-- Moving the owner role to someone else, and invites that carry custom roles or teams.
+- Moving the owner role to someone else, and invites that carry custom roles.
 - Screens for [teams of people](postgres-teams.md). Their rules and RPC are in place.
 - Handing a removed person's agents and routines to the owner, as SQLite's `People.remove` does.

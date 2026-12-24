@@ -20,8 +20,9 @@ import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey 
 import { setEmail } from './person-emails'
 import { INVITE_COLUMNS, openInviteFor } from './invite-rows'
 import type { InviteRow } from './invite-rows'
+import { joinTeams, teamsOfInvite } from './invite-teams'
 import { keepKey } from './device-keys'
-import { linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration, validInvite } from './administration'
+import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { openSince } from './person-suspension'
@@ -271,12 +272,15 @@ export class PostgresPeople {
         ...(lang ? { language: lang } : {})
       }
       const id = randomUUID()
-      const person = (
-        await c.query<PersonRow>(
-          'INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, name, role, about, effective_access(id, access) AS access',
-          [id, clean, invite.role, about, prefs, invite.access, now]
-        )
-      ).rows[0]!
+      await c.query('INSERT INTO people (id, name, role, about, prefs, access, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', [id, clean, invite.role, about, prefs, invite.access, now])
+      const teams = await teamsOfInvite(c, invite.hash)
+      if (teams.length > 0) {
+        const [maker, joined] = [await holder(c, invite.created_by), await holder(c, id)]
+        if (maker && joined) {
+          await joinTeams(c, teams, { by: maker, now, person: joined })
+        }
+      }
+      const person = (await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1', [id])).rows[0]!
       const { rows: [made] } = await c.query<{ email: string | null }>('SELECT email FROM invites WHERE hash = $1', [invite.hash])
       const meant = made?.email
       const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])

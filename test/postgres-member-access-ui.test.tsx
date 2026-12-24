@@ -1,11 +1,12 @@
 // PostgreSQL membership scope on the people page. Only the visible part of a grant travels back to the server.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import { EVERYTHING } from '../src/shared/access'
 import type { AccessView, Permission } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { Method, Params } from '../src/shared/rpc'
+import type { TeamView } from '../src/shared/teams'
 import type { Person, PersonAccess } from '../src/shared/types'
 
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
@@ -26,19 +27,31 @@ const who = () => state.people[0]!
 const readAccess = vi.fn(async (): Promise<AccessView> => ({ id: who().id, role: who().role, permissions: ['manage_members', 'invite_members'], roles: [] }))
 const setPersonAccess = vi.fn(async (_p: Params<'setPersonAccess'>) => {})
 const invitePerson = vi.fn(async (_p: Params<'invitePerson'>) => ({ code: 'fake' }))
+const sales: TeamView = { id: 'sales', name: 'Vendas', people: [], agents: [], channels: ['room'], right: 'edit', createdAt: 0, updatedAt: 0 }
+const listTeams = vi.fn<() => Promise<TeamView[]>>()
+const openDialog = vi.fn<(d: unknown) => void>()
+const renewInvite = vi.fn<(p: unknown) => void>()
 let permissions: Permission[] = []
+let carried: { teams?: string[] } = {}
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, params: unknown) => {
     if (method === 'peopleAndRoles') return readAccess().then((access) => ({ access, people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions })), roles: [], members: [] }))
-    if (method === 'openInvites') return Promise.resolve([{ id: 'link', role: 'member', about: '', name: 'Ira Fictícia' }])
+    if (method === 'openInvites') return Promise.resolve([{ id: 'link', role: 'member', about: '', name: 'Ira Fictícia', ...carried }])
     if (method === 'invitePerson') return invitePerson(params as Params<'invitePerson'>)
     if (method === 'setPersonAccess') return setPersonAccess(params as Params<'setPersonAccess'>)
+    if (method === 'renewInvite') {
+      renewInvite(params)
+      return Promise.resolve({ code: 'outro' })
+    }
+    if (method === 'teams') {
+      return listTeams()
+    }
     throw Error(method)
   }
 }))
 vi.mock('../src/renderer/src/store', () => ({
   useStore: (select: (s: typeof state) => unknown) => select(state),
-  youPerson: () => who(), initials: () => '', roleLabel: (role: string) => role, inviteLink: () => '', openDialog: vi.fn(), toast: vi.fn()
+  youPerson: () => who(), initials: () => '', roleLabel: (role: string) => role, inviteLink: () => '', openDialog: (d: unknown): void => { openDialog(d) }, toast: vi.fn()
 }))
 vi.mock('../src/renderer/src/brand', () => ({ productName: () => 'Produto' }))
 vi.mock('../src/renderer/src/components/Dialogs', () => ({ confirmDialog: vi.fn() }))
@@ -54,9 +67,12 @@ const { createRoot } = await import('react-dom/client')
 const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleRoles')
 const { setServed } = await import('../src/renderer/src/served')
 let root: ReturnType<typeof createRoot>
-const draw = async (scope = true): Promise<void> => {
+const draw = async (scope = true, teams = false): Promise<void> => {
   const methods: Method[] = ['peopleAndRoles', 'openInvites', 'invitePerson', 'renewInvite', 'revokeInvite']
   if (scope) methods.push('setPersonAccess')
+  if (teams) {
+    methods.push('teams')
+  }
   setServed({ postgres: { methods } })
   await act(async () => root.render(<PeopleRolesPage />))
 }
@@ -80,6 +96,7 @@ const toggle = async (name: string) => {
 beforeEach(() => {
   vi.resetAllMocks()
   permissions = []
+  carried = {}
   state.people = [reader, member, admin]
   state.agents[0]!.archived = false
   root = createRoot(document.getElementById('root')!)
@@ -232,4 +249,76 @@ it('does not send a new scope to a server that lacks setPersonAccess', async () 
   expect(dialog()!.querySelector('select')).toBeNull()
   await create()
   expect(invitePerson).toHaveBeenCalledExactlyOnceWith({ role: 'member' })
+})
+
+test('puts whoever is invited in the teams ticked, and only offers those the reader adds people to', async () => {
+  const stock = { ...sales, id: 'stock', name: 'Estoque', channels: [] }
+  listTeams.mockResolvedValue([stock, sales, { ...sales, id: 'watched', name: 'Compras', right: 'read' }])
+  await draw(true, true)
+  await invite()
+  expect(checks().map((c) => c.closest('label')!.textContent)).toStrictEqual(['#geral', 'Apoio', 'Estoque', 'Vendas'])
+  expect(dialog()!.textContent).toContain(L('ui.peopleRoles.noGrants'))
+  // A team that gives nothing yet changes nothing.
+  await toggle('Estoque')
+  expect(dialog()!.textContent).toContain(L('ui.peopleRoles.noGrants'))
+  await toggle('Estoque')
+  await toggle('Vendas')
+  expect(dialog()!.textContent).not.toContain(L('ui.peopleRoles.noGrants'))
+  expect(dialog()!.textContent).toContain(L('ui.invite.teamsHint'))
+  await mode('all')
+  expect(dialog()!.textContent).toContain(L('ui.invite.teamsSeesAll'))
+  await create()
+  expect(invitePerson).toHaveBeenCalledExactlyOnceWith({ role: 'member', access: EVERYTHING, teams: ['sales'] })
+  expect(openDialog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ summary: `member · ${L('ui.peopleRoles.allOpen')} · ${L('ui.invite.inTeams', { teams: 'Vendas' })}` }))
+})
+
+test('says which teams a pending invite carries, and again with its new link', async () => {
+  carried = { teams: ['Estoque', 'Vendas'] }
+  const named = L('ui.invite.inTeams', { teams: 'Estoque, Vendas' })
+  await draw()
+  expect(document.body.textContent).toContain(named)
+  await act(async () => { button(L('ui.invite.makeAnotherLink'))!.click() })
+  expect(renewInvite).toHaveBeenCalledExactlyOnceWith({ id: 'link' })
+  expect(openDialog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ summary: `member · ${named}` }))
+})
+
+test('says the teams are loading, and asks nothing of a server without them', async () => {
+  listTeams.mockReturnValue(new Promise(() => {}))
+  await draw(true, true)
+  await invite()
+  expect(dialog()!.querySelector('[role=status]')!.textContent).toBe(L('ui.account.loading'))
+  await act(async () => { button(L('ui.invite.cancel'))!.click() })
+  listTeams.mockClear()
+  await draw()
+  await invite()
+  expect(dialog()!.querySelector('[role=status]')).toBeNull()
+  expect(listTeams).not.toHaveBeenCalled()
+})
+
+test('sends no team with an admin invite', async () => {
+  listTeams.mockResolvedValue([sales])
+  await draw(true, true)
+  await invite()
+  await toggle('Vendas')
+  await act(async () => {
+    dialog()!.querySelectorAll<HTMLButtonElement>('button[role=radio]')[1]!.click()
+  })
+  expect(checks()).toHaveLength(0)
+  await create()
+  expect(invitePerson).toHaveBeenCalledExactlyOnceWith({ role: 'admin' })
+})
+
+test('lets a manager invite into the teams they manage, and says so when the teams do not load', async () => {
+  state.people = [{ ...reader, role: 'member' }, member]
+  listTeams.mockResolvedValue([{ ...sales, right: 'people' }])
+  await draw(true, true)
+  listTeams.mockRejectedValueOnce(new Error('sem resposta'))
+  await invite()
+  expect(checks()).toHaveLength(0)
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[role=alert] button')!.click() })
+  expect(dialog()!.querySelector('[role=alert]')).toBeNull()
+  expect(dialog()!.textContent).toContain(L('ui.invite.teamsSeesAll'))
+  await toggle('Vendas')
+  await create()
+  expect(invitePerson).toHaveBeenCalledExactlyOnceWith({ role: 'member', teams: ['sales'] })
 })

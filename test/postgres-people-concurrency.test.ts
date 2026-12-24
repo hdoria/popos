@@ -14,6 +14,7 @@ import type { PeopleAndRoles } from '../src/shared/people-view'
 import { oversees } from '../src/shared/people-view'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { PostgresTeams } from '../src/core/postgres/teams'
 import { PostgresChatPages } from '../src/server/postgres-chat'
 import { servePeople } from '../src/server/postgres-people'
 import type { CoreEvent, Snapshot } from '../src/shared/rpc'
@@ -335,15 +336,20 @@ describe.skipIf(!PROOF)('concurrent changes on the PostgreSQL people screen', ()
     const writer = new PostgresAdministration(admin)
     const { role } = await writer.createRole(owner.id, { name: 'Recruiting', permissions: ['invite_members'] })
     await writer.changePersonRoles(owner.id, reader.id, { add: [role.id], remove: [] })
-    const first = await writer.createInvite(owner.id, { role: 'member' })
+    // Its team is one the reader manages, so its name comes with it.
+    const teams = new PostgresTeams(admin)
+    const { team } = await teams.createTeam(owner.id, { name: 'Field' })
+    await teams.setManagers(owner.id, team.id, { add: [reader.id], remove: [] })
+    const first = await writer.createInvite(owner.id, { role: 'member', teams: [team.id] })
     const page = await openPage(base, { 'x-person': reader.id })
     pages.push(page)
     const list = () => page.call<PendingInvite[]>('openInvites')
     const before = await list()
-    expect(before.map((i) => i.id)).toContain(first.id)
+    expect(before.find((i) => i.id === first.id)?.teams).toStrictEqual(['Field'])
 
-    const during = await readAcrossChange(list, 2, async () => {
+    const during = await readAcrossChange(list, 3, async () => {
       await writer.deleteRole(owner.id, role.id)
+      await teams.deleteTeam(owner.id, team.id)
       await writer.revokeInvite(owner.id, first.id)
       await writer.createInvite(owner.id, { role: 'admin' })
     })

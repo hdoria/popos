@@ -1,7 +1,7 @@
 // 0053: teams of people and what each gives them (teams.ts).
 import { sql } from 'drizzle-orm'
 import { bigint, boolean, check, index, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
-import { agents, conversations, people } from './schema'
+import { agents, conversations, invites, people } from './schema'
 
 const int8 = (name: string) => bigint(name, { mode: 'number' })
 
@@ -52,4 +52,14 @@ export const teamChannels = pgTable(
     grantedAt: int8('granted_at').notNull()
   },
   (t) => [primaryKey({ columns: [t.teamId, t.conversationId] }), index('team_channels_by_conversation').on(t.conversationId)]
+)
+
+// 0066: the teams an invite puts whoever accepts it in (invite-teams.ts).
+export const inviteTeams = pgTable(
+  'invite_teams',
+  {
+    invite: text('invite').notNull().references(() => invites.hash, { onDelete: 'cascade' }),
+    teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' })
+  },
+  (t) => [primaryKey({ columns: [t.invite, t.teamId] }), index('invite_teams_by_team').on(t.teamId)]
 )

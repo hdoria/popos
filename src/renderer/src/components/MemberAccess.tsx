@@ -26,7 +26,8 @@ export function useMemberAccess(initial: PersonAccess = NONE) {
   return { agents, channels, wasAccess, access, draft, setDraft, stale }
 }
 
-export function MemberAccessFields({ scope, busy }: { scope: ReturnType<typeof useMemberAccess>; busy: boolean }): ReactNode {
+// `teamed`: teams will give something besides this selection.
+export function MemberAccessFields({ scope, busy, teamed = false }: { scope: ReturnType<typeof useMemberAccess>; busy: boolean; teamed?: boolean }): ReactNode {
   const { agents, channels, draft, setDraft, stale } = scope
   const choices = (kind: 'agents' | 'channels', title: string, empty: string): ReactNode => {
     const list = kind === 'agents' ? agents : channels
@@ -61,7 +62,7 @@ export function MemberAccessFields({ scope, busy }: { scope: ReturnType<typeof u
         <>
           {choices('channels', L('ui.personAccess.channels'), L('ui.personAccess.thereAreNoChannelsYet'))}
           {choices('agents', L('ui.people.agents'), L('ui.personAccess.noAgentsYetBuildTheTeamTo'))}
-          {!draft.agents.length && !draft.channels.length && <p className="small modal__lead">{L('ui.peopleRoles.noGrants')}</p>}
+          {!draft.agents.length && !draft.channels.length && !teamed && <p className="small modal__lead">{L('ui.peopleRoles.noGrants')}</p>}
         </>
       )}
       {stale && <p className="note note--error" role="alert">{L('ui.peopleRoles.scopeChanged')}</p>}

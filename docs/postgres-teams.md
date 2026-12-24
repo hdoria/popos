@@ -42,6 +42,16 @@ O servidor lê o autor no banco, dentro da transação, em cada pedido.
 - Quem é removido ou sai da empresa sai de todas as equipes. Se entrar de novo por convite, começa sem nenhuma.
 - Uma promoção a administrador tira a marca de gestor, como tira os papéis personalizados. O vínculo com a equipe fica, sem efeito enquanto a pessoa for administradora, como a seleção. Se ela voltar a ser membro, volta a ver o que a equipe dá, e só gere a equipe se alguém a escolher de novo.
 
+## Equipes no convite
+
+Um convite de membro pode levar equipes. Quem aceita já entra nelas, na mesma transação que cria a pessoa: ou as duas coisas ficam gravadas, ou nenhuma.
+
+- Quem convida escolhe entre as equipes em que pode pôr pessoas: todas, para o dono e os administradores, e as que gere, para um gestor com `invite_members`. A lista inteira vale ou o convite não é criado.
+- A regra é conferida de novo quando o convite é usado. Uma equipe apagada nesse meio tempo, ou que quem convidou não gere mais, fica de fora, e a pessoa entra mesmo assim. Já um agente arquivado ou um canal fechado na [seleção direta](postgres-member-access.md#convites) impede a entrada.
+- Ninguém entra como gestor por convite, e um convite de administrador não leva equipes.
+- Gerar outro link mantém as equipes. Só pode fazer isso quem poderia pôr alguém em todas elas, e só essa pessoa lê os nomes delas na lista de convites pendentes.
+- A página do convite não diz que há equipes. O histórico registra as equipes pedidas no convite e a entrada em cada uma, em nome de quem convidou, como se a pessoa tivesse sido posta na equipe à mão.
+
 ## Origem de cada acesso
 
 `effectiveAccess(personId)` lista cada agente e canal aberto com todas as origens: `role` para dono e administradores, `all`, `direct` ou `team` com o id e o nome da equipe.
@@ -59,6 +69,7 @@ A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_membe
 | `setTeamManagers` | Escolhe gestores |
 | `setTeamGrants` | Muda agentes e canais concedidos |
 | `effectiveAccess` | Mostra a origem de cada acesso |
+| `invitePerson` | Com `teams`, o convite já põe a pessoa nessas equipes |
 | `teamLosses` | Diz quem perderia o quê se a equipe deixasse de dar acesso, a algumas pessoas ou a alguns recursos. Só lê, e só para o dono e os administradores |
 
 Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes, e cada lista de um pedido, até 1.000 ids.
@@ -147,14 +158,10 @@ As três últimas tabelas vieram de testes temporários, que não estão no repo
 ## Testes
 
 ```sh
-npx vitest run test/postgres-teams-rules.test.ts test/postgres-access-reads.test.ts test/teams-data.test.ts test/postgres-teams-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-teams.test.ts
+npx vitest run test/postgres-teams-rules.test.ts test/postgres-access-reads.test.ts test/teams-data.test.ts test/postgres-teams-ui.test.tsx test/postgres-member-access-ui.test.tsx
+POSTGRES_PROOF=1 npx vitest run test/postgres-teams.test.ts test/postgres-invite-teams.test.ts
 ```
 
-O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, quem perde o quê conferido contra a exclusão real, atualização de uma instalação existente e isolamento entre duas instalações.
+O primeiro comando não precisa de banco e cobre as regras e as telas. O segundo cobre o exemplo de Vendas e Operações em chat, abertura, busca, agentes, rotinas, documentos e aprovação de ações. Cobre também os limites do gestor, saída durante envio de mensagens, falha no meio de uma mudança, canal que fecha, quem perde o quê conferido contra a exclusão real, atualização de uma instalação existente, isolamento entre duas instalações e convites com equipes.
 
 `npm run build && node scripts/screens.mjs teams` desenha as telas com um servidor de mentira. As imagens saem nos dois temas, numa janela estreita e com listas longas. Ver [as histórias de tela](screens-harness.md).
-
-## Ainda não existe
-
-- Convites que já põem a pessoa em equipes.
