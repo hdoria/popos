@@ -44,10 +44,28 @@ export async function* eventsOf(
   }
 }
 
+// What an event says of the answer: that more comes after it, that nothing
+// does or, before anything of it came, the HTTP status it failed with.
+export type Heard = "more" | "last" | number;
+
+// The status each provider documents for what it says once a 200 is out.
+const STATUSES: ReadonlyMap<unknown, number> = new Map([
+  ["api_error", 500],
+  ["overloaded_error", 529],
+  ["rate_limit_error", 429],
+  ["rate_limit_exceeded", 429],
+  ["server_error", 500],
+  ["service_unavailable", 503],
+  ["too_many_requests", 429],
+]);
+
+export const failedWith = (code: unknown, begun: boolean): Heard =>
+  begun ? "last" : (STATUSES.get(code) ?? "last");
+
 // What an answer in parts comes to, in the words its provider would have used
 // had it come whole, so that both are read by the same rules.
 export interface Parts {
-  hear: (event: Record<string, unknown>) => void;
+  hear: (event: Record<string, unknown>) => Heard;
   // The text so far.
   said: () => string;
   whole: () => unknown;

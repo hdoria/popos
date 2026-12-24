@@ -4,7 +4,7 @@
 // on their own, so the effort goes in every request and the output limit
 // leaves room for it.
 import type { AiModel } from "../../shared/ai-providers";
-import { piece, piecedArguments } from "./event-stream";
+import { failedWith, piece, piecedArguments } from "./event-stream";
 import type { Parts } from "./event-stream";
 import {
   exchange,
@@ -105,6 +105,8 @@ function answerOf(body: Record<string, unknown>): Answer {
 // Each count is of the whole answer so far: the later one stands, if any.
 const merged = (first: unknown, last: unknown): Record<string, unknown> => ({
   ...(isRecord(first) ? first : {}),
+  // At the start it is no count yet.
+  output_tokens: undefined,
   ...Object.fromEntries(
     Object.entries(isRecord(last) ? last : {}).filter(([, n]) => n !== null)
   ),
@@ -135,7 +137,15 @@ function partsOf(): Parts {
     }
   };
   return {
-    hear: ({ content_block: block, delta, index, message, type, usage }) => {
+    hear: ({
+      content_block: block,
+      delta,
+      error,
+      index,
+      message,
+      type,
+      usage,
+    }) => {
       if (type === "message_start") {
         started = isRecord(message) ? message.usage : undefined;
       } else if (type === "content_block_start" && isRecord(block)) {
@@ -144,7 +154,12 @@ function partsOf(): Parts {
         grows(index, delta);
       } else if (type === "message_delta" && isRecord(delta)) {
         ended = { reason: delta.stop_reason, usage };
+      } else if (type === "message_stop") {
+        return "last";
+      } else if (type === "error") {
+        return failedWith(isRecord(error) && error.type, blocks.size > 0);
       }
+      return "more";
     },
     said: () => textOf([...blocks.values()]),
     whole: () => ({

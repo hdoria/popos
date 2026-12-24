@@ -3,7 +3,7 @@
 // signatures included, then the results. It has no switch for one call per
 // answer, so more than one can come even where only one may go.
 import type { AiModel } from "../../shared/ai-providers";
-import { piece, piecedArguments } from "./event-stream";
+import { failedWith, piece, piecedArguments } from "./event-stream";
 import type { Parts } from "./event-stream";
 import {
   exchange,
@@ -149,14 +149,18 @@ function partsOf(): Parts {
     }
   };
   return {
-    hear: ({ delta, event_type: type, index, interaction, step }) => {
+    hear: ({ delta, error, event_type: type, index, interaction, step }) => {
       if (type === "step.start" && isRecord(step)) {
         steps.set(index, { ...step });
       } else if (type === "step.delta" && isRecord(delta)) {
         grows(index, delta);
       } else if (type === "interaction.completed" && isRecord(interaction)) {
         end = interaction;
+        return "last";
+      } else if (type === "error") {
+        return failedWith(isRecord(error) && error.code, steps.size > 0);
       }
+      return "more";
     },
     said: () => textOf([...steps.values()]),
     whole: () => ({

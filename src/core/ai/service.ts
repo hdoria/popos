@@ -1,7 +1,8 @@
 // What every AI provider's module here agrees on (docs/postgres-agents.md):
 // what a call sends, what comes back, and the one way out of the server. Each
 // call is tried once: a failure is never sent again, since the provider may
-// have billed it. What fails comes back as a code (ReplyFailure), never the
+// have billed it, but for one turned away only for wanting the answer in parts
+// (refusedParts). What fails comes back as a code (ReplyFailure), never the
 // provider's words, the request or the key, which nothing here logs or keeps.
 import type { AgentFileKind } from "../../shared/agent-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
@@ -258,11 +259,6 @@ function failureOf(status: number): ServiceFailure | undefined {
   return status < 200 || status >= 300 ? "rejected" : undefined;
 }
 
-// The provider's own word that it failed, before any answer. A 408, or what a
-// gateway says when it loses the server behind it (502, 504, 524), can come
-// after the model began: those are no such word.
-const FAILED_OUTRIGHT: ReadonlySet<number> = new Set([500, 503, 529]);
-
 // No connection was made, so the provider never had the request. Any other
 // failure on the way, such as one cut in the middle, says no such thing.
 const NOT_REACHED: ReadonlySet<unknown> = new Set(["connect", "getaddrinfo"]);
@@ -287,28 +283,44 @@ function neverArrived(error: unknown): boolean {
   );
 }
 
-// The body of an answer, its text told as it comes when it comes in parts.
+// The body of an answer, its text told as it comes when it comes in parts, or
+// the status it failed with after a 200.
 async function bodyOf(
   answer: HttpAnswer,
   { start, wrote }: NonNullable<Exchange["parts"]>
-): Promise<unknown> {
+): Promise<{ body: unknown } | { status: number }> {
   if (answer.events === undefined) {
-    return await answer.json();
+    return { body: await answer.json() };
   }
   const parts = start();
   let told = "";
   for await (const event of answer.events()) {
-    if (isRecord(event)) {
-      parts.hear(event);
+    const heard = isRecord(event) ? parts.hear(event) : "more";
+    if (typeof heard === "number") {
+      return { status: heard };
     }
     const text = parts.said();
     if (text !== told) {
       told = text;
       wrote?.(text);
     }
+    if (heard === "last") {
+      break;
+    }
   }
-  return parts.whole();
+  return { body: parts.whole() };
 }
+
+// The provider's own word that it failed, before any answer. A 408, or what a
+// gateway says when it loses the server behind it (502, 504, 524), can come
+// after the model began: those are no such word.
+const FAILED_OUTRIGHT: ReadonlySet<number> = new Set([500, 503, 529]);
+
+const failed = (reason: ServiceFailure, status: number): ReplyOutcome => ({
+  ok: false,
+  reason,
+  ...(FAILED_OUTRIGHT.has(status) ? { unbilled: true } : {}),
+});
 
 // Turned away for asking for parts, which OpenAI does to an organization it
 // hasn't verified, on some models. Nothing ran.
@@ -357,18 +369,17 @@ export async function exchange(
   const failure = failureOf(answer.status);
   if (failure !== undefined) {
     await answer.drop?.();
-    return {
-      ok: false,
-      reason: failure,
-      ...(FAILED_OUTRIGHT.has(answer.status) ? { unbilled: true } : {}),
-    };
+    return failed(failure, answer.status);
   }
   try {
-    const { outcome, tokens } = read(
+    const came =
       inParts === undefined
-        ? await answer.json()
-        : await bodyOf(answer, inParts)
-    );
+        ? { body: await answer.json() }
+        : await bodyOf(answer, inParts);
+    if ("status" in came) {
+      return failed(failureOf(came.status) ?? "unavailable", came.status);
+    }
+    const { outcome, tokens } = read(came.body);
     // Missing usage stays unknown.
     return isTokens(tokens) ? { ...outcome, tokens } : outcome;
   } catch {

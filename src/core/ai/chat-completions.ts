@@ -258,21 +258,31 @@ function addReasoning(
 // ENDS knows.
 function partsOf(): Parts {
   const message: Record<string, unknown> = { content: null, role: "assistant" };
-  const calls = new Map<
-    unknown,
-    { fn: Record<string, unknown>; id: unknown }
-  >();
+  const calls: {
+    fn: Record<string, unknown>;
+    id: string;
+    index: unknown;
+  }[] = [];
   const reasoning: Record<string, unknown>[] = [];
   let end: unknown;
   let usage: unknown;
   const called = (part: Record<string, unknown>, at: number): void => {
     const index = part.index ?? at;
-    const call = calls.get(index) ?? { fn: { arguments: "" }, id: undefined };
-    calls.set(index, call);
-    call.id ??= part.id;
+    const id = piece(part.id);
+    let call = calls.findLast((c) => c.index === index);
+    // Another id is another call, whatever its place.
+    if (call === undefined || (id !== "" && call.id !== "" && id !== call.id)) {
+      call = { fn: { arguments: "" }, id: "", index };
+      calls.push(call);
+    }
+    call.id ||= id;
     const fn = isRecord(part.function) ? part.function : {};
     call.fn.name ??= fn.name;
-    joined(call.fn, fn, ["arguments"]);
+    if (isRecord(fn.arguments)) {
+      call.fn.arguments = fn.arguments;
+    } else {
+      joined(call.fn, fn, ["arguments"]);
+    }
   };
   return {
     hear: (event) => {
@@ -292,6 +302,8 @@ function partsOf(): Parts {
       for (const [at, part] of records(delta.tool_calls).entries()) {
         called(part, at);
       }
+      // The count may come after the end, so only [DONE] is the last.
+      return "more";
     },
     said: () => piece(message.content),
     whole: () => ({
@@ -301,9 +313,9 @@ function partsOf(): Parts {
           message: {
             ...message,
             ...(reasoning.length > 0 ? { reasoning_details: reasoning } : {}),
-            ...(calls.size > 0
+            ...(calls.length > 0
               ? {
-                  tool_calls: [...calls.values()].map(({ fn, id }) => ({
+                  tool_calls: calls.map(({ fn, id }) => ({
                     function: fn,
                     id,
                     type: "function",

@@ -15,7 +15,7 @@ import type { AgentEffort } from '../../shared/effort'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
 import type { Parts } from '../ai/event-stream'
-import { piece } from '../ai/event-stream'
+import { failedWith, piece } from '../ai/event-stream'
 import { continuationOf, exchange, fetchTransport, roomyLimit, severalAtOnce } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
@@ -41,18 +41,25 @@ function turnInput(t: ReplyTurn): { role: string; content: unknown } {
 }
 
 // The events of platform.openai.com/docs/api-reference/responses-streaming: the text comes in pieces, and the last event
-// brings the whole response.
+// brings the whole response. BEFORE: those that come before anything the model writes.
+const BEFORE = new Set<unknown>(['response.created', 'response.in_progress', 'response.queued'])
 const LAST = new Set<unknown>(['response.completed', 'response.incomplete', 'response.failed'])
 function partsOf(): Parts {
   let text = ''
+  let begun = false
   let whole: unknown
   return {
-    hear: ({ delta, response, type }) => {
+    hear: ({ code, delta, response, type }) => {
       if (type === 'response.output_text.delta') {
         text += piece(delta)
       } else if (LAST.has(type)) {
         whole = response
+        return 'last'
+      } else if (type === 'error') {
+        return failedWith(code, begun)
       }
+      begun ||= !BEFORE.has(type)
+      return 'more'
     },
     said: () => text,
     whole: () => whole

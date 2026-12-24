@@ -957,7 +957,122 @@ const thought = (part: Record<string, unknown>) => ({
   choices: [{ delta: { reasoning_details: [part] }, index: 0 }],
 });
 
+// How each says it failed once a 200 is out.
+const openaiFails = (code: string) => ({ code, message: KEY, type: "error" });
+const anthropicFails = (type: string) => ({
+  error: { message: KEY, type },
+  type: "error",
+});
+const geminiFails = (code: string) => ({
+  error: { code, message: KEY },
+  event_type: "error",
+});
+
 describe("an answer in parts", () => {
+  it("fails as it would have whole when its provider says so before it began", async () => {
+    const cases: [KeyProvider, (code: string) => unknown, string, number][] = [
+      ["anthropic", anthropicFails, "overloaded_error", 529],
+      ["anthropic", anthropicFails, "api_error", 500],
+      ["anthropic", anthropicFails, "rate_limit_error", 429],
+      ["anthropic", anthropicFails, "timeout_error", 504],
+      ["openai", openaiFails, "rate_limit_exceeded", 429],
+      ["openai", openaiFails, "server_error", 500],
+      ["gemini", geminiFails, "service_unavailable", 503],
+      ["gemini", geminiFails, "too_many_requests", 429],
+      ["gemini", geminiFails, "gateway_timeout", 504],
+    ];
+    for (const [provider, failing, code, status] of cases) {
+      const whole = await serving(provider, () => ({
+        json: async () => ({}),
+        status,
+      })).ask();
+      const events = partsSay(provider, { text: WORDS });
+      const early = await streaming(provider, [events[0], failing(code)]);
+      await expect(early.hear()).resolves.toStrictEqual(whole);
+      // Once it began, nobody knows what it used.
+      const late = await streaming(provider, [
+        ...events.slice(0, -2),
+        failing(code),
+      ]);
+      await expect(late.hear()).resolves.toStrictEqual({
+        ok: false,
+        reason: "unavailable",
+      });
+    }
+  });
+
+  it("is whole at its last event, whatever becomes of the connection", async () => {
+    for (const provider of ["anthropic", "gemini", "openai"] as const) {
+      const url = await reaching((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        // It never ends.
+        res.write(
+          partsSay(provider, { text: WORDS })
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join("")
+        );
+      });
+      const { ask } = serving(
+        provider,
+        async ({ body, headers }) =>
+          await fetchTransport(url, {
+            body: JSON.stringify(body),
+            headers,
+            method: "POST",
+            signal: AbortSignal.timeout(20_000),
+          })
+      );
+      await expect(ask({ wrote: () => {} })).resolves.toStrictEqual({
+        cut: false,
+        ok: true,
+        text: WORDS,
+        tokens: 22,
+      });
+    }
+  });
+
+  it("leaves usage unknown when only its start was counted", async () => {
+    const { hear } = await streaming(
+      "anthropic",
+      partsSay("anthropic", { text: WORDS }).map((event) =>
+        isRecord(event) && event.type === "message_delta"
+          ? { delta: event.delta, type: event.type }
+          : event
+      )
+    );
+    await expect(hear()).resolves.toStrictEqual({
+      cut: false,
+      ok: true,
+      text: WORDS,
+    });
+  });
+
+  it("keeps apart calls that share a place, and arguments that come whole", async () => {
+    const calls = (id: string, page: string) => ({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { function: { arguments: { page }, name: WIKI.name }, id },
+            ],
+          },
+        },
+      ],
+    });
+    const { hear } = await streaming("zai", [
+      calls("call_1", "Fruit"),
+      calls("call_2", "Açaí"),
+      { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+    ]);
+    await expect(hear({ tools: [WIKI] })).resolves.toMatchObject({
+      calls: [
+        { arguments: '{"page":"Fruit"}', name: WIKI.name },
+        { arguments: '{"page":"Açaí"}', name: WIKI.name },
+      ],
+      ok: true,
+    });
+  });
+
   it("is read the same wherever its bytes are cut", async () => {
     const bytes = Buffer.from(
       ': hi\r\nevent: x\r\ndata: {"a":\r\ndata: "é"}\r\n\r\ndata:[1]\r\n\r\ndata: [DONE]\r\n\r\ndata: 2\r\n\r\n'
