@@ -808,6 +808,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Someone who isn't in the channel reads nothing there.
       await narrowed([second], []);
       await expect(why()).resolves.toBe("cuida das vendas");
+      // Until a team of theirs has it.
+      const team = [
+        "INSERT INTO teams (id, name, created_at, updated_at) VALUES ('shop', 'Loja', 1, 1)",
+        `INSERT INTO team_people (team_id, person_id, added_at) VALUES ('shop', '${narrow.id}', 1)`,
+        `INSERT INTO team_channels (team_id, conversation_id, granted_at) VALUES ('shop', '${id}', 1)`,
+      ];
+      await sql.query(team.join(";"));
+      await expect(why()).resolves.toBeNull();
+      await sql.query("DELETE FROM teams WHERE id = 'shop'");
     });
 
     it("calls no agent when the AI says the message is for none", async () => {
