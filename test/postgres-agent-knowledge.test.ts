@@ -1296,9 +1296,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(bodies).toHaveLength(2)
   })
 
-  it('refuses unoffered and parallel calls without forwarding their results', async () => {
+  it('refuses an unoffered call, and calls that share an id, without forwarding their results', async () => {
     const { ask } = await setup('scribe', 'read')
-    steps.push(() => read('docs_list', { folder: null }), () => [read('wiki_index'), read('wiki_index')])
+    const twice = read('wiki_index')
+    steps.push(() => read('docs_list', { folder: null }), () => [twice, twice])
     for (let i = 0; i < 2; i++) expect(await ask()).toMatchObject({ status: 'failed', reason: 'incomplete' })
     expect(bodies).toHaveLength(2)
   })

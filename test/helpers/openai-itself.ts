@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { isRecord } from "../../src/core/ai/service";
-import { ProviderItself } from "./provider-itself";
+import { APART, ProviderItself } from "./provider-itself";
 import type { Asked } from "./provider-itself";
 
 // Settings a workspace sends, in TOML: its own, and what it requires.
@@ -94,7 +94,51 @@ function answers(res: ServerResponse, text: string): void {
   res.end();
 }
 
+// Says something of its work, and then the answer a part at a time.
+async function writes(
+  res: ServerResponse,
+  parts: readonly string[]
+): Promise<void> {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const say = (type: string, more: object): void => {
+    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
+  };
+  say("response.created", { response: { id: "resp_1" } });
+  for (const [at, [phase, said]] of [
+    ["commentary", ["Looking"]] as const,
+    ["final_answer", parts] as const,
+  ].entries()) {
+    const item = { id: `msg_${at}`, phase, role: "assistant", type: "message" };
+    const where = { item_id: item.id, output_index: at };
+    say("response.output_item.added", {
+      item: { ...item, content: [] },
+      output_index: at,
+    });
+    for (const delta of said) {
+      say("response.output_text.delta", { ...where, content_index: 0, delta });
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await delay(APART);
+    }
+    say("response.output_item.done", {
+      item: {
+        ...item,
+        content: [{ text: said.join(""), type: "output_text" }],
+      },
+      output_index: at,
+    });
+  }
+  say("response.completed", {
+    response: {
+      id: "resp_1",
+      usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
+    },
+  });
+  res.end();
+}
+
 export class FakeOpenAi extends ProviderItself {
+  // The parts it writes its answer in. Unset: whole.
+  parts: readonly string[] | undefined;
   workspace: Workspace = {};
   // Where it answers for the account's workspace.
   backend = "https://chatgpt.com";
@@ -166,7 +210,11 @@ export class FakeOpenAi extends ProviderItself {
         return;
       }
       if (this.refuses === 0) {
-        answers(res, "Hi!");
+        if (this.parts === undefined) {
+          answers(res, "Hi!");
+        } else {
+          await writes(res, this.parts);
+        }
         return;
       }
       this.refuses -= 1;

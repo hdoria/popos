@@ -8,7 +8,7 @@
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -201,6 +201,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     const inTest = new URL(owner.url()).hash
     await owner.locator('button.topbar__name').click()
     await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
+    await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await owner.getByText('Em teste. Só estas pessoas veem este agente.').waitFor()
     await shot(owner, 'owner-agent-testing-page-1280')
     await owner.goto(`${url()}/${inTest}`)
@@ -244,28 +245,35 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.goto(`${url()}/${geral}`)
     await owner.locator(FIELD).waitFor()
 
-    // The look folds in the agent's settings.
+    // Its gear opens its page, and the look unfolds under its face. What is not saved lasts through another screen and a
+    // reload, and goes away when discarded.
     const lia = owner.locator('.agent-row', { hasText: 'Lia' })
+    const profile = owner.locator('.agent-page')
+    const unsaved = owner.locator('.agent-page__save')
+    const nameOf = owner.getByLabel('Nome', { exact: true })
     await lia.hover()
     await lia.locator('.agent-row__gear').click()
-    const editor = owner.locator('.agent-editor')
-    await editor.getByRole('button', { name: 'Trocar', exact: true }).click()
-    // Esc closes only the look: the dialog stays, and the page behind hears nothing. The simulated DOM of the other
-    // tests doesn't order the capture phase, so only a real browser tells.
-    await owner.evaluate(() => {
-      document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          document.body.classList.add('heard-esc')
-        }
-      })
-    })
-    await owner.keyboard.press('Escape')
-    await editor.locator('.agent-look-open').waitFor({ state: 'detached' })
-    await expect(editor.isVisible()).resolves.toBeTruthy()
-    await expect(owner.locator('body.heard-esc').count()).resolves.toBe(0)
-    await owner.keyboard.press('Escape')
-    await editor.waitFor({ state: 'detached' })
-    await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('Lia')
+    await owner.getByRole('tab', { name: 'Perfil' }).click()
+    await profile.locator('textarea').waitFor()
+    await shot(owner, 'owner-agent-page-profile-1280')
+    await owner.getByRole('button', { name: 'Mudar a aparência' }).click()
+    await owner.locator('.agent-hero__look .swatch.c-rose').click()
+    await nameOf.fill('Lia Rascunho')
+    await unsaved.getByText('Mudanças não salvas').waitFor()
+    await shot(owner, 'owner-agent-page-look-1280')
+    await expect.poll(() => owner.locator('.sidebar').innerText()).not.toContain('Lia Rascunho')
+    await owner.goto(`${url()}/${geral}`)
+    await owner.locator(FIELD).waitFor()
+    await lia.hover()
+    await lia.locator('.agent-row__gear').click()
+    await owner.reload()
+    await unsaved.waitFor()
+    await expect(nameOf.inputValue()).resolves.toBe('Lia Rascunho')
+    await unsaved.getByRole('button', { name: 'Descartar' }).click()
+    await unsaved.waitFor({ state: 'detached' })
+    await expect(nameOf.inputValue()).resolves.toBe('Lia')
+    await owner.goto(`${url()}/${geral}`)
+    await owner.locator(FIELD).waitFor()
 
     // The member, on a phone, hears of it live: no way to edit it, and never its instructions.
     const draft = 'Rascunho do canal @li'
@@ -313,6 +321,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     for (const label of ['Ajustes de Lia', 'Configurações de Lia']) expect(await member.getByRole('button', { name: label }).count(), label).toBe(0)
     await say(member, 'Oi Lia, me responde devagar')
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
+    await member.locator('.reply-rows .steps__now', { hasText: 'Pensando' }).waitFor()
+    await member.locator('.reply-rows .avatar').waitFor()
     await shot(member, 'member-dm-writing-390')
     // Reload on a different conversation. The sidebar should show the waiting agent without opening its DM.
     await drawer(member)
@@ -327,7 +337,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
-    await member.locator('.agent-status').waitFor({ state: 'detached' })
+    await member.locator('.reply-rows .msg').waitFor({ state: 'detached' })
     expect(await fits(member)).toBe(true)
     await shot(member, 'member-dm-answered-390')
 
@@ -372,7 +382,25 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.sidebar').getByText('geral', { exact: true }).click()
     await owner.locator(FIELD).fill('@li')
     await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
-    await say(owner, '@lia qual o resumo de hoje?')
+    rmSync(join(data, 'allow-reply'))
+    await say(owner, '@lia qual o resumo de hoje? Responde devagar')
+    // The answer goes to a thread of its own: until then the channel shows who is at work, and the thread too once open.
+    const atWork = owner.locator('.messages .reply-rows .msg', { hasText: 'Pensando' })
+    await atWork.locator('.avatar').waitFor()
+    await shot(owner, 'owner-channel-writing-1280')
+    // On a phone what it is doing keeps its words, with the buttons under it.
+    await owner.setViewportSize({ width: 390, height: 844 })
+    await shot(owner, 'owner-channel-writing-390')
+    const words = await atWork.locator('.steps__now').evaluate((e) => [e.scrollWidth, e.clientWidth])
+    expect(words[0]).toBeLessThanOrEqual(words[1] ?? 0)
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await owner.setViewportSize({ width: 1280, height: 800 })
+    await atWork.getByRole('button', { name: 'Ver thread' }).click()
+    await owner.locator('.side-panel--thread .reply-rows .msg').waitFor()
+    await expect(owner.locator('.reply-rows .msg').count()).resolves.toBe(1)
+    await shot(owner, 'owner-thread-writing-1280')
+    await owner.keyboard.press('Escape')
+    writeFileSync(join(data, 'allow-reply'), '')
     const answered = async (page: Page, read = async (): Promise<void> => {}) => {
       // The sender sees the response card, another reader sees the thread link.
       await page.locator(page === owner ? '.thread-reply__main' : 'button.thread-link').click()
@@ -396,11 +424,12 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     // The owner renames it, from its gear: the member's page follows.
     await owner.locator('.agent-row', { hasText: 'Lia' }).hover()
     await owner.locator('.agent-row', { hasText: 'Lia' }).locator('.agent-row__gear').click()
-    await editor.waitFor()
-    expect(await editor.locator('textarea').inputValue()).toBe(SECRET)
-    await editor.locator('input').first().fill('Lia Nova')
-    await editor.getByRole('button', { name: 'Salvar' }).click()
-    await editor.waitFor({ state: 'detached' })
+    await profile.waitFor()
+    expect(await profile.locator('textarea').inputValue()).toBe(SECRET)
+    await nameOf.fill('Lia Nova')
+    await unsaved.getByRole('button', { name: 'Salvar' }).click()
+    await unsaved.waitFor({ state: 'detached' })
+    await owner.getByText('Salvo', { exact: true }).waitFor()
     await drawer(member)
     await expect.poll(() => member.locator('.sidebar').innerText()).toContain('Lia Nova')
     await member.keyboard.press('Escape')
@@ -410,13 +439,27 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
     await owner.locator('button.topbar__name').click()
     await owner.getByRole('dialog').getByRole('button', { name: 'Ver perfil completo' }).click()
-    const profile = owner.locator('.agent-page')
+    await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
     await profile.locator('.agent-page__people li').first().waitFor()
     expect(new URL(owner.url()).hash).toMatch(/^#\/agent\//u)
     await owner.reload()
+    await owner.getByRole('tab', { name: 'Pessoas' }).click()
     await profile.locator('.agent-page__people li').first().waitFor()
-    await shot(owner, 'owner-agent-page-1280')
+    await shot(owner, 'owner-agent-page-people-1280')
+    await owner.getByRole('tab', { name: 'Canais e skills' }).click()
+    await shot(owner, 'owner-agent-page-channels-1280')
+    await owner.getByRole('tab', { name: 'Ferramentas e documentos' }).click()
+    await shot(owner, 'owner-agent-page-tools-1280')
+    // The wiki is switched among the documents, and saved with the rest.
+    await profile.getByRole('switch').click()
+    await unsaved.getByRole('button', { name: 'Salvar' }).click()
+    await unsaved.waitFor({ state: 'detached' })
+    await expect(profile.getByRole('switch').getAttribute('aria-checked')).resolves.toBe('true')
+    await owner.getByRole('tab', { name: 'Perfil' }).click()
+    await owner.emulateMedia({ colorScheme: 'dark' })
+    await shot(owner, 'owner-agent-page-dark-1280')
+    await owner.emulateMedia({ colorScheme: 'light' })
     // The same address says nothing to someone who doesn't manage agents.
     const other = await member.context().newPage()
     await other.goto(`${url()}/${new URL(owner.url()).hash}`)
@@ -424,7 +467,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await expect(other.locator('.agent-page').count()).resolves.toBe(0)
     await other.close()
 
-    // On a phone the owner reaches the editor from the DM's top bar, and it fits the screen.
+    // On a phone the owner reaches its page from the DM's top bar, and it fits the screen.
     await owner.setViewportSize({ width: 390, height: 844 })
     await drawer(owner)
     const was = new URL(owner.url()).hash
@@ -432,10 +475,11 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.waitForFunction((h) => location.hash.startsWith('#/c/') && location.hash !== h, was)
     await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
     await owner.getByRole('button', { name: 'Configurações de Lia Nova' }).click()
-    await editor.waitFor()
+    await profile.locator('textarea').fill('Outra instrução')
+    await unsaved.waitFor()
     expect(await fits(owner)).toBe(true)
-    await shot(owner, 'owner-edit-agent-390')
-    await editor.getByRole('button', { name: 'Cancelar' }).click()
+    await shot(owner, 'owner-agent-page-390')
+    await unsaved.getByRole('button', { name: 'Descartar' }).click()
 
     // Both steps of a new agent fit there too, and leaving makes nothing.
     await drawer(owner)
@@ -481,7 +525,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.locator(FIELD).waitFor()
     await owner.locator('.agent-row', { hasText: 'Lia Nova' }).hover()
     await owner.locator('.agent-row__gear').click()
-    await editor.getByRole('button', { name: 'Arquivar', exact: true }).click()
+    await owner.getByRole('button', { name: 'Mais ações' }).click()
+    await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     await member.reload()
@@ -550,7 +595,8 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.locator(FIELD).waitFor()
     await owner.locator('.agent-row', { hasText: 'Lia Nova' }).hover()
     await owner.locator('.agent-row__gear').click()
-    await editor.getByRole('button', { name: 'Arquivar', exact: true }).click()
+    await owner.getByRole('button', { name: 'Mais ações' }).click()
+    await owner.locator('.menu').getByText('Arquivar', { exact: true }).click()
     await owner.getByRole('button', { name: 'Arquivar Lia Nova', exact: true }).click()
     await member.getByText('Agente arquivado. Você ainda pode ler a conversa com Lia Nova.').waitFor()
     await owner.reload()

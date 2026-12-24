@@ -283,6 +283,23 @@ const HOWS: Record<string, () => Promise<unknown>> = {
     }
     return all;
   },
+  // An answer written a part at a time, and what was told of it meanwhile.
+  words: async () => {
+    openai.seed(await ready("one"), "plus");
+    openai.parts = ["Good ", "morning"];
+    const told: string[] = [];
+    const said = await accounts.answer(
+      of("one"),
+      {
+        ...round,
+        wrote: (text) => {
+          told.push(text);
+        },
+      },
+      never
+    );
+    return { said: said.ok ? said.text : said.reason, told };
+  },
   workspace: async () => ({
     address: await call("f", {
       plan: "business",

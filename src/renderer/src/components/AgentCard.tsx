@@ -10,6 +10,7 @@ import { lentComputersOf } from '../lent'
 import { agentById, canDecide, modelById, navigate, openDialog, personName, reportAdmin, useStore, windowless } from '../store'
 import { onPostgres, serves } from '../served'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
+import { openAgentSettings } from './AgentArchive'
 import { talkTo } from './PostgresAgents'
 import { agentChannels, agentNow, cardState, placeCard, scrollMovesAnchor, type AgentNow, type CardOpen, type CardOptions } from '../agent-card'
 import { AgentAvatar, Icon, ago, ownColor } from './ui'
@@ -250,7 +251,7 @@ function AgentCard({ open }: { open: Open }): ReactNode {
         )}
         {/* Only agent managers can open its page. The DM preference below belongs to its participant. */}
         {(!pg || managesAgents(false)) && (
-          <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg && agent.archived ? openDialog({ kind: 'agent-editor', agentId: agent.id }) : navigate({ kind: 'agent', id: agent.id })))}>
+          <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg ? openAgentSettings(agent) : navigate({ kind: 'agent', id: agent.id })))}>
             <Icon name="user" size={13} /> {L('ui.agentCard.viewFullProfile')}
           </button>
         )}
