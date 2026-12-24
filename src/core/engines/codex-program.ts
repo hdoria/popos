@@ -285,6 +285,8 @@ export function codexProgram(bin: () => Promise<string>): PlanProgram {
           }
           return found;
         },
+        said: () => output.said,
+        wrote: round.wrote,
       });
       clearTimeout(held);
       return answer;

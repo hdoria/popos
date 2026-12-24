@@ -61,6 +61,9 @@ export interface ReplyRequest {
   // Told by such a service when this starts to wait for its turn, and when it
   // gets it.
   waits?: (waiting: boolean) => void;
+  // Told the whole text so far as it is written, by a service that says it.
+  // What comes back at the end is the answer, whatever was told.
+  wrote?: (text: string) => void;
 }
 
 export type ServiceFailure = Exclude<

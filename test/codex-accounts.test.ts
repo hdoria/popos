@@ -381,6 +381,40 @@ describe.runIf(unix)("a call to Codex", () => {
     ).resolves.toMatchObject({ ok: true, text: "Hi!" });
   });
 
+  it("tells the words so far, but not what it says while it works or before it asks again", async () => {
+    await signIn(ONE, "one");
+    respond = (_call, n) =>
+      [
+        {
+          broken: "Go",
+          commentary: "Looking",
+          goesOn: true,
+          text: "Good ",
+        },
+        { goesOn: true, text: "morn" },
+      ][n - 1] ?? { text: "ing" };
+    const told: string[] = [];
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          wrote: (words) => {
+            told.push(words);
+          },
+        },
+        never
+      )
+    ).resolves.toMatchObject({ ok: true, text: "Good morning" });
+    expect(told).toStrictEqual([
+      "Go",
+      "",
+      "Good ",
+      "Good morn",
+      "Good morning",
+    ]);
+  });
+
   it("answers one call at a time for an account, and others meanwhile", async () => {
     await signIn(ONE, "one");
     await signIn(TWO, "two");
