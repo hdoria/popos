@@ -231,6 +231,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { attempt } = await ai.accounts.signIn(owner, id);
         return await give({ attempt, id }, code);
       };
+      // Who asks here is not its person (test/postgres-ai-audience.test.ts).
+      const forEveryone = async (id: string): Promise<string> => {
+        await ai.accounts.setAudience(owner, { audience: "everyone", id });
+        return id;
+      };
       const connect = async (name: string): Promise<string> => {
         const { id, signIn: started } = await ai.accounts.connect(owner, {
           name,
@@ -242,7 +247,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             `${GOOD}${name.replaceAll(" ", "-")}`
           )
         ).resolves.toBe("ok");
-        return id;
+        return await forEveryone(id);
       };
       // Codex's is finished at its page.
       const connectCodex = async (name: string): Promise<string> => {
@@ -258,7 +263,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           },
           { timeout: 10_000 }
         );
-        return id;
+        return await forEveryone(id);
       };
       const agent = async (choice: AiChoice | null) =>
         await wired.agents.create(owner, {
@@ -271,14 +276,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await wired.tools.idle();
         await wired.chat.idle();
       };
-      const ask = async (agentId: string, words = "Hello?") => {
-        const dm = await wired.agents.openDm(member, agentId);
+      const ask = async (
+        agentId: string,
+        words = "Hello?",
+        who: string = member
+      ) => {
+        const dm = await wired.agents.openDm(who, agentId);
         await wired.chat.sendMessage(
-          { id: member },
+          { id: who },
           { conversationId: dm.id, text: words }
         );
         await settle();
-        const all = await wired.replies.replies(member, dm.id);
+        const all = await wired.replies.replies(who, dm.id);
         const { rows } = await pool.query<{ text: string }>(
           "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
           [dm.id]
@@ -424,6 +433,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(
         told.map((e) => [e.kind, e.detail?.name].join(" ")).toSorted()
       ).toStrictEqual([
+        "ai.account_audience Claude Hugo",
+        "ai.account_audience Claude Popcode",
         "ai.account_connected Claude Hugo",
         "ai.account_connected Claude Popcode",
         "ai.default ",
@@ -500,7 +511,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     };
 
-    it("leaves a sign-in to whoever started it", async () => {
+    const belongsTo = async (whose: string): Promise<void> => {
+      await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
+    };
+
+    it("leaves a sign-in to the account's person", async () => {
       const s = await server();
       const { accounts } = s.ai;
       await besideOwner(async () => {
@@ -513,32 +528,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // The other sees that it goes on, not its page, and can't end it, take
         // its place or finish it with a code of their own.
         const theirs = { attempt: "another", id };
-        await expect(accounts.signInNow(member, theirs)).resolves.toBeNull();
+        await expect(
+          refusal(accounts.signInNow(member, { attempt, id }))
+        ).resolves.toBe(L("core.ai.accountNotYours"));
+        await expect(accounts.signInNow(owner, theirs)).resolves.toBeNull();
         await accounts.cancel(member, theirs);
         await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
-          L("core.ai.accountBusy")
+          L("core.ai.accountNotYours")
         );
         await expect(
           refusal(accounts.finish(member, { ...theirs, code: `${GOOD}theirs` }))
-        ).resolves.toBe(L("core.ai.accountCode"));
+        ).resolves.toBe(L("core.ai.accountNotYours"));
         await expect(s.give({ attempt, id }, `${GOOD}mine`)).resolves.toBe(
           "ok"
         );
         await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
 
-        // Once it is over, anyone who runs the installation may start one, and
-        // whoever started it may start again.
-        const other = await accounts.signIn(member, id);
-        await s.waits(id, other.attempt, member);
-        const again = await accounts.signIn(member, id);
+        // Its person may start again in place of one under way.
+        const other = await accounts.signIn(owner, id);
+        await s.waits(id, other.attempt);
+        const again = await accounts.signIn(owner, id);
         await expect(
-          s.give({ attempt: again.attempt, id }, `${GOOD}other`, member)
+          s.give({ attempt: again.attempt, id }, `${GOOD}other`)
         ).resolves.toBe("ok");
       });
     }, 60_000);
 
     // The code to type at OpenAI's page would sign another person's plan in.
-    it("shows Codex's code to whoever started the sign-in alone", async () => {
+    it("shows Codex's code to the account's person alone", async () => {
       const s = await server();
       const { accounts } = s.ai;
       const ana = new Person();
@@ -551,10 +568,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { attempt } = signIn;
         await s.waits(id, attempt);
         const theirs = { attempt: "another", id };
-        await expect(accounts.signInNow(member, theirs)).resolves.toBeNull();
+        await expect(
+          refusal(accounts.signInNow(member, { attempt, id }))
+        ).resolves.toBe(L("core.ai.accountNotYours"));
+        await expect(accounts.signInNow(owner, theirs)).resolves.toBeNull();
         await accounts.cancel(member, theirs);
         await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
-          L("core.ai.accountBusy")
+          L("core.ai.accountNotYours")
         );
         ana.acts("codex");
         await vi.waitFor(
@@ -600,7 +620,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `UPDATE people SET reactivated_at = ${Date.now() + 3_600_000} WHERE id = $1`,
       ]) {
         await besideOwner(async () => {
+          await belongsTo(member);
           await expect(meanwhile(change)).resolves.toBe("not-allowed");
+          await belongsTo(owner);
         });
         // Nothing of theirs is left, and the account answers as it did.
         expect(signIns(folder)).toBe(1);
@@ -643,7 +665,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const closed = accounts.cancel(owner, { attempt: signIn.attempt, id });
       await besideOwner(async () => {
         await expect(refusal(accounts.signIn(member, id))).resolves.toBe(
-          L("core.ai.accountBusy")
+          L("core.ai.accountNotYours")
         );
       });
       // Nor by the same code given twice.
@@ -661,7 +683,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         accounts: [{ name: "Claude Hugo", state: "ready" }],
       });
       const agent = await s.agent(through(id));
-      await expect(s.ask(agent.id)).resolves.toMatchObject({
+      await expect(s.ask(agent.id, "Hello?", owner)).resolves.toMatchObject({
         said: "from first",
       });
     }, 60_000);
@@ -781,7 +803,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           .filter((e) => e.kind.startsWith("ai."))
           .map((e) => e.kind)
           .toSorted()
-      ).toStrictEqual(["ai.account_connected", "ai.default"]);
+      ).toStrictEqual([
+        "ai.account_audience",
+        "ai.account_connected",
+        "ai.default",
+      ]);
       await expect(everything(sql)).resolves.not.toContain("ana@example.com");
 
       // What was at stake when they started went while they were at the page:
@@ -1350,6 +1376,95 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("says how a ChatGPT account stands to its person alone, and never opens it for anyone else", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const account = await s.connectCodex("Codex Popcode");
+      await accounts.setAudience(owner, { audience: "owner", id: account });
+      const agent = await s.agent({
+        account,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      let opened = 0;
+      opens = () => {
+        opened += 1;
+        return "said";
+      };
+      const both = async () => {
+        const before = opened;
+        const theirs = await s.ask(agent.id);
+        expect(opened).toBe(before);
+        const { reason, said } = await s.ask(agent.id, "Hello?", owner);
+        return [theirs.reason, theirs.said, reason ?? said];
+      };
+      const refused = ["account-private", L("core.agentNotes.accountPrivate")];
+
+      runsWith = { requirements: { features: { hooks: true } } };
+      await expect(both()).resolves.toStrictEqual([
+        ...refused,
+        "account-managed",
+      ]);
+      runsWith = { signedIn: false };
+      await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
+      await expect(states(sql)).resolves.toStrictEqual([
+        { status: "signed-out" },
+      ]);
+      await expect(both()).resolves.toStrictEqual([...refused, "signed-out"]);
+
+      // Another sign-in is as private as the one before.
+      runsWith = {};
+      person = () => "again";
+      const { attempt } = await accounts.signIn(owner, account);
+      await vi.waitFor(async () => {
+        const its = { attempt, id: account };
+        const now = await accounts.signInNow(owner, its);
+        expect(now?.state).toBe("done");
+      });
+      await expect(both()).resolves.toStrictEqual([...refused, "from again"]);
+    }, 60_000);
+
+    it("ends a reply at once when its account is narrowed, and lets Codex keep the sign-in it was renewing", async () => {
+      const s = await server();
+      const account = await s.connectCodex("Codex Popcode");
+      const agent = await s.agent({
+        account,
+        model: "gpt-6.2-sol",
+        provider: "openai",
+      });
+      const reached = new Gate();
+      const gate = new Gate();
+      opens = async () => {
+        reached.open();
+        await gate.passed();
+        return "renews" as const;
+      };
+      const asked = s.ask(agent.id);
+      await reached.passed();
+      await s.ai.accounts.setAudience(owner, {
+        audience: "owner",
+        id: account,
+      });
+      await expect(asked).resolves.toMatchObject({
+        reason: "account-private",
+        said: L("core.agentNotes.accountPrivate"),
+      });
+      const folder = inForce(path.join(dir, "ai-accounts", account));
+      expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe("codex");
+      gate.open();
+      await vi.waitFor(() => {
+        expect(readFileSync(`${folder}/auth.json`, "utf-8")).toBe(
+          "codex renewed"
+        );
+      });
+      opens = () => "said";
+      expect(codex.calls).toHaveLength(0);
+      await expect(states(sql)).resolves.toStrictEqual([{ status: "ready" }]);
+      await expect(s.ask(agent.id, "Hello?", owner)).resolves.toMatchObject({
+        said: "from codex renewed",
+      });
+    }, 60_000);
+
     it("sends nothing its person lost, or changed, while it waited", async () => {
       const s = await server();
       const id = await s.connect("Claude Hugo");
@@ -1451,9 +1566,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(after.ai.settings(owner)).resolves.toMatchObject({
         accounts: [{ name: "Claude Hugo", state: "signed-out" }],
       });
-      await expect(after.ask(agent.id)).resolves.toMatchObject({
-        reason: "signed-out",
-      });
+      await expect(after.ask(agent.id, "Hello?", owner)).resolves.toMatchObject(
+        {
+          reason: "signed-out",
+        }
+      );
     }, 60_000);
 
     it("migrates an installation with agents, changing nothing they do", async () => {

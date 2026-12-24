@@ -217,6 +217,7 @@ describe.runIf(unix)("a call to Codex", () => {
       "chatgpt.com@collector.example:443",
       "chatgpt-com.example:443",
       "notchatgpt.com:443",
+      "a.b.chatgpt.com:443",
       "127.0.0.1:443",
       "chatgpt.com:80",
       "chatgpt.com",

@@ -27,11 +27,24 @@ export const SIGN_IN_CODE = { max: 2048 } as const;
 // limit, until it renews.
 export type AiAccountState = "ready" | "limited" | "signed-out";
 
+// Whom an account answers: the person who signed in to it, or everyone who may
+// talk to an agent that uses it. Only that person chooses everyone.
+export const AI_AUDIENCES = ["owner", "everyone"] as const;
+export type AiAudience = (typeof AI_AUDIENCES)[number];
+
+export const isAiAudience = (v: unknown): v is AiAudience =>
+  (AI_AUDIENCES as readonly unknown[]).includes(v);
+
 export interface AiAccount {
   id: string;
   provider: PlanProvider;
   name: string;
   state: AiAccountState;
+  // Whether it is the reader's own, and whose it is.
+  mine: boolean;
+  owner: string;
+  // Whom it answers now. nobody: its person's account here is suspended.
+  answers: AiAudience | "nobody";
   // Someone is signing in to it now.
   signingIn: boolean;
   // When a limited one renews, if the program said.
@@ -53,9 +66,10 @@ export const ofCompany = (a: Pick<AiAccount, "plan" | "provider">): boolean =>
   a.provider === "anthropic" && COMPANY_PLANS.has(a.plan);
 
 // What whoever manages agents picks from.
+// Never whose an account is.
 export type AiAccountOption = Pick<
   AiAccount,
-  "id" | "name" | "provider" | "state"
+  "answers" | "id" | "mine" | "name" | "provider" | "state"
 >;
 
 // preparing: the program is on its way, starting, or checking a code. waiting:

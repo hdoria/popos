@@ -93,11 +93,11 @@ The owner and administrators connect Claude and ChatGPT subscriptions in **Peopl
 2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code or Codex, before it shows the page.
 3. For Claude, paste the code the page shows and finish. For ChatGPT, type on the page the code the dialog shows. The dialog closes by itself.
 
-Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude apply and that they may have access to the conversations.
+Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
 
 ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
-There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers. An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
+There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs.
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
 - **The account's e-mail address** reaches the model of a Claude account, because Claude Code itself puts it in every request. Codex tells its model nothing of the account. The address isn't in the database or on the page. For both, the server adds that such details belong to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
@@ -105,12 +105,46 @@ There can be several accounts. Each is listed with its state: signing in, ready,
 - **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. The process can't start another one, nor signal the server or another account's program. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Agents don't change accounts by themselves.
 - **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays. When the provider only fails to renew it for a moment, the reply ends as `unavailable` and the account stays ready.
-- **A ChatGPT workspace that sets how Codex runs** overrides what the server asks of it. ChatGPT Business, Enterprise and Edu workspaces can do that. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. When Codex can't tell, nothing is sent either and the reply ends as `unavailable`. The same check at the end of a sign-in refuses the account there. Codex reaches only OpenAI's own names, through a proxy inside the server, because it would go to an address the workspace names before it says that it was given one. An account whose workspace sets nothing works as a personal one.
+- **A ChatGPT workspace that sets how Codex runs**, as Business, Enterprise and Edu ones can, overrides what the server asks of the program. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. When Codex can't tell, nothing is sent either and the reply ends as `unavailable`. The same check at the end of a sign-in refuses the account there. Codex reaches only OpenAI's own names, through a proxy inside the server, because it would go to an address the workspace names before it says that it was given one. An account whose workspace sets nothing works as a personal one.
 - **A Claude Team or Enterprise administrator** can send [settings](https://code.claude.com/docs/en/server-managed-settings) that Claude Code obeys over what the server asks of it. The account answers all the same. Those settings can send its conversations and its credential to another address, answer in the model's place, or keep the account from answering. They can't reach another account, the server's key or its database password. A command they name (a hook, `apiKeyHelper`) never runs here, so a company's rule written as a command doesn't apply, and an account that needs `apiKeyHelper` to sign in doesn't answer. [What was accepted and why](adr/0012-assinaturas.md#no-claude).
-- **A sign-in under way** belongs to the person who started it. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. If the server itself stops before that, the account also keeps the one it had, and the new one's folder is deleted by the next start, without signing out with the provider. The audit says when one could not be recorded.
+- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. If the server itself stops before that, the account also keeps the one it had, and the new one's folder is deleted by the next start, without signing out with the provider. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, `outlet.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table and `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts and adds `account-managed` to the reasons of a reply. The audit records who connected, signed in to and removed an account, and a sign-in that was undone.
+### Whom a subscription answers
+
+A subscription belongs to the person who signed in to it, and starts out answering only them. In **Subscriptions**, that person can choose **Everyone who talks to the agent**, after a notice about the plan, the provider's rules and, for Claude, the account's email, which Claude Code sends to the model with every answer.
+
+| | The account's person | Another administrator, or the owner |
+| --- | --- | --- |
+| Let it answer everyone | while they run the installation | no |
+| Sign in to it again, see the page or the code | while they run the installation | no |
+| Make it answer only its person | yes | yes |
+| Remove the account | yes | yes |
+
+Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
+
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. Other people's messages may be in the context.
+
+| What needs the model | Who asked |
+| --- | --- |
+| A message in a DM, an @ in a channel, a new try, a continuation | Whoever wrote the message or tried again |
+| Summaries, a wiki page, a question about documents | Whoever clicked |
+| Where to file a document that arrives | Whoever added it |
+| A [routine](postgres-routines.md) | Both the person it runs for and the last one to save it. An account that answers only its person needs both to be them |
+
+Approving an action calls no model.
+
+Anyone else gets a refusal. In a conversation the reply ends as `account-private`, with a note from the agent. It says neither whose account it is, nor its name, plan or state. Agents don't change accounts by themselves. The agent's editor and the installation's default warn when the account answers only one person.
+
+An account answers only while its person is here:
+
+- **Suspended**, it answers nobody. The sign-in stays. When they are [reactivated](postgres-suspension.md), it answers only them.
+- **No longer an administrator**, it answers only them. Made an administrator again, they choose again whether it answers everyone.
+- **Removed, or gone by their own choice**, the account goes too: it is signed out of and its folder is deleted.
+
+Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
+
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, `outlet.ts`, and `claude-` and `codex-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, adding `account-managed` to the reasons of a reply, and `0060_ai_account_audience.sql` adds whose an account is and whom it answers. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
@@ -277,7 +311,7 @@ Subscriptions have theirs, with stand-ins for Claude Code and Codex. The second 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts
 CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts
-POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-web-ai-accounts-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-ai-audience.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 
 For the web server and the browser, build first and run the PostgreSQL proofs. The browser test needs Chromium from the lockfile's Playwright.

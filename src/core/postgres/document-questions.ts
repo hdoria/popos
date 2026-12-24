@@ -8,7 +8,7 @@ import { permissionsIn, shareAdministration } from './administration'
 import { excerpts, stillReadable, type Excerpt } from './document-excerpts'
 import { shareDocsLock } from './documents'
 import type { AiServices, AiSource } from './ai-services'
-import { aiServices, serviceOrRefuse } from './ai-services'
+import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import type { ReplyOutcome } from './openai-responses'
 import { Refusal } from './refusal'
@@ -84,7 +84,7 @@ export class DocumentQuestions {
         await authorize(c, person)
         const used = await excerpts(c, person, p)
         if (!used.length) return
-        const service = await serviceOrRefuse(this.services, drizzleOn(c))
+        const service = await serviceOrRefuse(this.services, drizzleOn(c), person)
         const text = JSON.stringify({ question, excerpts: used.map(({ doc, text }, i) => ({ n: i + 1, name: doc.name, text })) })
         const response = service.reply({
           instructions: L('core.docsBrain.youAnswerQuestionsAboutA'),
@@ -100,6 +100,7 @@ export class DocumentQuestions {
       if (!started) return missing()
       const reply = await started.response
       if (!reply) return failed()
+      refuseUnanswered(reply)
       const answer = answerFrom(reply, started.used)
       // Any excerpt might have influenced the result, including one the provider did not cite.
       return await transaction(this.pool, async c => {

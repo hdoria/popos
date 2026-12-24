@@ -103,8 +103,10 @@ export type ReplyFailure =
   | 'program-missing'
   // Its workspace sets how the program runs, so it can't be used here.
   | 'account-managed'
+  // That subscription doesn't answer whoever asked.
+  | 'account-private'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private']
 
 // What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
 // was sent, or how.
@@ -124,7 +126,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'signed-out': 'core.agentNotes.signedOut',
   'plan-limit': 'core.agentNotes.planLimit',
   'program-missing': 'core.agentNotes.programMissing',
-  'account-managed': 'core.agentNotes.accountManaged'
+  'account-managed': 'core.agentNotes.accountManaged',
+  'account-private': 'core.agentNotes.accountPrivate'
 }
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.

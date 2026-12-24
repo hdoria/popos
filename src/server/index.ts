@@ -791,7 +791,7 @@ try {
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
-  servePeople(postgresChat, pool, pairing)
+  servePeople(postgresChat, pool, pairing, service.accounts)
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
