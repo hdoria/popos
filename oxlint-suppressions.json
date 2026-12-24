@@ -10558,7 +10558,7 @@
   },
   "src/core/postgres/people.ts": {
     "curly": {
-      "count": 17
+      "count": 16
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -10567,7 +10567,7 @@
       "count": 7
     },
     "prefer-destructuring": {
-      "count": 4
+      "count": 3
     },
     "require-await": {
       "count": 2

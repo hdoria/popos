@@ -178,7 +178,7 @@ At most 3,000 sign-in codes and invites go out in an hour. Past that, the log sa
 
 ## Signing in with the company's account
 
-The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
+The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. Whoever was invited can accept the invite with it. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
 
 1. In **Pessoas e papéis** (People and roles), under **Entrada pela empresa** (Company sign-in), choose **Conectar provedor** and copy the return address. It is `https://<your address>/sign-in/company/callback`, built from `TUCANO_URL`.
 2. In the provider, create a web application and register that address in it.
@@ -191,6 +191,8 @@ The owner can connect the company's identity provider, any that speaks OpenID Co
 | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`, with the tenant's id and not `common` |
 | Okta | `https://<your org>.okta.com` |
 
+- **An invite made for an email** takes only an account whose email the provider says it checked (the `email_verified` claim), and that email becomes the person's here. They can start from the invite's link or from the sign-in page. An invite without an email takes any account of whoever has its link, unless the provider says it checked an email that is already someone's here. The invite's own form, with only a name, still works.
+- Microsoft Entra ID usually doesn't send `email_verified`. Make those invites without an email and send their link, or let people link the account after they are in.
 - **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
 - Whoever runs the provider can sign in as anyone who linked an account.
 - Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.

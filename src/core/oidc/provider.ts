@@ -4,12 +4,15 @@
 // anything in the database or answers a browser.
 //
 // The provider is told apart by its issuer, and the person by its `sub`: the
-// email or name it also says is only for showing.
+// email or name it also says finds no one, and is for showing and for picking an
+// invite (../postgres/company-invites.ts).
 import { createHash, randomBytes } from "node:crypto";
 
 import { createLocalJWKSet, jwtVerify } from "jose";
 import type { JSONWebKeySet, JWTPayload } from "jose";
 
+import { signInEmail } from "../../shared/sign-in-email";
+import { MAX_NAME } from "../people-rules";
 import { reachFrom } from "../remote-mcp/reach";
 import type { RemoteFetch } from "../remote-mcp/reach";
 import { OidcError, oidcError } from "./problem";
@@ -31,6 +34,11 @@ export interface Departure {
 export interface CompanyIdentity {
   // The email or name the provider shows it by, when it says one.
   account?: string;
+  // Only an address the provider says it checked, written as people sign in
+  // with it here: whom an invite is for is told by it (../postgres/company-invites.ts).
+  email?: string;
+  // What the person is called there: a first guess, for them to change.
+  name?: string;
   subject: string;
 }
 
@@ -198,22 +206,25 @@ function refusedKind(status: number, said: unknown): OidcError {
   return new OidcError(status === 401 ? "client" : "protocol");
 }
 
-// What the provider calls the account, for people to read. An address it
-// doesn't vouch for may be anyone's, typed by whoever has the account there.
+// On one line, and of a length to show.
+const shown = (value: unknown, longest: number): string =>
+  typeof value === "string"
+    ? value
+        .replaceAll(/[\p{C}\s]+/gu, " ")
+        .trim()
+        .slice(0, longest)
+    : "";
+
+// An address the provider doesn't vouch for may be anyone's, typed by whoever
+// has the account there. Only its own `true` counts: some send the word, or
+// nothing at all.
+const vouched = (claims: JWTPayload): unknown =>
+  claims.email_verified === true ? claims.email : undefined;
+
+// What the provider calls the account, for people to read.
 const accountIn = (claims: JWTPayload): string | undefined =>
-  [
-    claims.email_verified === true ? claims.email : undefined,
-    claims.preferred_username,
-    claims.name,
-  ]
-    .map((v) =>
-      typeof v === "string"
-        ? v
-            .replaceAll(/[\p{C}\s]+/gu, " ")
-            .trim()
-            .slice(0, LONGEST_ACCOUNT)
-        : ""
-    )
+  [vouched(claims), claims.preferred_username, claims.name]
+    .map((v) => shown(v, LONGEST_ACCOUNT))
     .find((v) => v !== "");
 
 const isKeySet = (value: unknown): value is JSONWebKeySet =>
@@ -343,7 +354,14 @@ export class OidcProviders {
       throw new OidcError("untrusted");
     }
     const account = accountIn(claims);
-    return { subject: sub, ...(account === undefined ? {} : { account }) };
+    const email = signInEmail(vouched(claims));
+    const name = shown(claims.name, MAX_NAME);
+    return {
+      subject: sub,
+      ...(account === undefined ? {} : { account }),
+      ...(email === undefined ? {} : { email }),
+      ...(name === "" ? {} : { name }),
+    };
   }
 
   private async trade(

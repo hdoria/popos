@@ -1,5 +1,5 @@
-// The invites that let someone in now, by the email they were made for, in the
-// caller's transaction. By its code, one is opened in people.ts.
+// The invites that let someone in now, by the email they were made for or by
+// their own id, in the caller's transaction.
 import type { PoolClient } from "pg";
 
 import type { PersonAccess, Role } from "../../shared/types";
@@ -8,6 +8,8 @@ import { emailTaken } from "./person-emails";
 
 export interface InviteRow {
   hash: string;
+  // Whom it was made for, when whoever made it said so.
+  email: string | null;
   role: Exclude<Role, "owner">;
   name: string | null;
   about: string;
@@ -18,8 +20,8 @@ export interface InviteRow {
   expires_at: string;
 }
 
-export const INVITE_COLUMNS =
-  "hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at";
+const INVITE_COLUMNS =
+  "hash, email, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at";
 
 async function firstValid(
   c: PoolClient,
@@ -29,6 +31,21 @@ async function firstValid(
     return invite;
   }
   return await firstValid(c, older);
+}
+
+// One by its id, the hash of its code. `spend` holds it until the end.
+export async function openInviteById(
+  c: PoolClient,
+  id: string,
+  now: number,
+  spend = false
+): Promise<InviteRow | undefined> {
+  const { rows } = await c.query<InviteRow>(
+    `SELECT ${INVITE_COLUMNS} FROM invites
+      WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2${spend ? " FOR UPDATE" : ""}`,
+    [id, now]
+  );
+  return await firstValid(c, rows);
 }
 
 // The newest one made for this email: of two from the same millisecond, the one
