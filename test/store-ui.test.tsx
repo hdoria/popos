@@ -531,20 +531,19 @@ describe('the switch for routines that arrive on', () => {
 })
 
 describe('the ways into the store', () => {
-  const row = (): Element | undefined => all('.sidebar .nav-item').find((r) => r.querySelector('.nav-item__label')?.textContent === 'Loja')
+  const row = (): Element | undefined => all('.rail__item').find((r) => r.querySelector('.rail__label')?.textContent === 'Loja')
 
-  it('has a row in the sidebar after Operação that opens it, new until it is opened once', async () => {
+  it('has a place in the rail after Operação that opens it, new until it is opened once', async () => {
     await draw(<Sidebar />, { agents: [agent('a1', 'lia')], conversations: [{ id: 'c1', kind: 'channel', name: 'geral', members: ['a1'] }] })
-    // The Tuca's row comes apart (he heads the agents): of the others, the Loja is the last.
-    const labels = all('.sidebar .top-row .nav-item__label').map((x) => x.textContent).filter((l) => l !== 'Tuca')
+    const labels = all('.rail__row .rail__label').map((x) => x.textContent)
     expect(labels.slice(-2)).toEqual(['Operação', 'Loja'])
-    expect(row()!.querySelector('.nav-item__new')!.textContent).toBe('NOVO')
+    expect(row()!.querySelector('.rail__new')!.textContent).toBe('NOVO')
     await click(row()!)
     expect(navigate).toHaveBeenCalledWith({ kind: 'store' })
     await draw(<Sidebar />, { agents: [agent('a1', 'lia')], view: { kind: 'store', item: TEAM } })
     expect(row()!.className).toContain('is-active') // lit on any of its pages
     await draw(<Sidebar />, { agents: [agent('a1', 'lia')], view: { kind: 'board' } })
-    expect(row()!.querySelector('.nav-item__new')).toBeNull()
+    expect(row()!.querySelector('.rail__new')).toBeNull()
   })
 
   it('can be taken out of the sidebar and brought back like the other top items, and is on the settings list', async () => {

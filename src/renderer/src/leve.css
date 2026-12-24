@@ -1,7 +1,9 @@
 /* ---------- Leve (components/leve) ----------
    The simple face: the system font, white cards with a soft shadow on a warm page, the Tucano's
    orange for the one thing to do, and the team's own colors for what they did. Light and dark. */
+/* Leve has no rail of icons: its sidebar starts at the window's edge. */
 .lv {
+  --rail-w: 0px;
   --lv-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'Inter Variable', system-ui, sans-serif;
   --lv-round: ui-rounded, 'SF Pro Rounded', -apple-system, system-ui, sans-serif;
   --lv-bg: #f4f1eb;

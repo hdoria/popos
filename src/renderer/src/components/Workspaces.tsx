@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import type { DesktopPlaces } from '../../../shared/servers'
-import { amAdmin, amOwner, getState, navigate, openDialog, peoplePageServed, shortcut, teamMode, updateSettings, useStore, windowless, type State } from '../store'
+import { amAdmin, amOwner, getState, navigate, openDialog, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
 import { useServers } from './Servers'
 import { useSidebarParts } from './Missions'
@@ -65,8 +65,8 @@ function connectorsHint(s: State): string {
 
 // The workspace's name at the top of the sidebar opens this menu: the workspaces (switch, create,
 // manage), pausing the agents, and the missions when they were hidden. The theme and what shows in
-// the sidebar live in Configurações › Aparência; Conectores and Configurações sit at the sidebar's
-// foot (SidebarFoot), where people look for them.
+// the sidebar live in Configurações › Aparência; Conectores sits at the sidebar's foot (SidebarFoot)
+// and Configurações at the rail's (Rail.tsx), where people look for them.
 // `leve`: Leve's sidebar, where the workspace and the person are one card. `face` goes on the
 // workspace's mark, `who` under its name, and `me` opens the menu (it is handed what closes it).
 export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNode; me: (close: () => void) => ReactNode } } = {}): ReactNode {
@@ -270,18 +270,17 @@ export function SidebarParts(): ReactNode {
 }
 
 // The sidebar's foot: Conectores by name (it's what a new person needs to find) with what needs them
-// there, the Cofre under it (what the agents may reach outside, both), and Configurações as the gear
-// everyone looks for in this corner.
+// there, and the Cofre under it (what the agents may reach outside, both). Configurações is the gear at
+// the rail's foot (Rail.tsx), beside them.
 export function SidebarFoot(): ReactNode {
-  const platform = useStore((s) => s.platform)
   const hint = useStore(connectorsHint)
   const onConnectors = useStore((s) => s.view?.kind === 'connectors')
   const onVault = useStore((s) => s.view?.kind === 'vault')
-  const onSettings = useStore((s) => s.view?.kind === 'settings')
-  const onPeople = useStore((s) => s.view?.kind === 'people')
   const parts = useSidebarParts()
   const fresh = parts.fresh('connectors')
   const onFeedback = useStore((s) => s.dialog?.kind === 'feedback')
+  // None served, no foot: its line and padding go too (`.sidebar__foot:empty`).
+  if (!serves('sendFeedback') && !serves('connectorCatalog') && !serves('vaultKeys')) { return null }
   return (
     <div className="sidebar__foot-rows">
       {/* Always in sight, for everyone: the way to tell us something. */}
@@ -299,26 +298,12 @@ export function SidebarFoot(): ReactNode {
           {hint ? <span className="ws-dot" aria-label={hint} /> : fresh ? <span className="nav-item__new">{L('ui.workspaces.new')}</span> : null}
         </button>
       )}
-    <div className="sidebar__tools">
       {serves('vaultKeys') && (
         <button className={`sidebar__tool ${onVault ? 'is-active' : ''}`} onClick={() => navigate({ kind: 'vault' })}>
           <Icon name="key" size={15} />
           <span className="grow">{L('ui.workspaces.vault')}</span>
         </button>
       )}
-      {serves('updateSettings') ? (
-        <button className={`icon-btn sidebar__gear ${onSettings ? 'is-active' : ''}`} title={L('ui.workspaces.settingsShortcut', { shortcut: shortcut(platform, ',') })} aria-label={L('ui.workspaces.settings')} onClick={() => navigate({ kind: 'settings' })}>
-          <Icon name="gear" size={16} />
-        </button>
-      ) : (
-        // On PostgreSQL, where the whole settings aren't served: the people, their roles and my theme.
-        peoplePageServed() && (
-          <button className={`icon-btn sidebar__gear ${onPeople ? 'is-active' : ''}`} title={L('ui.peopleRoles.title')} aria-label={L('ui.peopleRoles.title')} onClick={() => navigate({ kind: 'people' })}>
-            <Icon name="gear" size={16} />
-          </button>
-        )
-      )}
-    </div>
     </div>
   )
 }

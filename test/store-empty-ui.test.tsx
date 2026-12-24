@@ -98,7 +98,7 @@ describe('an empty Loja', () => {
 
   it('has no row in the sidebar, not even among the ones taken out', async () => {
     await draw(<Sidebar />)
-    expect(texts('.sidebar .top-row .nav-item__label')).not.toContain('Loja')
+    expect(texts('.rail__row .rail__label')).not.toContain('Loja')
     expect(document.querySelector('.sidebar .icon')).toBeTruthy() // the sidebar did draw
     await draw(<Sidebar />, { settings: { sidebarHidden: ['store', 'board'] } as Settings })
     expect(document.body.textContent).toContain('1 escondido') // the Quadro, and only it
@@ -148,7 +148,7 @@ describe('the Loja with what the app ships', () => {
     catalog.items = catalog.real
     expect(STORE.length).toBeGreaterThan(0)
     await draw(<Sidebar />)
-    expect(texts('.sidebar .top-row .nav-item__label')).toContain('Loja')
+    expect(texts('.rail__row .rail__label')).toContain('Loja')
     await draw(<SidebarParts />)
     expect(texts('.sidebar-parts__item').some((t) => t.includes('Loja'))).toBe(true)
     expect(pages()).toContain('Loja')
