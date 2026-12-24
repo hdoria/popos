@@ -187,6 +187,19 @@
   max-width: 420px;
   text-align: center;
 }
+.agent-first--questions {
+  display: grid;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 460px;
+  padding: 0 20px;
+}
+.agent-first--questions .btn {
+  height: auto;
+  min-height: 40px;
+  padding: 9px 16px;
+  white-space: normal;
+}
 .agent-first__places {
   display: flex;
   flex-wrap: wrap;

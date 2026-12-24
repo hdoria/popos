@@ -462,6 +462,9 @@ export const NEEDS: Record<Method, Need> = {
   setMyTyping: 'anyone',
   webPush: 'anyone',
   setWebPush: 'anyone',
+  // PostgreSQL only, which answers nothing but to the owner.
+  firstSetup: 'anyone',
+  putOffFirstSetup: 'anyone',
   setWorkspacePicture: 'admin',
   leave: 'anyone', // one's own access (the owner is refused in the core)
   setTelegramToken: 'owner', // the phone is the owner's

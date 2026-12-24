@@ -1,0 +1,122 @@
+/* The owner's first minutes on a new installation (components/FirstSetup.tsx). */
+.first-setup {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: calc(env(safe-area-inset-top) + 32px) 24px
+    calc(env(safe-area-inset-bottom) + 24px);
+  background: var(--bg);
+  color: var(--text);
+}
+.first-setup__card {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 480px);
+  margin: auto;
+}
+.first-setup__card > * {
+  animation: first-setup-in var(--duration-fast) var(--ease-smooth-out) both;
+}
+@keyframes first-setup-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.first-setup__dots {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 28px;
+}
+.first-setup__dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border-strong, var(--border));
+}
+.first-setup__dots i.is-now {
+  width: 20px;
+  background: var(--accent);
+}
+.first-setup__face {
+  margin-bottom: 16px;
+}
+.first-setup h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+/* It takes the focus only to be read out. */
+.first-setup h1:focus {
+  outline: none;
+}
+.first-setup__lead {
+  margin: 8px 0 20px;
+  color: var(--text-2);
+}
+.first-setup__options {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.first-setup__option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  cursor: pointer;
+}
+.first-setup__option:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.first-setup__option:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.first-setup__option input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.first-setup__option input:focus-visible {
+  outline: none;
+}
+.first-setup__option strong {
+  display: block;
+  font-weight: 600;
+}
+.first-setup__option b {
+  font-weight: 600;
+  color: var(--text);
+}
+.first-setup__name {
+  margin: 20px 0 0;
+}
+.first-setup__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 28px;
+}
+@media (max-width: 640px) {
+  .first-setup__card {
+    margin: 0 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .first-setup__card > * {
+    animation: none;
+  }
+}
