@@ -156,6 +156,7 @@ export const AUDIT_KINDS = [
   'agent.deleted',
   'agent.paused',
   'agent.resumed',
+  'agent.proposal',
   'person.joined',
   'person.removed',
   'person.suspended',

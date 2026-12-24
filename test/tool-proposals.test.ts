@@ -1,20 +1,36 @@
-// The channel an agent proposes, without a database (src/shared/tool-approvals.ts): the tool as the Responses API takes
-// it, what a structured call may say about the channel, what the card reads, and what the agent is told became of it.
+// The channel and the to-do an agent proposes, without a database (src/shared/tool-approvals.ts): each tool as the
+// Responses API takes it, what a structured call may say, what the card reads, and what the agent is told became of it.
 import { describe, expect, it } from "vitest";
 
 import type { ProposalStatus } from "../src/shared/tool-approvals";
 import {
+  momentOf,
   outcomeLine,
+  proposalNote,
   proposalOf,
   proposalView,
   TOOL_LIMITS,
   TOOL_SPECS,
+  toolSpecs,
 } from "../src/shared/tool-approvals";
+import { MAX_TASK_NOTES, MAX_TASK_TITLE } from "../src/shared/types";
 
 const read = (args: unknown): ReturnType<typeof proposalOf> =>
   proposalOf(
     [{ arguments: JSON.stringify(args), name: "create_channel" }],
     ["create_channel"]
+  );
+// The topic a call proposes, none being empty.
+const topicOf = (args: unknown): string | undefined => {
+  const proposal = read(args);
+  return proposal?.tool === "create_channel"
+    ? (proposal.args.topic ?? "")
+    : undefined;
+};
+const readTask = (args: unknown): ReturnType<typeof proposalOf> =>
+  proposalOf(
+    [{ arguments: JSON.stringify(args), name: "create_task" }],
+    ["create_channel", "create_task"]
   );
 const view = (
   status: ProposalStatus,
@@ -69,7 +85,7 @@ describe("the channel an agent proposes", () => {
       ["Go ❤\uFE0F\u200D🔥", "Go ❤\uFE0F\u200D🔥"],
       [`Dates${"\u200C\u200D".repeat(50)} here`, "Dates\u200C here"],
     ]) {
-      expect(read({ name: "Launch", topic })?.args.topic).toBe(kept);
+      expect(topicOf({ name: "Launch", topic })).toBe(kept);
     }
     for (const topic of [null, "", " \n ", "\u200D", "\u3164", "null"]) {
       expect(read({ name: "Launch", topic })?.args).toStrictEqual({
@@ -82,8 +98,8 @@ describe("the channel an agent proposes", () => {
 
   it("cuts a long topic, which the person reads before approving", () => {
     const longest = "🚀".repeat(TOOL_LIMITS.channelTopic / 2);
-    expect(read({ name: "Launch", topic: longest })?.args.topic).toBe(longest);
-    expect(read({ name: "Launch", topic: `${longest}x` })?.args.topic).toBe(
+    expect(topicOf({ name: "Launch", topic: longest })).toBe(longest);
+    expect(topicOf({ name: "Launch", topic: `${longest}x` })).toBe(
       `${"🚀".repeat(TOOL_LIMITS.channelTopic / 2 - 1)}…`
     );
   });
@@ -123,6 +139,159 @@ describe("the channel an agent proposes", () => {
       "failed",
     ] as const) {
       expect(told(status)).toMatch(/^#launch: .+ Nothing was created\.$/u);
+    }
+  });
+});
+
+const taskView = (
+  status: ProposalStatus,
+  more: { notes?: string; due?: string; byAgent?: true } = {}
+): ReturnType<typeof proposalView> =>
+  proposalView(
+    {
+      args: { title: 'Call "Ana"', ...more },
+      channelId: null,
+      createdAt: 1,
+      decidedAt: status === "pending" ? null : 5,
+      expiresAt: 10,
+      id: "p2",
+      status,
+      tool: "create_task",
+    },
+    5
+  );
+
+const became = (status: ProposalStatus): string | undefined => {
+  const proposal = taskView(status);
+  return proposal.tool === "create_task" ? outcomeLine(proposal) : undefined;
+};
+
+describe("the to-do an agent proposes", () => {
+  it("is asked for with every property required, and says which day it is", () => {
+    expect(TOOL_SPECS.create_task).toMatchObject({
+      parameters: {
+        additionalProperties: false,
+        required: ["title", "notes", "due", "agent_does_it"],
+      },
+      strict: true,
+    });
+    const now = new Date(2026, 11, 24, 23, 30).getTime();
+    const [channel, task] = toolSpecs(["create_channel", "create_task"], now);
+    expect(channel).toStrictEqual(TOOL_SPECS.create_channel);
+    expect(task?.description).toContain("Today is Thursday, 2026-12-24.");
+    expect(TOOL_SPECS.create_task.description).not.toContain("Today");
+  });
+
+  it("carries what the board would keep, with nothing hidden in it", () => {
+    expect(
+      readTask({
+        agent_does_it: true,
+        due: "2027-02-28",
+        notes: "\r\nBring:\r\n\t- the contract\u0000\u2028- a pen\u200B \n",
+        title: "  Call\n the \u202Esupplier ",
+      })
+    ).toStrictEqual({
+      args: {
+        byAgent: true,
+        due: "2027-02-28",
+        notes: "Bring:\n - the contract \n- a pen",
+        title: "Call the supplier",
+      },
+      tool: "create_task",
+    });
+    // Nothing said, in any of the ways a service writes it.
+    for (const none of [null, "", "null", undefined]) {
+      expect(
+        readTask({
+          agent_does_it: false,
+          due: none,
+          notes: none,
+          title: "Call",
+        })
+      ).toStrictEqual({ args: { title: "Call" }, tool: "create_task" });
+    }
+    expect(readTask({ title: "Call" })?.args).toStrictEqual({ title: "Call" });
+  });
+
+  it("cuts what passes the limits of the board, which the person reads before approving", () => {
+    const args = readTask({
+      notes: "n".repeat(MAX_TASK_NOTES + 1),
+      title: "t".repeat(MAX_TASK_TITLE + 1),
+    })?.args;
+    expect(args).toStrictEqual({
+      notes: `${"n".repeat(MAX_TASK_NOTES - 1)}…`,
+      title: `${"t".repeat(MAX_TASK_TITLE - 1)}…`,
+    });
+  });
+
+  it("proposes nothing without a title, with a day that isn't one or with anything else in it", () => {
+    for (const args of [
+      {},
+      { title: " \n " },
+      { title: null },
+      { title: 7 },
+      { notes: ["a"], title: "Call" },
+      { due: "2026-02-30", title: "Call" },
+      { due: "2026-13-01", title: "Call" },
+      { due: "tomorrow", title: "Call" },
+      { due: "2026-12-24T10:00:00Z", title: "Call" },
+      { due: 1_800_000_000_000, title: "Call" },
+      { due: "1969-12-31", title: "Call" },
+      { agent_does_it: "yes", title: "Call" },
+      { owner: "ana", title: "Call" },
+    ]) {
+      expect(readTask(args)).toBeUndefined();
+    }
+    // One call only, and only of a tool that was offered.
+    const call = { arguments: '{"title":"Call"}', name: "create_task" };
+    expect(proposalOf([call], ["create_channel"])).toBeUndefined();
+    expect(proposalOf([call, call], ["create_task"])).toBeUndefined();
+  });
+
+  it("is due on that same day from Hawaii to New Zealand", () => {
+    const at = momentOf("2027-01-15");
+    for (const timeZone of [
+      "Pacific/Honolulu",
+      "America/Sao_Paulo",
+      "UTC",
+      "Asia/Tokyo",
+      "Pacific/Auckland",
+    ]) {
+      expect(new Date(at).toLocaleDateString("sv-SE", { timeZone })).toBe(
+        "2027-01-15"
+      );
+    }
+  });
+
+  it("shows whole on the card, and names nothing of it where others read", () => {
+    const more = { byAgent: true, due: "2027-01-15", notes: "a\nb" } as const;
+    expect(taskView("pending", more)).toMatchObject({
+      ...more,
+      state: "pending",
+      title: 'Call "Ana"',
+      tool: "create_task",
+    });
+    const proposal = {
+      args: { title: "Call Ana", ...more },
+      tool: "create_task",
+    } as const;
+    expect(proposalNote(proposal, true)).toContain("Call Ana");
+    expect(proposalNote(proposal, false)).not.toContain("Ana");
+  });
+
+  it("tells the agent how it ended, and that only an approved one was created", () => {
+    expect(became("done")).toBe(
+      String.raw`To-do "Call \"Ana\"": they approved it and it went to their board.`
+    );
+    expect(became("failed")).toContain("their board is full");
+    for (const status of [
+      "pending",
+      "refused",
+      "expired",
+      "revoked",
+      "failed",
+    ] as const) {
+      expect(became(status)).toMatch(/^To-do .+ Nothing was created\.$/u);
     }
   });
 });

@@ -1,5 +1,5 @@
 // The caller holds the administration lock and has checked who may remove or purge.
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
@@ -54,12 +54,12 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(messageReceipts).where(eq(messageReceipts.personId, id))
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
-  // In channels the private direction for a retry goes, and what they were asked to approve in a service, whose
-  // arguments only they could read. Published answers stay.
+  // In channels the private direction for a retry goes, and what they were asked to approve in a service or for their
+  // board, whose words only they could read. Published answers stay.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'service_propose')))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))
