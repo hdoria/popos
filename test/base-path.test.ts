@@ -3,14 +3,17 @@
 // stays in the folder. At the root nothing changes. Every name and address here is made up.
 import { once } from "node:events";
 import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { EmailSignIn } from "../src/core/postgres/email-sign-in";
 import {
   brandAt,
   brandIndex,
+  DEFAULT_PAGE_BRAND,
   loadServerBrand,
   webManifest,
 } from "../src/server/brand";
@@ -19,6 +22,8 @@ import { Doors } from "../src/server/guard";
 import { cookieFor, pairPost } from "../src/server/pair-http";
 import type { PairDoor } from "../src/server/pair-http";
 import { invitePage } from "../src/server/people";
+import { signInPost } from "../src/server/sign-in-http";
+import type { SignInDoor } from "../src/server/sign-in-http";
 import { ACCESS_SHIM } from "../src/server/web-shim";
 import { basePath, folderOf } from "../src/shared/base-path";
 import { readPublicBrand } from "../src/shared/brand";
@@ -40,21 +45,14 @@ const branded = (): ServerBrand => {
   };
 };
 
-// What POST /pair answers a browser whose code is good, behind a proxy with HTTPS.
-const paired = async (base?: string): Promise<Response> => {
-  const door: PairDoor = {
-    codes: {
-      peek: () => ({ person: null }),
-      spend: () => ({ madeAt: 1, person: null }),
-    },
-    doors: new Doors(),
-    mint: async () => "key-1",
-    nameOf: () => "Ana",
-    owner: () => "Ana",
-    ...(base === undefined ? {} : { base }),
-  };
+// What a door answers a browser's form, behind a proxy with HTTPS.
+const posted = async (
+  path: string,
+  fields: Record<string, string>,
+  answer: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+): Promise<Response> => {
   const server = createServer((req, res) => {
-    void pairPost(door, req, res, "10.0.0.1");
+    void answer(req, res);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -64,8 +62,8 @@ const paired = async (base?: string): Promise<Response> => {
   }
   const at = `http://127.0.0.1:${address.port}`;
   try {
-    return await fetch(`${at}/pair`, {
-      body: new URLSearchParams({ code: "one" }).toString(),
+    return await fetch(`${at}${path}`, {
+      body: new URLSearchParams(fields).toString(),
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         origin: at,
@@ -78,6 +76,44 @@ const paired = async (base?: string): Promise<Response> => {
     server.closeAllConnections();
     server.close();
   }
+};
+
+// POST /pair, with a one-time code that is good.
+const paired = async (base: string): Promise<Response> => {
+  const door: PairDoor = {
+    base,
+    codes: {
+      peek: () => ({ person: null }),
+      spend: () => ({ madeAt: 1, person: null }),
+    },
+    doors: new Doors(),
+    mint: async () => "key-1",
+    nameOf: () => "Ana",
+    owner: () => "Ana",
+  };
+  return await posted("/pair", { code: "one" }, async (req, res) => {
+    await pairPost(door, req, res, "10.0.0.1");
+  });
+};
+
+// POST /sign-in, with a code by email that is good. The database is replaced.
+const signedIn = async (base: string): Promise<Response> => {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the three calls of this door are replaced below
+  const emails = Object.create(EmailSignIn.prototype) as EmailSignIn;
+  vi.spyOn(emails, "flow").mockResolvedValue(undefined);
+  vi.spyOn(emails, "use").mockResolvedValue({ key: "key-2", status: "in" });
+  vi.spyOn(emails, "remember").mockResolvedValue("known-1");
+  const fields = { code: "123456", do: "code" };
+  return await posted("/sign-in", fields, async (req, res) => {
+    const door: SignInDoor = {
+      base,
+      brand: DEFAULT_PAGE_BRAND,
+      company: false,
+      emails,
+      langOf: () => "en",
+    };
+    await signInPost({ door, ip: "10.0.0.1", req, res });
+  });
 };
 
 // The picture a page shows when its access ends, for this address of the icon.
@@ -120,8 +156,15 @@ describe("the folder of a server's address", () => {
     expect(basePath("acme.example")).toBe("/");
   });
 
+  it("is the root for the addresses that always worked, with slashes at the end or no https:// before the port", () => {
+    expect(basePath("https://acme.example//")).toBe("/");
+    expect(basePath("acme.example:8443")).toBe("/");
+    expect(basePath("localhost:7337")).toBe("/");
+    expect(basePath("https://acme.example/os//")).toBe("/os/");
+  });
+
   it("refuses what could leave the cookie, the header or the page it goes into", () => {
-    for (const path of ["/a;b", "/a,b", "//evil.example", "/a%22b", "/a.b"]) {
+    for (const path of ["/a;b", "/a,b", "//evil.example", "/a%22b", "/v1.2"]) {
       expect(() => basePath(`https://acme.example${path}`)).toThrow(
         /TUCANO_URL/u
       );
@@ -144,12 +187,24 @@ describe("what the browser keeps", () => {
     expect(inFolder.headers.get("set-cookie")).toMatch(
       /^tucano=key-1; HttpOnly; SameSite=Lax; Path=\/os\/; Max-Age=\d+; Secure$/u
     );
-    const atRoot = await paired();
+    const atRoot = await paired("/");
     expect(atRoot.status).toBe(302);
     expect(atRoot.headers.get("location")).toBe("/");
     expect(atRoot.headers.get("set-cookie")).toContain("; Path=/; ");
-    expect(cookieFor({ headers: {} }, "k")).toContain("; Path=/; ");
+    expect(cookieFor({ headers: {} }, "k", "/")).toContain("; Path=/; ");
   });
+
+  it.each(["/", "/os/"])(
+    "so is the cookie of a sign-in by email, in %s",
+    async (base) => {
+      const answer = await signedIn(base);
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get("location")).toBe("./");
+      const [key] = answer.headers.getSetCookie();
+      expect(key).toMatch(/^tucano=key-2; HttpOnly; SameSite=Lax; /u);
+      expect(key).toContain(`; Path=${base}; `);
+    }
+  );
 
   it("the web app opens and stays in the folder", () => {
     const manifest: unknown = JSON.parse(

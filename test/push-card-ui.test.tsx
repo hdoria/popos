@@ -9,12 +9,16 @@ import { L } from "../src/shared/lang";
 import type { PushLevel } from "../src/shared/push";
 import type { Params } from "../src/shared/rpc";
 
+// The folder the page is in, and its server's.
+const HERE = "https://acme.example/os/";
+
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 Object.assign(document, { oninput: null });
 Object.assign(window, {
   isSecureContext: true,
+  location: new URL(HERE),
   tucano: { onNavigate() {}, viewing() {} },
 });
 Object.assign(globalThis, {
@@ -64,6 +68,8 @@ const held = (now: { key: string; serial: number }) => ({
   },
 });
 const registration = {
+  // Another system's, at the root of the same address, when it isn't this page's folder.
+  scope: HERE,
   pushManager: {
     getSubscription: async () => {
       await Promise.resolve();
@@ -86,9 +92,10 @@ const worker = {
     return registered ? registration : undefined;
   },
   ready: Promise.resolve(registration),
-  register: vi.fn<(path: string) => Promise<void>>(async () => {
+  register: vi.fn<(path: string) => Promise<typeof registration>>(async () => {
     await Promise.resolve();
     registered = true;
+    return registration;
   }),
 };
 const browser = (has: boolean, userAgent = "Chrome", secure = true): void => {
@@ -145,6 +152,7 @@ beforeEach(() => {
   answer = "granted";
   subscription = null;
   registered = false;
+  registration.scope = HERE;
   kept = "off";
   set.mockReset().mockResolvedValue(undefined);
   unsubscribed.mockReset();
@@ -291,6 +299,21 @@ describe("on opening the app", () => {
     await refreshPush();
     expect(unsubscribed).toHaveBeenCalledExactlyOnceWith(90);
     expect(set).not.toHaveBeenCalled();
+  });
+
+  // Beside another system: where this server has no worker yet, the browser answers with the root's.
+  it("leaves alone what another system at the root of the address is told of", async () => {
+    permission = "granted";
+    registered = true;
+    registration.scope = "https://acme.example/";
+    subscription = { key: OTHER, serial: 93 };
+    await refreshPush();
+    expect(set).not.toHaveBeenCalled();
+    kept = "mine";
+    await show();
+    await choose(OFF);
+    expect(set).toHaveBeenCalledExactlyOnceWith({ level: "off" });
+    expect(unsubscribed).not.toHaveBeenCalled();
   });
 
   it("tells the server the address the browser has now", async () => {

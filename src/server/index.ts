@@ -73,8 +73,7 @@ import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
 import { basePath } from '../shared/base-path'
-import { TUCANO_SCHEME } from '../shared/identity'
-import { inviteLink, type PairingLink, pairingLink } from '../shared/servers'
+import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
@@ -197,8 +196,10 @@ if (process.argv[2] === 'pair') {
   const person = await personHere(database, asked).catch(refuseToStart)
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
-  console.log(pairingLink({ origin: publicUrl, code }))
-  console.log(`${publicUrl}/?code=${code}\nOn a phone, in the Tucano app: ${pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME)}`)
+  const { browser, link, phone } = pairingLinks(publicUrl, code)
+  // In a folder of an address, only the browser gets there.
+  const lines = [link, browser, phone === undefined ? undefined : `On a phone, in the Tucano app: ${phone}`]
+  console.log(lines.filter((line) => line !== undefined).join('\n'))
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -352,7 +353,7 @@ async function companyOffered(): Promise<boolean> {
   }
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
+const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -390,7 +391,7 @@ function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
   if (!company || !isCompanyPath(url.pathname)) {
     return false
   }
-  const door = { brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
+  const door = { base: brand.base, brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
   companySignIn({ ...visit, door }).catch(unavailable(req, res))
   return true
 }
@@ -523,7 +524,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
 // asked for it, when it is for someone else.
 function pairing(personId: string, minutes?: number, by?: string): PairingLink {
   const { code, expiresAt } = pairCodes.make(personId, minutes, by)
-  return { code, link: pairingLink({ origin: publicUrl, code }), phone: pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME), browser: `${publicUrl}/?code=${code}`, expiresAt }
+  return { code, expiresAt, ...pairingLinks(publicUrl, code) }
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices

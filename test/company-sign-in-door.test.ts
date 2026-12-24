@@ -28,9 +28,12 @@ const comeBack = vi.spyOn(company, "back");
 
 // How long the database takes to say whose browser it is.
 let lookup = 0;
+// The folder the server answers in.
+let base = "/";
 const server = createServer((req, res) => {
   void companySignIn({
     door: {
+      base,
       brand: DEFAULT_PAGE_BRAND,
       company,
       doors,
@@ -66,6 +69,7 @@ const waiting = (statuses: number[]): number =>
   statuses.filter((status) => status === 429).length;
 
 beforeEach(async () => {
+  base = "/";
   doors = new Doors();
   comeBack.mockReset();
   await new Promise<void>((resolve) => {
@@ -103,3 +107,25 @@ test("doesn't hold it against an address that the provider is down", async () =>
   expect(waiting(await burst(1))).toBe(0);
   expect(comeBack).toHaveBeenCalledTimes(31);
 });
+
+test.each(["/", "/os/"])(
+  "keeps the key of who came in for the folder %s alone",
+  async (folder) => {
+    base = folder;
+    lookup = 0;
+    comeBack.mockResolvedValue({ key: "key-3", status: "in" });
+    const at = server.address();
+    if (at === null || typeof at === "string") {
+      throw new Error("the server is not listening");
+    }
+    const answer = await fetch(
+      `http://127.0.0.1:${at.port}${COMPANY_CALLBACK}`,
+      { redirect: "manual" }
+    );
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("location")).toBe("../../");
+    const [key] = answer.headers.getSetCookie();
+    expect(key).toMatch(/^tucano=key-3; HttpOnly; SameSite=Lax; /u);
+    expect(key).toContain(`; Path=${folder}; `);
+  }
+);

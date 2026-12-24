@@ -6,13 +6,15 @@
 const FOLDER = /^\/(?:[A-Za-z0-9_-]+\/)*$/u;
 
 // Always starts and ends with "/". Throws on an address with anything but plain folder names in it:
-// it goes into a cookie, a header and a page. Without an address, the root.
+// it goes into a cookie, a header and a page. Without an http(s) address, the root: "localhost:7337"
+// reads as a scheme and a path, and its port is no folder.
 export function basePath(publicUrl: string | undefined): string {
-  if (publicUrl === undefined || !URL.canParse(publicUrl)) {
+  const url = publicUrl === undefined ? null : URL.parse(publicUrl);
+  if (url === null || !/^https?:$/u.test(url.protocol)) {
     return "/";
   }
-  const { pathname } = new URL(publicUrl);
-  const folder = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  const { pathname } = url;
+  const folder = `${pathname.replace(/\/+$/u, "")}/`;
   if (!FOLDER.test(folder)) {
     throw new Error(
       `TUCANO_URL: ${pathname} may only have letters, numbers, "-" and "_" in its folders`
