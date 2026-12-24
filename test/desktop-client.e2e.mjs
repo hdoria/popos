@@ -47,7 +47,7 @@ const handler = (req, res) => {
     if (signsOut) {
       ended.add(cookie)
     }
-    res.writeHead(signsOut ? 204 : 404).end()
+    res.writeHead(signsOut ? 204 : 404, signsOut ? { 'x-key-ended': 'yes' } : {}).end()
   })
 }
 let server

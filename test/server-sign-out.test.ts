@@ -14,7 +14,8 @@ import {
   vi,
 } from "vitest";
 
-import { SignOut } from "../src/server/sign-out";
+import { keyEndedBefore, SignOut } from "../src/server/sign-out";
+import { KEY_ENDED } from "../src/shared/sign-out";
 
 const PERSON = "ana";
 const DEVICE = `d_${"a".repeat(43)}`;
@@ -24,12 +25,17 @@ const remove =
   >();
 const closeDevice = vi.fn<(person: string, device: string) => void>();
 let device: string | undefined;
+let isKnown = true;
 let server: Server;
 let origin = "";
 
 beforeAll(async () => {
   const signOut = new SignOut({ remove }, { closeDevice });
   server = createServer((req, res) => {
+    if (!isKnown) {
+      keyEndedBefore(res);
+      return;
+    }
     signOut.handle({ device, personId: PERSON, req, res }).catch(() => {
       res.writeHead(503).end();
     });
@@ -46,6 +52,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   device = DEVICE;
+  isKnown = true;
   remove.mockReset().mockResolvedValue(true);
   closeDevice.mockReset();
 });
@@ -62,20 +69,30 @@ const ask = async (
 ): Promise<Response> => await fetch(`${origin}/sign-out`, { headers, method });
 
 describe("POST /sign-out", () => {
-  it("ends the device that asks, and its open lines, as itself", async () => {
+  it("ends the device that asks, its known browser and its open lines", async () => {
     const answer = await ask({ origin });
     expect(answer.status).toBe(204);
     expect(answer.headers.get("cache-control")).toBe("no-store");
-    expect(remove.mock.calls).toStrictEqual([
-      [PERSON, DEVICE, expect.any(Number), DEVICE],
-    ]);
+    expect(answer.headers.has(KEY_ENDED)).toBeTruthy();
+    // By nobody in particular: taken out "by itself", its browser would still
+    // count as one the person signs in from (known-browsers.ts).
+    expect(remove.mock.calls).toStrictEqual([[PERSON, DEVICE]]);
     expect(closeDevice.mock.calls).toStrictEqual([[PERSON, DEVICE]]);
   });
 
   it("answers the same when another request ended the key first", async () => {
     remove.mockResolvedValue(false);
-    const { status } = await ask();
-    expect(status).toBe(204);
+    const answer = await ask();
+    expect(answer.status).toBe(204);
+    expect(answer.headers.has(KEY_ENDED)).toBeTruthy();
+  });
+
+  it("says so too of a key that opened nothing already", async () => {
+    isKnown = false;
+    const answer = await ask();
+    expect(answer.status).toBe(401);
+    expect(answer.headers.has(KEY_ENDED)).toBeTruthy();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -84,6 +101,7 @@ describe("POST /sign-out", () => {
   ])("refuses with $status, and ends nothing", async (asked) => {
     const answer = await ask(asked.headers, asked.method);
     expect(answer.status).toBe(asked.status);
+    expect(answer.headers.has(KEY_ENDED)).toBeFalsy();
     expect(remove).not.toHaveBeenCalled();
     expect(closeDevice).not.toHaveBeenCalled();
   });
@@ -97,8 +115,9 @@ describe("POST /sign-out", () => {
 
   it("says it failed, and closes nothing, when the database does", async () => {
     remove.mockRejectedValue(new Error("connection lost"));
-    const { status } = await ask();
-    expect(status).toBe(503);
+    const answer = await ask();
+    expect(answer.status).toBe(503);
+    expect(answer.headers.has(KEY_ENDED)).toBeFalsy();
     expect(closeDevice).not.toHaveBeenCalled();
   });
 });

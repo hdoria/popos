@@ -23,6 +23,8 @@ interface Saved {
   token: string // sealed with the system's keychain
   open?: boolean // it was on screen when the app last quit: it comes back there
   node?: boolean // this computer is lent to it: its agents use this computer's terminal, files, browser and apps (core/node-link.ts)
+  // Its key came ready-made in the link, so other devices may use it too: forgetting never ends it there.
+  given?: boolean
 }
 
 // The app's bar above a server's page (the renderer's ServerBar): where to go back. A page that
@@ -85,6 +87,8 @@ export class Servers {
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
   private crashed = new Map<string, number>() // when each server's page last crashed
+  // Waiting for the server's answer to forget it: not opened again meanwhile.
+  private readonly forgetting = new Set<string>()
 
   constructor(private deps: ServersDeps) {}
 
@@ -171,18 +175,16 @@ export class Servers {
     }
     // A one-time code is spent here, after the click, never by opening the link: a key of this
     // computer's own comes back, and it signs in the way the server's token would.
-    let token: string
-    if ('code' in p) {
-      const r = await redeemCode(p.origin, p.code, thisDevice(hostname(), process.platform))
-      if ('error' in r) return r.error
-      token = r.key
-    } else token = p.token
-    return await this.keep(p.origin, token)
+    if (!('code' in p)) {
+      return await this.keep(p.origin, p.token, true)
+    }
+    const r = await redeemCode(p.origin, p.code, thisDevice(hostname(), process.platform))
+    return 'error' in r ? r.error : await this.keep(p.origin, r.key)
   }
 
   // A key of this computer's own at a server (a link's, or signing in by email: door.ts): sealed, and the
-  // server on screen.
-  async keep(origin: string, token: string): Promise<PairResult> {
+  // server on screen. Or a ready-made one, from an old link (given).
+  async keep(origin: string, token: string, given = false): Promise<PairResult> {
     const sealed = this.deps.seal(token)
     if (!sealed) {
       await dialog.showMessageBox({
@@ -199,7 +201,7 @@ export class Servers {
     const id = known?.id ?? randomUUID()
     // Paired again, with a new key: not lent any more. The key could be someone else's (a link someone sent),
     // and the computer would be theirs on that server: the person turns it on again, knowing.
-    this.save([...list.filter((s) => s.origin !== origin), { id, origin, token: sealed, open: true }])
+    this.save([...list.filter((s) => s.origin !== origin), { id, origin, token: sealed, open: true, given: given ? true : undefined }])
     await this.show(id)
     return 'paired'
   }
@@ -207,7 +209,7 @@ export class Servers {
   // A server on screen, in the app's window, over the app; made the first time, kept after.
   async show(id: string): Promise<void> {
     const s = this.list().find((x) => x.id === id)
-    if (!s) return
+    if (!s || this.forgetting.has(id)) return
     let view = this.views.get(id)
     if (!view || view.webContents.isDestroyed()) {
       const made = await this.making(s)
@@ -407,8 +409,10 @@ export class Servers {
       const list = this.list()
       const saved = isKey ? list.find((x) => x.id === s.id) : undefined
       if (saved && this.deps.unseal(saved.token) !== cookie.value) {
-        const token = this.deps.seal(cookie.value) ?? saved.token
-        this.save(list.map((x) => (x.id === s.id ? { ...x, token } : x)))
+        const token = this.deps.seal(cookie.value)
+        if (token !== null) {
+          this.save(list.map((x) => (x.id === s.id ? { ...x, token, given: undefined } : x)))
+        }
       }
     })
   }
@@ -506,17 +510,22 @@ export class Servers {
       defaultId: 1,
       cancelId: 1,
       message: L('main.servers.forgetTheTucanoAtServername', { serverName: serverName(s.origin) }),
-      detail: L('main.servers.onlyThisComputerForgetsThe')
+      detail: L(s.given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
     })
-    if (response !== 0) return false
+    if (response !== 0 || this.forgetting.has(id)) return false
+    this.forgetting.add(id)
     if (this.active === id) this.showLocal()
     this.drop(id)
-    // The latest key: the page may have signed in again while the question was open (follow).
-    const key = this.deps.unseal(this.list().find((x) => x.id === id)?.token ?? s.token)
-    const ended = key === null ? Promise.resolve(false) : signOut(s.origin, key)
-    await session.fromPartition(`persist:server-${id}`).clearStorageData()
-    this.save(this.list().filter((x) => x.id !== id))
-    if (!(await ended)) {
+    // The server first: an app closed before the answer still has the entry, to forget it again.
+    let ended = false
+    try {
+      ended = await this.endKey(id)
+      await session.fromPartition(`persist:server-${id}`).clearStorageData()
+      this.save(this.list().filter((x) => x.id !== id))
+    } finally {
+      this.forgetting.delete(id)
+    }
+    if (!ended) {
       await dialog.showMessageBox({
         type: 'warning',
         message: L('main.servers.didntConfirmTheSignOut', { serverName: serverName(s.origin) }),
@@ -524,6 +533,17 @@ export class Servers {
       })
     }
     return true
+  }
+
+  // This computer's key stops working on its server; false when that is in doubt. The key is the latest: the page may
+  // have signed in again while the question was open (follow). One other devices may use too is left as it is.
+  private async endKey(id: string): Promise<boolean> {
+    const s = this.list().find((x) => x.id === id)
+    if (s === undefined || s.given === true) {
+      return true
+    }
+    const key = this.deps.unseal(s.token)
+    return key !== null && (await signOut(s.origin, key))
   }
 
   // At launch: the server that was on screen when the app quit, on screen again.

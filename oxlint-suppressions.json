@@ -15664,7 +15664,7 @@
   },
   "src/main/servers.ts": {
     "curly": {
-      "count": 67
+      "count": 65
     },
     "import/consistent-type-specifier-style": {
       "count": 4
@@ -15686,9 +15686,6 @@
     },
     "no-void": {
       "count": 8
-    },
-    "prefer-destructuring": {
-      "count": 1
     },
     "typescript/consistent-return": {
       "count": 1

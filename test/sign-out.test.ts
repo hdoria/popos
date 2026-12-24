@@ -6,6 +6,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { signOut } from "../src/main/sign-out";
+import { KEY_ENDED } from "../src/shared/sign-out";
 
 const KEY = `p_${"k".repeat(43)}`;
 
@@ -62,7 +63,7 @@ describe("signing this computer out of a server", () => {
     { answer: "ended the key", status: 204 },
     { answer: "knows no such key", status: 401 },
   ])("is done when the server $answer", async ({ status }) => {
-    const origin = await serverThat(says(status));
+    const origin = await serverThat(says(status, { [KEY_ENDED]: "yes" }));
     await expect(signOut(origin, KEY)).resolves.toBeTruthy();
     // The key goes in the cookie, never in the address.
     expect(asked).toStrictEqual([
@@ -72,6 +73,8 @@ describe("signing this computer out of a server", () => {
 
   it.each([
     { from: "a network's own sign-in page", status: 200 },
+    { from: "a proxy that answers every address the same", status: 204 },
+    { from: "a proxy that wants its own password", status: 401 },
     { from: "a server that refuses the request", status: 403 },
     { from: "an address with too many wrong keys", status: 429 },
     { from: "a server from before this address, or no database", status: 503 },
@@ -81,7 +84,7 @@ describe("signing this computer out of a server", () => {
   });
 
   it("takes the key nowhere else", async () => {
-    const elsewhere = await serverThat(says(204));
+    const elsewhere = await serverThat(says(204, { [KEY_ENDED]: "yes" }));
     const origin = await serverThat(says(307, { location: elsewhere }));
     await expect(signOut(origin, KEY)).resolves.toBeFalsy();
     expect(asked).toHaveLength(1);

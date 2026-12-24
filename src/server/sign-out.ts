@@ -8,10 +8,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { PostgresDevices } from "../core/postgres/devices";
+import { KEY_ENDED } from "../shared/sign-out";
 import { BASE_HEADERS, sameOrigin } from "./guard";
 import type { PostgresChatPages } from "./postgres-chat";
 
-export const SIGN_OUT = "/sign-out";
+const ENDED = { "cache-control": "no-store", [KEY_ENDED]: "yes" };
 
 export interface SigningOut {
   device: string | undefined;
@@ -26,6 +27,11 @@ const answer = (
   headers: Record<string, string> = {}
 ): void => {
   res.writeHead(status, { ...BASE_HEADERS, ...headers }).end();
+};
+
+// The key it came with already opened nothing, so there is nobody to sign out.
+export const keyEndedBefore = (res: ServerResponse): void => {
+  answer(res, 401, ENDED);
 };
 
 export class SignOut {
@@ -55,9 +61,10 @@ export class SignOut {
       return;
     }
     // Nothing left to remove: another request ended this key first. The answer
-    // is the same, since the key opens nothing either way.
-    await this.#devices.remove(personId, device, Date.now(), device);
-    answer(res, 204, { "cache-control": "no-store" });
+    // is the same, since the key opens nothing either way. The app clears all it
+    // kept of the server, so this browser stops counting as a known one too.
+    await this.#devices.remove(personId, device);
+    answer(res, 204, ENDED);
     this.#pages.closeDevice(personId, device);
   }
 }

@@ -32,7 +32,8 @@ import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
-import { SIGN_OUT, SignOut } from './sign-out'
+import { SIGN_OUT } from '../shared/sign-out'
+import { keyEndedBefore, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
 import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
@@ -391,6 +392,10 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         return
       }
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
+      if (url.pathname === SIGN_OUT && cookieKey(req) !== undefined) {
+        keyEndedBefore(res)
+        return
+      }
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
       if (url.pathname === CONNECTOR_CALLBACK) {

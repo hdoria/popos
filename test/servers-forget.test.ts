@@ -48,6 +48,8 @@ const file = (): string => path.join(dir, "servers.json");
 const kept = (): unknown => JSON.parse(readFileSync(file(), "utf-8"));
 const messages = (): string[] =>
   showMessageBox.mock.calls.map(([options]) => options.message);
+const details = (): string[] =>
+  showMessageBox.mock.calls.map(([options]) => options.detail);
 const inDoubt = (): string =>
   L("main.servers.didntConfirmTheSignOut", { serverName: "acme.example.com" });
 
@@ -81,7 +83,9 @@ describe("forgetting a server", () => {
     expect(cleared).toStrictEqual(["persist:server-s1"]);
     expect(kept()).toStrictEqual([other]);
     // The question, and nothing after it.
-    expect(messages()).toHaveLength(1);
+    expect(details()).toStrictEqual([
+      L("main.servers.thisComputerSignsOutThere"),
+    ]);
   });
 
   it("does nothing when the person says no, or for a server it doesn't have", async () => {
@@ -93,21 +97,38 @@ describe("forgetting a server", () => {
     expect(kept()).toStrictEqual([saved, other]);
   });
 
-  it("forgets it here before the server answers, and says when it didn't confirm", async () => {
+  it("keeps the entry until the server answers, and says when it didn't confirm", async () => {
     let answer: (isEnded: boolean) => void = vi.fn<() => void>();
     signOut.mockReturnValue(
       new Promise((resolve) => {
         answer = resolve;
       })
     );
-    const forgetting = servers().forget("s1", false);
-    await vi.waitFor(() => {
-      expect(kept()).toStrictEqual([other]);
-    });
-    expect(messages()).toStrictEqual([]);
+    const list = servers();
+    const forgetting = list.forget("s1", false);
+    // An app closed now still has it, to forget again.
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(kept()).toStrictEqual([saved, other]);
+    // Meanwhile it neither opens nor is forgotten twice.
+    await list.show("s1");
+    await expect(list.forget("s1", false)).resolves.toBeFalsy();
+    expect(kept()).toStrictEqual([saved, other]);
+    expect(cleared).toStrictEqual([]);
     answer(false);
     await expect(forgetting).resolves.toBeTruthy();
+    expect(kept()).toStrictEqual([other]);
+    expect(signOut).toHaveBeenCalledOnce();
     expect(messages()).toStrictEqual([inDoubt()]);
+  });
+
+  it("leaves a key that came ready-made in a link as it is on the server", async () => {
+    writeFileSync(file(), JSON.stringify([{ ...saved, given: true }, other]));
+    await expect(servers().forget("s1", true)).resolves.toBeTruthy();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(kept()).toStrictEqual([other]);
+    expect(details()).toStrictEqual([
+      L("main.servers.onlyThisComputerForgetsThe"),
+    ]);
   });
 
   it("says so too when the saved key can't be opened here", async () => {

@@ -110,10 +110,12 @@ then is the invite spent.
 - The bar's **Servers** button, the menu's **Servers** submenu and the tray switch between servers or go back to the
   connection page.
 - **Forget** asks first, then removes the server's view, clears its partition (cookies and storage) and deletes its
-  entry. It also ends this computer's key on the server (`src/main/sign-out.ts`,
-  [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 10
+  entry. Before that it ends this computer's key on the server (`src/main/sign-out.ts`,
+  [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 5
   seconds, or is older than that address, the app forgets it all the same and says that the key may still work there,
   until the person disconnects this computer in the list of their devices.
+- A key that came ready-made in a link (`popos://connect?url=…&token=…`) may be on other devices too: forgetting the
+  server leaves it working there, and the question says so.
 
 ## Tests
 
