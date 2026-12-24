@@ -7,11 +7,12 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "../src/shared/lang";
-import {
-  isPersonPicture,
-  PERSON_PICTURE_MAX_CHARS,
-} from "../src/shared/person-picture";
+import { isPersonPicture } from "../src/shared/person-picture";
 import type { Agent } from "../src/shared/types";
+import {
+  isWorkspacePicture,
+  PICTURE_MAX_CHARS,
+} from "../src/shared/workspace-picture";
 
 const { window, document } = parseHTML(
   '<!doctype html><html><body><div id="root"></div></body></html>'
@@ -27,7 +28,8 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
   mountAvatar: () => ({ destroy: () => {}, update: () => {} }),
 }));
 
-const TOO_LONG = PERSON_PICTURE_MAX_CHARS;
+// A workspace takes less than a person or an agent, and the square is the same for the three.
+const TOO_LONG = PICTURE_MAX_CHARS;
 const SHORT = 6000;
 const written = (type: string, chars: number): string =>
   `data:${type};base64,${"A".repeat(chars)}`;
@@ -55,7 +57,9 @@ Object.assign(Object.getPrototypeOf(document.createElement("canvas")), {
   getContext: newContext,
   toDataURL: (type: string, quality = 0.92) => {
     const picture = write(type, quality);
-    steps.push(picture.slice("data:".length, picture.indexOf(";")));
+    steps.push(
+      `${picture.slice("data:".length, picture.indexOf(";"))} ${quality}`
+    );
     return picture;
   },
 });
@@ -83,13 +87,19 @@ beforeEach(() => {
 });
 
 describe("a picked picture", () => {
-  it("is a WebP where the browser writes one, with nothing painted behind it", async () => {
+  it("is a WebP where the browser writes one", async () => {
     write = (type) => written(type, SHORT);
     await expect(squarePicture(photo)).resolves.toMatch(/^data:image\/webp;/u);
-    expect(new Set(steps)).toStrictEqual(new Set(["picture", "image/webp"]));
+    expect(steps).toStrictEqual(["picture", "image/webp 0.85"]);
   });
 
-  it("is a JPEG that fits where the browser answers a PNG for a WebP", async () => {
+  it("stays the PNG the browser answers when that fits, with nothing painted behind it", async () => {
+    write = () => written("image/png", SHORT);
+    await expect(squarePicture(photo)).resolves.toMatch(/^data:image\/png;/u);
+    expect(steps).toStrictEqual(["picture", "image/png 0.85"]);
+  });
+
+  it("is a JPEG over white when the PNG the browser answers is too long", async () => {
     write = (type) =>
       type === "image/jpeg"
         ? written(type, SHORT)
@@ -97,37 +107,23 @@ describe("a picked picture", () => {
     const picture = await squarePicture(photo);
     expect(picture).toMatch(/^data:image\/jpeg;/u);
     expect(isPersonPicture(picture)).toBeTruthy();
-  });
-
-  it("gets white behind what it leaves transparent before it is a JPEG, which would turn it black", async () => {
-    write = (type) =>
-      written(type === "image/jpeg" ? type : "image/png", SHORT);
-    await squarePicture(photo);
+    expect(isWorkspacePicture(picture)).toBeTruthy();
     expect(steps).toStrictEqual([
       "picture",
-      "image/png",
+      "image/png 0.85",
       "#ffffff destination-over 0 0 128 128",
-      "image/jpeg",
+      "image/jpeg 0.85",
     ]);
   });
 
-  it.each(["image/webp", "image/jpeg"])(
-    "loses quality until it fits: %s",
-    async (format) => {
-      const asked: number[] = [];
-      write = (type, quality) => {
-        if (type !== format) {
-          return written("image/png", TOO_LONG);
-        }
-        asked.push(quality);
-        return written(type, quality > 0.6 ? TOO_LONG : SHORT);
-      };
-      const picture = await squarePicture(photo);
-      expect(picture.startsWith(`data:${format};`)).toBeTruthy();
-      expect(isPersonPicture(picture)).toBeTruthy();
-      expect(asked.at(-1)).toBeLessThanOrEqual(0.6);
-    }
-  );
+  it("loses quality only until it fits", async () => {
+    write = (type, quality) =>
+      type === "image/jpeg" && quality < 0.6
+        ? written(type, SHORT)
+        : written("image/png", TOO_LONG);
+    await expect(squarePicture(photo)).resolves.toMatch(/^data:image\/jpeg;/u);
+    expect(steps.at(-1)).toBe("image/jpeg 0.5");
+  });
 });
 
 describe("a picture that never fits", () => {

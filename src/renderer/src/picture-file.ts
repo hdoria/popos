@@ -1,9 +1,13 @@
 import { L } from '../../shared/lang'
 import { isPersonPicture } from '../../shared/person-picture'
+import { isWorkspacePicture } from '../../shared/workspace-picture'
 
 const SIDE = 128
-// The first one is what a photo gets; the others are for the rare one that comes out too long.
-const QUALITIES = [0.85, 0.7, 0.5, 0.3]
+const QUALITY = 0.85
+const LOWER_QUALITIES = [0.7, 0.5, 0.3]
+
+// The same square goes to a person, an agent or a workspace, so it meets the shortest of their limits.
+const fits = (picture: string): boolean => isPersonPicture(picture) && isWorkspacePicture(picture)
 
 // The picture opened, and no way of writing it was short enough. Its message is for the person.
 export class PictureWontFitError extends Error {
@@ -20,19 +24,20 @@ export async function squarePicture(file: File): Promise<string> {
   const context = canvas.getContext('2d')!
   context.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, SIDE, SIDE)
   image.close()
-  // A browser that can't write WebP (Safari) answers a PNG without a word, and a photo in PNG is too long for
-  // the server. JPEG is written everywhere but has no transparency, so white goes behind the picture: left
-  // alone, what is transparent would turn black.
-  const webp = canvas.toDataURL('image/webp').startsWith('data:image/webp;')
-  if (!webp) {
-    context.globalCompositeOperation = 'destination-over'
-    context.fillStyle = '#ffffff'
-    context.fillRect(0, 0, SIDE, SIDE)
+  // A browser that can't write WebP (Safari) answers a PNG without a word. A drawing in PNG fits and keeps what
+  // it has transparent; a photo doesn't fit.
+  const written = canvas.toDataURL('image/webp', QUALITY)
+  if (fits(written)) {
+    return written
   }
-  for (const quality of QUALITIES) {
-    const picture = canvas.toDataURL(webp ? 'image/webp' : 'image/jpeg', quality)
-    if (isPersonPicture(picture)) {
-      return picture
+  // Every browser writes JPEG, which has no transparency: white goes behind, or what is transparent turns black.
+  context.globalCompositeOperation = 'destination-over'
+  context.fillStyle = '#ffffff'
+  context.fillRect(0, 0, SIDE, SIDE)
+  for (const quality of [QUALITY, ...LOWER_QUALITIES]) {
+    const jpeg = canvas.toDataURL('image/jpeg', quality)
+    if (fits(jpeg)) {
+      return jpeg
     }
   }
   throw new PictureWontFitError(L('ui.pictureFile.iCouldntUseThatImageTryAnother'))
