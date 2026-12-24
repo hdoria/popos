@@ -149,6 +149,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       agent_access: { event: { type: 'agent_access', access: { service: 'available', manage: true } }, is: 'none' },
       ai: { event: { type: 'ai' }, is: 'none' },
       connections: { event: { type: 'connections' }, is: 'none' },
+      my_email: { event: { type: 'my_email' }, is: 'none' },
       thinking: { event: { type: 'thinking', id: 'm-dm', text: 'segredo' }, is: 'hidden' },
       agent: { event: { type: 'agent', agent: db.agent('a1')! }, is: 'shown' },
       agent_removed: { event: { type: 'agent_removed', id: 'a9' }, is: 'shown' },

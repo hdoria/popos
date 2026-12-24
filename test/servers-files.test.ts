@@ -60,7 +60,7 @@ let ses: EventEmitter
 
 beforeEach(async () => {
   h.views.length = h.windows.length = h.external.length = 0
-  ses = Object.assign(new EventEmitter(), { cookies: { set: async () => {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} })
+  ses = Object.assign(new EventEmitter(), { cookies: { set: async () => {}, on() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} })
   h.ses = ses
   dir = mkdtempSync(join(tmpdir(), 'tucano-servers-'))
   writeFileSync(join(dir, 'servers.json'), JSON.stringify([{ id: 's1', origin, token: 'sealed', open: true }]))

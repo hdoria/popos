@@ -343,3 +343,21 @@
 .connect-service a.btn {
   text-decoration: none;
 }
+
+/* The address I sign in with (components/MyEmail.tsx). */
+.my-email {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.my-email > .key-row {
+  border-bottom: 0;
+}
+.my-email__form {
+  display: grid;
+  gap: 10px;
+  max-width: 420px;
+}
+.my-email__actions {
+  flex-wrap: wrap;
+}

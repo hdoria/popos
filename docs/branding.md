@@ -24,6 +24,7 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
 {
   "displayName": "PopOS",
   "shortName": "PopOS",
+  "server": "",
   "icons": {
     "app": "build/icon.png",
     "web": "src/renderer/public/apple-touch-icon.png",
@@ -32,6 +33,8 @@ Edit `displayName` (and `shortName`, up to 12 characters) in `config/product.jso
   "basedOn": { "name": "Tucano", "license": "Apache-2.0", "url": "https://github.com/eduwxyz/tucano" }
 }
 ```
+
+`server` is the address the desktop app opens on, such as `https://popos.example.com`. Empty, the app asks for it. [Other ways to set it](desktop-client.md#the-servers-address).
 
 Then build again (`npm run build`). The messages that name the product take it as a value (`{product}` in `locales/en.json` and `locales/pt.json`), so no translation changes. `L()` fills `{product}` in by itself with the name the page or the server goes by; a caller may still pass its own.
 

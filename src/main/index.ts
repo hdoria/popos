@@ -6,7 +6,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainEvent, type
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { L, langOf, setLang } from '../shared/lang'
+import { L, lang, langOf, setLang } from '../shared/lang'
 import { IDENTITY } from '../shared/identity'
 import { PRODUCT } from '../shared/product'
 import { chirpOf } from '../shared/types'
@@ -14,6 +14,9 @@ import { isOutsideLink } from '../shared/links'
 import { pairProblem, placeOf, serverNote, type DesktopPlaces } from '../shared/servers'
 import { electronPasswordStore, onPath } from '../core/platform'
 import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
+import { Door } from './door'
+import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
+import { chosenServer } from './server-setting'
 import { Servers } from './servers'
 import { Updates } from './updates'
 import { placement } from './window-placement'
@@ -211,10 +214,15 @@ const quitOnly = process.argv.includes('--quit')
 const primary = app.requestSingleInstanceLock() && !quitOnly
 if (!primary) app.quit()
 
+// The app's own page draws itself again: the servers changed, or where someone is in signing in.
+function tellPage(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('servers')
+}
+
 // The servers' access is kept sealed by the system's keychain; where it can't be, nothing is saved.
 const servers = new Servers({
   dataDir,
-  seal: (text) => (safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text' ? safeStorage.encryptString(text).toString('base64') : null),
+  seal: (text) => (sealsSafely() ? safeStorage.encryptString(text).toString('base64') : null),
   unseal: (sealed) => {
     try {
       return safeStorage.decryptString(Buffer.from(sealed, 'base64'))
@@ -224,11 +232,24 @@ const servers = new Servers({
   },
   changed: () => {
     setMenu()
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('servers')
+    tellPage()
     tellPlaces()
   },
   window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
-  showLocal: () => showWindow()
+  showLocal: () => showWindow(),
+  invited: async (origin, code) => {
+    await door.openInvite(origin, code)
+  }
+})
+
+// Signing in on the app's own page: this side talks to the server and keeps the key.
+const door = new Door({
+  server: () => chosenServer(dataDir(), PRODUCT.server),
+  door: thisDoor,
+  lang,
+  canKeep: sealsSafely,
+  keep: async (origin, key) => await servers.keep(origin, key),
+  changed: tellPage
 })
 
 // A server's page lists the servers in its own menu (src/preload/server.ts): names and ids only, never
@@ -252,6 +273,7 @@ ipcMain.on('server:go', (e, raw: unknown) => {
 // The connection page: the list without tokens, pairing after main's own dialog names the server,
 // opening, going back and forgetting (asked here too).
 ipcMain.handle('servers:list', (e) => (fromApp(e) ? servers.summary() : []))
+ipcMain.handle('connect:door', async (e, sent: unknown) => (fromApp(e) ? await door.act(doorAction(sent)) : null))
 ipcMain.handle('connect:pair', async (e, link: unknown) => {
   if (!fromApp(e) || typeof link !== 'string' || link.length >= 4096) return { result: 'invalid' }
   const result = await servers.pair(link, true)
@@ -331,7 +353,7 @@ if (primary) void app.whenReady().then(() => {
   protocol.handle(IDENTITY.scheme, (req) =>
     req.url !== CONNECT_URL
       ? new Response('not found', { status: 404 })
-      : new Response(connectPage({ mac: process.platform === 'darwin', localKept: existsSync(join(dataDir(), 'tucano.db')) }), {
+      : new Response(connectPage({ lang: lang(), mac: process.platform === 'darwin', localKept: existsSync(join(dataDir(), 'tucano.db')), mark: markOf(resource('icon.png')) }), {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CONNECT_CSP, 'Cache-Control': 'no-store' }
         })
   )

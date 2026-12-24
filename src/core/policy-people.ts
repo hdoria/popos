@@ -412,6 +412,10 @@ export const NEEDS: Record<Method, Need> = {
   deleteRole: 'anyone',
   setPersonRoles: 'anyone',
   setMemberPermissions: 'anyone',
+  // One's own.
+  myEmail: 'anyone',
+  askMyEmail: 'anyone',
+  confirmMyEmail: 'anyone',
   suspendPerson: 'anyone',
   reactivatePerson: 'anyone',
   teams: 'anyone',

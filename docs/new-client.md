@@ -177,6 +177,17 @@ The server takes the visitor's address from Cloudflare's `CF-Connecting-IP`. Wit
 
 **AI providers.** The owner connects them in the app, under [AI providers](postgres-agents.md#ai-providers). To give the server an OpenAI key of its own instead, put `TUCANO_OPENAI_API_KEY=…` in `<root>/acme/server.env`, with mode `0600`, and run the command again. The command never writes that file.
 
+**Email.** To let people [sign in with a code](server.md#signing-in-by-email), put the SMTP server in the same `server.env` and run the command again:
+
+```bash
+TUCANO_SMTP_HOST=smtp.example.com
+TUCANO_SMTP_FROM=popos@example.com
+TUCANO_SMTP_USER=popos
+TUCANO_SMTP_PASSWORD='the password'
+```
+
+`--dry-run` checks these lines and shows the sender and the server, never the user or the password. A password with `'` or `\` can't be written in this file. `TUCANO_SMTP_PASSWORD_FILE` is refused here, because the server runs in a container and can't read a file of the host. The folder is outside Git, and its [backups](backup.md) are encrypted. A restore doesn't bring these settings back, since whoever chose the mail server would read every code: it names them, and you add them by hand.
+
 **Subscriptions.** The owner can also [sign in to a Claude or ChatGPT subscription](postgres-agents.md#subscriptions). Two calls at once fit in the 1 GB the server starts with. For more, put `TUCANO_AI_PROCESSES=…` in `server.env`, raise `POPOS_SERVER_MEMORY` in `settings.env` by 400 MB for each and run the command again. The host needs [kernel 6.2 or newer](server.md#subscriptions).
 
 **Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.

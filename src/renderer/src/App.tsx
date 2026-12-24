@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
+import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
@@ -208,6 +209,7 @@ export function App(): ReactNode {
         {view.kind !== 'conversation' && <DesktopCornerControls />}
         {!layout.focus && <HolidayLights />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
+        {onPostgres() && serves('myEmail') && <MyEmailNotice />}
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
           {view.kind === 'agent' && (onPostgres() ? <PostgresAgentPage key={view.id} id={view.id} /> : <AgentPage key={view.id} id={view.id} />)}

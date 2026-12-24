@@ -173,6 +173,7 @@ export interface State {
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   connectionsRev: number
+  myEmailRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
@@ -238,6 +239,7 @@ let state: State = {
   wikiRev: 0,
   aiRev: 0,
   connectionsRev: 0,
+  myEmailRev: 0,
   whatsappRev: 0,
   docsRev: 0,
   invitesRev: 0,
@@ -1096,6 +1098,9 @@ function apply(e: CoreEvent): void {
         return { ...s, whatsappRev: s.whatsappRev + 1 }
       case 'ai': {
         return { ...s, aiRev: s.aiRev + 1 }
+      }
+      case 'my_email': {
+        return { ...s, myEmailRev: s.myEmailRev + 1 }
       }
       case 'connections': {
         return { ...s, connectionsRev: s.connectionsRev + 1 }
