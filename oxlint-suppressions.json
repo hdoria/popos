@@ -48174,7 +48174,7 @@
       "count": 1
     },
     "vitest/require-to-throw-message": {
-      "count": 2
+      "count": 1
     }
   },
   "test/postgres-restore-channels.test.ts": {
@@ -51325,7 +51325,7 @@
       "count": 2
     },
     "unicorn/no-useless-undefined": {
-      "count": 4
+      "count": 3
     },
     "unicorn/numeric-separators-style": {
       "count": 1

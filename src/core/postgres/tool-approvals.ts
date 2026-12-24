@@ -15,25 +15,28 @@
 //   asked only: the new channel (theirs alone) and their replies there.
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
-// channel they read: failed, and nothing is made. Past its time: expired.
+// channel they read: failed, and nothing is made. Past its time: expired, written by a sweep (expire) or by whoever
+// decides first.
 //
 // A service's call can't run inside the decision: the network is outside any transaction. The decision claims it as
 // running, so nobody approves it twice, and it runs once right after, everything checked again as it leaves. How it
 // ended is written when it does; one a stopped server left running ends as unknown at the next start, never sent again.
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, lte } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { ServiceAction } from '../../shared/agent-service-tools'
-import { type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
+import { outcomeLine, type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
 import { permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import type { ChatDelivery } from './chat'
 import { drizzleOn } from './drizzle'
+import { namesRead } from './history'
 import { Refusal } from './refusal'
 import { agentReplies, toolApprovals } from './schema'
 import { transaction } from './transaction'
@@ -55,6 +58,29 @@ export async function proposalsOn(c: PoolClient, personId: string, conversationI
   const rows = await drizzleOn(c).select().from(toolApprovals)
     .where(and(eq(toolApprovals.requestedBy, personId), eq(toolApprovals.conversationId, conversationId)))
   return new Map(rows.map((r) => [r.replyId, proposalOfRow(r, now)]))
+}
+
+// What became of the channels that these messages of the agent proposed to whoever asks now, by message: what its next
+// answer in their DM is told (AgentReplies.request).
+export async function channelOutcomes(c: PoolClient, a: Asked, messageIds: string[], now: number): Promise<Map<string, string>> {
+  const rows = await drizzleOn(c)
+    .select({ proposal: toolApprovals, messageId: agentReplies.answerId })
+    .from(toolApprovals)
+    .innerJoin(agentReplies, eq(agentReplies.id, toolApprovals.replyId))
+    .where(and(eq(toolApprovals.requestedBy, a.person.id), eq(toolApprovals.conversationId, a.conversation.id), eq(toolApprovals.tool, 'create_channel'), inArray(agentReplies.answerId, messageIds)))
+  if (rows.length === 0) {
+    return new Map()
+  }
+  const names = await namesRead(c, { ownerId: await ownerIdIn(c), person: a.person }, rows.flatMap((r) => r.proposal.channelId ?? []))
+  const told = new Map<string, string>()
+  for (const { proposal, messageId } of rows) {
+    const view = proposalOfRow(proposal, now)
+    const line = view.tool === 'create_channel' ? outcomeLine(view, names.get(proposal.channelId ?? '')) : undefined
+    if (messageId !== null && line !== undefined) {
+      told.set(messageId, line)
+    }
+  }
+  return told
 }
 
 type Row = typeof toolApprovals.$inferSelect
@@ -100,13 +126,43 @@ export class ToolApprovals {
     this.limits = { ...TOOL_LIMITS, ...o.limits }
   }
 
-  // At a server's start: a call it left running may have happened, so it is not sent again.
+  // At a server's start: a call it left running may have happened, so it is not sent again. What expired while it was
+  // stopped ends too, with no page yet to tell.
   async start(now = Date.now()): Promise<void> {
     this.stopping = new AbortController()
+    await this.endLate(now)
     const left = await transaction(this.pool, (c) => drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.status, 'running')))
     await Promise.all(left.map(async (row) => {
       await this.close(row, 'unknown', now)
     }))
+  }
+
+  // Proposals past their time end as expired, and an open page hears it.
+  async expire(now: number): Promise<void> {
+    const ended = await this.endLate(now)
+    // Each page reads its conversation again once, however many ended there.
+    for (const row of new Map(ended.map((r) => [`${r.requestedBy} ${r.conversationId}`, r])).values()) {
+      this.tell(row)
+    }
+  }
+
+  // One being decided at this moment is left to that decision.
+  private async endLate(now: number): Promise<Row[]> {
+    return await transaction(this.pool, async (c) => {
+      const db = drizzleOn(c)
+      const late = await db
+        .select({ id: toolApprovals.id })
+        .from(toolApprovals)
+        .where(and(eq(toolApprovals.status, 'pending'), lte(toolApprovals.expiresAt, now)))
+        .for('update', { skipLocked: true })
+      return late.length > 0
+        ? await db
+            .update(toolApprovals)
+            .set({ status: 'expired', decidedAt: now })
+            .where(inArray(toolApprovals.id, late.map((r) => r.id)))
+            .returning()
+        : []
+    })
   }
 
   // Ends the calls in progress, each written as it ended.
@@ -120,13 +176,16 @@ export class ToolApprovals {
   }
 
   // Whoever asked approves or refuses their proposal `id`. Returns it as it ended. Someone else's, or one that isn't
-  // there: not found. One decided already: refused, changing nothing.
+  // there: not found. One decided already: refused, changing nothing. One that expired: returned as it is.
   async decide(actorId: string, id: string, decision: 'approved' | 'refused', now = Date.now()): Promise<ToolProposalView> {
     const out = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const db = drizzleOn(c)
       const [row] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, id)).for('update')
       if (!row || row.requestedBy !== actorId) throw new Refusal(L('core.toolApprovals.notFound'))
+      if (row.status === 'expired') {
+        return { row, events: [] }
+      }
       if (row.status !== 'pending') throw new Refusal(L('core.toolApprovals.decided'))
       const end = async (status: ProposalStatus, more: { channelId?: string; decidedBy?: string } = {}): Promise<Row> => {
         const [ended] = await db
@@ -163,7 +222,7 @@ export class ToolApprovals {
       await c.query('SAVEPOINT tool_run')
       let made: { id: string; events: ChatDelivery[] }
       try {
-        made = await makeChannel(c, { id: actorId }, { name: proposal.args.name, people: [] }, now)
+        made = await makeChannel(c, { id: actorId }, { ...proposal.args, people: [] }, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')

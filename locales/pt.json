@@ -8997,6 +8997,7 @@
   "ui.postgresAgents.failPrivate": "{name} não pode responder a você pela assinatura escolhida para ele.",
   "ui.toolApprovals.region": "Propostas esperando você",
   "ui.toolApprovals.createClosedChannel": "Criar o canal fechado",
+  "ui.toolApprovals.topic": "Tema: {topic}",
   "ui.toolApprovals.onlyYou": "Só você vai estar nele, e nada é criado antes da sua aprovação.",
   "ui.toolApprovals.done": "Canal criado.",
   "ui.toolApprovals.open": "Abrir #{name}",

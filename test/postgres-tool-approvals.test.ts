@@ -19,6 +19,7 @@ import type { ChatDelivery } from '../src/core/postgres/chat'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
 import { PostgresPeople } from '../src/core/postgres/people'
 import { Refusal } from '../src/core/postgres/refusal'
+import { PostgresWiki } from '../src/core/postgres/wiki'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { ToolLimits } from '../src/shared/tool-approvals'
@@ -350,6 +351,152 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     await s.settle()
     expect(await proposalOf(s, ana, other.id)).toBeUndefined()
     expect((await s.replies.replies(ana, other.id))[0]).toMatchObject({ status: 'failed', reason: 'unavailable' })
+  }, 60_000)
+
+  it('makes the channel with the topic they read before approving', async () => {
+    const fake = fakeService(() => calls(fn('create_channel', { name: 'With Topic', topic: 'Dates and owners' })))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const { dm } = await ask(s, ana)
+    const p = await proposalOf(s, ana, dm.id)
+    expect(p).toMatchObject({ channelName: 'with-topic', channelTopic: 'Dates and owners', status: 'pending' })
+    const done = await s.tools.decide(ana, p?.id ?? '', 'approved')
+    const made = await sql.query('SELECT name, topic, closed FROM conversations WHERE id = $1', [done.channelId])
+    expect(made.rows).toStrictEqual([{ closed: true, name: 'with-topic', topic: 'Dates and owners' }])
+  }, 60_000)
+
+  it('ends the late ones by itself, tells whoever asked, and leaves alone one being decided', async () => {
+    const fake = fakeService(() => propose('Too Late'))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const first = await ask(s, ana)
+    const second = await ask(s, ana)
+    const refused = await ask(s, ana)
+    const [p1, p2, p3] = await Promise.all([first, second, refused].map(async ({ dm }) => await proposalOf(s, ana, dm.id)))
+    const [late, held, decided] = [p1?.id ?? '', p2?.id ?? '', p3?.id ?? '']
+    await s.tools.decide(ana, decided, 'refused')
+    const end = Math.max(p1?.expiresAt ?? 0, p2?.expiresAt ?? 0, p3?.expiresAt ?? 0)
+    await sql.query('UPDATE tool_approvals SET expires_at = $1 WHERE requested_by = $2', [end, ana])
+    s.told.length = 0
+    const heard = (): [string, string][] => s.told.filter(([who]) => who === ana)
+
+    await s.tools.expire(end - 1)
+    await expect(stored(late)).resolves.toMatchObject({ status: 'pending' })
+    expect(heard()).toStrictEqual([])
+
+    // A decision holds the second one: the sweep neither waits for it nor writes over it.
+    const deciding = await s.pool.connect()
+    try {
+      await deciding.query('BEGIN')
+      await deciding.query('SELECT 1 FROM tool_approvals WHERE id = $1 FOR UPDATE', [held])
+      await s.tools.expire(end)
+      await expect(stored(late)).resolves.toMatchObject({ decided: true, decided_by: null, status: 'expired' })
+      await expect(stored(held)).resolves.toMatchObject({ status: 'pending' })
+      expect(heard()).toStrictEqual([[ana, first.dm.id]])
+    } finally {
+      await deciding.query('ROLLBACK')
+      deciding.release()
+    }
+    await expect(stored(decided)).resolves.toMatchObject({ decided_by: ana, status: 'refused' })
+
+    // Deciding one that ended this way says so, and makes nothing. A server that starts ends what is left.
+    await expect(s.tools.decide(ana, late, 'approved')).resolves.toMatchObject({ state: 'expired', status: 'expired' })
+    await expect(channelsNamed('too-late')).resolves.toStrictEqual([])
+    await s.tools.start(end)
+    await expect(stored(held)).resolves.toMatchObject({ decided_by: null, status: 'expired' })
+  }, 90_000)
+
+  it('tells the agent, in that DM alone, what became of what it proposed', async () => {
+    const fake = fakeService((call) => {
+      const words = call.body.input.at(-1)?.content ?? ''
+      return /channel/u.test(words) ? propose(/second/u.test(words) ? 'Second One' : 'First One') : text('ok')
+    })
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const bia = await newcomer(s)
+    const { agent, dm } = await ask(s, ana, 'a channel, the first')
+    const say = async (who: string, conversationId: string, words: string, threadId?: string): Promise<string> => {
+      await s.chat.sendMessage({ id: who }, { conversationId, text: words, ...(threadId === undefined ? {} : { threadId }) })
+      await s.settle()
+      return fake.sent.at(-1)?.body.instructions ?? ''
+    }
+    expect(fake.sent[0]?.body.instructions).not.toContain('Channels you proposed')
+    await expect(say(ana, dm.id, 'did you make it?')).resolves.toContain('#first-one: waiting for their decision in the app. Nothing was created.')
+
+    // Someone else's closed channel has the name, so hers is numbered: she is told the one it got.
+    await s.channels.createChannel({ id: FIXTURE.owner }, { name: 'first-one', people: [] })
+    const first = await proposalOf(s, ana, dm.id)
+    const made = await s.tools.decide(ana, first?.id ?? '', 'approved')
+    await say(ana, dm.id, 'now a second channel')
+    const replies = await s.replies.replies(ana, dm.id)
+    const second = replies.find((r) => r.proposal?.channelName === 'second-one')
+    await s.tools.decide(ana, second?.proposal?.id ?? '', 'refused')
+    await expect(say(ana, dm.id, 'and now?')).resolves.toContain(
+      ['Channels you proposed in this conversation, and what became of each:', '#first-one: they approved it and the channel was created. Its name is #first-one-2.', '#second-one: they refused it. Nothing was created.'].join('\n')
+    )
+
+    // Out of it, she is told so, and never the name it got since.
+    const channelId = made.channelId ?? ''
+    await s.chat.setChannelPeople({ id: ana }, { id: channelId, people: [ana, bia] })
+    await s.channels.leaveChannel({ id: ana }, { id: channelId, to: bia })
+    await s.channels.renameChannel({ id: bia }, { id: channelId, name: 'between-us' })
+    const after = await say(ana, dm.id, 'where is it?')
+    expect(after).toContain('#first-one: they approved it and the channel was created, but it is no longer in their list of channels.')
+    expect(after).not.toContain('between-us')
+
+    // The same agent hears none of it from anyone else. Where others read its answer it hears nothing, even of what it
+    // proposed there.
+    const hers = await s.agents.openDm(bia, agent.id)
+    await expect(say(bia, hers.id, 'hello')).resolves.not.toContain('Channels you proposed')
+    const asked = await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: `@${agent.handle} a channel, please` })
+    await s.settle()
+    await expect(proposalOf(s, ana, FIXTURE.general)).resolves.toMatchObject({ channelName: 'first-one', status: 'pending' })
+    await expect(say(ana, FIXTURE.general, `@${agent.handle} hello`, asked?.id)).resolves.not.toContain('Channels you proposed')
+  }, 90_000)
+
+  it('forgets the topic with the person who asked, and keeps the channel name', async () => {
+    const fake = fakeService(() => calls(fn('create_channel', { name: 'On My Way', topic: 'Leaving in March' })))
+    const s = await server({ service: fake.service })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { handle: 'porter', name: 'Porter' })
+    await s.chat.sendMessage({ id: ana }, { conversationId: FIXTURE.general, text: `@${agent.handle} a channel, please` })
+    await s.settle()
+    const p = await proposalOf(s, ana, FIXTURE.general)
+    expect(p).toMatchObject({ channelTopic: 'Leaving in March' })
+    await s.admin.removePerson(FIXTURE.owner, ana)
+    await s.admin.purgePerson(FIXTURE.owner, ana)
+    const left = await sql.query('SELECT args FROM tool_approvals WHERE id = $1', [p?.id])
+    expect(left.rows).toStrictEqual([{ args: { name: 'on-my-way' } }])
+  }, 60_000)
+
+  it('finishes an answer in progress when a proposal is decided meanwhile', async () => {
+    const steps = [propose('Meanwhile')]
+    const fake = fakeService(() => steps.shift())
+    // A service that makes it wait asks, before it goes, whether it still stands.
+    const stood: (boolean | undefined)[] = []
+    const reply: typeof fake.service.reply = async (request, signal) => {
+      stood.push(await request.still?.())
+      return await fake.service.reply(request, signal)
+    }
+    const s = await server({ service: { ...fake.service, reply } })
+    const ana = await newcomer(s)
+    await new PostgresWiki(s.pool).save(FIXTURE.owner, { body: 'Meet at nine', kind: 'Project', title: 'Launch' })
+    const agent = await s.agents.create(FIXTURE.owner, { handle: 'reader', name: 'Reader', wiki: 'read' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'a channel please' })
+    await s.settle()
+    const p = await proposalOf(s, ana, dm.id)
+    await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'when do we meet?' })
+    // Approved between the round that asks for the wiki and the one that answers from it.
+    const asking = await fake.next(2)
+    await s.tools.decide(ana, p?.id ?? '', 'approved')
+    asking.reply(200, calls(fn('wiki_index', {})))
+    const last = await fake.next(3)
+    last.reply(200, text('Here it is.'))
+    await s.settle()
+    await expect(stored(p?.id ?? '')).resolves.toMatchObject({ status: 'done' })
+    await expect(agentTexts(dm.id)).resolves.toContain('Here it is.')
+    expect(stood).toStrictEqual([true, true, true])
   }, 60_000)
 
   it('keeps a pending proposal across a restart and makes one channel however many decisions race', async () => {

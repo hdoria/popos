@@ -8997,6 +8997,7 @@
   "ui.postgresAgents.failPrivate": "{name} can't answer you through the subscription chosen for it.",
   "ui.toolApprovals.region": "Proposals waiting for you",
   "ui.toolApprovals.createClosedChannel": "Create the closed channel",
+  "ui.toolApprovals.topic": "Topic: {topic}",
   "ui.toolApprovals.onlyYou": "Only you will be in it, and nothing is created until you approve.",
   "ui.toolApprovals.done": "Channel created.",
   "ui.toolApprovals.open": "Open #{name}",
