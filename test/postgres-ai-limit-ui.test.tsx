@@ -297,7 +297,8 @@ const entry = (id: string, detail: Record<string, number>) => ({
 test("the team's history says what it was and what it is", async () => {
   await show(<TeamHistory owner people={[]} suspended={[]} />, {
     activity: () => [
-      entry("c", { was: 0 }),
+      entry("d", { was: 500 }),
+      entry("c", { tokens: 500, was: 0 }),
       entry("b", { tokens: 0, was: 700 }),
       entry("a", { tokens: 700 }),
     ],
@@ -305,10 +306,14 @@ test("the team's history says what it was and what it is", async () => {
   const rows = [...document.querySelectorAll("[role=listitem]")].map(
     (r) => r.textContent
   );
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(rows[0]).toContain(L("ui.teamHistory.removedAiLimit"));
+  // Zero is a limit like any other: it was there, and it stopped every call.
   expect(rows[1]).toContain(
+    L("ui.teamHistory.changedAiLimit", { limit: "500", was: "0" })
+  );
+  expect(rows[2]).toContain(
     L("ui.teamHistory.changedAiLimit", { limit: "0", was: "700" })
   );
-  expect(rows[2]).toContain(L("ui.teamHistory.setAiLimit", { limit: "700" }));
+  expect(rows[3]).toContain(L("ui.teamHistory.setAiLimit", { limit: "700" }));
 });

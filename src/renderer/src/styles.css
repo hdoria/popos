@@ -8481,9 +8481,6 @@ kbd {
 .usage-limit__state.is-danger .usage-meter__fill {
   background: var(--danger);
 }
-.usage-limit {
-  margin-top: 28px;
-}
 .usage-limit__total,
 .usage-limit__state p {
   margin: 0;
@@ -9725,9 +9722,6 @@ div.usage-receipt {
 }
 .sheet .usage-card {
   gap: 12px;
-}
-.sheet .usage-limit {
-  margin-top: 0;
 }
 .sheet .usage-card .usage-card__lead {
   margin: -4px 0 0;
