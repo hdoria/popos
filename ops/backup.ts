@@ -18,7 +18,7 @@ import { readAccessList } from '../src/core/postgres/standing'
 import { Age, output, start, type Sum, together } from './age'
 import { copyName, discard, freshness, type GoodCopy, isGood, type Kind, listCopies, markSent, PEOPLE_FILE, prunable, publish } from './copies'
 import { checkRoot, checkSlug, envPath, layoutOf, type Layout, readEnv, readIdentity, setEnv, volumeName, writeFile } from './installation'
-import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, UsageError, volumesOf } from './new-client'
+import { checkPlatform, type Docker, dockerEnv, dockerUntil, lines, REPO, rootFlag, UsageError, volumesOf } from './new-client'
 import { atOnePoint, PsqlSession } from './snapshot'
 
 export const USAGE = `Usage: npm run backup -- <command>
@@ -105,7 +105,7 @@ function readSettings(layout: Layout, slug: string): Settings {
   const env = readEnv(settingsPath(layout))
   const recipients = (env['POPOS_BACKUP_RECIPIENTS'] ?? '').split(' ').filter(Boolean)
   const dir = env['POPOS_BACKUP_DIR']
-  if (!recipients.length || !dir) throw new Error(`Backups of ${slug} are not set up. Run: npm run backup -- setup ${slug} --recipient age1... --dir <folder>`)
+  if (!recipients.length || !dir) throw new Error(`Backups of ${slug} are not set up. Run: npm run backup -- setup ${slug} --recipient age1... --dir <folder>${rootFlag(layout.root)}`)
   const keepDays = Number(env['POPOS_BACKUP_KEEP_DAYS'] ?? 30)
   if (!Number.isInteger(keepDays) || keepDays < 1) throw new Error(`POPOS_BACKUP_KEEP_DAYS in ${settingsPath(layout)} must be a whole number of days`)
   return { recipients: recipients.map(checkRecipient), dir: checkDir(dir, layout.root), send: env['POPOS_BACKUP_SEND'] || undefined, keepDays }

@@ -38,6 +38,8 @@ the end, with what to do.`
 export class UsageError extends Error {}
 
 export const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
+// What a suggested command needs to find the installations of another root.
+export const rootFlag = (root: string): string => (root === defaultRoot() ? '' : ` --root ${root}`)
 
 export interface Options {
   slug: string

@@ -1,7 +1,9 @@
 // What `npm run installations` says of every installation of a host
 // (docs/new-client.md), with a Docker that only answers. The real ones are
 // asked in new-client-docker.test.ts.
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,12 +11,23 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, test } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 
 import { NOT_SENT } from "../ops/backup";
 import { markSent, publish } from "../ops/copies";
@@ -28,6 +41,7 @@ import {
   wellIs,
 } from "../ops/installations";
 import type { Deps, HostStatus, Limits } from "../ops/installations";
+import { REPO, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
 import { markOf } from "../src/core/postgres/revocations";
 
@@ -50,6 +64,8 @@ interface Fake {
     id?: string,
   ][];
 }
+
+const CERTIFICATE = path.join(import.meta.dirname, "fixtures", "test-root.crt");
 
 let base = "";
 let root = "";
@@ -154,7 +170,7 @@ const settingsOf = (slug: string, more: Record<string, string> = {}): void => {
 };
 
 // One where everything is as it should be.
-const install = async (slug: string): Promise<void> => {
+const install = async (slug: string, now = NOW): Promise<void> => {
   settingsOf(slug);
   writeFileSync(
     path.join(layoutOf(root, slug).dir, "backup.env"),
@@ -164,8 +180,8 @@ const install = async (slug: string): Promise<void> => {
     [`popos-${slug}`, "server", IMAGE, UP],
     [`popos-${slug}`, "database", "postgres:18", UP]
   );
-  await copy(slug, "backups", NOW - 5 * HOUR);
-  await copy(slug, "registry", NOW - HOUR);
+  await copy(slug, "backups", now - 5 * HOUR);
+  await copy(slug, "registry", now - HOUR);
 };
 const problemsOf = (host: HostStatus, slug: string): string[] | undefined =>
   host.installations.find((one) => one.slug === slug)?.problems;
@@ -174,19 +190,57 @@ const files = (): string[] =>
   readdirSync(base, { recursive: true }).map(String).toSorted();
 const askedOf = (slug: string): (typeof asked)[0] | undefined =>
   asked.findLast(({ domain }) => domain === `chat.${slug}.com`);
-// A Docker that answers for all but acme's database.
-const slow =
+// A Docker that answers all but one question, and says what the real one does
+// when its time ends.
+const hangingOn =
+  (...question: string[]) =>
   (signal: AbortSignal): Docker =>
   async (args) => {
-    if (args.includes("popos-acme-database") && args.includes("psql")) {
+    if (question.every((word) => args.includes(word))) {
       await new Promise((_resolve, reject) => {
         signal.addEventListener("abort", () => {
-          reject(new Error("killed"));
+          reject(new Error("Interrupted"));
         });
       });
     }
     return answer(args);
   };
+
+const slow = hangingOn("popos-acme-database", "psql");
+
+// The command itself, with a Docker that only prints what `answer` says.
+const run = async (
+  ...args: string[]
+): Promise<{ code: unknown; out: string }> => {
+  const bin = path.join(base, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    path.join(bin, "docker"),
+    `#!/bin/sh
+case "$*" in
+  ps*) echo '${answer(["ps"])}' ;;
+  info*) echo '${answer(["info"])}' ;;
+  *df*) echo '${answer(["df"])}' ;;
+  *psql*) echo '${answer(["psql"])}' ;;
+  *root.crt) cat '${CERTIFICATE}' ;;
+esac
+`,
+    { mode: 0o755 }
+  );
+  return await new Promise((resolve) => {
+    execFile(
+      "npx",
+      ["-y", "tsx@4.23.16", "ops/installations.ts", "--root", root, ...args],
+      {
+        cwd: REPO,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` },
+      },
+      (error, stdout, stderr) => {
+        resolve({ code: error ? error.code : 0, out: stdout + stderr });
+      }
+    );
+  });
+};
 
 // The commands are for Linux and macOS.
 describe.skipIf(process.platform === "win32")(
@@ -329,7 +383,7 @@ describe.skipIf(process.platform === "win32")(
     it("says when the version that runs is not the one in the settings", async () => {
       settingsOf("acme", { POPOS_IMAGE: "popos:0.9.0-aaaaaaaaaa" });
       expect(problemsOf(await status(), "acme")).toStrictEqual([
-        "version: runs 0.8.1-ed59070a17, and its settings say 0.9.0-aaaaaaaaaa. Run: npm run new-client -- acme",
+        `version: runs 0.8.1-ed59070a17, and its settings say 0.9.0-aaaaaaaaaa. Run: npm run new-client -- acme --root ${root}`,
       ]);
     });
 
@@ -370,6 +424,7 @@ describe.skipIf(process.platform === "win32")(
       rmSync(settings);
       const [first, ...more] = problemsOf(await status(), "acme") ?? [];
       expect(first).toMatch(/^backup: .*not set up/u);
+      expect(first).toMatch(new RegExp(` --root ${root}$`, "u"));
       expect(more).toStrictEqual([]);
     });
 
@@ -392,6 +447,7 @@ describe.skipIf(process.platform === "win32")(
         "backup: never made",
         "backup off the host: never made",
       ]);
+      expect(host.installations[1]?.backupAt).toBe("never");
       expect(report(host)[2]).toContain("never");
     });
 
@@ -429,11 +485,81 @@ describe.skipIf(process.platform === "win32")(
       mkdirSync(path.join(root, "_restoring-initech"));
       const host = await status();
       expect(problemsOf(host, "acme")).toStrictEqual([
-        "never finished. Run: npm run new-client -- acme",
+        `never finished. Run: npm run new-client -- acme --root ${root}`,
       ]);
       expect(problemsOf(host, "globex")).toHaveLength(1);
       expect(problemsOf(host, "globex")?.[0]).toMatch(/^settings: /u);
-      expect(host.problems[0]).toMatch(/^a restore of initech did not finish/u);
+      expect(host.problems).toStrictEqual([
+        `a restore of initech did not finish. Run npm run restore again, with --root ${root}`,
+      ]);
+    });
+
+    it("suggests no --root for the usual one", async () => {
+      vi.stubEnv("HOME", base);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      root = path.join(base, ".config", "popos", "installations");
+      settingsOf("acme", { POPOS_INSTALLED: "" });
+      mkdirSync(path.join(root, "_restoring-initech"));
+      const host = await status();
+      expect(problemsOf(host, "acme")).toStrictEqual([
+        "never finished. Run: npm run new-client -- acme",
+      ]);
+      expect(host.problems).toStrictEqual([
+        "a restore of initech did not finish. Run npm run restore again",
+      ]);
+    });
+
+    it("a folder without settings is a problem, and never left out", async () => {
+      rmSync(layoutOf(root, "acme").settings);
+      // Its disk isn't there.
+      symlinkSync(path.join(base, "gone"), path.join(root, "initech"));
+      mkdirSync(path.join(root, "lost+found"));
+      writeFileSync(path.join(root, "notes"), "");
+      const host = await status();
+      expect(
+        host.installations.map(({ slug }) => slug).toSorted()
+      ).toStrictEqual(["acme", "globex", "initech"]);
+      const missing = (slug: string): string =>
+        `settings: ${layoutOf(root, slug).settings} is missing or can't be reached`;
+      expect(problemsOf(host, "acme")).toStrictEqual([missing("acme")]);
+      expect(problemsOf(host, "initech")).toStrictEqual([
+        missing("initech"),
+        "server: missing",
+        "database: missing",
+      ]);
+      expect(problemsOf(host, "globex")).toStrictEqual([]);
+      expect(report(host)).not.toContain("Nothing is wrong");
+    });
+
+    it("shows what wasn't measured as unknown, and what was as it is", async () => {
+      writeFileSync(layoutOf(root, "acme").settings, "not a setting\n");
+      writeFileSync(
+        path.join(layoutOf(root, "globex").dir, "backup.env"),
+        "not a setting\n"
+      );
+      const host = await status();
+      expect(host.installations[0]).toMatchObject({
+        backupAt: null,
+        database: "healthy",
+        image: IMAGE,
+        replies: null,
+        server: "healthy",
+        url: null,
+      });
+      expect(host.installations[1]?.backupAt).toBeNull();
+      const [, acme, globex] = report(host);
+      expect(acme?.split(/ {2,}/u)).toStrictEqual([
+        "acme",
+        "0.8.1-ed59070a17",
+        "healthy",
+        "healthy",
+        "unknown",
+        "unknown",
+        "unknown",
+      ]);
+      expect(globex?.split(/ {2,}/u)[5]).toBe("unknown");
     });
 
     it("little free disk is a problem", async () => {
@@ -464,6 +590,53 @@ describe.skipIf(process.platform === "win32")(
       await expect(stopped).rejects.toThrow("stopped");
     });
 
+    it("a Docker that never answers for the host says so, not that it was interrupted", async () => {
+      await expect(
+        status({}, { docker: hangingOn("ps"), limitMs: 200 })
+      ).rejects.toThrow(/^Docker: no answer in 0\.2 seconds$/u);
+      const host = await status({}, { docker: hangingOn("df"), limitMs: 200 });
+      expect(host.problems).toStrictEqual(["disk: no answer in 0.2 seconds"]);
+    });
+
+    it("the command ends with 0 when all is well, and with 1 when a site is down", async () => {
+      const site = createServer(
+        {
+          cert: readFileSync(CERTIFICATE),
+          key: readFileSync(CERTIFICATE.replace(/crt$/u, "key")),
+        },
+        (_request, response) => {
+          response.end('{"name":"Acme Works"}');
+        }
+      );
+      onTestFinished(() => {
+        site.close();
+      });
+      site.listen(0, "127.0.0.1");
+      await once(site, "listening");
+      const at = site.address();
+      const port = typeof at === "object" ? at?.port : undefined;
+      rmSync(path.join(base, "copies", "acme"), { recursive: true });
+      rmSync(layoutOf(root, "globex").dir, { recursive: true });
+      await install("acme", Date.now());
+      // The name the certificate is for.
+      settingsOf("acme", { POPOS_DOMAIN: "localhost", POPOS_TLS: "internal" });
+      const { proxy, proxySettings } = layoutOf(root, "acme");
+      mkdirSync(proxy);
+      writeFileSync(
+        proxySettings,
+        `POPOS_HTTPS_PORT='127.0.0.1:${String(port)}'\n`
+      );
+
+      const well = await run();
+      expect(well.out).toContain("Nothing is wrong");
+      expect(well.code).toBe(0);
+
+      site.close();
+      const down = await run();
+      expect(down.out).toContain("PROBLEM acme: site: ");
+      expect(down.code).toBe(1);
+    }, 60_000);
+
     it("a folder without installations is an error, never all well", async () => {
       root = path.join(base, "another");
       await expect(status()).rejects.toThrow(/no installation in/u);
@@ -493,6 +666,6 @@ test("the options and what they refuse", () => {
     ["--slug", "acme"],
     ["acme"],
   ]) {
-    expect(() => parseOptions(args)).toThrow(Error);
+    expect(() => parseOptions(args)).toThrow(UsageError);
   }
 });

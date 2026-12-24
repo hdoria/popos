@@ -214,6 +214,7 @@ PROBLEM globex: site: https://chat.globex.com: it answered 502
 It looks at every installation in the root and at the disk with Docker's volumes. Each of these is a problem:
 
 - the server or the database is missing, stopped or not healthy;
+- a folder with an installation's name has no `settings.env` that can be read;
 - the server runs another image than the one in `settings.env`, or the installation never finished: run `new-client` again;
 - a message has waited more than 10 minutes for its agent;
 - the site doesn't answer through the proxy with this company's brand and a certificate that checks out. It is asked on the host, so it says nothing about the domain's DNS or a firewall;
@@ -221,7 +222,7 @@ It looks at every installation in the root and at the disk with Docker's volumes
 - less than 10% of the disk is free (`--min-free`), or it couldn't be measured;
 - a restore didn't finish.
 
-It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
+It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
 
 The command runs on the host, as whoever controls Docker, and no installation can ask for it. It changes nothing, reads each database in a read-only session, and shows only states, sizes, counts and ages: no conversation, document or name of a person.
 

@@ -12,6 +12,7 @@ import {
   checkBrand,
   checkRoot,
   DATABASE,
+  isSlug,
   layoutOf,
   proxyAt,
   readEnv,
@@ -24,6 +25,7 @@ import {
   dockerUntil,
   lines,
   REPO,
+  rootFlag,
   UsageError,
 } from "./new-client";
 import type { Docker } from "./new-client";
@@ -45,18 +47,19 @@ const LIMIT = 30_000;
 // An agent's reply starts within seconds. One waiting this long is stuck.
 const STUCK = 10 * MINUTE;
 
+// `null` is what wasn't measured, and a problem says why.
 export interface InstallationStatus {
   slug: string;
   url: string | null;
   // The image its server runs, which a failed change can leave behind the one
-  // in the settings.
+  // in the settings. `null` when it has no server.
   image: string | null;
   // "healthy", or what Docker says of the container.
   server: string;
   database: string;
   databaseBytes: number | null;
   replies: { waiting: number; running: number; oldestMs: number } | null;
-  backupAt: number | null;
+  backupAt: number | "never" | null;
   problems: string[];
 }
 
@@ -72,7 +75,8 @@ export interface Deps {
   docker: (signal: AbortSignal) => Docker;
   now: () => number;
   signal: AbortSignal;
-  // How long one installation may take: 30 seconds unless a test says less.
+  // How long the host, and then each installation, may take: 30 seconds unless
+  // a test says less.
   limitMs?: number;
   // Why a site doesn't answer with its own brand, if it doesn't.
   site: typeof askHttps;
@@ -97,6 +101,10 @@ const saying = (error: unknown): string =>
     /\s*\n\s*/gu,
     " "
   );
+
+// What ran out of its time was not interrupted by anyone.
+const whyNot = (error: unknown, time: AbortSignal, limit: number): string =>
+  time.aborted ? `no answer in ${limit / 1000} seconds` : saying(error);
 
 // "Up 3 hours (healthy)" says it all in one word. Anything else is shown as is.
 const health = (status: string): string =>
@@ -246,7 +254,7 @@ function backupProblems(
   slug: string,
   root: string,
   o: { maxHours: number; now: number }
-): { at: number | null; problems: string[] } {
+): { at: number | "never"; problems: string[] } {
   const { rows, sends } = copiesOf(slug, root, o);
   const problems = rows
     // Without a destination nothing is off the host, which is said once.
@@ -260,7 +268,7 @@ function backupProblems(
         : `${what}: the newest good copy is ${hours(o.now - at)} old`;
     });
   return {
-    at: rows[0]?.at ?? null,
+    at: rows[0]?.at ?? "never",
     problems: sends ? problems : [...problems, NOT_SENT],
   };
 }
@@ -280,14 +288,17 @@ async function look(
   const time = AbortSignal.timeout(limit);
   const run = d.docker(AbortSignal.any([d.signal, time]));
   const layout = layoutOf(root, slug);
+  const again = `Run: npm run new-client -- ${slug}${rootFlag(root)}`;
+  const server = pick(containers, `popos-${slug}`, "server");
+  const database = pick(containers, `popos-${slug}`, "database");
   const status: InstallationStatus = {
     backupAt: null,
-    database: "missing",
+    database: database?.said ?? "missing",
     databaseBytes: null,
-    image: null,
+    image: server?.image ?? null,
     problems: [],
     replies: null,
-    server: "missing",
+    server: server?.said ?? "missing",
     slug,
     url: null,
   };
@@ -300,37 +311,33 @@ async function look(
       return await fn();
     } catch (error) {
       d.signal.throwIfAborted();
-      const why = time.aborted
-        ? `no answer in ${limit / 1000} seconds`
-        : saying(error);
-      return [`${what}: ${why}`];
+      return [`${what}: ${whyNot(error, time, limit)}`];
     }
   };
 
-  let settings: Env = {};
-  status.problems = await check("settings", () => {
-    settings = readEnv(layout.settings);
-    return settings.POPOS_INSTALLED === "yes"
-      ? []
-      : [`never finished. Run: npm run new-client -- ${slug}`];
-  });
-  status.url = settings.POPOS_URL ?? null;
-  if (status.problems.length > 0) {
-    return status;
-  }
-
-  const server = pick(containers, `popos-${slug}`, "server");
-  const database = pick(containers, `popos-${slug}`, "database");
-  status.image = server?.image ?? null;
-  status.server = server?.said ?? "missing";
-  status.database = database?.said ?? "missing";
-  const asked = settings.POPOS_IMAGE;
   const seen = (["server", "database"] as const)
     .filter((what) => status[what] !== HEALTHY)
     .map((what) => `${what}: ${status[what]}`);
+  let settings: Env = {};
+  const unset = await check("settings", () => {
+    if (!existsSync(layout.settings)) {
+      return [`settings: ${layout.settings} is missing or can't be reached`];
+    }
+    settings = readEnv(layout.settings);
+    return settings.POPOS_INSTALLED === "yes"
+      ? []
+      : [`never finished. ${again}`];
+  });
+  status.url = settings.POPOS_URL ?? null;
+  if (unset.length > 0) {
+    status.problems = [...unset, ...seen];
+    return status;
+  }
+
+  const asked = settings.POPOS_IMAGE;
   if (server && asked !== undefined && server.image !== asked) {
     seen.push(
-      `version: runs ${version(server.image)}, and its settings say ${version(asked)}. Run: npm run new-client -- ${slug}`
+      `version: runs ${version(server.image)}, and its settings say ${version(asked)}. ${again}`
     );
   }
   const found = await Promise.all([
@@ -363,24 +370,48 @@ async function look(
   return status;
 }
 
+// Every folder with an installation's name counts, or one that lost its
+// settings would leave the report without a word.
+function foldersIn(root: string): string[] {
+  const installed = slugsIn(root);
+  return (existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [])
+    .filter(
+      (entry) =>
+        installed.includes(entry.name) ||
+        (isSlug(entry.name) && !entry.isFile())
+    )
+    .map(({ name }) => name);
+}
+
 export async function hostStatus(
   given: string,
   limits: Limits,
   d: Deps
 ): Promise<HostStatus> {
   const root = checkRoot(given);
-  const slugs = slugsIn(root);
+  const slugs = foldersIn(root);
   if (slugs.length === 0) {
     // A monitor pointed at the wrong folder must not say that all is well.
     throw new Error(`There is no installation in ${root}`);
   }
-  const run = d.docker(AbortSignal.any([d.signal, AbortSignal.timeout(LIMIT)]));
-  const containers = await containersOn(run);
+  const limit = d.limitMs ?? LIMIT;
+  const time = AbortSignal.timeout(limit);
+  const run = d.docker(AbortSignal.any([d.signal, time]));
+  let containers: Container[];
+  try {
+    containers = await containersOn(run);
+  } catch (error) {
+    d.signal.throwIfAborted();
+    throw time.aborted
+      ? new Error(`Docker: ${whyNot(error, time, limit)}`, { cause: error })
+      : error;
+  }
+  const flag = rootFlag(root);
   const problems = readdirSync(root)
     .filter((name) => name.startsWith("_restoring-"))
     .map(
       (name) =>
-        `a restore of ${name.slice("_restoring-".length)} did not finish. Run npm run restore again`
+        `a restore of ${name.slice("_restoring-".length)} did not finish. Run npm run restore again${flag && `, with${flag}`}`
     );
   let disk: HostStatus["disk"] = null;
   try {
@@ -390,7 +421,7 @@ export async function hostStatus(
     }
   } catch (error) {
     d.signal.throwIfAborted();
-    problems.push(`disk: ${saying(error)}`);
+    problems.push(`disk: ${whyNot(error, time, limit)}`);
   }
   if (disk && disk.freeBytes * 100 < disk.totalBytes * limits.minFree) {
     problems.push(`disk: ${diskLine(disk)}`);
@@ -417,6 +448,13 @@ export const wellIs = (host: HostStatus): boolean =>
   host.problems.length === 0 &&
   host.installations.every((one) => one.problems.length === 0);
 
+function backupAge(at: InstallationStatus["backupAt"], now: number): string {
+  if (at === null) {
+    return "unknown";
+  }
+  return at === "never" ? at : `${hours(now - at)} ago`;
+}
+
 export function report(host: HostStatus): string[] {
   const rows = host.installations.map((one) => [
     one.slug,
@@ -427,11 +465,9 @@ export function report(host: HostStatus): string[] {
       : `${one.database}, ${gigabytes(one.databaseBytes)}`,
     one.replies
       ? `${one.replies.waiting} waiting, ${one.replies.running} running`
-      : "-",
-    one.backupAt === null
-      ? "never"
-      : `${hours(host.checkedAt - one.backupAt)} ago`,
-    one.url ?? "-",
+      : "unknown",
+    backupAge(one.backupAt, host.checkedAt),
+    one.url ?? "unknown",
   ]);
   const wrong = [
     ...host.problems.map((what) => `PROBLEM ${what}`),
