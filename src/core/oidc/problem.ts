@@ -32,6 +32,22 @@ export function oidcProblem(error: unknown): OidcProblem | undefined {
   return error instanceof OidcError ? error.problem : undefined;
 }
 
+// The `error` a provider sends the browser back with, from the lists of RFC
+// 6749 and OpenID Connect. Undefined: a no to this person or this visit, or a
+// word of its own. Never the word itself: whoever holds the visit can write it.
+const SENT_BACK: ReadonlyMap<string, OidcProblem> = new Map([
+  ["invalid_request", "client"],
+  ["invalid_scope", "client"],
+  ["request_not_supported", "client"],
+  ["server_error", "unreachable"],
+  ["temporarily_unavailable", "unreachable"],
+  ["unauthorized_client", "client"],
+  ["unsupported_response_type", "client"],
+]);
+
+export const sentBack = (error: string): OidcProblem | undefined =>
+  SENT_BACK.get(error);
+
 // Whatever talking to the provider threw, as one of the kinds above.
 export function oidcError(error: unknown): OidcError {
   if (error instanceof OidcError) {
