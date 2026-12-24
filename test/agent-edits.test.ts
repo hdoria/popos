@@ -110,6 +110,25 @@ describe("what is not saved on an agent's page", () => {
     });
   });
 
+  it("keeps a field put back while a save is about to change it", () => {
+    page.editAgent(agent, { wiki: "read" });
+    const sent = page.editsOf("a1");
+    page.savingEdits("a1", sent);
+    page.editAgent(agent, { wiki: "none" });
+    page.editsSaved("a1", sent);
+    expect(page.editsOf("a1")).toStrictEqual({ wiki: "none" });
+    page.editAgent({ ...agent, wiki: "read" }, { wiki: "read" });
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+
+  it("goes back to what the server has when a save is refused", () => {
+    page.editAgent(agent, { name: "Front", wiki: "read" });
+    page.savingEdits("a1", page.editsOf("a1"));
+    page.editAgent(agent, { wiki: "none" });
+    page.editsRefused(agent);
+    expect(page.editsOf("a1")).toStrictEqual({ name: "Front" });
+  });
+
   it("drops what another version of the page wrote and this one can't read", async () => {
     page.editAgent(agent, { name: "Front" });
     const written = kept.get(KEY) ?? "";

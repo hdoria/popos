@@ -555,8 +555,9 @@ const Opened = ({ agent }: { agent: Agent }): ReactNode => {
       {agent.archived && <ArchivedNote agent={agent} />}
       <div className="agent-page">
         <Pane agent={agent} edits={edits} runs={runs} tab={tab} />
-        {!agent.archived && <SaveEdits agent={agent} edits={edits} />}
       </div>
+      {/* Outside the tab's box, or it stays under an open look panel. */}
+      {!agent.archived && <SaveEdits agent={agent} edits={edits} />}
     </Page>
   );
 };

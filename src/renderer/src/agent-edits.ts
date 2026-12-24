@@ -88,6 +88,8 @@ const accountNow = (): string =>
 
 let account: string | undefined;
 let edits = new Map<string, AgentEdits>();
+// What is on its way to the server, by agent.
+const sending = new Map<string, AgentEdits>();
 const listeners = new Set<() => void>();
 
 function restore(): Map<string, AgentEdits> {
@@ -150,12 +152,21 @@ function put(id: string, next: AgentEdits): void {
 
 export const editsOf = (id: string): AgentEdits => mine().get(id) ?? NONE;
 
-// A field put back as the server has it is no longer an edit.
+// A field put back as the server has it is no longer an edit, unless a save is
+// about to change it there.
 export const editAgent = (agent: Agent, change: AgentEdits): void => {
-  put(
-    agent.id,
-    differing({ ...editsOf(agent.id), ...change }, fieldsOf(agent))
-  );
+  const next = { ...editsOf(agent.id), ...change };
+  const sent = Object.keys(sending.get(agent.id) ?? NONE);
+  put(agent.id, {
+    ...differing(next, fieldsOf(agent)),
+    ...Object.fromEntries(
+      Object.entries(next).filter(([field]) => sent.includes(field))
+    ),
+  });
+};
+
+export const savingEdits = (id: string, sent: AgentEdits): void => {
+  sending.set(id, sent);
 };
 
 export const discardEdits = (id: string): void => {
@@ -164,7 +175,13 @@ export const discardEdits = (id: string): void => {
 
 // What was sent is saved. What was typed while it was on its way stays.
 export const editsSaved = (id: string, sent: AgentEdits): void => {
+  sending.delete(id);
   put(id, differing(editsOf(id), sent));
+};
+
+export const editsRefused = (agent: Agent): void => {
+  sending.delete(agent.id);
+  put(agent.id, differing(editsOf(agent.id), fieldsOf(agent)));
 };
 
 const subscribe = (listener: () => void): (() => void) => {

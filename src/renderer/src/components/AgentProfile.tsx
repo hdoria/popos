@@ -15,8 +15,10 @@ import {
   discardEdits,
   editAgent,
   editsOf,
+  editsRefused,
   editsSaved,
   fieldsOf,
+  savingEdits,
 } from "../agent-edits";
 import type { AgentEdits } from "../agent-edits";
 import { useAgentAccess } from "../postgres-agents";
@@ -240,11 +242,13 @@ export const SaveEdits = ({ agent, edits }: Edited): ReactNode => {
       return;
     }
     setSaving(true);
+    savingEdits(agent.id, edits);
     try {
       await call("updateAgent", { id: agent.id, ...asked(edits) });
       editsSaved(agent.id, edits);
       toast(L("ui.pages.saved"), undefined, "ok");
     } catch (error) {
+      editsRefused(agent);
       // What was typed meanwhile doesn't hide why.
       setRefused({ of: editsOf(agent.id), why: message(error) });
     }

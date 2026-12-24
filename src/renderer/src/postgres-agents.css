@@ -321,6 +321,10 @@
   box-shadow: 0 6px 20px rgba(var(--shadow-tint), 0.12);
   font-size: 13px;
 }
+/* The line being typed stays above the bar. */
+.page__scroll:has(.agent-page__save) {
+  scroll-padding-bottom: 76px;
+}
 .agent-page__save .field__error {
   margin: 0;
 }
