@@ -334,6 +334,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | Before sign-in | |
 |---|---|
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
+| `GET /sw.js` | The [worker a browser wakes for a notice](postgres-push.md). It is the same on every installation. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
@@ -361,7 +362,7 @@ When the database fails while answering, the request gets `503`, never a refusal
 
 - `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
 - `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [what that call may carry](../src/server/rpc-body.ts)) and answers it on the line. It serves the chat, channels, team management, board and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
-- `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
+- `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins. A page out of sight (`hidden`: another tab, a locked phone) counts as closed until it is back, so what arrives meanwhile stays unread.
 
 The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
 

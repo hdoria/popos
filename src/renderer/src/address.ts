@@ -43,6 +43,18 @@ export function viewToHash(view: View): string | undefined {
   }
 }
 
+// The thread an address opens beside its conversation, "#/c/<id>/t/<thread>": a notice's (push-worker.ts). The page
+// writes only the conversation back, so a reload doesn't open it again.
+const THREAD = /^#\/c\/[^/]+\/t\/(?<thread>[^/]+)$/u
+export function hashToThread(hash: string): string | undefined {
+  try {
+    const { thread } = THREAD.exec(hash)?.groups ?? {}
+    return thread === undefined ? undefined : decodeURIComponent(thread)
+  } catch {
+    return undefined
+  }
+}
+
 // The screen an address names, or undefined (nothing, or a hash that isn't one of these,
 // like a #wiki/… link in a message).
 export function hashToView(hash: string): View | undefined {
