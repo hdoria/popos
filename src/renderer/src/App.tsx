@@ -40,6 +40,7 @@ import { useSkin } from './skin'
 import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { onPostgres, serves } from './served'
+import { dropOthersEdits } from './agent-edits'
 import { keepForReload } from './composer-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
@@ -87,6 +88,8 @@ export function App(): ReactNode {
       window.removeEventListener('pagehide', keepForReload)
     }
   }, [])
+  const you = useStore((s) => s.you)
+  useEffect(dropOthersEdits, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {
