@@ -299,7 +299,8 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const dim = (list: Occ[]): boolean => list.every((o) => !mine(o.agentId)) || (onlyProblems && !list.some((o) => markOf(o) === 'bad'))
   const watching = routines.filter((r) => r.enabled && r.trigger)
   const off = routines.filter((r) => !r.enabled && !finished(r))
-  const people = agents.filter((a) => routines.some((r) => r.agentId === a.id))
+  // The agent picked is offered even with no routine: the filter is also how to undo it.
+  const people = agents.filter((a) => a.id === only || routines.some((r) => r.agentId === a.id))
 
   // Only the hours that have something, with some room, and at least a working day.
   const hours = grid.map((o) => new Date(o.at).getHours())
@@ -365,7 +366,7 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
             {onlyProblems && <Icon name="x" size={11} />}
           </button>
         )}
-        {people.length > 1 && (
+        {(only !== null || people.length > 1) && (
           <div className="rt-agent">
             <Select
               aria-label={L('ui.routines.filterRoutinesByAgent')}
