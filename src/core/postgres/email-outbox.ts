@@ -17,7 +17,10 @@ import { transaction } from "./transaction";
 
 const EVERY_MS = 5000;
 const SWEEP_MS = 60_000;
-const AT_ONCE = 4;
+// Who sends: most take whatever waits, codes first, and one takes no invite. So
+// slow invites never hold every place, and a code still goes while it is good.
+const AT_ONCE = { any: 3, codes: 1 };
+type Sender = keyof typeof AT_ONCE;
 const MOST_TRIES = 5;
 // Longer than a send may take, so a message on its way is never taken again.
 const TAKEN_MS = 60_000;
@@ -127,6 +130,7 @@ export class EmailOutbox {
   private readonly o: Options;
   private readonly pool: Pool;
   private readonly busy = new Set<Promise<void>>();
+  private readonly sending: Record<Sender, number> = { any: 0, codes: 0 };
   private stopped = false;
   private sweeping: NodeJS.Timeout | undefined;
   private timer: NodeJS.Timeout | undefined;
@@ -160,8 +164,22 @@ export class EmailOutbox {
 
   // Something waits: send what is due, a few at a time.
   kick(): void {
-    if (!this.stopped && this.busy.size < AT_ONCE) {
-      this.run(this.drain());
+    if (this.stopped) {
+      return;
+    }
+    if (this.sending.any < AT_ONCE.any) {
+      this.run(this.send("any"));
+    } else if (this.sending.codes < AT_ONCE.codes) {
+      this.run(this.send("codes"));
+    }
+  }
+
+  private async send(sender: Sender): Promise<void> {
+    this.sending[sender] += 1;
+    try {
+      await this.drain(sender);
+    } finally {
+      this.sending[sender] -= 1;
     }
   }
 
@@ -186,24 +204,25 @@ export class EmailOutbox {
     this.o.log?.(`[email] ${what}${detail ? ` ${detail}` : ""}`);
   }
 
-  private async drain(): Promise<void> {
-    const row = this.stopped ? undefined : await this.take(Date.now());
+  private async drain(sender: Sender): Promise<void> {
+    const row = this.stopped ? undefined : await this.take(sender, Date.now());
     if (!row) {
       return;
     }
     // Another starts beside this one while there is room.
     this.kick();
     await this.deliver(row);
-    await this.drain();
+    await this.drain(sender);
   }
 
-  private async take(now: number): Promise<Row | undefined> {
+  private async take(sender: Sender, now: number): Promise<Row | undefined> {
     const { rows } = await this.pool.query<Row>(
       `UPDATE email_outbox SET attempts = attempts + 1, next_at = $2
         WHERE id = (SELECT id FROM email_outbox WHERE next_at <= $1 AND expires_at > $1 AND attempts < $3
-                     ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+                       AND ($4 OR kind <> 'invite')
+                     ORDER BY kind = 'invite', next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts, created_at`,
-      [now, now + TAKEN_MS, MOST_TRIES]
+      [now, now + TAKEN_MS, MOST_TRIES, sender === "any"]
     );
     return rows[0];
   }

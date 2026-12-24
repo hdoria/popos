@@ -43,6 +43,8 @@ Endereço conhecido, desconhecido, suspenso ou removido recebe a mesma resposta.
 
 A mensagem fica no PostgreSQL até sair, então sobrevive a um reinício. São até 5 envios, com esperas de 10, 30, 60 e 120 segundos, e nunca depois que o código venceu. A de um convite espera até um dia, para passar por uma noite com o servidor desligado.
 
+Saem até 4 mensagens ao mesmo tempo, os códigos antes dos convites. Os convites ocupam no máximo 3 desses lugares, porque um código vale só 10 minutos: com um servidor de e-mail lento, muitos convites de uma vez não podem segurar a entrada de ninguém.
+
 Para poder reenviar, a fila precisa do código, e não só do HMAC. Ele fica cifrado com a chave do servidor, e a linha sai do banco assim que a mensagem é entregue, desiste ou vence. A outra opção era sortear outro código a cada tentativa. Ela deixaria duas mensagens com códigos diferentes na caixa da pessoa quando o servidor de e-mail aceita a mensagem e cai antes de responder.
 
 Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está confirmando o próprio endereço, nas configurações, já dentro da conta. A tela diz que o código não saiu, sem o motivo técnico, e volta ao normal se uma nova tentativa der certo. A página de entrada não diz nada: contar que o envio falhou contaria que o endereço tem conta. No convite, a lista mostra a falha a quem pode convidar, que já vê o endereço.

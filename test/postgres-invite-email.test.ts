@@ -3,6 +3,7 @@
 // made the invite reads of it. They start PostgreSQL in Docker, so they run only
 // with POSTGRES_PROOF=1.
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -254,6 +255,85 @@ describe.skipIf(!PROOF)("an invite sent by email", () => {
       const code = /^\d{6}$/mu.exec(mailsTo(email).at(-1)?.text ?? "")?.[0];
       const used = await signIn.use(asked.flow, code ?? "", "Chrome");
       expect(used.status).toBe("join");
+    },
+    LATE
+  );
+
+  it(
+    "never holds a code behind other invites, however slow the mail server is",
+    async () => {
+      const handed: { code: boolean; done: () => void }[] = [];
+      const slow = new EmailOutbox(pool, {
+        mailer: {
+          close: () => {
+            count += 1;
+          },
+          send: async ({ text }) => {
+            const gate = new EventTarget();
+            handed.push({
+              code: /^\d{6}$/mu.test(text),
+              done: () => {
+                gate.dispatchEvent(new Event("open"));
+              },
+            });
+            await once(gate, "open");
+          },
+        },
+        secrets,
+        write: emailWriter(SITE),
+      });
+      const signIn = new EmailSignIn(pool, {
+        kick: () => {
+          slow.kick();
+        },
+        people,
+        secrets,
+      });
+      const emails = Array.from({ length: 8 }, address);
+      for (const email of emails) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await invite(email);
+      }
+      const asks = async (email = ""): Promise<void> => {
+        await signIn.ask(
+          { device: "Chrome", email, ip: "198.51.7.3", lang: "pt" },
+          undefined
+        );
+      };
+      const codes = async (n: number): Promise<boolean[]> => {
+        await waitFor(`message ${n}`, () => handed.length === n);
+        return handed.map(({ code }) => code);
+      };
+      try {
+        slow.kick();
+        await expect(codes(3)).resolves.toStrictEqual([false, false, false]);
+        await asks(emails[0]);
+        await expect(codes(4)).resolves.toContain(true);
+        // The place kept for codes is taken: the next one free is for this code.
+        await asks(emails[1]);
+        handed[0]?.done();
+        await codes(5);
+        expect(handed[4]?.code).toBeTruthy();
+        // Both codes went, and invites take back only their share.
+        handed[3]?.done();
+        handed[4]?.done();
+        await codes(6);
+        expect(handed[5]?.code).toBeFalsy();
+        slow.kick();
+        await asks(emails[2]);
+        await codes(7);
+        expect(handed[6]?.code).toBeTruthy();
+      } finally {
+        await waitFor("an empty queue", async () => {
+          for (const { done } of handed) {
+            done();
+          }
+          slow.kick();
+          return (await queued()) === 0;
+        });
+        await slow.stop();
+      }
+      expect(handed).toHaveLength(emails.length + 3);
     },
     LATE
   );
