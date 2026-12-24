@@ -57,17 +57,12 @@ export function AgentLookField({
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
-  const field = useRef<HTMLDivElement>(null);
   const id = useId();
   // Only the look closes: while it is open, the dialog leaves Esc to it
   // (Modal.tsx).
   useEffect(() => {
     const close = (event: KeyboardEvent): void => {
-      if (
-        event.key === "Escape" &&
-        event.target instanceof Element &&
-        field.current?.contains(event.target) === true
-      ) {
+      if (event.key === "Escape") {
         setOpen(false);
         toggle.current?.focus();
       }
@@ -84,7 +79,7 @@ export function AgentLookField({
     onChange(lookOf({ ...agent, ...change }));
   };
   return (
-    <div className={open ? "field agent-look-open" : "field"} ref={field}>
+    <div className={open ? "field agent-look-open" : "field"}>
       <span className="field__label" id={`${id}-label`}>
         {L("ui.pages.look")}
       </span>

@@ -208,7 +208,8 @@ describe("an agent's role, look and instructions in its editor", () => {
     await open("a1", close);
     await type(input("ui.pages.role"), "Buys");
     await click(find(".agent-look button"));
-    await escape(find(".swatch.c-teal"));
+    // A clicked button has no focus in Safari, so the key can come from anywhere.
+    await escape(document.body);
     expect(document.querySelector(".agent-look__panel")).toBeNull();
     expect(close).not.toHaveBeenCalled();
     expect(input("ui.pages.role").getAttribute("value")).toBe("Buys");
