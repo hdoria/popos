@@ -51,6 +51,8 @@ The comparison covers the prior month up to the equivalent day and minute, cappe
 
 `executions({ days, agentId, status, beforeAt, beforeId })` accepts 1 to 35 rolling days. The optional status filter groups successful attempts under `ok`, failures under `failed` and other completed attempts under `stopped`. The list includes visible archived authors. Attempts without receipts use elapsed time since start or, if unavailable, creation.
 
+`account` is on the rows a [subscription](adr/0012-assinaturas.md) answered, with the name it has now, and without a name once it was removed. Rows a provider’s key answered have none, nor do receipts older than this field. This list opens for the same administrators who see every account’s name where subscriptions are connected.
+
 The server orders by completion time and ID descending. Each page contains at most 50 rows. Send both values in `next` as `beforeAt` and `beforeId` with the same filters. Count, error rate and nearest-rank percentiles cover the entire filtered selection, even on the last page.
 
 Pass the row ID as `messageId` to `executionSteps`. The ID is the answer’s message ID when available. An attempt without an answer uses its own ID and an empty preview. Steps include only recognized tool names, round numbers, durations and outcomes. The server never returns arguments, tool outputs or retry instructions. Missing and inaccessible attempts give the same refusal.

@@ -245,7 +245,7 @@ export const unread = pgTable(
   (t) => [primaryKey({ columns: [t.personId, t.messageId] }), index('unread_by_message').on(t.messageId)]
 )
 
-// 0068: a message that calls a person by name, or answers in a thread they follow (notices.ts).
+// 0069: a message that calls a person by name, or answers in a thread they follow (notices.ts).
 export const messageNotices = pgTable(
   'message_notices',
   {
@@ -460,7 +460,9 @@ export const replyReceipts = pgTable(
     tool: text('tool', { enum: RECEIPT_TOOLS }),
     status: text('status', { enum: ['ok', 'failed'] }).notNull(),
     // 0055
-    provider: text('provider', { enum: AI_PROVIDERS })
+    provider: text('provider', { enum: AI_PROVIDERS }),
+    // 0068: an ai_accounts id, or the one an account since removed had
+    account: text('account')
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),

@@ -1794,6 +1794,8 @@ export interface ExecutionRow {
   status: RunStatus
   at: number
   model?: string
+  // The subscription it went through, as it is called now. No name once removed; unset when a key answered.
+  account?: { name?: string }
   ms?: number
   tokens?: number // counted; unset when it ended before reporting usage
   tools: number

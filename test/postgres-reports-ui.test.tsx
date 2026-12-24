@@ -171,6 +171,28 @@ it('shows receipt totals and configured model, with no billing, quotas or editin
   expect(store.getState().view).toEqual({ kind: 'conversation', id: room.id, message: 'answer' })
 })
 
+async function opened(n: number) {
+  await click(rootElement.querySelectorAll('button.usage-receipt')[n]!)
+  return rootElement.querySelector('.exec-steps')?.textContent
+}
+
+describe('the subscription an execution went through', () => {
+  it('is named in the open row, even once it was removed or the steps fail', async () => {
+    const [failed, answered] = page.rows
+    api.executions.mockResolvedValue({ count: 3, rows: [failed!, { ...answered!, account: { name: 'Claude Sam' } }, { ...answered!, id: 'old', account: {} }] })
+    await render(<Executions />)
+    expect(text()).not.toContain('Claude Sam')
+    const keyed = await opened(0)
+    expect(keyed).toContain('docs_search')
+    expect(keyed).not.toContain('subscription')
+    api.executionSteps.mockRejectedValueOnce(new Error('gone'))
+    await expect(opened(1)).resolves.toContain('Claude Sam (subscription)')
+    const removed = await opened(2)
+    expect(removed).toContain('Removed subscription')
+    expect(removed).not.toContain('Claude Sam')
+  })
+})
+
 it('leaves unavailable actions out and distinguishes missing token counts from no receipts', async () => {
   setLang('pt')
   setServed({ postgres: { methods: ['usage'], timeZone } })

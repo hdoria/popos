@@ -132,10 +132,13 @@ export function searchMessages(pool: Pool, who: Pick<Person, 'id'>, p: { q: stri
 // One attachment and its bytes, when the person reads its message now: they are here, they read its conversation,
 // and its message is not from before the history limit for them. Otherwise nothing, the same for an attachment that
 // isn't there: asked again on every download, so a revocation counts from its commit.
-export interface AttachmentFile {
+export interface AttachmentDetails {
   name: string
   kind: AttachmentKind
   mime: string
+  size: number
+}
+export interface AttachmentFile extends AttachmentDetails {
   data: Buffer
 }
 
@@ -144,7 +147,7 @@ export function attachmentFile(pool: Pool, who: Pick<Person, 'id'>, id: string):
     const found = await attachmentAt(c, id)
     if (!found || !(await readableAttachments(c, who.id, [found])).length) return undefined
     const data = await attachmentData(c, id)
-    return data && { name: found.name, kind: found.kind, mime: found.mime, data }
+    return data && { name: found.name, kind: found.kind, mime: found.mime, size: found.size, data }
   })
 }
 
@@ -279,4 +282,14 @@ function whereOf(r: Reader, conv: Conversation, names: SearchNames): string {
     return (other && names.people.get(other)) || ''
   }
   return conv.kind === 'channel' ? `#${conv.label || conv.name}` : names.agents.get(conv.name) ?? ''
+}
+
+// What attachmentFile finds, without its bytes, for whoever only asks what it is (HEAD): up to 5 MiB stay in the
+// database.
+export async function attachmentDetails(pool: Pool, who: Pick<Person, 'id'>, id: string): Promise<AttachmentDetails | undefined> {
+  return await read(pool, async (c) => {
+    const found = await attachmentAt(c, id)
+    const [readable] = await readableAttachments(c, who.id, found ? [found] : [])
+    return readable && { name: readable.name, kind: readable.kind, mime: readable.mime, size: readable.size }
+  })
 }

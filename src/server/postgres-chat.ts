@@ -12,7 +12,7 @@
 //   the commit), the opening is read again and what the line held of that channel goes; the removal follows.
 //   Closing the line disconnects the page and what it had open.
 // - /rpc?c=<line>: one call of the page, `{ id, method, params }`, answered on that line. Only the person's own
-//   line takes it (410 otherwise), only from this server's pages (403), up to RPC_MAX_BODY (413).
+//   line takes it (410 otherwise), only from this server's pages (403), up to what the call may carry (413, rpc-body.ts).
 // - /viewing?c=<line>: the conversation the page has open, for ChatSessions.viewing: its person's latest page wins.
 // - /artifact/<id>/<name>: a picture or a file a person attached, for whoever reads its message now
 //   (postgres-attachments.ts).
@@ -69,12 +69,8 @@ import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
-import { base64Length, MESSAGE_ATTACHMENTS } from '../shared/message-attachments'
+import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
 
-// A call's body: a message's text is at most 1 MB of characters (src/shared/rpc-shapes.ts), up to 8 MB as JSON,
-// and its pictures and files at most MESSAGE_ATTACHMENTS.total as base64 (src/shared/message-attachments.ts).
-// A document upload also fits the 10 MiB allowance. Past this limit the rest isn't read.
-export const RPC_MAX_BODY = 8 * 1024 * 1024 + base64Length(MESSAGE_ATTACHMENTS.total) + 64 * 1024
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
 // How long to hold events for a page that never asks for the first snapshot.
@@ -537,7 +533,7 @@ export class PostgresChatPages {
   private rpc(req: IncomingMessage, res: ServerResponse, url: URL, person: Person, device?: string): void {
     const line = this.lineOf(url, person, device)
     if (!line) return void res.writeHead(410, BASE_HEADERS).end()
-    body(req, RPC_MAX_BODY).then(
+    body(req, RPC_TEXT_BODY, rpcBodyLimit).then(
       (text) => {
         // Let in before the account was suspended or the device revoked: what arrives after that runs nothing, even once
         // the account is open again.

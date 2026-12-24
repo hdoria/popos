@@ -9558,7 +9558,7 @@
       "count": 66
     },
     "import/consistent-type-specifier-style": {
-      "count": 7
+      "count": 6
     },
     "import/no-cycle": {
       "count": 2
@@ -46898,7 +46898,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 21
+      "count": 18
     },
     "unicorn/no-useless-undefined": {
       "count": 1
@@ -46963,7 +46963,7 @@
       "count": 3
     },
     "typescript/promise-function-async": {
-      "count": 2
+      "count": 1
     },
     "unicorn/consistent-function-scoping": {
       "count": 1

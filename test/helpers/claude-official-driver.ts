@@ -18,6 +18,7 @@ import {
   roundArgs,
   roundEnvironment,
   roundInput,
+  systemFile,
 } from "../../src/core/engines/claude-round";
 import { landlock, start } from "../../src/core/engines/confined";
 import type { Confine } from "../../src/core/engines/confined";
@@ -306,7 +307,9 @@ async function alone(
   const tools = await lists.open([]);
   const command = await trusting(unconfined)(
     { bin, folders: [account, home] },
-    leaving === true ? ["auth", "logout"] : roundArgs(round)
+    leaving === true
+      ? ["auth", "logout"]
+      : roundArgs(round, await systemFile(round, home))
   );
   if (command === null) {
     throw new Error("nothing is held here");

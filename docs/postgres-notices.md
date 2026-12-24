@@ -49,7 +49,7 @@ O aviso não guarda o texto. Ele aponta para a mensagem, e cada leitura da lista
 
 ## Dados
 
-A migração `0068_message_notices.sql` cria `message_notices`, com uma linha por pessoa e mensagem. A linha é gravada na mesma transação da mensagem: se a mensagem não fica, o aviso também não.
+A migração `0069_message_notices.sql` cria `message_notices`, com uma linha por pessoa e mensagem. A linha é gravada na mesma transação da mensagem: se a mensagem não fica, o aviso também não.
 
 O que foi dito antes da atualização não gera aviso.
 
