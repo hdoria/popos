@@ -5,9 +5,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
+import { parseHTML } from 'linkedom'
 import { describe, expect, it } from 'vitest'
 import product from '../config/product.json' with { type: 'json' }
 import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST } from '../src/shared/brand'
+import { SKINS } from '../src/shared/skins'
 import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
 import { brandIndex, BrandError, loadServerBrand, serveBrand, webManifest, type ServerBrand } from '../src/server/brand'
@@ -185,11 +187,21 @@ describe('brand.json', () => {
     expect(checkBrandFile(JSON.parse('{"name":"Acme","__proto__":{"polluted":1}}')).problems).toEqual(['__proto__ is not a brand field'])
   })
 
+  // The part of each rule that lets a look the person picked keep its own colors.
+  const plain = ":not([data-skin]:not([data-skin='papel'],[data-skin='desktop']))"
+
+  it('dresses the plain look, and leaves a look the person picked in its own colors', () => {
+    const [root] = /html:root\[data-brand\]\S*\[data-theme='light'\](?=,)/u.exec(brandCss(checkBrandFile(ACME).brand!.theme!))!
+    const dressed = (skin: string): boolean => parseHTML(`<html data-brand data-theme="light" ${skin}></html>`).document.documentElement.matches(root)
+    expect(['', 'data-skin="papel"', 'data-skin="desktop"'].map(dressed)).toStrictEqual([true, true, true])
+    expect(SKINS.filter((skin) => skin !== 'papel').filter((skin) => dressed(`data-skin="${skin}"`))).toStrictEqual([])
+  })
+
   it('makes CSS only from the checked colors', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
-    expect(css).toContain("@media (prefers-color-scheme: light){html:root[data-brand]:not([data-theme='dark']),html:root[data-brand]:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;")
+    expect(css).toContain(`@media (prefers-color-scheme: light){html:root[data-brand]${plain}:not([data-theme='dark']),html:root[data-brand]${plain}:not([data-theme='dark']) .conversation .ask{--accent:#1f5fbf;`)
     expect(css).toContain(
-      "html:root[data-brand][data-theme='dark'],html:root[data-brand][data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--toast-ink:#7fb2ff;--link-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}"
+      `html:root[data-brand]${plain}[data-theme='dark'],html:root[data-brand]${plain}[data-theme='dark'] .conversation .ask{--accent:#7fb2ff;--accent-soft:rgba(127, 178, 255, 0.14);--accent-text:#0b1320;--notice:#7fb2ff;--on-notice:#0b1320;--toast-ink:#7fb2ff;--link-ink:#7fb2ff;--primary:#e6edf3;--primary-text:#0b1320}`
     )
     expect(css).toContain('.lv{--lv-go:#1f5fbf;--lv-mark:#1f5fbf;--lv-link:#1f5fbf}')
     expect(brandCss({})).toBe('')
@@ -224,7 +236,7 @@ describe('brand.json', () => {
 
   it('keeps the brand on the question card at Christmas, and in Leve on links and the main button', () => {
     const css = brandCss(checkBrandFile(ACME).brand!.theme!)
-    for (const root of ["html:root[data-brand]:not([data-theme='dark'])", "html:root[data-brand][data-theme='light']", "html:root[data-brand]:not([data-theme='light'])", "html:root[data-brand][data-theme='dark']"]) {
+    for (const root of [":not([data-theme='dark'])", "[data-theme='light']", ":not([data-theme='light'])", "[data-theme='dark']"].map((side) => `html:root[data-brand]${plain}${side}`)) {
       expect(css).toContain(`${root} .conversation .ask{`)
       expect(css).toContain(`${root} .lv{`)
       expect(css).toContain(`${root} .lv-btn--go{color:`)

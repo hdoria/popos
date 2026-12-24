@@ -12,7 +12,7 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { call } from '../rpc'
-import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
+import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
@@ -32,6 +32,7 @@ import { MyDevices } from './People'
 import { Card, LanguagePicker, Page, ServerPictureRow, Toggle } from './Pages'
 import { PersonAvatar } from './PersonPicture'
 import { PushCard } from './PushCard'
+import { SkinPicker } from './SkinPicker'
 import { suspend, SuspendedCard, suspends } from './Suspension'
 import { ExitButton, TeamHistory } from './TeamHistory'
 import { TeamsCard } from './Teams'
@@ -188,7 +189,7 @@ function ProfileCard(): ReactNode {
   )
 }
 
-// ---------- my theme and language ----------
+// ---------- my theme, look and language ----------
 
 function AppearanceCard(): ReactNode {
   const theme = useStore((s) => s.settings.theme ?? 'system')
@@ -208,6 +209,7 @@ function AppearanceCard(): ReactNode {
           ))}
         </div>
       </div>
+      {serves('setMySkin') && <SkinPicker onPick={setMySkin} />}
       {onPostgres() && serves('setMyLanguage') && (
         <div className="key-row people-roles__theme">
           <Icon name="globe" />

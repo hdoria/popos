@@ -33,11 +33,16 @@ To try connectors without any account, add the demo server in **Connectors → A
 ## Checks
 
 ```bash
-npm run standard:check
-npm test
+npm run verify
 ```
 
-Both must pass, and GitHub runs them (plus the build) on Linux and Windows for every pull request, and on macOS too after the merge. Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
+It runs the coding standard, the messages of your commits, the tests and the build, and stops at the first one that fails. It must pass. GitHub runs the same checks on Linux and Windows for every pull request, and on macOS too after the merge.
+
+Each test gets 60 seconds here instead of 5, because on a busy computer slow tests ran out of time with nothing wrong in them. A few tests measure time themselves and can still fail there: run the file alone before you look for a bug.
+
+It compares your branch with your local `origin/main`, so run `git fetch` first. It leaves out two checks that GitHub runs: if you change `native/whatsapp`, run `go vet ./... && go test ./...` there, and if you change the PostgreSQL server, run the [PostgreSQL proof](docs/postgres-proof.md).
+
+Tests cover the core: the CLI stream parsers (with recorded outputs), context building, runs, limits, governance, routines, memory, the migration from the old name. A change in the core comes with a test.
 
 For UI changes, attach a screenshot of the affected screen to the pull request. For desktop chat, run `npm run build` and then `node scripts/screens.mjs server-chat`. This pairs a temporary Electron profile with a [loopback server](docs/desktop-client.md#capturing-the-chat) that serves fixed messages without a database. On Linux, use a disposable, unlocked Secret Service keyring.
 
