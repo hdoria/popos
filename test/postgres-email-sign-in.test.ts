@@ -19,6 +19,7 @@ import { EmailOutbox } from "../src/core/postgres/email-outbox";
 import { emailSecrets } from "../src/core/postgres/email-secrets";
 import type { EmailSecrets } from "../src/core/postgres/email-secrets";
 import { EmailSignIn } from "../src/core/postgres/email-sign-in";
+import { rememberBrowser } from "../src/core/postgres/known-browsers";
 import { PostgresMyEmail } from "../src/core/postgres/my-email";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
@@ -1303,6 +1304,53 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await new PostgresDevices(pool).remove(person.id, device);
         const late = await signIn.remember(key, undefined);
         await expect(countsApart(email, late)).resolves.toBeFalsy();
+      },
+      LATE
+    );
+
+    it(
+      "remembers no browser of someone removed, before or beside",
+      async () => {
+        const rowsOf = async (person: Person): Promise<number | null> => {
+          const { rowCount } = await pool.query(
+            "SELECT 1 FROM known_browsers WHERE person_id = $1",
+            [person.id]
+          );
+          return rowCount;
+        };
+        const before = await resident();
+        const { key } = await browserOf(before.email, before.person);
+        await admin.removePerson(FIXTURE.owner, before.person.id);
+        await signIn.remember(key, undefined);
+        await expect(rowsOf(before.person)).resolves.toBe(0);
+        // A removal that comes while the browser is being written waits for it.
+        const beside = await newcomer();
+        const c = await pool.connect();
+        let removed = false;
+        try {
+          await c.query("BEGIN");
+          await rememberBrowser(c, {
+            before: undefined,
+            key: beside.key,
+            now: Date.now(),
+            secret: randomUUID(),
+          });
+          const removing = (async () => {
+            await admin.removePerson(FIXTURE.owner, beside.person.id);
+            removed = true;
+          })();
+          await waitFor("the removal waiting, or done", async () => {
+            const { rowCount } = await pool.query(
+              "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            );
+            return removed || rowCount === 1;
+          });
+          await c.query("COMMIT");
+          await removing;
+        } finally {
+          c.release();
+        }
+        await expect(rowsOf(beside.person)).resolves.toBe(0);
       },
       LATE
     );
