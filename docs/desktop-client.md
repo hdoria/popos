@@ -110,7 +110,10 @@ then is the invite spent.
 - The bar's **Servers** button, the menu's **Servers** submenu and the tray switch between servers or go back to the
   connection page.
 - **Forget** asks first, then removes the server's view, clears its partition (cookies and storage) and deletes its
-  entry. The server keeps the device key until someone revokes it there (Settings › People).
+  entry. It also ends this computer's key on the server (`src/main/sign-out.ts`,
+  [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 10
+  seconds, or is older than that address, the app forgets it all the same and says that the key may still work there,
+  until the person disconnects this computer in the list of their devices.
 
 ## Tests
 
@@ -162,4 +165,5 @@ and `seed-no-limit.mjs`, see `scripts/` at `b77583c7`, the last revision before 
   `src/preload/index.ts` stay as source for their tests. The entry no longer imports them.
 - The old desktop no longer issues device keys. The PostgreSQL server handles phone and desktop pairing at
   `POST /pair`. The HTTPS transport tests use a fake core. The server tests check key revocation and open streams.
-- There is no sign-out call to the server. Forgetting is local, as the dialog says.
+- Pairing again with a server already in the list replaces its key here. The earlier key stays on the server's list of
+  devices until its person disconnects it.

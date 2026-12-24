@@ -15,6 +15,7 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage, type ServerNote } from '../shared/servers'
 import { redeemCode, thisDevice } from './redeem'
+import { signOut } from './sign-out'
 
 interface Saved {
   id: string
@@ -493,8 +494,9 @@ export class Servers {
     writeFileSync(this.file(), JSON.stringify(list, null, 2), { mode: 0o600 })
   }
 
-  // Forgetting a server: its window, its cookie and storage, its saved access. Settings asks in
-  // its own dialog first; the menu asks here.
+  // Forgetting a server: its window, its cookie and storage, its saved access, and its key on the server. Settings
+  // asks in its own dialog first; the menu asks here. A server that doesn't answer is forgotten all the same, and the
+  // person hears that the key may still work there.
   async forget(id: string, ask: boolean): Promise<boolean> {
     const s = this.list().find((x) => x.id === id)
     if (!s) return false
@@ -509,8 +511,18 @@ export class Servers {
     if (response !== 0) return false
     if (this.active === id) this.showLocal()
     this.drop(id)
+    // The latest key: the page may have signed in again while the question was open (follow).
+    const key = this.deps.unseal(this.list().find((x) => x.id === id)?.token ?? s.token)
+    const ended = key === null ? Promise.resolve(false) : signOut(s.origin, key)
     await session.fromPartition(`persist:server-${id}`).clearStorageData()
     this.save(this.list().filter((x) => x.id !== id))
+    if (!(await ended)) {
+      await dialog.showMessageBox({
+        type: 'warning',
+        message: L('main.servers.didntConfirmTheSignOut', { serverName: serverName(s.origin) }),
+        detail: L('main.servers.disconnectThisComputerThere')
+      })
+    }
     return true
   }
 

@@ -17,7 +17,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn, visitorAddress } from './guard'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
-import { deviceIdOf } from '../core/postgres/devices'
+import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
 import { reconcileRestored, type ReconcileInput } from './reconcile'
@@ -32,6 +32,7 @@ import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
+import { SIGN_OUT, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
 import { serveWikiMessages } from './postgres-wiki-messages'
 import { serveWikiSources } from './postgres-wiki-sources'
@@ -217,6 +218,7 @@ let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
 let emails: Emails | undefined
+let signOut: SignOut | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
 // failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>): Promise<T | undefined> {
@@ -382,7 +384,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   const lookup = (key: string) => ask<Person | { removed: true }>({ type: 'auth', key }).then((found) => (found && 'removed' in found ? { removed: true } : found ? { person: found } : undefined))
   void signIn({ cookie: cookieKey(req), offered: url.searchParams.get('token') ?? undefined, ip, doors, lookup })
     .then(async (r) => {
-      if (r.status === 'person') return signedIn(req, res, url, r.person)
+      if (r.status === 'person') return answerPerson(req, res, url, r.person)
       // A browser opening the page gets the way in instead of a bare refusal, also from an address whose wrong keys wait.
       if (opensPage(req, url)) {
         await signInDoorPage({ door: signInDoor(), ip, req, res }, url.searchParams.get('lang'), r.status === 'removed')
@@ -463,9 +465,10 @@ function pairing(personId: string, minutes?: number, by?: string): PairingLink {
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
-// (/pair/new), the app's page and its files, and the chat (postgres-chat.ts: /events, /rpc and /viewing, each only
-// for this person's own line). The rest needs the desktop's core and answers 503.
-const signedInPath = (path: string): boolean => path === '/session' || path === CONNECTOR_CALLBACK || path === '/pair/new' || path === '/tucano-web.js' || !!postgresChat?.handles(path) || appFileAt(path) !== undefined
+// (/pair/new), signing out the device they are on (/sign-out), the app's page and its files, and the chat
+// (postgres-chat.ts: /events, /rpc and /viewing, each only for this person's own line). The rest needs the desktop's
+// core and answers 503.
+const signedInPath = (path: string): boolean => path === '/session' || path === SIGN_OUT || path === CONNECTOR_CALLBACK || path === '/pair/new' || path === '/tucano-web.js' || !!postgresChat?.handles(path) || appFileAt(path) !== undefined
 function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
   // Back from a service's sign-in: another site's page sends them here, by its nature.
   if (url.pathname === CONNECTOR_CALLBACK && req.method === 'GET' && connectors && postgresChat) {
@@ -483,6 +486,13 @@ function signedIn(req: IncomingMessage, res: ServerResponse, url: URL, person: P
   if (postgresChat?.handles(url.pathname)) return postgresChat.handle(req, res, url, person, deviceIdOf(cookieKey(req)))
   if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/index.html' || url.pathname === '/tucano-web.js' || appFileAt(url.pathname))) return appPage(req, res, url)
   notOnPostgresYet(req, res)
+}
+function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, person: Person): void {
+  if (url.pathname !== SIGN_OUT || !signOut) {
+    signedIn(req, res, url, person)
+    return
+  }
+  signOut.handle({ device: deviceIdOf(cookieKey(req)), personId: person.id, req, res }).catch(unavailable(req, res))
 }
 
 // The app's page, the bridge it runs on (WEB) and the app's own files.
@@ -832,6 +842,7 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool, pairing, service.accounts)
+  signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {
     emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })
     serveMyEmail(postgresChat, emails.mine, product)

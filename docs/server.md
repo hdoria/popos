@@ -322,6 +322,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 |---|---|
 | `GET /session` | `{ "person": { "id", "name", "role" } }`, who the key signs in as. Same origin only. |
 | `POST /pair/new` | A pairing code for one more device of the person signed in. Same origin only. |
+| `POST /sign-out` | Ends the key the request came with, and no other ([devices](postgres-devices.md#signing-out-the-device-you-are-on)). Same origin only. |
 | `GET /`, `/tucano-web.js` and the app's files | The app's page. It opens on the general channel. |
 | `GET /connectors/callback` | The way back from [a service's sign-in](postgres-connectors.md#connect-a-service), once, for whoever started it. |
 | `GET /events`, `POST /rpc`, `POST /viewing` | The chat (below). Same origin only. |

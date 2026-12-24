@@ -34684,16 +34684,16 @@
       "count": 4
     },
     "typescript/no-unsafe-argument": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-unsafe-assignment": {
-      "count": 16
+      "count": 14
     },
     "typescript/no-unsafe-call": {
-      "count": 37
+      "count": 25
     },
     "typescript/no-unsafe-member-access": {
-      "count": 62
+      "count": 43
     },
     "typescript/no-unsafe-return": {
       "count": 17

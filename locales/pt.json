@@ -3055,6 +3055,8 @@
   "main.servers.connectToTheTucanoAtName": "Conectar ao {product} em {name}?",
   "main.servers.connectWithTheCopiedLink": "Conectar com o link copiado",
   "main.servers.couldntOpenTheSavedAccess": "Não consegui abrir o acesso guardado",
+  "main.servers.didntConfirmTheSignOut": "{serverName} não confirmou a saída deste computador",
+  "main.servers.disconnectThisComputerThere": "O acesso saiu deste computador, mas pode continuar valendo no servidor. Para encerrar, abra o {product} de lá em outro aparelho e desconecte este computador na lista dos seus aparelhos.",
   "main.servers.forget": "Esquecer",
   "main.servers.forgetAServer": "Esquecer um servidor",
   "main.servers.forgetTheTucanoAtServername": "Esquecer o {product} em {serverName}?",

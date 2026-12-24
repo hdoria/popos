@@ -1325,6 +1325,8 @@
   "main.servers.connectToTheTucanoAtName": "{name} adresindeki {product} sunucusuna bağlanılsın mı?",
   "main.servers.connectWithTheCopiedLink": "Kopyalanan bağlantıyla bağlan",
   "main.servers.couldntOpenTheSavedAccess": "Kayıtlı erişim açılamadı",
+  "main.servers.didntConfirmTheSignOut": "{serverName}, bu bilgisayarın çıkışını doğrulamadı",
+  "main.servers.disconnectThisComputerThere": "Erişim bu bilgisayardan silindi, ama sunucuda hâlâ geçerli olabilir. Sonlandırmak için oradaki {product} uygulamasını başka bir cihazda aç ve cihazlarının listesinden bu bilgisayarın bağlantısını kes.",
   "main.servers.forget": "Unut",
   "main.servers.forgetAServer": "Bir sunucuyu unut",
   "main.servers.forgetTheTucanoAtServername": "{serverName} adresindeki {product} unutulsun mu?",
