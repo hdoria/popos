@@ -1,6 +1,6 @@
-// An agent's page on PostgreSQL (#203), for whoever manages agents: who may
-// talk to it and what it reaches, each with a way to the screen that settles
-// it. It asks only what those screens already ask, so the server leaves out
+// An agent's page on PostgreSQL (#203, #286), for whoever manages agents: what
+// it is, changed right here (AgentProfile.tsx), who may talk to it and what it
+// reaches, each with a way to the screen that settles it. It asks only what those screens already ask, so the server leaves out
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
@@ -19,24 +19,23 @@ import type { Agent, Person } from "../../../shared/types";
 import { ALL_CHATS } from "../../../shared/whatsapp";
 import type { WhatsAppState } from "../../../shared/whatsapp";
 import { agentChannels } from "../agent-card";
+import { editAgent, fieldsOf, useAgentEdits } from "../agent-edits";
+import type { AgentEdits } from "../agent-edits";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
+import { agentById, initials, navigate, useStore, youPerson } from "../store";
 import {
-  agentById,
-  initials,
-  navigate,
-  openDialog,
-  useStore,
-  youPerson,
-} from "../store";
-import { ReleaseAgent } from "./AgentTest";
+  AgentHead,
+  AgentProfile,
+  ArchivedNote,
+  SaveEdits,
+} from "./AgentProfile";
 import { useDocs } from "./docs/useDocs";
-import { Card, Page } from "./Pages";
+import { Card, Page, Tabs, Toggle, useTab } from "./Pages";
 import { PersonAvatar } from "./PersonPicture";
-import { talkTo } from "./PostgresAgents";
 import { routineWords } from "./routines-view";
-import { AgentAvatar, Icon } from "./ui";
+import { Icon } from "./ui";
 
 import "../postgres-agents.css";
 
@@ -346,7 +345,39 @@ const foldersOf = (agent: Agent, agents: Agent[], tree: DocsTree): Row[] => {
     }));
 };
 
-const DocumentsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
+const ReadsWiki = ({
+  agent,
+  edits,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+}): ReactNode => {
+  const reads = (edits.wiki ?? fieldsOf(agent).wiki) === "read";
+  return agent.archived ? (
+    <p className="small">
+      {L(reads ? "ui.agentPage.readsWiki" : "ui.agentPage.noWiki")}
+    </p>
+  ) : (
+    <div className="agent-page__wiki">
+      <span className="grow">{L("ui.postgresAgents.readWiki")}</span>
+      <Toggle
+        label={L("ui.postgresAgents.readWiki")}
+        on={reads}
+        onChange={(on) => {
+          editAgent(agent, { wiki: on ? "read" : "none" });
+        }}
+      />
+    </div>
+  );
+};
+
+const DocumentsOfAgent = ({
+  agent,
+  edits,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+}): ReactNode => {
   const agents = useStore((s) => s.agents);
   const docs = useDocs();
   return (
@@ -362,15 +393,7 @@ const DocumentsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
       lead={L("ui.agentPage.documentsLead")}
       title={L("ui.hubs.documents")}
     >
-      {serves("wiki") && (
-        <p className="small">
-          {L(
-            agent.wiki === "read"
-              ? "ui.agentPage.readsWiki"
-              : "ui.agentPage.noWiki"
-          )}
-        </p>
-      )}
+      {serves("wiki") && <ReadsWiki agent={agent} edits={edits} />}
       {docs.tree === null || docs.error !== null ? (
         <Waiting
           answer={{ failed: docs.error !== null, onRetry: docs.retry }}
@@ -461,85 +484,95 @@ const RoutinesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   );
 };
 
-const stateOf = (agent: Agent): string => {
-  if (agent.archived) {
-    return ` · ${L("ui.agentPage.archived")}`;
+type Tab = "canais" | "ferramentas" | "perfil" | "pessoas";
+
+// Whoever runs the installation, owner or admin, sees more than who only
+// manages agents. The ids are the ones of Tucano's page (Pages.tsx).
+const tabsOf = (runs: boolean): (readonly [Tab, string])[] => [
+  ["perfil", L("ui.pages.profile")],
+  ["canais", L("ui.pages.channelsAndSkills")],
+  ["ferramentas", L("ui.agentPage.toolsAndDocuments")],
+  ...(runs && serves("peopleAndRoles")
+    ? [["pessoas", L("ui.peopleRoles.people")] as const]
+    : []),
+];
+
+const OnlySeen = ({ runs }: { runs: boolean }): ReactNode => (
+  <p className="muted small">
+    {L(runs ? "ui.agentPage.onlySeen" : "ui.agentPage.onlySeenMember")}
+  </p>
+);
+
+const Pane = ({
+  agent,
+  edits,
+  runs,
+  tab,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+  runs: boolean;
+  tab: string;
+}): ReactNode => {
+  const people = useStore((s) => s.people);
+  if (tab === "pessoas") {
+    return <WhoCalls agent={agent} people={people} />;
   }
-  return agent.testing === true ? ` · ${L("ui.agentTest.badge")}` : "";
+  if (tab === "canais") {
+    return (
+      <>
+        <OnlySeen runs={runs} />
+        <ChannelsOfAgent agent={agent} />
+        {serves("listSkills", "saveSkill") && <SkillsOfAgent agent={agent} />}
+        {serves("listRoutines") && <RoutinesOfAgent agent={agent} />}
+      </>
+    );
+  }
+  if (tab === "ferramentas") {
+    return (
+      <>
+        {!runs && <OnlySeen runs={runs} />}
+        {runs && serves("connections") && <ServicesOfAgent agent={agent} />}
+        {runs && serves("whatsappState") && <NumbersOfAgent agent={agent} />}
+        {serves("docs") && <DocumentsOfAgent agent={agent} edits={edits} />}
+      </>
+    );
+  }
+  return <AgentProfile agent={agent} edits={edits} />;
+};
+
+const Opened = ({ agent }: { agent: Agent }): ReactNode => {
+  const role = useStore((s) => youPerson(s)?.role);
+  const unsaved = useAgentEdits(agent.id);
+  // An archived agent is shown as it is, and what was not saved waits for it.
+  const edits = agent.archived ? {} : unsaved;
+  const runs = role === "owner" || role === "admin";
+  const tabs = tabsOf(runs);
+  const tab = useTab("agent", tabs);
+  return (
+    <Page head={<AgentHead agent={agent} edits={edits} />}>
+      <Tabs page="agent" tabs={tabs} />
+      {agent.archived && <ArchivedNote agent={agent} />}
+      <div className="agent-page">
+        <Pane agent={agent} edits={edits} runs={runs} tab={tab} />
+      </div>
+      {/* Outside the tab's box, or it stays under an open look panel. */}
+      {!agent.archived && <SaveEdits agent={agent} edits={edits} />}
+    </Page>
+  );
 };
 
 export const PostgresAgentPage = ({ id }: { id: string }): ReactNode => {
   const access = useAgentAccess();
   const agent = useStore((s) => agentById(s, id));
-  const people = useStore((s) => s.people);
-  const role = useStore((s) => youPerson(s)?.role);
-  if (
-    access?.manage !== true ||
+  return access?.manage !== true ||
     !serves("updateAgent") ||
     agent === undefined ||
-    agent.deleted === true
-  ) {
-    return (
-      <Page title={L("ui.agentPage.gone")}>
-        <p className="muted">{L("ui.agentPage.goneWhy")}</p>
-      </Page>
-    );
-  }
-  const runs = role === "owner" || role === "admin";
-  return (
-    <Page
-      actions={
-        <>
-          <ReleaseAgent agent={agent} />
-          {!agent.archived && (
-            <button
-              className="btn btn--sm"
-              onClick={() => {
-                talkTo(agent.id);
-              }}
-              type="button"
-            >
-              {L("ui.agentCard.message")}
-            </button>
-          )}
-          <button
-            className={`btn btn--sm${agent.testing === true ? "" : " btn--primary"}`}
-            onClick={() => {
-              openDialog({ agentId: agent.id, kind: "agent-editor" });
-            }}
-            type="button"
-          >
-            {L("ui.agentPage.edit")}
-          </button>
-        </>
-      }
-      subtitle={
-        <>
-          {agent.role !== "" && `${agent.role} · `}@{agent.handle}
-          {stateOf(agent)}
-        </>
-      }
-      title={
-        <span className="agent-page__name">
-          <AgentAvatar agent={agent} size={36} />
-          {agent.name}
-        </span>
-      }
-    >
-      <div className="agent-page">
-        <p className="muted small">
-          {L(runs ? "ui.agentPage.onlySeen" : "ui.agentPage.onlySeenMember")}
-        </p>
-        {runs && serves("peopleAndRoles") && (
-          <WhoCalls agent={agent} people={people} />
-        )}
-        {runs && serves("connections") && <ServicesOfAgent agent={agent} />}
-        {runs && serves("whatsappState") && <NumbersOfAgent agent={agent} />}
-        {serves("docs") && <DocumentsOfAgent agent={agent} />}
-        {serves("listSkills", "saveSkill") && <SkillsOfAgent agent={agent} />}
-        <ChannelsOfAgent agent={agent} />
-        {serves("listRoutines") && <RoutinesOfAgent agent={agent} />}
-      </div>
+    agent.deleted === true ? (
+    <Page title={L("ui.agentPage.gone")}>
+      <p className="muted">{L("ui.agentPage.goneWhy")}</p>
     </Page>
+  ) : (
+    <Opened agent={agent} />
   );
 };

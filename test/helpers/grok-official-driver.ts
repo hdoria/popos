@@ -363,6 +363,23 @@ const HOWS: Record<string, () => Promise<unknown>> = {
     const answers = await Promise.all([answer(), answer()]);
     return { answers, next: await answer(), renewed: xai.renewed };
   },
+  // An answer written a part at a time, and what was told of it meanwhile.
+  words: async () => {
+    await enter();
+    xai.parts = ["Good ", "morning"];
+    const told: string[] = [];
+    const said = await accounts.answer(
+      ONE,
+      {
+        ...round,
+        wrote: (text) => {
+          told.push(text);
+        },
+      },
+      new AbortController().signal
+    );
+    return { said: said.ok ? said.text : said.reason, told };
+  },
 };
 
 mkdirSync(DIR, { mode: 0o700, recursive: true });

@@ -1,8 +1,8 @@
 // Anthropic's Messages API (platform.claude.com/docs/en/api/messages).
 // Stateless: a read round replays the assistant's whole content, thinking
-// blocks unchanged, then the tool's result. The models listed think on their
-// own, so the effort goes in every request and the output limit leaves room
-// for it.
+// blocks unchanged, then every result in one message. The models listed think
+// on their own, so the effort goes in every request and the output limit
+// leaves room for it.
 import type { AiModel } from "../../shared/ai-providers";
 import {
   exchange,
@@ -11,6 +11,7 @@ import {
   replayedTools,
   roomyLimit,
   settle,
+  severalAtOnce,
   tokenSum,
   turnsOf,
   wordIn,
@@ -58,7 +59,7 @@ function toolsOf(request: ReplyRequest): Record<string, unknown> {
   return {
     tool_choice:
       offered.length > 0
-        ? { disable_parallel_tool_use: true, type: "auto" }
+        ? { disable_parallel_tool_use: !severalAtOnce(offered), type: "auto" }
         : { type: "none" },
     tools: tools.map((t) => ({
       description: t.description,
@@ -115,13 +116,11 @@ export function anthropicService(
               ...(request.reads ?? []).flatMap((r) => [
                 { content: r.items, role: "assistant" },
                 {
-                  content: [
-                    {
-                      content: r.output,
-                      tool_use_id: r.callId,
-                      type: "tool_result",
-                    },
-                  ],
+                  content: r.results.map(({ callId, output }) => ({
+                    content: output,
+                    tool_use_id: callId,
+                    type: "tool_result",
+                  })),
                   role: "user",
                 },
               ]),

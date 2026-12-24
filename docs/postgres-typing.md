@@ -1,6 +1,6 @@
 # Quem está escrevendo, no PostgreSQL
 
-Enquanto alguém escreve num canal ou numa conversa lateral, os outros que leem ali veem o nome da pessoa embaixo do campo de mensagem: "Bia está escrevendo…". Com duas pessoas aparecem os dois nomes, e com mais aparece quantas são.
+Enquanto alguém escreve num canal ou numa conversa lateral, os outros que leem ali veem a foto e o nome da pessoa embaixo do campo de mensagem: "Bia está escrevendo…". Com duas pessoas aparecem os dois nomes, e com mais aparece quantas são, com as fotos das três primeiras.
 
 A regra fica em `src/core/postgres/typing.ts`, e `src/server/postgres-typing.ts` a liga às páginas.
 

@@ -65,10 +65,6 @@ export function Modal({ usage, title, onClose, children, className, variant = 'd
       // Esc with a select's menu open closes just the menu (it's in a portal, outside the card).
       // …and the same for an open level's menu (AccessPill), which closes itself.
       if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) return
-      // An agent's look open in the dialog closes first, wherever the focus is: Safari gives none to a clicked button.
-      if (e.key === 'Escape' && card.current?.querySelector('.agent-look-open')) {
-        return
-      }
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
         e.preventDefault()
