@@ -7,7 +7,7 @@ import { langOf, setLang } from '../src/shared/lang'
 
 setLang(langOf('en-US'))
 
-type Server = { id: string; name: string; origin: string; open: boolean }
+type Server = { id: string; name: string; origin: string; open: boolean; own?: boolean }
 
 const EMAIL_STEP = { fields: [{ label: 'Email', name: 'email', value: '' }], go: { do: 'email', label: 'Send code' }, host: 'popos.example.com', links: [{ do: 'elsewhere', label: 'Use another address' }], text: 'Type your email', title: 'Sign in to PopOS' }
 
@@ -56,6 +56,11 @@ describe('the connection page', () => {
     await page.settle()
     expect(page.document.body.classList.contains('on-server')).toBe(true)
     expect(page.document.getElementById('bar-name')!.textContent).toBe('ana.example.com')
+    expect(page.document.body.className).toBe('on-server')
+    // The page fills the window: nothing of this one may take its clicks.
+    page.set([{ id: 's1', name: 'ana.example.com', origin: 'https://ana.example.com', open: true, own: true }])
+    await page.settle()
+    expect(page.document.body.className).toBe('on-server is-covered')
     ;(page.document.getElementById('back') as unknown as { onclick: () => void }).onclick()
     expect(page.calls).toEqual([['back']])
   })

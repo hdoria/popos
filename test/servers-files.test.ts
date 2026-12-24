@@ -53,7 +53,7 @@ const { Servers } = await import('../src/main/servers')
 
 const origin = 'https://kobi.example.com'
 const pdf = `${origin}/artifact/0193b6a0-1111-7aaa-8bbb-cccccccccccc/report.pdf`
-const win = { isDestroyed: () => false, getContentBounds: () => ({ width: 1000, height: 800 }), setTitle() {}, contentView: { addChildView() {}, removeChildView() {} } }
+const win = { isDestroyed: () => false, getContentBounds: () => ({ width: 1000, height: 800 }), setTitle() {}, setWindowButtonPosition() {}, contentView: { addChildView() {}, removeChildView() {} } }
 let dir = ''
 let page: Contents
 let ses: EventEmitter

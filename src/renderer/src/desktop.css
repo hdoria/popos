@@ -73,14 +73,14 @@
   .app.is-focused .main {
     margin: 0;
   }
-  /* On macOS, traffic lights sit at x: 16..68 in the window. Alone, the rail widens to hold them;
+  /* On macOS, traffic lights sit at x: 16..76 in the window. Alone, the rail widens to hold them;
      the icons stay centered under them. */
   :root[data-os='mac'] .app.is-collapsed:not(.is-focused) {
-    --rail-w: 80px;
+    --rail-w: calc(var(--buttons-w) + 2px);
   }
   /* In focus they are over the page: 28px of breathing room before the topbar's toggle and title. */
   :root[data-os='mac'] .app.is-focused .topbar {
-    padding-left: 96px;
+    padding-left: calc(var(--buttons-w) + 6px);
   }
 
   /* Focus mode simplifies the single conversation topbar to title, sidebar toggle, and exit focus. */
@@ -105,8 +105,8 @@
     -webkit-app-region: no-drag;
   }
   :root[data-os='mac'] .app.is-focused .desk-corner {
-    top: 10px;
-    left: 82px;
+    top: 15px;
+    left: calc(var(--buttons-w) - 8px);
   }
   .app.is-focused .desk-corner .icon-btn {
     color: var(--text-3);
@@ -205,7 +205,7 @@
       gap: 8px;
     }
     :root[data-os='mac'] .app.is-focused .topbar {
-      padding-left: 96px;
+      padding-left: calc(var(--buttons-w) + 6px);
     }
     .app .topbar__actions .btn {
       font-size: 0;
@@ -245,9 +245,6 @@
   .app[data-density='compact'] .sidebar__scroll .nav-item {
     padding-block: 4px;
     min-height: 28px;
-  }
-  .app[data-density='compact'] .topbar {
-    height: 46px;
   }
   .app[data-density='roomy'] .messages > .msg {
     padding-block: 11px;
