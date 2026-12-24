@@ -1,0 +1,129 @@
+// What was changed on an agent's page and not saved yet
+// (src/renderer/src/agent-edits.ts).
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { AgentEdits } from "../src/renderer/src/agent-edits";
+import { toAgent } from "../src/shared/agents";
+import type { Agent } from "../src/shared/types";
+
+const KEY = "tucano-agent-edits";
+const kept = new Map<string, string>();
+Object.assign(globalThis, {
+  sessionStorage: {
+    getItem: (key: string) => kept.get(key) ?? null,
+    removeItem: (key: string) => kept.delete(key),
+    setItem: (key: string, value: string) => kept.set(key, value),
+  },
+});
+
+let you = "ana";
+vi.mock(import("../src/renderer/src/store"), async (original) => {
+  const real = await original();
+  return { ...real, getState: () => ({ ...real.getState(), you }) };
+});
+
+const agent: Agent = toAgent(
+  {
+    createdAt: 1,
+    handle: "desk",
+    id: "a1",
+    instructions: "Be kind",
+    look: { color: "rose" },
+    name: "Desk",
+    role: "",
+    updatedAt: 1,
+    wiki: "none",
+  },
+  true
+);
+
+type Edits = typeof import("../src/renderer/src/agent-edits");
+let page: Edits;
+// The same tab after a reload: only its storage is left.
+const reload = async (): Promise<void> => {
+  vi.resetModules();
+  page = await import("../src/renderer/src/agent-edits");
+};
+
+describe("what is not saved on an agent's page", () => {
+  beforeEach(async () => {
+    kept.clear();
+    you = "ana";
+    await reload();
+  });
+
+  it("holds only what differs from the server", () => {
+    page.editAgent(agent, { instructions: "Be brief" });
+    page.editAgent(agent, { ai: null, effort: "low", name: "Desk" });
+    expect(page.editsOf("a1")).toStrictEqual({ instructions: "Be brief" });
+    page.editAgent(agent, { instructions: "Be kind" });
+    expect(page.editsOf("a1")).toStrictEqual({});
+    expect(kept.size).toBe(0);
+  });
+
+  it("lasts through a reload, whole", async () => {
+    const edits: AgentEdits = {
+      ai: { model: "claude-sonnet-5-6", provider: "anthropic" },
+      effort: "high",
+      handle: "front",
+      instructions: "Be brief",
+      look: { ...page.fieldsOf(agent).look, color: "teal" },
+      name: "Front",
+      role: "Greets",
+      wiki: "read",
+    };
+    page.editAgent(agent, edits);
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual(edits);
+  });
+
+  it("leaves nothing in the tab for the next person who signs in", async () => {
+    page.editAgent(agent, { instructions: "Ana's words" });
+    await reload();
+    page.dropOthersEdits();
+    expect(kept.size).toBe(1);
+    you = "";
+    await reload();
+    page.dropOthersEdits();
+    expect(kept.size).toBe(1);
+    you = "bia";
+    page.dropOthersEdits();
+    expect(kept.size).toBe(0);
+  });
+
+  it("belongs to the account that typed it", () => {
+    page.editAgent(agent, { instructions: "Ana's words" });
+    you = "bia";
+    expect(page.editsOf("a1")).toStrictEqual({});
+    page.editAgent(agent, { role: "Bia's" });
+    you = "ana";
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+
+  it("keeps what was typed while a save was on its way", () => {
+    page.editAgent(agent, { instructions: "Be brief", name: "Front" });
+    const sent = page.editsOf("a1");
+    page.editAgent(agent, { instructions: "Be brief and kind" });
+    page.editsSaved("a1", sent);
+    expect(page.editsOf("a1")).toStrictEqual({
+      instructions: "Be brief and kind",
+    });
+  });
+
+  it("drops what another version of the page wrote and this one can't read", async () => {
+    page.editAgent(agent, { name: "Front" });
+    const written = kept.get(KEY) ?? "";
+    kept.set(
+      KEY,
+      written.replace(
+        '{"name":"Front"}',
+        '{"effort":"extreme","look":"blue","name":3,"role":"Ok"}'
+      )
+    );
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual({ role: "Ok" });
+    kept.set(KEY, "{");
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+});
