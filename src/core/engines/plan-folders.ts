@@ -242,7 +242,8 @@ export class PlanFolders {
     };
   }
 
-  // The folder stays while `work` lasts, whatever takes its place.
+  // The folder stays while `work` lasts, whatever takes its place. What comes of
+  // `work` stands even when the folder can't go after it.
   async using<T>(folder: string, work: () => Promise<T>): Promise<T> {
     this.uses.set(folder, (this.uses.get(folder) ?? 0) + 1);
     try {
@@ -254,7 +255,7 @@ export class PlanFolders {
       } else {
         this.uses.delete(folder);
         if (this.leaving.delete(folder)) {
-          await drop(folder);
+          await dropped(folder);
         }
       }
     }

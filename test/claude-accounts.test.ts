@@ -30,6 +30,7 @@ import {
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
+import { PlanFolders } from "../src/core/engines/plan-folders";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type {
   PlanAnswer,
@@ -1416,6 +1417,24 @@ describe.runIf(unix)("signing in", () => {
       await rm(path.join(folderOf(ONE), "7"), { recursive: true });
       await expect(host.open(recorded)).resolves.toStrictEqual([ONE]);
       expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
+    });
+
+    it("keeps what came of the work when its folder can't go after it", async () => {
+      const folders = new PlanFolders(path.join(dir, "accounts"));
+      const folder = path.join(folderOf(ONE), "7");
+      hold(folder);
+      const leaving = async <T>(end: () => T): Promise<T> =>
+        await folders.using(folder, async () => {
+          await folders.drop(folder);
+          return end();
+        });
+      await expect(leaving(() => "answer")).resolves.toBe("answer");
+      await expect(
+        leaving(() => {
+          throw new Error("its own");
+        })
+      ).rejects.toThrow("its own");
+      expect(logged).toHaveBeenCalledTimes(2);
     });
 
     it("loses only the account whose sign-in can't be read, and deletes none of it", async () => {
