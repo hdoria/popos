@@ -109,6 +109,7 @@ export const NEEDS: Record<Method, Need> = {
   openPair: 'anyone',
   setTopic: 'anyone',
   setChannelMembers: 'anyone',
+  setChannelAnswers: 'anyone',
   deleteConversation: 'target', // one's DM; a channel, admins
   openDm: 'anyone',
   createAgent: 'anyone', // PostgreSQL only: the core refuses them

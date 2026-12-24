@@ -13,6 +13,7 @@ import { L } from './lang'
 import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
 import { SKINS } from './skins'
+import { CHANNEL_ANSWERS } from './types'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
@@ -59,6 +60,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deleteAgent: { id: 's' },
   setTopic: { id: 's', topic: 's' },
   setChannelMembers: { id: 's', agentIds: 'S' },
+  setChannelAnswers: { id: 's', answers: `[${CHANNEL_ANSWERS.join(',')}]`, agentId: 's?' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?', testing: 'b?' },

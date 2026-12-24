@@ -3615,6 +3615,7 @@ const api: Handlers = {
   // One DM per agent and person.
   openDm: ({ agentId }, ctx) => dmFor(ctx, agentId),
   // PostgreSQL's (src/server/postgres-agents.ts): here agents are made and changed with saveAgent.
+  setChannelAnswers: () => postgresOnly(),
   createAgent: () => postgresOnly(),
   releaseAgent: () => postgresOnly(),
   draftAgent: () => postgresOnly(),

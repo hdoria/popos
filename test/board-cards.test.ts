@@ -38,6 +38,16 @@ describe('the board’s cards', () => {
     expect(title({ ...ask, deletedAt: NOW, text: '' })).toStrictEqual([L('ui.ownMessage.deleted')])
   })
 
+  it('shows what a channel lead answered, never what it only read', () => {
+    const ask = me('ops', 'Bom dia', NOW - MIN)
+    const row = { conversationId: 'ops', requestId: ask.id, agentId: 'lia', answerId: null, picked: 'lead' as const, approvalUntil: null, finishedAt: NOW, status: 'done' as const, threadId: null }
+    const cards = (boardReplies: BoardInput['boardReplies']): number => boardCards(input([ask], { boardReplies }), NOW).length
+    for (const status of ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const) {
+      expect(cards([{ ...row, status }])).toBe(0)
+    }
+    expect(cards([{ ...row, answerId: 'said' }])).toBe(1)
+  })
+
   it('uses the progress of visible private requests, including approvals and cancellations', () => {
     const ask = me('dm', 'Look at the brief', NOW - MIN)
     const row = { conversationId: ask.conversationId, requestId: ask.id, agentId: 'lia', answerId: null, approvalUntil: null, finishedAt: NOW, status: 'done' as const }
