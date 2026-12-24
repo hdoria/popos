@@ -148,6 +148,46 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
   return routineFromRow(row!)
 }
 
+// Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
+// agent proposed (tool-approvals.ts), which already holds the conversation.
+export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<Routine> {
+  await shareAdministration(c)
+  const person = await actor(c, personId)
+  const ownerId = await ownerIdIn(c)
+  const { id, name, agentId, conversationId, prompt, enabled, schedule, scope: requested } = cleanRoutine(input, now)
+  const prev = id ? await lockRoutine(c, personId, id, conversationId) : undefined
+  const scope = requested ?? prev?.row.scope ?? 'me'
+  if (prev && prev.row.scope !== scope) return gone()
+  const destination = prev?.destination ?? (await conversationAt(c, conversationId, 'FOR SHARE')) ?? gone()
+  const target = { scope, owner: personId, conversationId, agentId }
+  if (!(await canManageRoutine(c, person, ownerId, destination, target))) return gone()
+  const moved = prev && prev.row.conversationId !== conversationId
+  if (prev && (moved || prev.row.agentId !== agentId) && !(await canManageRoutine(c, person, ownerId, prev.conversation, prev.row))) return gone()
+
+  // Older clients only send the first time. An explicit single-element list clears the others.
+  const previous = prev?.row.schedule
+  if (input.schedule.times === undefined && !schedule.once && previous?.time === schedule.time && previous.times) {
+    schedule.times = previous.times
+  }
+  const db = drizzleOn(c)
+  // Only a routine turned on takes a place: a new one, one that was off, or one that comes from another agent.
+  // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
+  const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
+  if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
+  const cleaned = { ...target, name, prompt, schedule, enabled }
+  if (!prev) return insertRoutine(db, personId, cleaned, now)
+  const fields = scheduleFields(personId, cleaned, now)
+  const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
+  await record(db, personId, now, 'routine.updated', updated!)
+  const routine = routineFromRow(updated!)
+  if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))
+  else if (scope === 'channel') {
+    const [mine] = await db.select().from(routineWatchers).where(watching(routine.id, personId))
+    if (mine) routine.watchers = [personId]
+  }
+  return routine
+}
+
 export class PostgresRoutines {
   constructor(private readonly pool: Pool) {}
 
@@ -163,40 +203,7 @@ export class PostgresRoutines {
   }
 
   save(personId: string, input: RoutineInput, now = Date.now()): Promise<Routine> {
-    return this.write(personId, async (c, person, ownerId) => {
-      const { id, name, agentId, conversationId, prompt, enabled, schedule, scope: requested } = cleanRoutine(input, now)
-      const prev = id ? await lockRoutine(c, personId, id, conversationId) : undefined
-      const scope = requested ?? prev?.row.scope ?? 'me'
-      if (prev && prev.row.scope !== scope) return gone()
-      const destination = prev?.destination ?? (await conversationAt(c, conversationId, 'FOR SHARE')) ?? gone()
-      const target = { scope, owner: personId, conversationId, agentId }
-      if (!(await canManageRoutine(c, person, ownerId, destination, target))) return gone()
-      const moved = prev && prev.row.conversationId !== conversationId
-      if (prev && (moved || prev.row.agentId !== agentId) && !(await canManageRoutine(c, person, ownerId, prev.conversation, prev.row))) return gone()
-
-      // Older clients only send the first time. An explicit single-element list clears the others.
-      const previous = prev?.row.schedule
-      if (input.schedule.times === undefined && !schedule.once && previous?.time === schedule.time && previous.times) {
-        schedule.times = previous.times
-      }
-      const db = drizzleOn(c)
-      // Only a routine turned on takes a place: a new one, one that was off, or one that comes from another agent.
-      // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
-      const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
-      if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
-      const cleaned = { ...target, name, prompt, schedule, enabled }
-      if (!prev) return insertRoutine(db, personId, cleaned, now)
-      const fields = scheduleFields(personId, cleaned, now)
-      const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
-      await record(db, personId, now, 'routine.updated', updated!)
-      const routine = routineFromRow(updated!)
-      if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))
-      else if (scope === 'channel') {
-        const [mine] = await db.select().from(routineWatchers).where(watching(routine.id, personId))
-        if (mine) routine.watchers = [personId]
-      }
-      return routine
-    })
+    return transaction(this.pool, async (c) => await saveRoutine(c, personId, input, now))
   }
 
   remove(personId: string, id: string, now = Date.now()): Promise<boolean> {

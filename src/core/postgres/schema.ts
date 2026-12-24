@@ -96,6 +96,24 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
+// 0081: the devices told of what arrives while the app is closed (push-devices.ts).
+export const pushDevices = pgTable(
+  'push_devices',
+  {
+    keyHash: text('key_hash').primaryKey().references(() => personKeys.hash, { onDelete: 'cascade' }),
+    level: text('level', { enum: ['all', 'mine'] }).notNull(),
+    lang: text('lang').notNull(),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    at: int8('at').notNull()
+  },
+  () => [
+    check('push_devices_endpoint_check', sql.raw('(length(endpoint) <= 1024)')),
+    check('push_devices_level_check', sql.raw(`(level = ANY (ARRAY['all'::text, 'mine'::text]))`))
+  ]
+)
+
 // 0024: a key its person disconnected (removeDevice), by its hash: its browser reads "signed out" at sign-in.
 export const revokedKeys = pgTable('revoked_keys', {
   hash: text('hash').primaryKey(),
@@ -473,7 +491,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -567,9 +585,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'service_propose'] as const
 
-// 0009, 0057, 0077: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

@@ -1,0 +1,373 @@
+// What leaves for a push service (docs/postgres-push.md): the message only the
+// browser can read, the note that says which server sent it, what each answer
+// means, and the line they wait in. No service is reached.
+import { createPublicKey, randomBytes, verify } from "node:crypto";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { areKeys, encrypted } from "../src/core/web-push/encrypt";
+import { PushQueue } from "../src/core/web-push/queue";
+import { isPushService, pushSender } from "../src/core/web-push/send";
+import type { Sent } from "../src/core/web-push/send";
+import { PushIdentity } from "../src/core/web-push/vapid";
+import { pushBrowser } from "./helpers/push-browser";
+
+const ENDPOINT = "https://fcm.googleapis.com/fcm/send/a-device";
+const bytes = (text: string): Buffer => Buffer.from(text, "base64url");
+const text = (value: Buffer): string => value.toString("base64url");
+
+const answers = (answer: () => Response) =>
+  vi.fn<typeof fetch>(async () => {
+    await Promise.resolve();
+    return answer();
+  });
+
+const says = (answer: Sent) =>
+  vi.fn<() => Promise<Sent | undefined>>(async () => {
+    await Promise.resolve();
+    return answer;
+  });
+
+const settle = async (ms = 0): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(ms);
+};
+
+const identity = (installation = "one"): PushIdentity =>
+  new PushIdentity(Buffer.alloc(32, 7), installation, "https://a.example");
+
+describe("the message", () => {
+  it("is the one RFC 8291 gives as its example", () => {
+    const plain = "V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24";
+    const message = encrypted(
+      bytes(plain).toString("utf-8"),
+      {
+        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+        p256dh:
+          "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+      },
+      {
+        pad: false,
+        privateKey: bytes("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"),
+        salt: bytes("DGv6ra1nlYgDCS1FRnbzlw"),
+      }
+    );
+    expect(text(message)).toBe(
+      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+    );
+  });
+
+  it("is read by its browser alone, and its length says nothing", () => {
+    const [one, other] = [pushBrowser(), pushBrowser()];
+    const short = encrypted("oi", one.keys);
+    const long = encrypted("olá".repeat(150), one.keys);
+    expect(one.read(short)).toBe("oi");
+    expect(one.read(long)).toBe("olá".repeat(150));
+    expect(long).toHaveLength(short.length);
+    expect(() => other.read(short)).toThrow("authenticate");
+    expect(encrypted("oi", one.keys)).not.toStrictEqual(short);
+  });
+
+  it("refuses more than a push service takes", () => {
+    const { keys } = pushBrowser();
+    expect(encrypted("a".repeat(3900), keys).length).toBeLessThanOrEqual(4096);
+    expect(() => encrypted("a".repeat(4096), keys)).toThrow("this long");
+  });
+
+  it("takes only keys a browser gives", () => {
+    const { auth, p256dh } = pushBrowser().keys;
+    expect(areKeys({ auth, p256dh })).toBeTruthy();
+    for (const wrong of [
+      { auth: "", p256dh },
+      { auth: text(randomBytes(15)), p256dh },
+      { auth: `${auth}!`, p256dh },
+      { auth, p256dh: "" },
+      { auth, p256dh: text(bytes(p256dh).subarray(1)) },
+      { auth, p256dh: text(Buffer.alloc(65, 4)) },
+    ]) {
+      expect(areKeys(wrong)).toBeFalsy();
+    }
+  });
+});
+
+describe("who this server says it is", () => {
+  it("is the same after a restart, and another on another installation", () => {
+    expect(identity().publicKey).toBe(identity().publicKey);
+    expect(identity("two").publicKey).not.toBe(identity().publicKey);
+    expect(bytes(identity().publicKey)).toHaveLength(65);
+    expect(() => new PushIdentity(Buffer.alloc(16), "one", "")).toThrow(
+      "32 bytes"
+    );
+  });
+
+  it("signs a note for that service alone, good for half a day", () => {
+    const me = identity();
+    const now = Date.UTC(2026, 11, 24, 12);
+    const parts =
+      /^vapid t=(?<head>[^.]+)\.(?<claims>[^.]+)\.(?<seal>[^,]+), ?k=(?<key>.+)$/u.exec(
+        me.authorization(ENDPOINT, now)
+      )?.groups;
+    const { claims = "", head = "", key = "", seal = "" } = parts ?? {};
+    expect(key).toBe(me.publicKey);
+    const point = bytes(me.publicKey);
+    const publicKey = createPublicKey({
+      format: "jwk",
+      key: {
+        crv: "P-256",
+        kty: "EC",
+        x: text(point.subarray(1, 33)),
+        y: text(point.subarray(33)),
+      },
+    });
+    const signed = Buffer.from(`${head}.${claims}`);
+    const how = { dsaEncoding: "ieee-p1363", key: publicKey } as const;
+    expect(verify("sha256", signed, how, bytes(seal))).toBeTruthy();
+    expect(JSON.parse(bytes(head).toString("utf-8"))).toStrictEqual({
+      alg: "ES256",
+      typ: "JWT",
+    });
+    expect(JSON.parse(bytes(claims).toString("utf-8"))).toStrictEqual({
+      aud: "https://fcm.googleapis.com",
+      exp: now / 1000 + 12 * 60 * 60,
+      sub: "https://a.example",
+    });
+  });
+
+  it("names a topic that gives nothing away", () => {
+    const topic = identity().topic(ENDPOINT, "mention:c-1");
+    expect(topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/u);
+    expect(topic).toBe(identity().topic(ENDPOINT, "mention:c-1"));
+    expect(topic).not.toBe(identity().topic(`${ENDPOINT}2`, "mention:c-1"));
+    expect(topic).not.toBe(identity().topic(ENDPOINT, "mention:c-2"));
+  });
+});
+
+describe("the address", () => {
+  it.each([
+    ENDPOINT,
+    "https://updates.push.services.mozilla.com/wpush/v2/x",
+    "https://wns2-by3p.notify.windows.com/w/?token=x",
+    "https://web.push.apple.com/Qx",
+  ])("takes the service of a browser: %s", (endpoint) => {
+    expect(isPushService(endpoint)).toBeTruthy();
+  });
+
+  it.each([
+    "",
+    "not one",
+    "http://fcm.googleapis.com/x",
+    "https://fcm.googleapis.com:8443/x",
+    "https://someone@fcm.googleapis.com/x",
+    "https://fcm.googleapis.com/x#y",
+    "https://fcm.googleapis.com.example/x",
+    "https://127.0.0.1/x",
+    "https://169.254.169.254/latest",
+    "https://a.b.push.apple.com/x",
+    "https://example/fcm.googleapis.com",
+  ])("takes no other: %s", (endpoint) => {
+    expect(isPushService(endpoint)).toBeFalsy();
+  });
+});
+
+describe("the sending", () => {
+  const { keys, read } = pushBrowser();
+  const to = { ...keys, endpoint: ENDPOINT };
+  const message = { tag: "t", text: "oi", urgent: true };
+  const never = new AbortController().signal;
+
+  const sent = async (request: typeof fetch): Promise<Sent> =>
+    await pushSender(identity(), request)(to, message, never);
+  const after = async (asked: string): Promise<Sent> =>
+    await sent(
+      answers(
+        () =>
+          new Response(null, {
+            headers: { "retry-after": asked },
+            status: 429,
+          })
+      )
+    );
+
+  it("sends the message closed, follows no redirect and waits so long", async () => {
+    const request = answers(() => new Response(null, { status: 201 }));
+    await expect(sent(request)).resolves.toStrictEqual({ status: "sent" });
+    const [url, init] = request.mock.calls[0] ?? [];
+    expect(url).toBe(ENDPOINT);
+    expect(init?.redirect).toBe("error");
+    expect(init?.method).toBe("POST");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    const headers = new Headers(init?.headers);
+    expect(headers.get("content-encoding")).toBe("aes128gcm");
+    expect(headers.get("ttl")).toBe("86400");
+    expect(headers.get("urgency")).toBe("high");
+    expect(headers.get("topic")).toBe(identity().topic(ENDPOINT, "t"));
+    const body = await new Response(init?.body).arrayBuffer();
+    expect(read(Buffer.from(body))).toBe("oi");
+  });
+
+  it.each([
+    [404, { status: "gone" }],
+    [410, { status: "gone" }],
+    [400, { code: 400, status: "refused" }],
+    [403, { code: 403, status: "refused" }],
+    [413, { code: 413, status: "refused" }],
+    [429, { code: 429, status: "later" }],
+    [503, { code: 503, status: "later" }],
+  ])("knows what a %i means", async (status, means) => {
+    await expect(
+      sent(answers(() => new Response("why", { status })))
+    ).resolves.toStrictEqual(means);
+  });
+
+  it("waits what it was asked to, within reason", async () => {
+    await expect(after("7")).resolves.toMatchObject({ after: 7000 });
+    await expect(after("999999")).resolves.toMatchObject({ after: 300_000 });
+    await expect(after("Mon, 01 Jan 2001 00:00:00 GMT")).resolves.toMatchObject(
+      { after: 0 }
+    );
+    await expect(after("soon")).resolves.toStrictEqual({
+      code: 429,
+      status: "later",
+    });
+  });
+
+  it("tries later when there is no answer", async () => {
+    const request = answers(() => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(sent(request)).resolves.toStrictEqual({ status: "later" });
+  });
+
+  it("writes to no address that isn't a push service", async () => {
+    const request = vi.fn<typeof fetch>();
+    const send = pushSender(identity(), request);
+    await expect(
+      send({ ...to, endpoint: "https://127.0.0.1/x" }, message, never)
+    ).resolves.toStrictEqual({ status: "gone" });
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe("the waiting line", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("tries three times, 5 and 30 seconds apart, then lets go", async () => {
+    const gaveUp = vi.fn<(code: number | undefined) => void>();
+    const line = new PushQueue({ gaveUp });
+    const attempt = says({ code: 503, status: "later" });
+    line.add("a", attempt);
+    await settle();
+    expect(attempt).toHaveBeenCalledOnce();
+    await settle(4999);
+    expect(attempt).toHaveBeenCalledOnce();
+    await settle(1);
+    expect(attempt).toHaveBeenCalledTimes(2);
+    await settle(30_000);
+    expect(attempt).toHaveBeenCalledTimes(3);
+    expect(gaveUp).toHaveBeenCalledExactlyOnceWith(503);
+    await settle(600_000);
+    expect(attempt).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not insist on a refusal, and a crash is tried again", async () => {
+    const gaveUp = vi.fn<(code: number | undefined) => void>();
+    const line = new PushQueue({ gaveUp });
+    const refused = says({ code: 403, status: "refused" });
+    const crashed = vi
+      .fn<() => Promise<Sent | undefined>>()
+      .mockRejectedValueOnce(new Error("database"))
+      .mockResolvedValue({ status: "sent" });
+    line.add("a", refused);
+    line.add("b", crashed);
+    await settle(600_000);
+    expect(refused).toHaveBeenCalledOnce();
+    expect(crashed).toHaveBeenCalledTimes(2);
+    expect(gaveUp).toHaveBeenCalledExactlyOnceWith(403);
+  });
+
+  it("keeps only the latest of those with the same key", async () => {
+    const line = new PushQueue();
+    const old = says({ status: "later" });
+    const newer = says({ status: "sent" });
+    line.add("a", old);
+    await settle();
+    line.add("a", newer);
+    await settle(600_000);
+    expect(old).toHaveBeenCalledOnce();
+    expect(newer).toHaveBeenCalledOnce();
+  });
+
+  it("lets go of one that failed while a newer one came", async () => {
+    const line = new PushQueue();
+    const ends: (() => void)[] = [];
+    const old = vi.fn<() => Promise<Sent>>(
+      async () =>
+        await new Promise<Sent>((resolve) => {
+          ends.push(() => {
+            resolve({ status: "later" });
+          });
+        })
+    );
+    const newer = says({ status: "sent" });
+    line.add("a", old);
+    await settle();
+    line.add("a", newer);
+    ends[0]?.();
+    await settle(600_000);
+    expect(old).toHaveBeenCalledOnce();
+    expect(newer).toHaveBeenCalledOnce();
+  });
+
+  it("sends eight at a time, and one at a time for the same key", async () => {
+    const line = new PushQueue();
+    const ends: (() => void)[] = [];
+    const slow = vi.fn<() => Promise<Sent>>(
+      async () =>
+        await new Promise<Sent>((resolve) => {
+          ends.push(() => {
+            resolve({ status: "sent" });
+          });
+        })
+    );
+    for (let i = 0; i < 10; i += 1) {
+      line.add(`${i}`, slow);
+    }
+    line.add("0", slow);
+    await settle();
+    expect(slow).toHaveBeenCalledTimes(8);
+    ends[1]?.();
+    await settle();
+    expect(slow).toHaveBeenCalledTimes(9);
+    ends[0]?.();
+    ends[2]?.();
+    await settle();
+    expect(slow).toHaveBeenCalledTimes(11);
+  });
+
+  it("stops with nothing waiting, and cuts short what was on its way", async () => {
+    const line = new PushQueue();
+    let cut = false;
+    line.add(
+      "a",
+      async (signal) =>
+        await new Promise<Sent>((resolve) => {
+          signal.addEventListener("abort", () => {
+            cut = true;
+            resolve({ status: "later" });
+          });
+        })
+    );
+    const next = says({ status: "sent" });
+    line.add("a", next);
+    await settle();
+    await line.stop();
+    line.add("b", next);
+    await settle(600_000);
+    expect(cut).toBeTruthy();
+    expect(next).not.toHaveBeenCalled();
+  });
+});
