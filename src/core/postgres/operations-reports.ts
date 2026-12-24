@@ -15,7 +15,7 @@ import {
   reportWeeks, usageWindow, validId
 } from './report-rules'
 import type { OtherUsageRow, PageResult, UsageRow, WeekRow } from './report-rules'
-import { agentQuestions, agentReplies, agents, aiUsage, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiUsage, conversationPeople, conversations, messages, people, replyReceipts, toolApprovals } from './schema'
 import { transaction } from './transaction'
 
 const DAY = 86_400_000
@@ -72,6 +72,7 @@ const totals = sql`
   SELECT x.reply_id, sum(x.ms)::bigint AS ms,
          CASE WHEN count(x.tokens) = count(*) THEN sum(x.tokens) END AS tokens,
          (array_agg(x.model ORDER BY x.round DESC))[1] AS model,
+         (array_agg(x.account ORDER BY x.round DESC))[1] AS account,
          count(*) FILTER (WHERE x.tool = ANY(${sql.param(toolNames)}::text[])) AS tools
     FROM ${replyReceipts} x JOIN readable v ON v.reply_id = x.reply_id
    GROUP BY x.reply_id`
@@ -164,7 +165,7 @@ export class PostgresReports {
       const { rows } = await db.execute<PageResult>(sql`
         WITH readable AS (${visible(reader, range, now)}), receipts AS (${totals}),
         selected AS (
-          SELECT v.*, coalesce(t.ms, v.elapsed) AS ms, t.tokens, t.model, coalesce(t.tools, 0) AS tools
+          SELECT v.*, coalesce(t.ms, v.elapsed) AS ms, t.tokens, t.model, t.account, coalesce(t.tools, 0) AS tools
           FROM readable v LEFT JOIN receipts t USING (reply_id) WHERE ${filter}
         ), shown AS (
           SELECT * FROM selected WHERE ${cursor} ORDER BY at DESC, id DESC LIMIT ${PAGE + 1}
@@ -175,10 +176,12 @@ export class PostgresReports {
                (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                  'id', s.id, 'conversationId', s.conversation_id, 'agentId', s.agent_id, 'at', s.at,
                  'status', s.status, 'model', s.model, 'ms', s.ms, 'tokens', s.tokens, 'tools', s.tools,
+                 'account', CASE WHEN s.account IS NOT NULL THEN jsonb_build_object('name', k.name) END,
                  'routine', nullif(s.routine, false), 'noWork', nullif(s.no_work, false),
                  'preview', coalesce(left(a.text, 400), '')
                )) ORDER BY s.at DESC, s.id DESC), '[]')
-                 FROM shown s LEFT JOIN ${messages} a ON a.id = s.answer_id) AS page
+                 FROM shown s LEFT JOIN ${messages} a ON a.id = s.answer_id
+                              LEFT JOIN ${aiAccounts} k ON k.id = s.account) AS page
           FROM selected`)
       return executionPage(rows[0]!)
     })

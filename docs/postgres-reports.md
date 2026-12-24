@@ -53,7 +53,7 @@ An owner or administrator can set how many tokens the AI services may use here e
 
 It covers every call to an AI service on the installation: replies, a reply's later rounds, routines, summaries, the wiki, questions about documents and the reading of a file that arrived. It doesn't matter who asked or whether a key or a subscription answers. Checking a key or signing in to a subscription doesn't count. `usage().limit` carries the limit and the month's count. That count covers everyone, so it can be higher than `total`, and it names nobody.
 
-Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0068_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
+Before a call leaves, one statement adds to [`ai_months`](../db/migrations/0069_ai_limit.sql) the most the call may use: about one token for every three bytes of what it sends, the longest answer it may give, and an allowance per file. A Grok subscription may ask its model up to three times in a call that offers a tool, and takes room for all three. If that would pass the limit, nothing is sent, so calls made at the same time can't pass it together. When the call ends, the count drops to what it really used.
 
 The allowance is an estimate: 5,000 tokens per picture, and for a PDF one per 20 bytes with a minimum of 5,000. A long PDF with only words in it can use more than its room. The month then ends above the limit by that much, and the next call stops.
 
@@ -74,6 +74,8 @@ On an installation already in use, the count starts from the tokens recorded so 
 ## Executions
 
 `executions({ days, agentId, status, beforeAt, beforeId })` accepts 1 to 35 rolling days. The optional status filter groups successful attempts under `ok`, failures under `failed` and other completed attempts under `stopped`. The list includes visible archived authors. Attempts without receipts use elapsed time since start or, if unavailable, creation.
+
+`account` is on the rows a [subscription](adr/0012-assinaturas.md) answered, with the name it has now, and without a name once it was removed. Rows a provider’s key answered have none, nor do receipts older than this field. This list opens for the same administrators who see every account’s name where subscriptions are connected.
 
 The server orders by completion time and ID descending. Each page contains at most 50 rows. Send both values in `next` as `beforeAt` and `beforeId` with the same filters. Count, error rate and nearest-rank percentiles cover the entire filtered selection, even on the last page.
 

@@ -174,7 +174,7 @@ export const aiUsage = pgTable(
   ]
 );
 
-// 0068: the month's limit in tokens, and what was used in each month
+// 0069: the month's limit in tokens, and what was used in each month
 // (ai-limit.ts). No row in the first: no limit.
 export const aiLimit = pgTable(
   "ai_limit",

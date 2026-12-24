@@ -63,7 +63,8 @@ import { withoutGoal } from '../job-goal'
 import { channelEditError, mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
 import { refuseWhilePaused } from './agent-pause'
-import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
+import { attachmentDetails, attachmentFile, attachmentText, olderMessages, searchMessages, threadMessages } from './history'
+import type { AttachmentDetails, AttachmentFile } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
@@ -208,6 +209,10 @@ export class PostgresChat {
   // the database each time, so taking someone out counts from its commit.
   attachmentFile(who: Pick<Person, 'id'>, id: string): Promise<AttachmentFile | undefined> {
     return attachmentFile(this.pool, who, id)
+  }
+
+  async attachmentDetails(who: Pick<Person, 'id'>, id: string): Promise<AttachmentDetails | undefined> {
+    return await attachmentDetails(this.pool, who, id)
   }
 
   attachmentText(who: Pick<Person, 'id'>, id: string): Promise<string | null> {
