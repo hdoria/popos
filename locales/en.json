@@ -1475,7 +1475,7 @@
   "core.postgresAttachments.tooMany": "Up to {max} pictures and files per message.",
   "core.postgresAttachments.tooMuch": "The pictures and files of one message add up to at most {mb} MB.",
   "core.postgresAttachments.unreadable": "{name} couldn't be read. Try attaching it again.",
-  "core.postgresAgentFiles.dmOnly": "Pictures and PDFs go to an agent only from your conversation with it.",
+  "core.postgresAgentFiles.notCalled": "Pictures and PDFs go only to an agent this message calls.",
   "core.postgresAgentFiles.needsText": "Write what the agent should do with the files.",
   "core.postgresAgentFiles.nothing": "Only pictures and PDFs can go to the agent. Attach one, or send without that option.",
   "core.postgresAgentFiles.tooMany": "Up to {max} pictures and PDFs per message go to the agent.",

@@ -1938,7 +1938,7 @@ let openNext: { conversationId: string; until: number } | null = null
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
 // each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
-// person chose to send this message's pictures and PDFs to the DM's agent (src/shared/agent-files.ts).
+// person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts).
 // `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `shareFiles`, and left out when not given.
 export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false, sharePersonalDocs = false): Promise<boolean> => {
