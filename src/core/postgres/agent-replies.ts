@@ -799,7 +799,7 @@ export class AgentReplies implements ChatAgents {
       }
       if (proposal) return this.answer(row, proposalNote(proposal, dispatched.dm), 'done', undefined, Date.now(), { proposal })
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
-      if (!outcome.text) return this.fail(row, 'empty')
+      if (!outcome.text.trim()) return this.fail(row, 'empty')
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
       return this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, uses: state.uses, truncated: outcome.cut || outcome.text.length > this.limits.answer })
     }

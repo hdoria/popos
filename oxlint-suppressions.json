@@ -8374,7 +8374,7 @@
   },
   "src/core/message-routing.ts": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
@@ -9639,7 +9639,7 @@
       "count": 4
     },
     "typescript/strict-boolean-expressions": {
-      "count": 22
+      "count": 21
     },
     "unicorn/no-await-expression-member": {
       "count": 8
