@@ -38,8 +38,9 @@ the end, with what to do.`
 export class UsageError extends Error {}
 
 export const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
-// What a suggested command needs to find the installations of another root.
-export const rootFlag = (root: string): string => (root === defaultRoot() ? '' : ` --root ${root}`)
+// What a suggested command needs to find the installations of another root, safe to paste into a shell. A checked root
+// has no quotes (envPath).
+export const rootFlag = (root: string): string => (root === defaultRoot() ? '' : ` --root ${/^[\w./:@%+=,-]+$/u.test(root) ? root : `'${root}'`}`)
 
 export interface Options {
   slug: string
@@ -378,7 +379,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   // One with no network and no site was never finished, and one that shares needs none yet.
   const without = (apart: { slug: string; why: string }[]): { name: string; todo: string }[] => apart
     .filter(({ slug: name }) => !sharing.some((s) => s.project === `popos-${name}`) && existsSync(layoutOf(root, name).site))
-    .map(({ slug: name, why }) => ({ name, todo: `${why}: npm run new-client -- ${name}${options.root === defaultRoot() ? '' : ` --root ${root}`}` }))
+    .map(({ slug: name, why }) => ({ name, todo: `${why}: npm run new-client -- ${name}${rootFlag(root)}` }))
   if (options.dryRun) {
     // This one's network is made by the run, and so is a proxy that can't start again.
     const networks = await networksOn(run)

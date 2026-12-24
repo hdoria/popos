@@ -41,7 +41,7 @@ import {
   wellIs,
 } from "../ops/installations";
 import type { Deps, HostStatus, Limits } from "../ops/installations";
-import { REPO, UsageError } from "../ops/new-client";
+import { REPO, rootFlag, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
 import { markOf } from "../src/core/postgres/revocations";
 
@@ -364,6 +364,18 @@ describe.skipIf(process.platform === "win32")(
       expect(calls.some((args) => args.includes("psql"))).toBeFalsy();
     });
 
+    it("never enters another project's database to measure the disk", async () => {
+      fake.states = [
+        ["shop", "database", "mysql:8", UP],
+        ["popos-elsewhere", "database", "postgres:18", UP],
+        ["popos-acme", "server", IMAGE, UP],
+      ];
+      const host = await status();
+      expect(host.disk).toBeNull();
+      expect(host.problems).toStrictEqual(["disk: not measured"]);
+      expect(calls.filter(([verb]) => verb === "exec")).toStrictEqual([]);
+    });
+
     it("the one that works counts when a replacement was cut short", async () => {
       fake.states.unshift([
         "popos-acme",
@@ -449,6 +461,16 @@ describe.skipIf(process.platform === "win32")(
       ]);
       expect(host.installations[1]?.backupAt).toBe("never");
       expect(report(host)[2]).toContain("never");
+      // With no good one left, a copy was still made.
+      for (const name of readdirSync(kinds)) {
+        writeFileSync(path.join(kinds, name, "database.dump.age"), "cut");
+      }
+      const damaged = await status();
+      expect(damaged.installations[0]?.backupAt).toBe("damaged");
+      expect(report(damaged)[1]).toContain("  damaged  ");
+      expect(problemsOf(damaged, "acme")).toContain(
+        `backup: ${newest}, the newest one, is damaged: database.dump.age is missing or cut`
+      );
     });
 
     it("asks the site as the proxy serves it, with its own authority when it signs", async () => {
@@ -645,6 +667,13 @@ describe.skipIf(process.platform === "win32")(
     });
   }
 );
+
+test("a suggested command keeps a root whole in the shell", () => {
+  expect(rootFlag("/srv/popos")).toBe(" --root /srv/popos");
+  for (const other of ["/srv/my popos", "/srv/a;b", "/srv/$(id)"]) {
+    expect(rootFlag(other)).toBe(` --root '${other}'`);
+  }
+});
 
 test("the options and what they refuse", () => {
   expect(parseOptions(["--root", "/srv/popos", "--json"])).toStrictEqual({

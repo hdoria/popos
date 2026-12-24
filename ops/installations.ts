@@ -59,7 +59,8 @@ export interface InstallationStatus {
   database: string;
   databaseBytes: number | null;
   replies: { waiting: number; running: number; oldestMs: number } | null;
-  backupAt: number | "never" | null;
+  // The newest good copy, or why there is none.
+  backupAt: number | "never" | "damaged" | null;
   problems: string[];
 }
 
@@ -143,10 +144,12 @@ function pick(
 }
 
 // The disk with Docker's volumes. On a Mac it is inside Docker's own machine,
-// where only a container sees it.
+// where only a container sees it. Never another project's: it isn't ours to
+// enter.
 async function diskOf(
   run: Docker,
-  containers: Container[]
+  containers: Container[],
+  slugs: string[]
 ): Promise<HostStatus["disk"]> {
   const folder = await run(["info", "--format", "{{.DockerRootDir}}"]);
   if (existsSync(folder)) {
@@ -154,7 +157,10 @@ async function diskOf(
     return { freeBytes: bavail * bsize, totalBytes: blocks * bsize };
   }
   const inside = containers.find(
-    (c) => c.service === "database" && c.said === HEALTHY
+    (c) =>
+      c.service === "database" &&
+      c.said === HEALTHY &&
+      slugs.some((slug) => c.project === `popos-${slug}`)
   );
   if (!inside) {
     return null;
@@ -254,7 +260,7 @@ function backupProblems(
   slug: string,
   root: string,
   o: { maxHours: number; now: number }
-): { at: number | "never"; problems: string[] } {
+): { at: number | "never" | "damaged"; problems: string[] } {
   const { rows, sends } = copiesOf(slug, root, o);
   const problems = rows
     // Without a destination nothing is off the host, which is said once.
@@ -268,7 +274,7 @@ function backupProblems(
         : `${what}: the newest good copy is ${hours(o.now - at)} old`;
     });
   return {
-    at: rows[0]?.at ?? "never",
+    at: rows[0]?.at ?? (rows[0]?.damaged ? "damaged" : "never"),
     problems: sends ? problems : [...problems, NOT_SENT],
   };
 }
@@ -415,7 +421,7 @@ export async function hostStatus(
     );
   let disk: HostStatus["disk"] = null;
   try {
-    disk = await diskOf(run, containers);
+    disk = await diskOf(run, containers, slugs);
     if (!disk) {
       problems.push("disk: not measured");
     }
@@ -452,7 +458,7 @@ function backupAge(at: InstallationStatus["backupAt"], now: number): string {
   if (at === null) {
     return "unknown";
   }
-  return at === "never" ? at : `${hours(now - at)} ago`;
+  return typeof at === "string" ? at : `${hours(now - at)} ago`;
 }
 
 export function report(host: HostStatus): string[] {
