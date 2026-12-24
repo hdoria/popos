@@ -2,7 +2,7 @@
 // from the first to the last, and a field for the next. The server decides who
 // reads and writes here; each one changes only their own words, and whoever
 // manages the team may also delete someone else's.
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 import { L } from "../../../shared/lang";
@@ -13,21 +13,27 @@ import type {
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
 import { call } from "../rpc";
+import { Refused } from "../rpc-errors";
 import { initials, useStore } from "../store";
 import type { ChangeBoard, Saved } from "../team-board";
 import { confirmDialog } from "./Dialogs";
 import { PersonAvatar } from "./PersonPicture";
 import { time } from "./ui";
 
-// Words not sent yet: a new comment by the id of its card, and one being
-// changed by its own, with the text it had (`was`). The page of the board keeps
-// them, so closing the card loses none.
-export type Unsent = Readonly<Record<string, { text: string; was?: string }>>;
+// Words not saved yet: a new comment by the id of its card, and one being
+// changed by its own, with the text it had (`was`), or without it once that
+// changed meanwhile and the new one is shown above. `sent`: on their way. The
+// page of the board keeps them, so closing the card loses none and sends none
+// twice.
+export type Unsent = Readonly<
+  Record<string, { sent?: boolean; text: string; was?: string }>
+>;
 
 const without = (unsent: Unsent, key: string): Unsent =>
   Object.fromEntries(Object.entries(unsent).filter(([k]) => k !== key));
 
 const Field = ({
+  autoFocus,
   busy,
   children,
   label,
@@ -35,6 +41,7 @@ const Field = ({
   onWrite,
   text,
 }: {
+  autoFocus?: boolean;
   busy: boolean;
   // The buttons, beside the field's own way to send (Ctrl or ⌘ and Enter).
   children: ReactNode;
@@ -52,6 +59,7 @@ const Field = ({
   >
     <textarea
       aria-label={label}
+      autoFocus={autoFocus}
       maxLength={TEAM_BOARD_LIMITS.comment}
       onChange={(e) => {
         onWrite(e.target.value);
@@ -89,7 +97,7 @@ const Said = ({
           {time(comment.createdAt)}
         </time>
         {comment.editedAt !== undefined && (
-          <span>{L("ui.messageMenu.edited")}</span>
+          <span>{L("ui.teamBoard.edited")}</span>
         )}
       </div>
       {children}
@@ -119,43 +127,62 @@ export const TeamCardComments = ({
   const section = useRef<HTMLElement>(null);
   // One at a time: a second press while it is on its way sends nothing.
   const sending = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const busy = Object.values(unsent).some(({ sent }) => sent === true);
 
-  const write = (key: string, text: string, was?: string): void => {
-    setUnsent((now) => ({ ...now, [key]: { text, was } }));
+  const write = (key: string, words: Unsent[string]): void => {
+    setUnsent((now) => ({ ...now, [key]: words }));
   };
   const drop = (key: string): void => {
     setUnsent((now) => without(now, key));
   };
-  // The new one when there is no `id`.
-  const send = async (id?: string): Promise<void> => {
-    const key = id ?? opened.id;
+  // The button or the field that was used goes away, and the keyboard stays
+  // here, unless it is already somewhere else.
+  const stay = (): void => {
+    const at = document.activeElement;
+    if (
+      at === null ||
+      at === document.body ||
+      at.closest("[data-comment]") !== null
+    ) {
+      section.current?.focus();
+    }
+  };
+  // A new one when no `comment` is being changed.
+  const send = async (comment?: TeamCardComment): Promise<void> => {
+    const key = comment?.id ?? opened.id;
     const words = unsent[key];
-    if (words === undefined || words.text.trim() === "" || sending.current) {
+    if (words === undefined || words.text.trim() === "") {
+      return;
+    }
+    if (busy || sending.current) {
       return;
     }
     sending.current = true;
-    setBusy(true);
+    const { text } = words;
+    const was = words.was ?? comment?.text;
+    write(key, { sent: true, text, was });
     const saved = await change(
       async () =>
         await call("saveTeamCardComment", {
           card: opened.id,
-          id,
+          id: comment?.id,
           team: board.id,
-          text: words.text,
-          was: words.was,
+          text,
+          was,
         })
     );
     sending.current = false;
-    setBusy(false);
     say(saved);
     if (saved.ok) {
       drop(key);
-      if (id !== undefined) {
-        // Its field goes, and the keyboard stays here.
-        section.current?.focus();
+      if (comment !== undefined) {
+        stay();
       }
+      return;
     }
+    const { wrong } = saved;
+    const changed = wrong instanceof Refused && wrong.code === "changed";
+    write(key, { text, was: changed ? undefined : was });
   };
   const remove = async (id: string): Promise<void> => {
     const sure = await confirmDialog({
@@ -176,7 +203,7 @@ export const TeamCardComments = ({
         });
       })
     );
-    section.current?.focus();
+    stay();
   };
 
   const wordsOf = (comment: TeamCardComment): ReactNode => {
@@ -184,31 +211,35 @@ export const TeamCardComments = ({
     const mine = comment.personId !== undefined && comment.personId === you;
     if (words !== undefined && mine) {
       return (
-        <Field
-          busy={busy}
-          label={L("ui.teamBoard.changeComment")}
-          onSend={() => {
-            void send(comment.id);
-          }}
-          onWrite={(text) => {
-            write(comment.id, text, words.was);
-          }}
-          text={words.text}
-        >
-          <button className="bd-btn ink sm" type="submit">
-            {L("ui.pages.save")}
-          </button>
-          <button
-            className="bd-btn quiet sm"
-            onClick={() => {
-              drop(comment.id);
-              section.current?.focus();
+        <>
+          {words.was === undefined && <p>{comment.text}</p>}
+          <Field
+            autoFocus
+            busy={busy}
+            label={L("ui.teamBoard.changeComment")}
+            onSend={() => {
+              void send(comment);
             }}
-            type="button"
+            onWrite={(text) => {
+              write(comment.id, { text, was: words.was });
+            }}
+            text={words.text}
           >
-            {L("ui.board.cancel")}
-          </button>
-        </Field>
+            <button className="bd-btn ink sm" type="submit">
+              {L("ui.pages.save")}
+            </button>
+            <button
+              className="bd-btn quiet sm"
+              onClick={() => {
+                drop(comment.id);
+                stay();
+              }}
+              type="button"
+            >
+              {L("ui.board.cancel")}
+            </button>
+          </Field>
+        </>
       );
     }
     return (
@@ -220,7 +251,7 @@ export const TeamCardComments = ({
               <button
                 className="text-btn"
                 onClick={() => {
-                  write(comment.id, comment.text, comment.text);
+                  write(comment.id, { text: comment.text, was: comment.text });
                 }}
                 type="button"
               >
@@ -274,7 +305,7 @@ export const TeamCardComments = ({
           void send();
         }}
         onWrite={(text) => {
-          write(opened.id, text);
+          write(opened.id, { text });
         }}
         text={unsent[opened.id]?.text ?? ""}
       >

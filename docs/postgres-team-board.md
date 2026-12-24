@@ -23,7 +23,7 @@ Whoever sees the board reads the comments of its cards and writes there. The ser
 
 - **Changing** a comment is only for whoever wrote it. The owner and admins can't put words in someone else's mouth.
 - **Deleting** one is for whoever wrote it, the team's managers, the owner and admins.
-- **Someone who leaves** the team or the installation keeps their name on what they said, as in a channel, and can no longer change it. If they come back, they can. When their data is deleted for good, the words stay with the team, without their name.
+- **Someone who leaves** the team or the installation keeps their name on what they said, as in a channel, for whoever sees the board, and can no longer change it. If they come back, they can. When their data is deleted for good, the words stay with the team, without their name.
 - **Deleting the card or the team** deletes its comments. A column with cards is never removed.
 - **A restored backup** has the comments as they were at that moment: what was deleted or changed since [is back](backup.md#what-is-not-repeated).
 

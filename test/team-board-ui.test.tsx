@@ -49,6 +49,21 @@ Object.assign(globalThis, {
   window,
 });
 
+// Where the keyboard is, which linkedom doesn't follow either: on the page when
+// what had it goes away.
+let focused: HTMLElement | undefined;
+const focusOn = (el: HTMLElement): void => {
+  focused = el;
+};
+Object.defineProperty(document, "activeElement", {
+  get: () => (focused?.isConnected === true ? focused : document.body),
+});
+Object.assign(window.HTMLElement.prototype, {
+  focus(this: HTMLElement) {
+    focusOn(this);
+  },
+});
+
 type Answers = {
   [M in Method]?: (p: Params<M>) => Result<M> | Promise<Result<M>>;
 };
@@ -688,30 +703,65 @@ describe("a team's board on the page", () => {
     ]);
     await press(L("ui.teamBoard.edit"));
     expect(typed('[data-comment="mine"] textarea')).toBe("The bakery");
+    expect(document.activeElement).toBe(find('[data-comment="mine"] textarea'));
     await type(find('[data-comment="mine"] textarea'), "The café");
     // Changed on another of my screens meanwhile: what I had read is what goes.
     talk.quote = talk.quote?.map((c) =>
       c.id === "mine" ? { ...c, text: "The shop" } : c
     );
     await news();
+    expect(document.querySelector('[data-comment="mine"] p')).toBeNull();
+    const { saveTeamCardComment } = answers;
+    answers.saveTeamCardComment = () => {
+      throw new Refused("Changed", "changed");
+    };
     await fire(find('[data-comment="mine"] form'), "submit");
+    expect(said).toStrictEqual(["Changed"]);
+    // What it says now is above my words, and it is what they replace next.
+    expect(find('[data-comment="mine"] p').textContent).toBe("The shop");
+    expect(typed('[data-comment="mine"] textarea')).toBe("The café");
+    answers.saveTeamCardComment = saveTeamCardComment;
+    await fire(find('[data-comment="mine"] form'), "submit");
+    const mine = { card: "quote", id: "mine", team: "sales", text: "The café" };
     expect(asked("saveTeamCardComment")).toStrictEqual([
-      {
-        card: "quote",
-        id: "mine",
-        team: "sales",
-        text: "The café",
-        was: "The bakery",
-      },
+      { ...mine, was: "The bakery" },
+      { ...mine, was: "The shop" },
     ]);
     expect(document.querySelector('[data-comment="mine"] form')).toBeNull();
+    expect(document.activeElement).toBe(find(".tb-talk"));
     expect(find('[data-comment="mine"]').textContent).toContain(
-      L("ui.messageMenu.edited")
+      L("ui.teamBoard.edited")
     );
     await press(L("ui.teamBoard.edit"));
     await press(L("ui.board.cancel"));
     expect(find('[data-comment="mine"] p').textContent).toBe("The café");
+    expect(asked("saveTeamCardComment")).toHaveLength(2);
+  });
+
+  it("sends a comment once also when the card is closed and opened on its way", async () => {
+    await open("sales");
+    await fire(find('[data-card="call"]'), "click");
+    const { saveTeamCardComment } = answers;
+    let arrive = noop;
+    answers.saveTeamCardComment = async (p) => {
+      await new Promise<void>((resolve) => {
+        arrive = resolve;
+      });
+      return await saveTeamCardComment!(p);
+    };
+    await type(find(".tb-say textarea"), "At noon");
+    await fire(find(".tb-say"), "submit");
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="call"]'), "click");
+    // The words are still there, on their way.
+    expect(typed(".tb-say textarea")).toBe("At noon");
+    await fire(find(".tb-say"), "submit");
+    await settle(() => {
+      arrive();
+    });
     expect(asked("saveTeamCardComment")).toHaveLength(1);
+    expect(find('[data-comment="new"] p').textContent).toBe("At noon");
+    expect(typed(".tb-say textarea")).toBe("");
   });
 
   it("lets whoever manages the team delete anyone's words", async () => {

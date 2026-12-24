@@ -8668,6 +8668,7 @@
   "ui.teamBoard.deleteTitle": "Delete “{title}”?",
   "ui.teamBoard.details": "Details",
   "ui.teamBoard.edit": "Edit",
+  "ui.teamBoard.edited": "edited",
   "ui.teamBoard.empty": "No cards",
   "ui.teamBoard.keepMine": "Save mine",
   "ui.teamBoard.keepTheirs": "Keep this one",

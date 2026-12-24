@@ -21,12 +21,14 @@ import {
   ADMINISTRATION_LOCK,
   PostgresAdministration,
 } from "../src/core/postgres/administration";
+import { formerNames } from "../src/core/postgres/former-names";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { Refusal } from "../src/core/postgres/refusal";
 import { PostgresTasks } from "../src/core/postgres/tasks";
 import { PostgresTeamBoards } from "../src/core/postgres/team-board";
 import { PostgresTeams } from "../src/core/postgres/teams";
+import { transaction } from "../src/core/postgres/transaction";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveTeamBoards } from "../src/server/postgres-team-board";
 import { setLang } from "../src/shared/lang";
@@ -148,6 +150,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ): Promise<TeamCardComment[] | undefined> => {
       const { open } = await boards.board(who, team, card);
       return open?.comments;
+    };
+    // Whose names a page gets, of those who no longer have access.
+    const namesFor = async (
+      id: string,
+      role: "member" | "owner" = "member"
+    ): Promise<string[]> => {
+      const viewer = { about: "", id, name: "", role };
+      const former = await transaction(
+        pool,
+        async (c) => await formerNames(c, [viewer], owner)
+      );
+      return former(viewer).map((p) => p.id);
     };
     const written = async (): Promise<string> => {
       const { rows: cards } = await outside.query(
@@ -625,11 +639,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         hers,
         last,
       ]);
+      // The name goes to whoever sees the board, and to no one else.
+      await expect(namesFor(ana)).resolves.toContain(dani);
+      await expect(namesFor(owner, "owner")).resolves.toContain(dani);
+      await expect(namesFor(bia)).resolves.not.toContain(dani);
+      await expect(namesFor(ana)).resolves.not.toContain(bia);
       // Back in the team, her words are hers again.
       await teams.setPeople(owner, team, { add: [bia], remove: [] });
       await expect(change()).resolves.toBe("done");
 
       await admin.purgePerson(owner, dani);
+      await expect(namesFor(ana)).resolves.not.toContain(dani);
       const { personId: _, ...nameless } = last;
       const after = await saidOn(ana, team, card.id);
       expect(after?.at(-1)).toStrictEqual(nameless);
@@ -688,6 +708,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       const { people } = await boards.board(ana, team);
       expect(people).not.toStrictEqual(expect.arrayContaining([bia]));
+      // The cards they added keep their names, suspended and removed alike, for
+      // whoever sees the board.
+      await expect(namesFor(ana)).resolves.toStrictEqual(
+        expect.arrayContaining([caio, dani])
+      );
+      const elsewhere = await namesFor(await newcomer("Edu"));
+      expect(elsewhere).not.toContain(caio);
+      expect(elsewhere).not.toContain(dani);
 
       // Changing something else keeps who was on it, for when they are back.
       await boards.saveCard(ana, {

@@ -6744,6 +6744,7 @@
   "ui.teamBoard.deleteTitle": "“{title}” silinsin mi?",
   "ui.teamBoard.details": "Ayrıntılar",
   "ui.teamBoard.edit": "Düzenle",
+  "ui.teamBoard.edited": "düzenlendi",
   "ui.teamBoard.empty": "Kart yok",
   "ui.teamBoard.keepMine": "Benimkini kaydet",
   "ui.teamBoard.keepTheirs": "Bunu kullan",
