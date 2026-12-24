@@ -15,18 +15,23 @@ writeFileSync(join(data, 'tucano.db'), legacy)
 const legacyHash = createHash('sha256').update(legacy).digest('hex')
 
 // The server: POST /pair spends a one-time code for a device key, as src/server/pair-http.ts does;
-// its page answers only the key's cookie.
+// its page answers only the key's cookie; POST /sign-out ends that key, as src/server/sign-out.ts does.
 const codes = new Set()
 const keys = new Set()
+const ended = new Set()
 const seen = []
 let port = 0
+/** @type {import('node:http').RequestListener} */
 const handler = (req, res) => {
+  const { method, url } = req
   let body = ''
-  req.on('data', (c) => (body += c))
+  req.on('data', (c) => {
+    body += c
+  })
   req.on('end', () => {
     const cookie = /(?:^|;\s*)tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
-    seen.push({ method: req.method, path: req.url, cookie })
-    if (req.method === 'POST' && req.url === '/pair') {
+    seen.push({ method, path: url, cookie })
+    if (method === 'POST' && url === '/pair') {
       const { code, name } = JSON.parse(body || '{}')
       if (!codes.delete(code)) return void res.writeHead(410).end()
       const key = randomBytes(24).toString('base64url')
@@ -34,11 +39,15 @@ const handler = (req, res) => {
       seen.at(-1).device = name
       return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ key }))
     }
-    if (req.method === 'GET' && req.url === '/') {
+    if (method === 'GET' && url === '/') {
       if (!keys.has(cookie)) return void res.writeHead(401, { 'content-type': 'text/plain' }).end('signed out')
       return void res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Stand-in</title><h1 id="ok">signed in</h1>')
     }
-    res.writeHead(404).end()
+    const signsOut = method === 'POST' && url === '/sign-out' && keys.has(cookie)
+    if (signsOut) {
+      ended.add(cookie)
+    }
+    res.writeHead(signsOut ? 204 : 404, signsOut ? { 'x-key-ended': 'yes' } : {}).end()
   })
 }
 let server
@@ -200,8 +209,9 @@ try {
   assert.deepEqual(JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8')), [])
   const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
   assert.deepEqual(cookies, [])
+  await until('signed out there', () => ended.size === 1)
   assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the PopOS at/)
-  ok('forgets the server: its access, its cookie and its storage, after asking')
+  ok('forgets the server: its access, its cookie and its storage, after asking, and its key there')
 
   await app.close()
   app = undefined

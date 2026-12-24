@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { loadMigrations } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { signOut } from '../src/main/sign-out'
 import type { Person } from '../src/shared/types'
 import {
   cleanProof,
@@ -476,6 +477,18 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     }
     expect((await fetch(at(server, '/session'), { headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
     expect((await fetch(at(server, '/pair/new'), { method: 'POST', headers: { ...withKey(browser), origin: 'https://elsewhere.example' } })).status).toBe(403)
+
+    // Signing out, as the desktop app does when its person forgets this server: the key it came with and no other,
+    // also when it asks again.
+    const elsewhere = await fetch(at(server, '/sign-out'), { method: 'POST', headers: { ...withKey(key), origin: 'https://elsewhere.example' } })
+    expect(elsewhere.status).toBe(403)
+    const opened = await fetch(at(server, '/sign-out'), { headers: withKey(key) })
+    expect(opened.status).toBe(405)
+    await expect(session(server, key)).resolves.toMatchObject({ status: 200 })
+    await expect(signOut(at(server, ''), key)).resolves.toBeTruthy()
+    await expect(session(server, key)).resolves.toStrictEqual({ status: 401 })
+    await expect(signOut(at(server, ''), key)).resolves.toBeTruthy()
+    await expect(session(server, browser)).resolves.toMatchObject({ status: 200 })
     await server.stop()
   }, 600_000)
 
