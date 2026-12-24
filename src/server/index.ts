@@ -8,7 +8,7 @@
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -287,7 +287,7 @@ async function seePeople(): Promise<void> {
 function index(): string {
   return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', '<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js"></script>\n    <title>')
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
     .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
@@ -551,7 +551,9 @@ function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, perso
 
 // The app's page, the bridge it runs on (WEB) and the app's own files.
 function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
-  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']! }).end(WEB)
+  // The page and its bridge go together, so no copy is kept: with none said, a proxy in front (Cloudflare) had browsers
+  // keep it for a day, and a new page ran on an old bridge.
+  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']!, 'cache-control': 'private, no-cache' }).end(WEB)
   if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': 'no-cache' }).end(index())
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
@@ -843,6 +845,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   }
 })()
 `
+// In its address, so a copy kept from before is never the one a newer page asks for.
+const WEB_VERSION = createHash('sha256').update(WEB).digest('hex').slice(0, 16)
 
 try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
