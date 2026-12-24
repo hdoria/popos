@@ -94,6 +94,7 @@ import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { drizzleOn } from './drizzle'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { agents } from './schema'
+import { keptHere } from '../ai/service'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
@@ -867,6 +868,10 @@ export class AgentReplies implements ChatAgents {
       const outcome = await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens, waits: state.time.waits }, call.signal), late])
       // A local abort is not a result from the service. Never infer its cost.
       if (!outcome) return { outcome: { ok: false, reason: 'timeout' } }
+      // Nor is what was kept here: there was no call.
+      if (keptHere(service, outcome)) {
+        return { outcome }
+      }
       const ms = Math.round(performance.now() - started)
       const name = outcome.ok && outcome.calls?.length === 1 ? outcome.calls[0]!.name : undefined
       const tool = request.tools?.find(t => t.name === name)?.name

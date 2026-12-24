@@ -14,6 +14,7 @@ import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
 import { Modal } from './Modal'
 import { Card } from './Pages'
+import { tokens } from './ui'
 
 function When({ at }: { at: number }): ReactNode {
   const date = new Date(at)
@@ -159,6 +160,13 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'ai.default': {
       return L('ui.teamHistory.changedDefaultAi')
+    }
+    case 'ai.limit': {
+      const { tokens: limit, was } = e.detail ?? {}
+      if (typeof limit !== 'number') {
+        return L('ui.teamHistory.removedAiLimit')
+      }
+      return typeof was === 'number' ? L('ui.teamHistory.changedAiLimit', { limit: tokens(limit), was: tokens(was) }) : L('ui.teamHistory.setAiLimit', { limit: tokens(limit) })
     }
     case 'ai.account_connected': {
       return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.connectedAiAccount', { name })

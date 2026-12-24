@@ -8477,8 +8477,37 @@ kbd {
 .usage-agent.is-warn .usage-meter__proj {
   background: repeating-linear-gradient(-45deg, var(--warn-soft) 0 4px, transparent 4px 7px), var(--warn-soft);
 }
-.usage-agent.is-danger .usage-meter__fill {
+.usage-agent.is-danger .usage-meter__fill,
+.usage-limit__state.is-danger .usage-meter__fill {
   background: var(--danger);
+}
+.usage-limit__total,
+.usage-limit__held,
+.usage-limit__state p {
+  margin: 0;
+}
+.usage-limit__total strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-limit__state {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usage-limit__state.is-danger p {
+  color: var(--danger);
+}
+.usage-limit__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+}
+.usage-limit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 @keyframes usage-fill {
   from {

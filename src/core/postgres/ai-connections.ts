@@ -13,6 +13,7 @@ import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import type { AgentServiceState } from "../../shared/agents";
+import { isAiLimit } from "../../shared/ai-limit";
 import {
   AI_CATALOG,
   AI_KEY,
@@ -36,9 +37,11 @@ import { fetchTransport } from "../ai/service";
 import type { AgentService, Probe, Transport } from "../ai/service";
 import {
   actorOf,
+  audit,
   lockAdministration,
   permissionsIn,
   refuse,
+  shareAdministration,
 } from "./administration";
 import { anyAccount, offersAccount, PostgresAiAccounts } from "./ai-accounts";
 import type { PlanPrograms } from "./ai-accounts";
@@ -49,6 +52,7 @@ import {
   putDefault,
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
+import { limited, putLimit } from "./ai-limit";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
 import { recordAiUse } from "./ai-usage";
 import type { AiUse } from "./ai-usage";
@@ -61,12 +65,24 @@ import {
 } from "./openai-responses";
 import { Refusal } from "./refusal";
 import { agents, aiConnections, aiDefault } from "./schema";
-import { transaction } from "./transaction";
+import { still, transaction } from "./transaction";
 
 const CHECK_MS = 15_000;
 const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 type Row = typeof aiConnections.$inferSelect;
+
+// What answers, and the saved key it does it with: a new key is a new row.
+interface Chosen {
+  connection?: string;
+  service: AgentService;
+}
+
+const sameAnswer = (a: Chosen, b: Chosen): boolean =>
+  a.connection === b.connection &&
+  a.service.provider === b.service.provider &&
+  a.service.model === b.service.model &&
+  a.service.account === b.service.account;
 
 export interface AiConnectionsOptions {
   keys: AiKeys;
@@ -181,22 +197,43 @@ export class PostgresAiConnections implements AiServices {
       : "unavailable";
   }
 
+  // Whatever answers does it within the month's limit. A call waits for its
+  // room there, so a key is chosen again before it is used: one removed or
+  // replaced meanwhile gets nothing.
   async resolve(
     db: Tx,
     choice: AiChoice | null,
     askedBy: AskedBy
   ): Promise<AgentService | Unanswered> {
+    const found = await this.chosen(db, choice, askedBy);
+    if (typeof found === "string") {
+      return found;
+    }
+    const again = still(this.pool, async (c) => {
+      await shareAdministration(c);
+      const now = await this.chosen(drizzleOn(c), choice, askedBy);
+      return typeof now !== "string" && sameAnswer(found, now);
+    });
+    return limited(found.service, this.pool, this.usageFailed, again);
+  }
+
+  private async chosen(
+    db: Tx,
+    choice: AiChoice | null,
+    askedBy: AskedBy
+  ): Promise<Chosen | Unanswered> {
     const use = choice ?? (await defaultIn(db));
     const { own } = this;
     if (use === null && own === undefined) {
       return "not-configured";
     }
     if (use?.account !== undefined) {
-      return await this.accounts.resolve(
+      const service = await this.accounts.resolve(
         db,
         { ...use, account: use.account },
         askedBy
       );
+      return typeof service === "string" ? service : { service };
     }
     const provider = use?.provider ?? "openai";
     if (!isKeyProvider(provider)) {
@@ -213,7 +250,9 @@ export class PostgresAiConnections implements AiServices {
       use === null
         ? own && responsesService({ key, model: own.model }, this.transport)
         : serviceFor(use, key, this.transport);
-    return service ?? "provider-unavailable";
+    return service === undefined
+      ? "provider-unavailable"
+      : { connection: row?.id, service };
   }
 
   async spent(use: AiUse): Promise<void> {
@@ -480,6 +519,29 @@ export class PostgresAiConnections implements AiServices {
     });
   }
 
+  // The month's limit in tokens; null takes it away. A call already sent goes
+  // on; the next one meets the new limit.
+  async setLimit(
+    actorId: string,
+    asked: unknown,
+    now = Date.now()
+  ): Promise<void> {
+    const tokens =
+      asked === null || isAiLimit(asked) ? asked : refuse("invalid");
+    await this.change(actorId, async (c, db) => {
+      const was = await putLimit(db, tokens);
+      if (was !== tokens) {
+        await audit(c, {
+          actor: actorId,
+          at: now,
+          detail: { tokens, was },
+          kind: "ai.limit",
+          target: "ai",
+        });
+      }
+    });
+  }
+
   private async verify(provider: KeyProvider, key: string): Promise<void> {
     const signal = AbortSignal.timeout(CHECK_MS);
     const found = await checkKey(provider, key, signal, this.probe);
@@ -489,7 +551,8 @@ export class PostgresAiConnections implements AiServices {
   }
 
   // Under the lock every dispatch shares: a call already sent finishes with
-  // the key it had, and the next one reads what this left.
+  // the key it had, one that waited for its room reads this before it goes
+  // (resolve), and the next one reads what this left.
   private async change(
     actorId: string,
     apply: (c: PoolClient, db: Tx) => Promise<void>,

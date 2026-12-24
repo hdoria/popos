@@ -1,6 +1,7 @@
 // Domain types shared by the core (utility process) and the renderer.
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
+import type { MonthlyLimit } from './ai-limit'
 import type { AiChoice } from './ai-providers'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
 import type { ClassifierConfig, ClassifierJob } from './classifiers'
@@ -1771,6 +1772,8 @@ export interface UsageReport {
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
   others?: { what: 'summaries' | 'wiki' | 'documents'; calls: number; tokens?: number }[]
+  // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
+  limit?: MonthlyLimit
 }
 
 // Uso e limites › Execuções: finished agent replies, one row each (src/core/executions.ts).
