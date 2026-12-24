@@ -36,6 +36,8 @@ import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
+import { servePush, startPush } from './postgres-push'
+import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
@@ -401,6 +403,13 @@ const server = createServer((req, res) => {
   }
 })
 
+// The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
+// Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
+// notice (push-worker.ts).
+function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
+  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || atSignIn({ ip, req, res, url })
+}
+
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
   const ip = addressOf(req)
@@ -410,9 +419,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return void res.writeHead(404, BASE_HEADERS).end()
     return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
   }
-  // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
-  // Signing in by email or with the company's account answers there too.
-  if (serveBrand(brand, req, res, url) || atSignIn({ ip, req, res, url })) return
+  if (forAnyone(req, res, url, ip)) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
@@ -578,12 +585,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   ${RELOAD_SHIM}
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
-  // so what arrives there is read already, as on the desktop.
+  // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
+  // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  let word = 0
   const tellViewing = () => {
     if (!client) return
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking }) }).catch(() => {})
+    word += 1
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
   }
+  document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
   // the message field is kept first (App.tsx listens), so a reload on its own never costs a draft.
   // Once: the old line is closed first, so a slow reload doesn't keep two streams pulling at once.
@@ -704,11 +715,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // A notification of the system, as the desktop app shows, unless the person is reading that
   // conversation here. Inside the Tucano app (Settings › Servers) the app shows it as its own
   // (src/preload/server.ts), and a click brings that server and conversation back on screen.
-  // A browser asks for permission once, on the first click (it won't ask without one), and shows
-  // none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
+  // A browser asks for permission only once the person chose to be told (renderer/src/push.ts) or tries
+  // one, and shows none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
   const desktop = window.tucanoDesktop
+  // A notice that came with the app closed, touched with this page open (push-worker.ts).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+    const to = e.data && e.data.openPush
+    if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
+  })
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
@@ -810,8 +826,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       else go('')
       choose.focus()
     })
-  if (!desktop && notifyState() === 'ask')
-    document.addEventListener('pointerdown', () => void Notification.requestPermission().catch(() => {}), { once: true })
   window.tucano = {
     connect,
     isSignedOut: () => access.gone,
@@ -894,7 +908,8 @@ try {
     name: product,
     changed: () => postgresChat?.connectionsChanged()
   })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service, connectors } })
+  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
@@ -902,6 +917,7 @@ try {
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
   serveTyping(postgresChat, pool)
+  servePush(postgresChat, push)
   signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {
     emails = startEmails(pool, {
@@ -944,7 +960,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(() => whatsapp.stop())
+    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

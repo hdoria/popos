@@ -68,6 +68,7 @@ docker exec popos-acme-server-1 node out/main/server.js pair
 | `<root>/acme/installation.env` | The installation id and the two database URLs, with their passwords. Written once. |
 | `<root>/acme/postgres-password` | The PostgreSQL superuser's password. Written once. The server never receives it. |
 | `<root>/acme/settings.env` | The domain, brand, image and limits. No secrets. |
+| `<root>/acme/update.json`, `<root>/acme/update-failed.log` | Only from [`update`](#move-to-another-version): how far a move to another version got, while it is under way, and what the last version that didn't work said. |
 | `<root>/_proxy/` | The proxy's settings and one site file per installation. No secrets. |
 | Volumes `popos-acme-database`, `popos-acme-state`, `popos-acme-revocations` | The data, `server.key` and the [revocation registry](server.md#the-revocation-registry). `docker compose down -v` leaves them alone. |
 | Network `popos-acme_proxy` | Only this server and the proxy. |
@@ -192,9 +193,41 @@ TUCANO_SMTP_PASSWORD='the password'
 
 **Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.
 
-**Version.** An installation stays on its image when you run the command again, even after a `git pull`. Take a [backup](backup.md), then run it with `--build` or `--image`. The new version applies its migrations, and an older version can't open the database after that. Going back to the version before therefore takes [restoring](backup.md#restore) the copy made before the change, and what was written since is lost. That is so from the version with subscriptions, whose migration 0058 adds their table, to any before it.
+**Version.** An installation stays on its image when you run the command again, even after a `git pull`. [`update`](#move-to-another-version) moves it, and comes back by itself when the new version doesn't work. `new-client` with `--build` or `--image` also moves it, with no way back but a [restore](backup.md#restore).
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
+
+## Move to another version
+
+```bash
+git pull
+npm run update -- acme --dry-run
+npm run update -- acme
+```
+
+`update` builds the image from this checkout, or takes the one given with `--image`, while the site is open. Then, for each installation:
+
+1. It checks what a dry run checks: the installation answers now, on [a network of its own](#installations-from-before-each-had-its-own-network), the version it runs is still on this host, the checkout brings the same major version of PostgreSQL, and the disk has room for a copy of its database.
+2. It makes an encrypted [backup](backup.md), if backups are set up, and looks at the disk again. If they aren't, it says so and goes on.
+3. It closes the site. Visitors see a short page that tries again by itself. Agents get up to 60 seconds to end the answers they started (`--wait`). An answer cut short says so in its conversation.
+4. It stops the server, copies the database beside itself and starts the new version, which applies its migrations.
+5. The new version has to be healthy, stay up for 10 seconds and answer through the proxy with the company's brand. Only then does the site open and the copy go.
+
+If anything fails before the site opens, the database and the version from before come back, and so does the site. Nobody was let into the new version, so nothing that someone wrote is lost. What the failed server said is in `<root>/acme/update-failed.log`, which can hold the company's data, so read it before you share it. When it can't be kept, the command says so and goes back all the same.
+
+Give several names, or `--all`, to move them one at a time. The first that doesn't end well leaves the rest as they are. The command exits with `0` only when every one asked for runs the version and its address answers.
+
+If the run is killed, or the host restarts, run the command again. It goes back if the site had not opened yet, and finishes the move if it had. Until then `new-client` and `backup` refuse that installation, and [`installations`](#see-how-they-all-are) shows it as a problem.
+
+What to know before:
+
+- **How long it is closed.** The time to copy the database and start the server. The copy is a copy of files, so it takes as long as the disk does.
+- **A long migration.** The new version has at most three minutes to be ready, its migrations included, and one that needs longer goes back every time. Move that one with `new-client -- acme --image <ref>`, after a [backup](backup.md): when that command gives up waiting, the server goes on with its migrations.
+- **Only the database goes back.** The state volume stays as the new version left it: `server.key`, pairing codes and the folders of the AI accounts.
+- **The outside keeps going.** For the seconds that the new version is being tried, its connections to the outside are already on. A routine that was due may run, and a WhatsApp message may arrive. If the version then goes back, the database forgets both: the routine can run a second time, and the message is not in the app.
+- **Deploy files.** `deploy/compose.yaml` comes from this checkout, for the new version and for the one it goes back to.
+- **After the site opens there is no way back** by this command, because people have written on the new version. A [restore](backup.md#restore) of the backup made in step 2 loses what was written since.
+- The proxy stays as it is. `new-client` is what updates it.
 
 ## See how they all are
 
@@ -220,7 +253,7 @@ It looks at every installation in the root and at the disk with Docker's volumes
 - the site doesn't answer through the proxy with this company's brand and a certificate that checks out. It is asked on the host, so it says nothing about the domain's DNS or a firewall;
 - a [backup](backup.md) isn't set up, or `backup -- status` would complain about it (`--max-hours`);
 - less than 10% of the disk is free (`--min-free`), or it couldn't be measured;
-- a restore didn't finish.
+- a restore or an [update](#move-to-another-version) didn't finish.
 
 It exits with 1 when there is a problem, and when Docker doesn't answer or the root has no installation, so your monitoring can run it. `--json` prints the same for a program. What couldn't be measured shows as `unknown`, which is `null` in `--json`, and a problem says why. When every backup is damaged, its age says `damaged`. One installation gets 30 seconds, and one that doesn't answer doesn't hide the others.
 
@@ -274,10 +307,11 @@ After the first publication, look at the package's visibility on GitHub: a packa
 - Calls and corporate sign-in.
 - A history of how each installation was, and alerts of its own: [`installations`](#see-how-they-all-are) shows how they are now.
 - A command that [removes an installation](#remove-one).
+- Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, restarts, a proxy made again, lost networks, removal, and the move from a shared network. It uses the proxy's own certificates and removes what it made.
+The unit tests run with the general suite. The Docker test makes two installations with two brands and checks isolation, interrupted and repeated runs, restarts, a proxy made again, lost networks, removal, the move from a shared network, and the move to another version and back. It uses the proxy's own certificates and removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/new-client-docker.test.ts

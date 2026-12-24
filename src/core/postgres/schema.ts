@@ -96,6 +96,24 @@ export const personKeys = pgTable(
   (t) => [index('person_keys_by_person').on(t.personId)]
 )
 
+// 0081: the devices told of what arrives while the app is closed (push-devices.ts).
+export const pushDevices = pgTable(
+  'push_devices',
+  {
+    keyHash: text('key_hash').primaryKey().references(() => personKeys.hash, { onDelete: 'cascade' }),
+    level: text('level', { enum: ['all', 'mine'] }).notNull(),
+    lang: text('lang').notNull(),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    at: int8('at').notNull()
+  },
+  () => [
+    check('push_devices_endpoint_check', sql.raw('(length(endpoint) <= 1024)')),
+    check('push_devices_level_check', sql.raw(`(level = ANY (ARRAY['all'::text, 'mine'::text]))`))
+  ]
+)
+
 // 0024: a key its person disconnected (removeDevice), by its hash: its browser reads "signed out" at sign-in.
 export const revokedKeys = pgTable('revoked_keys', {
   hash: text('hash').primaryKey(),
@@ -569,7 +587,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0081: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0082: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -599,7 +617,7 @@ export const toolApprovals = pgTable(
   ]
 )
 
-// 0081: what an agent keeps of a conversation, once a person there approved it (agent-memories.ts).
+// 0082: what an agent keeps of a conversation, once a person there approved it (agent-memories.ts).
 export const agentMemories = pgTable(
   'agent_memories',
   {

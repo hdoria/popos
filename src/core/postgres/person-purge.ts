@@ -8,7 +8,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentMemories, agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
-  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, teamCards, toolApprovals, unread
+  documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCards, toolApprovals, unread
 } from './schema'
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
@@ -29,6 +29,9 @@ export async function clearPrivateContext(c: PoolClient, id: string): Promise<vo
   await db.delete(agentMemories).where(inArray(agentMemories.conversationId, dms))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.tool, 'remember'), inArray(toolApprovals.conversationId, dms)))
   await clearPersonalItems(db, id)
+  // The keys stay until the purge, so these browsers read that they were signed out. Where they were told of messages
+  // goes now.
+  await db.delete(pushDevices).where(inArray(pushDevices.keyHash, db.select({ hash: personKeys.hash }).from(personKeys).where(eq(personKeys.personId, id))))
 }
 
 export async function purgeRemoved(c: PoolClient, id: string, now: number): Promise<void> {

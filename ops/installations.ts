@@ -179,7 +179,8 @@ async function diskOf(
     : null;
 }
 
-const gigabytes = (bytes: number): string => `${(bytes / 1e9).toFixed(1)} GB`;
+export const gigabytes = (bytes: number): string =>
+  `${(bytes / 1e9).toFixed(1)} GB`;
 
 function diskLine(disk: { freeBytes: number; totalBytes: number }): string {
   const percent = Math.floor((disk.freeBytes / disk.totalBytes) * 100);
@@ -280,7 +281,7 @@ function backupProblems(
 }
 
 // The tag says the version and the commit. The rest of the name is the same.
-const version = (image: string | null): string =>
+export const version = (image: string | null): string =>
   /:(?<tag>[\w.-]+)(?:@|$)/u.exec(image ?? "")?.groups?.tag ?? image ?? "-";
 
 async function look(
@@ -294,7 +295,10 @@ async function look(
   const time = AbortSignal.timeout(limit);
   const run = d.docker(AbortSignal.any([d.signal, time]));
   const layout = layoutOf(root, slug);
-  const again = `Run: npm run new-client -- ${slug}${rootFlag(root)}`;
+  // An update that stopped halfway is ended by its own command, and new-client
+  // refuses it.
+  const updating = existsSync(layout.update);
+  const again = `Run: npm run ${updating ? "update" : "new-client"} -- ${slug}${rootFlag(root)}`;
   const server = pick(containers, `popos-${slug}`, "server");
   const database = pick(containers, `popos-${slug}`, "database");
   const status: InstallationStatus = {
@@ -324,6 +328,11 @@ async function look(
   const seen = (["server", "database"] as const)
     .filter((what) => status[what] !== HEALTHY)
     .map((what) => `${what}: ${status[what]}`);
+  if (updating) {
+    seen.unshift(
+      `update: under way, or one that did not finish. If it is not running: npm run update -- ${slug}${rootFlag(root)}`
+    );
+  }
   let settings: Env = {};
   const unset = await check("settings", () => {
     if (!existsSync(layout.settings)) {

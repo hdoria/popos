@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hashToView, viewToHash } from '../src/renderer/src/address'
+import { hashToThread, hashToView, viewToHash } from '../src/renderer/src/address'
 import type { View } from '../src/renderer/src/store'
 
 describe('the screen in a browser page address', () => {
@@ -31,5 +31,13 @@ describe('the screen in a browser page address', () => {
   it('ignores hashes that are not a screen', () => {
     for (const h of ['', '#', '#wiki/Page', '#abrir/conectores', '#/nope', '#/c', '#/settings/x', '#/c/%E0%A4%A']) expect(hashToView(h)).toBeUndefined()
     expect(hashToView('#/wiki/tab/bogus')).toEqual({ kind: 'wiki' })
+  })
+
+  it('opens the thread a notice was about, beside its conversation', () => {
+    expect(hashToView('#/c/c%201/t/m%2F1')).toStrictEqual({ kind: 'conversation', id: 'c 1' })
+    expect(hashToThread('#/c/c%201/t/m%2F1')).toBe('m/1')
+    for (const h of ['', '#/c/c-1', '#/c/c-1/t/', '#/c/c-1/x/m', '#/agent/a/t/m', '#/c/c-1/t/%E0%A4%A']) {
+      expect(hashToThread(h)).toBeUndefined()
+    }
   })
 })

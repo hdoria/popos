@@ -4,7 +4,7 @@ An agent can propose to keep a short note of a conversation: a decision, a corre
 
 It is a different thing from [personal notes](postgres-private-context.md), which a person writes for themselves and every agent gets in their private conversations.
 
-The code is in `src/core/postgres/agent-memories.ts`. Migration `0081_agent_memories.sql` adds the `agent_memories` table and lets proposals and receipts hold `remember`.
+The code is in `src/core/postgres/agent-memories.ts`. Migration `0082_agent_memories.sql` adds the `agent_memories` table and lets proposals and receipts hold `remember`.
 
 ## Proposing one
 
