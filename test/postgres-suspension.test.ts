@@ -39,6 +39,7 @@ import { serveTeamHistory } from '../src/server/postgres-team-history'
 import { AdministrationRefusal, type Permission } from '../src/shared/administration'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import type { CoreEvent, Snapshot } from '../src/shared/rpc'
+import { TUCANO_SCHEME } from '../src/shared/identity'
 import { type PairingLink, pairingLink } from '../src/shared/servers'
 import type { ActivityEntry, PersonAccess } from '../src/shared/types'
 import { openPage, type Page, waitFor } from './helpers/postgres-page'
@@ -81,7 +82,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     let base = ''
     const pairing = (person: string, minutes?: number, by?: string): PairingLink => {
       const { code, expiresAt } = codes.make(person, minutes, by)
-      return { code, link: pairingLink({ origin: base, code }), browser: `${base}/?code=${code}`, expiresAt }
+      return { code, link: pairingLink({ origin: base, code }), phone: pairingLink({ origin: base, code }, TUCANO_SCHEME), browser: `${base}/?code=${code}`, expiresAt }
     }
     serveChannels(pages, pool)
     servePeople(pages, pool, pairing)

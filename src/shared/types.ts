@@ -12,9 +12,9 @@ import type { PageSigns } from './wall'
 import { L, locale, type Lang } from './lang'
 
 export type AgentColor = 'sky' | 'indigo' | 'violet' | 'rose' | 'amber' | 'green' | 'teal' | 'graphite'
-// A drawn avatar's finish (open-bot-avatar's materials). Flat is the default and isn't stored.
-export type AvatarFinish = 'fluffy' | 'glass'
-export const AVATAR_FINISHES: readonly AvatarFinish[] = ['fluffy', 'glass']
+// A drawn avatar's finish: Tucano's felt, or one of open-bot-avatar's materials. Flat isn't stored.
+export type AvatarFinish = 'felt' | 'fluffy' | 'glass'
+export const AVATAR_FINISHES: readonly AvatarFinish[] = ['felt', 'fluffy', 'glass']
 export type GrantLevel = 'none' | 'read' | 'read_write'
 export type ToolClass = 'read' | 'write' | 'sensitive'
 export type EngineId = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'cursor' | 'grok' | 'cline' | 'hermes' | 'endpoint' | 'copilot' | 'dsh'
@@ -87,7 +87,7 @@ export interface Agent {
   customColor?: string // a color of the person's own (#rrggbb), over `color`
   picture?: string // a small picture (data URL), over the face
   avatar?: AvatarDefinition // a drawn character (open-bot-avatar), over the face; a picture wins over it
-  avatarFinish?: AvatarFinish // the drawn character's finish: fur or glass; unset: flat, as it always was
+  avatarFinish?: AvatarFinish // the drawn character's finish: felt, fur or glass; unset: flat
   wiki?: WikiAccess // what it can do with the wiki; 'read' when unset
   // On PostgreSQL, the AI provider and model it was given. Only for whoever manages agents.
   ai?: AiChoice
@@ -364,6 +364,7 @@ export interface Run {
   leave?: LeaveAsk // the Tuca's question on this reply asks leave to do something himself (do_it_myself): what for, and how it was answered
   proposal?: Proposal // what an agent proposed, from before a reply could hold several (read both with proposalsOf)
   proposals?: Proposal[] // what an agent proposed in this reply (changes to agents, routines, channels, teams), shown as a group of cards
+  postedFrom?: { conversationId: string; messageId: string } // a message an agent posted here from another conversation (post_in_channel): the reply it came from
   delegation?: DelegationRef // on the message that opens a piece of handed work in its agent's channel, on an answer given there in the asker's name, and on what brings its answer or its question back
   delegations?: DelegationRef[] // the work this reply handed to the agents below its author
   routineAsk?: string // a routine's run: the message the routine posted, which this reply answers

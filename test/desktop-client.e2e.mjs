@@ -1,4 +1,4 @@
-// The desktop app as a client of a Tucano server (docs/desktop-client.md), end to end against a
+// The desktop app as a client of a server (docs/desktop-client.md), end to end against a
 // stand-in server on 127.0.0.1: no network beyond this machine, a fresh data folder, Chromium's mock
 // keychain instead of the system's. Build first, then: node test/desktop-client.e2e.mjs
 import assert from 'node:assert/strict'
@@ -77,7 +77,7 @@ async function launch() {
   })
   const page = await app.firstWindow()
   page.setDefaultTimeout(15_000)
-  await page.waitForSelector('h1')
+  await page.waitForSelector('#go')
   return { app, page }
 }
 const until = async (what, check, ms = 15_000) => {
@@ -91,6 +91,12 @@ const until = async (what, check, ms = 15_000) => {
 }
 const serverView = (app) => app.evaluate(({ webContents }, o) => webContents.getAllWebContents().find((w) => w.getURL().startsWith(o))?.id ?? null, origin)
 const inView = (app, id, js) => app.evaluate(({ webContents }, [id, js]) => webContents.fromId(id).executeJavaScript(js), [id, js])
+// The way in with a link sits folded under the email's.
+/** @type {(page: import('playwright').Page, link: string) => Promise<void>} */
+const pasteLink = async (page, link) => {
+  await page.evaluate("document.querySelector('#with-link').open = true")
+  await page.fill('#link', link)
+}
 const signedIn = () => seen.filter((r) => r.method === 'GET' && r.path === '/' && keys.has(r.cookie)).length
 const checks = []
 const ok = (name) => (checks.push(name), console.log(`ok ${checks.length} ${name}`))
@@ -99,20 +105,25 @@ let app
 try {
   let page
   ;({ app, page } = await launch())
-  assert.equal(page.url(), 'tucano://desktop/connect')
-  assert.equal(await page.textContent('h1'), 'Connect to a Tucano server')
-  assert.match(await page.textContent('main'), /stays in its folder, untouched/)
-  assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'forget', 'list', 'onChanged', 'open', 'pair']])
+  assert.equal(page.url(), 'popos://desktop/connect')
+  assert.equal(await page.textContent('h1'), 'Sign in to PopOS')
+  assert.match(await page.textContent('body'), /stays in its folder, untouched/)
+  assert.deepEqual(await page.evaluate(() => [typeof window.tucano, Object.keys(window.tucanoConnect).sort()]), ['undefined', ['back', 'door', 'forget', 'list', 'onChanged', 'open', 'pair']])
   ok('starts on the connection page, with only its own bridge')
+
+  // The app's name is its keychain entry and its data folder: never Tucano's, which may be on the same computer.
+  const own = await app.evaluate(({ app: self }) => self.getName())
+  assert.deepEqual([own, await page.title()], ['PopOS', 'PopOS'])
+  ok('goes by its own name')
 
   const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map((m) => ({ type: m.type, name: m.serviceName ?? m.name ?? '' })))
   assert.ok(!metrics.some((m) => /tucano-core/.test(m.name)), JSON.stringify(metrics))
   ok('runs no local core')
 
   const code = newCode()
-  const link = `tucano://connect?url=${encodeURIComponent(origin)}&code=${code}`
-  await page.fill('#link', link)
-  await page.click('#go')
+  const link = `popos://connect?url=${encodeURIComponent(origin)}&code=${code}`
+  await pasteLink(page, link)
+  await page.click('#connect')
   const view = await until('the server page', () => serverView(app))
   await until('signed in with the device key', () => signedIn() >= 1)
   const asked = await app.evaluate(() => globalThis.__asked)
@@ -157,10 +168,20 @@ try {
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length), 0)
   ok('goes back to the connection page')
 
-  await page.fill('#link', link)
-  await page.click('#go')
+  await pasteLink(page, link)
+  await page.click('#connect')
   await until('the spent code refused', async () => /already used/.test(await page.textContent('#status')))
   ok('refuses a code already spent')
+
+  // A link from before the app had its own scheme, pasted by hand.
+  const older = `tucano://connect?url=${encodeURIComponent(origin)}&code=${newCode()}`
+  const paired = keys.size
+  await pasteLink(page, older)
+  await page.press('#link', 'Enter')
+  await until('paired with the older link', () => keys.size > paired)
+  await page.locator('body.on-server').waitFor()
+  await page.click('#back')
+  ok('still takes a pasted tucano:// link, for the same server')
 
   await app.close()
   const again = signedIn()
@@ -179,7 +200,7 @@ try {
   assert.deepEqual(JSON.parse(readFileSync(join(data, 'servers.json'), 'utf8')), [])
   const cookies = await app.evaluate(({ session }, id) => session.fromPartition(`persist:server-${id}`).cookies.get({}), id)
   assert.deepEqual(cookies, [])
-  assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the Tucano at/)
+  assert.match((await app.evaluate(() => globalThis.__asked)).at(-1).message, /Forget the PopOS at/)
   ok('forgets the server: its access, its cookie and its storage, after asking')
 
   await app.close()

@@ -446,10 +446,8 @@ describe("AI accounts, added from one button", () => {
 
   it("keeps Back off while the code is checked", async () => {
     answers.connectAiAccount = () => ({ id: "acc-9", signIn: waiting() });
-    const checked = later<null>();
-    answers.finishAiAccount = async () => {
-      await checked.answer;
-    };
+    const checked = later<{ plan?: string }>();
+    answers.finishAiAccount = async () => await checked.answer;
     await show({});
     await click(button("Adicionar conta"));
     await click(button("Claude", dialog()));
@@ -465,7 +463,7 @@ describe("AI accounts, added from one button", () => {
       { attempt: "try-1", code: "page-code", id: "acc-9" },
     ]);
     expect(button("Voltar", dialog())?.hasAttribute("disabled")).toBeTruthy();
-    checked.give(null);
+    checked.give({});
     await settle();
   });
 

@@ -295,7 +295,7 @@ const ORIGINAL = 'Confira a quantidade.'
 const EDITED = 'Confira a quantidade e o prazo.'
 
 async function openSkills(page: Page): Promise<void> {
-  await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+  await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
   await page.locator('[data-tab=skills]').click()
   await page.getByRole('tabpanel', { name: 'Skills' }).waitFor()
 }
@@ -347,7 +347,7 @@ async function checkSkillRestore(owner: Page, member: Page): Promise<void> {
 // Revoke a grant while the recipient is looking at a search result. No reload or second search.
 async function checkSharing(owner: Page, member: Page): Promise<void> {
   for (const page of [owner, member]) {
-    await page.locator('.sidebar .nav-item', { hasText: 'Conhecimento' }).click()
+    await page.locator('.sidebar .rail__item', { hasText: 'Conhecimento' }).click()
     await page.locator('[data-tab=documents]').click()
     await page.locator('.dc-toolbar').waitFor()
   }

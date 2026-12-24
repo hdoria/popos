@@ -1,13 +1,14 @@
 // Agents on PostgreSQL without a database (src/shared/agents.ts, src/core/postgres/openai-responses.ts): who may call
 // one, what @ calls, what a page reads of an agent, and the AI service as the server talks to it. The service is
 // always a transport of the test's own: nothing here reads the machine's environment or reaches OpenAI.
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { toRecord } from '../src/core/postgres/agent-rows'
 import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
 import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { agentsMentioned, failureNote, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { FACE } from '../src/shared/felt'
 import { inLang, LANGS } from '../src/shared/lang'
 
 const KEY = 'test-key-not-real-0000'
@@ -66,8 +67,17 @@ describe('an agent as a page reads it', () => {
     expect(toAgent(record, false).color).toBe(seen.color)
   })
 
+  it('shows its role and look to everyone who sees it, and the color made from its id until someone chooses', () => {
+    const plain = toAgent(record, false)
+    expect(plain.role).toBe('')
+    expect(plain).not.toHaveProperty('avatar')
+    const chosen = toAgent({ ...record, look: { avatar: FACE, avatarFinish: 'felt', color: 'rose' }, role: 'Answers suppliers' }, false)
+    expect(chosen).toMatchObject({ avatar: FACE, avatarFinish: 'felt', color: 'rose', role: 'Answers suppliers' })
+    expect(toAgent({ ...record, deleted: true, role: 'Answers suppliers' }, true).role).toBe('')
+  })
+
   it('keeps the deleted author recognizable and exposes no handle, instructions or wiki access', () => {
-    const row = { id: record.id, name: record.name, handle: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
+    const row = { id: record.id, name: record.name, handle: null, role: '', look: null, instructions: '', wiki: 'none', ai_provider: null, ai_model: null, ai_account: null, created_at: '1', updated_at: '4', archived_at: '3', deleted_at: '4' }
     const author = toRecord(row)
     expect(author).toMatchObject({ deleted: true, archived: true, handle: '' })
     const expected = { id: record.id, name: record.name, color: toAgent(record, false).color, deleted: true, archived: true, handle: '', instructions: '', wiki: 'none' }
@@ -81,8 +91,10 @@ describe('an agent as a page reads it', () => {
   })
 
   it('has the migration hold the same failure codes as the code, and a note for every failure people see', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0060_ai_account_audience.sql`, 'utf8')
-    const reasons = /CHECK \(reason IN \(([^)]*)\)\)/.exec(sql)![1]!.split(',').map((x) => x.trim().replace(/'/g, ''))
+    // Each migration that adds one says them all again: the last is what the database holds.
+    const lists = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).toSorted()
+      .flatMap((f) => /agent_replies_reason_check\s+CHECK \(reason IN \(([^)]*)\)\)/.exec(readFileSync(`${MIGRATIONS_DIR}${f}`, 'utf8'))?.[1] ?? [])
+    const reasons = lists.at(-1)!.split(',').map((x) => x.trim().replace(/'/g, ''))
     expect(reasons).toEqual([...REPLY_FAILURES])
     const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')
     const notesIn = (code: string): string[] => inLang(code, () => seen.map((r) => failureNote(r)))

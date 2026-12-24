@@ -9,7 +9,7 @@ import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -117,9 +117,16 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(agentQuestions)
       .set({ status: 'expired', answers: null, closedAt: now })
       .where(eq(agentQuestions.status, 'open'))
+    // An address may have been replaced since the copy, because its mailbox was no longer that person's. Everyone comes
+    // back with a link and confirms theirs again.
+    await db.delete(emailOutbox)
+    await db.delete(emailCodes)
+    await db.delete(emailLimits)
+    await db.delete(knownBrowsers)
+    await db.delete(personEmails)
     const keys = await c.query('DELETE FROM person_keys')
     // Taken back, not deleted: the first invite still sets the history limit.
-    const invites = await c.query('UPDATE invites SET revoked_at = $1 WHERE used_at IS NULL AND revoked_at IS NULL', [now])
+    const invites = await c.query('UPDATE invites SET revoked_at = $1, email = NULL WHERE used_at IS NULL AND revoked_at IS NULL', [now])
     return { reapplied, keysRevoked: keys.rowCount ?? 0, invitesRevoked: invites.rowCount ?? 0 }
   })
 }

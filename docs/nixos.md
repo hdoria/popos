@@ -6,12 +6,12 @@ This fork's flake provides the [desktop client](desktop-client.md) as its defaul
 
 ```bash
 nix build
-./result/bin/tucano
+./result/bin/popos
 ```
 
 `nix run` also starts the client. Paste a fresh pairing link from your server into the connection page. Use HTTPS or a loopback address. The client needs a graphical session and an unlocked system keyring to save access.
 
-The wrapper uses nixpkgs' Electron 44. It opens the unpacked app, which keeps its client state in `$XDG_CONFIG_HOME/Tucano Dev` (normally `~/.config/Tucano Dev`). Leave `TUCANO_UPDATE_URL` unset and update the package through Nix. Keep the server's environment and data directory separate from the client.
+The wrapper uses nixpkgs' Electron 44. It opens the unpacked app, which keeps its client state in `$XDG_CONFIG_HOME/PopOS Dev` (normally `~/.config/PopOS Dev`). Leave `TUCANO_UPDATE_URL` unset and update the package through Nix. Keep the server's environment and data directory separate from the client.
 
 ## PostgreSQL server
 

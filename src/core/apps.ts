@@ -10,6 +10,7 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { IDENTITY } from '../shared/identity'
 import { L } from '../shared/lang'
 import type { Agent, AgentApp } from '../shared/types'
 import { textResult, type ToolDef } from './gateway'
@@ -325,7 +326,7 @@ export function pick(target: string, items: Item[]): Item | { error: string } {
 
 // Tucano itself (or Electron, while developing) is never an app an agent drives: it could
 // click its own approval.
-export const isTucano = (a: { name: string; bundleId?: string }): boolean => /^(tucano|tucano dev|electron)(\.exe)?$/i.test(a.name.trim()) || /^dev\.tucano\./i.test(a.bundleId ?? '') || /^com\.github\.electron/i.test(a.bundleId ?? '')
+export const isTucano = (a: { name: string; bundleId?: string }): boolean => /^(tucano|tucano dev|popos|popos dev|electron)(\.exe)?$/i.test(a.name.trim()) || /^dev\.tucano\./i.test(a.bundleId ?? '') || a.bundleId === IDENTITY.appId || /^com\.github\.electron/i.test(a.bundleId ?? '')
 
 // The app the agent named, among those it was given (by name, ignoring case and accents).
 export function grantOf(agent: Pick<Agent, 'apps'>, app: string): AgentApp | undefined {

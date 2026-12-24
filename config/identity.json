@@ -1,0 +1,6 @@
+{
+  "appId": "br.com.popcode.popos.desktop",
+  "name": "PopOS",
+  "executable": "popos",
+  "scheme": "popos"
+}

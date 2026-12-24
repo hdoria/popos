@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { ARTIFACT_CSP, BASE_HEADERS, decodedPath, Doors } from '../server/guard'
 import { deviceLabel, PairCodes } from '../server/pair-codes'
+import { TUCANO_SCHEME } from '../shared/identity'
 import { pairingLink } from '../shared/servers'
 import type { Person } from '../shared/types'
 
@@ -134,7 +135,7 @@ export class HomeLink {
   // A one-time code for the owner's phone, as the link the QR code holds.
   makeCode(): { link: string; expiresAt: number } {
     const { code, expiresAt } = this.codes.make(null)
-    return { link: pairingLink({ origin: this.origin, code, fp: this.o.tls.fingerprint }), expiresAt }
+    return { link: pairingLink({ origin: this.origin, code, fp: this.o.tls.fingerprint }, TUCANO_SCHEME), expiresAt }
   }
 
   // Something the core tells the phones (a notification): to each one on the line.

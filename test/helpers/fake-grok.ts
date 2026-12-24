@@ -33,9 +33,19 @@ export interface FakeGrokAnswer {
   subtype?: string;
   // What it says it was started with, when not what it was given.
   init?: Record<string, unknown>;
-  // Starts a process of its own and never answers.
+  // It reads how a tool is used, and asks again.
+  again?: boolean;
+  // Its sign-in was refused, and it renewed it before the model answered.
+  renews?: boolean;
+  // Starts a process of its own and never ends the answer it began.
   hang?: boolean;
 }
+
+// How a sign-in ends when the person allowed it, or before they could.
+export type FakeGrokLeaves = "cut" | "done" | "killed" | "no-code" | "no-file";
+// What a look at the account does with its sign-in: nothing, or renews one near
+// its end, can't just now, or learns that it is over.
+export type FakeGrokLook = "down" | "over" | "renews" | "said";
 
 export const GROK_PAGE = "https://accounts.x.ai/device?user_code=ABCD-EFGH";
 export const GROK_CODE = "ABCD-EFGH";
@@ -50,26 +60,46 @@ const ask = async (what, body) => await (await fetch("BRAIN_URL/" + what, { meth
 const say = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const read = (f) => (existsSync(f) ? readFileSync(f, "utf-8") : "");
 const after = (flag) => args[args.indexOf(flag) + 1];
+const signedIn = () => read(file).length > 2;
+const renew = () => writeFileSync(file, read(file) + " renewed", { mode: 0o600 });
 if (args[0] === "logout") {
   await ask("logout", read(file));
   rmSync(file, { force: true });
   process.exit(0);
 }
+if (args[0] === "models") {
+  const how = signedIn() ? await ask("look", {}) : "over";
+  // It says how the sign-in was before it renewed it.
+  const near = how === "renews" && !read(file).endsWith(" renewed");
+  if (near) renew();
+  if (how === "over" && existsSync(file)) writeFileSync(file, "{}");
+  const said = near || how === "down" || how === "over" ? "You are not authenticated." : "You are logged in with grok.com.";
+  process.stdout.write(said + "\n\nAvailable models:\n  * grok-4.6 (default)\n", () => process.exit(0));
+  await new Promise(() => {});
+}
 if (args[0] === "login") {
   if (args[1] !== "--device-auth") process.exit(2);
+  const how = await ask("leaves", {});
+  if (how === "no-code") {
+    process.stderr.write("Error: raw words of the program\n");
+    process.exit(1);
+  }
   process.stderr.write("To sign in, open this URL in your browser:\n\n  PAGE_URL\n\nConfirm this code in your browser:\n\n  ABCD-EFGH\n\nWaiting for authorization...\n");
   const name = await ask("login", {});
   if (name === null) {
     process.stderr.write("Error: raw words of the program\n");
     process.exit(1);
   }
+  if (how === "no-file") process.exit(0);
+  if (how === "cut") process.kill(process.pid, "SIGKILL");
   writeFileSync(file, name, { mode: 0o600 });
+  if (how === "killed") process.kill(process.pid, "SIGKILL");
   process.stderr.write("Signed in as ana@example.com\n");
   process.exit(0);
 }
 const ends = (more) => say({ type: "result", subtype: "error_during_execution", is_error: true, ...more });
 const init = (more) => say({ type: "system", subtype: "init", permissionMode: after("--permission-mode"), skills: [], ...more });
-if (!existsSync(file)) {
+if (!signedIn()) {
   init({ permissionMode: "default", tools: [], mcp_servers: [] });
   ends({ errors: ["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"] });
   process.exit(1);
@@ -81,10 +111,16 @@ if (url !== undefined) {
   const res = await fetch(url, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
   tools = (await res.json()).result.tools;
 }
-const answer = await ask("turn", {
-  account: read(file), args, env: process.env, tools, prompt: JSON.parse(read(after("--prompt-file"))),
-  files: { agent: read(after("--agent")), authorities: read(process.env.SSL_CERT_FILE), config },
-});
+const streamed = (type) => args.includes("--include-partial-messages") && say({ type: "stream_event", event: { type } });
+const turn = async () => {
+  const answer = await ask("turn", {
+    account: read(file), args, env: process.env, tools, prompt: JSON.parse(read(after("--prompt-file"))),
+    files: { agent: read(after("--agent")), authorities: read(process.env.SSL_CERT_FILE), config },
+  });
+  if (answer.renews) renew();
+  return answer;
+};
+let answer = await turn();
 const removed = args.includes("--disallowed-tools") ? after("--disallowed-tools").split(",") : [];
 init({
   tools: after("--tools").split(",").filter((t) => !removed.includes(t)),
@@ -92,6 +128,7 @@ init({
   ...answer.init,
 });
 if (answer.hang) {
+  streamed("message_start");
   const child = spawn("sleep", ["300"], { stdio: "ignore" });
   writeFileSync(file.replace("auth.json", "child.pid"), String(child.pid));
   // The real one says it was cancelled, and goes.
@@ -102,11 +139,17 @@ if (answer.hang) {
   await new Promise(() => {});
 }
 const usage = { input_tokens: 10, output_tokens: 6, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-const message = (content, stop_reason) => say({ type: "assistant", message: { role: "assistant", content, stop_reason, usage } });
+const message = (content, stop_reason) => {
+  streamed("message_start");
+  streamed("message_stop");
+  say({ type: "assistant", message: { role: "assistant", content, stop_reason, usage } });
+};
 const use = (name, input, i) => ({ type: "tool_use", id: "call_" + process.pid + "_" + i, name, input });
-if (answer.searches) {
+while (answer.searches || answer.again) {
   message([{ type: "text", text: "Let me look." }, use("search_tool", { query: "service" }, "s")], "tool_use");
   say({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "how it is used" }] } });
+  if (!answer.again) break;
+  answer = await turn();
 }
 const asks = (answer.asks ?? []).map((a, i) => use(a.name ?? "use_tool", a.input, i));
 if (answer.error === undefined || answer.text !== undefined) {
@@ -138,6 +181,8 @@ export async function fakeGrok(
       call: FakeGrokCall,
       n: number
     ) => FakeGrokAnswer | Promise<FakeGrokAnswer>;
+    leaves?: () => FakeGrokLeaves;
+    look?: () => FakeGrokLook | Promise<FakeGrokLook>;
     signIn: FakeSignIn;
     page?: string;
   }
@@ -158,6 +203,12 @@ export async function fakeGrok(
       case "/login": {
         signIns += 1;
         return await o.signIn(signIns);
+      }
+      case "/leaves": {
+        return o.leaves?.() ?? "done";
+      }
+      case "/look": {
+        return (await o.look?.()) ?? "said";
       }
       case "/logout": {
         fake.signedOut.push(String(asked));

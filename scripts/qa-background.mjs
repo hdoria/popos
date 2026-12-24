@@ -58,7 +58,7 @@ try {
   await window.getByRole('button', { name: 'Open DM', exact: true }).click()
   await window.locator('.topbar__name').filter({ hasText: 'Lia' }).waitFor()
   await capture('02-agent-dm')
-  await window.locator('.sidebar .nav-item').filter({ hasText: 'Settings' }).first().click()
+  await window.locator('.rail__gear').click()
   await window.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
   await capture('03-settings')
   await window.locator('.sidebar .nav-item').filter({ hasText: 'Team' }).first().click()

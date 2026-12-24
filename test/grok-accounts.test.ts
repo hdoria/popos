@@ -11,13 +11,15 @@ import {
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { grokProgram } from "../src/core/engines/grok-program";
-import { grokPage } from "../src/core/engines/grok-round";
+import { grokPage, standIn } from "../src/core/engines/grok-round";
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
-import type { SignInEnded } from "../src/core/engines/plan-accounts";
+import type { SignedIn } from "../src/core/engines/plan-program";
+import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanRound } from "../src/core/engines/plan-round";
 import {
   AI_PROVIDERS,
@@ -34,7 +36,11 @@ import type {
   FakeGrok,
   FakeGrokAnswer,
   FakeGrokCall,
+  FakeGrokLeaves,
+  FakeGrokLook,
 } from "./helpers/fake-grok";
+import { Gate } from "./helpers/gate";
+import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -65,7 +71,11 @@ let respond: (
   n: number
 ) => FakeGrokAnswer | Promise<FakeGrokAnswer>;
 let person: FakeSignIn;
+let leaves: FakeGrokLeaves;
+let look: () => FakeGrokLook | Promise<FakeGrokLook>;
 let host: PlanAccounts;
+
+const folderOf = (id: string): string => path.join(dir, "accounts", id);
 
 const stateOf = async (id: string, state: string): Promise<void> => {
   await vi.waitFor(
@@ -78,7 +88,7 @@ const stateOf = async (id: string, state: string): Promise<void> => {
 
 async function signIn(id: string, name: string): Promise<void> {
   person = () => name;
-  host.signIn(of(id));
+  host.signIn(of(id), taken());
   await stateOf(id, "done");
 }
 
@@ -86,8 +96,12 @@ beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-grok-test-"));
   respond = () => ({ text: "Hi!" });
   person = () => "ana";
+  leaves = "done";
+  look = () => "said";
   fake = await fakeGrok(dir, {
     answer: async (call, n) => await respond(call, n),
+    leaves: () => leaves,
+    look: async () => await look(),
     signIn: async (n) => await person(n),
   });
   host = new PlanAccounts({
@@ -155,16 +169,13 @@ describe.runIf(unix)("a call to Grok", () => {
     vi.unstubAllEnvs();
     const { env = {}, files } = fake.calls[0] ?? {};
     expect(JSON.stringify(env)).not.toContain("secret");
-    expect(env.GROK_AUTH_PATH).toBe(
-      path.join(dir, "accounts", ONE, "auth.json")
-    );
+    const folder = inForce(folderOf(ONE));
+    expect(env.GROK_AUTH_PATH).toBe(path.join(folder, "auth.json"));
     // What Grok writes of a call goes to the folder that goes with it.
     expect(env.GROK_HOME).toBe(env.HOME);
     expect(existsSync(env.HOME ?? "/")).toBeFalsy();
     expect(files?.authorities).toContain("BEGIN CERTIFICATE");
-    expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
-      "auth.json",
-    ]);
+    expect(readdirSync(folder)).toStrictEqual(["auth.json"]);
   });
 
   it("leaves Grok the two tools that reach ours, and nothing else of its own", async () => {
@@ -308,7 +319,9 @@ describe.runIf(unix)("a call to Grok", () => {
     const [said, ...pictures] = prompt;
     // Grok would send the file an at sign names.
     expect(said?.text).not.toContain("@");
-    const [first, second, , read] = (said?.text ?? "").split("\n");
+    const [first, second, , read] = (said?.text ?? "")
+      .replaceAll("⟨at⟩", "@")
+      .split("\n");
     expect(JSON.parse(first ?? "")).toStrictEqual({
       files: ["@pear.png"],
       role: "user",
@@ -322,6 +335,62 @@ describe.runIf(unix)("a call to Grok", () => {
       { data: "cGVhcg==", mimeType: "image/png", type: "image" },
     ]);
     expect(files?.agent).toContain("The pictures come after");
+  });
+
+  // A model may write an at sign as it read it, in its words or for a tool.
+  it("gives back an at sign however the model writes it, and what a person wrote as they did", async () => {
+    await signIn(ONE, "one");
+    const mention = "ask @ana";
+    const escape = String.raw`in JSON it is \u0040, or ⟨at⟩`;
+    respond = ({ prompt }) => {
+      const [first = "", second = ""] = (prompt[0]?.text ?? "").split("\n");
+      const read = [first, second].map(
+        (line) => /"text":"(?<said>.*)"\}$/u.exec(line)?.groups?.said ?? ""
+      );
+      const text = `${read[0]}; ${JSON.parse(`"${read[1]}"`)}`;
+      const input = { tool_input: { text }, tool_name: "popos__service_read" };
+      return { asks: [{ input }], text };
+    };
+    const written = `${mention}; ${escape}`;
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          turns: [
+            { role: "user", text: mention },
+            { role: "user", text: escape },
+          ],
+        },
+        never
+      )
+    ).resolves.toMatchObject({
+      calls: [{ arguments: JSON.stringify({ text: written }) }],
+      text: written,
+    });
+    expect(fake.calls[0]?.files.agent).toContain(
+      "In the user message, ⟨at1⟩ stands for the at sign."
+    );
+  });
+
+  // Where the model repeats one of these, it means those very words.
+  it("stands for the at sign with nothing an agent is told, a tool has or a person wrote", () => {
+    const tool = {
+      description: "Reads ⟨at1⟩",
+      name: "service_read",
+      parameters: { properties: { "⟨at2⟩": { type: "string" } } },
+    };
+    const told = { ...ROUND, system: "You are Lia, ⟨at⟩ work." };
+    expect(standIn(ROUND)).toBe("⟨at⟩");
+    expect(standIn(told)).toBe("⟨at1⟩");
+    expect(standIn({ ...told, tools: [tool] })).toBe("⟨at3⟩");
+    expect(
+      standIn({
+        ...told,
+        tools: [tool],
+        turns: [{ role: "user", text: "⟨at3⟩" }],
+      })
+    ).toBe("⟨at4⟩");
   });
 
   // Grok would run them, or lose the whole text with one it can't.
@@ -341,7 +410,7 @@ describe.runIf(unix)("a call to Grok", () => {
     respond = () => ({ hang: true });
     const stop = new AbortController();
     const answer = host.answer(of(ONE), ROUND, stop.signal);
-    const pid = path.join(dir, "accounts", ONE, "child.pid");
+    const pid = path.join(inForce(folderOf(ONE)), "child.pid");
     await vi.waitFor(
       () => {
         expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
@@ -362,7 +431,7 @@ describe.runIf(unix)("a call to Grok", () => {
     });
   });
 
-  it("is not asked where the machine has settings of its own for it", async () => {
+  it("is neither asked nor signed in to where the machine has settings of its own for it", async () => {
     await signIn(ONE, "one");
     const settings = path.join(dir, "requirements.toml");
     const held = new PlanAccounts({
@@ -378,6 +447,8 @@ describe.runIf(unix)("a call to Grok", () => {
         ),
       },
     });
+    const signedInAt = Number(path.basename(inForce(folderOf(ONE))));
+    await held.open([{ ...of(ONE), signedInAt }]);
     await expect(held.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       ok: true,
     });
@@ -387,11 +458,25 @@ describe.runIf(unix)("a call to Grok", () => {
       reason: "missing",
     });
     expect(fake.calls).toHaveLength(1);
+    const ana = vi.fn<FakeSignIn>(() => "ana");
+    person = ana;
+    held.signIn(of(TWO), taken());
+    await vi.waitFor(() => {
+      expect(held.signInNow(TWO)).toMatchObject({ reason: "missing" });
+    });
+    expect(ana).not.toHaveBeenCalled();
     await held.close();
   });
 
   it.each([
     [http(401), "signed-out"],
+    [
+      http(401).replace(
+        "raw words",
+        "Unauthorized (401). Authentication is temporarily unavailable, raw words"
+      ),
+      "unavailable",
+    ],
     [http(400), "rejected"],
     [http(402), "rejected"],
     [http(403), "rejected"],
@@ -405,6 +490,20 @@ describe.runIf(unix)("a call to Grok", () => {
     ["Couldn't create session: raw words", "unavailable"],
     ["Model is temporarily overloaded. Try again in a moment.", "unavailable"],
     ["You've reached your free Grok Build usage limit, raw words", "limit"],
+    ["You’ve hit the rate limit for your plan. raw words", "limit"],
+    ["You hit your weekly limit.", "limit"],
+    ["You've hit the credit limit for your plan.", "limit"],
+    ["You've hit your spending cap.", "limit"],
+    ["out of credits or over your spending limit. raw words", "limit"],
+    ["usage balance exhausted", "limit"],
+    ["subscription:free-usage-exhausted: raw words", "limit"],
+    ["Some resource has been exhausted: raw words", "limit"],
+    ["insufficient_quota: raw words", "limit"],
+    ["Too many requests, raw words", "limit"],
+    // Nothing of these is of the plan, and nobody has to wait for one.
+    ["error sending request for url (https://x.ai/): raw words", "unavailable"],
+    ["Usage limits are managed by your team.", "unavailable"],
+    ["raw words nobody knows", "unavailable"],
   ])("says the kind of %j, never its words", async (words, reason) => {
     await signIn(ONE, "one");
     respond = () => ({ error: words });
@@ -450,16 +549,138 @@ describe.runIf(unix)("a call to Grok", () => {
     });
     expect(fake.calls).toHaveLength(0);
   });
+
+  // It would ask its model with no sign-in at all, and be refused.
+  it("sends nothing with a sign-in that can't be renewed just now, and goes on with it after", async () => {
+    await signIn(ONE, "one");
+    look = () => "down";
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual(
+      UNASKED
+    );
+    expect(fake.calls).toHaveLength(0);
+    look = () => "renews";
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one renewed",
+    });
+  });
+
+  it("asks for another sign-in once Grok let go of the one it had, then and at the server's start", async () => {
+    await signIn(ONE, "one");
+    await signIn(TWO, "two");
+    const recorded = [ONE, TWO].map((id) => ({
+      ...of(id),
+      signedInAt: Number(path.basename(inForce(folderOf(id)))),
+    }));
+    await expect(host.open(recorded)).resolves.toStrictEqual([]);
+    look = () => "over";
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toStrictEqual({
+      ok: false,
+      reason: "signed-out",
+    });
+    expect(fake.calls).toHaveLength(0);
+    // Its file is still there, with nobody in it.
+    expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual(["auth.json"]);
+    await expect(host.open(recorded)).resolves.toStrictEqual([ONE]);
+    await rm(path.join(inForce(folderOf(TWO)), "auth.json"));
+    await expect(host.open(recorded)).resolves.toStrictEqual([ONE, TWO]);
+  });
 });
 
 const said = (url: string): string => `open this URL:\n\n  ${url}\n\nConfirm`;
+
+describe.runIf(unix)("the sign-in of a call to Grok that is stopped", () => {
+  // Grok renews one near its end as it starts. Ended there, it would have used
+  // up the old one and lost the new one.
+  it("is renewed to the end, nobody waits for it, and nothing is sent", async () => {
+    await signIn(ONE, "one");
+    const reached = new Gate();
+    const gate = new Gate();
+    look = async () => {
+      reached.open();
+      await gate.passed();
+      return "renews" as const;
+    };
+    const stop = new AbortController();
+    const stopped = host.answer(of(ONE), ROUND, stop.signal);
+    await reached.passed();
+    stop.abort();
+    // It has not answered yet.
+    await expect(stopped).resolves.toStrictEqual(UNASKED);
+    look = () => "said";
+    gate.open();
+    const file = path.join(inForce(folderOf(ONE)), "auth.json");
+    await vi.waitFor(() => {
+      expect(readFileSync(file, "utf-8")).toBe("one renewed");
+    });
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one renewed",
+    });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  // xAI may refuse the sign-in only when the model is asked.
+  it.each([
+    ["before the model answers", 1],
+    ["once it read how a tool is used", 2],
+  ])(
+    "is renewed to the end %s too, and nobody waits for it",
+    async (_when, asks) => {
+      await signIn(ONE, "one");
+      const reached = new Gate();
+      const gate = new Gate();
+      respond = async (_call, n) => {
+        if (n < asks) {
+          return { again: true };
+        }
+        // What it said before it asked is read by then.
+        await delay(100);
+        reached.open();
+        await gate.passed();
+        return { renews: true, text: "Hi!" };
+      };
+      const stop = new AbortController();
+      const stopped = host.answer(of(ONE), ROUND, stop.signal);
+      await reached.passed();
+      stop.abort();
+      await expect(stopped).resolves.toStrictEqual(UNASKED);
+      gate.open();
+      const file = path.join(inForce(folderOf(ONE)), "auth.json");
+      await vi.waitFor(() => {
+        expect(readFileSync(file, "utf-8")).toBe("one renewed");
+      });
+    }
+  );
+
+  it("carries nothing of a call that may no longer be sent once it is renewed", async () => {
+    await signIn(ONE, "one");
+    let may = true;
+    look = () => {
+      may = false;
+      return "renews";
+    };
+    const still = async () => await Promise.resolve(may);
+    await expect(
+      host.answer(of(ONE), { ...ROUND, still }, never)
+    ).resolves.toStrictEqual(UNASKED);
+    expect(fake.calls).toHaveLength(0);
+  });
+});
 
 describe.runIf(unix)("signing in to Grok", () => {
   it("shows the page and the code to type there, and is done on its own", async () => {
     const ana = new Person();
     person = ana.signIn;
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
+    const ended = vi.fn<() => void>();
+    const kept = vi.fn<(signed: SignedIn) => void>();
+    host.signIn(of(ONE), {
+      ended,
+      keep: async (signed, place) => {
+        kept(signed);
+        await place(Date.now());
+      },
+    });
     await stateOf(ONE, "waiting");
     expect(host.signInNow(ONE)).toMatchObject({
       url: GROK_PAGE,
@@ -468,22 +689,80 @@ describe.runIf(unix)("signing in to Grok", () => {
     expect(ended).not.toHaveBeenCalled();
     ana.acts("one");
     await stateOf(ONE, "done");
-    expect(ended).toHaveBeenCalledExactlyOnceWith({});
-    expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
-      "auth.json",
-    ]);
+    expect(ended).toHaveBeenCalledOnce();
+    expect(kept).toHaveBeenCalledExactlyOnceWith({});
+    expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual(["auth.json"]);
   });
 
   it("tells when it ends with nobody signed in", async () => {
-    const ana = new Person();
-    person = ana.signIn;
-    const ended = vi.fn<SignInEnded>();
-    host.signIn(of(ONE), ended);
-    await stateOf(ONE, "waiting");
-    ana.acts(null);
+    person = () => null;
+    const ended = vi.fn<() => void>();
+    host.signIn(of(ONE), taken(ended));
     await stateOf(ONE, "failed");
     expect(host.signInNow(ONE)).toMatchObject({ reason: "expired" });
-    expect(ended).toHaveBeenCalledExactlyOnceWith();
+    expect(ended).toHaveBeenCalledOnce();
+    // Ended first, by its time or by anything else.
+    person = () => "one";
+    leaves = "cut";
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "failed");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "expired" });
+  });
+
+  it("says when xAI gives no code, which is nothing of this server", async () => {
+    leaves = "no-code";
+    host.signIn(of(ONE), taken());
+    await stateOf(ONE, "failed");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "declined" });
+  });
+
+  it.each<FakeGrokLeaves>(["killed", "no-file"])(
+    "keeps the sign-in it had when nothing says another was made: %s",
+    async (how) => {
+      await signIn(ONE, "one");
+      leaves = how;
+      person = () => "someone else";
+      const keep = vi.fn<() => Promise<void>>();
+      host.signIn(of(ONE), { keep });
+      await stateOf(ONE, "failed");
+      expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
+      expect(keep).not.toHaveBeenCalled();
+      expect(signIns(folderOf(ONE))).toBe(1);
+      respond = ({ account }) => ({ text: `from ${account}` });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: "from one",
+      });
+    }
+  );
+
+  it("answers with the sign-in it had while another is made, and when that one is not recorded", async () => {
+    await signIn(ONE, "one");
+    const before = inForce(folderOf(ONE));
+    respond = ({ account }) => ({ text: `from ${account}` });
+    const ana = new Person();
+    person = ana.signIn;
+    host.signIn(of(ONE), {
+      keep: async (_signed, place) => {
+        await place(Date.now());
+        throw new Error("whoever asked may not any more");
+      },
+    });
+    await stateOf(ONE, "waiting");
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one",
+    });
+    ana.acts("someone else");
+    await stateOf(ONE, "failed");
+    expect(fake.signedOut).toStrictEqual(["someone else"]);
+    expect(readdirSync(folderOf(ONE))).toStrictEqual([path.basename(before)]);
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from one",
+    });
+    await signIn(ONE, "another");
+    expect(signIns(folderOf(ONE))).toBe(1);
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      text: "from another",
+    });
   });
 
   it("only shows a page of xAI's own, whole, with a code that is one", () => {

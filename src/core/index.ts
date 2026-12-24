@@ -87,7 +87,7 @@ import { Vault } from './vault'
 import { COFRE, pageOrigin } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { downloadsFolder } from './downloads'
-import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, osOf, shellCommand, terminalCommand } from './platform'
+import { findOnPath, isWin, loginShell, onPath, openWindowsConsole, openWindowsPowerShell, osOf, shellCommand, terminalCommand } from './platform'
 import { ChromeBrowsers, hasChrome } from './chrome'
 import { checkFolder, Computers, dockerMissing, folderName, lentWhereTheyAre, noDocker, type Shooter } from './computer'
 import { Memories } from './memory'
@@ -566,7 +566,7 @@ const engineImpls: Record<EngineId, Engine> = tracedEngines<EngineId>(fake
       claude: relocating(claudeEngine(() => engines.claude.path, async () => quietClaude(userProvider())), moved('claude')),
       codex: relocating(codexEngine(() => engines.codex.path, codexHome, loginEnv, async () => quietCodex(userCodexProvider())), moved('codex')),
       opencode: relocating(opencodeEngine(() => engines.opencode.path, join(dataDir, 'opencode-home'), loginEnv, () => engines.opencode.version), moved('opencode')),
-      pi: relocating(piEngine(() => engines.pi.path, join(dataDir, 'pi'), loginEnv), moved('pi')),
+      pi: relocating(piEngine(() => engines.pi.path, join(dataDir, 'pi'), loginEnv, () => engines.pi.version), moved('pi')),
       antigravity: relocating(antigravityEngine(() => engines.antigravity.path, antigravityAppDir(dataDir), loginEnv), moved('antigravity')),
       cursor: relocating(cursorEngine(() => engines.cursor.path, cursorAppDir(dataDir), loginEnv), moved('cursor')),
       grok: relocating(grokEngine(() => engines.grok.path, loginEnv), moved('grok')),
@@ -1153,7 +1153,7 @@ const chrome =
 const host: BrowserHost = chrome ? (lane, op, args) => chrome.run(lane, op, args) : electronHost
 
 const transcriber = new Transcriber()
-// Dictation's places: the whisper-cli inside the app, and the folder for the models it downloads. That
+// Dictation's places: the whisper-cli given by TUCANO_WHISPER, and the folder for the models it downloads. That
 // folder is the desktop's, for every workspace, so a new workspace doesn't download hundreds of MB again; a model a
 // workspace downloaded into its own folder before is still found there.
 const voicePlaces = { ...(process.env['TUCANO_WHISPER'] ? { bundled: process.env['TUCANO_WHISPER'] } : {}), models: join(installDir, 'voice'), own: join(dataDir, 'voice') }
@@ -1818,6 +1818,8 @@ void ready.then(async () => {
   routines.start()
   // A prompt of mine that was still queued when the app closed goes now (runs.ts, resumeQueued).
   void runner.resumeQueued()
+  // What the wiki's curator was about to read when the app closed.
+  curator.resume()
   // A study the app closed on goes on from the topic it was on; the ones kept weekly look for what changed.
   specializer.resume()
   setInterval(() => specializer.sweepWeekly(), 3_600_000).unref()
@@ -4635,6 +4637,9 @@ const api: Handlers = {
   deleteRole: postgresOnly,
   setPersonRoles: postgresOnly,
   setMemberPermissions: postgresOnly,
+  myEmail: postgresOnly,
+  askMyEmail: postgresOnly,
+  confirmMyEmail: postgresOnly,
   suspendPerson: postgresOnly,
   reactivatePerson: postgresOnly,
   teams: postgresOnly,
@@ -4850,7 +4855,7 @@ function installer(command: string): { opened: boolean; command: string; needsNo
     // A PowerShell window running a small script: the install commands are PowerShell.
     const script = join(dataDir, 'install.ps1')
     writeFileSync(script, `${command}\r\n`)
-    spawn(process.env['ComSpec'] || 'cmd.exe', ['/d', '/c', 'start', '"Tucano"', 'powershell.exe', '-NoProfile', '-NoExit', '-ExecutionPolicy', 'Bypass', '-File', `"${script}"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+    openWindowsPowerShell(script)
     return { opened: true, command }
   }
   const term = terminalCommand(command, osOf(), onPath)

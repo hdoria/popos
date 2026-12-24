@@ -1,6 +1,7 @@
 // Settings › Servers: Tucanos that run on a server (yours, or your company's), shown in this
 // window over the app. Desktop only; the pairing link comes from the server (`server.js pair`).
 import { useEffect, useState, type ReactNode } from 'react'
+import { IDENTITY } from '../../../shared/identity'
 import { L } from '../../../shared/lang'
 import { pairProblem } from '../../../shared/servers'
 import { confirmDialog } from './Dialogs'
@@ -102,7 +103,7 @@ export function ServersCard(): ReactNode {
             if (link.trim() && !busy) void connect()
           }}
         >
-          <input className="grow" type="password" autoComplete="off" spellCheck={false} placeholder="tucano://connect?url=…" value={link} onChange={(e) => (setLink(e.target.value), setError(''))} />
+          <input className="grow" type="password" autoComplete="off" spellCheck={false} placeholder={`${IDENTITY.scheme}://connect?url=…`} value={link} onChange={(e) => (setLink(e.target.value), setError(''))} />
           <button className="btn btn--sm btn--primary" type="submit" disabled={!link.trim() || busy}>
             {L('ui.servers.connect')}
           </button>
@@ -137,6 +138,13 @@ export function useServers(): Server[] {
 export function ServerBar(): ReactNode {
   const servers = useServers()
   const on = servers.find((s) => s.open)
+  // This page stays drawn under the server's, and the window takes its drag strips from both, this
+  // one first: they'd catch the mouse meant for the server's page (#970). Only the bar drags then.
+  const shown = !!on
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-server', shown)
+    return () => document.documentElement.removeAttribute('data-server')
+  }, [shown])
   // A page that draws the way back in its own menu fills the window: no bar over it.
   if (!on || on.own) return null
   const api = window.tucano.servers!

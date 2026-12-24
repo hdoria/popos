@@ -1,16 +1,33 @@
-// A Tucano on a server, opened from this app: the link that pairs it, and what belongs to it.
+// A server opened from this app: the link that pairs it, and what belongs to it.
 //
-//   tucano://connect?url=https://ana.example.com&token=…   (`server.js link` prints it)
-//   tucano://connect?url=https://ana.example.com&code=…    (a one-time code: `server.js pair`, for a phone, a browser or this app)
+//   popos://connect?url=https://ana.example.com&code=…     (a one-time code: `server.js pair`, for a browser or this app)
+//   popos://connect?url=https://ana.example.com&token=…    (a server's own key, from before people had theirs)
+//   popos://connect?url=https://ana.example.com&invite=…   (someone new: the invite's page offers it, src/server/people.ts)
+//
+// The same links with the scheme this app had before (tucano://) still pair when pasted, and are the only ones the
+// phone apps read (mobile/).
 
 // origin: https://ana.example.com, nothing after it. A token (the server's own, `server.js link`)
 // signs in as it; a code (`server.js pair`, Settings › Pessoas › Conectar um celular) is traded,
 // once, for a key of this device's own (redeemCode, src/main/redeem.ts).
+import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
+import { PRODUCT } from './product'
+import { safeOrigin } from './server-address'
 
-export type Pairing = { origin: string } & ({ token: string } | { code: string })
+export type Pairing = { origin: string } & ({ token: string } | { code: string } | { invite: string })
 
 const CODE = /^[A-Za-z0-9_-]{16,64}$/ // src/server/pair-codes.ts CODE_SHAPE
+
+// What a link carries: a one-time code, or an invite's.
+function offered(params: URLSearchParams, origin: string): Pairing | null {
+  const code = params.get('code')
+  const invite = params.get('invite')
+  if (code !== null) {
+    return CODE.test(code) ? { code, origin } : null
+  }
+  return invite !== null && CODE.test(invite) ? { invite, origin } : null
+}
 
 // A link from anywhere (a chat, a web page) can ask the system to open this one, so it's read
 // strictly: only https, or http on this machine's loopback (a server under test), and a token
@@ -23,31 +40,31 @@ export function parsePairing(link: string): Pairing | null {
     return null
   }
   // The browser's line of `server.js pair` (https://ana.example.com/?code=…) pairs too: the same
-  // code, so the welcome email's one link opens in a browser or here.
-  if (u.protocol === 'https:' && u.pathname === '/' && u.searchParams.has('code') && !u.username && !u.password) {
-    const code = u.searchParams.get('code') ?? ''
-    return CODE.test(code) ? { origin: u.origin, code } : null
+  // code, so the welcome email's one link opens in a browser or here. An invite's link as well.
+  if (u.protocol === 'https:' && u.pathname === '/' && !u.username && !u.password) {
+    return offered(u.searchParams, u.origin)
   }
-  if (u.protocol !== 'tucano:' || u.hostname !== 'connect') return null
+  if ((u.protocol !== `${IDENTITY.scheme}:` && u.protocol !== `${TUCANO_SCHEME}:`) || u.hostname !== 'connect') return null
+  const origin = safeOrigin(u.searchParams.get('url') ?? '')
   const token = u.searchParams.get('token')
-  const code = u.searchParams.get('code')
-  if (token !== null ? !/^[A-Za-z0-9_-]{16,256}$/.test(token) : code === null || !CODE.test(code)) return null
-  let server: URL
-  try {
-    server = new URL(u.searchParams.get('url') ?? '')
-  } catch {
-    return null
+  if (origin === undefined || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
+  if (token !== null) {
+    return { origin, token }
   }
-  const loopback = server.hostname === '127.0.0.1' || server.hostname === 'localhost'
-  if (server.protocol !== 'https:' && !(server.protocol === 'http:' && loopback)) return null
-  if (server.username || server.password) return null
-  return token !== null ? { origin: server.origin, token } : { origin: server.origin, code: code! }
+  return offered(u.searchParams, origin)
 }
 
-// A one-time code as a page shows it: the link a phone opens, and the browser's.
+// An invite as a link this app opens, on the invite's own page: only from an address the app would connect to.
+export const inviteLink = (origin: string, invite: string): string | undefined => {
+  const url = `${IDENTITY.scheme}://connect?url=${encodeURIComponent(origin)}&invite=${encodeURIComponent(invite)}`
+  return parsePairing(url) ? url : undefined
+}
+
+// A one-time code as a page shows it: the link the desktop app opens, a phone's, and the browser's.
 export interface PairingLink {
   code: string
   link: string
+  phone: string
   browser: string
   expiresAt: number
 }
@@ -55,13 +72,28 @@ export interface PairingLink {
 // The link that pairs it: with the server's token (`server.js link`), or with a one-time code
 // (`server.js pair`, Settings › Pessoas › Conectar um celular) that the phone trades for a key of its own.
 // The old home network bridge used `fp` to pin its certificate. Server links omit it.
-export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string })): string =>
-  `tucano://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
+export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string }), scheme: string = IDENTITY.scheme): string =>
+  `${scheme}://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
 
 // Where a server's window may go: its own pages, and nothing else.
 export function onServer(url: string, origin: string): boolean {
   try {
     return new URL(url).origin === origin
+  } catch {
+    return false
+  }
+}
+
+// A file the server serves at an address of its own: an artifact, a document, a file an agent cited
+// (/artifact/, /doc/, /local/). Shown in the app's window it would replace the server's page with the
+// file (a PDF, say) and there's no way back, so the app opens it in a window of its own.
+// With ?download on the artifact and /local/ routes it's saved, not shown, and the page stays.
+export function isServerFile(url: string, origin: string): boolean {
+  try {
+    const u = new URL(url)
+    if (u.origin !== origin) return false
+    const m = /^\/(artifact|doc|local)\//.exec(u.pathname)
+    return !!m && (m[1] === 'doc' || !u.searchParams.has('download'))
   } catch {
     return false
   }
@@ -171,5 +203,5 @@ export function unreachablePage(name: string, origin: string, url: string, secon
   const text = long
     ? L('shared.servers.checkTheInternetAndWhether', { seconds })
     : L('shared.servers.pageComesBackByItselfAsSoon')
-  return `<!doctype html><meta charset="utf-8"><title>Tucano</title><style>body{font:15px system-ui;margin:0;display:grid;place-items:center;height:100vh;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:440px;padding:24px}p{opacity:.75;line-height:1.5}a{color:inherit;font-weight:600}</style><main><h2>${esc(title)}</h2><p>${esc(text)}</p><p><a href="${esc(again)}">${esc(L('shared.servers.tryNow'))}</a></p>${long ? `<p><small>${esc(url)}</small></p>` : ''}</main>`
+  return `<!doctype html><meta charset="utf-8"><title>${esc(PRODUCT.displayName)}</title><style>body{font:15px system-ui;margin:0;display:grid;place-items:center;height:100vh;background:#f6f3ee;color:#1d1a16}@media(prefers-color-scheme:dark){body{background:#1a1917;color:#f1ece4}}main{max-width:440px;padding:24px}p{opacity:.75;line-height:1.5}a{color:inherit;font-weight:600}</style><main><h2>${esc(title)}</h2><p>${esc(text)}</p><p><a href="${esc(again)}">${esc(L('shared.servers.tryNow'))}</a></p>${long ? `<p><small>${esc(url)}</small></p>` : ''}</main>`
 }

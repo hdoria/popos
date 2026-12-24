@@ -18,7 +18,7 @@ import { people } from "./people-schema";
 const time = (name: string) => bigint(name, { mode: "number" });
 
 export const AI_MODEL_CHECK = `'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'::text`;
-// 0061: xai, through a subscription alone.
+// 0063: xai, through a subscription alone.
 export const oneOfProviders = (
   column: string,
   providers: readonly string[] = AI_PROVIDERS
@@ -88,7 +88,7 @@ export const aiAccounts = pgTable(
     uniqueIndex("ai_accounts_name").on(sql.raw("lower(name)")),
     check(
       "ai_accounts_provider_check",
-      // 0061
+      // 0063
       oneOfProviders("provider", PLAN_PROVIDERS)
     ),
     check(

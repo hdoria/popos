@@ -1,4 +1,4 @@
-// The desktop app is a client of Tucano servers (docs/desktop-client.md). Its window shows the
+// The desktop app is a client of servers (docs/desktop-client.md). Its window shows the
 // connection page (connect-page.ts), and a paired server's page goes over it in a view of its own
 // (servers.ts). Nothing of a local Tucano runs here: no core, no database, no workspaces, no agents,
 // and nothing a server's page could use to reach this computer.
@@ -6,18 +6,24 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainEvent, type
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { L, langOf, setLang } from '../shared/lang'
+import { L, lang, langOf, setLang } from '../shared/lang'
+import { IDENTITY } from '../shared/identity'
+import { PRODUCT } from '../shared/product'
 import { chirpOf } from '../shared/types'
 import { isOutsideLink } from '../shared/links'
 import { pairProblem, placeOf, serverNote, type DesktopPlaces } from '../shared/servers'
 import { electronPasswordStore, onPath } from '../core/platform'
 import { CONNECT_CSP, CONNECT_URL, connectPage } from './connect-page'
+import { Door } from './door'
+import { doorAction, markOf, sealsSafely, thisDoor } from './door-parts'
+import { chosenServer } from './server-setting'
 import { Servers } from './servers'
 import { Updates } from './updates'
 import { placement } from './window-placement'
 
-const NAME = 'Tucano'
-app.setName(NAME)
+// What people read. The system's side of the app (its data folder, its keychain entry) goes by IDENTITY.name.
+const NAME = PRODUCT.displayName
+app.setName(IDENTITY.name)
 // Opened at login: the window comes without taking the focus.
 const background = process.argv.includes('--background')
 // Set here and not in the menu entry, so it holds when an update restarts the app. Someone who
@@ -25,7 +31,7 @@ const background = process.argv.includes('--background')
 const passwordStore = electronPasswordStore()
 if (passwordStore && !app.commandLine.hasSwitch('password-store')) app.commandLine.appendSwitch('password-store', passwordStore)
 // Windows shows notifications only for an app with an id, the same as the installer's.
-if (process.platform === 'win32') app.setAppUserModelId('dev.tucano.app')
+if (process.platform === 'win32') app.setAppUserModelId(IDENTITY.appId)
 
 const systemLocale = ((): string | undefined => {
   if (process.env['TUCANO_LOCALE']) return process.env['TUCANO_LOCALE'] // a test picks it
@@ -37,11 +43,11 @@ const systemLocale = ((): string | undefined => {
 })()
 setLang(langOf(systemLocale))
 
-// Run from the code (npm run dev), the app keeps its own data, apart from an installed Tucano.
-if (!app.isPackaged && !process.env['TUCANO_DATA']) app.setPath('userData', join(app.getPath('appData'), `${NAME} Dev`))
+// Run from the code (npm run dev), the app keeps its own data, apart from the installed one's.
+if (!app.isPackaged && !process.env['TUCANO_DATA']) app.setPath('userData', join(app.getPath('appData'), `${IDENTITY.name} Dev`))
 const dataDir = (): string => process.env['TUCANO_DATA'] ?? app.getPath('userData')
-// tucano://desktop/connect is the connection page; tucano://connect links come from the system (open-url, argv).
-protocol.registerSchemesAsPrivileged([{ scheme: 'tucano', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+// popos://desktop/connect is the connection page; popos://connect links come from the system (open-url, argv).
+protocol.registerSchemesAsPrivileged([{ scheme: IDENTITY.scheme, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
 // The app's window, and nothing else: a server's page is a view in it, never a window of its own.
 let mainWindow: BrowserWindow | null = null
@@ -201,17 +207,22 @@ function createWindow(): BrowserWindow {
   return win
 }
 
-// One app per data folder. Opening it again just brings the window back. `Tucano --quit`
+// One app per data folder. Opening it again just brings the window back. `PopOS --quit`
 // (install.ps1, before it replaces the app) asks the open one to quit, and never opens one itself.
 if (process.env['TUCANO_DATA']) app.setPath('userData', process.env['TUCANO_DATA'])
 const quitOnly = process.argv.includes('--quit')
 const primary = app.requestSingleInstanceLock() && !quitOnly
 if (!primary) app.quit()
 
+// The app's own page draws itself again: the servers changed, or where someone is in signing in.
+function tellPage(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('servers')
+}
+
 // The servers' access is kept sealed by the system's keychain; where it can't be, nothing is saved.
 const servers = new Servers({
   dataDir,
-  seal: (text) => (safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text' ? safeStorage.encryptString(text).toString('base64') : null),
+  seal: (text) => (sealsSafely() ? safeStorage.encryptString(text).toString('base64') : null),
   unseal: (sealed) => {
     try {
       return safeStorage.decryptString(Buffer.from(sealed, 'base64'))
@@ -221,11 +232,24 @@ const servers = new Servers({
   },
   changed: () => {
     setMenu()
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('servers')
+    tellPage()
     tellPlaces()
   },
   window: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),
-  showLocal: () => showWindow()
+  showLocal: () => showWindow(),
+  invited: async (origin, code) => {
+    await door.openInvite(origin, code)
+  }
+})
+
+// Signing in on the app's own page: this side talks to the server and keeps the key.
+const door = new Door({
+  server: () => chosenServer(dataDir(), PRODUCT.server),
+  door: thisDoor,
+  lang,
+  canKeep: sealsSafely,
+  keep: async (origin, key) => await servers.keep(origin, key),
+  changed: tellPage
 })
 
 // A server's page lists the servers in its own menu (src/preload/server.ts): names and ids only, never
@@ -249,6 +273,7 @@ ipcMain.on('server:go', (e, raw: unknown) => {
 // The connection page: the list without tokens, pairing after main's own dialog names the server,
 // opening, going back and forgetting (asked here too).
 ipcMain.handle('servers:list', (e) => (fromApp(e) ? servers.summary() : []))
+ipcMain.handle('connect:door', async (e, sent: unknown) => (fromApp(e) ? await door.act(doorAction(sent)) : null))
 ipcMain.handle('connect:pair', async (e, link: unknown) => {
   if (!fromApp(e) || typeof link !== 'string' || link.length >= 4096) return { result: 'invalid' }
   const result = await servers.pair(link, true)
@@ -277,9 +302,9 @@ ipcMain.on('server:notify', (e, raw: unknown) => {
   n.show()
 })
 
-// A tucano://connect link: on a Mac the system hands it over by open-url; on Windows and Linux it
+// A popos://connect link: on a Mac the system hands it over by open-url; on Windows and Linux it
 // comes as an argument, to this instance or (the app already open) to second-instance.
-const linkIn = (argv: string[]): string | undefined => argv.find((a) => a.startsWith('tucano://'))
+const linkIn = (argv: string[]): string | undefined => argv.find((a) => a.startsWith(`${IDENTITY.scheme}://`))
 let pendingLink = linkIn(process.argv)
 const openLink = (link: string): void => {
   if (app.isReady()) void servers.pairFromOutside(link)
@@ -325,10 +350,10 @@ if (primary) void app.whenReady().then(() => {
   // The connection page asks for nothing; a server's page asks its own session (servers.ts guard).
   session.defaultSession.setPermissionRequestHandler((_c, _p, done) => done(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
-  protocol.handle('tucano', (req) =>
+  protocol.handle(IDENTITY.scheme, (req) =>
     req.url !== CONNECT_URL
       ? new Response('not found', { status: 404 })
-      : new Response(connectPage({ mac: process.platform === 'darwin', localKept: existsSync(join(dataDir(), 'tucano.db')) }), {
+      : new Response(connectPage({ lang: lang(), mac: process.platform === 'darwin', localKept: existsSync(join(dataDir(), 'tucano.db')), mark: markOf(resource('icon.png')) }), {
           headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CONNECT_CSP, 'Cache-Control': 'no-store' }
         })
   )
@@ -341,8 +366,9 @@ if (primary) void app.whenReady().then(() => {
   createWindow()
   setTray()
   updates.start()
-  // Only the installed app takes tucano:// links: a development run would take them from it.
-  if (app.isPackaged) app.setAsDefaultProtocolClient('tucano')
+  // Only the installed app takes popos:// links: a development run would take them from it. tucano:// stays the
+  // Tucano app's, which may be on the same computer: a link of that scheme connects here only when pasted.
+  if (app.isPackaged) app.setAsDefaultProtocolClient(IDENTITY.scheme)
   servers.restore()
   if (pendingLink) void servers.pairFromOutside(pendingLink)
   pendingLink = undefined

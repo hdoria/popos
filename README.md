@@ -1,4 +1,4 @@
-> **PopOS fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The downloads and feature list below describe upstream Tucano.
+> **PopOS fork.** Build this checkout for the [PostgreSQL server](docs/server.md) and the [desktop client](docs/desktop-client.md). Both clients need the server. Local SQLite data stays on disk. The feature list and the first-run steps below describe upstream Tucano.
 
 <div align="center">
 
@@ -115,31 +115,17 @@ claude auth login
 
 On Windows, in PowerShell: `irm https://claude.ai/install.ps1 | iex`, then `claude auth login`. Prefer Codex? `npm install -g @openai/codex`. You'll sign in from inside Tucano.
 
-**2. Install Tucano.**
+**2. Install PopOS.** The desktop app opens your company's PopOS server, so have a sign-in link from whoever runs it. **There is no published installer yet:** the [releases page](https://github.com/hdoria/popos/releases) is empty, and `install.sh` and `install.ps1` download from it, so they fail until the first release. For now, build the app on the computer that will use it, from [this repository's code](#development), with Node 24+ and after `npm install`:
 
-- **On a Mac:** [download the .dmg](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-arm64.dmg), open it and drag Tucano into **Applications**. On an Intel Mac, take [tucano-mac-x64.dmg](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-x64.dmg) instead. The app is signed and notarized by Apple, so it opens with no warning.
-- **On Ubuntu, Debian and their family** (Mint, Pop!_OS…): [download the .deb](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-amd64.deb) and open it, or run `sudo apt install ./tucano-linux-amd64.deb`.
-- **On other Linux distributions:** [download the AppImage](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-x86_64.AppImage), make it executable (`chmod +x`) and open it. It needs FUSE, which most systems have. On Ubuntu 24.04 and later, prefer the .deb: it installs the AppArmor profile Electron apps need there.
-- On ARM64 Linux, take the files that end in `-arm64` (`tucano-linux-arm64.deb`, `tucano-linux-arm64.AppImage`).
-- **On Windows:** paste this in PowerShell. It installs Tucano for your user, with no admin rights, and opens it:
+- **On a Mac:** `npm run install-app` builds `PopOS.app` and puts it in **Applications**.
+- **On Linux:** `npm run build && npx electron-builder --linux deb AppImage --publish never` leaves `popos-linux-*.deb` and `popos-linux-*.AppImage` in `dist/`. On Ubuntu 24.04 and later, prefer the .deb: it installs the AppArmor profile Electron apps need there.
+- **On Windows:** `npm run dist:win` leaves the installer in `dist/popos-win-x64.exe`. It isn't code-signed, so if Windows says it protected your PC, click **More info**, then **Run anyway**.
 
-  ```powershell
-  irm https://github.com/eduwxyz/tucano/releases/latest/download/install.ps1 | iex
-  ```
+PopOS and Tucano are separate apps: each has its own folder, data and links, and both can be installed on the same computer.
 
-  Or [download the installer](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-win-x64.exe) and open it. It isn't code-signed, so the first time Windows says it protected your PC: click **More info**, then **Run anyway**. The PowerShell command skips that warning, since a file PowerShell downloads isn't marked as coming from the internet.
+**On a server** (a VPS, say): this fork runs without a window, and people use it from a browser or the [desktop client](docs/desktop-client.md). It needs a PostgreSQL database of its own. Set `TUCANO_DATABASE_URL` and `TUCANO_INSTALLATION_ID`, then build and start the image from this repository with Docker Compose. The server's `owner` command creates the owner once, and `pair` makes a one-time link that signs a device in. See [docs/server.md](docs/server.md).
 
-Or from the Terminal, on a Mac or on Linux:
-
-```bash
-curl -fsSL https://github.com/eduwxyz/tucano/releases/latest/download/install.sh | sh
-```
-
-It downloads the latest release and opens it. On a Mac it puts Tucano in **Applications**; on Linux it installs the .deb with apt (it asks for your password) or, without apt, the AppImage in `~/.local/bin` with an entry in the applications menu. Run on Windows (in Git Bash, say), it points you to the PowerShell command above.
-
-**On a server** (a VPS, to keep routines running while your computer sleeps): Tucano can also run without a window and be used from a browser. There's a Docker image (`ghcr.io/eduwxyz/tucano`), the one the Tucano Pro servers run. See [docs/server.md](docs/server.md).
-
-From 0.1.2 on, Tucano updates itself: it downloads a new version in the background and shows **Restart** in the sidebar when it's ready (or it goes in the next time you quit). Earlier versions update with the same download or command. On Linux the AppImage and the .deb update themselves too; the .deb asks for your password to put the update in. So does Windows, with no warning.
+PopOS doesn't update itself yet. Build and install the new version over the old one: the app keeps its servers.
 
 **3. The first run is the setup.** Tucano speaks English, Portuguese and Turkish; pick one on the first screen, or later in **Settings**. Then, in a few steps: your name; which harnesses agents may use (each with a **Test now** button that sends a real question); the models that route channels and keep memory; what every agent should know about you; your tools (optional); your skills (optional); and your first agent, from a template or from scratch. It ends in a `#general` channel with your agent already working.
 
@@ -185,19 +171,18 @@ More on the permission model in [SECURITY.md](SECURITY.md).
 
 ## Your data
 
-Everything lives in `~/Library/Application Support/Tucano/` (on Linux, `~/.config/Tucano/`; on Windows, `%APPDATA%\Tucano`): the database (`tucano.db`), a daily backup in `backups/`, each agent's computer folder and the files agents show you. Connector passwords and tokens are encrypted with a key in the macOS Keychain (on Linux, the system keyring; on Windows, protected by your user's login) before they reach the database.
+The desktop app keeps only what it needs to reach your servers, in `~/Library/Application Support/PopOS/` (on Linux, `~/.config/PopOS/`; on Windows, `%APPDATA%\PopOS`): the list of servers and a key for each, encrypted with a key in the macOS Keychain (on Linux, the system keyring; on Windows, protected by your user's login). Conversations, files, memory and connector passwords stay on the server, which has [its own backup](docs/backup.md).
 
 <details>
 <summary>Uninstall</summary>
 
-1. Quit Tucano (⌘Q) and delete `/Applications/Tucano.app`.
-2. To delete your data too: `rm -rf ~/Library/Application\ Support/Tucano`.
-3. If you used the Linux computer, delete the `tucano-*` containers in Docker Desktop.
-4. Optionally, delete the **Tucano Safe Storage** item in Keychain Access.
+1. Quit PopOS (⌘Q) and delete `/Applications/PopOS.app`.
+2. To forget its servers too: `rm -rf ~/Library/Application\ Support/PopOS`.
+3. Optionally, delete the **PopOS Safe Storage** item in Keychain Access.
 
-On Linux: quit Tucano from its tray icon, then `sudo apt remove tucano` (or delete `~/.local/bin/Tucano.AppImage` and `~/.local/share/applications/tucano.desktop`). Your data is in `~/.config/Tucano`.
+On Linux: quit PopOS from its tray icon, then `sudo apt remove popos` (or delete `~/.local/bin/PopOS.AppImage` and `~/.local/share/applications/popos.desktop`). Its data is in `~/.config/PopOS`.
 
-On Windows: quit Tucano from its icon by the clock, then uninstall it in **Settings › Apps › Installed apps**. Your data stays in `%APPDATA%\Tucano`; delete that folder to remove it too.
+On Windows: quit PopOS from its icon by the clock, then uninstall it in **Settings › Apps › Installed apps**. Its data stays in `%APPDATA%\PopOS`; delete that folder to remove it too.
 </details>
 
 <details>
@@ -237,13 +222,13 @@ The installer isn't code-signed, so SmartScreen doesn't know it yet. Click **Mor
 ## Development
 
 ```bash
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/popos.git
+cd popos
 npm install
 npm run dev
 ```
 
-You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in `~/Library/Application Support/Tucano Dev` (on Linux, `~/.config/Tucano Dev`), apart from an installed Tucano. With `TUCANO_FAKE_ENGINES=1`, agents answer with a scripted engine and a sample team, with no subscription at all.
+You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in `~/Library/Application Support/PopOS Dev` (on Linux, `~/.config/PopOS Dev`), apart from an installed PopOS. With `TUCANO_FAKE_ENGINES=1`, agents answer with a scripted engine and a sample team, with no subscription at all.
 
 | Command | What it does |
 |---|---|
@@ -251,10 +236,10 @@ You need Node 24+ and one harness signed in. `npm run dev` keeps its own data in
 | `npm run typecheck` | Type checks everything |
 | `npm test` | The core's tests: CLI stream parsers with recorded outputs, context, runs, limits, governance, routines, memory |
 | `npm run build` | Builds into `out/` |
-| `npm run install-app` | Builds `Tucano.app` and installs it in `/Applications` |
+| `npm run install-app` | Builds `PopOS.app` and installs it in `/Applications` |
 | `npm run release` | Builds the `.dmg` and `.zip` and publishes `package.json`'s version as a GitHub release (`-- --no-publish` only builds) |
 | `node scripts/screens.mjs server-chat` | After `npm run build`, captures the Electron chat with a [local sample server](docs/desktop-client.md#capturing-the-chat). On Linux, use a disposable keyring. |
-| `npm run dist:win` | On Windows: builds the installer, `dist/tucano-win-x64.exe` (not code-signed) |
+| `npm run dist:win` | On Windows: builds the installer, `dist/popos-win-x64.exe` (not code-signed) |
 
 **On Windows?** Development works there too, with Git for Windows. See [docs/windows.md](docs/windows.md) for what you need, how it differs from the Mac, and every change made for it.
 

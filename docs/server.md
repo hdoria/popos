@@ -129,6 +129,51 @@ Everyone signs in with a key of their own, kept in the browser's `tucano` cookie
 
 Twenty wrong keys or codes from one address in ten minutes lock that address out for ten minutes. A valid key still opens from a locked address. Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame.
 
+## Signing in by email
+
+With an SMTP server, people sign in with a 6-digit code sent to their address, in the browser and in the [desktop app](desktop-client.md#signing-in). Without one, the page says to open an invite or ask for a link, and nothing else changes. [ADR 0013](adr/0013-entrada-por-e-mail.md) has the rules and the limits.
+
+Give the server these variables and restart it:
+
+| Variable | Default | |
+|---|---|---|
+| `TUCANO_SMTP_HOST` | none | The SMTP server's name or address, without a port |
+| `TUCANO_SMTP_FROM` | none | The address messages come from, such as `popos@example.com` |
+| `TUCANO_SMTP_USER` | none | The user, if the server asks for one |
+| `TUCANO_SMTP_PASSWORD` | none | Its password. Never in a file under version control |
+| `TUCANO_SMTP_PASSWORD_FILE` | none | An absolute path to a file with the password, in place of the variable |
+| `TUCANO_SMTP_SECURITY` | `starttls`, or `tls` on port 465 | `starttls`, `tls` from the first byte, or `none`. `none` is refused unless the server is on this same machine |
+| `TUCANO_SMTP_PORT` | 587, 465 or 25 | By the security: `starttls`, `tls` or `none` |
+
+With any of them set and another one missing or wrong, the server refuses to start and names the variable. It never sends anything before TLS with a certificate that checks out.
+
+### Gmail and Google Workspace
+
+An account of Google Workspace can send the codes, with an app password in place of its own:
+
+| Variable | Value |
+|---|---|
+| `TUCANO_SMTP_HOST` | `smtp.gmail.com` |
+| `TUCANO_SMTP_FROM` | The address of that account, such as `popos@example.com` |
+| `TUCANO_SMTP_USER` | The same address, in full |
+| `TUCANO_SMTP_PASSWORD` | The app password, without spaces |
+
+Leave out the security and the port: the defaults are `starttls` on 587, one of the two pairs [Google documents](https://developers.google.com/workspace/gmail/imap/imap-smtp). The other is `tls` on 465, for a network that blocks 587. Set only `TUCANO_SMTP_PORT=465` for it.
+
+- The account needs [2-Step Verification](https://support.google.com/accounts/answer/185833) before it can have an app password. The option doesn't show for an account whose 2-Step Verification takes only security keys, or that is in Advanced Protection, and an organization may hide it.
+- Changing the account's password revokes its app passwords. Every message then fails with `535` in the log until you set a new one.
+- Google lets a paid account send [2,000 messages a day](https://developers.google.com/workspace/gmail/imap/imap-smtp), and a trial one 500. The limit is the account's, shared with whatever else sends from it, so give the codes an account of their own.
+
+### Who has an address
+
+Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite can carry the address of whoever it is for: that person signs in with it, says their name and is in.
+
+A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
+
+When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works. Whoever is confirming their own address reads in the settings that the code could not be sent. The sign-in page never says it, since that would tell which addresses have an account.
+
+At most 3,000 sign-in codes go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
+
 ## Activating the owner
 
 An installation starts with no one in it. Activate its owner once, on the server, as the user that runs Tucano:
@@ -149,14 +194,20 @@ Open the link that `pair` prints in the owner's browser. Keep `owner.key` in a p
 The Tucano app for iPhone signs in with a one-time code. On the server, run:
 
 ```bash
-node out/main/server.js pair          # tucano://connect?url=…&code=…   and   https://…/?code=…
+node out/main/server.js pair          # popos://connect?…, https://…/?code=… and tucano://connect?…
 node out/main/server.js pair 1440     # good for a day instead of 10 minutes (up to a week: 10080)
 node out/main/server.js pair 1440 "Ana Souza"   # for another person, by name or id, such as after a restore
 ```
 
 The first line it prints says whose link it is. The minutes always come before a name: anything else in their place is refused, and no link is made.
 
-Open the `tucano://` line on the phone (or show it as a QR code and point the Camera at it). The app trades the code for a key of its own, and the code stops working. The `https://` line does the same for a browser. The same link opens it in the desktop app, in **Settings › Servers › Connect to a server**. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
+The three lines after it carry the same code, and the first one used spends it:
+
+- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too.
+- **`tucano://…`**, marked as the phone's, is for the phone's Camera. Show it as a QR code and point the Camera at it, or open it on the phone: the system hands it to the Tucano app. A QR code of the `https://` line, read by the Camera, opens the browser instead.
+- **`popos://…`** opens the PopOS app on a computer. The phone app doesn't read it.
+
+The app trades the code for a key of its own, and the code stops working. A code made by `pair` without a name is the owner's. Once signed in, **Settings › People › Connect a phone** makes a code for whoever is signed in: each person connects their own phone, as themselves. The app needs the server on HTTPS (a reverse proxy, below), or on `127.0.0.1` while testing.
 
 Someone you invite can also open the invite link in the app: one page shows the team, who invited them and their name already filled in, and they're in.
 
@@ -262,7 +313,8 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
-| `GET /` without a key | `401`. |
+| `GET /` without a key | `401`. A browser also gets the page to sign in with. |
+| `GET /sign-in` and `POST /sign-in` | [Signing in by email](#signing-in-by-email): the page's forms, from this origin only, and the same in JSON for the desktop app. |
 | `GET /connectors/callback` without a key | `401`, with a page that says to sign in to this server in the same browser. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a routine's or WhatsApp's address). |
 
@@ -321,6 +373,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_OPENAI_API_KEY` | none | Server-only OpenAI key for agent replies. Keep it out of the browser and the brand directory. Not needed when providers are [connected in the app](postgres-agents.md#ai-providers) |
 | `TUCANO_OPENAI_MODEL` | `gpt-5.4-mini` | Model for these replies, until an administrator picks another default |
 | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | none | Servers inside the company's network that [connectors](postgres-connectors.md#the-servers-network) may reach: origins separated by commas |
+| `TUCANO_SMTP_*` | none | The SMTP server that sends the codes: see [signing in by email](#signing-in-by-email) |
 | `TUCANO_AI_PROCESSES` | `2` | How many calls to [subscriptions](#subscriptions) run at once, from 1 to 32. The others wait their turn |
 | `TUCANO_AI_PROCESS_MEMORY` | `384` | The memory one of those calls may use, in MB, up to 8192. A call that goes over is ended |
 | `BRAND_DIR` | none (the product's) | An absolute path to a company's brand: name, colors, icon, support and legal documents. Public: see **A company's brand**, below |
@@ -343,6 +396,8 @@ An agent can answer through a [Claude, ChatGPT or Grok subscription](postgres-ag
 - **From the source**, the host also needs `nice`, `choom` and a `setpriv` with Landlock and `--seccomp-filter`: util-linux 2.41 or newer. Grok doesn't answer where `/etc/grok` has settings for every Grok of the machine, because they win over the server's.
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
+
+Claude Code also obeys `/etc/claude-code/managed-settings.json` on the machine it runs on, over what the server asks of it. The image has none and the program can't write there. If you run the server from the source on a host that has one, its settings count for every account. Grok has the same in `/etc/grok`, and where either of its files exists the server doesn't run it.
 
 Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a Claude subscription could learn the address. Codex and Grok tell their models nothing of the account.
 

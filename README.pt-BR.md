@@ -1,4 +1,4 @@
-> **Fork PopOS.** Use o código deste repositório para testar o [servidor PostgreSQL](docs/server.md) e o [cliente desktop](docs/desktop-client.md). O navegador e o desktop precisam do servidor. Os dados antigos do SQLite ficam no disco. Os downloads e recursos abaixo são do Tucano original.
+> **Fork PopOS.** Use o código deste repositório para testar o [servidor PostgreSQL](docs/server.md) e o [cliente desktop](docs/desktop-client.md). O navegador e o desktop precisam do servidor. Os dados antigos do SQLite ficam no disco. Os recursos e os passos da primeira abertura abaixo são do Tucano original.
 
 <div align="center">
 
@@ -115,31 +115,17 @@ claude auth login
 
 No Windows, no PowerShell: `irm https://claude.ai/install.ps1 | iex` e depois `claude auth login`. Prefere o Codex? `npm install -g @openai/codex`. O login é feito dentro do Tucano.
 
-**2. Instale o Tucano.**
+**2. Instale o PopOS.** O app de mesa abre o servidor PopOS da sua empresa, então tenha um link de entrada, que quem cuida do servidor te manda. **Ainda não há instalador publicado:** a [página de versões](https://github.com/hdoria/popos/releases) está vazia, e o `install.sh` e o `install.ps1` baixam de lá, então falham até a primeira versão. Por enquanto, monte o app no computador que vai usar, com o [código deste repositório](#desenvolvimento), Node 24+ e depois do `npm install`:
 
-- **No Mac:** [baixe o .dmg](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-arm64.dmg), abra e arraste o Tucano pra **Aplicativos**. Num Mac Intel, baixe o [tucano-mac-x64.dmg](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-mac-x64.dmg). O app é assinado e notarizado pela Apple, então abre sem aviso.
-- **No Ubuntu, no Debian e na família deles** (Mint, Pop!_OS…): [baixe o .deb](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-amd64.deb) e abra, ou rode `sudo apt install ./tucano-linux-amd64.deb`.
-- **Nas outras distribuições Linux:** [baixe o AppImage](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-linux-x86_64.AppImage), torne executável (`chmod +x`) e abra. Ele precisa do FUSE, que a maioria dos sistemas tem. No Ubuntu 24.04 em diante, prefira o .deb: ele instala o perfil do AppArmor que apps Electron precisam lá.
-- No Linux ARM64, use os arquivos que terminam em `-arm64` (`tucano-linux-arm64.deb`, `tucano-linux-arm64.AppImage`).
-- **No Windows:** cole isto no PowerShell. Ele instala o Tucano pro seu usuário, sem pedir administrador, e abre:
+- **No Mac:** o `npm run install-app` monta o `PopOS.app` e coloca em **Aplicativos**.
+- **No Linux:** o `npm run build && npx electron-builder --linux deb AppImage --publish never` deixa o `popos-linux-*.deb` e o `popos-linux-*.AppImage` em `dist/`. No Ubuntu 24.04 em diante, prefira o .deb: ele instala o perfil do AppArmor que apps Electron precisam lá.
+- **No Windows:** o `npm run dist:win` deixa o instalador em `dist/popos-win-x64.exe`. Ele não tem assinatura de código: se o Windows disser que protegeu o seu computador, clique em **Mais informações** e depois em **Executar assim mesmo**.
 
-  ```powershell
-  irm https://github.com/eduwxyz/tucano/releases/latest/download/install.ps1 | iex
-  ```
+O PopOS e o Tucano são apps separados: cada um tem a sua pasta, os seus dados e os seus links, e os dois podem ficar no mesmo computador.
 
-  Ou [baixe o instalador](https://github.com/eduwxyz/tucano/releases/latest/download/tucano-win-x64.exe) e abra. Ele não tem assinatura de código, então na primeira vez o Windows diz que protegeu o seu computador: clique em **Mais informações** e depois em **Executar assim mesmo**. O comando do PowerShell não passa por esse aviso, porque o Windows não marca como vindo da internet um arquivo que o PowerShell baixou.
+**Num servidor** (uma VPS, por exemplo): este fork roda sem janela, e as pessoas usam pelo navegador ou pelo [cliente desktop](docs/desktop-client.md). Ele precisa de um banco PostgreSQL só dele. Defina `TUCANO_DATABASE_URL` e `TUCANO_INSTALLATION_ID`, depois monte e ligue a imagem deste repositório com o Docker Compose. O comando `owner` do servidor cria o dono uma vez, e o `pair` faz um link de uso único que conecta um dispositivo. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
 
-Ou pelo Terminal, no Mac ou no Linux:
-
-```bash
-curl -fsSL https://github.com/eduwxyz/tucano/releases/latest/download/install.sh | sh
-```
-
-Ele baixa a última versão e abre. No Mac, coloca o Tucano em **Aplicativos**; no Linux, instala o .deb pelo apt (pede a sua senha) ou, sem apt, o AppImage em `~/.local/bin`, com um atalho no menu de aplicativos. Rodado no Windows (no Git Bash, por exemplo), ele indica o comando do PowerShell acima.
-
-**Num servidor** (uma VPS, pras rotinas continuarem rodando com o seu computador dormindo): o Tucano também roda sem janela, e você usa pelo navegador. Veja [docs/server.md](docs/server.md) (em inglês). É experimental.
-
-A partir da 0.1.2, o Tucano se atualiza sozinho: baixa a versão nova em segundo plano e mostra **Reiniciar** na barra lateral quando ela está pronta (ou ela entra na próxima vez que você fechar o app). As versões anteriores se atualizam pelo mesmo download ou comando. No Linux, o AppImage e o .deb também se atualizam sozinhos; o .deb pede a sua senha pra instalar a atualização. No Windows também, sem aviso nenhum.
+O PopOS ainda não se atualiza sozinho. Monte e instale a versão nova por cima da antiga: o app mantém os servidores.
 
 **3. A primeira abertura é a configuração.** O Tucano fala português, inglês e turco; escolha na primeira tela, ou depois em **Configurações**. Em seguida, em poucos passos: seu nome; quais harnesses os agentes podem usar (cada um com um **Testar agora** que manda uma pergunta de verdade); os modelos que roteiam os canais e cuidam da memória; o que todo agente deve saber sobre você; suas ferramentas (opcional); suas skills (opcional); e o primeiro agente, de um modelo pronto ou do zero. No fim, um canal `#geral` com o seu agente já trabalhando.
 
@@ -185,19 +171,18 @@ Mais sobre o modelo de permissões em [SECURITY.md](SECURITY.md).
 
 ## Seus dados
 
-Tudo fica em `~/Library/Application Support/Tucano/` (no Linux, `~/.config/Tucano/`; no Windows, `%APPDATA%\Tucano`): o banco (`tucano.db`), um backup por dia em `backups/`, a pasta do computador de cada agente e os arquivos que eles mostram. Senhas e tokens dos conectores são criptografados com uma chave das Chaves do macOS (no Linux, do chaveiro do sistema; no Windows, protegida pelo login do seu usuário) antes de chegar ao banco.
+O app de mesa guarda só o que precisa pra chegar aos seus servidores, em `~/Library/Application Support/PopOS/` (no Linux, `~/.config/PopOS/`; no Windows, `%APPDATA%\PopOS`): a lista de servidores e uma chave de cada um, criptografada com uma chave das Chaves do macOS (no Linux, do chaveiro do sistema; no Windows, protegida pelo login do seu usuário). Conversas, arquivos, memória e senhas de conectores ficam no servidor, que tem [backup próprio](docs/backup.md).
 
 <details>
 <summary>Desinstalar</summary>
 
-1. Feche o Tucano (⌘Q) e apague `/Applications/Tucano.app`.
-2. Pra apagar também os dados: `rm -rf ~/Library/Application\ Support/Tucano`.
-3. Se usou o computador Linux, apague os containers `tucano-*` no Docker Desktop.
-4. Se quiser, apague o item **Tucano Safe Storage** no app Acesso às Chaves.
+1. Feche o PopOS (⌘Q) e apague `/Applications/PopOS.app`.
+2. Pra ele esquecer também os servidores: `rm -rf ~/Library/Application\ Support/PopOS`.
+3. Se quiser, apague o item **PopOS Safe Storage** no app Acesso às Chaves.
 
-No Linux: encerre o Tucano pelo ícone da bandeja e rode `sudo apt remove tucano` (ou apague `~/.local/bin/Tucano.AppImage` e `~/.local/share/applications/tucano.desktop`). Os seus dados ficam em `~/.config/Tucano`.
+No Linux: encerre o PopOS pelo ícone da bandeja e rode `sudo apt remove popos` (ou apague `~/.local/bin/PopOS.AppImage` e `~/.local/share/applications/popos.desktop`). Os dados dele ficam em `~/.config/PopOS`.
 
-No Windows: encerre o Tucano pelo ícone perto do relógio e desinstale em **Configurações › Aplicativos › Aplicativos instalados**. Os seus dados ficam em `%APPDATA%\Tucano`; apague essa pasta pra removê-los também.
+No Windows: encerre o PopOS pelo ícone perto do relógio e desinstale em **Configurações › Aplicativos › Aplicativos instalados**. Os dados dele ficam em `%APPDATA%\PopOS`; apague essa pasta pra removê-los também.
 </details>
 
 <details>
@@ -237,13 +222,13 @@ A 0.1.0 não era assinada com o certificado da Apple do Tucano; as versões segu
 ## Desenvolvimento
 
 ```bash
-git clone https://github.com/eduwxyz/tucano.git
-cd tucano
+git clone https://github.com/hdoria/popos.git
+cd popos
 npm install
 npm run dev
 ```
 
-Precisa do Node 24+ e de um harness logado. O `npm run dev` guarda os dados em `~/Library/Application Support/Tucano Dev` (no Linux, `~/.config/Tucano Dev`), separado do Tucano instalado. Com `TUCANO_FAKE_ENGINES=1`, os agentes respondem com um motor de teste e um time de exemplo, sem assinatura nenhuma.
+Precisa do Node 24+ e de um harness logado. O `npm run dev` guarda os dados em `~/Library/Application Support/PopOS Dev` (no Linux, `~/.config/PopOS Dev`), separado do PopOS instalado. Com `TUCANO_FAKE_ENGINES=1`, os agentes respondem com um motor de teste e um time de exemplo, sem assinatura nenhuma.
 
 | Comando | O que faz |
 |---|---|
@@ -251,10 +236,10 @@ Precisa do Node 24+ e de um harness logado. O `npm run dev` guarda os dados em `
 | `npm run typecheck` | Checa os tipos |
 | `npm test` | Os testes do núcleo: parsers das CLIs com saídas gravadas, contexto, respostas, limites, governança, rotinas, memória |
 | `npm run build` | Gera o build em `out/` |
-| `npm run install-app` | Gera o `Tucano.app` e instala em `/Applications` |
+| `npm run install-app` | Gera o `PopOS.app` e instala em `/Applications` |
 | `npm run release` | Gera o `.dmg` e o `.zip` e publica a versão do `package.json` como release no GitHub (`-- --no-publish` só gera) |
 | `node scripts/screens.mjs server-chat` | Depois de `npm run build`, captura a tela do chat no Electron com um [servidor local de exemplo](docs/desktop-client.md#capturing-the-chat). No Linux, use um chaveiro descartável. |
-| `npm run dist:win` | No Windows: gera o instalador, `dist/tucano-win-x64.exe` (sem assinatura de código) |
+| `npm run dist:win` | No Windows: gera o instalador, `dist/popos-win-x64.exe` (sem assinatura de código) |
 
 **No Windows?** O desenvolvimento também funciona lá, com o Git for Windows. O [docs/windows.md](docs/windows.md) (em inglês) diz o que precisa, o que muda em relação ao Mac e todas as mudanças feitas pra isso.
 

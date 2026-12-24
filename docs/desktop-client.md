@@ -1,6 +1,6 @@
 # The desktop app as a server client
 
-The Electron app is a client of Tucano servers. It runs no agents, no core, no database and no workspaces on the
+The Electron app, PopOS, is a client of PopOS servers. It runs no agents, no core, no database and no workspaces on the
 computer. Its window shows a connection page. A paired server's own page opens over that page, in a view with its own
 session.
 
@@ -8,7 +8,7 @@ session.
 
 `src/main/index.ts` is the whole entry. At launch it:
 
-1. Opens the window on `tucano://desktop/connect`. The page comes from `src/main/connect-page.ts`, is served by the
+1. Opens the window on `popos://desktop/connect`. The page comes from `src/main/connect-page.ts`, is served by the
    app's own protocol handler with a strict Content Security Policy, and gets only `src/preload/connect.ts`.
 2. Restores the paired servers from `servers.json` (`src/main/servers.ts`). The server that was on screen at the last
    quit comes back on screen. The others load off screen, so their notifications arrive.
@@ -18,17 +18,68 @@ It never opens or creates `tucano.db`, `workspaces.json` or a workspace folder. 
 phone link, writes no install file and lends the computer to no server. When the data folder still holds a
 `tucano.db` from an earlier local install, the page says that the data stays where it is. Nothing reads it.
 
+## Its own identity
+
+`config/identity.json` holds what the system tells the app apart by, and it does not change with the product's name
+([ADR 0003](adr/0003-marca-e-identidade.md)):
+
+| | PopOS | The original Tucano |
+|---|---|---|
+| App id | `br.com.popcode.popos.desktop` | `dev.tucano.app` |
+| Data folder (macOS: `~/Library/Application Support`, Linux: `~/.config`, Windows: `%APPDATA%`) | `PopOS` | `Tucano` |
+| Keychain entry | `PopOS Safe Storage` | `Tucano Safe Storage` |
+| Links the system hands over | `popos://` | `tucano://` |
+| Executable (Linux, packages) | `popos`, `/opt/PopOS` | `tucano`, `/opt/Tucano` |
+
+So both can be installed and open on the same computer. The lock that keeps one copy open goes by the data folder, so
+each app has its own. A new PopOS over an older one with the same id keeps its servers. On a Mac, the keychain also ties
+the entry to who signed the app: a build signed by someone else asks for permission the first time it reads it.
+
+From the code (`npm run dev`), the data folder is `PopOS Dev`, and the app doesn't take links from the system.
+
 ## Packages
 
 The macOS, Linux and Windows installers omit the [server-side WhatsApp connector](postgres-whatsapp.md).
 Release jobs skip the Go build, and Electron excludes binaries left in `build/whatsapp` by earlier tests.
 The server keeps device sessions in PostgreSQL. A desktop never needs the session database login.
 
+## Signing in
+
+The page asks for an email, then for the 6-digit code the server sends ([ADR 0013](adr/0013-entrada-por-e-mail.md)). Someone whose
+email has an invite waiting says their name and is in. Someone who already has a connected server skips all of it: the
+last one opens.
+
+`src/main/door.ts` keeps the state and `src/main/server-door.ts` talks to the server, with a 15-second limit and no
+redirects. The page draws what they send and gives back what was typed. It never sees the key or the secret of the
+request. Before asking for a code, main checks that this computer can seal the key.
+
+If the person is disconnected, the server's page asks for the email inside the app's window. Main seals the new key it
+gets there, so the next launch opens signed in.
+
+### The server's address
+
+Main takes the first of these that has one:
+
+1. `desktop.json` in the data folder: `{ "server": "https://popos.example.com" }`. For whoever installs the app on a
+   company's computers.
+2. `POPOS_SERVER` when the app is built: `POPOS_SERVER=https://popos.example.com npm run build`.
+3. `server` in `config/product.json`, empty in this repository.
+
+With none, the page asks for the address and checks that a PopOS answers there. **Use another address** is always one
+click away. Only https is accepted, or http on loopback. A wrong address stops the build, and one in `desktop.json` is
+ignored.
+
 ## Pairing
 
-A pairing link is either `tucano://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
+A pairing link is either `popos://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
+A `tucano://connect` link, from an older server or a phone's QR code, still works when pasted. The system hands those to
+the Tucano app, never to this one.
 `parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
 connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
+
+An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://connect?url=<origin>&invite=<code>`, which
+the invite's page offers as **Open in the app**. After the same dialog, the app asks for the name on its own page. Only
+then is the invite spent.
 
 1. Main shows its own dialog with the server's address. Nothing is spent before the person confirms.
 2. `redeemCode` (`src/main/redeem.ts`) posts the code to `<origin>/pair` and gets a device key back. A used, expired or
@@ -40,9 +91,9 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 ## Isolation
 
-- The connection page reaches main through five calls: `servers:list` (no tokens), `connect:pair`, `servers:open`,
-  `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
-  `tucano://desktop/connect`.
+- The connection page reaches main through six calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
+  `servers:open`, `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
+  `popos://desktop/connect`.
 - A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, and moving to
   another server. It never gets the connection page's bridge. Its session grants notifications, clipboard writes,
   audio-only microphone and full screen, and nothing else.
@@ -65,6 +116,9 @@ connection page, or the system hands it over (`open-url`, or an argument on Wind
 
 - `test/desktop-packaging.test.ts` checks the release scripts and electron-builder's file filters on each target.
 - `test/desktop-client-page.test.ts` runs the connection page's script against a stand-in bridge.
+- `test/door.test.ts` runs the way in against a stand-in server, and `test/desktop-door-page.test.ts` its page.
+- `test/postgres-email-desktop.test.ts` drives the built app against the built server, PostgreSQL and a stand-in SMTP
+  server: by email, by an invite's link and signing in again. It needs a screen, so CI skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs

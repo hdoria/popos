@@ -27,9 +27,9 @@ export function serveDevices(pages: Pick<PostgresChatPages, 'register' | 'closeD
     return devices.list(person.id, device)
   })
   // Someone else's device, or one already gone, reads the same: nothing says whether it exists.
-  pages.register('removeDevice', async ({ person, params, now }) => {
+  pages.register('removeDevice', async ({ person, params, device, now }) => {
     const { id } = checked('removeDevice', params)
-    if (!(await devices.remove(person.id, id, now))) throw new Refusal(L('core.index.thatDeviceWasAlreadyDisconnected'))
+    if (!(await devices.remove(person.id, id, now, device))) throw new Refusal(L('core.index.thatDeviceWasAlreadyDisconnected'))
     pages.closeDevice(person.id, id)
   })
   return devices

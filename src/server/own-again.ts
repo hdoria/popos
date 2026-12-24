@@ -21,11 +21,17 @@ function reopen(file: string, stat: Stats): void {
     accessSync(file, folder ? R_OK | W_OK | X_OK : R_OK | W_OK);
   } catch {
     // Another user's was not closed by ours, and is not ours to open.
-    if (stat.uid === process.getuid?.()) {
-      // A subscription's program is not writable, and must go on running: this
-      // is also read by `server.js pair`, beside the server that runs it.
-      const runs = Math.floor(stat.mode / 0o100) % 2 === 1;
-      chmodSync(file, folder || runs ? 0o700 : 0o600);
+    if (stat.uid !== process.getuid?.()) {
+      return;
+    }
+    const mine = folder ? 0o700 : 0o600;
+    try {
+      // Added to what it has: a program kept here goes on being one.
+      // oxlint-disable-next-line no-bitwise -- a mode is bits
+      chmodSync(file, (stat.mode & 0o777) | mine);
+    } catch {
+      // Mounted to be read alone, as the operator may want it. The server says
+      // what it can't open where it needs it.
     }
   }
 }

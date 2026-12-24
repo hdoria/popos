@@ -8,6 +8,16 @@ This module stores agents, private conversations and pending replies for one ins
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
 - In a team channel, mention an agent by handle. When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent. Both conditions must still hold at dispatch and publication. Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 
+## Role, look and instructions
+
+Whoever holds `manage_agents` sets these three. A new agent has none of them.
+
+- The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
+- The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
+- The **instructions** hold up to 50,000 characters and 100,000 bytes. The limit in bytes keeps them within what Linux lets a subscription's program take as one argument.
+
+Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
+
 ## Archiving and restoring an agent
 
 Open the agent’s settings and choose **Archive**. To restore it, expand **Archived** in the sidebar, open its settings and choose **Reactivate**. Both actions ask for confirmation. An archived agent without a DM opens the confirmation directly from its row. Anyone who already has a DM can still read their own history, including threads and attachments. Sending a new message there or opening a new DM requires an active agent.
@@ -93,17 +103,21 @@ The owner and administrators connect Claude, ChatGPT and Grok subscriptions in *
 2. Open the sign-in page, sign in and authorize. The first time, the server fetches the provider's program, Claude Code, Codex or Grok Build, before it shows the page.
 3. For Claude, paste the code the page shows and finish. For ChatGPT and Grok, enter on the page the code the dialog shows. Grok's page may open with it filled in: allow the access only if it is the same one. The dialog closes by itself.
 
+Claude Team and Enterprise accounts work as personal ones. The page says, as such an account is connected and in the list, that the rules its administrator set for Claude may apply, except those that run commands, and that they may have access to the conversations.
+
 ChatGPT's page takes that code only when device code sign-in is on in the account's security settings. In a workspace, its administrator allows it.
 
 There can be several accounts. Each is listed with its state: signing in, ready, at its limit, or needs sign-in. It also shows how much of the plan's windows was used at the last answer, except for Grok, which tells neither that nor the plan's name. The first account becomes the default when nothing else answers, and it still [answers only its person](#whom-a-subscription-answers). An agent's editor lists each account with its models. A ChatGPT account has GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Luna, which take images and no PDFs. A Grok account has Grok 4.6 and Grok 4.5, also with images and no PDFs.
 
 - **The credential** is written and read by the provider's program alone, in a folder of the account's own under the data directory (`ai-accounts/`). It isn't in the database, the log or a backup.
 - **The account's e-mail address** reaches the model of a Claude account, because Claude Code itself puts it in every request. Codex and Grok tell their models nothing of the account. The address isn't in the database or on the page. For all three, the server adds that such details belong to whoever connected the account, not to the person asking, whose name it gives, and that the model must not use or reveal it.
-- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it.
-- **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
+- **A call** is one process that makes one round of the model and leaves. It is offered only the tools the server allows in that round, and it runs none of them: the server does, with the same checks and approvals as for every provider. A Claude or ChatGPT account answers one call at a time and the others wait, because two could renew the same sign-in at once and lose it. Grok renews once for all its calls, so its account doesn't wait. Before each call it starts once with nothing to answer, so that it renews its sign-in, if it has to, before the conversation goes to it. Nothing is sent when that finds nobody signed in. A reply that is stopped ends at once for the person. If the model had not begun to answer, its process has up to 5 seconds more, since it may be renewing the sign-in.
+- **What a process can reach** is enforced by the kernel: the system's files, its account's folder and an empty folder of its own. The process can't start another one, nor signal the server or another account's program. Where the kernel can't enforce that, the account doesn't answer (`program-missing`). [What the host needs](server.md#subscriptions).
 - **At the plan's limit** the reply ends as `plan-limit` and the note says when the plan renews, if the program said so. Grok never does. Agents don't change accounts by themselves.
-- **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays.
-- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. If the person stops being an administrator after giving the code, the server signs the account out again. It then asks for another sign-in, and the audit says so.
+- **When the sign-in no longer holds** the reply ends as `signed-out` and the account asks for another sign-in. What the agents chose stays. When the provider only fails to renew it for a moment, the reply ends as `unavailable` and the account stays ready. An account whose credential is gone from the data directory, or empty there, asks for another sign-in as soon as the server starts.
+- **A ChatGPT workspace that sets how Codex runs**, as Business, Enterprise and Edu ones can, overrides what the server asks of the program. The server checks before each conversation goes out and sends nothing through such an account: the reply ends as `account-managed`. When Codex can't tell, nothing is sent either and the reply ends as `unavailable`. The same check at the end of a sign-in refuses the account there. Codex reaches only OpenAI's own names, through a proxy inside the server, because it would go to an address the workspace names before it says that it was given one. An account whose workspace sets nothing works as a personal one.
+- **A Claude Team or Enterprise administrator** can send [settings](https://code.claude.com/docs/en/server-managed-settings) that Claude Code obeys over what the server asks of it. The account answers all the same. Those settings can send its conversations and its credential to another address, answer in the model's place, or keep the account from answering. They can't reach another account, the server's key or its database password. A command they name (a hook, `apiKeyHelper`) never runs here, so a company's rule written as a command doesn't apply, and an account that needs `apiKeyHelper` to sign in doesn't answer. [What was accepted and why](adr/0012-assinaturas.md#no-claude).
+- **A sign-in under way** belongs to the account's person. Another administrator sees that it goes on, but not its page, and can't take it over or cancel it. They can remove the account. It is made in a folder apart, which takes the place of the one before only once it is recorded. If the person gives up, runs out of time or stops being an administrator before that, the server signs the new one out, and the account goes on with the sign-in it had. For Grok, signing out only deletes the new sign-in. If the server itself stops before that, the account also keeps the one it had, and the new one's folder is deleted by the next start, without signing out with the provider. The audit says when one could not be recorded.
 - **Removing an account** ends its calls, signs it out and deletes its folder. Grok forgets the sign-in here and doesn't tell xAI.
 
 ### Whom a subscription answers
@@ -119,7 +133,7 @@ A subscription belongs to the person who signed in to it, and starts out answeri
 
 Someone who is no longer an administrator still finds the accounts they connected in **People and roles**, under **Your subscriptions**, and can remove them.
 
-The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts, because it asks its model at once. Other people's messages may be in the context.
+The server decides by who asked for the answer, in `PostgresAiAccounts.resolve`, and checks it again after a call waited for its turn, just before anything leaves. For Grok that is just before its program starts with the conversation, because it asks its model at once. Other people's messages may be in the context.
 
 | What needs the model | Who asked |
 | --- | --- |
@@ -140,7 +154,7 @@ An account answers only while its person is here:
 
 Each of these, and a narrower choice, ends the calls already running for anyone the account no longer answers. If the database can't say whom it answers, the call ends too, as `unavailable`.
 
-The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `releases.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0061_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
+The code is in `src/core/engines/` (`confined.ts`, `plan-accounts.ts`, `plan-folders.ts`, `releases.ts`, `outlet.ts`, and `claude-`, `codex-` and `grok-` files named `program.ts` and `round.ts`), `src/core/ai/plan-service.ts` and `src/core/postgres/ai-accounts.ts`. Migration `0058_ai_accounts.sql` creates the table, `0059_ai_accounts_codex.sql` lets it hold ChatGPT accounts, adding `account-managed` to the reasons of a reply, `0060_ai_account_audience.sql` adds whose an account is and whom it answers, and `0063_ai_accounts_grok.sql` lets it hold Grok accounts. Accounts from before belong to whoever last signed in to them, as the audit tells, and answer only that person. One nobody signed in to, or whose person was removed, is deleted. The audit records who connected, signed in to and removed an account, who changed whom it answers, and a sign-in that was undone.
 
 ## Files sent to an agent
 
@@ -258,8 +272,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | Method | What it does | Who |
 |---|---|---|
 | `openDm({ agentId })` | Returns the person's own conversation with that agent, the same one every time | `talk_to_agents` and `dm_agents` |
-| `createAgent({ name, handle?, instructions?, wiki? })` | Makes an agent | `manage_agents` |
-| `updateAgent({ id, name?, handle?, instructions?, wiki? })` | Changes its name, handle, instructions or wiki access | `manage_agents` |
+| `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai? })` | Makes an agent | `manage_agents` |
+| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents` |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
@@ -282,7 +296,7 @@ The transport in these tests is local. The integration tests inspect what the pr
 
 ```sh
 npx vitest run test/agent-knowledge-*.test.ts test/postgres-agent-personal-docs-ui.test.tsx test/postgres-agent-wiki-settings-ui.test.tsx test/postgres-document-agent-access-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
 ```
 
 With Node.js 24, Docker and a disposable installation, run the following from the repository root.
@@ -302,11 +316,11 @@ npx vitest run test/ai-providers.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-providers.test.ts test/postgres-web-ai-providers-ui.test.ts
 ```
 
-Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
+Subscriptions have theirs, with stand-ins for Claude Code, Codex and Grok Build. The second needs Docker on Linux with Landlock, and also runs the published programs when `CLAUDE_PROGRAM`, `CODEX_PROGRAM` and `GROK_PROGRAM` point at them. `test/helpers/plan-program.ts` fetches one. `test/claude-official-docker.test.ts`, `test/codex-official-docker.test.ts` and `test/grok-official-docker.test.ts` need the published program: they run with no network, and a stand-in answers for the provider. The first two need `openssl` too, because theirs answers at the provider's own names. The last one runs the built server in its image's own base, with the limits of `deploy/compose.yaml`.
 
 ```sh
 npx vitest run test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts
-CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts
+CONFINED_PROOF=1 npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts
 POSTGRES_PROOF=1 npx vitest run test/postgres-ai-accounts.test.ts test/postgres-ai-audience.test.ts test/postgres-web-ai-accounts-ui.test.ts
 ```
 

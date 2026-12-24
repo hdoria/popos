@@ -374,9 +374,13 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
   const keyHint =
     question.kind === 'text' || writing ? L('ui.decisions.enterConfirmsShiftEnterFor') : steps ? L('ui.decisions.tickWith1ToOptionscountNothing', { optionsCount: options.length + 1 }) : ''
 
+  // "Didn't get it": the agent is asked to explain again, with an example, before anyone picks an option.
+  const explain = (): void => onAnswer({ [question.kind === 'text' ? 'text' : 'other']: L('ui.decisions.explainBetterAnswer') })
+
   return (
     <div className="ask__body" ref={body} tabIndex={-1} onKeyDown={keys}>
       <Title q={question} />
+      {question.context && <Prose className="ask__context" text={question.context} />}
       {question.kind === 'text' ? (
         <div className="ask__field">
           <textarea ref={textField} className="ask__text" rows={2} value={text} placeholder={L('ui.decisions.yourAnswer')} onChange={(e) => edit({ text: e.target.value })} />
@@ -432,6 +436,11 @@ function DecisionStep({ draftId, question, answer, last, takeFocus, onAnswer, re
         {/* While it listens, the time and how to end it take the keys' place. */}
         <span className="ask__hint">{voice === 'recording' ? <RecordingClock since={voiceControls.startedAt()} /> : voice === 'idle' ? keyHint : ''}</span>
         {/* Skipping would wake the agent just to say so: a next-steps card only has Cancel, which closes it quietly. */}
+        {!steps && (
+          <button className="btn btn--ghost btn--sm" onClick={explain}>
+            {L('ui.decisions.explainBetter')}
+          </button>
+        )}
         {!steps && (
           <button className="btn btn--ghost btn--sm" onClick={skip}>
             {L('ui.decisions.skip')}
