@@ -396,6 +396,8 @@ An agent can answer through a [Claude or ChatGPT subscription](postgres-agents.m
 
 The credentials are in `ai-accounts/` in the data directory, and [backups](backup.md) leave them out.
 
+Claude Code also obeys `/etc/claude-code/managed-settings.json` on the machine it runs on, over what the server asks of it. The image has none and the program can't write there. If you run the server from the source on a host that has one, its settings count for every account.
+
 Claude Code tells the model the e-mail address of the account it is signed in to, and has no setting to leave it out. The server tells the model whose address that is, who is asking, and not to use or reveal it. That is an instruction, not a barrier: assume that anyone who can talk to an agent on a Claude subscription could learn the address. Codex tells its model nothing of the account.
 
 ## A company's brand

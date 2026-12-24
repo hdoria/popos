@@ -18,7 +18,13 @@ No ChatGPT é o contrário: a tela mostra um código curto, a pessoa o digita na
 
 A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta.
 
-Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence, o servidor para no meio ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Ao subir, o servidor apaga toda pasta que o banco não conhece.
+Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova no provedor, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Se o servidor para no meio, a conta também segue como estava, mas ninguém sai da entrada nova no provedor: a pasta é só apagada, o mais tardar no próximo início, quando sai toda pasta que o banco não conhece.
+
+Se a gravação falha, o servidor relê o banco antes de desfazer, porque ele pode ter gravado e só a resposta ter se perdido. Gravada, a entrada nova vale. Se nem reler dá, as duas pastas ficam, a tela diz que falhou, e o próximo início fica com a que o banco conhece.
+
+Uma chamada em curso termina com a entrada com que começou, e a pasta antiga sai depois dela. Se essa entrada já não é a que vale, por ter sido trocada ou desfeita, o que a chamada diz dela, que acabou ou chegou ao limite, não conta para a conta.
+
+A primeira versão com assinaturas guardava a única entrada na própria pasta da conta. Ao subir, o servidor move essa pasta inteira para o lugar da entrada em vigor, sem abrir nada, e a conta continua valendo. São duas trocas de nome, e um servidor que para entre elas termina no próximo início. Uma conta registrada cuja credencial não está na pasta passa a pedir nova entrada antes de alguém perguntar algo. Voltar àquela versão depois disso pede uma entrada nova em cada conta.
 
 O modo como o programa sai não prova que nada foi gravado. Encerrado por um sinal, o Claude Code sai com 143, e o Codex com 0 ou pelo próprio sinal, os dois às vezes com a credencial já escrita. No Claude, só a saída 1 é a recusa do código. Em qualquer outro caso sem confirmação, a tela diz que não deu para confirmar, e a pasta à parte é desfeita do mesmo jeito.
 
@@ -36,7 +42,7 @@ Lidas em 23/12/2026, em [Legal and compliance](https://code.claude.com/docs/en/l
 
 | Regra | Aqui |
 | --- | --- |
-| O programa roda como publicado | A versão é conferida por hash. O PopOS só muda o comportamento por opções e variáveis do próprio programa. O workspace da conta também pode mudá-lo ([abaixo](#o-que-o-workspace-da-conta-manda)) |
+| O programa roda como publicado | A versão é conferida por hash. O PopOS só muda o comportamento por opções e variáveis do próprio programa. Os comandos que ele rodaria por conta própria são barrados pelo sistema, não pelo programa ([abaixo](#o-que-o-workspace-da-conta-manda)) |
 | Nenhum modo de entrada dele pode ser retirado ou restringido | A tela só oferece a entrada por assinatura, porque uma chave de API vai direto à API, sem o programa. Não respondido se isso conta como restringir |
 | A entrada termina no fluxo da própria Anthropic | A página é dela, e quem troca o código pela credencial é o programa. O código passa pela tela do PopOS |
 | Ninguém guarda, coleta ou intermedeia a credencial | Fica na pasta da conta, escrita pelo programa |
@@ -81,21 +87,25 @@ Quem conecta a primeira conta a deixa como padrão da instalação. As outras pe
 
 Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria o `server.key`, as outras contas e a senha do banco em `/proc`. Por isso o alcance dele é imposto pelo kernel, com Landlock, aplicado pelo `setpriv`:
 
-- Lê o sistema (`/usr`, `/etc`), o próprio programa e nada mais.
-- Escreve na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
+- Lê o sistema (`/usr`, `/etc`) e o próprio programa.
+- Lê e escreve nos dispositivos do contêiner (`/dev`, como `/dev/null`), na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
 - Não lê `/state`, as outras contas, `/revocations`, `/proc` nem `/tmp`.
 
-O Landlock não cobre a permissão dos arquivos: um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. Um filtro seccomp, também aplicado pelo `setpriv`, faz essas chamadas não terem efeito. O programa recebe sucesso, porque também ajusta a permissão dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
+O Landlock cobre arquivos, não o resto do que um processo do mesmo usuário pode fazer. Um filtro seccomp, também aplicado pelo `setpriv`, cobre três coisas:
 
-O servidor testa isso antes da primeira chamada: um processo preso tem que conseguir ler um arquivo do sistema, ser recusado no `server.key` e não mudar a permissão de um arquivo do servidor. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
+- **Não abre outro processo.** Só cria as próprias threads. Um comando que alguém mande o programa rodar nem começa, e não sobra nada vivo depois da rodada, do cancelamento ou do prazo. Sem isso, um comando que limpasse o próprio ambiente e trocasse de sessão continuava rodando depois que o servidor encerrava o programa.
+- **Não alcança outro processo.** Um sinal, uma prioridade ou um limite só valem para ele mesmo. Os do servidor e os do programa de outra conta são recusados.
+- **Não fecha arquivos.** Um programa preso ainda fecharia o `/state` e o `server.key` com `chmod`, e o servidor não subiria de novo. A mudança de permissão não tem efeito, e o programa recebe sucesso, porque também ajusta a dos próprios arquivos. Ao subir, o servidor ainda reabre para si o que encontrar fechado em `/state` e `/revocations`.
+
+O servidor testa isso antes da primeira chamada. Um processo preso tem que conseguir ler um arquivo do sistema e ser recusado no `server.key`. Não pode mudar a permissão de um arquivo do servidor, mandar um sinal a ele nem abrir outro processo. Se não for assim, **a conta não responde**. Nunca roda sem a proteção.
 
 Em volta disso:
 
 - O ambiente é uma lista fixa. Nada do ambiente do servidor passa.
 - O programa não descreve ao modelo a máquina em que roda.
-- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las.
+- As ferramentas do programa (terminal, arquivos, web, MCP e skills da pessoa) ficam desligadas por opções do PopOS, assim como os anexos por `@caminho`, que ele leria mesmo sem ferramentas. Essas opções não são a última palavra: o workspace da conta pode vencê-las ([abaixo](#o-que-o-workspace-da-conta-manda)).
 - O Codex sai se não conhecer uma das opções que recebe (`--strict-config`). Sem isso, uma chave que mudasse de nome numa versão nova seria ignorada em silêncio.
-- Antes de cada execução, a pasta da conta ChatGPT fica só com a credencial (`auth.json`) e o número que o Codex dá a si mesmo (`installation_id`). Um `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte.
+- Antes de cada execução, a pasta da conta fica só com a credencial (`.credentials.json` no Claude, `auth.json` no ChatGPT) e, no ChatGPT, o número que o Codex dá a si mesmo (`installation_id`). Um `settings.json`, `config.toml`, `AGENTS.md` ou `.env` deixado ali valeria na chamada seguinte.
 - O programa diz com que ferramentas começou. Se a lista não for exatamente a daquela chamada, a resposta é descartada antes de o modelo falar.
 - Cada processo tem limite de memória e prazo. Cancelar, remover a conta ou parar o servidor encerra o processo e tudo o que ele abriu, inclusive o que saiu do grupo dele.
 - A saída de cada programa é lida até 4 MB, como a resposta de uma API, mais o tamanho do que ele recebeu, porque o Codex repete a mensagem com as imagens. A leitura termina com o programa mesmo que outro processo segure a saída aberta.
@@ -104,17 +114,60 @@ A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landloc
 
 ## O que o workspace da conta manda
 
+O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração.
+
+### No ChatGPT
+
 Em contas ChatGPT Business, Enterprise e Edu, o Codex baixa da OpenAI a configuração que o workspace impõe, e ela vence as opções do servidor. Numa prova com o programa oficial, um hook e um destino de telemetria enviados assim passaram a valer. O hook é um comando que roda com o alcance do Codex, então leria a credencial, e a telemetria levaria a conversa a outro endereço.
 
 Por isso o servidor pergunta ao Codex o que está valendo (`config/read` com as camadas, e `configRequirements/read`) antes de entregar cada conversa:
 
 - Se algo além das opções do servidor tem conteúdo, ou se o workspace impõe requisitos, nada é enviado. A pessoa lê que o workspace dessa conta define como o Codex roda e que ela não pode ser usada aqui.
-- Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada.
+- Se o Codex não responde, nada é enviado e a conta continua como estava. O mesmo vale quando a própria configuração não pôde ser baixada, ou quando a resposta não traz as opções do servidor.
 - A mesma pergunta é feita no fim da entrada. Uma conta dessas é recusada ali, e o servidor sai dela.
 
-Um workspace que não manda nada funciona como uma conta pessoal. Se passar a mandar, a conta para na conversa seguinte.
+A pergunta sozinha não bastava. O Codex aplica a configuração ao baixá-la, antes de dizer que a recebeu. Com o programa oficial (0.172.0), um `chatgpt_base_url` mandado pelo workspace recebeu a credencial de acesso da conta na rodada e na entrada, embora a conta fosse recusada em seguida. Na entrada, um `openai_base_url` ou um provedor com catálogo próprio também recebeu, e um destino de telemetria recebeu registros.
 
-**Em aberto no Claude.** A Anthropic documenta o equivalente para Team e Enterprise ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)), que inclui hooks. O PopOS ainda não confere isso, e não foi provado como o Claude Code se comporta aqui com uma conta dessas. O Landlock continua valendo para o que um hook rodasse, mas a pasta da conta está dentro do alcance.
+Por isso o Codex só sai por um proxy do próprio servidor (`outlet.ts`), que leva a `auth.openai.com`, a `chatgpt.com` e aos nomes um nível abaixo dele (`gov.chatgpt.com`, mas não `a.b.chatgpt.com`), e recusa o resto. A OpenAI pode responder a um workspace num desses nomes: é ela que diz qual. Das 18 configurações tentadas na rodada e na entrada, nenhuma fez o programa procurar outro endereço. As que mudam o endereço ficaram nos testes. O proxy é uma opção que o programa segue, e não uma regra do kernel. Basta aqui porque nenhum comando do workspace roda, e a conta é recusada antes de o modelo falar.
+
+### No Claude
+
+**Decisão do dono, em 23/12/2026: contas Team e Enterprise entram e respondem, sem recusa por plano nem por configuração.** Quem administra o Claude de uma empresa pode mandar configuração ao Claude Code ([server-managed settings](https://code.claude.com/docs/en/server-managed-settings)). O programa a baixa e a aplica mesmo com as opções do PopOS que dispensam arquivos de configuração e o tráfego não essencial. O PopOS não pergunta se ela existe: o `claude doctor`, que diria, aplica antes o `env` do workspace, e com um proxy ali entregou a credencial.
+
+**O risco aceito.** O administrador da conta já responde por ela na Anthropic. Aqui ele passa a poder também:
+
+- **Ver a conversa e a credencial daquela conta**, inclusive o que um agente leu para responder. Um `ANTHROPIC_BASE_URL` ou um `HTTPS_PROXY` leva as duas a outro endereço, e um destino de telemetria leva as palavras.
+- **Responder no lugar do modelo**, pelo mesmo caminho. A resposta falsa pode pedir ferramentas, mas só as que a pessoa que pergunta já pode usar, com as mesmas conferências e aprovações.
+- **Impedir a conta de responder**, ou deixá-la lenta. Um proxy que não atende custou 30 segundos por rodada na prova.
+- **Fazer pedidos HTTP a partir do servidor**, com um hook do tipo `http`.
+
+As outras contas, o `server.key`, a senha do banco e o processo do servidor ficam fora do alcance dele. Quem não aceita isso usa uma conta pessoal ou uma chave de API.
+
+**O aviso.** Ao entrar com uma conta Team ou Enterprise, e na lista de contas, a tela diz que as regras do administrador podem valer ali, menos as que rodam comandos, e que ele pode ter acesso às conversas. O aviso não bloqueia nem pede confirmação. Ele se decide só pelo plano que o programa diz depois da entrada, e não afirma que há configuração ativa. Se o plano não puder ser lido, a conta entra sem o aviso. Para retirá-lo, basta apagar `ofCompany` em `src/shared/ai-accounts.ts` e os dois lugares que o usam.
+
+**O que foi provado** com o programa oficial (2.1.356), preso como na imagem e com um substituto da Anthropic nos endereços dela:
+
+- **Nenhum comando do workspace roda.** Hooks, `apiKeyHelper` e outros programas auxiliares falham ao começar, porque o programa não pode abrir outro processo. Sem a proteção, o mesmo hook leu o `server.key`, a credencial de outra conta e o ambiente do servidor, mandou sinais ao servidor e deixou processos vivos.
+- **Um hook que não roda não impede a resposta.** Uma regra da empresa escrita como comando, para auditar ou bloquear, não vale no PopOS. As escritas como configuração valem.
+- **Uma conta que só entra por `apiKeyHelper` não responde.** O agente diz que o provedor recusou.
+- **Só a credencial fica na pasta entre uma execução e outra.** Um `settings.json` ou um `env` no `.claude.json` deixado ali valeria nas chamadas seguintes, e é apagado antes de cada uma.
+
+**O que um hook `http` alcança.** O Landlock desta forma não cobre a rede. O pedido sai do contêiner do servidor e chega:
+
+- à internet e ao proxy que fica na frente do servidor, como qualquer programa;
+- à porta do próprio servidor, como um visitante sem sessão. As chaves de pessoa têm 256 bits e os códigos de entrada, 144, então não se adivinham. O limite de tentativas por endereço não vale contra ele, porque ali ele pode escrever o `X-Forwarded-For`;
+- ao endereço do banco, que não fala HTTP e pede uma senha que o programa não alcança.
+
+A rede de cada instalação só tem o servidor, o banco e o proxy, então outra instalação fica fora.
+
+**Entrar, sair e olhar a conta** não buscam a configuração:
+
+- `auth login` e `auth logout` rodam com o endereço da API apontado para uma porta da própria máquina em que ninguém escuta. Nenhum dos dois precisa dele, porque usam `claude.com` e `platform.claude.com`, e com outro endereço o programa pula a busca. Sem isso, a saída de uma conta Team mandava a credencial ao proxy do workspace.
+- `auth status` pede à Anthropic o perfil, os limites e a configuração, e renova uma entrada vencida. O servidor o roda sem saída nenhuma, com os proxies também apontados para o nada. Assim ele só lê a pasta, em cerca de 40 ms. É usado depois da entrada, para o nome do plano, e quando uma rodada diz que a entrada acabou.
+
+**Uma chamada por vez em cada conta Claude.** Duas renovariam a mesma entrada ao mesmo tempo: a prova viu as duas mandarem a mesma credencial de renovação, e a segunda pode chegar com ela já trocada.
+
+A configuração da máquina (`/etc/claude-code/managed-settings.json`) também vence as opções do servidor. Ela é de quem opera a instalação: a imagem não a traz, e o programa não escreve em `/etc`.
 
 ## As mesmas regras para as ferramentas
 
@@ -132,7 +185,8 @@ O custo é um processo por rodada. Manter um processo vivo durante a resposta se
 | --- | --- |
 | Limite do plano | O agente diz, com a hora em que renova quando o programa informa. Uma pergunta nova tenta outra vez, porque um limite pode ser de um modelo só |
 | Entrada que não vale mais | A conta fica "Precisa entrar de novo" |
-| O workspace da conta ChatGPT define como o Codex roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
+| A Anthropic falhou ao renovar a entrada | O agente diz que não houve resposta. A conta não muda, e a pergunta seguinte tenta de novo |
+| O workspace da conta ChatGPT define como o programa roda | O agente diz que a conta não pode ser usada aqui. Quem administra escolhe outra |
 | O programa foi encerrado antes de dizer se a conta está conectada | O agente diz que não houve resposta. A conta não muda |
 | Programa ausente ou host sem Landlock | O agente diz que o servidor não consegue executar o programa |
 | Conta removida | A escolha do agente fica, e ele para |
@@ -146,12 +200,16 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 
 ## Limites aceitos
 
-- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele.
-- Os processos têm o mesmo usuário. Antes do kernel 6.12 o Landlock não limita sinais, e o `setpriv` 2.41 não oferece esse limite. Um programa comprometido poderia encerrar o servidor, não lê-lo nem impedir que suba de novo.
-- O limite de processos é o do contêiner, dividido com o servidor. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
+- O Landlock desta forma cobre o conteúdo e os nomes dos arquivos, não a rede. O Codex segue o proxy do servidor porque foi pedido, não porque o kernel obriga. O programa alcança a rede do contêiner, inclusive o endereço do banco, mas não a senha dele ([acima](#no-claude)).
+- Quem administra o Claude de uma conta de empresa pode ver e desviar as conversas que passam por ela ([acima](#no-claude)).
+- O limite de processos é o do contêiner, dividido com o servidor. As threads do programa contam nele. A memória é conferida a cada segundo, e o programa é o primeiro que o kernel encerra quando falta.
 - O Codex 0.172.0 não tem opção, no pedido nem na configuração, para o tamanho máximo da resposta. O limite que o servidor pede aos outros provedores não chega a ele. Ficam o prazo, os 4 MB de saída e os limites do plano.
-- O Codex pode renovar a entrada antes de responder qualquer coisa. Encerrado no meio, perderia a nova depois de a OpenAI já ter invalidado a antiga. Por isso, ao cancelar, o servidor espera até 5 segundos para encerrá-lo nesse momento. Quem cancelou não espera. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
+- Os dois programas podem renovar a entrada no meio de uma chamada: antes de perguntar ao modelo ou quando o provedor a recusa na hora da pergunta (401). Encerrado aí, o programa perderia a nova depois de o provedor já ter invalidado a antiga. O Codex 0.172.0 não avisa que está renovando. Por isso, enquanto o modelo não começa a responder, e de novo quando a resposta cai e o programa pergunta outra vez, o servidor espera até 5 segundos para encerrá-lo. Quem cancelou não espera, mas o lugar da chamada, e a vez da conta, só ficam livres depois disso. Se a renovação levar mais que isso, a conta pode pedir nova entrada.
+- Uma chamada também pode acabar antes de a conversa ser entregue: alguém a cancela, ou a última conferência diz que ela não pode mais ir. O Claude Code já renova ao abrir, então só abre depois dessa conferência, e a conversa vai em seguida. O Codex precisa abrir antes dela, para dizer como está a conta. Ele também pergunta à OpenAI sobre a conta por si só e, se ela recusa a entrada, renova sem avisar. Fechar a entrada padrão não resolve: na prova, ele saiu em 3 ms e perdeu a renovação. Por isso, antes de encerrá-lo sem ter perguntado nada ao modelo, o servidor espera a resposta de `account/read`, que o Codex só dá depois dessa renovação. A espera também vai até 5 segundos.
 - Uma conta de workspace cuja entrada não vale mais pode aparecer como falha sem resposta, e não como "Precisa entrar de novo", porque o Codex falha antes ao baixar a configuração.
+- O Claude Code diz a mesma coisa de uma entrada que acabou e de uma que ele só não conseguiu renovar. Quando acabou, ele a apaga da pasta. Por isso o servidor só pede nova entrada depois de `auth status` dizer que não há ninguém ali.
+- Ao sair de uma conta Claude, o programa pede à Anthropic que encerre a entrada e termina bem mesmo quando ela falha. A credencial é apagada daqui de qualquer forma. A pessoa pode encerrar a sessão na conta dela, em [claude.ai](https://claude.ai/settings/claude-code).
+- Uma chamada por vez em cada conta Claude deixa a segunda pergunta esperando a primeira. Quem precisa de mais conecta outra conta ou usa uma chave de API.
 - Quem controla o processo do servidor alcança as credenciais. O isolamento protege o servidor do programa, não o contrário.
 
 ## O que foi descartado
@@ -160,6 +218,7 @@ As pastas das contas e o programa ficam fora da cópia. As contas voltam como "P
 - **Chamar a API com o token da assinatura.** As regras proíbem.
 - **Entrar com `claude setup-token`.** O PopOS receberia e guardaria a credencial.
 - **Levar o programa na imagem.** Pelo motivo acima.
+- **Recusar contas Claude de empresa**, por perguntar ao programa se há configuração ou por aceitar só os planos Pro e Max. Decisão do dono.
 - **Rodar sem proteção quando o host não a tem.** O segredo da instalação inteira ficaria ao alcance de um programa que lê texto de fora.
 
 ## Consequências

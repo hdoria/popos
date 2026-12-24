@@ -54,15 +54,24 @@ export const roundArgs = (home: string): string[] => [
 
 export const SIGN_OUT = ["logout", ...flags(SETTINGS)];
 
+// The names it asks: for the sign-in, and for the model. Some workspaces have
+// OpenAI answer at a name of theirs under chatgpt.com.
+export const ITS_NAMES = ["auth.openai.com", "chatgpt.com", "*.chatgpt.com"];
+
 // All it is started with: nothing of the server's own environment. The image
-// has no certificate authorities of the system's, so it is given Node's.
+// has no certificate authorities of the system's, so it is given Node's. `out`:
+// its way to its names, and to no other (outlet.ts).
 export const codexEnvironment = (o: {
   account: string;
   home: string;
+  out: string;
 }): Record<string, string> => ({
+  ALL_PROXY: o.out,
   CODEX_CA_CERTIFICATE: path.join(o.home, AUTHORITIES),
   CODEX_HOME: o.account,
   HOME: o.home,
+  HTTPS_PROXY: o.out,
+  HTTP_PROXY: o.out,
   LANG: "C.UTF-8",
   PATH: SYSTEM_PATH,
   TMPDIR: o.home,
@@ -161,6 +170,9 @@ const toolNames = (item: Message): unknown[] =>
 
 const WINDOWS = { fiveHour: 300, sevenDay: 10_080 } as const;
 
+// What it says of an answer as it comes, before any part of it is whole.
+const BEGUN = /^item\/(?:agentMessage|reasoning)\//u;
+
 // Reads what the app-server says once the call is asked; what `message` gives
 // ends it.
 export class CodexOutput {
@@ -173,6 +185,8 @@ export class CodexOutput {
   private whole = false;
   private usage: Quota | undefined;
   private until: number | undefined;
+  // The model has begun, and wasn't asked again since.
+  answering = false;
 
   constructor(tools: readonly { name: string }[]) {
     this.offered = new Set(tools.map((t) => t.name));
@@ -182,6 +196,9 @@ export class CodexOutput {
 
   message(message: Message): PlanAnswer | undefined {
     const params = isRecord(message.params) ? message.params : {};
+    if (BEGUN.test(String(message.method))) {
+      this.answering = true;
+    }
     switch (message.method) {
       case "rawResponseItem/completed": {
         return isRecord(params.item) ? this.item(params.item) : undefined;
@@ -202,6 +219,7 @@ export class CodexOutput {
       case "error": {
         if (params.willRetry === true && !this.whole) {
           // It asks the model again, from the start.
+          this.answering = false;
           this.text = "";
           this.calls.length = 0;
           return undefined;
@@ -250,12 +268,14 @@ export class CodexOutput {
         return this.given ? undefined : this.failed("unavailable");
       }
       case "reasoning": {
+        this.answering = true;
         return undefined;
       }
       case "message": {
         return item.role === "assistant" ? this.said(item) : undefined;
       }
       case "function_call": {
+        this.answering = true;
         if (!this.given) {
           return this.failed("unavailable");
         }
@@ -274,6 +294,7 @@ export class CodexOutput {
   }
 
   private said(item: Message): PlanAnswer | undefined {
+    this.answering = true;
     if (!this.given) {
       return this.failed("unavailable");
     }
@@ -350,15 +371,19 @@ export const hasPlan = (status: unknown): boolean | undefined =>
     ? status.authMethod === "chatgpt"
     : undefined;
 
-const isOurs = (layer: unknown): boolean =>
+// The options it is started with.
+const isGiven = (layer: unknown): boolean =>
+  isRecord(layer) && isRecord(layer.name) && layer.name.type === "sessionFlags";
+const isEmpty = (layer: unknown): boolean =>
   isRecord(layer) &&
-  ((isRecord(layer.name) && layer.name.type === "sessionFlags") ||
-    (isRecord(layer.config) && Object.keys(layer.config).length === 0));
+  isRecord(layer.config) &&
+  Object.keys(layer.config).length === 0;
 
 // How it runs is set by the options above, and by nobody else. Some workspaces
 // send their own, which count for more than those: commands to run, addresses
 // to report to, instructions. Asked for everything that set anything here, it
-// says whether someone else did. Undefined when it did not say.
+// says whether someone else did. Undefined when it did not say, as when those
+// options are not in what it says.
 export const CONFIG_READ = { includeLayers: true };
 export function isManaged(
   config: unknown,
@@ -373,7 +398,13 @@ export function isManaged(
     return undefined;
   }
   const layers: unknown[] = config.layers;
-  return required.requirements !== null || !layers.every(isOurs);
+  if (
+    required.requirements !== null ||
+    !layers.every((layer) => isGiven(layer) || isEmpty(layer))
+  ) {
+    return true;
+  }
+  return layers.some(isGiven) ? false : undefined;
 }
 
 // The plan, of what `account/read` says. Whose it is stays out.

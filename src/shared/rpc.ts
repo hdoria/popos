@@ -472,8 +472,9 @@ export interface Api {
   myAiAccounts: () => AiAccount[]
   // How this sign-in stands; null when it is no longer the account's. Only whoever started one knows its attempt.
   aiAccountSignIn: (p: { id: string; attempt: string }) => AiSignIn | null
-  // The code the provider's page gave: it goes to the provider's own program and is not kept.
-  finishAiAccount: (p: { id: string; attempt: string; code: string }) => void
+  // The code the provider's page gave: it goes to the provider's own program and is not kept. The plan it signed in to,
+  // if the program named one.
+  finishAiAccount: (p: { id: string; attempt: string; code: string }) => { plan?: string }
   // Whom an account answers. Everyone is only its own person's to choose.
   setAiAccountAudience: (p: { id: string; audience: AiAudience }) => void
   // Ends that sign-in alone. An account that never had one goes with it.
