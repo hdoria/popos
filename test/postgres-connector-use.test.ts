@@ -40,7 +40,10 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
-import { SERVICE_LIMITS } from "../src/shared/agent-service-tools";
+import {
+  SERVICE_LIMITS,
+  SERVICE_TOOLS,
+} from "../src/shared/agent-service-tools";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import type { AgentLimits } from "../src/shared/agents";
 import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
@@ -141,6 +144,11 @@ const propose = (
 // So many readings, each of something else.
 const readings = (length: number): Step[] =>
   Array.from({ length }, (_, i) => read({ q: `${i}` }));
+// The tools a call to the provider carried, by what each says of itself.
+const offered = (sent = ""): string[] =>
+  Object.values(SERVICE_TOOLS)
+    .filter((t) => sent.includes(JSON.stringify(t.description)))
+    .map((t) => t.name);
 const thoughtful: Step = async () => {
   await delay(3500);
   return { text: "Thought through" };
@@ -1145,6 +1153,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ...Array.from({ length: steps }, () => "service_read"),
         null,
       ]);
+      expect(offered(s.sent.at(-2))).toStrictEqual([
+        "service_propose",
+        "service_read",
+        "service_tools",
+      ]);
+      expect(offered(s.sent.at(-1))).toStrictEqual(["service_propose"]);
 
       await expect(d.ask(readings(steps + 1))).resolves.toMatchObject({
         reason: "incomplete",
@@ -1152,10 +1166,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(fake.calls).toHaveLength(steps * 2);
 
+      // Nor is there another try at a request that was not right.
+      await expect(
+        d.ask([...readings(steps), propose({})])
+      ).resolves.toMatchObject({ reason: "incomplete", status: "failed" });
+      expect(fake.calls).toHaveLength(steps * 3);
+
       // What it asks to change waits for the person, as ever.
       const { status } = await d.proposal([...readings(steps), propose()]);
       expect(status).toBe("pending");
-      expect(fake.calls).toHaveLength(steps * 3);
+      expect(fake.calls).toHaveLength(steps * 4);
     }, 60_000);
 
     it("goes on while the same reading brings something new, and ends once it doesn't", async () => {
