@@ -721,6 +721,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("has one sign-in at a time: one's own gives way to the next, another's doesn't", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const provider = "anthropic";
+      const elsewhere = L("core.ai.signInElsewhere");
+      await besideOwner(async () => {
+        const first = await accounts.connect(owner, {
+          name: "Claude Hugo",
+          provider,
+        });
+        const its = { attempt: first.signIn.attempt, id: first.id };
+        await s.waits(its.id, its.attempt);
+        await expect(
+          refusal(accounts.connect(member, { name: "Claude Lia", provider }))
+        ).resolves.toBe(elsewhere);
+        await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+        await s.waits(its.id, its.attempt);
+
+        const next = await accounts.connect(owner, {
+          name: "Claude Rui",
+          provider,
+        });
+        await expect(accounts.signInNow(owner, its)).resolves.toBeNull();
+        await expect(
+          s.give({ attempt: next.signIn.attempt, id: next.id }, `${GOOD}next`)
+        ).resolves.toBe("ok");
+
+        const theirs = await accounts.connect(member, {
+          name: "Claude Lia",
+          provider,
+        });
+        await expect(refusal(accounts.signIn(owner, next.id))).resolves.toBe(
+          elsewhere
+        );
+        await expect(
+          s.give(
+            { attempt: theirs.signIn.attempt, id: theirs.id },
+            `${GOOD}lia`,
+            member
+          )
+        ).resolves.toBe("ok");
+        await expect(refusal(accounts.signIn(owner, next.id))).resolves.toBe(
+          "ok"
+        );
+      });
+    }, 60_000);
+
+    it("starts one of two sign-ins asked for at once", async () => {
+      const s = await server();
+      await besideOwner(async () => {
+        const asked = [owner, member].map(
+          async (id, i) =>
+            await refusal(
+              s.ai.accounts.connect(id, {
+                name: `Claude ${i}`,
+                provider: "anthropic",
+              })
+            )
+        );
+        const said = await Promise.all(asked);
+        expect(said.toSorted()).toStrictEqual(
+          [L("core.ai.signInElsewhere"), "ok"].toSorted()
+        );
+      });
+      await expect(names(s)).resolves.toHaveLength(1);
+    }, 60_000);
+
     // The code to type at OpenAI's page would sign another person's plan in.
     it("shows Codex's code to the account's person alone", async () => {
       const s = await server();
@@ -843,6 +910,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(accounts.signIn(owner, id))).resolves.toBe(
         L("core.ai.accountBusy")
       );
+      await expect(
+        refusal(
+          accounts.connect(owner, { name: "Claude Rui", provider: "anthropic" })
+        )
+      ).resolves.toBe(L("core.ai.signInElsewhere"));
       first.go();
       await expect(first.finished).resolves.toBe("ok");
       await closed;

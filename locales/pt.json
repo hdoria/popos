@@ -1521,6 +1521,7 @@
   "core.ai.accountNameTaken": "Já existe uma conta chamada {name}. Escolha outro nome.",
   "core.ai.accountCode": "O código não foi aceito. Comece de novo para receber outro.",
   "core.ai.accountBusy": "Já há uma entrada em andamento nesta conta. Tente de novo em alguns minutos.",
+  "core.ai.signInElsewhere": "Há uma entrada em andamento em outra assinatura neste servidor. Tente de novo quando ela terminar, em até 10 minutos.",
   "core.ai.accountUnsure": "Não deu para confirmar a entrada, e a conta ficou como estava. Comece de novo.",
   "core.ai.accountPrivate": "A assinatura escolhida aqui não responde a você. Um administrador pode escolher outro modelo em Pessoas e papéis.",
   "core.ai.accountNotYours": "Só quem entrou nesta assinatura pode fazer isso.",

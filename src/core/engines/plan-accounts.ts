@@ -166,6 +166,8 @@ export class PlanAccounts {
   // Removed. An account's id is never used again.
   private readonly gone = new Set<string>();
   private readonly waiting: (() => void)[] = [];
+  // The last sign-out asked for. They run one at a time.
+  private leaving: Promise<void> = Promise.resolve();
   private calls = 0;
   private closed = false;
 
@@ -337,11 +339,16 @@ export class PlanAccounts {
   // ---------- signing in ----------
 
   // Starts a sign-in, in place of one still open for this account. What the
-  // account has stays in force until another sign-in is recorded.
+  // account has stays in force until another sign-in is recorded. It runs
+  // beside the calls, so it waits for those before it to be gone: whoever asks
+  // keeps two people from waiting for one another (ai-accounts.ts).
   signIn(of: PlanAccount, ends: SignInEnds): AiSignIn {
     const id = randomUUID();
     const folder = this.folders.apart(of.id, id);
     this.cancel(of.id);
+    const earlier = [...this.unsettled.keys()].map(
+      async ({ outcome }) => await outcome
+    );
     let give: Attempt["give"];
     // oxlint-disable-next-line promise/avoid-new -- the person gives it, or never does
     const code = new Promise<string>((resolve) => {
@@ -358,18 +365,24 @@ export class PlanAccounts {
     };
     this.attempts.set(of.id, attempt);
     this.unsettled.set(attempt, of.id);
-    attempt.outcome = this.signing(of, attempt, { code, ends });
+    attempt.outcome = this.signing(of, attempt, { code, earlier, ends });
     return attempt.now;
   }
 
   private async signing(
     of: PlanAccount,
     attempt: Attempt,
-    { code, ends }: { code: Promise<string>; ends: SignInEnds }
+    o: {
+      code: Promise<string>;
+      earlier: readonly Promise<unknown>[];
+      ends: SignInEnds;
+    }
   ): Promise<Outcome> {
+    const { code, ends } = o;
     const tell = (now: SignInState): void => {
       attempt.now = { attempt: attempt.now.attempt, ...now };
     };
+    await Promise.all(o.earlier);
     const made = await this.made(of, attempt, { code, tell });
     clearTimeout(attempt.timer);
     let outcome: Outcome;
@@ -464,7 +477,18 @@ export class PlanAccounts {
   }
 
   // A sign-in nobody keeps: ended with its provider too, when one was made.
+  // One at a time: removing several accounts would start as many programs.
   private async discard(of: PlanAccount, folder: string): Promise<void> {
+    const earlier = this.leaving;
+    const leave = async (): Promise<void> => {
+      await Promise.allSettled([earlier]);
+      await this.signOut(of, folder);
+    };
+    this.leaving = leave();
+    await this.leaving;
+  }
+
+  private async signOut(of: PlanAccount, folder: string): Promise<void> {
     const program = this.o.programs[of.provider];
     try {
       await access(path.join(folder, program.credential));

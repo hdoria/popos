@@ -20,6 +20,8 @@ No Grok também: a página é a da xAI, e a tela mostra o código que ela deve p
 
 A tentativa é da dona da conta, e só ela entra de novo. Outro administrador não vê a página, não a assume nem a cancela. Ele pode remover a conta.
 
+O servidor faz uma entrada por vez. Cada uma é um processo a mais, com o limite de memória de uma chamada, que dura enquanto a pessoa estiver na página do provedor. Contar a entrada nas vagas das chamadas deixaria os agentes com metade delas, ou sem nenhuma, por até 10 minutos. Quem começa outra entrada desiste da própria, cuja página pode ter sido fechada há tempo. A de outra pessoa não se interrompe: o pedido é recusado, e a tela diz para tentar depois. As saídas de conta também são uma por vez, e esperam na fila.
+
 Cada entrada é feita numa pasta à parte, no mesmo disco e com a mesma permissão. Ela só passa a valer com a gravação no banco: a troca da pasta é o último passo antes de confirmar a transação. Se a pessoa desiste, o prazo vence ou ela deixa de administrar a instalação antes da gravação, o servidor sai da entrada nova no provedor, apaga essa pasta e a conta segue como estava. Sem isso, a credencial de quem desistiu, talvez de outra pessoa, ficaria valendo sem registro. Se o servidor para no meio, a conta também segue como estava, mas ninguém sai da entrada nova no provedor: a pasta é só apagada, o mais tardar no próximo início, quando sai toda pasta que o banco não conhece.
 
 Se a gravação falha, o servidor relê o banco antes de desfazer, porque ele pode ter gravado e só a resposta ter se perdido. Gravada, a entrada nova vale. Se nem reler dá, as duas pastas ficam, a tela diz que falhou, e o próximo início fica com a que o banco conhece.
