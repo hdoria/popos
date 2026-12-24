@@ -1816,7 +1816,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const before = s.calls.length;
         await send(boss, dm, "What is next?");
         const next = await called(before + 1);
-        expect(next.sent).toContain("Channels you proposed");
+        expect(next.sent).toContain("What you proposed");
         expect(next.sent).not.toContain("#undefined");
         next.answer(text("Nothing"));
         await s.settle();
