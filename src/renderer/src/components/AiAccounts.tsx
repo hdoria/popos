@@ -1,13 +1,13 @@
 // The subscriptions of an installation (docs/adr/0012), beside its providers'
 // keys (AiProviders.tsx): each account by the name it was given, whose it is,
-// whom it answers, how it stands, what is left of its plan, signing in again
-// and removing it. Only its own person signs in to it or lets it answer
-// everyone, while they run the installation. After that they still see and
-// remove theirs.
-import { useEffect, useId, useState } from "react";
+// whom it answers, how it stands, what is left of its plan, signing in again,
+// renaming and removing it. Only its own person signs in to it or lets it
+// answer everyone, while they run the installation. After that they still see,
+// rename and remove theirs.
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { ofCompany, PLANS } from "../../../shared/ai-accounts";
+import { ACCOUNT_NAME, ofCompany, PLANS } from "../../../shared/ai-accounts";
 import type {
   AiAccount,
   AiAudience,
@@ -157,6 +157,85 @@ function Audience({
   );
 }
 
+// Another name, typed where the name was. The server's refusal shows beside it.
+function Rename({
+  account: a,
+  onDone,
+}: {
+  account: AiAccount;
+  onDone: () => void;
+}): ReactNode {
+  const said = useId();
+  const [name, setName] = useState(a.name);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await call("renameAiAccount", { id: a.id, name: name.trim() });
+      onDone();
+    } catch (error) {
+      setRefusal(message(error));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="ai-accounts__rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save().catch(failed);
+      }}
+    >
+      <input
+        aria-describedby={refusal === null ? undefined : said}
+        aria-invalid={refusal !== null}
+        aria-label={L("ui.aiAccounts.newName", { name: a.name })}
+        autoComplete="off"
+        autoFocus
+        maxLength={ACCOUNT_NAME.max}
+        readOnly={busy}
+        onChange={(e) => {
+          setName(e.target.value);
+          setRefusal(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            // A save already sent goes through: leaving now would hide it.
+            if (!busy) {
+              onDone();
+            }
+          }
+        }}
+        type="text"
+        value={name}
+      />
+      <button
+        className="btn btn--primary btn--sm"
+        disabled={busy || name.trim() === ""}
+        type="submit"
+      >
+        {L("ui.pages.save")}
+      </button>
+      <button
+        className="btn btn--ghost btn--sm"
+        disabled={busy}
+        onClick={onDone}
+        type="button"
+      >
+        {L("ui.dialogs.cancel")}
+      </button>
+      {refusal !== null && (
+        <span className="note note--error small" id={said} role="alert">
+          {refusal}
+        </span>
+      )}
+    </form>
+  );
+}
+
 // `onSignIn`: left out for whoever no longer runs the installation.
 function Account({
   account: a,
@@ -166,6 +245,9 @@ function Account({
   onSignIn?: (signIn: AiSignIn) => void;
 }): ReactNode {
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // Back on the button once the name is no longer being typed.
+  const back = useRef(false);
   const run = async (work: () => Promise<unknown>): Promise<void> => {
     setBusy(true);
     try {
@@ -220,7 +302,17 @@ function Account({
   return (
     <div className="table__row people-roles__role-row" data-account={a.name}>
       <div className="person-row__who grow">
-        <strong>{a.name}</strong>
+        {renaming ? (
+          <Rename
+            account={a}
+            onDone={() => {
+              back.current = true;
+              setRenaming(false);
+            }}
+          />
+        ) : (
+          <strong>{a.name}</strong>
+        )}
         <span className="muted small">{details}</span>
         {usageOf(a).map((line) => (
           <span className="muted small" key={line}>
@@ -254,6 +346,25 @@ function Account({
             type="button"
           >
             {L("ui.aiAccounts.signIn")}
+            {named}
+          </button>
+        )}
+        {!renaming && (
+          <button
+            className="btn btn--ghost btn--sm"
+            disabled={busy}
+            onClick={() => {
+              setRenaming(true);
+            }}
+            ref={(button) => {
+              if (button !== null && back.current) {
+                back.current = false;
+                button.focus();
+              }
+            }}
+            type="button"
+          >
+            {L("ui.aiAccounts.rename")}
             {named}
           </button>
         )}

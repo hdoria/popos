@@ -36,6 +36,7 @@ import {
 
 import { PlanAccounts } from "../src/core/engines/plan-accounts";
 import { PlanFolders } from "../src/core/engines/plan-folders";
+import { ADMINISTRATION_LOCK } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { openAccounts } from "../src/core/postgres/ai-accounts";
 import { PostgresAiConnections } from "../src/core/postgres/ai-connections";
@@ -548,6 +549,138 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const belongsTo = async (whose: string): Promise<void> => {
       await sql.query("UPDATE ai_accounts SET owner = $1", [whose]);
     };
+
+    it("renames an account for whoever may remove it, to a name no other account has", async () => {
+      const s = await server();
+      const { accounts } = s.ai;
+      const hugo = await s.connect("Claude Hugo");
+      const popcode = await s.connect("Claude Popcode");
+      const rename = async (name: unknown, id = hugo, by: string = owner) =>
+        await refusal(accounts.rename(by, { id, name }));
+
+      await expect(rename("  Claude   de Hugo ")).resolves.toBe("ok");
+      await expect(rename("claude de hugo")).resolves.toBe("ok");
+      await expect(rename("claude de hugo")).resolves.toBe("ok");
+      await expect(names(s)).resolves.toStrictEqual([
+        "claude de hugo",
+        "Claude Popcode",
+      ]);
+      await expect(rename("CLAUDE POPCODE")).resolves.toBe(
+        L("core.ai.accountNameTaken", { name: "CLAUDE POPCODE" })
+      );
+      await expect(
+        accounts.rename(owner, { id: hugo, name: "claude popcode" })
+      ).rejects.toMatchObject({ code: "name-taken" });
+      for (const name of ["  ", "x".repeat(41), "a\u0007b", 7]) {
+        await expect(rename(name)).resolves.toBe(
+          L("core.ai.accountName", { max: 40 })
+        );
+      }
+      await expect(
+        rename("Elsewhere", "00000000-0000-4000-8000-000000000000")
+      ).resolves.toBe("changed");
+
+      // A member renames their own alone, and never to a name they can't see.
+      await sql.query("UPDATE ai_accounts SET owner = $1 WHERE id = $2", [
+        member,
+        popcode,
+      ]);
+      await expect(rename("Mine", hugo, member)).resolves.toBe("not-allowed");
+      await expect(rename("Claude de Hugo", popcode, member)).resolves.toBe(
+        L("core.ai.accountNameTaken", { name: "Claude de Hugo" })
+      );
+      await expect(rename("Claude da Maria", popcode, member)).resolves.toBe(
+        "ok"
+      );
+      await expect(accounts.mine(member)).resolves.toMatchObject([
+        { id: popcode, name: "Claude da Maria" },
+      ]);
+
+      // Suspended, they rename nothing, not even their own.
+      await sql.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+        member,
+      ]);
+      try {
+        await expect(
+          rename("Claude Suspenso", popcode, member)
+        ).resolves.not.toBe("ok");
+      } finally {
+        await sql.query("UPDATE people SET suspended_at = NULL WHERE id = $1", [
+          member,
+        ]);
+      }
+
+      // One nobody ever signed in to changes name without a line of its own.
+      const started = await accounts.connect(owner, {
+        name: "Claude Sem Entrada",
+        provider: "anthropic",
+      });
+      await expect(rename("Claude Ainda Sem", started.id)).resolves.toBe("ok");
+      await accounts.cancel(owner, {
+        attempt: started.signIn.attempt,
+        id: started.id,
+      });
+
+      // The name and its line in the history go together, or neither.
+      await sql.query("ALTER TABLE activity RENAME TO activity_away");
+      try {
+        await expect(
+          accounts.rename(owner, { id: hugo, name: "Claude Novo" })
+        ).rejects.toThrow('relation "activity" does not exist');
+      } finally {
+        await sql.query("ALTER TABLE activity_away RENAME TO activity");
+      }
+      await expect(names(s)).resolves.toStrictEqual([
+        "claude de hugo",
+        "Claude da Maria",
+      ]);
+
+      const history = await new PostgresTeamHistory(s.pool).activity(owner);
+      expect(
+        history
+          .filter((e) => e.kind === "ai.account_renamed")
+          .map((e) => [e.detail?.was, e.detail?.name].join(" > "))
+          .toSorted()
+      ).toStrictEqual([
+        "Claude Hugo > Claude de Hugo",
+        "Claude Popcode > Claude da Maria",
+        "Claude de Hugo > claude de hugo",
+      ]);
+    }, 60_000);
+
+    it("asks who may rename an account when the name is written, not before", async () => {
+      const s = await server();
+      const id = await s.connect("Claude Hugo");
+      await sql.query("UPDATE ai_accounts SET owner = $1", [member]);
+      const holder = await sql.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock($1)", [
+          ADMINISTRATION_LOCK,
+        ]);
+        await holder.query("UPDATE people SET suspended_at = 1 WHERE id = $1", [
+          member,
+        ]);
+        const renamed = refusal(
+          s.ai.accounts.rename(member, { id, name: "Claude Atrasado" })
+        );
+        await vi.waitFor(async () => {
+          const { rowCount } = await sql.query(
+            "SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          expect(rowCount).toBe(1);
+        });
+        await holder.query("COMMIT");
+        await expect(renamed).resolves.not.toBe("ok");
+        await expect(names(s)).resolves.toStrictEqual(["Claude Hugo"]);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await sql.query("UPDATE people SET suspended_at = NULL WHERE id = $1", [
+          member,
+        ]);
+      }
+    }, 60_000);
 
     it("leaves a sign-in to the account's person", async () => {
       const s = await server();

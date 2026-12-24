@@ -26,6 +26,7 @@ import type { KeyProvider } from "../../../shared/ai-providers";
 import { L } from "../../../shared/lang";
 import { ENGINE_LOGOS } from "../engine-logos";
 import { call } from "../rpc";
+import { Refused } from "../rpc-errors";
 import { toast, useStore, youPerson } from "../store";
 import { KeyForm, keyTitle } from "./AiKeyDialog";
 import { message } from "./Invite";
@@ -132,10 +133,8 @@ function namesFor(
   ];
 }
 
-// The server says a name is taken with the name in it, in any language, and no
-// other refusal of a new account names it.
-const takenName = (error: unknown, name: string): boolean =>
-  message(error).includes(name);
+const nameTaken = (error: unknown): boolean =>
+  error instanceof Refused && error.code === "name-taken";
 
 // A new account under the first of the names no one has.
 async function connectAs(
@@ -148,7 +147,7 @@ async function connectAs(
     return await call("connectAiAccount", { name, provider });
   } catch (error) {
     const [next, ...after] = rest;
-    if (next === undefined || !takenName(error, name)) {
+    if (next === undefined || !nameTaken(error)) {
       throw error;
     }
     return await connectAs(provider, [next, ...after], trying);
