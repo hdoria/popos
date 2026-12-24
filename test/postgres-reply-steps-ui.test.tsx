@@ -1,5 +1,6 @@
-// The line over the field while an agent works (components/PostgresAgents.tsx): what it went to read, in the page's own
-// words, and "writing" where the server says nothing, or something this page doesn't know.
+// An agent at work, at the end of the conversation or thread where its answer will be (components/ReplyRows.tsx): its
+// face and name, what it is doing in the page's own words, and "thinking" where the server says nothing, or something
+// this page doesn't know. Over the field, only what goes on in a thread that isn't open.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,28 +63,56 @@ const { agentNews, setAgentAccess } =
   await import("../src/renderer/src/postgres-agents");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
+const { ReplyRows } = await import("../src/renderer/src/components/ReplyRows");
 
 const reply = (more: object = {}): AgentReplyView => ({
   agentId: "a1",
   conversationId: "dm",
-  createdAt: 1,
+  createdAt: Date.now(),
   id: "r1",
   requestId: "m1",
   status: "running",
   ...more,
 });
-const line = (): string =>
+const row = (within = "#list"): Element | null =>
+  document.querySelector(`${within} .msg`);
+const doing = (): string =>
+  row()?.querySelector(".steps__now")?.textContent ?? "";
+const heard = (): string =>
+  row()?.querySelector('[role="status"]')?.textContent ?? "";
+const over = (): string =>
   document.querySelector(".agent-status__line")?.textContent ?? "";
 
-const hears = async (next: AgentReplyView): Promise<void> => {
+const hears = async (...next: AgentReplyView[]): Promise<void> => {
   await act(async () => {
-    agentNews({ conversationId: "dm", replies: [next], type: "agent_replies" });
+    agentNews({ conversationId: "dm", replies: next, type: "agent_replies" });
     await Promise.resolve();
   });
 };
 
-describe("what an agent is doing, over the field", () => {
+describe("an agent at work, where its answer will be", () => {
   let root: ReturnType<typeof createRoot>;
+  const show = async (openThread?: string): Promise<void> => {
+    await act(async () => {
+      root.render(
+        <>
+          <div id="list">
+            <ReplyRows conversationId="dm" threadId={undefined} />
+          </div>
+          <AgentReplyStatus
+            conversationId="dm"
+            {...(openThread === undefined ? {} : { openThread })}
+          />
+          <div id="thread">
+            {openThread !== undefined && (
+              <ReplyRows conversationId="dm" threadId={openThread} />
+            )}
+          </div>
+        </>
+      );
+      await Promise.resolve();
+    });
+  };
 
   beforeEach(async () => {
     setServed({
@@ -96,10 +125,7 @@ describe("what an agent is doing, over the field", () => {
       throw new Error("No root");
     }
     root = createRoot(at);
-    await act(async () => {
-      root.render(<AgentReplyStatus conversationId="dm" />);
-      await Promise.resolve();
-    });
+    await show();
   });
 
   afterEach(() => {
@@ -111,31 +137,101 @@ describe("what an agent is doing, over the field", () => {
     setLang("en");
   });
 
-  it.each([
-    ["en", "wiki", "Desk is reading the wiki."],
-    ["en", "documents", "Desk is reading documents."],
-    ["en", "skills", "Desk is reading a skill."],
-    ["en", "memories", "Desk is looking through memories."],
-    ["en", "threads", "Desk is reading earlier threads."],
-    ["pt", "documents", "Desk está lendo documentos."],
-    ["tr", "documents", "Desk belgeleri okuyor."],
-  ] as const)("says in %s that it reads %s", async (lang, kind, words) => {
-    setLang(lang);
-    await hears(reply({ step: { kind } }));
-    expect(line()).toBe(words);
+  it("shows whose answer it is, for how long, and nothing over the field", async () => {
+    await hears(reply({ createdAt: Date.now() - 12_300 }));
+    expect(row()?.querySelector(".avatar.is-busy")).not.toBeNull();
+    expect(row()?.querySelector(".msg__author")?.textContent).toBe("Desk");
+    expect(doing()).toBe(L("ui.conversation.thinking"));
+    expect(row()?.querySelector(".steps__elapsed")?.textContent).toMatch(
+      /^1[2-9]s$/u
+    );
+    expect(document.querySelector(".agent-status")).toBeNull();
+    // A server that doesn't take the stop.
+    expect(row()?.querySelector("button")).toBeNull();
   });
 
-  it("names the service in use, and keeps to writing for anything it doesn't know", async () => {
-    const writing = L("ui.postgresAgents.writing", { name: "Desk" });
-    expect(line()).toBe(writing);
+  it.each([
+    ["en", "wiki", "Reading the wiki", "Desk is reading the wiki."],
+    ["en", "documents", "Reading documents", "Desk is reading documents."],
+    ["en", "skills", "Reading a skill", "Desk is reading a skill."],
+    [
+      "en",
+      "memories",
+      "Looking through memories",
+      "Desk is looking through memories.",
+    ],
+    [
+      "en",
+      "threads",
+      "Reading earlier threads",
+      "Desk is reading earlier threads.",
+    ],
+    ["pt", "documents", "Lendo documentos", "Desk está lendo documentos."],
+    ["tr", "documents", "Belgeleri okuyor", "Desk belgeleri okuyor."],
+  ] as const)(
+    "says in %s that it reads %s, with its name for a screen reader",
+    async (lang, kind, words, sentence) => {
+      setLang(lang);
+      await hears(reply({ step: { kind } }));
+      expect(doing()).toBe(words);
+      expect(heard()).toBe(sentence);
+    }
+  );
+
+  it("names the service in use, and keeps to thinking for anything it doesn't know", async () => {
     await hears(
       reply({ step: { kind: "service", name: "{name} <b>CRM</b>" } })
     );
-    expect(line()).toBe("Desk is using {name} <b>CRM</b>.");
+    expect(doing()).toBe("Using {name} <b>CRM</b>");
+    expect(heard()).toBe("Desk is using {name} <b>CRM</b>.");
     await hears(reply({ step: { kind: "toString" } }));
-    expect(line()).toBe(writing);
+    expect(doing()).toBe(L("ui.conversation.thinking"));
+    expect(heard()).toBe(L("ui.postgresAgents.writing", { name: "Desk" }));
     // Whatever it was doing, the answer that ended says nothing here.
     await hears(reply({ status: "done", step: { kind: "wiki" } }));
+    expect(row()).toBeNull();
     expect(document.querySelector(".agent-status")).toBeNull();
+  });
+
+  it("says who waits in the queue and who may stay quiet, whoever was asked first ahead", async () => {
+    await hears(
+      reply({ id: "r3", picked: "lead", reading: true }),
+      reply({ id: "r2", status: "pending" }),
+      reply()
+    );
+    expect(
+      [...document.querySelectorAll("#list .steps__now")].map(
+        (e) => e.textContent
+      )
+    ).toStrictEqual([
+      L("ui.conversation.thinking"),
+      L("ui.replyRows.queued"),
+      L("ui.replyRows.considering"),
+    ]);
+  });
+
+  it("stays in the thread where it answers, and over the field only while that thread isn't open", async () => {
+    await hears(reply({ threadId: "t1" }));
+    expect(row()).toBeNull();
+    expect(over()).toBe(L("ui.postgresAgents.writing", { name: "Desk" }));
+    await show("t2");
+    expect(row("#thread")).toBeNull();
+    expect(over()).not.toBe("");
+    await show("t1");
+    expect(row()).toBeNull();
+    expect(row("#thread")).not.toBeNull();
+    expect(over()).toBe("");
+  });
+
+  it("goes when the server can't answer any more", async () => {
+    expect(row()).not.toBeNull();
+    await act(async () => {
+      agentNews({
+        access: { manage: false, service: "unavailable" },
+        type: "agent_access",
+      });
+      await Promise.resolve();
+    });
+    expect(row()).toBeNull();
   });
 });

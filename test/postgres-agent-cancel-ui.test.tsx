@@ -1,5 +1,5 @@
-// Stopping a reply over the field on PostgreSQL (components/PostgresAgents.tsx): a reply waiting or being written has a
-// stop button that calls cancelAgentReply with its id; the line stays until the server's news says it is cancelled,
+// Stopping a reply from its row in the conversation on PostgreSQL (components/ReplyRows.tsx): a reply waiting or being
+// written has a stop button that calls cancelAgentReply with its id; the row stays until the server's news says it is cancelled,
 // and then goes. A refusal is said, and nothing else changes. No button where the server doesn't take the method, and
 // none on a reply that ended.
 import { parseHTML } from 'linkedom'
@@ -37,13 +37,16 @@ const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
+const { ReplyRows } = await import('../src/renderer/src/components/ReplyRows')
+// The end of the conversation, and what is over its field.
+const page = <><ReplyRows conversationId="dm" threadId={undefined} /><AgentReplyStatus conversationId="dm" /></>
 
 const reply = (id: string, status: ReplyStatus): AgentReplyView => ({ id, agentId: 'a1', conversationId: 'dm', requestId: `m-${id}`, status, createdAt: 1 })
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 const stopButtons = (): HTMLButtonElement[] => [...document.querySelectorAll(`button[aria-label="${L('ui.postgresAgents.cancelReply')}"]`)] as HTMLButtonElement[]
 const click = (b: Element): Promise<void> => act(async () => void b.dispatchEvent(new window.Event('click', { bubbles: true })))
 
-describe('stopping a reply over the field on PostgreSQL', () => {
+describe('stopping a reply from its row on PostgreSQL', () => {
   let root: ReturnType<typeof createRoot>
   const serve = (methods: Method[]): void => setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentReplies', ...methods] } })
   beforeEach(() => {
@@ -60,35 +63,35 @@ describe('stopping a reply over the field on PostgreSQL', () => {
     setAgentAccess(undefined)
   })
 
-  it('stops a waiting or running reply by its id, and the line goes once the server says it is cancelled', async () => {
+  it('stops a waiting or running reply by its id, and the row goes once the server says it is cancelled', async () => {
     stored = [reply('r2', 'pending'), reply('r1', 'running')]
-    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await act(async () => root.render(page))
     await flush()
-    expect(document.querySelectorAll('.agent-status__line')).toHaveLength(2)
-    const [first, second] = stopButtons()
-    expect(second).toBeDefined()
-    await click(first!)
+    expect(document.querySelectorAll('.reply-rows .msg')).toHaveLength(2)
+    // The latest comes last, as in the conversation.
+    const [, latest] = stopButtons()
+    await click(latest!)
     await flush()
     expect(calls.filter((c) => c.method === 'cancelAgentReply')).toEqual([{ method: 'cancelAgentReply', params: { id: 'r2' } }])
     // Nothing changes on the page until the server's news.
-    expect(document.querySelectorAll('.agent-status__line')).toHaveLength(2)
+    expect(document.querySelectorAll('.reply-rows .msg')).toHaveLength(2)
     await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply('r2', 'cancelled'), reply('r1', 'running')] }))
-    expect(document.querySelectorAll('.agent-status__line')).toHaveLength(1)
-    expect(document.querySelector('.agent-status')?.textContent).toContain('Desk')
+    expect(document.querySelectorAll('.reply-rows .msg')).toHaveLength(1)
+    expect(document.querySelector('.reply-rows')?.textContent).toContain('Desk')
     await act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies: [reply('r1', 'cancelled'), reply('r2', 'cancelled')] }))
-    expect(document.querySelector('.agent-status')).toBeNull()
+    expect(document.querySelector('.reply-rows .msg')).toBeNull()
     expect(toasts).toEqual([])
   })
 
-  it('says a refusal and keeps the line, and offers no stop where it cannot be asked', async () => {
+  it('says a refusal and keeps the row, and offers no stop where it cannot be asked', async () => {
     refuse = 'That agent is not available.'
     stored = [reply('r1', 'running')]
-    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await act(async () => root.render(page))
     await flush()
     await click(stopButtons()[0]!)
     await flush()
     expect(toasts).toEqual(['That agent is not available.'])
-    expect(document.querySelectorAll('.agent-status__line')).toHaveLength(1)
+    expect(document.querySelectorAll('.reply-rows .msg')).toHaveLength(1)
     expect(stopButtons()[0]?.disabled).toBe(false)
 
     // A reply that ended has no stop, only the dismiss of its note.
@@ -100,9 +103,9 @@ describe('stopping a reply over the field on PostgreSQL', () => {
     serve([])
     root = createRoot(document.getElementById('root')!)
     stored = [reply('r3', 'pending')]
-    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await act(async () => root.render(page))
     await flush()
-    expect(document.querySelector('.agent-status')?.textContent).toContain(L('ui.postgresAgents.queued', { name: 'Desk' }))
+    expect(document.querySelector('.reply-rows')?.textContent).toContain(L('ui.postgresAgents.queued', { name: 'Desk' }))
     expect(stopButtons()).toHaveLength(0)
   })
 })

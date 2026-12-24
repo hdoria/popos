@@ -178,6 +178,7 @@ import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { ReplyRows } from './ReplyRows'
 import { useAgentsOff } from '../agents-off'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
 
@@ -459,7 +460,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         ) : (
           <>
           {dmAgent && <AgentInTest agent={dmAgent} />}
-          <AgentReplyStatus conversationId={id} {...(dmAgent ? { dmAgent } : {})} />
+          <AgentReplyStatus conversationId={id} openThread={thread} {...(dmAgent ? { dmAgent } : {})} />
           <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly && serves('saveAgent') ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && (
             <>
               <TeamWorkStrip agent={dmAgent} />
@@ -872,6 +873,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
         return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
+      <ReplyRows conversationId={conversationId} threadId={rootId} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>

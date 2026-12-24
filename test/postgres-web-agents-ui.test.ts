@@ -327,7 +327,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Lia está escrevendo a resposta.').waitFor()
     writeFileSync(join(data, 'allow-reply'), '')
     await member.getByText('Resposta simulada para: Oi Lia, me responde devagar').waitFor()
-    await member.locator('.agent-status').waitFor({ state: 'detached' })
+    await member.locator('.reply-rows .msg').waitFor({ state: 'detached' })
     expect(await fits(member)).toBe(true)
     await shot(member, 'member-dm-answered-390')
 

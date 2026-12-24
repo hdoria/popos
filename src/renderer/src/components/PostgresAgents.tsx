@@ -17,6 +17,7 @@ import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
 import { loadAgentReplies, useAgentAccess, useAgentReplies } from '../postgres-agents'
 import { call } from '../rpc'
+import { useReplyStop } from '../reply-stop'
 import { onPostgres, serves } from '../served'
 import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { AgentAiField } from './AgentAi'
@@ -217,8 +218,8 @@ function doing(name: string, step?: ReplyStep): string {
   return L(step !== undefined && Object.hasOwn(STEP_KEYS, step.kind) ? STEP_KEYS[step.kind] : 'ui.postgresAgents.writing', { name })
 }
 
-// What the line over the field says of one reply, and how it reads.
-function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
+// What the line over the field says of one reply, and how it reads. A screen reader hears the same from its row.
+export function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
   // It may have nothing to add: nobody asked it.
   if (r.picked && (r.status === 'pending' || r.status === 'running')) {
     return { text: L('ui.channelAnswers.considering', { name }), tone: r.status === 'pending' ? 'wait' : 'work' }
@@ -233,9 +234,9 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
   return undefined
 }
 
-// Over the field: replies in progress and what the person can do with the latest request. An agent's DM
+// Over the field: replies in progress in a thread that isn't open, and what the person can do with the latest request. An agent's DM
 // without an AI service, or while agents are paused, says that the message is kept and no answer will come.
-export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: string; dmAgent?: Agent }): ReactNode {
+export function AgentReplyStatus({ conversationId, dmAgent, openThread }: { conversationId: string; dmAgent?: Agent; openThread?: string }): ReactNode {
   const access = useAgentAccess()
   const replies = useAgentReplies(conversationId)
   // One read for both the pending replies and decisions, including decisions made before
@@ -254,7 +255,7 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     <>
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
-      <ReplyLines replies={replies.filter((r) => !r.leadOut)} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
+      <ReplyLines replies={replies.filter((r) => !r.leadOut)} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} openThread={openThread} />
       {access.service === 'available' && !paused && <LeadOut because={FAILURE_KEYS} reply={replies.find((r) => r.leadOut)} />}
     </>
   )
@@ -335,24 +336,11 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
   )
 }
 
-function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReplyView[]; offline: boolean; paused: boolean; dmAgent?: Agent }): ReactNode {
+function ReplyLines({ replies, offline, paused, dmAgent, openThread }: { replies: AgentReplyView[]; offline: boolean; paused: boolean; dmAgent?: Agent; openThread?: string }): ReactNode {
   const names = useStore((s) => s.agents)
   const [closed, setClosed] = useState<string | null>(null)
-  // Stops asked of the server and not yet answered: the button waits, and the line stays until the server's news.
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
+  const { stop, stopping } = useReplyStop()
   const canStop = serves('cancelAgentReply')
-  const stop = (id: string): void => {
-    setStopping((s) => new Set(s).add(id))
-    call('cancelAgentReply', { id })
-      .catch((e: unknown) => toast(message(e)))
-      .finally(() =>
-        setStopping((s) => {
-          const next = new Set(s)
-          next.delete(id)
-          return next
-        })
-      )
-  }
   if (offline || paused) {
     // In a channel, only for whoever has a reply that the pause stopped there: the sidebar tells everyone.
     if (!dmAgent && (offline || !replies.some((r) => r.requestId === replies[0]?.requestId && canAttempt(r)))) return null
@@ -365,7 +353,8 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
     )
   }
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
-  const open = replies.filter((r) => r.status === 'pending' || r.status === 'running')
+  // One shows as a row where its answer will be (ReplyRows.tsx). Here, only those of a thread that isn't on screen.
+  const open = replies.filter((r) => (r.status === 'pending' || r.status === 'running') && r.threadId !== undefined && r.threadId !== openThread)
   // A lead still reading takes no one's place: it may end without a word, and what was asked before it keeps its line.
   const last = replies.find((r) => r.reading === undefined)
   // One message may have called several agents. The server returns the latest attempt for each.
