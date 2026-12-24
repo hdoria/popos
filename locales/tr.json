@@ -6931,6 +6931,8 @@
   "ui.channelAnswers.mention": "Yalnızca bahsedilen",
   "ui.channelAnswers.mentionAbout": "@ olmadan hiçbir ajan yanıt vermez.",
   "ui.channelAnswers.noAgents": "Bir lider seçmek için önce kanala bir ajan ekleyin.",
+  "ui.channelAnswers.out": "@ içermeyen bir mesajda bu olduğunda kimseye haber verilmez. Lider, kanalın ayarlarından değiştirilir.",
+  "ui.channelAnswers.outPrivate": "{name} buradaki birine yanıt vermedi: onun için seçilen abonelik herkese hizmet vermiyor.",
   "ui.channelAnswers.title": "Kimseden bahsedilmediğinde kim yanıt verir",
   "ui.channelAnswers.undecided": "Henüz kimse seçim yapmadı. Varsayılan olarak kanalın tek ajanı, kurulumda tek başına olan kişiye yanıt verir. Ekipte yalnızca bahsedilen yanıt verir.",
   "ui.channelAnswers.unseen": "Erişiminiz olmayan bir ajan",

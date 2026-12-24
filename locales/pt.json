@@ -11673,6 +11673,8 @@
   "ui.channelAnswers.mention": "Só quem for marcado",
   "ui.channelAnswers.mentionAbout": "Sem um @, nenhum agente responde.",
   "ui.channelAnswers.noAgents": "Para ter um líder, coloque antes um agente no canal.",
+  "ui.channelAnswers.out": "Ninguém é avisado quando isso acontece com uma mensagem sem @. O líder se troca nas configurações do canal.",
+  "ui.channelAnswers.outPrivate": "{name} não respondeu a alguém daqui: a assinatura escolhida para ele não atende todo mundo.",
   "ui.channelAnswers.title": "Quem responde quando ninguém é marcado",
   "ui.channelAnswers.undecided": "Ninguém escolheu ainda. Pelo padrão, o único agente do canal responde a quem está sozinho na instalação. Em equipe, só responde quem for marcado.",
   "ui.channelAnswers.unseen": "Um agente a que você não tem acesso",

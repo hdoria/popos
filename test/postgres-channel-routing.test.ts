@@ -101,6 +101,10 @@ const as = async (page: Page, id: string): Promise<Conversation> => {
   return conversation;
 };
 
+// The replies in a conversation, as that page may follow them.
+const views = async (page: Page, conversationId: string) =>
+  await page.call<AgentReplyView[]>("agentReplies", { conversationId });
+
 // The service says what the test wrote, or fails, once the test lets it go on.
 const line = { asked: "", calls: 0, held: false, say: "Tudo certo.", up: true };
 const transport: Transport = async (_url, { body }) => {
@@ -124,10 +128,15 @@ const transport: Transport = async (_url, { body }) => {
 
 test("a lead with nothing to add says so in one word, whatever goes with it", () => {
   expect(
-    [QUIET, ` ${QUIET}.\n`, `**${QUIET}**`, "", "Nothing to add"].map(
-      nothingToAdd
-    )
-  ).toStrictEqual([true, true, true, true, false]);
+    [
+      QUIET,
+      ` ${QUIET}.\n`,
+      `**${QUIET}**`,
+      QUIET.toLowerCase(),
+      "",
+      "Nothing to add",
+    ].map(nothingToAdd)
+  ).toStrictEqual([true, true, true, true, true, false]);
 });
 
 test("a message that already has its agent calls no lead, and asks the database nothing", async () => {
@@ -191,8 +200,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let serial = 0;
     const open: Page[] = [];
 
-    const pageOf = async (who: Person): Promise<Page> => {
-      const page = await openPage(base, { "x-person": who.id });
+    const pageOf = async (who: Person, at = base): Promise<Page> => {
+      const page = await openPage(at, { "x-person": who.id });
       open.push(page);
       return page;
     };
@@ -262,6 +271,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows;
     };
+    // Nothing left of the month's limit, or no limit.
+    const limit = async (reached: boolean): Promise<void> => {
+      await sql.query(
+        reached
+          ? "INSERT INTO ai_limit (tokens) VALUES (1)"
+          : "DELETE FROM ai_limit"
+      );
+    };
     const messageOf = async (id: string, text: string): Promise<string> => {
       const { rows } = await sql.query<{ id: string }>(
         "SELECT id FROM messages WHERE conversation_id = $1 AND text = $2",
@@ -283,6 +300,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     };
 
+    // Signed-in pages over that database, answering `running` replies at a time.
+    const serve = async (running: number) => {
+      const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport);
+      if (service === undefined) {
+        throw new Error("No such model");
+      }
+      const served = new PostgresChatPages(pool, revocationsOf(alpha), {
+        agents: {
+          limits: { input: LONGEST, running, timeoutMs: 30_000 },
+          service: limited(service, pool),
+        },
+        installation: { name: "Pomar" },
+        log: () => {},
+      });
+      serveChannels(served, pool);
+      serveMessageEdits(served, pool);
+      await served.start();
+      const server = createServer((req, res) => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        const who = PEOPLE.get(String(req.headers["x-person"]));
+        if (who === undefined || !served.handles(url.pathname)) {
+          res.writeHead(401).end();
+          return;
+        }
+        served.handle(req, res, url, who);
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
+      const { port } = server.address() as AddressInfo;
+      return { at: `http://127.0.0.1:${port}`, server, served };
+    };
+
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-lead-")), "proof");
       mkdirSync(root);
@@ -301,35 +351,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         );
       }
       pool = await startInstallation(alpha);
-      const service = openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport);
-      if (service === undefined) {
-        throw new Error("No such model");
-      }
-      pages = new PostgresChatPages(pool, revocationsOf(alpha), {
-        agents: {
-          limits: { input: LONGEST, running: 1, timeoutMs: 30_000 },
-          service: limited(service, pool),
-        },
-        installation: { name: "Pomar" },
-        log: () => {},
-      });
-      serveChannels(pages, pool);
-      serveMessageEdits(pages, pool);
-      await pages.start();
-      http = createServer((req, res) => {
-        const url = new URL(req.url ?? "/", "http://127.0.0.1");
-        const who = PEOPLE.get(String(req.headers["x-person"]));
-        if (who === undefined || !pages.handles(url.pathname)) {
-          res.writeHead(401).end();
-          return;
-        }
-        pages.handle(req, res, url, who);
-      });
-      http.listen(0, "127.0.0.1");
-      await once(http, "listening");
-      // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
-      const { port } = http.address() as AddressInfo;
-      base = `http://127.0.0.1:${port}`;
+      ({ at: base, served: pages, server: http } = await serve(1));
     }, 300_000);
 
     afterEach(async () => {
@@ -473,17 +495,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // A failure is told to whoever wrote, and to nobody else.
       Object.assign(line, { say: "Agora sim.", up: false });
       await say(boss, id, "Que horas são?");
-      const views = async (page: Page) =>
-        await page.call<AgentReplyView[]>("agentReplies", {
-          conversationId: id,
-        });
-      const [failed] = await views(boss);
+      const [failed] = await views(boss, id);
       expect(failed).toMatchObject({
         picked: "lead",
         reason: "unavailable",
         status: "failed",
       });
-      await expect(views(await pageOf(admin))).resolves.toStrictEqual([]);
+      await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
       await expect(said(id)).resolves.toStrictEqual([]);
       line.up = true;
       await boss.call("retryAgentReply", { id: failed?.id });
@@ -557,6 +575,109 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("reads one message at a time by itself, so what someone asks for starts at once", async () => {
+      const busy = await serve(4);
+      try {
+        const boss = await pageOf(owner, busy.at);
+        const bia = await pageOf(member, busy.at);
+        const caio = await pageOf(admin, busy.at);
+        const lead = await make(boss);
+        const id = await room(boss, [lead]);
+        const dm = await caio.call<string>("openDm", { agentId: lead.id });
+        const before = line.calls;
+        line.held = true;
+        for (const page of [boss, bia]) {
+          for (const text of ["Bom dia", "Choveu muito"]) {
+            await page.call("sendMessage", { conversationId: id, text });
+          }
+        }
+        await waitFor("the lead", () => line.calls === before + 1);
+        for (const [conversationId, text] of [
+          [dm, "Que horas são?"],
+          [id, `@${lead.handle} e o frete?`],
+        ]) {
+          await caio.call("sendMessage", { conversationId, text });
+        }
+        // Those two go to the service while the lead still reads its first.
+        await waitFor("what was asked", () => line.calls === before + 3);
+        const now = await replies(id);
+        const reading = now.filter((r) => r.picked !== null);
+        expect(reading.map((r) => r.status).toSorted()).toStrictEqual([
+          "pending",
+          "pending",
+          "pending",
+          "running",
+        ]);
+        // None of them is lost: each is read once the one before it ended.
+        line.held = false;
+        await busy.served.replies.idle();
+        expect(line.calls).toBe(before + 6);
+      } finally {
+        line.held = false;
+        await busy.served.stop();
+        busy.server.closeAllConnections();
+        busy.server.close();
+      }
+    });
+
+    it("leaves what someone asked for with its controls when it ends without a word", async () => {
+      const boss = await pageOf(owner);
+      const lead = await make(boss);
+      const id = await room(boss, [lead]);
+      line.up = false;
+      await say(boss, id, `@${lead.handle} quanto deu?`);
+      const [asked] = await views(boss, id);
+      expect(asked).toMatchObject({ reason: "unavailable", status: "failed" });
+      Object.assign(line, { say: QUIET, up: true });
+      await say(boss, id, "ok");
+      await expect(replies(id)).resolves.toHaveLength(2);
+      await expect(views(boss, id)).resolves.toStrictEqual([asked]);
+      line.say = "Deu dez.";
+      await boss.call("retryAgentReply", { id: asked?.id });
+      await settle();
+      await expect(said(id)).resolves.toMatchObject([{}, { text: "Deu dez." }]);
+    });
+
+    it("tells whoever chooses the lead what keeps it from answering, and nobody else", async () => {
+      const boss = await pageOf(owner);
+      const lead = await make(boss);
+      const id = await room(boss, [lead]);
+      const caio = await pageOf(admin);
+      const bia = await pageOf(member);
+      const out = {
+        agentId: lead.id,
+        leadOut: true,
+        reason: "spending-limit",
+        status: "failed",
+      };
+      await limit(true);
+      await say(bia, id, "Alguém viu o Enzo?");
+      await say(bia, id, "Já achei");
+      await limit(false);
+      await expect(views(bia, id)).resolves.toStrictEqual([]);
+      // The last one, even for an admin who never wrote there.
+      for (const page of [boss, caio]) {
+        await expect(views(page, id)).resolves.toMatchObject([
+          { ...out, requestId: await messageOf(id, "Já achei") },
+        ]);
+      }
+      // It answered since, whoever it was: it can again.
+      line.say = QUIET;
+      await say(caio, id, "Boa");
+      await expect(views(boss, id)).resolves.toStrictEqual([]);
+
+      // A subscription that serves only some is another matter: until it answers the same person.
+      await sql.query(
+        "UPDATE agent_replies SET reason = 'account-private' WHERE conversation_id = $1 AND status = 'failed'",
+        [id]
+      );
+      await expect(views(boss, id)).resolves.toMatchObject([
+        { ...out, reason: "account-private" },
+      ]);
+      await say(bia, id, "Valeu");
+      await expect(views(boss, id)).resolves.toStrictEqual([]);
+    });
+
     it("counts what the lead read in silence with what the AI does out of sight", async () => {
       const boss = await pageOf(owner);
       const id = await room(boss, [await make(boss)]);
@@ -574,10 +695,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("spends from the month's limit, and stops at it without a word", async () => {
       const boss = await pageOf(owner);
       const id = await room(boss, [await make(boss)]);
-      await sql.query("INSERT INTO ai_limit (tokens) VALUES (1)");
+      await limit(true);
       const before = line.calls;
       await say(boss, id, "Ainda dá?");
-      await sql.query("DELETE FROM ai_limit");
+      await limit(false);
       expect(line.calls).toBe(before);
       await expect(replies(id)).resolves.toMatchObject([
         { reason: "spending-limit", status: "failed" },

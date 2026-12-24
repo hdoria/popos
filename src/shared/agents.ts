@@ -120,6 +120,9 @@ export type ReplyFailure =
 
 export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']
 
+// Those that stay until someone sees to them: the same message sent again would end the same way.
+export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
+
 // What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
 // was sent, or how.
 const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
@@ -191,6 +194,9 @@ export interface AgentReplyView {
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   createdAt: number
+  // Not a reply this person follows: why the channel's lead left a message there without an answer, whoever wrote it.
+  // Only for whoever chooses the lead.
+  leadOut?: true
 }
 
 // Whether agents can answer on this server: without an AI service, people still talk, and calling an agent

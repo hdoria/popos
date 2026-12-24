@@ -11673,6 +11673,8 @@
   "ui.channelAnswers.mention": "Only who is mentioned",
   "ui.channelAnswers.mentionAbout": "Without an @, no agent answers.",
   "ui.channelAnswers.noAgents": "To have a lead, add an agent to the channel first.",
+  "ui.channelAnswers.out": "No one is told when this happens to a message without an @. The lead is changed in the channel's settings.",
+  "ui.channelAnswers.outPrivate": "{name} didn't answer someone here: the subscription chosen for it doesn't serve everyone.",
   "ui.channelAnswers.title": "Who answers when no one is mentioned",
   "ui.channelAnswers.undecided": "No one has chosen yet. By default, the channel's only agent answers someone who is alone in the installation. In a team, only who is mentioned does.",
   "ui.channelAnswers.unseen": "An agent you don't have access to",

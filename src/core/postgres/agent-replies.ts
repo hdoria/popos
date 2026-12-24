@@ -87,7 +87,7 @@ import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { roomFor, usedBy } from './ai-limit'
 import { knowledgeFor, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
-import { LEAD_RULE, leadCalled, nothingToAdd, UNASKED, unasked } from './channel-routing'
+import { LEAD_RULE, leadCalled, leadOut, nothingToAdd, UNASKED, unasked, WORDLESS } from './channel-routing'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, type SentMessage } from './chat'
@@ -269,6 +269,9 @@ export class AgentReplies implements ChatAgents {
   private stopped = false
   // Replies with the service now, by id, each with what ends its call.
   private readonly running = new Map<string, AbortController>()
+  // The one among them that nobody asked for, if any. Leads read one message at a time, however much room there is: what
+  // someone asks for never waits behind several of those, here or for a turn at the subscription they share.
+  private reading: string | undefined
   // What each of those went to read last, for whoever asked.
   private readonly steps = new ReplySteps()
   private readonly jobs = new Set<Promise<void>>()
@@ -487,18 +490,23 @@ export class AgentReplies implements ChatAgents {
 
   // ---------- following ----------
 
-  // This person's replies in a conversation they read, newest first: only their own, never anyone else's.
+  // This person's replies in a conversation they read, newest first: only their own, never anyone else's. After them,
+  // for whoever chooses the channel's lead, what keeps it from answering there.
   async replies(actorId: string, conversationId: string): Promise<AgentReplyView[]> {
     return transaction(
       this.pool,
       async (c) => {
         const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
         const conv = await conversationAt(c, conversationId)
-        if (!conv || !sees(person, conv, await ownerIdIn(c))) refuseAgent('not-found')
+        const ownerId = await ownerIdIn(c)
+        if (!conv || !sees(person, conv, ownerId)) refuseAgent('not-found')
         const { rows } = await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies r WHERE conversation_id = $1 AND requested_by = $2
-          AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM agent_replies child WHERE child.parent_reply_id = r.id) AND NOT ${WORDLESS}
           ORDER BY created_at DESC, id`, [conversationId, person.id])
-        if (!rows.length) return []
+        const outId = await leadOut(c, person, conv, ownerId)
+        const failed = outId === undefined ? undefined : await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1`, [outId])
+        const out = (failed?.rows ?? []).map((r): AgentReplyView => ({ ...toView(r), leadOut: true }))
+        if (!rows.length) return out
         const now = Date.now()
         const proposals = await proposalsOn(c, person.id, conversationId, now)
         const questions = await questionsOn(c, person.id, conversationId, now)
@@ -516,7 +524,7 @@ export class AgentReplies implements ChatAgents {
           }
           result.push({ ...view, ...(step ? { step } : {}), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
         }
-        return result
+        return [...result, ...out]
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
     )
@@ -617,7 +625,7 @@ export class AgentReplies implements ChatAgents {
     while (this.filling || this.jobs.size) await Promise.all([this.filling, ...this.jobs])
   }
 
-  // Claims waiting replies while there is room: once each, oldest first.
+  // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last.
   private kick(): void {
     // A running job calls kick again when it frees its slot. At capacity there would be
     // no await in the loop below, leaving a resolved promise in filling after finally.
@@ -636,6 +644,9 @@ export class AgentReplies implements ChatAgents {
             this.tell(row.requested_by, row.conversation_id)
             const call = new AbortController()
             this.running.set(row.id, call)
+            if (unasked(row)) {
+              this.reading = row.id
+            }
             const job = this.run(row, call)
               .catch(async () => {
                 call.abort()
@@ -650,6 +661,9 @@ export class AgentReplies implements ChatAgents {
               })
               .finally(() => {
                 this.running.delete(row.id)
+                if (this.reading === row.id) {
+                  this.reading = undefined
+                }
                 this.steps.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
@@ -681,7 +695,7 @@ export class AgentReplies implements ChatAgents {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
-        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending' ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${this.reading === undefined ? '' : ` AND NOT ${UNASKED}`} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING ${COLUMNS}`,
       [now]
     )

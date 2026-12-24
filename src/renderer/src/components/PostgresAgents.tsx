@@ -22,6 +22,7 @@ import { agentById, openDm, toast, useStore, youPerson } from '../store'
 import { AgentAiField } from './AgentAi'
 import { AgentLookField, AgentRoleField, lookOf } from './AgentIdentityFields'
 import { message } from './Invite'
+import { LeadOut } from './LeadOut'
 import { Modal } from './Modal'
 import { AgentQuestions } from './PostgresAgentQuestions'
 import { ToolProposals } from './PostgresToolApprovals'
@@ -253,7 +254,8 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
     <>
       <ToolProposals replies={replies} />
       <AgentQuestions conversationId={conversationId} replies={replies} />
-      <ReplyLines replies={replies} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
+      <ReplyLines replies={replies.filter((r) => !r.leadOut)} offline={access.service !== 'available'} paused={paused} dmAgent={dmAgent} />
+      {access.service === 'available' && !paused && <LeadOut because={FAILURE_KEYS} reply={replies.find((r) => r.leadOut)} />}
     </>
   )
 }

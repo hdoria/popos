@@ -156,6 +156,27 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     }
   })
 
+  it('tells whoever chooses the lead what keeps it from answering, once and with nothing to try again', async () => {
+    const out = (id: string, reason: NonNullable<AgentReplyView['reason']>) => reply(id, 'failed', { agentId: 'a2', requestId: 'm9', picked: 'lead', reason, leadOut: true })
+    const line = (): string => document.querySelector('.agent-status')?.textContent ?? ''
+    const limit = L('ui.postgresAgents.failSpendingLimit', { name: 'Help' })
+    await open([out('o1', 'spending-limit')])
+    expect(line()).toBe(`${limit} ${L('ui.channelAnswers.out')}`)
+    expect(retry()).toBeUndefined()
+    // What this person asked for keeps its own line and its button.
+    await news(reply('r1', 'failed', { reason: 'timeout' }), out('o1', 'spending-limit'))
+    expect(retry()).toBeDefined()
+    expect(line()).toContain(limit)
+    // Dismissed, the next message left out for the same reason doesn't bring it back.
+    await click(document.querySelector(`.agent-status button[aria-label="${L('ui.postgresAgents.dismiss')}"]`)!)
+    await news(out('o2', 'spending-limit'))
+    expect(line()).toBe('')
+    await news(out('o3', 'account-private'))
+    expect(line()).toContain(L('ui.channelAnswers.outPrivate', { name: 'Help' }))
+    await news()
+    expect(line()).toBe('')
+  })
+
   it('does not offer retries on a server that only supports continuing', async () => {
     await open([reply('r1', 'failed', { reason: 'timeout' })], ['continueAgentReply'])
     expect(document.body.textContent).toContain(L('ui.postgresAgents.failTimeout', { name: 'Desk' }))

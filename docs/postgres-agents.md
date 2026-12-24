@@ -31,9 +31,12 @@ Because no one asked for it by name, it never gets in the way:
 - The server tells it to answer only what is meant for it. When it has nothing to add, nothing goes to the channel, and whoever wrote sees the wait end.
 - When it can't be called, the message goes out as usual. That covers a text too long for an agent, three replies already waiting, a missing permission and paused agents.
 - Its replies take none of the three places that person has for the agents they call, and wait behind those.
+- Leads read one message at a time in the whole installation, however many replies it can write at once. What someone asks for finds the other places free, and waits for one reading at most when they share a subscription.
 - When an edit makes the message too long for it, or puts an `@` in it, the lead stops, even once it began.
 - The board shows nothing of it until it answers. What it read in silence is counted in [Behind the scenes](postgres-reports.md#behind-the-scenes), without a name.
 - When its answer fails, no notice goes to the channel. Only whoever wrote sees the reason, with **Try again**. That attempt always answers.
+- When trying again wouldn't help, whoever wrote sees nothing. That covers a subscription that serves only some people or is signed out, a limit that was reached, and an AI provider that isn't connected (`LASTING_FAILURES` in `src/shared/agents.ts`). Instead, whoever may choose the lead sees the reason over the field when they open the channel. It goes once the lead answers there again.
+- What ends without a word leaves the person's last request as it was, with its **Try again** or **Continue**.
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
 
