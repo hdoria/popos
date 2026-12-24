@@ -39,6 +39,7 @@ import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
+import { serveMessageReactions } from "../src/server/postgres-message-reactions";
 import { EVERYTHING } from "../src/shared/access";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
@@ -213,6 +214,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       serveChannels(pages, pool);
       serveMessageEdits(pages, pool);
+      serveMessageReactions(pages, pool);
       await pages.start();
       // The server's sign-in, in short: whom the header names.
       const http = createServer((req, res) => {
@@ -463,6 +465,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: "",
       });
       expect(changes(boss)).toHaveLength(1);
+    }, 60_000);
+
+    it("keeps an edited message's reactions, and takes a deleted one's with it", async () => {
+      const id = await room();
+      const message = await send(other, id, "The fair opens on Monday");
+      const react = async (page: Page, on: boolean) => {
+        await page.call("react", { emoji: "👍", messageId: message, on });
+      };
+      await react(boss, true);
+      await edit(other, message, "The fair opens on Tuesday");
+      await waitFor("the edit", () => changes(boss).length === 1);
+      expect(changes(boss)[0]?.reactions).toStrictEqual([
+        { emoji: "👍", people: [owner.id] },
+      ]);
+      await expect(read(boss, id)).resolves.toStrictEqual(changes(boss));
+
+      // One put while it is being deleted goes too, whichever comes first.
+      await Promise.all([refusal(react(other, true)), remove(other, message)]);
+      await waitFor("the deletion", () => changes(boss).length === 2);
+      const [, gone] = changes(boss);
+      expect(gone).not.toHaveProperty("reactions");
+      await expect(read(boss, id)).resolves.toStrictEqual([gone]);
+      for (const on of [true, false]) {
+        await expect(refusal(react(boss, on))).resolves.toBe(
+          L("core.messageReactions.gone")
+        );
+      }
+      const { rows } = await sql.query(
+        "SELECT emoji FROM message_reactions WHERE message_id = $1",
+        [message]
+      );
+      expect(rows).toStrictEqual([]);
     }, 60_000);
 
     it("is only for whoever wrote it, reads it and, to edit, may write there", async () => {
