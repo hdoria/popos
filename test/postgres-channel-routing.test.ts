@@ -1099,6 +1099,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM teams WHERE id = 'shop'");
     });
 
+    it("keeps no reason from whoever came in while it chose, nor for an answer asked for again", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      const id = await room(boss, [first, second], "auto");
+      const only = async (...people: Person[]): Promise<void> => {
+        await boss.call("setChannelPeople", {
+          id,
+          people: people.map((p) => p.id),
+        });
+      };
+      await narrowed([second], []);
+      await only(admin);
+      line.choice = pick(second, "cuida das vendas");
+      await say(boss, id, "Quanto a loja vendeu?");
+      const why = { author_id: second.id, picked: "auto" };
+      const known = { ...why, picked_why: "cuida das vendas" };
+      await expect(said(id)).resolves.toMatchObject([known]);
+      await sql.query(
+        "UPDATE agent_replies SET status = 'failed', reason = 'unavailable', answer_id = NULL WHERE conversation_id = $1",
+        [id]
+      );
+      const [failed] = await views(boss, id);
+      await boss.call("retryAgentReply", { id: failed?.id });
+      await settle();
+      const unsaid = { ...why, picked_why: null };
+      await expect(said(id)).resolves.toMatchObject([known, unsaid]);
+      const before = line.choices;
+      line.held = true;
+      await boss.call("sendMessage", { conversationId: id, text: "E hoje?" });
+      await waitFor("the question", () => line.choices > before);
+      await only(admin, narrow);
+      line.held = false;
+      await settle();
+      await expect(said(id)).resolves.toMatchObject([known, unsaid, unsaid]);
+    });
+
     it("calls no agent when the AI says the message is for none", async () => {
       const boss = await pageOf(owner);
       const agent = await make(boss);

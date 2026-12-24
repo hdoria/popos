@@ -421,11 +421,12 @@ export class AgentReplies implements ChatAgents {
       if (this.services.state() === 'unavailable') throw new Refusal(L('core.postgresTasks.offline'))
       await refuseWhilePaused(c)
       if (!(await this.hasRoom(c, actorId, 1, now))) refuseAgent('busy')
-      // Sharing consent belongs to the original send. Both flags default to false.
+      // Sharing consent belongs to the original send. Both flags default to false. Nor does the reason of a choice go
+      // on: other people may read the channel by now.
       await c.query(
-        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, picked_why, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [randomUUID(), parent.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, parent.picked_why, now]
+        `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [randomUUID(), parent.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
       )
       return { conversationId: parent.conversation_id }
     })

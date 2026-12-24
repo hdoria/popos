@@ -12,6 +12,7 @@ import type { ReplyRequest, ReplyTurn } from "../ai/service";
 import { opensAndEnds } from "../message-ends";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
+import { conversationAt } from "./chat";
 import { drizzleOn } from "./drizzle";
 import { agents } from "./schema";
 
@@ -92,14 +93,18 @@ export async function candidatesIn(
   return fit.toSorted((a, b) => members.indexOf(a.id) - members.indexOf(b.id));
 }
 
-// Whether everyone who reads the channel sees all of those. The reason comes from what the AI read about each of them,
-// so only then may it go beside the answer.
+// Whether everyone who reads the channel by now sees all of those. The reason comes from what the AI read about each of
+// them, so only then may it go beside the answer.
 export async function seenByReaders(
   c: PoolClient,
   asked: Asked,
   among: readonly Pick<Candidate, "id">[]
 ): Promise<boolean> {
-  const who = await audienceOf(c, asked, false);
+  const conversation = await conversationAt(c, asked.conversation.id);
+  if (conversation === undefined) {
+    return false;
+  }
+  const who = await audienceOf(c, { ...asked, conversation }, false);
   return (
     who.kind === "channel" &&
     who.readers.every((p) => among.every((a) => seesAgent(p, [], a.id)))
