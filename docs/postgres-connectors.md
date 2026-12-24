@@ -64,6 +64,8 @@ In a channel, services are available only while everyone who reads it sees the a
 
 The card shows the service, the tool and the exact arguments. A character that would hide shows as its code, except one picture selector right after an emoji. Only the person who asked sees it and decides, within 24 hours. "Always allow" is refused. In a channel, the agent's note says neither the service nor the tool.
 
+They can [edit the texts in the arguments](postgres-agents.md#change-the-words-before-approving) first. The service, the tool, its account and the other values stay. An address or a channel is a text too, so the card shows the edited arguments before they can be approved. An agent's instructions, such as whom it may write to, do not bind what its person writes there. Only the agent's access to the connector limits it.
+
 Approving sends the call once, as shown. The server first asks the service for its tools again and checks the person, the conversation, the agent and its access. The last check happens once the connection is open, right before the call is handed to it. After access is taken away, no call is handed over; one from just before may still be on its way.
 
 | Outcome | Meaning |

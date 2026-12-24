@@ -317,6 +317,27 @@
   top: 8px;
   right: 8px;
 }
+/* A proposal's words, to be changed before it is approved (components/ProposalEditor.tsx). */
+.proposal-editor__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 320px;
+  margin: 10px -4px 12px;
+  padding: 2px 4px;
+  overflow: auto;
+}
+.proposal-editor__fields .field {
+  margin: 0;
+}
+.proposal-editor__fields .field__label {
+  overflow-wrap: anywhere;
+}
+.proposal-editor__fields textarea {
+  min-height: 44px;
+  max-height: 220px;
+  field-sizing: content;
+}
 
 /* An agent's page (components/PostgresAgentPage.tsx). */
 .agent-page {
