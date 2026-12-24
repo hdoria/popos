@@ -604,7 +604,7 @@ it('says that taking a manager out ends their managing too', async () => {
   expect(confirmDialog.mock.calls[0]![0].body).toContain(L('ui.teams.removeEndsManaging', { name: noa.name }))
   teamLosses.mockResolvedValueOnce(nothingLost)
   await click(L('ui.teams.takeOut'), row(eva.name))
-  expect(confirmDialog.mock.calls[1]![0]).toMatchObject({ body: L('ui.teams.removeKeepsAll', { name: eva.name }), danger: false })
+  expect(confirmDialog.mock.calls[1]![0]).toMatchObject({ body: L('ui.teams.removeLosesNothing', { name: eva.name }), danger: false })
 })
 
 it('tells a manager who leaves what they lose, or that they lose nothing', async () => {

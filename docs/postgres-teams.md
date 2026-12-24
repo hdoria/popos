@@ -8,7 +8,7 @@ As regras ficam em `src/shared/teams.ts` e `src/core/postgres/teams.ts`. As [tel
 
 O acesso efetivo de um membro é a [seleção direta](postgres-member-access.md) mais o que cada equipe dele concede. Uma equipe só acrescenta.
 
-**Equipes só fazem diferença para membros com uma seleção (`picked`).** O dono, os administradores e os membros em `all` já veem todos os canais abertos e agentes. Entrar numa equipe não reduz o acesso de ninguém. Para que as equipes definam o que um membro vê, ponha esse membro em `picked`, mesmo com a seleção vazia.
+**Para agentes e canais, equipes só fazem diferença para membros com uma seleção (`picked`).** O [quadro da equipe](postgres-team-board.md) é de quem está nela, com ou sem seleção. O dono, os administradores e os membros em `all` já veem todos os canais abertos e agentes. Entrar numa equipe não reduz o acesso de ninguém. Para que as equipes definam o que um membro vê, ponha esse membro em `picked`, mesmo com a seleção vazia.
 
 Exemplo: Vendas concede o agente de propostas e o canal geral. Operações concede o canal geral. Uma pessoa está nas duas. Ao sair de Vendas, ela perde o agente e mantém o canal.
 

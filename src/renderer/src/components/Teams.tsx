@@ -332,7 +332,7 @@ function TeamDialog({ team, access, people, stale, reread, onLeaving, onClose }:
       ? items
         ? L('ui.teams.removeLoses', { name: p.name, items, more })
         : L('ui.teams.removeBody', { name: p.name, team: team.name })
-      : seesAll(p)
+      : seesAll(p) && p.role !== 'member'
         ? L('ui.teams.removeKeepsAll', { name: p.name })
         : L('ui.teams.removeLosesNothing', { name: p.name })
     return { body: inside.get(p.id) ? `${what}\n\n${L('ui.teams.removeEndsManaging', { name: p.name })}` : what, loses }

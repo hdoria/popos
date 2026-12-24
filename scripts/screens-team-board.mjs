@@ -230,6 +230,41 @@ const phone = async (page) => {
   await frame(page, "phone-card", ".bd-side");
 };
 
+// Whatever the window, a column scrolls down to its last card.
+/** @type {(page: Page, width: number, height: number) => Promise<void>} */
+const reachesLast = async (page, width, height) => {
+  await page.setViewportSize({ height, width });
+  await settle(page, 200);
+  const column = page.locator(".tb-column .bd-col").first();
+  await column.evaluate((e) => {
+    e.scrollTop = 0;
+  });
+  await column.hover({ position: { x: 20, y: 20 } });
+  await page.mouse.wheel(0, 9000);
+  await settle(page, 200);
+  const seen = await page.locator('[data-card="many-29"]').evaluate((e) => {
+    const { bottom, top } = e.getBoundingClientRect();
+    return top >= 0 && bottom <= window.innerHeight;
+  });
+  assert.ok(seen, `the last card can't be reached at ${width}x${height}`);
+  await frame(page, `crowded-${width}`, ".tb-columns");
+};
+
+/** @type {Capture} */
+const crowded = async (page, board) => {
+  const many = Array.from({ length: 30 }, (_, n) =>
+    card(`many-${n}`, "todo", `Tarefa ${n + 1}`)
+  );
+  board.cards = [...many, ...board.cards.filter((c) => c.columnId !== "todo")];
+  // The board is read again when it opens again.
+  await page.locator(".tb-pick").selectOption("ops");
+  await page.locator(".tb-pick").selectOption("sales");
+  await until(page, '[data-card="many-29"]');
+  await reachesLast(page, 1280, 900);
+  await reachesLast(page, 375, 553);
+  await reachesLast(page, 844, 390);
+};
+
 /** @type {(run: { out: string }) => Promise<void>} */
 const story = async ({ out }) => {
   await inTheme("light");
@@ -237,6 +272,7 @@ const story = async ({ out }) => {
   await open("columns", { language: "pt", theme: "light" }, changes);
   await open("cards", { language: "en", theme: "light" }, member);
   await open("columns", { language: "pt", theme: "light" }, phone);
+  await open("columns", { language: "pt", theme: "light" }, crowded);
   writeFrames(out, rows);
 };
 
