@@ -17,6 +17,7 @@ import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { fakeSmtp } from "./helpers/fake-smtp";
 import type { FakeSmtp } from "./helpers/fake-smtp";
+import { withoutFirstSetup } from "./helpers/first-setup";
 import { waitFor } from "./helpers/postgres-page";
 
 const LATE = 120_000;
@@ -139,6 +140,7 @@ describe.skipIf(!ready)("the desktop app's way in", () => {
       TUCANO_SMTP_PORT: String(smtp.port),
       TUCANO_SMTP_SECURITY: "none",
     });
+    await withoutFirstSetup(server.admin);
     await server.admin.query(
       "INSERT INTO person_emails (person_id, email, confirmed_at) SELECT id, $1, 1 FROM people WHERE active",
       [ANA]

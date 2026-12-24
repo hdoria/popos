@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
+import { FirstSetup, FirstSetupNotice, useFirstSetupNews } from './components/FirstSetup'
 import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
@@ -56,7 +57,10 @@ export function App(): ReactNode {
   const atHome = home.kind === view?.kind && (home.kind !== 'conversation' || (view.kind === 'conversation' && home.id === view.id))
   const theme = useStore((s) => s.settings.theme)
   const language = useStore((s) => s.settings.language)
-  const intro = useStore((s) => s.ready && s.settings.onboarding?.done === false)
+  const oldIntro = useStore((s) => s.ready && s.settings.onboarding?.done === false)
+  const setup = useStore((s) => s.ready && s.firstSetup?.later === false)
+  const intro = oldIntro || setup
+  useFirstSetupNews()
   // A server's page in the desktop app on a Mac: the window's buttons are over it, as over the app's own.
   const mac = useStore((s) => s.platform === 'mac') || window.tucano?.places?.os === 'darwin'
   const navOpen = useStore((s) => s.navOpen)
@@ -169,7 +173,7 @@ export function App(): ReactNode {
   if (intro)
     return (
       <>
-        <Intro />
+        {setup ? <FirstSetup /> : <Intro />}
         <Dialogs />
         <Toasts />
         <CoreDown />
@@ -210,6 +214,7 @@ export function App(): ReactNode {
         {!layout.focus && <HolidayLights />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
+        {view.kind === 'conversation' && <FirstSetupNotice />}
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
           {view.kind === 'agent' && (onPostgres() ? <PostgresAgentPage key={view.id} id={view.id} /> : <AgentPage key={view.id} id={view.id} />)}

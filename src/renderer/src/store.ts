@@ -92,6 +92,7 @@ import { hashToView, viewToHash } from './address'
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import type { FirstSetup } from '../../shared/first-setup'
 export * from '../../shared/types'
 
 export type View =
@@ -154,6 +155,8 @@ export interface State {
   leaves: TucaLeave[] // what I let the Tuca do himself (src/core/tuca-leave.ts)
   tasks: Task[] | null // my to-dos on the board (Quadro), in order; null until the board first asks
   needsName: boolean // a server's first access: the owner says what the agents call them
+  // What a new installation still lacks, for its owner (components/FirstSetup.tsx).
+  firstSetup: FirstSetup | null
   settings: Settings
   models: Model[]
   agents: Agent[]
@@ -270,6 +273,7 @@ let state: State = {
   delegations: [],
   leaves: [],
   tasks: null,
+  firstSetup: null,
   needsName: false,
   settings: {
     workspaceName: '',
@@ -1374,6 +1378,7 @@ export async function start(): Promise<void> {
       tasks: null,
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
+      firstSetup: snap.postgres?.firstSetup ?? null,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
@@ -1877,6 +1882,62 @@ export async function openDm(agentId: string): Promise<void> {
   if (onPostgres()) return void (await openMade(() => call('openDm', { agentId })))
   const id = await call('openDm', { agentId })
   navigate({ kind: 'conversation', id })
+}
+
+export async function openSetupAgent(id: string): Promise<void> {
+  await openDm(id).catch((error: unknown) => {
+    toast(`${L('ui.store.iCouldntOpenTheConversation')} ${error instanceof Error ? error.message : ''}`.trim())
+  })
+}
+
+// Reads again what the first setup still lacks. Nothing: it closes, over its agent's conversation when it was on the screen.
+// `made`: the agent it just made, whose news may have come, and closed it, before the answer that says which it is.
+let settling = false
+let settleAsked = 0
+let madeAgent: string | undefined
+export async function settleFirstSetup(made?: string): Promise<void> {
+  settleAsked += 1
+  const asked = settleAsked
+  if (state.firstSetup === null) {
+    if (made !== undefined) {
+      await openSetupAgent(made)
+    }
+    return
+  }
+  madeAgent = made ?? madeAgent
+  if (settling) {
+    return
+  }
+  settling = true
+  try {
+    const firstSetup = await call('firstSetup')
+    const shown = getState().firstSetup
+    const agentId = shown?.later === false ? shown.agentId ?? madeAgent : undefined
+    if (firstSetup === null || firstSetup.agentId !== undefined) {
+      madeAgent = undefined
+    }
+    if (firstSetup === null && agentId !== undefined && !state.agents.some((a) => a.id === agentId && a.archived)) {
+      await openSetupAgent(agentId)
+    }
+    // Putting it off here meanwhile is newer than the answer.
+    set((s) => ({ ...s, firstSetup: firstSetup && { ...firstSetup, later: s.firstSetup?.later ?? firstSetup.later } }))
+  } catch (error) {
+    if (asked === settleAsked) {
+      throw error
+    }
+  } finally {
+    settling = false
+  }
+  // Something changed while the answer was on its way.
+  if (asked !== settleAsked) {
+    await settleFirstSetup()
+  }
+}
+
+// The app opens, or the setup does, even when the choice couldn't be kept for the next time.
+export function putOffFirstSetup(later: boolean): void {
+  set((s) => ({ ...s, firstSetup: s.firstSetup && { ...s.firstSetup, later } }))
+  void fire(L('ui.store.iCouldntSaveTheSetting'), 'putOffFirstSetup', { later })
 }
 
 // A click on a colleague in the Leve: their conversation, not their page. Says so when it can't open.
