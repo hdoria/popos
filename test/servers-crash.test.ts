@@ -32,7 +32,7 @@ vi.mock('electron', () => ({
 
 const { Servers } = await import('../src/main/servers')
 
-const win = { isDestroyed: () => false, getContentBounds: () => ({ width: 1000, height: 800 }), setTitle() {}, contentView: { addChildView() {}, removeChildView() {} } }
+const win = { isDestroyed: () => false, getContentBounds: () => ({ width: 1000, height: 800 }), setTitle() {}, setWindowButtonPosition() {}, contentView: { addChildView() {}, removeChildView() {} } }
 let dir = ''
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 

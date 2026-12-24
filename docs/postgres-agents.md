@@ -42,7 +42,7 @@ The answer says why that agent spoke, next to the time and to everyone who reads
 
 The choice is checked again before the request leaves and before the answer is published. Changing the lead, or going back to mentions, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
 
-The code is in `src/core/postgres/channel-routing.ts`. Migration `0078_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
+The code is in `src/core/postgres/channel-routing.ts`. Migration `0079_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
 
 ## Role, look and instructions
 

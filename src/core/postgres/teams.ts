@@ -10,6 +10,7 @@ import type { PersonNotice } from '../../shared/administration'
 import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_CHANGE, MAX_TEAM_NAME, MAX_TEAMS, type TeamLosses, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
 import { cleanName } from '../people-rules'
 import { actorOf, audit, type Change, changeOf, check, holder, holders, lockAdministration, refuse } from './administration'
+import { startBoard } from './team-board'
 import { transaction } from './transaction'
 
 export interface TeamEffects {
@@ -209,6 +210,7 @@ export class PostgresTeams {
       await this.freeName(c, name)
       const id = randomUUID()
       await c.query('INSERT INTO teams (id, name, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)', [id, name, actor.id, now])
+      await startBoard(c, id)
       await audit(c, { actor: actor.id, kind: 'team.created', target: id, at: now })
       return { team: (await views(c, () => 'edit', id))[0]!, ...NONE }
     })
