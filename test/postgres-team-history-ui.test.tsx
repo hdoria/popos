@@ -233,7 +233,7 @@ it('says what happened to team documents and routines and offers their filters',
   }
 })
 
-test('says what happened to connectors and subscriptions, by the names they had', async () => {
+test('says what happened to connectors, browsers and subscriptions, by the names they had', async () => {
   const about = [
     ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
     ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
@@ -247,6 +247,10 @@ test('says what happened to connectors and subscriptions, by the names they had'
     ['destination.changed', { mode: 'any', removed: 'example.com' }, L('ui.teamHistory.destinations', { mode: 'any', hasAdded: false, added: '', hasRemoved: true, removed: 'example.com' })],
     ['destination.refused', { agent: 'Clio', destination: 'mcp.linear.app', name: 'Linear' }, L('ui.teamHistory.destinationRefused', { by: 'agent', agent: 'Clio', destination: 'mcp.linear.app', hasService: true, service: 'Linear' })],
     ['destination.refused', { destination: 'other.example' }, L('ui.teamHistory.destinationRefused', { by: 'person', agent: '', destination: 'other.example', hasService: false, service: '' })],
+    ['browser.created', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.createdBrowser', { agent: 'Clio', name: 'Loja' })],
+    ['browser.changed', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.changedBrowser', { agent: 'Clio', name: 'Loja' })],
+    ['browser.removed', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.removedBrowser', { agent: 'Clio', name: 'Loja' })],
+    ['browser.taken', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.tookBrowser', { agent: 'Clio', name: 'Loja' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

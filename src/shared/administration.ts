@@ -206,6 +206,10 @@ export const AUDIT_KINDS = [
   'connector.action',
   'destination.changed',
   'destination.refused',
+  'browser.created',
+  'browser.changed',
+  'browser.removed',
+  'browser.taken',
   'company.connected',
   'company.disconnected'
 ] as const

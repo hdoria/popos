@@ -21,6 +21,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 - The topic of a channel that an agent proposed to them, wherever they asked for it. The proposal and the channel's name stay, and so does the channel they approved, with its topic.
 - Their name on what the AI spent for them outside an agent's reply. [The totals](postgres-reports.md#behind-the-scenes) stay.
 - Their name on the cards of a [team's board](postgres-team-board.md) and on [what they said there](postgres-team-board.md#comments). The cards and the comments stay.
+- Their place on the lists of who may use each [agent's browser](postgres-browser.md), which removal already takes away.
 - Profile description, picture, preferences, access settings and device records. Only revoked key hashes and their revocation records remain so an old cookie still gets a signed-out response.
 
 ## What stays

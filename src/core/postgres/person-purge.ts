@@ -7,7 +7,7 @@ import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
-  agentMemories, agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
 } from './schema'
 
@@ -16,6 +16,8 @@ const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations
 async function clearPersonalItems(db: Tx, id: string): Promise<void> {
   await db.delete(personalMemories).where(eq(personalMemories.owner, id))
   await db.delete(tasks).where(eq(tasks.owner, id))
+  // One they have open ends as any that is lost (PostgresBrowserSessions.sweep).
+  await db.delete(browserSessionPeople).where(eq(browserSessionPeople.personId, id))
 }
 
 // Ordinary removal keeps the DM transcript. A later purge can also cover older removals.
