@@ -354,6 +354,7 @@ test("says on the answer why that agent spoke, and only when nobody called it", 
 
 test("says that the AI chose it, and the reason it gave", async () => {
   await answer("chosen", { at: 3, picked: "auto" });
+  await answer("again", { at: 3, picked: "auto", pickedWhy: "abre a loja" });
   await answer("because", {
     at: 4,
     author: { id: "leo", kind: "agent" },
@@ -361,12 +362,13 @@ test("says that the AI chose it, and the reason it gave", async () => {
     pickedWhy: "cuida da <b>loja</b>",
   });
   await chat();
-  const why = [...document.querySelectorAll(".channel-answers__why")].slice(-2);
+  const why = [...document.querySelectorAll(".channel-answers__why")].slice(-3);
   expect(why.map((w) => w.textContent)).toStrictEqual([
-    "escolhido pela IA",
+    "respondeu por escolha automática",
+    "escolhido pela IA: abre a loja",
     "escolhido pela IA: cuida da <b>loja</b>",
   ]);
-  expect(why[1]?.getAttribute("title")).toContain("a IA escolheu Léo");
+  expect(why[2]?.getAttribute("title")).toContain("e Léo podia ajudar");
 });
 
 test("says over the field who answers a message without an @", async () => {
@@ -395,14 +397,14 @@ test("says over the field who answers a message without an @", async () => {
   expect(page().innerHTML).toContain("Sem @, Léo responde se puder ajudar");
 });
 
-const thread = async (): Promise<string> => {
+const thread = async (threadId = "asked"): Promise<string> => {
   await act(async () => {
     root?.render(
       <Composer
         conversationId="ch"
         members={store.getState().agents.slice(0, 2)}
         placeholder=""
-        threadId="asked"
+        threadId={threadId}
       />
     );
     await Promise.resolve();
@@ -428,6 +430,10 @@ test("says in a thread that the lead goes on there, once it answered in it", asy
   // Back to mentions, only an @ calls someone.
   conversation({ answers: "mention" });
   await expect(thread()).resolves.toContain(stays);
+  // Under an agent's own message, it is already there.
+  conversation({ answers: "lead", lead: "lia" });
+  await answer("news", { at: 4 });
+  await expect(thread("news")).resolves.toContain("Sem @, Lia responde");
 });
 
 test("does not say in the settings that an agent needs an @, where a lead can be chosen", async () => {

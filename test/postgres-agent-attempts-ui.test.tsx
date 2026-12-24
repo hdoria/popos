@@ -98,6 +98,20 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     expect(attempt.mock.calls).toEqual([['retryAgentReply', { id: 'r1' }]])
   })
 
+  it('names no agent while the AI had not chosen one', async () => {
+    await open([reply('r1', 'cancelled', { picked: 'choosing' })])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.stopped'))
+    await click(retry()!)
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain(L('ui.channelAnswers.retryNote'))
+    expect(document.body.textContent).not.toContain('Desk')
+  })
+
+  it.each(['empty', 'incomplete', 'interrupted'] as const)('says no agent was chosen when the choice ended %s', async (reason) => {
+    await open([reply('r1', 'failed', { picked: 'choosing', reason })])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))
+    expect(document.body.textContent).not.toContain('Desk')
+  })
+
   it('drops a cancelled draft and allows dismissing the action without a send', async () => {
     await open([reply('r1', 'cancelled')])
     await click(retry()!)

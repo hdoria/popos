@@ -88,7 +88,7 @@ import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { roomFor, usedBy } from './ai-limit'
 import { knowledgeFor, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
-import { candidatesIn, choiceFrom, choiceRequest } from './agent-choice'
+import { candidatesIn, choiceFrom, choiceRequest, seenByReaders } from './agent-choice'
 import { nothingToAdd, ownRule, UNASKED, unasked, volunteer } from './channel-routing'
 import type { Picked } from './channel-routing'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
@@ -890,7 +890,7 @@ export class AgentReplies implements ChatAgents {
     const a = await this.permitted(c, row, call)
     const built = a && await this.request(c, row, a, this.reading(call))
     const among = a ? await candidatesIn(c, a.conversation, a.person, a.requestThreadId) : []
-    return a && built && among.length > 0 ? { among, asker: a.person, request: choiceRequest(among, built.input) } : undefined
+    return a && built && among.length > 0 ? { among, asker: a.person, conversation: a.conversation, request: choiceRequest(among, built.input) } : undefined
   }
 
   // Which agent answers, where the channel leaves it to the AI (agent-choice.ts). The reply goes on as that agent's, or
@@ -943,9 +943,10 @@ export class AgentReplies implements ChatAgents {
       await this.nothing(row, unasked(row))
       return undefined
     }
+    const why = choice.why !== undefined && (await transaction(this.pool, async (c) => await seenByReaders(c, asked.conversation, among))) ? choice.why : null
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET agent_id = $2, picked = 'auto', picked_why = $3 WHERE id = $1 AND status = 'running' AND picked = 'choosing' RETURNING ${COLUMNS}`,
-      [row.id, choice.agent.id, choice.why ?? null]
+      [row.id, choice.agent.id, why]
     )
     this.tell(row.requested_by, row.conversation_id)
     return rows[0]

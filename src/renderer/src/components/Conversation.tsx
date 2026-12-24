@@ -866,6 +866,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           m.at - prev.at < 5 * 60_000 &&
           // Why an agent spoke is said beside its name.
           m.picked === prev.picked &&
+          m.pickedWhy === prev.pickedWhy &&
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'

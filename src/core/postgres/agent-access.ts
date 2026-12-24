@@ -38,6 +38,8 @@ interface AgentRequest {
   agent_id: string
   request_id: string
   parent_reply_id?: string | null
+  // Why this agent, when no one had mentioned it (channel-routing.ts).
+  picked?: string | null
 }
 
 // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
@@ -81,7 +83,9 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   } else if (conversation.kind === 'channel' && !(rows[0].sent_with_handles ?? mentionedHandles(rows[0].text).length > 0)) {
     if (conversation.answers) {
       const its = conversation.answers === 'auto' ? conversation.members.includes(agent.id) : conversation.lead === agent.id
-      if (!its) {
+      // One taken up under the other choice ends with it.
+      const under = row.picked === 'choosing' ? 'auto' : (row.picked ?? conversation.answers)
+      if (!its || under !== conversation.answers) {
         return undefined
       }
     } else {

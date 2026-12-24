@@ -16,6 +16,7 @@ import {
   agentById,
   isReleased,
   mentionsOnly,
+  messagesIn,
   repliesOf,
   useStore,
 } from "../store";
@@ -219,11 +220,14 @@ export const useGoesOn = (
       return false;
     }
     const ids = new Set(mayAnswer(s, conv).map((a) => a.id));
-    return repliesOf(s, conversationId, threadId).some(
-      (m) =>
-        m.author.kind === "agent" &&
-        ids.has(m.author.id) &&
-        m.deletedAt === undefined
+    const spoke = (m: Message): boolean =>
+      m.author.kind === "agent" &&
+      ids.has(m.author.id) &&
+      m.deletedAt === undefined;
+    // The message the thread hangs from counts too.
+    return (
+      repliesOf(s, conversationId, threadId).some(spoke) ||
+      messagesIn(s, conversationId).some((m) => m.id === threadId && spoke(m))
     );
   });
 

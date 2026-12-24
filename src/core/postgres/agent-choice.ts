@@ -5,13 +5,13 @@
 import { and, inArray, isNull, not } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
-import { seesAgent } from "../../shared/access";
+import { seesAgent, seesChannel } from "../../shared/access";
 import type { Conversation, Person } from "../../shared/types";
 import { isRecord } from "../ai/service";
 import type { ReplyRequest, ReplyTurn } from "../ai/service";
 import { opensAndEnds } from "../router";
 import { drizzleOn } from "./drizzle";
-import { agents } from "./schema";
+import { agents, people } from "./schema";
 
 // What the reason beside the answer may have (0079).
 export const WHY_CHARS = 120;
@@ -88,6 +88,28 @@ export async function candidatesIn(
       : []
   );
   return fit.toSorted((a, b) => members.indexOf(a.id) - members.indexOf(b.id));
+}
+
+// Whether everyone who reads the channel sees all of those. The reason comes from what the AI read about each of them,
+// so only then may it go beside the answer.
+export async function seenByReaders(
+  c: PoolClient,
+  conversation: Pick<Conversation, "id" | "people">,
+  among: readonly Pick<Candidate, "id">[]
+): Promise<boolean> {
+  const inside =
+    conversation.people && new Set(conversation.people.map((p) => p.id));
+  const rows = await drizzleOn(c)
+    .select({ access: people.access, id: people.id, role: people.role })
+    .from(people)
+    .where(isNull(people.removedAt));
+  return rows.every(({ access, id, role }) => {
+    const reader = { role, ...(access === null ? {} : { access }) };
+    const reads = inside
+      ? inside.has(id)
+      : seesChannel(reader, conversation.id);
+    return !reads || among.every((a) => seesAgent(reader, [], a.id));
+  });
 }
 
 const listed = ({ handle, instructions, name, role }: Candidate): string =>

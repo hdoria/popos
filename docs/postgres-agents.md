@@ -38,7 +38,7 @@ Because no one asked for it by name, it never gets in the way:
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
 
-The choice is checked again before the request leaves and before the answer is published. Changing the lead, or going back to mentions, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
+The choice is checked again before the request leaves and before the answer is published. Changing the lead, or choosing another way, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
 
 #### When the AI chooses
 
@@ -50,7 +50,7 @@ Everything above holds for the agent it chooses too. What differs is how it gets
 - Each question counts toward the month's limit and appears on its own line in [Behind the scenes](postgres-reports.md#behind-the-scenes).
 - When what comes back is not an agent on the list, nobody answers and whoever wrote can try again or mention one. Asked again, the AI chooses again, without the note they wrote for the agent.
 
-The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). A reason that names another agent on the list is left out, because not everyone who reads it may see that agent. The code is in `src/core/postgres/agent-choice.ts`, and migration `0079_channel_choice.sql` adds what it saves.
+The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, or with a single agent and no question, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0079_channel_choice.sql` adds what it saves.
 
 #### Where it is
 

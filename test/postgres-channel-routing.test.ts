@@ -315,6 +315,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await page.call("sendMessage", { conversationId, text, threadId });
       await settle();
     };
+    // What Enzo sees from then on.
+    const narrowed = async (
+      agents: Agent[],
+      channels: string[]
+    ): Promise<void> => {
+      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+        narrow.id,
+        { ...PICKED, agents: agents.map((a) => a.id), channels },
+      ]);
+    };
     // What each agent said there, and why it was that one.
     const said = async (id: string) => {
       const { rows } = await sql.query<{
@@ -689,6 +699,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               id,
             }),
         ],
+        // It may still answer there, but not as the lead it was called as.
+        [
+          "auto",
+          async (id) =>
+            await boss.call("setChannelAnswers", { answers: "auto", id }),
+        ],
         [
           "mention",
           async (id) =>
@@ -771,6 +787,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(line.choices).toBe(choices);
     });
 
+    it("keeps the reason only where everyone who reads the channel sees all it chose among", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      const id = await room(boss, [first, second], "auto");
+      line.choice = pick(second, "cuida das vendas");
+      const why = async (): Promise<string | null | undefined> => {
+        await say(boss, id, "Quanto a loja vendeu?");
+        const all = await said(id);
+        expect(all.at(-1)).toMatchObject({
+          author_id: second.id,
+          picked: "auto",
+        });
+        return all.at(-1)?.picked_why;
+      };
+      await narrowed([second], [id]);
+      await expect(why()).resolves.toBeNull();
+      await narrowed([first, second], [id]);
+      await expect(why()).resolves.toBe("cuida das vendas");
+      // Someone who isn't in the channel reads nothing there.
+      await narrowed([second], []);
+      await expect(why()).resolves.toBe("cuida das vendas");
+    });
+
     it("calls no agent when the AI says the message is for none", async () => {
       const boss = await pageOf(owner);
       const agent = await make(boss);
@@ -815,10 +854,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const id = await room(boss, [first, second, gone, hidden], "auto");
       await boss.call("archiveAgent", { archived: true, id: gone.id });
       const see = async (...agents: Agent[]): Promise<void> => {
-        await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
-          narrow.id,
-          { ...PICKED, agents: agents.map((a) => a.id), channels: [id] },
-        ]);
+        await narrowed(agents, [id]);
       };
       await see(first, second, gone);
       line.choice = pick(second);
@@ -938,6 +974,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         during(
           async (id) =>
             await boss.call("setChannelAnswers", { answers: "mention", id })
+        )
+      ).resolves.toMatchObject(none("refused", "revoked"));
+      await expect(
+        during(
+          async (id) =>
+            await boss.call("setChannelAnswers", {
+              agentId: agents[0]?.id,
+              answers: "lead",
+              id,
+            })
         )
       ).resolves.toMatchObject(none("refused", "revoked"));
       await expect(

@@ -230,7 +230,7 @@ function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | '
   }
   if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
   // None was fit for it, or what came back named none: an @ settles it.
-  if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete')) {
+  if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete' || r.reason === 'interrupted')) {
     return { text: L('ui.channelAnswers.notChosen'), tone: 'fail' }
   }
   if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name: choosing ? L('ui.postgresAgents.theAgent') : name }), tone: 'fail' }
@@ -269,6 +269,15 @@ function canAttempt(r: AgentReplyView): boolean {
   return (r.status === 'cancelled' || (r.status === 'failed' && r.reason !== 'revoked')) && serves('retryAgentReply')
 }
 
+// While the AI chooses, the reply holds one of those it may choose: the name says nothing yet.
+function stopped(reply: AgentReplyView, name: string): string {
+  return reply.picked === 'choosing' ? L('ui.channelAnswers.stopped') : L('ui.postgresAgents.stopped', { name })
+}
+
+function directionsFor(reply: AgentReplyView, name: string): string {
+  return reply.picked === 'choosing' ? L('ui.channelAnswers.retryNote') : L('ui.postgresAgents.retryNote', { name })
+}
+
 // Keyed by attempt: a draft or a late acknowledgement never belongs to a replacement reply.
 function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }): ReactNode {
   const [state, setState] = useState<'ready' | 'editing' | 'sending' | 'closed'>('ready')
@@ -279,7 +288,7 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
   const resume = reply.status === 'done'
   const label = resume ? L('ui.conversation.continue') : L('ui.conversation.tryAgain')
   const text = resume ? L('ui.postgresAgents.truncated', { name })
-    : reply.status === 'cancelled' ? L('ui.postgresAgents.stopped', { name })
+    : reply.status === 'cancelled' ? stopped(reply, name)
     : said(reply, name)?.text ?? `${name} · ${L('ui.conversation.failed3')}`
   const cancel = (): void => {
     setNote('')
@@ -321,7 +330,7 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
         <Modal title={label} onClose={cancel}>
           {resume ? <p className="modal__lead">{text}</p> : (
             <label className="field">
-              <span className="field__label">{L('ui.postgresAgents.retryNote', { name })}</span>
+              <span className="field__label">{directionsFor(reply, name)}</span>
               <textarea autoFocus rows={3} maxLength={AGENT_LIMITS.retryNote} value={note} placeholder={L('ui.conversation.whatShouldBeDifferentThis')} onChange={(e) => setNote(e.target.value)} />
             </label>
           )}
