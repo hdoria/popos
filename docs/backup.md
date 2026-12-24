@@ -204,7 +204,7 @@ Continuous archiving, to lose minutes instead of hours, is not here.
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. It removes what it made.
+The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. Then it restores once more on a host behind the tunnel, with a request like the ones `cloudflared` makes and no Cloudflare. It removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/backup-docker.test.ts

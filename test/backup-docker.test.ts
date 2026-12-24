@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Age } from '../ops/age'
 import { DATABASE_FILE, type Manifest, MANIFEST_FILE } from '../ops/backup'
-import { layoutOf, networkName, parseEnv, VOLUMES, volumeName } from '../ops/installation'
+import { layoutOf, networkName, parseEnv, published, readEnv, VOLUMES, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
 import type { DocFolder, Doc, DocsTree } from '../src/shared/docs'
 import type { RoleView } from '../src/shared/administration'
@@ -45,8 +45,12 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   let builtHere = false
   let said = ''
   let first = '' // the backup restored at the end
-  // The host that is lost, and the one it comes back on. Each has a proxy of its own.
-  const hosts = { old: { root: '', port: 0, proxy: `popos-proof-old-${tag}` }, clean: { root: '', port: 0, proxy: `popos-proof-clean-${tag}` } }
+  // The host that is lost, the one it comes back on, and one behind Cloudflare's tunnel. Each has a proxy of its own.
+  const hosts = {
+    old: { root: '', port: 0, proxy: `popos-proof-old-${tag}` },
+    clean: { root: '', port: 0, proxy: `popos-proof-clean-${tag}` },
+    tunnel: { root: '', port: 0, proxy: `popos-proof-tunnel-${tag}` }
+  }
   let host = hosts.old
   let relay: Server
   let http = ''
@@ -80,8 +84,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
   }
   let ran: Ran = { code: null, out: '' }
   const backup = (verb: string, ...more: string[]): Promise<Ran> => run('backup', [verb, slug, '--root', hosts.old.root, ...more])
-  const restore = (from: string, o: Parameters<typeof run>[2] & { key?: string; more?: string[]; as?: string } = {}): Promise<Ran> =>
-    run('restore', [o.as ?? slug, '--from', from, '--root', hosts.clean.root, '--image', image, '--key', o.key ?? keyFile, ...(o.more ?? [])], o)
+  const restore = (from: string, o: Parameters<typeof run>[2] & { key?: string; more?: string[]; as?: string; root?: string } = {}): Promise<Ran> =>
+    run('restore', [o.as ?? slug, '--from', from, '--root', o.root ?? hosts.clean.root, '--image', image, '--key', o.key ?? keyFile, ...(o.more ?? [])], o)
   const backups = (): string[] => (existsSync(join(copies, slug, 'backups')) ? readdirSync(join(copies, slug, 'backups')).sort() : [])
   const sql = (query: string): Promise<string> => docker('exec', `popos-${slug}-database-1`, 'psql', '-XAtq', '-U', 'postgres', '-d', 'popos', '-c', query)
   const page = (who: string): Promise<Page> => openPage(http, { cookie: `tucano=${keys[who]}` })
@@ -130,18 +134,21 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
       h.root = join(base, name)
       mkdirSync(join(h.root, '_proxy'), { recursive: true, mode: 0o700 })
       h.port = await freePort()
-      writeFileSync(join(h.root, '_proxy', 'settings.env'), `POPOS_PROXY=${h.proxy}\nPOPOS_HTTP_PORT=127.0.0.1:${await freePort()}\nPOPOS_HTTPS_PORT=127.0.0.1:${h.port}\n`)
+      writeFileSync(join(h.root, '_proxy', 'settings.env'), `POPOS_PROXY=${h.proxy}\nPOPOS_HTTP_PORT=127.0.0.1:${await freePort()}\nPOPOS_HTTPS_PORT=127.0.0.1:${h.port}\n${h === hosts.tunnel ? 'POPOS_TUNNEL=cloudflare\n' : ''}`)
     }
     const brand = join(base, 'brand')
     mkdirSync(brand)
     writeFileSync(join(brand, 'brand.json'), JSON.stringify({ name: 'Gama Works', shortName: 'Gama' }))
     chmodSync(brand, 0o755)
     chmodSync(join(brand, 'brand.json'), 0o644)
-    // The page helper speaks plain HTTP to one address; this carries it to the proxy as the company's address.
+    // The page helper speaks plain HTTP to one address; this carries it to the proxy as the company's address, and
+    // as `cloudflared` would on the host behind the tunnel.
     relay = createServer((req, res) => {
       void docker('exec', `${host.proxy}-caddy-1`, 'cat', '/data/caddy/pki/authorities/local/root.crt').then((ca) => {
-        const at = `${domain}:${host.port}`
-        const up = request({ host: '127.0.0.1', port: host.port, servername: domain, ca, agent: false, method: req.method, path: req.url, headers: { ...req.headers, host: at, ...(req.headers.origin ? { origin: `https://${at}` } : {}) } }, (answer) => {
+        const tunnel = host === hosts.tunnel
+        const at = tunnel ? domain : `${domain}:${host.port}`
+        const cloudflare = tunnel ? { 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-proto': 'https' } : {}
+        const up = request({ host: '127.0.0.1', port: host.port, servername: domain, ca, agent: false, method: req.method, path: req.url, headers: { ...req.headers, ...cloudflare, host: at, ...(req.headers.origin ? { origin: `https://${at}` } : {}) } }, (answer) => {
           res.writeHead(answer.statusCode!, answer.headers)
           answer.pipe(res)
           answer.on('error', () => res.destroy())
@@ -390,6 +397,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     const r = await restore(offsite, { key: '-', input: readFileSync(keyFile, 'utf8'), more: ['--backup', first, '--dry-run'] })
     expect(r.out).toContain('Everything opens and checks out')
     expect(r.out).toContain(`network     ${networkName(slug)}, for its server and the proxy only`)
+    expect(r.out).toMatch(new RegExp(`^  proxy +${hosts.clean.proxy} on ports 127\\.0\\.0\\.1:\\d+ and 127\\.0\\.0\\.1:${hosts.clean.port}, certificates of its own authority$`, 'mu'))
     expect(r.code, shown(r.out)).toBe(0)
     expect(await inUse()).toEqual([])
     expect(readdirSync(hosts.clean.root)).toEqual(['_proxy'])
@@ -537,6 +545,32 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('a backup of an install
     expect(r.code, shown(r.out)).toBe(0)
     expect(await inUse()).toEqual(expect.arrayContaining(VOLUMES.map((v) => volumeName(slug, v))))
   }, 240_000)
+
+  it("opens behind Cloudflare's tunnel, and says what to publish there", async () => {
+    await dropInstallation()
+    host = hosts.tunnel
+    const { root, port } = host
+    const more = ['--backup', first, '--tls', 'public']
+    const dry = await restore(offsite, { root, more: [...more, '--dry-run'] })
+    expect(dry.out).toMatch(new RegExp(`^  proxy +${host.proxy} on ports \\S+ and 127\\.0\\.0\\.1:${port}, behind Cloudflare's tunnel, certificates of its own authority$`, 'mu'))
+    expect(dry.code).toBe(0)
+    await expect(inUse()).resolves.toStrictEqual([])
+    expect(readdirSync(root)).toStrictEqual(['_proxy'])
+
+    const r = await restore(offsite, { root, more })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('Server up, and the proxy answers with the brand on this host')
+    expect(r.out).toContain(published(domain, `127.0.0.1:${port}`))
+    // The domain points at Cloudflare, never at this host.
+    expect(r.out).not.toContain('Point its DNS')
+    // The address has no port, and what was asked for certificates is kept for the day the tunnel goes.
+    expect(readEnv(layoutOf(root, slug).settings)).toMatchObject({ POPOS_URL: `https://${domain}`, POPOS_TLS: 'public' })
+    await pair('olga')
+    const olga = await page('olga')
+    const { messages } = await olga.call<Snapshot>('snapshot', {})
+    expect(messages.map((m) => m.text)).toContain('the launch plan')
+    olga.close()
+  }, 300_000)
 
   it('never says a secret', () => {
     expect(secrets.length).toBeGreaterThan(8)
