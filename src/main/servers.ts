@@ -194,8 +194,9 @@ export class Servers {
       })
       return 'unsafe'
     }
-    // Being forgotten right now: it goes first, or the new key would go with the old one.
-    await this.forgetting.get(this.list().find((s) => s.origin === origin)?.id ?? '')
+    // Being forgotten right now: it goes first, or the new key would go with the old one. Whoever forgets hears if
+    // it fails.
+    await this.forgetting.get(this.list().find((s) => s.origin === origin)?.id ?? '')?.catch(() => false)
     const list = this.list()
     const known = list.find((s) => s.origin === origin)
     // A new token for a server already here: its page starts again with it.

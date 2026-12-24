@@ -142,6 +142,20 @@ describe("forgetting a server", () => {
     ]);
   });
 
+  it("keeps it too when the forget fails", async () => {
+    signOut.mockRejectedValue(new Error("no disk"));
+    const list = servers();
+    vi.spyOn(list, "show").mockResolvedValue();
+    const forgetting = list.forget("s1", false);
+    const pairing = list.keep(ORIGIN, "new-key");
+    await expect(forgetting).rejects.toThrow("no disk");
+    await expect(pairing).resolves.toBe("paired");
+    expect(kept()).toMatchObject([
+      other,
+      { open: true, origin: ORIGIN, token: "sealed:new-key" },
+    ]);
+  });
+
   it("leaves a key that came ready-made in a link as it is on the server", async () => {
     writeFileSync(file(), JSON.stringify([{ ...saved, given: true }, other]));
     await expect(servers().forget("s1", true)).resolves.toBeTruthy();
