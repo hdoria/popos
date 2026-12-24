@@ -1,5 +1,5 @@
-// Christmas: the app dresses up on its own from December 1st to January 6th, each person can turn
-// it off, and a short snow falls at a few moments, never so often that it gets in the way.
+// Christmas: Tucano dresses up from December 1st to January 6th, and PopOS never does, whatever each
+// person's switch says. The rest is Tucano's, kept so its updates merge cleanly.
 import { describe, expect, it } from 'vitest'
 import { CLEARED_SNOW_EVERY_MS, dayKey, holidayOn, isChristmasDay, isHolidaySeason, shouldSnowForCleared, shouldSnowForDay } from '../src/shared/holiday'
 import { settingsPatchError } from '../src/core/settings-patch'
@@ -11,22 +11,12 @@ import type { Settings } from '../src/shared/types'
 const day = (m: number, d: number, y = 2026): Date => new Date(y, m - 1, d, 12)
 
 describe('the season', () => {
-  it('runs from December 1st through January 6th, every year', () => {
-    expect(isHolidaySeason(day(11, 30))).toBe(false)
-    expect(isHolidaySeason(day(12, 1))).toBe(true)
-    expect(isHolidaySeason(day(12, 31))).toBe(true)
-    expect(isHolidaySeason(day(1, 6, 2027))).toBe(true)
-    expect(isHolidaySeason(day(1, 7, 2027))).toBe(false)
-    expect(isHolidaySeason(day(7, 15))).toBe(false)
-    expect(isHolidaySeason(day(12, 10, 2030))).toBe(true)
-  })
-
-  it('is on unless the person turned it off, and only in season', () => {
-    expect(holidayOn(undefined, day(12, 5))).toBe(true)
-    expect(holidayOn(true, day(12, 5))).toBe(true)
-    expect(holidayOn(false, day(12, 5))).toBe(false)
-    expect(holidayOn(undefined, day(2, 1))).toBe(false)
-    expect(holidayOn(true, day(2, 1))).toBe(false)
+  it('never comes in PopOS, not even at Christmas or for whoever had it on', () => {
+    for (const d of [day(12, 1), day(12, 24), day(12, 25), day(12, 31), day(1, 6, 2027), day(7, 15)]) {
+      expect(isHolidaySeason(d)).toBe(false)
+      expect(holidayOn(undefined, d)).toBe(false)
+      expect(holidayOn(true, d)).toBe(false)
+    }
   })
 
   it('snows all day only on Christmas Eve and Christmas Day', () => {
