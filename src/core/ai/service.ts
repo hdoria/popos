@@ -10,6 +10,8 @@ import type { AiModel, AiProvider } from "../../shared/ai-providers";
 import { EFFORT_NEEDS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
+import { eventsOf } from "./event-stream";
+import type { Parts } from "./event-stream";
 
 // A picture or PDF that goes with a turn, as the store read it: what
 // attachments.ts made of its bytes.
@@ -133,6 +135,8 @@ export interface HttpAnswer {
   status: number;
   // Its body, or a rejection: not JSON, or longer than any answer here.
   json: () => Promise<unknown>;
+  // Its events, when it comes in parts: read instead of `json`.
+  events?: () => AsyncIterable<unknown>;
   // Lets go of a body nobody will read; never rejects.
   drop?: () => Promise<void>;
 }
@@ -171,21 +175,27 @@ async function jsonOf(res: Response): Promise<unknown> {
   return JSON.parse(Buffer.concat(pieces).toString("utf-8")) as unknown;
 }
 
+const IN_PARTS = /^text\/event-stream\b/iu;
+
 export const fetchTransport = async (
   url: string,
   init: Parameters<Probe>[1]
 ): Promise<HttpAnswer> => {
   const res = await fetch(url, { ...init, redirect: "error" });
+  const { body } = res;
   return {
     drop: async () => {
       try {
-        await res.body?.cancel();
+        await body?.cancel();
       } catch {
         // The connection is gone already.
       }
     },
     json: async () => await jsonOf(res),
     status: res.status,
+    ...(body !== null && IN_PARTS.test(res.headers.get("content-type") ?? "")
+      ? { events: () => eventsOf(body) }
+      : {}),
   };
 };
 
@@ -228,7 +238,14 @@ export function tokenSum(
 export interface Exchange {
   url: string;
   headers: Record<string, string>;
-  body: unknown;
+  body: Record<string, unknown>;
+  // How to ask for the answer in parts and put them together, for whoever
+  // reads it as it is written. Unset: it only comes whole.
+  parts?: {
+    asks: Record<string, unknown>;
+    start: () => Parts;
+    wrote: ((text: string) => void) | undefined;
+  };
 }
 
 function failureOf(status: number): ServiceFailure | undefined {
@@ -270,18 +287,59 @@ function neverArrived(error: unknown): boolean {
   );
 }
 
-// One request and its answer as an outcome. `read` reads a 2xx body; a body
-// that is not JSON is the provider failing.
+// The body of an answer, its text told as it comes when it comes in parts.
+async function bodyOf(
+  answer: HttpAnswer,
+  { start, wrote }: NonNullable<Exchange["parts"]>
+): Promise<unknown> {
+  if (answer.events === undefined) {
+    return await answer.json();
+  }
+  const parts = start();
+  let told = "";
+  for await (const event of answer.events()) {
+    if (isRecord(event)) {
+      parts.hear(event);
+    }
+    const text = parts.said();
+    if (text !== told) {
+      told = text;
+      wrote?.(text);
+    }
+  }
+  return parts.whole();
+}
+
+// Turned away for asking for parts, which OpenAI does to an organization it
+// hasn't verified, on some models. Nothing ran.
+async function refusedParts(answer: HttpAnswer): Promise<boolean> {
+  if (answer.status !== 400) {
+    return false;
+  }
+  try {
+    const body = await answer.json();
+    return (
+      isRecord(body) && isRecord(body.error) && body.error.param === "stream"
+    );
+  } catch {
+    return false;
+  }
+}
+
+// One request and its answer as an outcome, asked for once more only when it
+// was turned away for wanting parts. `read` reads a 2xx body; a body that is
+// not JSON is the provider failing.
 export async function exchange(
   transport: Transport,
-  { url, headers, body }: Exchange,
+  { url, headers, body, parts }: Exchange,
   signal: AbortSignal,
   read: (body: unknown) => { outcome: ReplyOutcome; tokens: unknown }
 ): Promise<ReplyOutcome> {
+  const inParts = parts?.wrote === undefined ? undefined : parts;
   let answer: HttpAnswer;
   try {
     answer = await transport(url, {
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, ...inParts?.asks }),
       headers: { ...headers, "content-type": "application/json" },
       method: "POST",
       signal,
@@ -293,6 +351,9 @@ export async function exchange(
       ...(neverArrived(error) ? { unsent: true } : {}),
     };
   }
+  if (inParts !== undefined && (await refusedParts(answer))) {
+    return await exchange(transport, { body, headers, url }, signal, read);
+  }
   const failure = failureOf(answer.status);
   if (failure !== undefined) {
     await answer.drop?.();
@@ -303,7 +364,11 @@ export async function exchange(
     };
   }
   try {
-    const { outcome, tokens } = read(await answer.json());
+    const { outcome, tokens } = read(
+      inParts === undefined
+        ? await answer.json()
+        : await bodyOf(answer, inParts)
+    );
     // Missing usage stays unknown.
     return isTokens(tokens) ? { ...outcome, tokens } : outcome;
   } catch {

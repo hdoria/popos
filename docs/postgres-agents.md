@@ -441,13 +441,15 @@ Who may see what is checked again before each call and before the answer is publ
 
 ## An answer while it is written
 
-Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. The words show [where the answer will be](#in-the-browser), over what the agent is doing, and only in the thread when it goes to one. This works on a [subscription](#subscriptions). A provider's key still sends its whole answer at the end.
+Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. The words show [where the answer will be](#in-the-browser), over what the agent is doing, and only in the thread when it goes to one. This works on a [subscription](#subscriptions) and with the key of any [provider](#ai-providers) but MiniMax, whose documentation doesn't say how a call to a tool comes in parts: its answer comes whole, at the end.
 
 - Before each time new words show, the server checks the same access as at dispatch. When the person may no longer have the answer, the call ends there, the reply is `refused` and the words leave the page. While no new words come, access is checked when a page reads the replies and before the answer goes out.
 - An agent that goes to read something, use a service or propose an action takes back what it had written. From then on only the step shows, and the answer comes whole at the end, after the server has [checked every source again](adr/0006-leitura-pelos-agentes.md#execução).
 - A channel's lead that may stay quiet, and a routine, show no words before the message.
 - The words live in the server's memory with the call in progress (`reply-drafts.ts`), never in the database or the log. A page that opens again gets the words so far. The message takes their place when it is published.
 - Stopping the answer, or a server that stops, throws away what wasn't published.
+- With a key, an answer that stops coming before the provider says how it ended is a failure (`unavailable`), whatever words had shown. Its use stays unknown, as with any call that breaks on the way.
+- When OpenAI turns away a request only because it asks for the answer in parts, the server asks once more for the whole answer. No other request with a key is sent twice, and the first one never ran.
 
 ## Several lookups at once
 

@@ -1,0 +1,66 @@
+// A provider's answer in parts, as server-sent events. Only `data` counts
+// here: every provider says in it which event it is.
+
+// Far above the longest answer asked for: each few letters come in an event of
+// some hundreds of bytes, thinking included.
+export const MAX_STREAM = 32 * 1024 * 1024;
+// One event may bring the whole answer: as long as one that comes whole.
+export const MAX_EVENT = 4 * 1024 * 1024;
+
+const LINE = /\r\n|\n|\r(?!$)/u;
+
+// The JSON of each event, until the provider says it is done or stops sending.
+// What isn't JSON, or is too long, ends it as a failure. Leaving the loop early
+// closes the connection.
+export async function* eventsOf(
+  body: AsyncIterable<Uint8Array>
+): AsyncGenerator {
+  const decoder = new TextDecoder();
+  let size = 0;
+  let rest = "";
+  let data = "";
+  for await (const piece of body) {
+    size += piece.length;
+    if (size > MAX_STREAM) {
+      throw new Error("the answer is too long");
+    }
+    const lines = (rest + decoder.decode(piece, { stream: true })).split(LINE);
+    rest = lines.pop() ?? "";
+    for (const line of lines) {
+      if (line.startsWith("data:")) {
+        data += `${line.slice(5)}\n`;
+      } else if (line === "" && data !== "") {
+        const event = data.trim();
+        data = "";
+        if (event === "[DONE]") {
+          return;
+        }
+        yield JSON.parse(event) as unknown;
+      }
+    }
+    if (rest.length + data.length > MAX_EVENT) {
+      throw new Error("an event is too long");
+    }
+  }
+}
+
+// What an answer in parts comes to, in the words its provider would have used
+// had it come whole, so that both are read by the same rules.
+export interface Parts {
+  hear: (event: Record<string, unknown>) => void;
+  // The text so far.
+  said: () => string;
+  whole: () => unknown;
+}
+
+// A piece of text, or none.
+export const piece = (v: unknown): string => (typeof v === "string" ? v : "");
+
+// Arguments that came in pieces: whole JSON, or none.
+export const piecedArguments = (pieces: string): unknown => {
+  try {
+    return JSON.parse(pieces) as unknown;
+  } catch {
+    return undefined;
+  }
+};

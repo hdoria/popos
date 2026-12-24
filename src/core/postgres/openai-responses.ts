@@ -7,12 +7,15 @@
 // store: false, and reads back the text. Tools go only when the caller offers them (src/shared/tool-approvals.ts):
 // strict function tools, more than one call per answer only where some of them just read, and what comes back of them is
 // the structured function calls, never read from text. Nothing here runs a tool. Each call is tried once: a
-// failure is never sent again, since the service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
+// failure is never sent again, since the service may have billed it, but for one it turned away only for wanting the
+// answer in parts (exchange, in service.ts). What fails comes back as a code (ReplyFailure): never the service's words, the
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
 import type { AgentEffort } from '../../shared/effort'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
+import type { Parts } from '../ai/event-stream'
+import { piece } from '../ai/event-stream'
 import { continuationOf, exchange, fetchTransport, roomyLimit, severalAtOnce } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
@@ -37,6 +40,25 @@ function turnInput(t: ReplyTurn): { role: string; content: unknown } {
   return { role: t.role, content: [{ type: 'input_text', text: t.text }, ...parts] }
 }
 
+// The events of platform.openai.com/docs/api-reference/responses-streaming: the text comes in pieces, and the last event
+// brings the whole response.
+const LAST = new Set<unknown>(['response.completed', 'response.incomplete', 'response.failed'])
+function partsOf(): Parts {
+  let text = ''
+  let whole: unknown
+  return {
+    hear: ({ delta, response, type }) => {
+      if (type === 'response.output_text.delta') {
+        text += piece(delta)
+      } else if (LAST.has(type)) {
+        whole = response
+      }
+    },
+    said: () => text,
+    whole: () => whole
+  }
+}
+
 // `efforts`: how much a model of the list (src/shared/ai-providers.ts) that thinks before it answers may be asked to,
 // with room for it. The environment's own model is asked for nothing more than before.
 export function responsesService({ key, model, efforts }: { key: string; model: string; efforts?: readonly AgentEffort[] }, transport: Transport): AgentService {
@@ -49,6 +71,7 @@ export function responsesService({ key, model, efforts }: { key: string; model: 
       {
         url: OPENAI_RESPONSES_URL,
         headers: { authorization: `Bearer ${key}` },
+        parts: { asks: { stream: true }, start: partsOf, wrote: request.wrote },
         body: {
           model,
           instructions: request.instructions,

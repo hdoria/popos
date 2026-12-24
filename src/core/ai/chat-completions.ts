@@ -4,6 +4,8 @@
 // assistant's message as it came, its reasoning included, then the results.
 import type { AiModel, KeyProvider } from "../../shared/ai-providers";
 import type { AgentEffort } from "../../shared/effort";
+import { piece } from "./event-stream";
+import type { Parts } from "./event-stream";
 import {
   exchange,
   isRecord,
@@ -39,11 +41,16 @@ interface Dialect {
   choices: "auto and none" | "auto" | "none documented";
   // What else goes in every request.
   extra: Record<string, unknown>;
+  // How it is asked for an answer in parts, with the count of its tokens.
+  // MiniMax doesn't document how a call to a tool comes in one: whole only.
+  parts?: Record<string, unknown>;
   // It documents parallel_tool_calls.
   parallel?: true;
   // How it is told how much to think.
   effort: (thinks: boolean, effort: AgentEffort) => Record<string, unknown>;
 }
+
+const COUNTED = { stream: true, stream_options: { include_usage: true } };
 
 const DIALECTS: Record<ChatProvider, Dialect> = {
   deepseek: {
@@ -53,6 +60,7 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     effort: () => ({ thinking: { type: "disabled" } }),
     extra: {},
     limit: "max_tokens",
+    parts: COUNTED,
     url: "https://api.deepseek.com/chat/completions",
   },
   minimax: {
@@ -67,6 +75,7 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     effort: (_thinks, effort) => ({ reasoning_effort: effort }),
     extra: {},
     limit: "max_completion_tokens",
+    parts: COUNTED,
     url: "https://api.moonshot.ai/v1/chat/completions",
   },
   openrouter: {
@@ -83,6 +92,7 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     },
     limit: "max_tokens",
     parallel: true,
+    parts: { stream: true },
     url: "https://openrouter.ai/api/v1/chat/completions",
   },
   zai: {
@@ -90,6 +100,7 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     effort: (_thinks, effort) => ({ reasoning_effort: effort }),
     extra: {},
     limit: "max_tokens",
+    parts: { stream: true },
     url: "https://api.z.ai/api/paas/v4/chat/completions",
   },
 };
@@ -206,6 +217,107 @@ function answerOf(body: Record<string, unknown>): Answer {
   };
 }
 
+const joined = (
+  to: Record<string, unknown>,
+  from: Record<string, unknown>,
+  fields: readonly string[]
+): void => {
+  for (const field of fields) {
+    if (typeof from[field] === "string") {
+      to[field] = piece(to[field]) + from[field];
+    }
+  }
+};
+
+// OpenRouter's own record of the thinking: the pieces of one block follow each
+// other, and what is encrypted comes whole.
+function addReasoning(
+  blocks: Record<string, unknown>[],
+  part: Record<string, unknown>
+): void {
+  const last = blocks.at(-1);
+  if (
+    last === undefined ||
+    last.type !== part.type ||
+    last.index !== part.index ||
+    !["reasoning.text", "reasoning.summary"].includes(String(part.type))
+  ) {
+    blocks.push({ ...part });
+    return;
+  }
+  joined(last, part, ["summary", "text"]);
+  for (const field of ["id", "signature"]) {
+    if (typeof part[field] === "string") {
+      last[field] = part[field];
+    }
+  }
+}
+
+// The message put together from its deltas. The count comes with the last
+// piece, beside the choice, or after it. One cut by an `error` has no end that
+// ENDS knows.
+function partsOf(): Parts {
+  const message: Record<string, unknown> = { content: null, role: "assistant" };
+  const calls = new Map<
+    unknown,
+    { fn: Record<string, unknown>; id: unknown }
+  >();
+  const reasoning: Record<string, unknown>[] = [];
+  let end: unknown;
+  let usage: unknown;
+  const called = (part: Record<string, unknown>, at: number): void => {
+    const index = part.index ?? at;
+    const call = calls.get(index) ?? { fn: { arguments: "" }, id: undefined };
+    calls.set(index, call);
+    call.id ??= part.id;
+    const fn = isRecord(part.function) ? part.function : {};
+    call.fn.name ??= fn.name;
+    joined(call.fn, fn, ["arguments"]);
+  };
+  return {
+    hear: (event) => {
+      const [choice = {}] = records(event.choices);
+      usage = event.usage ?? choice.usage ?? usage;
+      end = choice.finish_reason ?? end;
+      const delta = isRecord(choice.delta) ? choice.delta : {};
+      joined(message, delta, [
+        "content",
+        "reasoning",
+        "reasoning_content",
+        "refusal",
+      ]);
+      for (const part of records(delta.reasoning_details)) {
+        addReasoning(reasoning, part);
+      }
+      for (const [at, part] of records(delta.tool_calls).entries()) {
+        called(part, at);
+      }
+    },
+    said: () => piece(message.content),
+    whole: () => ({
+      choices: [
+        {
+          finish_reason: end,
+          message: {
+            ...message,
+            ...(reasoning.length > 0 ? { reasoning_details: reasoning } : {}),
+            ...(calls.size > 0
+              ? {
+                  tool_calls: [...calls.values()].map(({ fn, id }) => ({
+                    function: fn,
+                    id,
+                    type: "function",
+                  })),
+                }
+              : {}),
+          },
+        },
+      ],
+      usage,
+    }),
+  };
+}
+
 export function chatService(
   provider: ChatProvider,
   key: string,
@@ -243,6 +355,15 @@ export function chatService(
             ...toolsOf(request, dialect),
           },
           headers: { authorization: `Bearer ${key}` },
+          ...(dialect.parts === undefined
+            ? {}
+            : {
+                parts: {
+                  asks: dialect.parts,
+                  start: partsOf,
+                  wrote: request.wrote,
+                },
+              }),
           url: dialect.url,
         },
         signal,
