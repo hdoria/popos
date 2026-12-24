@@ -10,6 +10,7 @@ import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/nunito/wght.css' // the first run's headings
 import '@fontsource-variable/bricolage-grotesque/opsz.css' // the Loja's cover titles
 import './styles.css'
+import './skins.css'
 import './desktop.css'
 import './rail.css'
 import './docs.css'
@@ -20,6 +21,7 @@ import './leve-team-org.css'
 import './leve-team-people.css'
 import './leve-team-shared.css'
 import './store.css'
+import './completo.css'
 
 paintBrandEarly()
 paintOmarchyEarly()

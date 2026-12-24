@@ -64,6 +64,13 @@
 .people-roles__theme > .grow {
   flex: 1 1 220px;
 }
+.people-roles .skins {
+  padding: 14px 0;
+}
+.people-roles .skins:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
 @media (max-width: 560px) {
   .people-roles__actions {
     width: 100%;

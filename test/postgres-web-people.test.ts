@@ -121,7 +121,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const member = await open(bruno.key)
     const methods = (await owner.call<Snapshot>('snapshot', {})).postgres!.methods
     expect(methods).toEqual(expect.arrayContaining(['myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'setMemberPermissions', 'setMyTheme']))
-    expect(methods).toEqual(expect.arrayContaining(['setMyLanguage', 'setMyFold', 'setWorkspacePicture']))
+    expect(methods).toEqual(expect.arrayContaining(['setMySkin', 'setMyLanguage', 'setMyFold', 'setWorkspacePicture']))
     // The separate personal preferences do not give access to the general settings editor.
     expect(methods).toEqual(expect.arrayContaining(['activity', 'removedPeople', 'purgePerson', 'leave']))
     expect(methods).not.toContain('updateSettings')
@@ -544,13 +544,18 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     await waitFor('the other page to hear', () => two.events().slice(heard).some((e) => e.type === 'settings' && e.settings.theme === 'dark'))
     expect(owner.events().some((e) => e.type === 'settings')).toBe(false)
     await expect(one.call('setMyTheme', { theme: 'sepia' })).rejects.toThrow()
+    // Nobody starts with a look saved: the page falls back to the plain one.
+    expect(await settings(one)).not.toHaveProperty('skin')
+    await one.call('setMySkin', { skin: 'praia' })
+    await waitFor('the other page to hear the look', () => latest(two)?.skin === 'praia')
+    await expect(one.call('setMySkin', { skin: 'neon' })).rejects.toThrow()
     await expect(one.call('setMyLanguage', { language: 'qps' })).rejects.toThrow()
     await expect(one.call('setMyFold', { key: 'section:arbitrary', marked: true })).rejects.toThrow()
     await expect(one.call('setMyFold', { key: 'section:agents', marked: 'false' })).rejects.toThrow()
     await expect(one.call('updateSettings', { paused: true })).rejects.toThrow()
     const unchanged = await settings(two)
     expect(unchanged).not.toHaveProperty('folded')
-    expect(unchanged).toMatchObject({ theme: 'dark', language: 'en' })
+    expect(unchanged).toMatchObject({ theme: 'dark', skin: 'praia', language: 'en' })
 
     // Extra fields cannot choose the target person or edit an unrelated preference.
     await two.call('setMyLanguage', { language: 'pt', id: ownerId, paused: true, theme: 'light' })
@@ -566,7 +571,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     expect(await settings(owner)).toEqual(ownerSettings)
     expect(latest(owner)).toBeUndefined()
     const prefs = (await admin.query<{ prefs: Record<string, unknown> }>('SELECT prefs FROM people WHERE id = $1', [julia.id])).rows[0]!.prefs
-    expect(prefs).toMatchObject({ theme: 'dark', language: 'pt', onboarding: { done: true } })
+    expect(prefs).toMatchObject({ theme: 'dark', skin: 'praia', language: 'pt', onboarding: { done: true } })
     expect(prefs['folded']).toHaveLength(keys.length)
     expect(prefs).not.toHaveProperty('paused')
 
@@ -576,6 +581,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
     const back = await open(julia.key)
     const snap = await back.call<Snapshot>('snapshot', {})
     expect(snap.settings.theme).toBe('dark')
+    expect(snap.settings.skin).toBe('praia')
     expect(snap.settings.language).toBe('pt')
     expect(snap.settings.folded?.slice().sort()).toEqual([...keys].sort())
     expect(await settings(await open(ownerKey))).toEqual(ownerSettings)

@@ -13,14 +13,15 @@ Depois, balões mostram o app enquanto você usa; **Pular tour** encerra. Na bar
 Quem entra por convite vê uma tela só: o time, quem convidou, quem já está lá, os agentes, o nome preenchido e como funciona (o direto com um agente só a pessoa lê; num canal todos veem, e um agente só age marcado com @). Depois cai numa conversa com o Tuca, que diz por onde começar; no Leve, num Início de primeiro dia.
 
 ## O Tuca
-O Tuca fica no topo da barra lateral. Ele recebe os seus pedidos e passa cada um a quem do time faz; quando ninguém faz, pergunta se pode fazer ele mesmo (veja **tuca**). E monta agentes: você conta uma tarefa, ele faz poucas perguntas e cria o agente quando termina de responder, com **Desfazer** no card (veja **agentes**). Acesso a conectores espera você confirmar.
+O Tuca é o primeiro dos **Agentes**, na barra lateral. Ele recebe os seus pedidos e passa cada um a quem do time faz; quando ninguém faz, pergunta se pode fazer ele mesmo (veja **tuca**). E monta agentes: você conta uma tarefa, ele faz poucas perguntas e cria o agente quando termina de responder, com **Desfazer** no card (veja **agentes**). Acesso a conectores espera você confirmar.
 Várias mudanças pedidas juntas chegam num grupo (**1 de 5**), com **Desfazer tudo**. **Nova conversa** começa outra e mantém as anteriores, em **Conversas**.
 
 ## A barra lateral
-- Na coluna de ícones: **Aprovações** (Approvals), **Quadro** (Board), **Conhecimento** (Knowledge), **Operação** (Operations) e **Loja** (Store, veja **loja**); no pé, **Configurações** (Settings). Ponteiro em cima mostra o nome; botão direito, **Tirar da barra**.
-- Na lista ao lado: **Canais** (Channels), **Pessoas** (People) e **Agentes** (Agents), com os **Arquivados** no fim; no pé, **Conectores** (Connectors) e **Cofre** (Vault).
-- No topo, o nome do workspace: trocar de workspace e pausar tudo.
-- ⌘K (Ctrl+K fora do Mac) abre **Ir pra um canal, agente ou tela…**.
+- Nos ícones: o **sino** (avisos), **Aprovações** (Approvals), **Quadro** (Board), **Conhecimento** (Knowledge), **Operação** (Operations), **Loja** (Store) e, no pé, **Configurações** (Settings). Botão direito: **Tirar da barra**.
+- Na lista ao lado: **Canais** (Channels), **Pessoas** (People) e **Agentes** (Agents, com o organograma no título); no pé, **Conectores** (Connectors) e **Cofre** (Vault).
+- No topo, o nome do workspace: trocar e pausar tudo.
+- ⌘K (Ctrl+K fora do Mac) acha canal, agente, pessoa ou tela.
+- Cores e paisagem: **Configurações › Você › Aparência**.
 
 ## Configurações
 - **Geral** (General): nome do workspace, como os agentes te chamam, idioma, **Contexto** (o que todo agente lê antes de cada resposta), ditado, notificações, atualizações, time e backup, área de perigo.

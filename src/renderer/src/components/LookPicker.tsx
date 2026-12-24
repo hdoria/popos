@@ -102,11 +102,10 @@ const wearing = (
   avatarFinish,
 });
 
-// The finishes, felt first.
+// The finishes, plush first.
 const FINISHES = [
   ["felt", "ui.pages.felt"],
   [undefined, "ui.pages.flat"],
-  ["fluffy", "ui.pages.fluffy"],
   ["glass", "ui.pages.glass"],
 ] as const satisfies [AvatarFinish | undefined, string][];
 

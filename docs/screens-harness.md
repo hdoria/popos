@@ -23,6 +23,9 @@ each change to its own lists, so the story also creates a team, adds a person an
 `node scripts/screens.mjs suspension` draws the [suspended accounts](postgres-suspension.md#rpc-e-tela): the list, the
 confirmation, the new link and the history, in both themes and on a narrow window.
 
+`node scripts/screens.mjs looks` draws the [colors and landscapes](postgres-administration.md) in both themes, the
+choice in People and roles, the workspace's menu, the notifications and the drawer of a narrow window.
+
 ## Compare builds
 
 Run the same story from the same checkout against two builds that support server pairing.
