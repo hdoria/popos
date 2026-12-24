@@ -357,6 +357,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(used()).resolves.toBe(3 * ROOM);
     });
 
+    it("keeps room for as many times as the service may ask its model", async () => {
+      const reply = giving(answered());
+      const withTool = { ...request, tools: replayedTools(["wiki_read"]) };
+      const service = { asks: 3, model: "small", reply };
+      const ask = async () =>
+        await limited(service, pool, failed).reply(
+          withTool,
+          AbortSignal.timeout(20_000)
+        );
+      const room = 3 * roomFor(withTool);
+      await limitTo(room - 1);
+      await expect(ask()).resolves.toMatchObject({ reason: "spending-limit" });
+      expect(reply).not.toHaveBeenCalled();
+      await limitTo(room);
+      await expect(ask()).resolves.toMatchObject({ ok: true });
+      await expect(used()).resolves.toBe(room);
+    });
+
     it("never lets calls that arrive together pass the limit", async () => {
       await limitTo(3 * ROOM + ROOM - 1);
       const { go, reply } = holding(answered(1));
