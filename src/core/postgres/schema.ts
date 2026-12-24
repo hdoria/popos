@@ -119,7 +119,9 @@ export const invites = pgTable(
     usedBy: text('used_by').references(() => people.id),
     joinedNoticeSeen: boolean('joined_notice_seen').notNull().default(false),
     // 0060: whom it is for, when whoever made it said so.
-    email: text('email')
+    email: text('email'),
+    // 0073: whether the message with it left. null: none was asked for.
+    emailed: boolean('emailed')
   },
   (t) => [
     check('invites_email_check', sql.raw('(((length(email) >= 3) AND (length(email) <= 254)) AND (email = lower(email)))')),
@@ -697,7 +699,8 @@ export const connectorAccess = pgTable(
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
-const EMAIL_KINDS = ['sign-in', 'confirm', 'changed'] as const
+// 0073 added 'invite'.
+const EMAIL_KINDS = ['sign-in', 'confirm', 'changed', 'invite'] as const
 const ADDRESS_LENGTH = '((length(email) >= 3) AND (length(email) <= 254))'
 
 export const personEmails = pgTable(
@@ -761,6 +764,10 @@ export const emailOutbox = pgTable(
     email: text('email').notNull(),
     expiresAt: int8('expires_at').notNull(),
     id: text('id').primaryKey(),
+    // 0073
+    inviteId: text('invite_id').references(() => invites.hash, {
+      onDelete: 'cascade',
+    }),
     kind: text('kind', { enum: EMAIL_KINDS }).notNull(),
     lang: text('lang').notNull(),
     nextAt: int8('next_at').notNull(),
@@ -776,12 +783,21 @@ export const emailOutbox = pgTable(
     ),
     check(
       'email_outbox_check',
-      sql.raw("((kind = 'changed'::text) = (code_id IS NULL))")
+      sql.raw(
+        "((kind = ANY (ARRAY['sign-in'::text, 'confirm'::text])) = (code_id IS NOT NULL))"
+      )
+    ),
+    check(
+      'email_outbox_invite_check',
+      sql.raw("((kind = 'invite'::text) = (invite_id IS NOT NULL))")
     ),
     index('email_outbox_next').on(t.nextAt),
     index('email_outbox_by_code')
       .on(t.codeId)
       .where(sql.raw('(code_id IS NOT NULL)')),
+    uniqueIndex('email_outbox_by_invite')
+      .on(t.inviteId)
+      .where(sql.raw('(invite_id IS NOT NULL)')),
   ]
 )
 

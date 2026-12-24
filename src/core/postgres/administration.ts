@@ -39,7 +39,7 @@ import {
   targetRefusal
 } from '../../shared/administration'
 import { EVERYTHING } from '../../shared/access'
-import { L } from '../../shared/lang'
+import { L, lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
 import { signInEmail } from '../../shared/sign-in-email'
@@ -49,6 +49,8 @@ import { isAdmin, ownerError } from '../policy-people'
 import type { PlanAccount } from '../engines/plan-accounts'
 import { narrowAccountsOf, removeAccountsOf } from './ai-account-owners'
 import { drizzleOn } from './drizzle'
+import { dropInviteEmails } from './invite-email'
+import type { InviteEmails, NewInvite } from './invite-email'
 import { keepTeams, teamsAsked, teamsOfInvite, teamsOnInvites } from './invite-teams'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
 import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
@@ -279,8 +281,10 @@ export async function validInvite(c: PoolClient, invite: Pick<InviteRow, 'role' 
   }
 }
 
-async function auditRevoked(c: PoolClient, rows: { hash: string }[], p: { actor: string; now: number; reason: string }): Promise<string[]> {
+// What every way of taking invites back leaves behind: a record of each, and no message still to go.
+async function tookBack(c: PoolClient, rows: { hash: string }[], p: { actor: string; now: number; reason: string }): Promise<string[]> {
   const revoked = rows.map((r) => r.hash).toSorted()
+  await dropInviteEmails(c, revoked)
   for (const hash of revoked) await audit(c, { actor: p.actor, kind: 'invite.revoked', target: hash, detail: { reason: p.reason }, at: p.now })
   return revoked
 }
@@ -295,7 +299,7 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
     .map((r) => r.hash)
   if (!stale.length) return []
   const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
-  return await auditRevoked(c, rows, { actor, now, reason: 'maker-may-not-invite' })
+  return await tookBack(c, rows, { actor, now, reason: 'maker-may-not-invite' })
 }
 
 // Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
@@ -308,7 +312,7 @@ export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor:
       RETURNING hash`,
     [email, p.now, p.within ?? null]
   )
-  return await auditRevoked(c, rows, p)
+  return await tookBack(c, rows, p)
 }
 
 const toRole = (r: RoleRow, holderIds: string[]): RoleView => ({
@@ -395,7 +399,12 @@ export async function permissionsOfEveryone(c: Db): Promise<Map<string, Permissi
 }
 
 export class PostgresAdministration {
-  constructor(private readonly pool: Pool) {}
+  // `emails`: sends an invite to whoever it is for. Whoever calls kicks the queue, after the commit.
+  private readonly emails: Pick<InviteEmails, 'queue'> | undefined
+
+  constructor(private readonly pool: Pool, emails?: Pick<InviteEmails, 'queue'>) {
+    this.emails = emails
+  }
 
   // ---------- reading ----------
 
@@ -441,7 +450,7 @@ export class PostgresAdministration {
       async (c) => {
         const actor = await actorOf(c, actorId)
         need(actor, 'invite_members')
-        const pending = await pendingInvites(c, now, isAdmin(actor))
+        const pending = await pendingInvites(c, now, { emails: this.emails !== undefined, mayScope: isAdmin(actor) })
         const teamed = await teamsOnInvites(c, actor)
         return pending.map((i) => {
           const teams = teamed.get(i.id)
@@ -852,7 +861,7 @@ export class PostgresAdministration {
   // hash is kept, and is its id. With an email, whoever proves to read it may accept the invite too. It is never
   // written on an account that exists: only its own person confirms one there (email-sign-in.ts). With teams, whoever
   // accepts it comes into those (invite-teams.ts).
-  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess; teams?: string[] }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
+  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess; teams?: string[] }, now = Date.now()): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
@@ -880,7 +889,7 @@ export class PostgresAdministration {
       )
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { email, id, maker: actor.id, now })), ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
     })
   }
 
@@ -894,6 +903,7 @@ export class PostgresAdministration {
       if (!invite) return NONE
       if (invite.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
+      await dropInviteEmails(c, [inviteId])
       await audit(c, { actor: actor.id, kind: 'invite.revoked', target: inviteId, at: now })
       return { notices: [], invitesRevoked: [inviteId] }
     })
@@ -901,7 +911,7 @@ export class PostgresAdministration {
 
   // Another code for an invite no one used yet (lost, or past its week): the old code stops, the new one says the
   // same for another week, made by whoever renewed it, who must be able to put someone in each of its teams.
-  renewInvite(actorId: string, inviteId: string, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
+  renewInvite(actorId: string, inviteId: string, now = Date.now()): Promise<NewInvite & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
@@ -918,11 +928,20 @@ export class PostgresAdministration {
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
+      await dropInviteEmails(c, [inviteId])
       await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, old.email])
       await keepTeams(c, id, teams)
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role, ...(teams.length > 0 ? { teams } : {}) }, at: now })
-      return { id, code, expiresAt, notices: [], invitesRevoked: [inviteId] }
+      return { id, code, expiresAt, ...(await this.emailInvite(c, { email: old.email, id, maker: actor.id, now })), notices: [], invitesRevoked: [inviteId] }
     })
+  }
+
+  // The message that takes this invite to whoever it is for, in the installation's language: theirs isn't known yet.
+  private async emailInvite(c: PoolClient, { email, ...invite }: { email: string | null; id: string; maker: string; now: number }): Promise<Pick<NewInvite, 'mail'>> {
+    if (email === null || !this.emails) {
+      return {}
+    }
+    return { mail: await this.emails.queue(c, { ...invite, email, lang: lang() }) }
   }
 
   // A change, after every other change of who may do what that started before it, committed before it returns.

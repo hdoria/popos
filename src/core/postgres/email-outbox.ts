@@ -2,7 +2,7 @@
 // again a few times (docs/adr/0013). They wait in the database, so a restart
 // loses none, and each is taken for a while by whoever sends it, so none goes
 // twice while it is on its way.
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 
 import type { Lang } from "../../shared/lang";
 import type { Mail, Mailer } from "../mail/mailer";
@@ -11,13 +11,16 @@ import { langIn } from "./email-codes";
 import type { EmailKind } from "./email-codes";
 import { limited, LONGEST_WINDOW, sendLane } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
-import { mayJoin } from "./invite-rows";
+import { awaitsEmail, mayJoin } from "./invite-rows";
 import { openSince } from "./person-suspension";
 import { transaction } from "./transaction";
 
 const EVERY_MS = 5000;
 const SWEEP_MS = 60_000;
-const AT_ONCE = 4;
+// Who sends: most take whatever waits, codes first, and one takes no invite. So
+// slow invites never hold every place, and a code still goes while it is good.
+const AT_ONCE = { any: 3, codes: 1 };
+type Sender = keyof typeof AT_ONCE;
 const MOST_TRIES = 5;
 // Longer than a send may take, so a message on its way is never taken again.
 const TAKEN_MS = 60_000;
@@ -25,7 +28,7 @@ const WAIT_MS = [10_000, 30_000, 60_000, 120_000];
 
 export interface EmailSays {
   code?: string;
-  device: string;
+  device?: string;
   kind: EmailKind;
   lang: Lang;
 }
@@ -36,6 +39,7 @@ interface Row {
   created_at: string;
   email: string;
   id: string;
+  invite_id: string | null;
   kind: EmailKind;
   lang: string;
   person_id: string | null;
@@ -43,12 +47,15 @@ interface Row {
 }
 
 interface Options {
+  // An invite's message left, or was given up.
+  invited?: () => void;
   log?: (line: string) => void;
   mailer: Mailer;
   secrets: EmailSecrets;
   // Whether the code this person waits for in their settings could go changed.
   told?: (personId: string) => void;
-  write: (says: EmailSays) => Omit<Mail, "to">;
+  // None: this server has no such message to send.
+  write: (says: EmailSays) => Omit<Mail, "to"> | undefined;
 }
 
 // What went wrong, in a word a server's log may keep: never the message, which
@@ -74,23 +81,56 @@ function saysOf(
   text: string | undefined
 ): Pick<EmailSays, "code" | "device"> | undefined {
   const said: unknown = text === undefined ? undefined : JSON.parse(text);
-  if (
-    typeof said !== "object" ||
-    said === null ||
-    !("device" in said) ||
-    typeof said.device !== "string"
-  ) {
+  if (typeof said !== "object" || said === null) {
     return undefined;
   }
-  return "code" in said && typeof said.code === "string"
-    ? { code: said.code, device: said.device }
-    : { device: said.device };
+  return {
+    ...("code" in said && typeof said.code === "string"
+      ? { code: said.code }
+      : {}),
+    ...("device" in said && typeof said.device === "string"
+      ? { device: said.device }
+      : {}),
+  };
+}
+
+async function hasPerson(
+  c: PoolClient,
+  text: string,
+  values: readonly unknown[]
+): Promise<boolean> {
+  const { rowCount } = await c.query(text, [...values]);
+  return rowCount === 1;
+}
+
+// Whether whoever a message is for may still use what it says.
+async function stands(c: PoolClient, row: Row, now: number): Promise<boolean> {
+  // To the address a person had: they are told whatever became of them.
+  if (row.kind === "changed") {
+    return true;
+  }
+  if (row.kind === "invite") {
+    return await awaitsEmail(c, { email: row.email, id: row.invite_id }, now);
+  }
+  if (row.kind === "confirm") {
+    return await hasPerson(c, "SELECT 1 FROM people WHERE id = $1 AND active", [
+      row.person_id,
+    ]);
+  }
+  const here = await hasPerson(
+    c,
+    `SELECT 1 FROM person_emails e JOIN people p ON p.id = e.person_id
+      WHERE e.email = $1 AND p.active AND ${openSince("$2")}`,
+    [row.email, row.created_at]
+  );
+  return here || (await mayJoin(c, row.email, now));
 }
 
 export class EmailOutbox {
   private readonly o: Options;
   private readonly pool: Pool;
   private readonly busy = new Set<Promise<void>>();
+  private readonly sending: Record<Sender, number> = { any: 0, codes: 0 };
   private stopped = false;
   private sweeping: NodeJS.Timeout | undefined;
   private timer: NodeJS.Timeout | undefined;
@@ -124,8 +164,22 @@ export class EmailOutbox {
 
   // Something waits: send what is due, a few at a time.
   kick(): void {
-    if (!this.stopped && this.busy.size < AT_ONCE) {
-      this.run(this.drain());
+    if (this.stopped) {
+      return;
+    }
+    if (this.sending.any < AT_ONCE.any) {
+      this.run(this.send("any"));
+    } else if (this.sending.codes < AT_ONCE.codes) {
+      this.run(this.send("codes"));
+    }
+  }
+
+  private async send(sender: Sender): Promise<void> {
+    this.sending[sender] += 1;
+    try {
+      await this.drain(sender);
+    } finally {
+      this.sending[sender] -= 1;
     }
   }
 
@@ -150,24 +204,25 @@ export class EmailOutbox {
     this.o.log?.(`[email] ${what}${detail ? ` ${detail}` : ""}`);
   }
 
-  private async drain(): Promise<void> {
-    const row = this.stopped ? undefined : await this.take(Date.now());
+  private async drain(sender: Sender): Promise<void> {
+    const row = this.stopped ? undefined : await this.take(sender, Date.now());
     if (!row) {
       return;
     }
     // Another starts beside this one while there is room.
     this.kick();
     await this.deliver(row);
-    await this.drain();
+    await this.drain(sender);
   }
 
-  private async take(now: number): Promise<Row | undefined> {
+  private async take(sender: Sender, now: number): Promise<Row | undefined> {
     const { rows } = await this.pool.query<Row>(
       `UPDATE email_outbox SET attempts = attempts + 1, next_at = $2
         WHERE id = (SELECT id FROM email_outbox WHERE next_at <= $1 AND expires_at > $1 AND attempts < $3
-                     ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id, kind, email, person_id, code_id, lang, sealed, attempts, created_at`,
-      [now, now + TAKEN_MS, MOST_TRIES]
+                       AND ($4 OR kind <> 'invite')
+                     ORDER BY kind = 'invite', next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        RETURNING id, kind, email, person_id, code_id, invite_id, lang, sealed, attempts, created_at`,
+      [now, now + TAKEN_MS, MOST_TRIES, sender === "any"]
     );
     return rows[0];
   }
@@ -180,11 +235,18 @@ export class EmailOutbox {
       await this.drop(row);
       return;
     }
+    const mail = this.o.write({
+      ...says,
+      kind: row.kind,
+      lang: langIn(row.lang),
+    });
+    if (!mail) {
+      this.log("not sent, given up:", "no address to open");
+      await this.drop(row);
+      return;
+    }
     try {
-      await this.o.mailer.send({
-        to: row.email,
-        ...this.o.write({ ...says, kind: row.kind, lang: langIn(row.lang) }),
-      });
+      await this.o.mailer.send({ to: row.email, ...mail });
     } catch (error) {
       const last =
         error instanceof MailRefusedError || row.attempts >= MOST_TRIES;
@@ -204,9 +266,16 @@ export class EmailOutbox {
     await this.drop(row);
   }
 
-  // Only of a code someone signed in waits for: the page before signing in says
-  // the same whatever becomes of a message.
+  // Only of an invite, or of a code someone signed in waits for: the page before
+  // signing in says the same whatever becomes of a message.
   private async mark(row: Row, unsent: boolean): Promise<void> {
+    if (row.kind === "invite") {
+      await this.pool.query("UPDATE invites SET emailed = $2 WHERE hash = $1", [
+        row.invite_id,
+        !unsent,
+      ]);
+      return;
+    }
     const { rowCount } = await this.pool.query(
       "UPDATE email_codes SET unsent = $2 WHERE id = $1 AND purpose = 'confirm' AND unsent <> $2",
       [row.code_id, unsent]
@@ -216,32 +285,18 @@ export class EmailOutbox {
     }
   }
 
-  // Nobody here has the address, or whoever does may not come in: nothing goes,
-  // and nobody is told. The page that asked said the same either way, also when
-  // too many codes went this hour.
+  // Nobody here has the address, or whoever does may not come in: nothing goes.
+  // The page that asked for a code said the same either way, also when too many
+  // messages went this hour. Only an invite's maker reads that it didn't go.
   private async wanted(row: Row): Promise<boolean> {
-    if (row.kind === "changed") {
-      return true;
-    }
     return await transaction(this.pool, async (c) => {
-      const { rowCount } =
-        row.kind === "confirm"
-          ? await c.query("SELECT 1 FROM people WHERE id = $1 AND active", [
-              row.person_id,
-            ])
-          : await c.query(
-              `SELECT 1 FROM person_emails e JOIN people p ON p.id = e.person_id
-                WHERE e.email = $1 AND p.active AND ${openSince("$2")}`,
-              [row.email, row.created_at]
-            );
-      if (row.kind === "confirm") {
-        return rowCount === 1;
-      }
       const now = Date.now();
-      if (rowCount !== 1 && !(await mayJoin(c, row.email, now))) {
+      if (!(await stands(c, row, now))) {
         return false;
       }
+      const counted = row.kind === "sign-in" || row.kind === "invite";
       const full =
+        counted &&
         row.attempts === 1 &&
         (await limited(c, this.o.secrets, [sendLane], now)) !== undefined;
       if (full) {
@@ -253,6 +308,9 @@ export class EmailOutbox {
 
   private async drop(row: Row): Promise<void> {
     await this.pool.query("DELETE FROM email_outbox WHERE id = $1", [row.id]);
+    if (row.kind === "invite") {
+      this.o.invited?.();
+    }
   }
 
   private async sweep(): Promise<void> {
@@ -260,10 +318,13 @@ export class EmailOutbox {
     await this.pool.query("DELETE FROM email_codes WHERE expires_at <= $1", [
       now,
     ]);
-    await this.pool.query(
-      "DELETE FROM email_outbox WHERE expires_at <= $1 OR (attempts >= $2 AND next_at <= $1)",
+    const { rows: gone } = await this.pool.query<{ kind: EmailKind }>(
+      "DELETE FROM email_outbox WHERE expires_at <= $1 OR (attempts >= $2 AND next_at <= $1) RETURNING kind",
       [now, MOST_TRIES]
     );
+    if (gone.some(({ kind }) => kind === "invite")) {
+      this.o.invited?.();
+    }
     await this.pool.query("DELETE FROM email_limits WHERE since <= $1", [
       now - LONGEST_WINDOW,
     ]);
