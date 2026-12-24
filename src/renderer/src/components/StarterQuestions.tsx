@@ -1,6 +1,7 @@
-// In an agent's conversation with nothing said yet, for whoever manages agents
-// on PostgreSQL: what to ask first, by the job it was made for. One click sends
-// it. Nothing while no AI is connected.
+// In an agent's conversation with nothing said yet, on PostgreSQL: what to ask
+// first, by the job it was made for. For whoever manages agents, and for
+// someone an invite just brought whom it answers. One click sends it. Nothing
+// while no AI is connected.
 import { useState } from "react";
 import type { ReactNode } from "react";
 
@@ -9,7 +10,7 @@ import { questionsFor } from "../../../shared/starter-questions";
 import type { Agent } from "../../../shared/types";
 import { useAgentsOff } from "../agents-off";
 import { useAgentAccess } from "../postgres-agents";
-import { sendMessage } from "../store";
+import { sendMessage, useStore } from "../store";
 
 import "../postgres-agents.css";
 
@@ -21,10 +22,18 @@ export const StarterQuestions = ({
   conversationId: string;
 }): ReactNode => {
   const manages = useAgentAccess()?.manage === true;
+  const answersMe = useStore(
+    (s) => s.arrival?.agentIds.includes(agent.id) === true
+  );
   const off = useAgentsOff() !== undefined;
   const [sending, setSending] = useState(false);
   const questions = questionsFor(agent.role);
-  if (!manages || off || agent.archived || questions.length === 0) {
+  if (
+    !(manages || answersMe) ||
+    off ||
+    agent.archived ||
+    questions.length === 0
+  ) {
     return null;
   }
   const ask = async (question: string): Promise<void> => {

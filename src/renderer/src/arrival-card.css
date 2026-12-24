@@ -1,0 +1,82 @@
+/* What receives someone an invite just brought (components/ArrivalCard.tsx). */
+.arrival-card {
+  flex: none;
+  box-sizing: border-box;
+  width: calc(100% - 40px);
+  max-width: 560px;
+  /* Never more than the conversation can spare on a small screen. */
+  max-height: 70%;
+  overflow-y: auto;
+  margin: 24px auto 8px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  animation: arrival-card-in var(--duration-fast) var(--ease-smooth-out) both;
+}
+@keyframes arrival-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.arrival-card h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.arrival-card__lead {
+  margin: 4px 0 16px;
+  color: var(--text-2);
+}
+.arrival-card__agents {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  list-style: none;
+}
+.arrival-card__agents li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.arrival-card__agents li + li {
+  border-top: 1px solid var(--border);
+}
+.arrival-card__who {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.arrival-card__who strong,
+.arrival-card__who span {
+  display: block;
+}
+.arrival-card__who strong {
+  font-weight: 600;
+}
+.arrival-card__rule {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.arrival-card__rule svg {
+  flex: none;
+  margin-top: 2px;
+}
+.arrival-card footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrival-card {
+    animation: none;
+  }
+}

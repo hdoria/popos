@@ -1,7 +1,8 @@
 // The owner's first minutes in the app's real page on the built server (out/),
 // on PostgreSQL, in Chromium: from the first link to the first answer without
 // opening a menu, put off and taken up again, on two devices at once, and never
-// in front of anyone else. The AI provider is answered inside the server process
+// in front of anyone else. Whoever is invited is received by a card instead,
+// with the agents that answer them. The AI provider is answered inside the server process
 // by test/helpers/fake-ai-providers.ts, which refuses anything leaving the
 // machine. Needs `npm run build`, Chromium (Playwright) and Docker: runs only
 // with POSTGRES_PROOF=1. FIRST_SETUP_SHOTS=<folder> keeps pictures of the
@@ -63,7 +64,11 @@ const AI = "Quem vai falar com Nina?";
 const fits = async (page: Page): Promise<void> => {
   await expect(
     page.evaluate(() =>
-      [...document.querySelectorAll(".first-setup .btn, .agent-first .btn")]
+      [
+        ...document.querySelectorAll(
+          ".first-setup .btn, .agent-first .btn, .arrival-card .btn"
+        ),
+      ]
         .map((b) => b.getBoundingClientRect())
         .filter((r) => r.left < 8 || r.right > window.innerWidth - 8)
     )
@@ -292,6 +297,13 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     const member = await join("Bruno Ficticio");
     await expect(setup(member).count()).resolves.toBe(0);
     await expect(member.locator(".email-banner").count()).resolves.toBe(0);
+    // No agent answers them yet, and the card says who can do something about it.
+    const card = member.getByRole("region", { name: "Boas-vindas, Bruno" });
+    await card.getByText("Ainda não há agente que responda a você.").waitFor();
+    await card
+      .getByRole("button", { name: "Falar com Ana Ficticia" })
+      .waitFor();
+    await shots(member, "9-arrival-none");
 
     // The same step is open on the phone while the agent is made here, from the
     // keyboard: the third job, its own name, Enter.
@@ -383,6 +395,59 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await dropped
       .getByRole("region", { name: "Comece por uma destas ou escreva a sua." })
       .waitFor();
+
+    // The card learns on its own that Nina answers now. Someone who closes it
+    // doesn't see it again, and someone who writes doesn't either.
+    const talk = card.getByRole("button", { name: "Conversar com Nina" });
+    await talk.waitFor();
+    await shots(member, "10-arrival");
+    const other = await join("Clara Ficticia");
+    const received = other.getByRole("region", { name: "Boas-vindas, Clara" });
+    await received.getByRole("button", { name: "Fechar" }).click();
+    await received.waitFor({ state: "detached" });
+    await expect(
+      other.locator(FIELD).evaluate((e) => e === document.activeElement)
+    ).resolves.toBeTruthy();
+    // The card goes before the server has kept it.
+    await expect
+      .poll(async () => {
+        const { rows } = await admin.query<{ landed: boolean | null }>(
+          "SELECT (prefs #> '{onboarding,guest,landed}')::boolean AS landed FROM people WHERE name = 'Clara Ficticia'"
+        );
+        return rows[0]?.landed;
+      })
+      .toBe(true);
+    await other.reload();
+    await other.locator(FIELD).waitFor();
+    await expect(received.count()).resolves.toBe(0);
+
+    await talk.focus();
+    await member.keyboard.press("Enter");
+    const asks = member.getByRole("region", {
+      name: "Comece por uma destas ou escreva a sua.",
+    });
+    await asks.waitFor();
+    await shots(member, "11-arrival-questions");
+    const channel = async (): Promise<void> => {
+      await member.getByRole("button", { name: "Abrir o menu" }).click();
+      await member
+        .locator(".app.is-nav-open .sidebar")
+        .getByText("geral", { exact: true })
+        .click();
+      await member.getByPlaceholder("Mensagem em #geral").waitFor();
+    };
+    await channel();
+    await talk.waitFor();
+    await talk.click();
+    await asks
+      .getByRole("button", { name: "Monte uma lista para a primeira semana" })
+      .click();
+    await member.getByText("Claude (claude-sonnet-5-6) leu:").waitFor();
+    await channel();
+    await expect(card.count()).resolves.toBe(0);
+    await member.reload();
+    await member.locator(FIELD).waitFor();
+    await expect(card.count()).resolves.toBe(0);
 
     await questions
       .getByRole("button", { name: "Monte uma lista para a primeira semana" })
