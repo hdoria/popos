@@ -1,6 +1,6 @@
 // The subscriptions signed in to on the server, each answering through its
-// provider's own program (docs/adr/0012): claude-program.ts and
-// codex-program.ts. The program itself keeps each sign-in, in the account's
+// provider's own program (docs/adr/0012): claude-program.ts, codex-program.ts
+// and grok-program.ts. The program itself keeps each sign-in, in the account's
 // folder (plan-folders.ts). A person signs in at the provider's page, and a
 // code it gives them goes straight to the program that asked for it.
 import { randomUUID } from "node:crypto";

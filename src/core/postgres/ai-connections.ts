@@ -16,17 +16,17 @@ import type { AgentServiceState } from "../../shared/agents";
 import {
   AI_CATALOG,
   AI_KEY,
-  AI_PROVIDERS,
+  KEY_PROVIDERS,
   aiChoice,
   aiKey,
-  isAiProvider,
+  isKeyProvider,
   sameChoice,
 } from "../../shared/ai-providers";
 import type {
   AiChoice,
   AiConnection,
   AiOptions,
-  AiProvider,
+  KeyProvider,
   AiSettings,
 } from "../../shared/ai-providers";
 import { L } from "../../shared/lang";
@@ -89,7 +89,7 @@ const REFUSALS: Record<
 
 async function connectionOf(
   db: Tx,
-  provider: AiProvider
+  provider: KeyProvider
 ): Promise<Row | undefined> {
   const [row] = await db
     .select()
@@ -193,6 +193,9 @@ export class PostgresAiConnections implements AiServices {
       );
     }
     const provider = use?.provider ?? "openai";
+    if (!isKeyProvider(provider)) {
+      return "provider-unavailable";
+    }
     const row = await connectionOf(db, provider);
     const key = row === undefined ? this.serverKey(provider) : this.keyOf(row);
     if (key === undefined || (row !== undefined && row.status !== "ready")) {
@@ -207,7 +210,7 @@ export class PostgresAiConnections implements AiServices {
     return service ?? "provider-unavailable";
   }
 
-  private serverKey(provider: AiProvider): string | undefined {
+  private serverKey(provider: KeyProvider): string | undefined {
     return provider === "openai" ? this.own?.key : undefined;
   }
 
@@ -239,28 +242,30 @@ export class PostgresAiConnections implements AiServices {
             )
           )
           .groupBy(agents.aiProvider);
-        const connections = AI_PROVIDERS.flatMap((provider): AiConnection[] => {
-          const row = rows.find((r) => r.provider === provider);
-          const of = {
-            agents: using.find((u) => u.provider === provider)?.agents ?? 0,
-            provider,
-          };
-          if (row !== undefined) {
-            const readable = this.keyOf(row) !== undefined;
-            return [
-              {
-                ...of,
-                checkedAt: row.checkedAt,
-                last4: row.last4,
-                source: "settings",
-                state: readable ? row.status : "unreadable",
-              },
-            ];
+        const connections = KEY_PROVIDERS.flatMap(
+          (provider): AiConnection[] => {
+            const row = rows.find((r) => r.provider === provider);
+            const of = {
+              agents: using.find((u) => u.provider === provider)?.agents ?? 0,
+              provider,
+            };
+            if (row !== undefined) {
+              const readable = this.keyOf(row) !== undefined;
+              return [
+                {
+                  ...of,
+                  checkedAt: row.checkedAt,
+                  last4: row.last4,
+                  source: "settings",
+                  state: readable ? row.status : "unreadable",
+                },
+              ];
+            }
+            return this.serverKey(provider) === undefined
+              ? []
+              : [{ ...of, source: "server", state: "ready" }];
           }
-          return this.serverKey(provider) === undefined
-            ? []
-            : [{ ...of, source: "server", state: "ready" }];
-        });
+        );
         return {
           accounts: await this.accounts.list(db, actorId),
           connections,
@@ -293,7 +298,7 @@ export class PostgresAiConnections implements AiServices {
         return {
           accounts: await this.accounts.options(db, actor.id),
           default: (await defaultIn(db)) ?? own ?? null,
-          providers: AI_PROVIDERS.filter(
+          providers: KEY_PROVIDERS.filter(
             (p) =>
               rows.some((r) => r.provider === p) ||
               this.serverKey(p) !== undefined
@@ -307,6 +312,9 @@ export class PostgresAiConnections implements AiServices {
   async offers(db: Tx, choice: AiChoice): Promise<boolean> {
     if (choice.account !== undefined) {
       return await offersAccount(db, choice);
+    }
+    if (!isKeyProvider(choice.provider)) {
+      return false;
     }
     if (this.serverKey(choice.provider) !== undefined) {
       return true;
@@ -328,7 +336,7 @@ export class PostgresAiConnections implements AiServices {
     now = Date.now()
   ): Promise<void> {
     const askedAt = Date.now();
-    const provider = isAiProvider(p.provider) ? p.provider : refuse("invalid");
+    const provider = isKeyProvider(p.provider) ? p.provider : refuse("invalid");
     const key = aiKey(p.key);
     if (typeof p.key === "string" && p.key.trim().length > AI_KEY.max) {
       throw new Refusal(L("core.ai.keyTooLong", { max: AI_KEY.max }));
@@ -375,7 +383,7 @@ export class PostgresAiConnections implements AiServices {
     provider: unknown,
     now = Date.now()
   ): Promise<void> {
-    const which = isAiProvider(provider) ? provider : refuse("invalid");
+    const which = isKeyProvider(provider) ? provider : refuse("invalid");
     const askedAt = Date.now();
     const row = await transaction(this.pool, async (c) => {
       await administrator(c, actorId);
@@ -414,7 +422,7 @@ export class PostgresAiConnections implements AiServices {
     provider: unknown,
     now = Date.now()
   ): Promise<void> {
-    const which = isAiProvider(provider) ? provider : refuse("invalid");
+    const which = isKeyProvider(provider) ? provider : refuse("invalid");
     await this.change(actorId, async (c, db) => {
       const gone = await db
         .delete(aiConnections)
@@ -458,7 +466,7 @@ export class PostgresAiConnections implements AiServices {
     });
   }
 
-  private async verify(provider: AiProvider, key: string): Promise<void> {
+  private async verify(provider: KeyProvider, key: string): Promise<void> {
     const signal = AbortSignal.timeout(CHECK_MS);
     const found = await checkKey(provider, key, signal, this.probe);
     if (found !== "ok") {

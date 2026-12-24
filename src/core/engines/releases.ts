@@ -2,8 +2,9 @@
 // installation itself (docs/adr/0012): the server's image carries none, since
 // Claude Code's license doesn't let others hand it out. One version of each,
 // checked against a hash written here when the version was picked: the one in
-// Claude Code's release manifest, whose signature was verified, and the one of
-// the program inside Codex's archive, whose own hash its release publishes.
+// Claude Code's release manifest, whose signature was verified, the one of the
+// program inside Codex's archive, whose own hash its release publishes, and
+// the one of Grok Build at x.ai, the same as in its package on npm.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { chmod, mkdir, readdir, rename, rm } from "node:fs/promises";
@@ -17,8 +18,10 @@ import { PLANS } from "../../shared/ai-accounts";
 
 const CLAUDE = "2.1.356";
 const CODEX = "0.172.0";
+const GROK = "1.0.116";
 const CLAUDE_FROM = `https://downloads.claude.ai/claude-code-releases/${CLAUDE}`;
 const CODEX_FROM = `https://github.com/openai/codex/releases/download/rust-v${CODEX}`;
+const GROK_FROM = `https://x.ai/cli/grok-${GROK}`;
 const FETCH_MS = 15 * 60_000;
 
 // Of the program itself, once out of its archive.
@@ -54,12 +57,26 @@ const codex: Readonly<Record<string, Release>> = {
   },
 };
 
+const grok: Readonly<Record<string, Release>> = {
+  arm64: {
+    sha256: "a6ca2d0d93579b4f035037e791e0c2079929a4c905ce61a6fe037ce82636f07c",
+    size: 186_134_128,
+    url: `${GROK_FROM}-linux-aarch64`,
+  },
+  x64: {
+    sha256: "96b7d436d7405eb8b4da5ad5fd9f97c900b8d63175682aa41db119a5ec1c29c0",
+    size: 217_900_104,
+    url: `${GROK_FROM}-linux-x86_64`,
+  },
+};
+
 const PROGRAMS: Record<
   PlanProvider,
   { name: string; releases: Readonly<Record<string, Release>>; version: string }
 > = {
   anthropic: { name: "claude", releases: claude, version: CLAUDE },
   openai: { name: "codex", releases: codex, version: CODEX },
+  xai: { name: "grok", releases: grok, version: GROK },
 };
 
 async function hashOf(file: string): Promise<string> {

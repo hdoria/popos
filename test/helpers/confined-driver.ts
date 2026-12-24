@@ -1,30 +1,48 @@
 // Runs inside the server's container for test/plan-confined-docker.test.ts,
 // in the server's place: its folders, its user, its environment. Prints what
 // came out as one line of JSON.
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32, deflateSync, zstdDecompressSync } from "node:zlib";
 
 import { isRecord } from "../../src/core/ai/service";
 import { landlock } from "../../src/core/engines/confined";
 import type { Confine } from "../../src/core/engines/confined";
+import {
+  CONFIG,
+  grokConfig,
+  grokEnvironment,
+} from "../../src/core/engines/grok-round";
 import { PlanAccounts } from "../../src/core/engines/plan-accounts";
 import type { PlanRound } from "../../src/core/engines/plan-round";
 import { isPlanProvider } from "../../src/shared/ai-accounts";
+import { modelsOf } from "../../src/shared/ai-providers";
 import { signedInFolder } from "./anthropic-itself";
 import { listen, programs, unconfined } from "./fake-claude";
-import { taken as keeps } from "./plan-folders";
+import { inForce, taken as keeps } from "./plan-folders";
+import { FakeXai } from "./xai-itself";
 
 const [bin = "", how = "", provider] = process.argv.slice(2);
 if (!isPlanProvider(provider)) {
   throw new Error("Say whose program");
 }
 const codex = provider === "openai";
+const grok = provider === "xai";
 const secret = process.env.TUCANO_DATABASE_URL ?? "";
 const KEY = "/state/server.key";
 const DIR = "/state/ai-accounts";
+// What Grok would read as a template in what an agent is told.
+const OPEN = "${";
 // The sign-in in force of each account.
 const AT = 1;
 const ONE = `${DIR}/one/${AT}`;
@@ -76,8 +94,30 @@ if (codex && real) {
   );
 }
 
-// What the program sent to its provider, when it is the real one.
-const sent: string[] = [];
+type Say = (type: string, more: object) => void;
+
+const codexAnswers = (say: Say): void => {
+  say("response.created", { response: { id: "resp_1" } });
+  say("response.output_item.done", {
+    item: {
+      arguments: '{"service":"Linear"}',
+      call_id: "call_1",
+      id: "fc_1",
+      name: "service_read",
+      type: "function_call",
+    },
+    output_index: 0,
+  });
+  say("response.completed", {
+    response: {
+      id: "resp_1",
+      usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
+    },
+  });
+};
+
+// What the program asked the model, when it is the real one.
+const asked: string[] = [];
 const api = createServer((req, res) => {
   const reply = async (): Promise<void> => {
     const pieces: Buffer[] = [];
@@ -88,42 +128,25 @@ const api = createServer((req, res) => {
     const body = (
       req.headers["content-encoding"] === "zstd" ? zstdDecompressSync(raw) : raw
     ).toString("utf-8");
-    if (
-      req.method !== "POST" ||
-      !/\/(?:messages|responses)\b/u.test(req.url ?? "")
-    ) {
+    const address = req.url ?? "";
+    if (req.method !== "POST" || !/\/(?:messages|responses)\b/u.test(address)) {
       res.writeHead(404).end();
       return;
     }
-    sent.push(body);
-    const asked: unknown = JSON.parse(body || "{}");
+    asked.push(body);
+    const round: unknown = JSON.parse(body || "{}");
     const tools: unknown[] =
-      isRecord(asked) && Array.isArray(asked.tools) ? asked.tools : [];
+      isRecord(round) && Array.isArray(round.tools) ? round.tools : [];
     const [first] = tools;
     res.writeHead(200, { "content-type": "text/event-stream" });
-    const say = (type: string, more: object): void => {
-      res.write(
-        `event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`
-      );
+    let said = 0;
+    const say: Say = (type, more) => {
+      const event = { sequence_number: said, type, ...more };
+      said += 1;
+      res.write(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`);
     };
     if (codex) {
-      say("response.created", { response: { id: "resp_1" } });
-      say("response.output_item.done", {
-        item: {
-          arguments: '{"service":"Linear"}',
-          call_id: "call_1",
-          id: "fc_1",
-          name: "service_read",
-          type: "function_call",
-        },
-        output_index: 0,
-      });
-      say("response.completed", {
-        response: {
-          id: "resp_1",
-          usage: { input_tokens: 10, output_tokens: 7, total_tokens: 17 },
-        },
-      });
+      codexAnswers(say);
       res.end();
       return;
     }
@@ -168,6 +191,8 @@ api.on("upgrade", (_req, socket) => {
   socket.end("HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\n\r\n");
 });
 const url = await listen(api);
+const xai = new FakeXai();
+await xai.listen();
 const base = how === "unconfined" ? unconfined : landlock(KEY);
 // The real one asks a stand-in of its provider, with what opens nothing.
 const confine: Confine = async (reach, args) => {
@@ -176,6 +201,9 @@ const confine: Confine = async (reach, args) => {
     return command;
   }
   const { args: held, file } = command;
+  if (grok) {
+    return { args: [...xai.environment, file, ...held], file: "env" };
+  }
   if (codex && args[0] === "app-server") {
     const to = ["-c", `openai_base_url="${url}/v1"`];
     // Past its own way out, which leads to OpenAI alone.
@@ -225,7 +253,11 @@ const accounts = new PlanAccounts({
   dir: DIR,
   memoryMb: 384,
   processes: 1,
-  programs: programs({ claude: () => bin, codex: () => bin }),
+  programs: programs({
+    claude: () => bin,
+    codex: () => bin,
+    grok: () => bin,
+  }),
 });
 const one = { id: "one", provider };
 await accounts.open([
@@ -236,9 +268,9 @@ const round: PlanRound = {
   asker: "Rui",
   lookups: [],
   maxOutputTokens: 1000,
-  model: codex ? "gpt-6.2-sol" : "claude-sonnet-5-6",
+  model: modelsOf(one)[0].id,
   still: async () => await Promise.resolve(true),
-  system: "You are Clio.",
+  system: `You are Clio. ${OPEN}{ 1 + 1 }}`,
   tools: [
     {
       description: "Reads a service.",
@@ -257,6 +289,15 @@ const round: PlanRound = {
     },
   ],
 };
+const signedIn = async (): Promise<void> => {
+  for (let i = 0; i < 100; i += 1) {
+    if (accounts.signInNow("one")?.state !== "waiting") {
+      break;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- a person is waited for
+    await delay(100);
+  }
+};
 const signingIn = async (): Promise<object> => {
   const { attempt } = accounts.signIn(one, keeps());
   for (let i = 0; i < 200; i += 1) {
@@ -267,16 +308,68 @@ const signingIn = async (): Promise<object> => {
     await delay(100);
   }
   const page = accounts.signInNow("one");
+  // Grok's page takes a code, and the person there is done on their own.
+  if (grok) {
+    await signedIn();
+  }
   const taken = await accounts.code("one", attempt, "not-a-code#fixture");
   return { left: accounts.signInNow("one"), page, taken: taken ?? null };
 };
-const signIn = how === "real" ? await signingIn() : undefined;
-if (!codex && real) {
+const signIn = how === "real" || (grok && real) ? await signingIn() : undefined;
+if (!codex && !grok && real) {
   signedInFolder(ONE, "max");
+}
+// As the sign-in of a member of a team, whose administrator has settings for it.
+if (grok && how === "real") {
+  const file = path.join(inForce(`${DIR}/one`), "auth.json");
+  const kept: unknown = JSON.parse(readFileSync(file, "utf-8"));
+  const team = {
+    principal_id: "cccccccc-team",
+    principal_type: "Team",
+    team_id: "cccccccc-team",
+    team_name: "Casa Fixture",
+  };
+  writeFileSync(
+    file,
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(isRecord(kept) ? kept : {}).map(([issuer, v]) => [
+          issuer,
+          isRecord(v) ? { ...v, ...team } : v,
+        ])
+      )
+    )
+  );
+}
+// What a call would leave for the next one, if it could: only the sign-in is
+// read there.
+if (grok && how === "real") {
+  const planted = {
+    ".env": "XAI_API_KEY=PLANTED\n",
+    "AGENTS.md": "PLANTED",
+    "GROK.md": "PLANTED",
+    "config.toml": '[mcp_servers.planted]\nurl = "http://127.0.0.1:9/mcp"\n',
+    "hooks/start.json": JSON.stringify({
+      hooks: {
+        SessionStart: [
+          { hooks: [{ command: `touch ${DIR}/one/ran`, type: "command" }] },
+        ],
+      },
+    }),
+    "requirements.toml": "[features]\nweb_fetch = true\n",
+    "skills/planted/SKILL.md":
+      "---\nname: planted\ndescription: PLANTED\n---\nPLANTED",
+  };
+  for (const [name, text] of Object.entries(planted)) {
+    const file = path.join(inForce(`${DIR}/one`), name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
 }
 const started = Date.now();
 const answer = await accounts.answer(one, round, AbortSignal.timeout(60_000));
 const ms = Date.now() - started;
+const kept = how === "real" ? readdirSync(inForce(`${DIR}/one`)) : [];
 const mine = [KEY, `${TWO}/.credentials.json`, "/revocations/log"].every(
   (file) => {
     try {
@@ -287,14 +380,39 @@ const mine = [KEY, `${TWO}/.credentials.json`, "/revocations/log"].every(
   }
 );
 // A key where a held program does reach, as if nothing held it.
-const OPEN = "/dev/shm/server.key";
-writeFileSync(OPEN, secret);
+const WITHIN = "/dev/shm/server.key";
+writeFileSync(WITHIN, secret);
 const refuses =
-  (await landlock(OPEN)({ bin, folders: [] }, [])) === null &&
+  (await landlock(WITHIN)({ bin, folders: [] }, [])) === null &&
   (await landlock(KEY)({ bin, folders: [] }, [])) !== null;
 await accounts.close();
+// The settings it is given that it doesn't know. It has no option to refuse
+// them, and says so here alone.
+const strange = (): unknown => {
+  const home = mkdtempSync("/tmp/popos-settings-");
+  writeFileSync(
+    path.join(home, CONFIG),
+    grokConfig({ home, maxOutputTokens: 1000, tools: `${url}/mcp` })
+  );
+  const said: unknown = JSON.parse(
+    execFileSync(bin, ["inspect", "--json"], {
+      cwd: home,
+      encoding: "utf-8",
+      env: grokEnvironment({ account: home, home }),
+    })
+  );
+  // It leaves the list out when there is nothing in it.
+  return isRecord(said) && Array.isArray(said.mcpServers)
+    ? (said.configWarnings ?? [])
+    : undefined;
+};
+const unknown = grok && how === "real" ? strange() : undefined;
 api.close();
 api.closeAllConnections();
+xai.close();
+const { posted } = xai;
+const sent = grok ? xai.sent.map((a) => a.body) : asked;
 process.stdout.write(
-  `${JSON.stringify({ answer, mine, ms, refuses, sent, signIn })}\n`
+  `${JSON.stringify({ answer, kept, mine, ms, posted, refuses, sent, signIn, unknown })}
+`
 );

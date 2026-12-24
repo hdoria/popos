@@ -1,6 +1,6 @@
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
-import type { AiChoice, AiOptions, AiProvider, AiSettings } from './ai-providers'
+import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -456,11 +456,11 @@ export interface Api {
   // What an agent can be given: the connected providers, nothing of their keys.
   aiOptions: () => AiOptions
   // Checked with the provider, then kept in place of any key it had.
-  connectAiProvider: (p: { provider: AiProvider; key: string }) => void
+  connectAiProvider: (p: { provider: KeyProvider; key: string }) => void
   // The kept key, asked of the provider again.
-  checkAiProvider: (p: { provider: AiProvider }) => void
+  checkAiProvider: (p: { provider: KeyProvider }) => void
   // Its key forgotten: agents that use it stop until they get another.
-  removeAiProvider: (p: { provider: AiProvider }) => void
+  removeAiProvider: (p: { provider: KeyProvider }) => void
   // Null: the server's own settings.
   setAiDefault: (p: { choice: AiChoice | null }) => void
   // A subscription to answer through (src/shared/ai-accounts.ts): an account by the name given, and the start of its

@@ -2,7 +2,7 @@
 // Kimi (Moonshot AI), Z.ai and MiniMax. Same request everywhere but for what
 // DIALECTS says of each, from its own documentation. A read round replays the
 // assistant's message as it came, its reasoning included, then the result.
-import type { AiModel, AiProvider } from "../../shared/ai-providers";
+import type { AiModel, KeyProvider } from "../../shared/ai-providers";
 import {
   exchange,
   isRecord,
@@ -24,7 +24,7 @@ import type {
 } from "./service";
 
 export type ChatProvider = Exclude<
-  AiProvider,
+  KeyProvider,
   "openai" | "anthropic" | "gemini"
 >;
 

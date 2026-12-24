@@ -48,6 +48,7 @@ import { PostgresAiConnections } from '../core/postgres/ai-connections'
 import { PlanAccounts, processLimits } from '../core/engines/plan-accounts'
 import { claudeProgram } from '../core/engines/claude-program'
 import { codexProgram } from '../core/engines/codex-program'
+import { grokProgram } from '../core/engines/grok-program'
 import { published } from '../core/engines/releases'
 import { ownAgain } from './own-again'
 import { landlock } from '../core/engines/confined'
@@ -805,7 +806,7 @@ try {
   const subscriptions = new PlanAccounts({
     ...processLimits(process.env),
     dir: join(dataDir, 'ai-accounts'),
-    programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)) },
+    programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)), xai: grokProgram(published('xai', cli)) },
     confine: landlock(join(dataDir, 'server.key'))
   })
   await openAccounts(pool, subscriptions)

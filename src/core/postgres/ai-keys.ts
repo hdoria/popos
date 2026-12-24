@@ -1,6 +1,6 @@
 // How an AI provider's key is kept (docs/adr/0010): sealed under the server's
 // own key (sealing.ts), bound to the installation, the provider and the row.
-import type { AiProvider } from "../../shared/ai-providers";
+import type { KeyProvider } from "../../shared/ai-providers";
 import { sealer } from "./sealing";
 
 export interface AiKeys {
@@ -11,7 +11,7 @@ export interface AiKeys {
 }
 
 export interface KeyPlace {
-  provider: AiProvider;
+  provider: KeyProvider;
   row: string;
 }
 
