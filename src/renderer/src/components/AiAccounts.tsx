@@ -22,7 +22,6 @@ import { AiAccountDialog } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { Card } from "./Pages";
-import { Icon } from "./ui";
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -243,7 +242,7 @@ function Account({
       </div>
       <div className="people-roles__actions">
         <span className={state.tone}>{state.label}</span>
-        {a.mine && onSignIn !== undefined && (
+        {a.mine && onSignIn !== undefined && a.state === "signed-out" && (
           <button
             className="btn btn--sm"
             disabled={busy}
@@ -274,54 +273,38 @@ function Account({
   );
 }
 
-export function AiAccountsCard({
+// The installation's subscriptions, in the card of every account (AiProviders.tsx).
+export function AiAccountList({
   accounts,
 }: {
   accounts: readonly AiAccount[];
 }): ReactNode {
-  const [open, setOpen] = useState<
-    { of: AiAccount; signIn: AiSignIn } | "new" | null
-  >(null);
+  const [again, setAgain] = useState<{
+    of: AiAccount;
+    signIn: AiSignIn;
+  } | null>(null);
   return (
-    <Card
-      action={
-        <button
-          className="btn btn--primary btn--sm"
-          onClick={() => {
-            setOpen("new");
-          }}
-          type="button"
-        >
-          <Icon name="plus" size={14} /> {L("ui.aiAccounts.connect")}
-        </button>
-      }
-      lead={L("ui.aiAccounts.lead")}
-      title={L("ui.aiAccounts.title")}
-    >
-      {accounts.length === 0 ? (
-        <p className="muted small">{L("ui.aiAccounts.empty")}</p>
-      ) : (
-        <div className="table">
-          {accounts.map((a) => (
-            <Account
-              account={a}
-              key={a.id}
-              onSignIn={(signIn) => {
-                setOpen({ of: a, signIn });
-              }}
-            />
-          ))}
-        </div>
-      )}
-      {open !== null && (
+    <>
+      <div className="table">
+        {accounts.map((a) => (
+          <Account
+            account={a}
+            key={a.id}
+            onSignIn={(signIn) => {
+              setAgain({ of: a, signIn });
+            }}
+          />
+        ))}
+      </div>
+      {again !== null && (
         <AiAccountDialog
-          {...(open === "new" ? {} : { account: open })}
+          account={again}
           onClose={() => {
-            setOpen(null);
+            setAgain(null);
           }}
         />
       )}
-    </Card>
+    </>
   );
 }
 

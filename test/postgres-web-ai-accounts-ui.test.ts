@@ -470,33 +470,45 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // ---------- connecting, with no terminal ----------
     await openPeople(page);
-    const card = cardOf(page, "Assinaturas");
-    await card.getByText("Nenhuma assinatura está conectada.").waitFor();
-    const connect = async (name: string): Promise<void> => {
-      await card.getByRole("button", { name: "Conectar assinatura" }).click();
-      await dialog.getByLabel("Nome desta conta").fill(name);
+    const card = cardOf(page, "Contas de IA");
+    await card.getByText("Nenhuma conta de IA está conectada ainda").waitFor();
+    // One button, then the kind: no name to type.
+    const add = async (kind: string): Promise<void> => {
+      await card.getByRole("button", { name: "Adicionar conta" }).click();
+      await dialog.getByRole("button", { name: kind }).click();
     };
     const paste = async (given: string): Promise<void> => {
       await dialog.getByLabel("Código da página").fill(given);
       await page.keyboard.press("Enter");
     };
-    await connect("Claude Ana");
+    await card.getByRole("button", { name: "Adicionar conta" }).click();
+    await dialog.getByRole("button", { name: "Chave de API" }).waitFor();
+    await both(page, "account-choose");
+    await dialog.getByRole("button", { name: /^Claude/u }).click();
+    const link = dialog.getByRole("link", { name: "Entrar com Claude" });
+    await link.waitFor();
+    await expect(link.getAttribute("href")).resolves.toBe(PAGE);
+    await expect(link.getAttribute("target")).resolves.toBe("_blank");
+    await dialog.getByText("Vai aparecer como Claude de Ana.").waitFor();
+    await expect(
+      dialog.getByLabel("Código da página").getAttribute("type")
+    ).resolves.toBe("text");
+    // The rules in a line, and the whole of them on asking.
     const rules = dialog.getByText(
       /não permitem que uma assinatura atenda várias pessoas.*O e-mail da conta chega ao modelo/u
     );
-    await rules.waitFor();
-    await both(page, "account-name");
-    await page.keyboard.press("Enter");
-    const link = dialog.getByRole("link", {
-      name: "Abrir a página de entrada",
-    });
-    await link.waitFor();
-    await expect(link.getAttribute("href")).resolves.toBe(PAGE);
-    await expect(
-      dialog.getByLabel("Código da página").getAttribute("type")
-    ).resolves.toBe("password");
-    await account(page, "Claude Ana").getByText("Entrando").waitFor();
+    const rule = dialog.getByText(
+      "A Anthropic não permite que uma assinatura atenda várias pessoas."
+    );
+    await rule.waitFor();
+    await expect(rules.isVisible()).resolves.toBeFalsy();
+    await account(page, "Claude de Ana").getByText("Entrando").waitFor();
     await both(page, "account-code");
+    await dialog
+      .getByRole("button", { name: "Ver as regras completas" })
+      .click();
+    await rules.waitFor();
+    await both(page, "account-rules");
     // A code the program doesn't take is said, and another sign-in starts here.
     await paste(REFUSED);
     await dialog.getByRole("alert").waitFor();
@@ -505,10 +517,17 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await link.waitFor();
     await paste(FIRST);
     await dialog.waitFor({ state: "detached" });
-    await account(page, "Claude Ana").getByText("Pronta").waitFor();
+    await account(page, "Claude de Ana").getByText("Pronta").waitFor();
+    // Ready, it asks for no sign-in.
+    await expect(
+      account(page, "Claude de Ana")
+        .getByRole("button", { name: "Entrar" })
+        .count()
+    ).resolves.toBe(0);
 
-    await connect("Claude Equipe");
-    await page.keyboard.press("Enter");
+    // A second one of the same plan takes the next name.
+    await add("Claude");
+    await dialog.getByText("Vai aparecer como Claude de Ana 2.").waitFor();
     await link.waitFor();
     // A company's: said as it is connected, and with the account from then on.
     const company =
@@ -518,22 +537,22 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await dialog.waitFor({ state: "detached" });
     standing = undefined;
     await page.getByText(`Assinatura conectada. ${company}`).waitFor();
-    const team = account(page, "Claude Equipe");
+    const team = account(page, "Claude de Ana 2");
     await team.getByText("Pronta").waitFor();
     await team.getByText(company, { exact: true }).waitFor();
     await expect(
-      account(page, "Claude Ana").getByText("Conta de empresa").count()
+      account(page, "Claude de Ana").getByText("Conta de empresa").count()
     ).resolves.toBe(0);
     await both(page, "account-company");
 
     // ChatGPT's page takes the code instead, and the dialog ends by itself.
-    await connect("ChatGPT Equipe");
-    await dialog.getByRole("radio", { name: "ChatGPT" }).click();
-    await dialog.getByText("Os termos da OpenAI não deixam").waitFor();
-    await both(page, "account-name-chatgpt");
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await add("ChatGPT");
+    await dialog
+      .getByText("A OpenAI não deixa pôr a sua conta à disposição")
+      .waitFor();
     await dialog.getByText(USER_CODE).waitFor();
-    await expect(link.getAttribute("href")).resolves.toBe(DEVICE_PAGE);
+    const chatgpt = dialog.getByRole("link", { name: "Entrar com ChatGPT" });
+    await expect(chatgpt.getAttribute("href")).resolves.toBe(DEVICE_PAGE);
     await expect(dialog.getByLabel("Código da página").count()).resolves.toBe(
       0
     );
@@ -557,21 +576,20 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     workspace = {};
     await again();
     await dialog.waitFor({ state: "detached" });
-    await account(page, "ChatGPT Equipe").getByText("Pronta").waitFor();
+    await account(page, "ChatGPT de Ana").getByText("Pronta").waitFor();
 
     // Grok's opens with the code in it, and asks the person to compare them.
     ana = new Person();
-    await connect("Grok Equipe");
-    await dialog.getByRole("radio", { name: "Grok" }).click();
-    await dialog.getByText("Leia antes os termos da xAI").waitFor();
-    await both(page, "account-name-grok");
-    await dialog.getByRole("button", { name: "Continuar" }).click();
+    await add("Grok");
+    await dialog.getByText("Os termos da xAI podem não permitir").waitFor();
     await dialog.getByText(GROK_CODE).waitFor();
-    await expect(link.getAttribute("href")).resolves.toBe(GROK_PAGE);
+    await expect(
+      dialog.getByRole("link", { name: "Entrar com Grok" }).getAttribute("href")
+    ).resolves.toBe(GROK_PAGE);
     await both(page, "account-device-grok");
     ana.acts(GROK);
     await dialog.waitFor({ state: "detached" });
-    await account(page, "Grok Equipe").getByText("Pronta").waitFor();
+    await account(page, "Grok de Ana").getByText("Pronta").waitFor();
 
     // ---------- an account and a model for each agent ----------
     const ids = await admin.query<{ id: string; name: string }>(
@@ -604,11 +622,11 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       await editor.getByRole("button", { name: "Salvar" }).click();
       await editor.waitFor({ state: "detached" });
     };
-    await pick("Lia", "Claude Ana");
-    await pick("Theo", "Claude Equipe");
-    await pick("Caio", "ChatGPT Equipe", ["openai gpt-6.2-sol", "GPT-6.2 Sol"]);
-    await pick("Nina", "Grok Equipe", ["xai grok-4.6", "Grok 4.6"]);
-    await account(page, "Claude Ana").getByText("1 agente").waitFor();
+    await pick("Lia", "Claude de Ana");
+    await pick("Theo", "Claude de Ana 2");
+    await pick("Caio", "ChatGPT de Ana", ["openai gpt-6.2-sol", "GPT-6.2 Sol"]);
+    await pick("Nina", "Grok de Ana", ["xai grok-4.6", "Grok 4.6"]);
+    await account(page, "Claude de Ana").getByText("1 agente").waitFor();
 
     // ---------- the service, for one of them ----------
     await cardOf(page, "Conectores")
@@ -712,16 +730,16 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     failing.set(SECOND, { error: "authentication_failed", over: true });
     await say("E agora?");
     await openPeople(page);
-    await account(page, "Claude Ana").getByText("No limite").waitFor();
-    await account(page, "Claude Equipe")
+    await account(page, "Claude de Ana").getByText("No limite").waitFor();
+    await account(page, "Claude de Ana 2")
       .getByText("Precisa entrar de novo")
       .waitFor();
     const last = page.locator("[data-account]").last();
     await both(page, "accounts", last);
     for (const [language, name, title, people] of [
-      ["en", "English", "Subscriptions", "Pessoas e papéis"],
-      ["tr", "Türkçe", "Abonelikler", "People and roles"],
-      ["pt", "Português", "Assinaturas", "People and roles"],
+      ["en", "English", "AI accounts", "Pessoas e papéis"],
+      ["tr", "Türkçe", "Yapay zekâ hesapları", "People and roles"],
+      ["pt", "Português", "Contas de IA", "People and roles"],
     ] as const) {
       await page.getByRole("button", { name: people }).click();
       await page
@@ -734,29 +752,31 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // Signed in to again, it answers.
     failing.delete(SECOND);
-    await account(page, "Claude Equipe")
-      .getByRole("button", { name: "Entrar" })
+    await account(page, "Claude de Ana 2")
+      .getByRole("button", { name: "Entrar de novo" })
       .click();
     await link.waitFor();
     // Signing in again says the rules too.
-    await rules.waitFor();
+    await rule.waitFor();
     await both(page, "account-again");
     await paste(SECOND);
     await dialog.waitFor({ state: "detached" });
-    await account(page, "Claude Equipe").getByText("Pronta").waitFor();
+    await account(page, "Claude de Ana 2").getByText("Pronta").waitFor();
 
     // ---------- removing ----------
     expect(folders()).toStrictEqual(ids.rows.map((r) => r.id).toSorted());
-    await account(page, "Claude Ana")
+    await account(page, "Claude de Ana")
       .getByRole("button", { name: "Remover" })
       .click();
     await both(page, "account-remove");
     await dialog.getByRole("button", { name: "Remover" }).click();
-    await account(page, "Claude Ana").waitFor({ state: "detached" });
+    await account(page, "Claude de Ana").waitFor({ state: "detached" });
     await expect
       .poll(folders)
       .toStrictEqual(
-        ["Claude Equipe", "ChatGPT Equipe", "Grok Equipe"].map(idOf).toSorted()
+        ["Claude de Ana 2", "ChatGPT de Ana", "Grok de Ana"]
+          .map(idOf)
+          .toSorted()
       );
     const before = claude.calls.length;
     await openDm("Lia");
@@ -783,7 +803,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     expect(errors).toStrictEqual([]);
   }, 300_000);
 
-  // Goes on where the one above ended: Theo answers through Claude Equipe, of
+  // Goes on where the one above ended: Theo answers through Claude de Ana 2, of
   // the owner.
   it("answers its person alone until they say so, and nobody once they are suspended", async () => {
     await admin.query(
@@ -800,26 +820,26 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // ---------- what each of them reads ----------
     await openPeople(ours);
-    await account(ours, "Claude Equipe").getByText("Sua ·").waitFor();
-    await expect(answers(ours, "Claude Equipe").inputValue()).resolves.toBe(
+    await account(ours, "Claude de Ana 2").getByText("Sua ·").waitFor();
+    await expect(answers(ours, "Claude de Ana 2").inputValue()).resolves.toBe(
       "owner"
     );
-    await both(ours, "audience-mine", account(ours, "Claude Equipe"));
+    await both(ours, "audience-mine", account(ours, "Claude de Ana 2"));
     const theo = ours.locator(".agent-row", { hasText: "Theo" });
     await theo.hover();
     await theo.locator(".agent-row__gear").click();
     const editor = ours.locator(".agent-editor");
-    const warning = editor.getByText("Claude Equipe responde só a você.");
+    const warning = editor.getByText("Claude de Ana 2 responde só a você.");
     await warning.waitFor();
     await both(ours, "audience-agent", warning);
     await ours.keyboard.press("Escape");
     await editor.waitFor({ state: "detached" });
     await openPeople(bia);
-    const theirs = account(bia, "Claude Equipe");
+    const theirs = account(bia, "Claude de Ana 2");
     await theirs.getByText("De Ana Ficticia").waitFor();
     // Nothing to choose there: only its person widens it.
     await theirs.getByText("Só para Ana Ficticia").waitFor();
-    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
+    await expect(answers(bia, "Claude de Ana 2").count()).resolves.toBe(0);
     await expect(
       theirs.getByRole("button", { name: "Entrar" }).count()
     ).resolves.toBe(0);
@@ -836,46 +856,45 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
 
     // ---------- widened by its person, who reads what it means first ----------
     const dialog = ours.getByRole("dialog");
-    await answers(ours, "Claude Equipe").selectOption("everyone");
+    await answers(ours, "Claude de Ana 2").selectOption("everyone");
     await dialog.getByText("envia o e-mail da sua conta ao modelo").waitFor();
     await both(ours, "audience-confirm");
     await dialog.getByRole("button", { name: "Cancelar" }).click();
     await dialog.waitFor({ state: "detached" });
-    await expect(answers(ours, "Claude Equipe").inputValue()).resolves.toBe(
+    await expect(answers(ours, "Claude de Ana 2").inputValue()).resolves.toBe(
       "owner"
     );
-    await answers(ours, "Claude Equipe").selectOption("everyone");
+    await answers(ours, "Claude de Ana 2").selectOption("everyone");
     await dialog.getByRole("button", { name: "Responder a todos" }).click();
     await dialog.waitFor({ state: "detached" });
     await expect
-      .poll(async () => await answers(ours, "Claude Equipe").inputValue())
+      .poll(async () => await answers(ours, "Claude de Ana 2").inputValue())
       .toBe("everyone");
-    await both(ours, "audience-everyone", account(ours, "Claude Equipe"));
+    await both(ours, "audience-everyone", account(ours, "Claude de Ana 2"));
     await sayOn(bia, "E agora?");
     await bia.getByText("Respondo por second.").waitFor();
 
     // Any administrator takes it back, and can't give it again.
     await openPeople(bia);
-    await answers(bia, "Claude Equipe").selectOption("owner");
+    await answers(bia, "Claude de Ana 2").selectOption("owner");
     await theirs.getByText("Só para Ana Ficticia").waitFor();
-    await expect(answers(bia, "Claude Equipe").count()).resolves.toBe(0);
+    await expect(answers(bia, "Claude de Ana 2").count()).resolves.toBe(0);
 
     // ---------- suspending its person ends what runs ----------
     const third = `${GOOD}third-MM13`;
-    await cardOf(bia, "Assinaturas")
-      .getByRole("button", { name: "Conectar assinatura" })
+    await cardOf(bia, "Contas de IA")
+      .getByRole("button", { name: "Adicionar conta" })
       .click();
     const hers = bia.getByRole("dialog");
-    await hers.getByLabel("Nome desta conta").fill("Claude Bia");
-    await bia.keyboard.press("Enter");
+    await hers.getByRole("button", { name: /^Claude/u }).click();
     await hers.getByLabel("Código da página").fill(third);
     await bia.keyboard.press("Enter");
     await hers.waitFor({ state: "detached" });
-    await answers(bia, "Claude Bia").selectOption("everyone");
+    await answers(bia, "Claude de Bia").selectOption("everyone");
     await hers.getByRole("button", { name: "Responder a todos" }).click();
     await hers.waitFor({ state: "detached" });
     await admin.query(
-      "UPDATE agents SET ai_provider = 'anthropic', ai_model = 'claude-sonnet-5-6', ai_account = (SELECT id FROM ai_accounts WHERE name = 'Claude Bia') WHERE name = 'Lia'"
+      "UPDATE agents SET ai_provider = 'anthropic', ai_model = 'claude-sonnet-5-6', ai_account = (SELECT id FROM ai_accounts WHERE name = 'Claude de Bia') WHERE name = 'Lia'"
     );
     failing.set(third, { hang: true });
     const running = calls();
@@ -886,12 +905,12 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await ours.getByRole("button", { name: /^Suspender/u }).click();
     await dialog.getByRole("button", { name: "Suspender conta" }).click();
     await dialog.waitFor({ state: "detached" });
-    await account(ours, "Claude Bia")
+    await account(ours, "Claude de Bia")
       .getByText("Não responde a ninguém enquanto o acesso de Bia")
       .waitFor();
-    await account(ours, "Claude Bia").getByText("Parada").waitFor();
+    await account(ours, "Claude de Bia").getByText("Parada").waitFor();
     await ours.locator(".toast__close").click();
-    await both(ours, "audience-nobody", account(ours, "Claude Bia"));
+    await both(ours, "audience-nobody", account(ours, "Claude de Bia"));
     await openDmOn(ours, "Lia");
     await ours.getByText(refused).waitFor();
 
@@ -900,21 +919,21 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await ours.getByRole("button", { name: "Reativar Bia Ficticia" }).click();
     await dialog.getByRole("button", { name: "Pronto" }).click();
     await dialog.waitFor({ state: "detached" });
-    await account(ours, "Claude Bia")
+    await account(ours, "Claude de Bia")
       .getByText("Só para Bia Ficticia")
       .waitFor();
     await enter(bia, "Bia Ficticia");
     await openPeople(bia);
-    await expect(answers(bia, "Claude Bia").inputValue()).resolves.toBe(
+    await expect(answers(bia, "Claude de Bia").inputValue()).resolves.toBe(
       "owner"
     );
     await ours.getByLabel("Papel de Bia Ficticia").selectOption("member");
     const kept = cardOf(bia, "Suas assinaturas");
     await kept.waitFor();
-    await expect(cardOf(bia, "Assinaturas").count()).resolves.toBe(0);
+    await expect(cardOf(bia, "Contas de IA").count()).resolves.toBe(0);
     // Theirs alone: the card shows all it was sent, and Ana's two are not there.
     await expect(kept.locator("[data-account]").count()).resolves.toBe(1);
-    const own = account(bia, "Claude Bia");
+    const own = account(bia, "Claude de Bia");
     await own.getByText("Só para mim").waitFor();
     await expect(
       own.getByRole("button", { name: "Entrar" }).count()
@@ -923,7 +942,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await own.getByRole("button", { name: "Remover" }).click();
     await hers.getByRole("button", { name: "Remover" }).click();
     await kept.waitFor({ state: "detached" });
-    await account(ours, "Claude Bia").waitFor({ state: "detached" });
+    await account(ours, "Claude de Bia").waitFor({ state: "detached" });
     expect(errors).toStrictEqual([]);
   }, 300_000);
 });

@@ -37,6 +37,12 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
   chevron: <path d="m9 6 6 6-6 6" />,
   chevronBack: <path d="m15 6-6 6 6 6" />,
   mail: <path d="M4 6h16v12H4V6Zm0 1 8 6 8-6" />,
