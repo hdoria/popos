@@ -99,6 +99,27 @@ export async function insertNotices(
   return ids.filter((id) => !read.has(id));
 }
 
+// This person's notices ($1) of the messages `where` says ($2) are read, at $3.
+// Returns whether anything changed. Always taken in the same order: two devices
+// may read some of the same ones at once, and would wait for one another.
+export async function readThose(
+  c: PoolClient,
+  where: string,
+  values: [personId: string, of: string | string[], now: number]
+): Promise<boolean> {
+  const { rowCount } = await c.query(
+    `WITH due AS MATERIALIZED (
+       SELECT n.message_id FROM message_notices n JOIN messages m ON m.id = n.message_id
+        WHERE n.person_id = $1 AND n.read_at IS NULL AND (${where})
+        ORDER BY n.message_id FOR UPDATE OF n
+     )
+     UPDATE message_notices n SET read_at = $3 FROM due
+      WHERE n.person_id = $1 AND n.message_id = due.message_id`,
+    values
+  );
+  return rowCount !== 0;
+}
+
 // The person opened the conversation: what called them outside its threads is
 // read. Returns whether anything changed.
 export async function seeConversation(
@@ -107,10 +128,9 @@ export async function seeConversation(
   conversationId: string,
   now: number
 ): Promise<boolean> {
-  const { rowCount } = await c.query(
-    `UPDATE message_notices n SET read_at = $3 FROM messages m
-      WHERE n.person_id = $1 AND n.read_at IS NULL AND m.id = n.message_id AND m.conversation_id = $2 AND m.thread_id IS NULL`,
-    [personId, conversationId, now]
-  );
-  return rowCount !== 0;
+  return await readThose(c, "m.conversation_id = $2 AND m.thread_id IS NULL", [
+    personId,
+    conversationId,
+    now,
+  ]);
 }

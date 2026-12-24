@@ -30,6 +30,7 @@ import {
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
+import { PlanFolders } from "../src/core/engines/plan-folders";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type {
   PlanAnswer,
@@ -1345,6 +1346,136 @@ describe.runIf(unix)("signing in", () => {
     host = make();
     await host.open([{ ...of(ONE), signedInAt: recorded }]);
     expect(readdirSync(folderOf(ONE))).toStrictEqual([String(recorded)]);
+  });
+
+  describe.runIf(process.getuid?.() !== 0)("with a folder it can't use", () => {
+    const logged = vi.spyOn(console, "error");
+    let shut: string[] = [];
+    // Something in it that can't be deleted.
+    const hold = (folder: string): void => {
+      const kept = path.join(folder, "kept");
+      mkdirSync(kept, { recursive: true });
+      writeFileSync(path.join(kept, "file"), "");
+      chmodSync(kept, 0o500);
+      shut.push(kept);
+    };
+
+    beforeEach(() => {
+      logged.mockReset();
+    });
+    afterEach(() => {
+      for (const folder of shut) {
+        if (existsSync(folder)) {
+          chmodSync(folder, 0o700);
+        }
+      }
+      shut = [];
+    });
+
+    it("starts all the same, and none of what stayed is in force", async () => {
+      leaveAsBefore(path.join(folderOf(ONE), "7"), `${GOOD}one`);
+      leaveAsBefore(path.join(folderOf(ONE), "6"), `${GOOD}old`);
+      hold(path.join(folderOf(ONE), "6"));
+      leaveAsBefore(path.join(folderOf(TWO), "6"), `${GOOD}old`);
+      hold(path.join(folderOf(TWO), "6"));
+      hold(folderOf(THREE));
+      await expect(
+        host.open([
+          { ...of(ONE), signedInAt: 7 },
+          { ...of(TWO), signedInAt: 7 },
+        ])
+      ).resolves.toStrictEqual([TWO]);
+      expect(existsSync(folderOf(THREE))).toBeTruthy();
+      respond = ({ account }) => ({ text: `from ${account}` });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: `from ${GOOD}one`,
+      });
+      await host.answer(of(TWO), ROUND, never);
+      expect(fake.calls.at(-1)?.env.CLAUDE_CONFIG_DIR).toBe(
+        path.join(folderOf(TWO), "7")
+      );
+      // The code alone: no account, path or credential.
+      expect(logged.mock.calls).toStrictEqual(
+        Array.from({ length: 3 }, () => [
+          "[ai-accounts] a sign-in's folder could not be read or deleted:",
+          "EACCES",
+        ])
+      );
+    });
+
+    it.each<[string, () => string]>([
+      [
+        "moved half way",
+        () => {
+          leaveAsBefore(`${folderOf(ONE)}.moving`, `${GOOD}old`);
+          return `${folderOf(ONE)}.moving`;
+        },
+      ],
+      [
+        "in the account's own folder",
+        () => {
+          leaveAsBefore(folderOf(ONE), `${GOOD}old`);
+          return folderOf(ONE);
+        },
+      ],
+    ])(
+      "never takes what stayed of the version before for a sign-in, %s",
+      async (_where, leave) => {
+        leaveAsBefore(path.join(folderOf(ONE), "7"), `${GOOD}one`);
+        const old = leave();
+        chmodSync(old, 0o500);
+        shut.push(old);
+        const recorded = [{ ...of(ONE), signedInAt: 7 }];
+        await expect(host.open(recorded)).resolves.toStrictEqual([]);
+        expect(existsSync(path.join(old, ".credentials.json"))).toBeTruthy();
+        // Then it can be used again, and the one in force is lost.
+        chmodSync(old, 0o700);
+        await rm(path.join(folderOf(ONE), "7"), { recursive: true });
+        await expect(host.open(recorded)).resolves.toStrictEqual([ONE]);
+        expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
+        // With nothing left of it, nothing says so any more.
+        await host.open(recorded);
+        expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([ONE]);
+      }
+    );
+
+    it("keeps what came of the work when its folder can't go after it", async () => {
+      const folders = new PlanFolders(path.join(dir, "accounts"));
+      const folder = path.join(folderOf(ONE), "7");
+      hold(folder);
+      const leaving = async <T>(end: () => T): Promise<T> =>
+        await folders.using(folder, async () => {
+          await folders.drop(folder);
+          return end();
+        });
+      await expect(leaving(() => "answer")).resolves.toBe("answer");
+      await expect(
+        leaving(() => {
+          throw new Error("its own");
+        })
+      ).rejects.toThrow("its own");
+      expect(logged).toHaveBeenCalledTimes(2);
+    });
+
+    it("loses only the account whose sign-in can't be read, and deletes none of it", async () => {
+      const recorded = [ONE, TWO, THREE].map((id) => ({
+        ...of(id),
+        signedInAt: 7,
+      }));
+      for (const { id } of recorded) {
+        leaveAsBefore(path.join(folderOf(id), "7"), `${GOOD}${id}`);
+      }
+      // One whose sign-in is shut, and one whose whole folder is.
+      for (const folder of [path.join(folderOf(ONE), "7"), folderOf(TWO)]) {
+        chmodSync(folder, 0o000);
+        shut.push(folder);
+      }
+      await expect(host.open(recorded)).resolves.toStrictEqual([ONE, TWO]);
+      for (const folder of shut) {
+        chmodSync(folder, 0o700);
+      }
+      await expect(host.open(recorded)).resolves.toStrictEqual([]);
+    });
   });
 });
 
