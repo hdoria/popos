@@ -284,7 +284,7 @@ The pause covers agents. What a person asks of the AI service directly goes on: 
 
 Resuming sends nothing again. The person who asked can [try again](#trying-again-and-continuing-an-answer). A routine whose time passed during the pause runs once if it is up to 12 hours late, as [after downtime](postgres-routines.md#dispatch-and-recovery).
 
-`agent_pause` ([migration 0066](../db/migrations/0066_agent_pause.sql)) holds the state in one row, so a restart keeps it. A restored copy also starts with the pause it had. The change takes the administration's lock alone. A message, an attempt, a routine, a to-do and an approval each hold that lock shared from before they read the pause until they commit. Each one commits before the pause, which then stops what it started, or finds the agents paused.
+`agent_pause` ([migration 0067](../db/migrations/0067_agent_pause.sql)) holds the state in one row, so a restart keeps it. A restored copy also starts with the pause it had. The change takes the administration's lock alone. A message, an attempt, a routine, a to-do and an approval each hold that lock shared from before they read the pause until they commit. Each one commits before the pause, which then stops what it started, or finds the agents paused.
 
 After the commit every open page gets an `agents_paused` event, and a new page reads the state in its opening. The [team history](postgres-team-history.md) records `agent.paused` and `agent.resumed` with who did it. Asking for the state the agents are already in changes and records nothing. If the confirmation of a change was lost, asking again tells the pages.
 

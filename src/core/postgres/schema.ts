@@ -70,7 +70,7 @@ export const workspacePicture = pgTable(
   ]
 )
 
-// 0066: whether every agent is paused, and since when.
+// 0067: whether every agent is paused, and since when.
 export const agentPause = pgTable(
   'agent_pause',
   {

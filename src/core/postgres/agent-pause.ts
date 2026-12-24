@@ -1,4 +1,4 @@
-// The pause of every agent at once (docs/postgres-agents.md, migration 0066).
+// The pause of every agent at once (docs/postgres-agents.md, migration 0067).
 //
 // Pausing takes the administration's lock alone. What makes an agent work holds that lock shared from before it reads the
 // pause until it commits: a message, an attempt, a routine, a to-do, an approved action. So each either commits
