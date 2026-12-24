@@ -817,6 +817,7 @@ export class PostgresAdministration {
         keeperMessages[id] = (await keeperLine(c, id, text, now)).id
       }
     }
+    // Only the address they confirmed is known here. An invite for another one of theirs stays (docs/adr/0013).
     const email = await emailOf(c, personId)
     const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
     await forgetEmailOf(c, personId)
