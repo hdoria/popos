@@ -22,6 +22,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
   connection,
@@ -284,13 +285,15 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     const channel = owner.url();
 
     // Nothing connected: the card says so, and a new agent has no model to pick.
-    await owner.getByRole("button", { name: "Novo agente" }).click();
+    await makeAgent(owner, "Lia", {
+      job: async (dialog) => {
+        await dialog.getByText("Mais opções").click();
+        await expect(dialog.getByLabel("Modelo de IA").count()).resolves.toBe(
+          0
+        );
+      },
+    });
     const editor = owner.locator(".agent-editor");
-    await editor.locator("input").first().fill("Lia");
-    await editor.locator(".modal__input input").fill("lia");
-    await expect(editor.getByLabel("Modelo de IA").count()).resolves.toBe(0);
-    await editor.getByRole("button", { name: "Criar agente" }).click();
-    await editor.waitFor({ state: "detached" });
     await openPeople(owner);
     const card = providers(owner);
     await card.getByText("Nenhuma conta de IA está conectada ainda").waitFor();

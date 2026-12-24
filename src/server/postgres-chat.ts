@@ -559,7 +559,7 @@ export class PostgresChatPages {
             if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
           },
           (error: unknown) => {
-            if (!line.muted) line.send({ id, error: this.said(method, error), ...(error instanceof Refusal && error.code ? { code: error.code } : {}) })
+            if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
           }
         )
       },

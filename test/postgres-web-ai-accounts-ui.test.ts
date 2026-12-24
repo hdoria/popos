@@ -48,6 +48,7 @@ import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
 import type { FakeGrok } from "./helpers/fake-grok";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import { makeAgent } from "./helpers/make-agent";
 import {
   cleanProof,
   connection,
@@ -463,11 +464,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const editor = page.locator(".agent-editor");
     const dialog = page.getByRole("dialog");
     for (const name of ["Lia", "Theo", "Caio", "Nina"]) {
-      await page.getByRole("button", { name: "Novo agente" }).click();
-      await editor.locator("input").first().fill(name);
-      await editor.locator(".modal__input input").fill(name.toLowerCase());
-      await editor.getByRole("button", { name: "Criar agente" }).click();
-      await editor.waitFor({ state: "detached" });
+      await makeAgent(page, name);
     }
 
     // ---------- connecting, with no terminal ----------

@@ -10,13 +10,24 @@ This module stores agents, private conversations and pending replies for one ins
 
 ## Role, look and instructions
 
-Whoever holds `manage_agents` sets these three. The editor starts a new agent with one of the eight colors.
+Whoever holds `manage_agents` sets these three.
 
 - The **role** says in up to 80 characters what the agent is here. Everyone who sees the agent reads it, and the model gets it before the instructions.
 - The **look** is one of eight colors or a color of its own, and may add a drawn character with a finish. Everyone who sees the agent sees it. Without a look, the color comes from the agent's ID. The server refuses a character that `open-bot-avatar` can't draw and any field that is not part of a look.
 - The **instructions** hold up to 50,000 characters and 100,000 bytes.
 
 Deleting an agent removes its role and instructions. The name and look stay on the messages it wrote. The rules are in `src/core/postgres/agent-identity.ts`, and migration `0061_agent_identity.sql` adds the columns.
+
+## Making an agent
+
+**New agent** asks for the agent in two steps, and nothing reaches the server before **Create agent**. The code is in `src/renderer/src/components/NewAgent.tsx`.
+
+1. **Who it is.** The name, a color and a face. A new agent starts with one of the eight colors. The handle comes from the name until someone types another one under **Change**. The person can't continue with a malformed handle, or with one that belongs to an agent they can see. The server checks again, against people's names too, and its refusal brings the person back to this step.
+2. **What it does.** The instructions and the role, blank or from a template. Trying another template keeps what was typed over the first. **More options** holds the wiki, the model and the effort. It opens by itself when the model needs attention, such as an account that wouldn't answer for everyone.
+
+The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
+
+The agent's conversation opens next. If the person may not write to agents, the agent's page opens instead. Someone whose access covers only some agents may not see the new one, and a notice says so. While that conversation is empty, whoever manages agents sees a shortcut to the agent's page. The owner and administrators also see the documents and the connectors (`AgentFirstSteps.tsx`).
 
 ## An agent's page
 
