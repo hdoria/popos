@@ -86,7 +86,7 @@ import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToThread, hashToView, viewToHash } from './address'
 
@@ -812,6 +812,8 @@ function withSettings(s: State, settings: Settings): State {
 const cameBack = (next: Conversation): boolean => next.kind === 'channel' && next.archived !== true && state.conversations.every((c) => c.id !== next.id || c.archived === true)
 
 let inboxRead = 0
+// The read with no answer yet: what it brings may be from before the latest news.
+let inboxWaiting = -1
 let expires: ReturnType<typeof setTimeout> | undefined
 let inboxRetry: ReturnType<typeof setTimeout> | undefined
 const inboxClosed = () => state.coreDown || window.tucano.isSignedOut?.()
@@ -819,11 +821,19 @@ function refreshInbox(onFailure: 'clear' | 'joined' | 'keep' = 'clear', retryIn 
   clearTimeout(inboxRetry)
   if (inboxClosed()) return
   const read = ++inboxRead
+  inboxWaiting = read
+  const answered = (): void => {
+    if (read === inboxWaiting) {
+      inboxWaiting = -1
+    }
+  }
   void call('inbox').then((inbox) => {
+    answered()
     if (read !== inboxRead || inboxClosed()) return
     set((s) => ({ ...s, inbox }))
     trackExpiry(inbox)
   }, () => {
+    answered()
     // A failed dismissal is retryable even if the follow-up read also fails.
     // Revocation events clear the inbox before reading, so never restore old grants here.
     if (read !== inboxRead || inboxClosed()) return
@@ -947,7 +957,7 @@ function apply(e: CoreEvent): void {
     // A revocation can change the audience without changing the document or question.
     const lost = e.type === 'conversation_removed' || e.type === 'people' || e.type === 'agent_removed' || e.type === 'agent_access'
     if (lost) set((s) => ({ ...s, inbox: { approvals: [], questions: [] } }))
-    if (lost || e.type === 'docs' || e.type === 'agent_replies' || (e.type === 'inbox' && !e.inbox)) refreshInbox()
+    if (lost || e.type === 'docs' || (e.type === 'agent_replies' && !onlyStepsMoved(e)) || (e.type === 'inbox' && !e.inbox)) refreshInbox()
     if (e.type === 'conversation' && serves('readNotices') && cameBack(e.conversation)) {
       refreshInbox('keep')
     }
@@ -978,13 +988,14 @@ function apply(e: CoreEvent): void {
     // It comes with the reactions it has now, or with none once deleted: an older list is not put back on it.
     noteReactions(e.message.id, e.message.reactions ?? [], historyClock)
     // What an agent still asked for on a deleted message is nobody's to decide any more, and its words leave what there
-    // is to read at once. An edited one is listed there with its words as they are now.
+    // is to read at once. An edited one is listed there with its words as they are now, also when a read that may
+    // bring the old ones is on its way.
     const { deletedAt, id } = e.message
     const listed = state.inbox.notices?.some((n) => n.id === id) === true
     if (listed && deletedAt !== undefined) {
       set((s) => ({ ...s, inbox: { ...s.inbox, notices: s.inbox.notices?.filter((n) => n.id !== id) } }))
     }
-    if ((listed || deletedAt !== undefined) && serves('inbox')) {
+    if ((listed || deletedAt !== undefined || inboxWaiting === inboxRead) && serves('inbox')) {
       refreshInbox('keep')
     }
   }

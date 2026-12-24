@@ -86,7 +86,7 @@ jobs:
   proof:
     name: Two isolated installations
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       # Enforce the same boundary in the build, proof CLI, test workers and child servers.
       NODE_OPTIONS: --no-experimental-sqlite
@@ -149,7 +149,7 @@ jobs:
       # Before the packages: docs/new-client.md promises that a host doesn't need them.
       - name: Open each command in a clone without packages
         run: |
-          for command in new-client backup restore; do
+          for command in new-client installations backup restore; do
             npm run "$command" -- --help
           done
       - run: npm ci

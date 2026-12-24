@@ -38,6 +38,9 @@ the end, with what to do.`
 export class UsageError extends Error {}
 
 export const defaultRoot = (): string => join(homedir(), '.config', 'popos', 'installations')
+// What a suggested command needs to find the installations of another root, safe to paste into a shell. A checked root
+// has no quotes (envPath).
+export const rootFlag = (root: string): string => (root === defaultRoot() ? '' : ` --root ${/^[\w./:@%+=,-]+$/u.test(root) ? root : `'${root}'`}`)
 
 export interface Options {
   slug: string
@@ -260,7 +263,7 @@ export const lines = (text: string): string[] => text.split('\n').filter(Boolean
 
 // Whether HTTPS answers with this installation's brand and a certificate that checks out, or why not yet.
 // Asked on this host, so it needs no DNS here (Let's Encrypt does).
-function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
+export function askHttps(o: { host: string; port: number; domain: string; name: string; ca: string | undefined }): Promise<string | undefined> {
   return new Promise((resolve) => {
     const req = request({ host: o.host, port: o.port, servername: o.domain, path: '/brand.json', headers: { host: o.domain }, timeout: 5_000, agent: false, ...(o.ca ? { ca: o.ca } : {}) }, (res) => {
       let text = ''
@@ -376,7 +379,7 @@ async function bringUp(options: Options, root: string, { docker: run, say, https
   // One with no network and no site was never finished, and one that shares needs none yet.
   const without = (apart: { slug: string; why: string }[]): { name: string; todo: string }[] => apart
     .filter(({ slug: name }) => !sharing.some((s) => s.project === `popos-${name}`) && existsSync(layoutOf(root, name).site))
-    .map(({ slug: name, why }) => ({ name, todo: `${why}: npm run new-client -- ${name}${options.root === defaultRoot() ? '' : ` --root ${root}`}` }))
+    .map(({ slug: name, why }) => ({ name, todo: `${why}: npm run new-client -- ${name}${rootFlag(root)}` }))
   if (options.dryRun) {
     // This one's network is made by the run, and so is a proxy that can't start again.
     const networks = await networksOn(run)

@@ -505,7 +505,7 @@ export class PlanAccounts {
     try {
       await this.folders.drop(folder);
     } catch {
-      // It goes with its account, or as the server next starts.
+      // It goes with its account, or at a next start that can delete it.
     }
   }
 

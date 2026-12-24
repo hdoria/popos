@@ -205,7 +205,7 @@
       "count": 6
     },
     "typescript/strict-boolean-expressions": {
-      "count": 16
+      "count": 14
     },
     "typescript/strict-void-return": {
       "count": 2
@@ -37621,10 +37621,10 @@
       "count": 1
     },
     "vitest/prefer-to-be-falsy": {
-      "count": 14
+      "count": 11
     },
     "vitest/prefer-to-be-truthy": {
-      "count": 13
+      "count": 7
     }
   },
   "test/home-link.test.ts": {

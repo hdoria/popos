@@ -1,7 +1,13 @@
 // Forgetting a server in the desktop app (src/main/servers.ts): this computer's
 // key ends on the server too, and whoever forgets one that doesn't confirm it
 // hears so.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -10,8 +16,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { L } from "../src/shared/lang";
 
 const ELECTRON = "electron";
-const { cleared, showMessageBox, signOut } = vi.hoisted(() => ({
+const { cleared, clearing, showMessageBox, signOut } = vi.hoisted(() => ({
   cleared: [] as string[],
+  clearing: vi.fn<() => Promise<void>>(),
   showMessageBox: vi.fn<
     (options: { detail: string; message: string }) => Promise<{
       response: number;
@@ -26,6 +33,7 @@ vi.doMock(ELECTRON, () => ({
   session: {
     fromPartition: (partition: string) => ({
       clearStorageData: async () => {
+        await clearing();
         cleared.push(partition);
       },
     }),
@@ -69,6 +77,7 @@ beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-forget-"));
   writeFileSync(file(), JSON.stringify([saved, other]));
   cleared.length = 0;
+  clearing.mockReset().mockResolvedValue();
   showMessageBox.mockReset().mockResolvedValue({ response: 0 });
   signOut.mockReset().mockResolvedValue(true);
 });
@@ -143,18 +152,51 @@ describe("forgetting a server", () => {
   });
 
   it("keeps it too when the forget fails", async () => {
-    signOut.mockRejectedValue(new Error("no disk"));
+    clearing.mockRejectedValue(new Error("no disk"));
     const list = servers();
     vi.spyOn(list, "show").mockResolvedValue();
     const forgetting = list.forget("s1", false);
     const pairing = list.keep(ORIGIN, "new-key");
-    await expect(forgetting).rejects.toThrow("no disk");
+    await expect(forgetting).resolves.toBeFalsy();
     await expect(pairing).resolves.toBe("paired");
     expect(kept()).toMatchObject([
       other,
       { open: true, origin: ORIGIN, token: "sealed:new-key" },
     ]);
   });
+
+  it.each<[string, () => void]>([
+    [
+      "its storage can't be cleared",
+      () => {
+        clearing.mockRejectedValue(new Error("no disk"));
+      },
+    ],
+    [
+      "the list can't be saved",
+      () => {
+        // What it is written to before it takes the list's place.
+        mkdirSync(`${file()}.tmp`);
+      },
+    ],
+  ])(
+    "says so from the menu when %s, and keeps the server",
+    async (_why, fail) => {
+      fail();
+      const [submenu] = servers()
+        .menu(() => "")
+        .flatMap(({ submenu: items }) => (Array.isArray(items) ? [items] : []));
+      Reflect.apply(submenu?.[0]?.click ?? expect.unreachable, undefined, []);
+      await vi.waitFor(() => {
+        expect(messages()).toHaveLength(2);
+      });
+      expect(messages()[1]).toBe(
+        L("main.servers.couldntForget", { serverName: "acme.example.com" })
+      );
+      expect(details()[1]).toBe(L("main.servers.stillInTheList"));
+      expect(kept()).toStrictEqual([saved, other]);
+    }
+  );
 
   it("leaves a key that came ready-made in a link as it is on the server", async () => {
     writeFileSync(file(), JSON.stringify([{ ...saved, given: true }, other]));
