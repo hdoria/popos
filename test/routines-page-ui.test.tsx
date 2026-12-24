@@ -146,9 +146,9 @@ describe('the routines page', () => {
   })
 
   // Opened from the agent's page: the filter comes set, and has to be there to undo.
-  it('offers to clear the filter it opened with, even for an agent with no routine', async () => {
+  it.each([false, true])('offers to clear the filter it opened with, even for an agent with no routine (the other archived: %s)', async (archived) => {
     const bright = (): number => document.querySelectorAll('.cal__ev:not(.is-dim)').length
-    fake = { ...fake, agents: [lia, { ...lia, handle: 'nina', id: 'a2', name: 'Nina' }] }
+    fake = { ...fake, agents: [{ ...lia, archived }, { ...lia, handle: 'nina', id: 'a2', name: 'Nina' }] }
     await act(async () => {
       root.render(<RoutinesPage agent="a2" />)
       await Promise.resolve()
@@ -161,5 +161,15 @@ describe('the routines page', () => {
       await click(every)
     }
     expect(bright()).toBeGreaterThan(0)
+  })
+
+  it('opens on every agent when the one given is archived', async () => {
+    fake = { ...fake, agents: [lia, { ...lia, archived: true, handle: 'nina', id: 'a2', name: 'Nina' }] }
+    await act(async () => {
+      root.render(<RoutinesPage agent="a2" />)
+      await Promise.resolve()
+    })
+    expect(document.querySelectorAll('.cal__ev:not(.is-dim)').length).toBeGreaterThan(0)
+    expect(document.querySelector('.rt-agent')).toBeNull()
   })
 })

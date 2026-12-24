@@ -230,7 +230,8 @@ export function RoutinesPage({ agent }: { agent?: string }): ReactNode {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [week, setWeek] = useState(() => startOfWeek(calendarNow()))
   const [open, setOpen] = useState<{ occ: Occ; rect: DOMRect } | null>(null)
-  const [only, setOnly] = useState<string | null>(agent ?? null)
+  // An archived agent has no routine running and no place in the filter.
+  const [only, setOnly] = useState<string | null>(agent !== undefined && agents.some((a) => a.id === agent) ? agent : null)
   const [problems, setProblems] = useState(false)
   const [showOff, setShowOff] = useState(false)
   const now = useNow()

@@ -382,6 +382,16 @@ describe("an agent's page", () => {
     });
   });
 
+  it("names each way to people and roles by its card", async () => {
+    await open();
+    const names = [...document.querySelectorAll("[aria-label]")]
+      .map((b) => b.getAttribute("aria-label") ?? "")
+      .filter((n) => n.includes(L("ui.peopleRoles.title")));
+
+    expect(names).toHaveLength(3);
+    expect(new Set(names).size).toBe(3);
+  });
+
   it("asks nothing of the administrators' for a member who manages agents", async () => {
     you = "all";
     await open();
