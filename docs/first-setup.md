@@ -56,4 +56,4 @@ The card goes away for good once they write something, in any conversation, or c
 | `arrival` | The agents that answer someone an invite just brought, and who invited them. `null` for everyone else |
 | `endArrival` | Closes the card for good. Changes nothing for someone who has none |
 
-The introduction Tucano opens (`Intro.tsx`) never opens on PostgreSQL.
+This is the only introduction in PopOS. The one Tucano opens (`Intro.tsx`) never opens, and nothing offers it: its file stays as Tucano wrote it, to keep merging cleanly, and the mini-apps still use its `useDark`.

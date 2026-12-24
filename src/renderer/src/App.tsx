@@ -22,7 +22,6 @@ import { StorePage } from './components/store/Store'
 import { RoutinesPage } from './components/Routines'
 import { WikiView } from './components/Wiki'
 import { Onboarding } from './components/Onboarding'
-import { Intro } from './components/Intro'
 import { MiniAppPage, MiniAppsPage } from './components/MiniApp'
 import { Hub, hubTab } from './components/Hubs'
 import { CoachLayer } from './components/Coach'
@@ -61,9 +60,8 @@ export function App(): ReactNode {
   const atHome = home.kind === view?.kind && (home.kind !== 'conversation' || (view.kind === 'conversation' && home.id === view.id))
   const theme = useStore((s) => s.settings.theme)
   const language = useStore((s) => s.settings.language)
-  const oldIntro = useStore((s) => s.ready && s.settings.onboarding?.done === false)
-  const setup = useStore((s) => s.ready && s.firstSetup?.later === false)
-  const intro = oldIntro || setup
+  // The first setup is the only introduction in PopOS: Tucano's own (Intro.tsx) never opens, and stays to keep merging cleanly.
+  const intro = useStore((s) => s.ready && s.firstSetup?.later === false)
   useFirstSetupNews()
   useArrivalNews()
   // A server's page in the desktop app on a Mac: the window's buttons are over it, as over the app's own.
@@ -186,7 +184,7 @@ export function App(): ReactNode {
   if (intro)
     return (
       <>
-        {setup ? <FirstSetup /> : <Intro />}
+        <FirstSetup />
         <Dialogs />
         <Toasts />
         <CoreDown />

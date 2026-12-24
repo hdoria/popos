@@ -15,6 +15,7 @@ const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/channel-keeper.ts': { reads: 1, why: 'a keeper who is only suspended keeps the channel' },
   'src/core/postgres/channel-summaries.ts': { reads: 2, why: 'who a summary is for, as in agent-knowledge' },
   'src/core/postgres/document-access.ts': { reads: 1, why: "the names on a folder's own access; the one who acts is checked before" },
+  'src/core/postgres/message-readers.ts': { reads: 1, why: 'who a file is for, as in agent-knowledge' },
   'src/core/postgres/people.ts': { reads: 1, why: 'answers a key with the removal it met' },
   'src/core/postgres/person-purge.ts': { reads: 1, why: 'only someone removed has their content erased' },
   'src/core/postgres/restore.ts': { reads: 2, why: 'takes away again the removals the copy did not hold' },

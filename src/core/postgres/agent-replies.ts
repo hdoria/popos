@@ -66,7 +66,6 @@ import {
   type ReplyFailure,
   type ReplyStatus
 } from '../../shared/agents'
-import type { AiChoice } from '../../shared/ai-providers'
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
 import { CallTime } from '../ai/call-time'
@@ -92,6 +91,7 @@ import { type AgentGate, type ChatAgents, conversationAt, type PostgresChat, typ
 import { actionNote, availableServices, mayAct, offerServices, readFrom, stillGranted } from './connector-use'
 import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { drizzleOn } from './drizzle'
+import { everyReaderSees } from './message-readers'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { agents } from './schema'
 import { keptHere } from '../ai/service'
@@ -205,7 +205,7 @@ interface ReplyRow {
 const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_personal_docs, finished_at, created_at'
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
-  'dm-only': 'core.postgresAgentFiles.dmOnly',
+  'not-called': 'core.postgresAgentFiles.notCalled',
   'needs-text': 'core.postgresAgentFiles.needsText',
   nothing: 'core.postgresAgentFiles.nothing',
   'too-many': 'core.postgresAgentFiles.tooMany',
@@ -295,18 +295,23 @@ export class AgentReplies implements ChatAgents {
     const agents = await this.called(c, s)
     if (s.sharePersonalDocs && (s.conversation.kind !== 'dm' || agents.length !== 1 || !s.message.text)) throw new Refusal(L('core.agentKnowledge.dmOnly'))
     if (s.question && !agents.length) throw new Refusal(L('core.agentQuestions.closed'))
-    if (!agents.length) return
+    if (!agents.length) {
+      if (s.shareFiles === true) {
+        refuseAgentFiles('not-called')
+      }
+      return
+    }
     if (!(await canInvoke(c, s.conversation, s.person.id))) refuseAgent('not-allowed')
     if (agentInput(s.message.text, !!s.taskAgentId && s.conversation.kind === 'channel').length > this.limits.input) refuseAgent('too-long')
     // Asked to send its files: only with words for the agent, and only what agent-files.ts lets go.
     if (s.shareFiles) {
-      if (s.conversation.kind !== 'dm') refuseAgentFiles('dm-only')
       if (!s.message.text) refuseAgentFiles('needs-text')
       const files = agentFiles(s.message.attachments ?? [])
       if (!files.ok) return refuseAgentFiles(files.reason)
-      const service = await this.services.resolve(drizzleOn(c), agents[0]?.ai ?? null, [s.person.id])
-      if (typeof service !== 'string') {
-        refuseUntaken(service, files.files, agents[0]?.name ?? '')
+      // One that can't take them refuses the message for all: the person chose to send them to everyone it calls.
+      for (const { id } of agents) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other, on the transaction's connection
+        await this.refuseUntakenBy(c, id, s.person.id, files.files)
       }
     }
     // A message of theirs in the DM answers or declines the question waiting there, with the reply it queues; a card's
@@ -402,10 +407,18 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
+  private async refuseUntakenBy(c: PoolClient, agentId: string, personId: string, files: readonly Artifact[]): Promise<void> {
+    const agent = await activeAgent(c, agentId)
+    const service = await this.services.resolve(drizzleOn(c), agent?.ai ?? null, [personId])
+    if (typeof service !== 'string') {
+      refuseUntaken(service, files, agent?.name ?? '')
+    }
+  }
+
   // The agents a person's message calls: the DM's own, or those named by @handle in a channel (not in a
   // conversation between two people), among those not set aside that the person sees. An agent in test answers only in
   // a DM: in a channel, everyone there would read it.
-  private async called(c: PoolClient, s: SentMessage): Promise<{ id: string; name?: string; ai?: AiChoice }[]> {
+  private async called(c: PoolClient, s: SentMessage): Promise<{ id: string }[]> {
     const conv = s.conversation
     if (conv.kind === 'dm') {
       const agent = await activeAgent(c, conv.name)
@@ -965,6 +978,10 @@ export class AgentReplies implements ChatAgents {
             : [a.routine.owner]
           gate.notify = new Set(watched)
         }
+        // Whoever came in meanwhile would read the answer, but not the files it may quote.
+        if (row.shares_files && status === 'done' && !(await everyReaderSees(c, a.conversation, row.request_id))) {
+          return false
+        }
         if (carries.reads?.length && !(await knowledgeFor(c, a, row.shares_personal_docs, carries.reads))) return false
         if (!(await stillGranted(c, a, carries.uses ?? [])) || question && a.conversation.kind !== 'dm') return false
         if (proposal?.tool === 'service_propose') {
@@ -1138,10 +1155,12 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // The pictures and PDFs of the message that called this reply, read again now: only in the asker's DM, only that
-  // message, written by them, within AGENT_FILES. Undefined when they may not go.
+  // The pictures and PDFs of the message that called this reply, read again now: only that message, written by the
+  // asker, where every reader of the answer reads it too, within AGENT_FILES. Undefined when they may not go.
   private async filesOf(c: PoolClient, row: ReplyRow, a: Asked): Promise<ReplyFile[] | undefined> {
-    if (a.conversation.kind !== 'dm') return undefined
+    if (!(await everyReaderSees(c, a.conversation, row.request_id))) {
+      return undefined
+    }
     const { rows } = await c.query<{ kind: string; name: string; mime: string; data: Buffer }>(
       `SELECT f.kind, f.name, f.mime, f.data FROM message_attachments f JOIN messages m ON m.id = f.message_id
         WHERE f.message_id = $1 AND m.conversation_id = $2 AND m.author_kind = 'person' AND m.author_id = $3
