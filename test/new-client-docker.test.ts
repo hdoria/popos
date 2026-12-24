@@ -12,6 +12,7 @@ import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { APP_ROLE, caddyfile, layoutOf, networkName, parseEnv, siteText, VOLUMES, VOLUME_LABEL, volumeName } from '../ops/installation'
 import { dockerEnv } from '../ops/new-client'
+import { loadMigrations } from '../src/core/postgres/migrations'
 import { shown } from './helpers/ops-output'
 import { freePort } from './helpers/postgres-proof'
 
@@ -41,6 +42,7 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   let httpsPort = 0
   let image = ''
   let builtHere = false
+  const madeHere: string[] = []
   let said = ''
   const keys: Record<string, string> = {}
 
@@ -54,9 +56,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
   }
 
   // The command as an operator runs it. With `until`, it is killed as soon as it says that.
-  function newClient(args: string[], until?: string): Promise<{ code: number | null; out: string }> {
+  function newClient(args: string[], until?: string, file = 'new-client'): Promise<{ code: number | null; out: string }> {
     return new Promise((resolve, reject) => {
-      const child = spawn('npx', ['-y', 'tsx@4.23.16', 'ops/new-client.ts', ...args, '--root', root], { cwd: REPO, env: process.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn('npx', ['-y', 'tsx@4.23.16', `ops/${file}.ts`, ...args, '--root', root], { cwd: REPO, env: process.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
       let out = ''
       let killed = false
       const hear = (d: Buffer): void => {
@@ -151,6 +153,20 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     })
     return { cut: () => cut, stop: () => void req.destroy() }
   }
+  // Another version: the image that both run, with one more migration.
+  async function newer(name: string, number: number, change: string[] = []): Promise<string> {
+    const file = join(base, `${String(number).padStart(4, '0')}_${name}.sql`)
+    writeFileSync(file, `CREATE TABLE ${name} (n integer);\n`)
+    chmodSync(file, 0o644)
+    const from = await docker('create', '--label', `popos.proof=${tag}`, image)
+    await docker('cp', file, `${from}:/opt/tucano/db/migrations/`)
+    const made = `popos-proof-${tag}:${name}`
+    await docker('commit', ...change.flatMap((c) => ['--change', c]), from, made)
+    await docker('rm', from)
+    madeHere.push(made)
+    return made
+  }
+  const update = async (slug: string, to: string, until?: string): Promise<{ code: number | null; out: string }> => await newClient([slug, '--image', to, '--wait', '5'], until, 'update')
   const ours = async (): Promise<string[]> => (await docker('volume', 'ls', '--format', '{{.Name}}')).split('\n').filter((v) => v.includes(tag))
 
   beforeAll(async () => {
@@ -180,6 +196,9 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     if (networks.length) await quiet('network', 'rm', ...networks)
     const volumes = await ours()
     if (volumes.length) await quiet('volume', 'rm', ...volumes)
+    if (madeHere.length > 0) {
+      await quiet('image', 'rm', ...madeHere)
+    }
     if (builtHere) await quiet('image', 'rm', image)
     if (base) rmSync(base, { recursive: true, force: true })
   }, 180_000)
@@ -607,6 +626,49 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     expect(stdout + stderr).toContain('/?hidden')
     expect(stdout + stderr).not.toContain('secretcode')
   }, 90_000)
+
+  it('moves to another version, and goes back by itself from one that was cut short or never answers', async () => {
+    const next = loadMigrations().length + 1
+    const good = await newer('later_version', next)
+    const bad = await newer('worse_version', next + 1, ['HEALTHCHECK --interval=1s --timeout=5s --retries=1 CMD exit 1'])
+    const before = await identity(beta)
+    const beside = await containers(alpha)
+    const state = async (): Promise<Record<string, string>> => {
+      const { status } = await ask(domain[beta]!, '/session', { key: keys[beta]! })
+      return {
+        ...(await identity(beta)),
+        databases: await sql(beta, "SELECT string_agg(datname, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'popos%'"),
+        image: await docker('inspect', '--format', '{{.Config.Image}} {{.State.Health.Status}}', `popos-${beta}-server-1`),
+        site: String(status),
+        tables: await sql(beta, "SELECT string_agg(tablename, ' ') FROM pg_tables WHERE tablename LIKE '%_version'")
+      }
+    }
+    const as = (now: string, tables: string): Record<string, string> => ({ ...before, databases: 'popos', image: `${now} healthy`, site: '200', tables })
+
+    // Killed with the site closed and the copy made: nobody gets in, new-client keeps off it, and the next run ends it.
+    await update(beta, good, 'database copied')
+    const closed = await ask(domain[beta]!, '/')
+    expect(closed.status).toBe(503)
+    expect(closed.text).toContain('http-equiv="refresh"')
+    const refused = await newClient([beta])
+    expect(refused.out).toContain(`npm run update -- ${beta}`)
+    expect(refused.code).toBe(1)
+    const ended = await update(beta, good)
+    expect(ended.out).toContain('back on')
+    expect(ended.code).toBe(1)
+    await expect(state()).resolves.toStrictEqual(as(image, ''))
+
+    await ends(0, update(beta, good))
+    await expect(state()).resolves.toStrictEqual(as(good, 'later_version'))
+
+    // This one applies its migration and never says that it is ready.
+    const failed = await update(beta, bad)
+    expect(failed.out).toContain('back on')
+    expect(failed.code).toBe(1)
+    await expect(state()).resolves.toStrictEqual(as(good, 'later_version'))
+    expect(existsSync(layoutOf(root, beta).updateLog)).toBeTruthy()
+    await expect(containers(alpha)).resolves.toBe(beside)
+  }, 600_000)
 
   it('never says a secret, in its output or in the containers logs', async () => {
     let logs = said

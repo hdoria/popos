@@ -338,6 +338,9 @@ const size = (bytes: number): string => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)
 // True when the copies were made and, with a destination set, all of them are off this host.
 export async function runBackup(slug: string, root: string, c: Context): Promise<boolean> {
   const layout = installed(root, slug)
+  if (existsSync(layout.update)) {
+    throw new Error(`An update of ${slug} is under way or did not finish, and its version may not stay. No backup was made`)
+  }
   const settings = readSettings(layout, slug)
   onlyThisOnes(join(settings.dir, slug), readIdentity(layout.identity).id)
   const age = await Age.ready()
