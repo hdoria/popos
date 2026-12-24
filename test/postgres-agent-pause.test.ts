@@ -34,6 +34,7 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { RoutineClock } from "../src/server/postgres-routines";
 import { serveTasks } from "../src/server/postgres-tasks";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
+import { questionClientId } from "../src/shared/agent-questions";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Snapshot } from "../src/shared/rpc";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
@@ -93,14 +94,15 @@ const text = (words: string): Output => ({
   content: [{ text: words, type: "output_text" }],
   type: "message",
 });
-const channel = (name: string): Output => ({
-  arguments: JSON.stringify({ name }),
+const tool = (name: string, args: unknown): Output => ({
+  arguments: JSON.stringify(args),
   call_id: "call_1",
   id: "fc_1",
-  name: "create_channel",
+  name,
   status: "completed",
   type: "function_call",
 });
+const channel = (name: string): Output => tool("create_channel", { name });
 
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
@@ -461,6 +463,59 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe("ok");
     }, 60_000);
 
+    it("keeps an agent's question waiting while it lasts, for an answer that agent can follow", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const { dm } = await desk(boss);
+      await send(boss, dm, "Make the monthly report");
+      await waitFor("the call", () => s.calls.length === 1);
+      s.calls[0]?.answer(
+        tool("ask_question", {
+          choices: ["March", "April"],
+          question: "Which month?",
+        })
+      );
+      await s.settle();
+      const asked = async () => {
+        const all = await s.pages.replies.replies(owner.id, dm);
+        const [question] = all.flatMap((r) => r.question ?? []);
+        if (question === undefined) {
+          throw new Error("Nothing was asked");
+        }
+        return question;
+      };
+      const question = await asked();
+      await boss.call("pauseAgents", { paused: true });
+
+      // Both ways a card sends its answer, and its refusal to answer.
+      const paused = L("core.agentPause.paused");
+      const card = (intent: "answer" | "decline", words: string) => ({
+        clientId: questionClientId(question.id, intent),
+        conversationId: dm,
+        text: words,
+      });
+      for (const [method, params] of [
+        ["sendMessage", card("answer", "April")],
+        ["sendMessage", card("decline", "I would rather not")],
+        ["answerQuestion", { id: question.messageId, text: "April" }],
+      ] as const) {
+        await expect(refusal(boss.call(method, params))).resolves.toBe(paused);
+      }
+      // People go on writing there: a message of theirs answers nothing.
+      const said = await send(boss, dm, "I will look it up");
+      await expect(attempts(said)).resolves.toStrictEqual([]);
+      await expect(asked()).resolves.toMatchObject({ status: "open" });
+
+      await boss.call("pauseAgents", { paused: false });
+      await boss.call("sendMessage", card("answer", "April"));
+      await expect(asked()).resolves.toMatchObject({ status: "answered" });
+      await waitFor("the next call", () => s.calls.length === 2);
+      s.calls[1]?.answer(text("Here is April"));
+      await s.settle();
+      const all = await answers(dm);
+      expect(all.at(-1)).toBe("Here is April");
+    }, 60_000);
+
     it("leaves a routine due until agents work again, then runs it once", async () => {
       const s = await server({ auto: "Digest ready" });
       const boss = await s.page(owner);
@@ -568,6 +623,70 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { kind: "agent.resumed", personId: owner.id },
         { kind: "agent.paused", personId: admin.id },
       ]);
+    }, 60_000);
+
+    it("tells every page when asked again after its confirmation was lost", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const other = await s.page(member);
+      const from = Date.now();
+      const { replies } = s.pages;
+      const pause = replies.pause.bind(replies);
+      vi.spyOn(replies, "pause").mockImplementationOnce(async (...args) => {
+        await pause(...args);
+        throw new Error("The connection ended after the commit");
+      });
+      await expect(
+        refusal(boss.call("pauseAgents", { paused: true }))
+      ).resolves.not.toBe("ok");
+      await expect(settings(boss)).resolves.toMatchObject({ paused: true });
+      expect(pauses(other)).toStrictEqual([]);
+
+      await boss.call("pauseAgents", { paused: true });
+      await boss.call("pauseAgents", { paused: true });
+      await waitFor("the news of the pause", () => pauses(other).length > 0);
+      expect(pauses(boss)).toStrictEqual([true]);
+      expect(pauses(other)).toStrictEqual([true]);
+      const told = await boss.call<ActivityEntry[]>("activity", {
+        kind: "agent",
+      });
+      expect(told.filter((e) => e.at >= from)).toHaveLength(1);
+    }, 60_000);
+
+    it("stops nothing and tells no one when the database fails halfway, and works when asked again", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const { dm } = await desk(boss);
+      const asked = await send(boss, dm, "Goes to the service");
+      await waitFor("the call", () => s.calls.length === 1);
+      // Its last step: the pause is written and the reply ended by then.
+      await sql.query(
+        "CREATE FUNCTION fail_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.kind = 'agent.paused' THEN RAISE EXCEPTION 'disk full'; END IF; RETURN NEW; END $$"
+      );
+      await sql.query(
+        "CREATE TRIGGER fail_pause BEFORE INSERT ON activity FOR EACH ROW EXECUTE FUNCTION fail_pause()"
+      );
+      try {
+        const said = await refusal(boss.call("pauseAgents", { paused: true }));
+        expect(said).not.toBe("ok");
+        expect(said).not.toContain("disk full");
+      } finally {
+        await sql.query("DROP TRIGGER fail_pause ON activity");
+        await sql.query("DROP FUNCTION fail_pause()");
+      }
+      await expect(settings(boss)).resolves.not.toHaveProperty("paused");
+      expect(pauses(boss)).toStrictEqual([]);
+      expect(s.calls[0]?.aborted()).toBeFalsy();
+      await expect(attempts(asked)).resolves.toMatchObject([
+        { status: "running" },
+      ]);
+
+      await boss.call("pauseAgents", { paused: true });
+      expect(s.calls[0]?.aborted()).toBeTruthy();
+      await expect(attempts(asked)).resolves.toMatchObject([
+        { status: "cancelled" },
+      ]);
+      expect(pauses(boss)).toStrictEqual([true]);
     }, 60_000);
 
     it("stays paused on a new server and answers once someone resumes", async () => {

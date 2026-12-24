@@ -30,7 +30,7 @@ import { outcomeLine, type Proposal, type ProposalStatus, proposalView, TOOL_LIM
 import { permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
-import { agentsPaused, refuseWhilePaused } from './agent-pause'
+import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
@@ -103,13 +103,14 @@ export interface ToolApprovalsOptions {
   failed?: (error: unknown) => void
 }
 
-// Whoever asked and approved, as they are when the call leaves.
-async function stillMay(c: PoolClient, row: Row): Promise<Asked | undefined> {
+// Whoever asked and approved, as they are when the call leaves. No one, once agents were paused after the approval,
+// even if they work again by now.
+async function stillMay(c: PoolClient, row: Row, revision: number): Promise<Asked | undefined> {
   await shareAdministration(c)
   const db = drizzleOn(c)
   const [now] = await db.select({ status: toolApprovals.status }).from(toolApprovals).where(eq(toolApprovals.id, row.id)).for('update')
   const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
-  return now?.status === 'running' && reply && !(await agentsPaused(c))
+  return now?.status === 'running' && reply && (await neverPausedSince(c, revision))
     ? await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId })
     : undefined
 }
@@ -208,13 +209,13 @@ export class ToolApprovals {
         return { row: await end('refused', { decidedBy: actorId }), events: [] }
       }
       // Still waiting afterwards: it can be approved once agents work again, within its time.
-      await refuseWhilePaused(c)
+      const revision = await refuseWhilePaused(c)
       const [reply] = await db.select({ requestId: agentReplies.requestId }).from(agentReplies).where(eq(agentReplies.id, row.replyId))
       const asked = reply && (await stillAsked(c, { requested_by: row.requestedBy, conversation_id: row.conversationId, agent_id: row.agentId, request_id: reply.requestId }))
       if (proposal.tool === 'service_propose') {
         const may = asked && this.o.services && !this.stopping.signal.aborted ? await mayAct(c, asked, proposal.args) : 'revoked'
         if (may === 'yes') {
-          return { row: await end('running', { decidedBy: actorId }), events: [], action: proposal.args }
+          return { row: await end('running', { decidedBy: actorId }), events: [], call: { action: proposal.args, revision } }
         }
         await told(may)
         return { row: await end(may, { decidedBy: actorId }), events: [] }
@@ -235,8 +236,8 @@ export class ToolApprovals {
       return { row: await end('done', { decidedBy: actorId, channelId: made.id }), events: made.events, channelId: made.id }
     })
     if (out.channelId) this.o.announce(out.events, out.channelId)
-    if (out.action) {
-      this.carryOut(out.row, out.action)
+    if (out.call) {
+      this.carryOut(out.row, out.call.action, out.call.revision)
     }
     this.tell(out.row)
     return proposalOfRow(out.row, now)
@@ -250,11 +251,11 @@ export class ToolApprovals {
     }
   }
 
-  private carryOut(row: Row, action: ServiceAction): void {
+  private carryOut(row: Row, action: ServiceAction, revision: number): void {
     const run = async (): Promise<void> => {
       try {
         const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(this.limits.runMs)])
-        const outcome = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row), signal })) ?? 'revoked'
+        const outcome = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row, revision), signal })) ?? 'revoked'
         await this.close(row, outcome, Date.now())
       } catch (error) {
         this.o.failed?.(error)

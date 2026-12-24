@@ -13,33 +13,56 @@ import { Refusal } from "./refusal";
 import { agentPause, agentReplies } from "./schema";
 
 export interface Paused {
+  // False when agents were so already: nothing to record or to end.
+  changed: boolean;
+  // Goes up with each pause and each resume.
   revision: number;
   // The replies it stopped, for the server to end their calls and tell whoever asked.
   ended: { id: string; requestedBy: string; conversationId: string }[];
 }
 
-export async function agentsPaused(c: PoolClient): Promise<boolean> {
+async function pauseNow(
+  c: PoolClient
+): Promise<{ paused: boolean; revision: number }> {
   const [row] = await drizzleOn(c)
-    .select({ at: agentPause.pausedAt })
+    .select({ at: agentPause.pausedAt, revision: agentPause.revision })
     .from(agentPause);
-  return typeof row?.at === "number";
+  return { paused: typeof row?.at === "number", revision: row?.revision ?? 0 };
 }
 
-export async function refuseWhilePaused(c: PoolClient): Promise<void> {
-  if (await agentsPaused(c)) {
+export async function agentsPaused(c: PoolClient): Promise<boolean> {
+  const { paused } = await pauseNow(c);
+  return paused;
+}
+
+// Returns the revision agents work under, for what is allowed now and leaves later (neverPausedSince).
+export async function refuseWhilePaused(c: PoolClient): Promise<number> {
+  const { paused, revision } = await pauseNow(c);
+  if (paused) {
     throw new Refusal(L("core.agentPause.paused"));
   }
+  return revision;
+}
+
+// Whether agents have worked without a pause since `revision`. A pause resumed in between still ends what it found.
+export async function neverPausedSince(
+  c: PoolClient,
+  revision: number
+): Promise<boolean> {
+  const now = await pauseNow(c);
+  return !now.paused && now.revision === revision;
 }
 
 // Pauses every agent, or lets them work again, inside a transaction that holds the administration's lock alone and
-// has checked who asks (AgentReplies.pause). Nothing when it was so already.
+// has checked who asks (AgentReplies.pause).
 export async function setPaused(
   c: PoolClient,
   paused: boolean,
   now: number
-): Promise<Paused | undefined> {
-  if ((await agentsPaused(c)) === paused) {
-    return undefined;
+): Promise<Paused> {
+  const before = await pauseNow(c);
+  if (before.paused === paused) {
+    return { changed: false, ended: [], revision: before.revision };
   }
   const db = drizzleOn(c);
   const pausedAt = paused ? now : null;
@@ -63,5 +86,5 @@ export async function setPaused(
           requestedBy: agentReplies.requestedBy,
         })
     : [];
-  return { ended, revision: saved?.revision ?? 0 };
+  return { changed: true, ended, revision: saved?.revision ?? 0 };
 }

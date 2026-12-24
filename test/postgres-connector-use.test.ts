@@ -745,9 +745,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       await expect(d.approve(p.id)).resolves.toBe("revoked");
       expect(fake.calls).toStrictEqual([]);
+      await s.replies.pause(owner, false);
+
+      // Paused and resumed before it left: still nothing goes.
+      const between = await d.proposal();
+      fake.beforeList = async () => {
+        await s.replies.pause(owner, true);
+        await s.replies.pause(owner, false);
+      };
+      await expect(d.approve(between.id)).resolves.toBe("revoked");
+      expect(fake.calls).toStrictEqual([]);
 
       delete fake.beforeList;
-      await s.replies.pause(owner, false);
       const next = await d.proposal();
       fake.answers[WRITE.name] = async () => {
         await s.replies.pause(owner, true);

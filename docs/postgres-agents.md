@@ -275,9 +275,10 @@ While agents are paused:
 
 - Replies that were waiting or with the service end as `cancelled`, as if each person had [stopped theirs](#stopping-a-reply). The server aborts their requests, and nothing that comes back later is written. The provider may already have received, and billed, a request.
 - People keep talking. A message to an agent is saved and gets no reply, then or later.
+- A [question an agent asked](#questions-in-a-dm) keeps waiting, within its time. Sending the card is refused, and a message in that DM does not answer it.
 - Trying again, continuing an answer, starting a to-do and running a routine are refused.
 - The routine clock runs nothing and leaves each deadline in place.
-- Approving what an agent proposed is refused. The proposal keeps waiting until it expires, and refusing it still works. An approved call to a connected service that has not left yet ends as `revoked`. One that has left runs to its end.
+- Approving what an agent proposed is refused. The proposal keeps waiting until it expires, and refusing it still works. An approved call to a connected service that has not left yet ends as `revoked`, even if agents work again before it would. One that has left runs to its end.
 
 The pause covers agents. What a person asks of the AI service directly goes on: a summary, a wiki page, a question about documents.
 
@@ -285,7 +286,7 @@ Resuming sends nothing again. The person who asked can [try again](#trying-again
 
 `agent_pause` ([migration 0066](../db/migrations/0066_agent_pause.sql)) holds the state in one row, so a restart keeps it. A restored copy also starts with the pause it had. The change takes the administration's lock alone. A message, an attempt, a routine, a to-do and an approval each hold that lock shared from before they read the pause until they commit. Each one commits before the pause, which then stops what it started, or finds the agents paused.
 
-After the commit every open page gets an `agents_paused` event, and a new page reads the state in its opening. The [team history](postgres-team-history.md) records `agent.paused` and `agent.resumed` with who did it. Asking for the state the agents are already in changes and records nothing.
+After the commit every open page gets an `agents_paused` event, and a new page reads the state in its opening. The [team history](postgres-team-history.md) records `agent.paused` and `agent.resumed` with who did it. Asking for the state the agents are already in changes and records nothing. If the confirmation of a change was lost, asking again tells the pages.
 
 ## Trying again and continuing an answer
 

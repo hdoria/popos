@@ -118,8 +118,9 @@ export class PostgresAgentPages {
       ['pauseAgents', async ({ person, params, now }) => {
         const { paused } = checked('pauseAgents', params)
         const revision = await replies.pause(person.id, paused, now)
-        // Two changes can answer out of the order they committed in: pages keep the last one committed.
-        if (revision === undefined || revision <= this.pauseRevision) {
+        // Two changes can answer out of the order they committed in: pages keep the last one committed. One that
+        // committed with its confirmation lost told no one: asking again does.
+        if (revision <= this.pauseRevision) {
           return
         }
         this.pauseRevision = revision

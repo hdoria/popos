@@ -475,8 +475,8 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The owner or an administrator stops every agent, or lets them work again (agent-pause.ts). The calls in progress
-  // end once it committed. The change's revision, or nothing when it was so already.
-  async pause(actorId: string, paused: boolean, now = Date.now()): Promise<number | undefined> {
+  // end once it committed. Returns the state's revision, the same one when it was so already.
+  async pause(actorId: string, paused: boolean, now = Date.now()): Promise<number> {
     const change = await transaction(this.pool, async (c) => {
       await lockAdministration(c)
       const actor = await presentPerson(c, actorId)
@@ -484,13 +484,13 @@ export class AgentReplies implements ChatAgents {
         throw new Refusal(adminError())
       }
       const done = await setPaused(c, paused, now)
-      if (done) {
+      if (done.changed) {
         await audit(c, { actor: actor.id, at: now, kind: paused ? 'agent.paused' : 'agent.resumed', target: 'agents' })
       }
       return done
     })
-    this.archived(change?.ended ?? [])
-    return change?.revision
+    this.archived(change.ended)
+    return change.revision
   }
 
   // The archive has committed. Abort only the requests it ended, even if the agent is already
