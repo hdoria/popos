@@ -108,7 +108,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 - Each `conversation` carries `answers`, and `lead` for readers who see that agent. The others know a lead exists, not which, until it answers: an answer names its author and says it came from the lead, for everyone who reads it.
 - Saving the same choice sends no event.
 
-The columns are `conversations.answers` and `conversations.lead_agent_id`, from migration `0077_channel_answers.sql`. An empty `answers` is what every channel had before it.
+The columns are `conversations.answers` and `conversations.lead_agent_id`, from migration `0078_channel_answers.sql`. An empty `answers` is what every channel had before it.
 
 ## Permissions and locks
 

@@ -13,6 +13,7 @@
 import type { Pool } from 'pg'
 import { type Effects, PostgresAdministration } from '../core/postgres/administration'
 import type { PostgresAiAccounts } from '../core/postgres/ai-accounts'
+import { endArrival } from '../core/postgres/arrival'
 import { firstSetup, putOffFirstSetup } from '../core/postgres/first-setup'
 import type { InviteEmails } from '../core/postgres/invite-email'
 import { Refusal } from '../core/postgres/refusal'
@@ -250,6 +251,11 @@ export function servePeople(
   on('firstSetup', async (person) => await firstSetup(pool, person.id, pages.replies.service() === 'available'))
   on('putOffFirstSetup', async (person, { later }) => {
     await putOffFirstSetup(pool, person.id, later)
+  })
+  // What receives someone an invite brought (src/shared/arrival.ts).
+  on('arrival', async (person) => await pages.replies.arrival(person.id))
+  on('endArrival', async (person) => {
+    await endArrival(pool, person.id)
   })
 }
 
