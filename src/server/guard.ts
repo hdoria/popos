@@ -167,13 +167,22 @@ export function decodedPath(raw: string): string | undefined {
 }
 
 // A request's body, up to `max` bytes (past it: an error).
-export function body(req: IncomingMessage, max = 64 * 1024 * 1024): Promise<string> {
+// `more`: what it may reach instead, from how it starts, asked once it passes `max`.
+export function body(req: IncomingMessage, max = 64 * 1024 * 1024, more?: (start: string) => number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
+    let start = ''
+    let most = max
     req.on('data', (c: Buffer) => {
       size += c.length
-      if (size > max) return reject(new Error('too large'))
+      if (more && start.length < 200) {
+        start += c.toString('latin1', 0, 200)
+      }
+      if (size > most && more && most === max) {
+        most = more(start)
+      }
+      if (size > most) return reject(new Error('too large'))
       chunks.push(c)
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))

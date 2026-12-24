@@ -8,6 +8,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { servedAs } from '../core/postgres/attachments'
 import type { PostgresChat } from '../core/postgres/chat'
+import type { AttachmentDetails } from '../core/postgres/history'
 import type { Person } from '../shared/types'
 import { attachment, BASE_HEADERS, decodedPath } from './guard'
 
@@ -20,7 +21,7 @@ export const isAttachmentPath = (path: string): boolean => ATTACHMENT.test(path)
 
 // A signed-in person's request for an attachment (isAttachmentPath). `still`: whether whoever asked still has access once
 // the file was read. `fail`: what to do with a database failure.
-export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, still: () => boolean, fail: (error: unknown) => void): void {
+export function serveAttachment(chat: Pick<PostgresChat, 'attachmentDetails' | 'attachmentFile'>, req: IncomingMessage, res: ServerResponse, url: URL, person: Person, still: () => boolean, fail: (error: unknown) => void): void {
   const notFound = (): void => void (!res.headersSent && res.writeHead(404, { ...BASE_HEADERS, 'cache-control': 'no-store' }).end())
   if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405, BASE_HEADERS).end()
   // Asked from another site (a link or a picture there): nothing, whatever the cookie says.
@@ -28,7 +29,9 @@ export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req:
   const m = ATTACHMENT.exec(url.pathname)
   const name = m ? decodedPath(m[2]!) : undefined
   if (!m || name === undefined) return notFound()
-  chat.attachmentFile(person, m[1]!).then(
+  const id = m[1]!
+  const found: Promise<(AttachmentDetails & { data?: Buffer }) | undefined> = req.method === 'HEAD' ? chat.attachmentDetails(person, id) : chat.attachmentFile(person, id)
+  found.then(
     (file) => {
       if (!still()) return void res.writeHead(401, BASE_HEADERS).end()
       if (!file || file.name !== name) return notFound()
@@ -36,13 +39,13 @@ export function serveAttachment(chat: Pick<PostgresChat, 'attachmentFile'>, req:
       res.writeHead(200, {
         ...BASE_HEADERS,
         'content-type': as.type,
-        'content-length': String(file.data.length),
+        'content-length': String(file.size),
         'content-disposition': as.inline ? attachment(file.name).replace(/^attachment/, 'inline') : attachment(file.name),
         'content-security-policy': as.inline ? INLINE_CSP : SAVE_CSP,
         'cache-control': 'private, no-store',
         'cross-origin-resource-policy': 'same-origin'
       })
-      res.end(req.method === 'HEAD' ? undefined : file.data)
+      res.end(file.data)
     },
     (error: unknown) => {
       fail(error)
