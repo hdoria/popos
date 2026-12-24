@@ -3,6 +3,8 @@ import {
   bigint,
   boolean,
   check,
+  index,
+  integer,
   jsonb,
   pgTable,
   text,
@@ -127,5 +129,47 @@ export const aiDefault = pgTable(
     check("ai_default_singleton_check", sql.raw("singleton")),
     check("ai_default_provider_check", oneOfProviders("provider")),
     check("ai_default_model_check", sql.raw(`(model ~ ${AI_MODEL_CHECK})`)),
+  ]
+);
+
+// 0065: what each call outside an agent's answer spent (ai-usage.ts).
+const USAGE_PURPOSES = [
+  "channel-summary",
+  "dm-summary",
+  "thread-summary",
+  "wiki",
+  "document-question",
+  "document-catalogue",
+] as const;
+export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    at: time("at").notNull(),
+    id: time("id").primaryKey().generatedAlwaysAsIdentity(),
+    model: text("model").notNull(),
+    ms: time("ms").notNull(),
+    personId: text("person_id").references(() => people.id),
+    provider: text("provider", { enum: AI_PROVIDERS }),
+    purpose: text("purpose", { enum: USAGE_PURPOSES }).notNull(),
+    status: text("status", { enum: ["ok", "failed"] }).notNull(),
+    tokens: integer("tokens"),
+  },
+  (t) => [
+    index("ai_usage_at").on(t.at),
+    check(
+      "ai_usage_purpose_check",
+      sql.raw(
+        `(purpose = ANY (ARRAY[${USAGE_PURPOSES.map((p) => `'${p}'::text`).join(", ")}]))`
+      )
+    ),
+    check("ai_usage_provider_check", oneOfProviders("provider")),
+    check("ai_usage_model_check", sql.raw(`(model ~ ${AI_MODEL_CHECK})`)),
+    check("ai_usage_tokens_check", sql.raw("(tokens >= 0)")),
+    check("ai_usage_ms_check", sql.raw("(ms >= 0)")),
+    check(
+      "ai_usage_status_check",
+      sql.raw("(status = ANY (ARRAY['ok'::text, 'failed'::text]))")
+    ),
   ]
 );

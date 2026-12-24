@@ -352,13 +352,13 @@
       "count": 1
     },
     "curly": {
-      "count": 41
+      "count": 35
     },
     "import/consistent-type-specifier-style": {
       "count": 3
     },
     "no-await-in-loop": {
-      "count": 7
+      "count": 6
     },
     "no-promise-executor-return": {
       "count": 1
@@ -382,16 +382,13 @@
       "count": 5
     },
     "typescript/dot-notation": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-confusing-void-expression": {
       "count": 5
     },
     "typescript/no-non-null-assertion": {
       "count": 3
-    },
-    "typescript/no-unsafe-return": {
-      "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 5
@@ -400,7 +397,7 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 6
+      "count": 5
     },
     "typescript/return-await": {
       "count": 1
@@ -418,7 +415,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 6
+      "count": 4
     },
     "unicorn/no-useless-undefined": {
       "count": 2
@@ -896,16 +893,13 @@
   },
   "scripts/check-english-copy.mjs": {
     "curly": {
-      "count": 10
+      "count": 7
     },
     "import/newline-after-import": {
       "count": 1
     },
     "no-await-in-loop": {
-      "count": 17
-    },
-    "no-empty": {
-      "count": 1
+      "count": 15
     },
     "no-plusplus": {
       "count": 2
@@ -918,9 +912,6 @@
     },
     "one-var": {
       "count": 2
-    },
-    "prefer-template": {
-      "count": 1
     },
     "promise/avoid-new": {
       "count": 3
@@ -941,13 +932,10 @@
       "count": 1
     },
     "typescript/no-unsafe-assignment": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-unsafe-call": {
-      "count": 2
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 5
+      "count": 1
     },
     "typescript/no-unsafe-return": {
       "count": 1
@@ -956,10 +944,10 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 4
+      "count": 3
     },
     "typescript/strict-void-return": {
       "count": 5
@@ -974,7 +962,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 1
@@ -8374,7 +8362,7 @@
   },
   "src/core/message-routing.ts": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
@@ -9437,9 +9425,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-cycle": {
-      "count": 1
-    },
     "typescript/no-non-null-assertion": {
       "count": 1
     }
@@ -9639,7 +9624,7 @@
       "count": 4
     },
     "typescript/strict-boolean-expressions": {
-      "count": 22
+      "count": 21
     },
     "unicorn/no-await-expression-member": {
       "count": 8
@@ -10255,12 +10240,6 @@
     "curly": {
       "count": 1
     },
-    "import/no-cycle": {
-      "count": 1
-    },
-    "no-use-before-define": {
-      "count": 6
-    },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
     }
@@ -10343,7 +10322,7 @@
       "count": 1
     },
     "import/no-cycle": {
-      "count": 2
+      "count": 1
     },
     "no-eq-null": {
       "count": 1
@@ -10381,7 +10360,7 @@
       "count": 4
     },
     "import/consistent-type-specifier-style": {
-      "count": 5
+      "count": 2
     },
     "no-nested-ternary": {
       "count": 2
@@ -19544,7 +19523,7 @@
       "count": 7
     },
     "no-shadow": {
-      "count": 2
+      "count": 1
     },
     "no-use-before-define": {
       "count": 15
@@ -27128,7 +27107,7 @@
       "count": 5
     },
     "typescript/dot-notation": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-confusing-void-expression": {
       "count": 13
@@ -40385,7 +40364,7 @@
       "count": 1
     },
     "curly": {
-      "count": 36
+      "count": 31
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -43088,7 +43067,7 @@
       "count": 89
     },
     "vitest/prefer-strict-equal": {
-      "count": 38
+      "count": 37
     },
     "vitest/prefer-to-be-falsy": {
       "count": 15
@@ -45249,7 +45228,7 @@
   },
   "test/postgres-display-preferences-ui.test.tsx": {
     "curly": {
-      "count": 4
+      "count": 3
     },
     "no-await-in-loop": {
       "count": 1
@@ -46804,7 +46783,7 @@
   },
   "test/postgres-member-access-ui.test.tsx": {
     "curly": {
-      "count": 7
+      "count": 6
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -47627,7 +47606,7 @@
   },
   "test/postgres-person-exit-ui.test.tsx": {
     "curly": {
-      "count": 3
+      "count": 2
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -47753,7 +47732,7 @@
   },
   "test/postgres-profile-picture-ui.test.tsx": {
     "curly": {
-      "count": 4
+      "count": 3
     },
     "no-void": {
       "count": 1
@@ -48195,7 +48174,7 @@
       "count": 1
     },
     "vitest/require-to-throw-message": {
-      "count": 2
+      "count": 1
     }
   },
   "test/postgres-restore-channels.test.ts": {
@@ -49504,7 +49483,7 @@
   },
   "test/postgres-team-history-ui.test.tsx": {
     "curly": {
-      "count": 6
+      "count": 5
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -49606,7 +49585,7 @@
   },
   "test/postgres-teams-ui.test.tsx": {
     "curly": {
-      "count": 11
+      "count": 10
     },
     "func-names": {
       "count": 1
@@ -51346,7 +51325,7 @@
       "count": 2
     },
     "unicorn/no-useless-undefined": {
-      "count": 4
+      "count": 3
     },
     "unicorn/numeric-separators-style": {
       "count": 1
@@ -51749,7 +51728,7 @@
       "count": 2
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -51773,7 +51752,7 @@
       "count": 5
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "unicorn/prefer-query-selector": {
       "count": 1
@@ -52520,7 +52499,7 @@
   },
   "test/postgres-workspace-picture-ui.test.tsx": {
     "curly": {
-      "count": 5
+      "count": 4
     },
     "no-void": {
       "count": 1
@@ -54798,9 +54777,6 @@
   "test/server.test.ts": {
     "curly": {
       "count": 9
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 1
     },
     "no-await-in-loop": {
       "count": 9

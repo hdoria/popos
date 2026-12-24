@@ -31,7 +31,8 @@ async function firstValid(
   return await firstValid(c, older);
 }
 
-// The newest one made for this email.
+// The newest one made for this email: of two from the same millisecond, the one
+// the list shows first (pending-invites.ts).
 export async function openInviteFor(
   c: PoolClient,
   email: string,
@@ -41,7 +42,7 @@ export async function openInviteFor(
   const { rows } = await c.query<InviteRow>(
     `SELECT ${INVITE_COLUMNS} FROM invites
       WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2
-      ORDER BY created_at DESC, hash${spend ? " FOR UPDATE" : ""}`,
+      ORDER BY created_at DESC, hash COLLATE "C"${spend ? " FOR UPDATE" : ""}`,
     [email, now]
   );
   return await firstValid(c, rows);

@@ -273,4 +273,34 @@ describe.skipIf(!PROOF)('writing a message on PostgreSQL', () => {
       ['not a reply', null]
     ])
   })
+
+  it("keeps to the same rules for an agent's message: blank text writes nothing, and its thread is one of the conversation", async () => {
+    const { chat, heard } = server()
+    const ana = await newcomer()
+    const id = await room(chat, [ana])
+    const first = await chat.sendMessage({ id: ana }, { conversationId: id, text: 'a question' })
+    const says = async (text: string, threadId?: string): Promise<string | undefined> => {
+      const message = await chat.agentMessage({ conversationId: id, agentId: 'agent-1', text, ...(threadId === undefined ? {} : { threadId }) }, gate(true))
+      return message?.id
+    }
+    await chat.idle()
+    heard.length = 0
+    await expect(says(' \n\t', first?.id)).resolves.toBeUndefined()
+    await chat.idle()
+    expect(heard).toStrictEqual([])
+
+    const answer = await says('an answer', first?.id)
+    await says('an answer to the answer', answer)
+    await says('to another conversation', FIXTURE.welcome)
+    await says('to a message that is not there', 'message-that-is-not-there')
+    await chat.idle()
+    const written = await rows(id)
+    expect(written.map((r) => [r.text, r.thread_id])).toStrictEqual([
+      ['a question', null],
+      ['an answer', first?.id],
+      ['an answer to the answer', first?.id],
+      ['to another conversation', null],
+      ['to a message that is not there', null]
+    ])
+  })
 })

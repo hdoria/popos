@@ -23,14 +23,13 @@ const state = {
     { ...channel, id: 'dm', name: 'privado', kind: 'dm' }, { ...channel, id: 'old', name: 'arquivo', archived: true }]
 }
 const who = () => state.people[0]!
-const myAccess = vi.fn(async (): Promise<AccessView> => ({ id: who().id, role: who().role, permissions: ['manage_members', 'invite_members'], roles: [] }))
+const readAccess = vi.fn(async (): Promise<AccessView> => ({ id: who().id, role: who().role, permissions: ['manage_members', 'invite_members'], roles: [] }))
 const setPersonAccess = vi.fn(async (_p: Params<'setPersonAccess'>) => {})
 const invitePerson = vi.fn(async (_p: Params<'invitePerson'>) => ({ code: 'fake' }))
 let permissions: Permission[] = []
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, params: unknown) => {
-    if (method === 'myAccess') return myAccess()
-    if (method === 'peopleAndRoles') return Promise.resolve({ people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions })), roles: [], members: [] })
+    if (method === 'peopleAndRoles') return readAccess().then((access) => ({ access, people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions })), roles: [], members: [] }))
     if (method === 'openInvites') return Promise.resolve([{ id: 'link', role: 'member', about: '', name: 'Ira Fictícia' }])
     if (method === 'invitePerson') return invitePerson(params as Params<'invitePerson'>)
     if (method === 'setPersonAccess') return setPersonAccess(params as Params<'setPersonAccess'>)
@@ -56,7 +55,7 @@ const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleR
 const { setServed } = await import('../src/renderer/src/served')
 let root: ReturnType<typeof createRoot>
 const draw = async (scope = true): Promise<void> => {
-  const methods: Method[] = ['myAccess', 'peopleAndRoles', 'openInvites', 'invitePerson', 'renewInvite', 'revokeInvite']
+  const methods: Method[] = ['peopleAndRoles', 'openInvites', 'invitePerson', 'renewInvite', 'revokeInvite']
   if (scope) methods.push('setPersonAccess')
   setServed({ postgres: { methods } })
   await act(async () => root.render(<PeopleRolesPage />))
@@ -144,7 +143,7 @@ it('discards the editor during an access check and does not reopen on a promotio
   await draw()
   await edit()
   let finish!: (access: AccessView) => void
-  myAccess.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  readAccess.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
   state.people = [reader, { ...member, role: 'admin' }]
   await draw()
   expect(dialog()).toBeNull()

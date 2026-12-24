@@ -15,7 +15,7 @@ Object.assign(globalThis, {
 })
 
 const pic = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='
-const methods: Method[] = ['myAccess', 'peopleAndRoles', 'setMyTheme', 'setWorkspacePicture']
+const methods: Method[] = ['peopleAndRoles', 'setMyTheme', 'setWorkspacePicture']
 const owner: Person = { id: 'a', name: 'Ana', role: 'owner', about: '' }
 let me = owner
 let emit: (event: CoreEvent) => void
@@ -31,8 +31,7 @@ vi.mock('../src/renderer/src/rpc', () => ({
       messages: [], agents: [], conversations: [], memories: [], connectors: [], artifacts: [],
       approvals: [], browsers: [], computers: [], routines: [], skills: []
     }
-    if (method === 'myAccess') return { ...me, roles: [], permissions: me.role === 'member' ? ['manage_members'] : [] }
-    if (method === 'peopleAndRoles') return { people: [me], roles: [], members: [] }
+    if (method === 'peopleAndRoles') return { access: { ...me, roles: [], permissions: me.role === 'member' ? ['manage_members'] : [] }, people: [me], roles: [], members: [] }
     return write(method, params)
   }
 }))

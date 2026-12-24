@@ -128,6 +128,7 @@ describe.skipIf(!ready)('people, roles, invites and themes on the web server on 
 
     expect(await member.call<AccessView>('myAccess')).toEqual({ id: bruno.id, role: 'member', roles: [], permissions: ['post', 'talk_to_agents', 'dm_agents', 'create_channels'] })
     const mine = await member.call<PeopleAndRoles>('peopleAndRoles')
+    expect(mine.access).toStrictEqual(await member.call<AccessView>('myAccess'))
     expect(mine.people.map((p) => p.name)).toEqual(['Ana Ficticia', 'Bruno Ficticio'])
     expect(mine.people.find((p) => p.id === ownerId)).toEqual({ id: ownerId, name: 'Ana Ficticia', role: 'owner' })
     const full = await owner.call<PeopleAndRoles>('peopleAndRoles')

@@ -1,12 +1,12 @@
 // The caller holds the administration lock and has checked who may remove or purge.
-import { and, eq, isNotNull, isNull, ne } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
 import { drizzleOn, type Tx } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
-  agentReplies, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
+  agentReplies, aiUsage, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageReceipts, people, personalMemories, readState, routines, routineWatchers, tasks, toolApprovals, unread
 } from './schema'
 
@@ -43,6 +43,8 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await forgetEmailOf(c, id)
   await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
   await clearPersonalItems(db, id)
+  // What the installation spent stays, without whom it was for.
+  await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
   await db.delete(documentArrivals).where(eq(documentArrivals.personId, id))
   await db.delete(routineWatchers).where(eq(routineWatchers.personId, id))
   await db.delete(routines).where(and(eq(routines.owner, id), eq(routines.scope, 'me')))
@@ -57,6 +59,9 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
   await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'service_propose')))
+  // So does the topic of a channel proposed to them: free text on a card only they read.
+  await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
+    .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))
 
   // Documents reference their folders. A file moved to the team can still have private history.
   await db.delete(documents).where(eq(documents.owner, id))

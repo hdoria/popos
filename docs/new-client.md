@@ -22,7 +22,7 @@ npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --dry
 npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Example Owner"
 ```
 
-The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again.
+The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again. The exit code is `0` once this installation answers, even when [another one's site is down](#when-the-proxy-stops): a script that watches every company has to read the last lines too.
 
 One run at a time can work on a host's installations. Another one started meanwhile stops and says so, before changing anything.
 
@@ -90,7 +90,7 @@ One [Caddy](https://caddyserver.com/docs/automatic-https) container answers on p
 
 Each server shares a network with the proxy and with no other installation. So one company's server can't reach another's, by name or by address, except through its public site like anyone else. It still reaches the internet, for the model providers and the connectors.
 
-The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. It doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
+The server takes the visitor's address, which the limit on wrong guesses reads, from whoever connects to it. What connects from inside its own container, such as a [subscription's](server.md#subscriptions) program, counts as one visitor, whatever address it claims. Past that, it doesn't check that it is the proxy. The network is what guarantees it: besides the host itself, only the proxy and that installation's own database can connect. Don't connect other containers to `popos-acme_proxy`. The proxy ignores an address a visitor sends and writes the one it sees.
 
 ### When the proxy stops
 
@@ -105,7 +105,7 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 
 Always start the proxy with `new-client` or `docker start`. Running Compose on `deploy/proxy.yaml` by hand can make a proxy that is on no installation's network.
 
-If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` ends by naming such installations and what to do.
+If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` that gets as far as the proxy ends by naming such installations and what to do, even if it fails after that. A dry run names the ones that the run would leave down, as long as the proxy stays the one that is there.
 
 ### Going back to an older version of `new-client`
 
@@ -129,7 +129,7 @@ Memory usually runs out first: 14 installations at the starting limits may use 2
 { "default-address-pools": [{ "base": "10.201.0.0/16", "size": 24 }] }
 ```
 
-The proxy keeps no access log. Its error log leaves out what comes after `?` in an address, since pairing and invitation links carry their codes there.
+The proxy keeps no access log. Its error log leaves out what comes after `?` in an address, and the `Referer` header with the page the request came from, since pairing and invitation links carry their codes there. An older installation gets this the next time `new-client` runs on its host.
 
 If something else already uses ports 80 and 443, create `<root>/_proxy/settings.env` before the first run. Let's Encrypt still has to reach the domain on port 80 or 443.
 

@@ -56,9 +56,11 @@ function world(reader, { empty = false, many = false, unbroken = false } = {}) {
     tell({ type: 'people', people: seen() })
   }
   const without = (list, gone) => list.filter(x => !gone.includes(x))
+  const access = () => ({ id: 'reader', role: people[0].role, permissions, roles: [] })
   const calls = {
-    myAccess: () => ({ id: 'reader', role: people[0].role, permissions, roles: [] }),
-    peopleAndRoles: () => ({ people: people.map(p => ({ id: p.id, name: p.name, role: p.role, ...(permissions.includes('manage_members') ? { roles: [], permissions: ['post', 'talk_to_agents'] } : {}) })), roles: [], members: ['post'] }),
+    // What earlier builds ask apart.
+    myAccess: access,
+    peopleAndRoles: () => ({ access: access(), people: people.map(p => ({ id: p.id, name: p.name, role: p.role, ...(permissions.includes('manage_members') ? { roles: [], permissions: ['post', 'talk_to_agents'] } : {}) })), roles: [], members: ['post'] }),
     teams: views,
     teamLosses: ({ id, people: only, agents: a, channels: c }) => {
       const t = teams.find(x => x.id === id)

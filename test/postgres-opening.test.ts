@@ -187,6 +187,21 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       expect(sent.some((s) => s.sql.includes('background'))).toBe(false)
     })
 
+    it('catches an opening that asks once per conversation', async () => {
+      // The check of the large openings below, on one that reads each conversation's unread count on its own. A
+      // few conversations show it, and a thousand would only wait for the database that many times in a row.
+      const counted = countingPool(app)
+      const id = 'member'
+      const { sent: plain } = await counted.record(async () => await openingFor(counted.pool, { id }))
+      const { out: seen, sent } = await counted.record(async () => {
+        const opening = await openingFor(counted.pool, { id })
+        for (const c of opening.conversations) await unreadCounts(counted.pool, [c.id], [id])
+        return opening.conversations.length
+      })
+      expect(repeated(sent)).toHaveLength(1)
+      expect(sent).toHaveLength(plain.length + seen)
+    })
+
     describe('message history at the page boundary', () => {
       const owner = { id: 'owner' }
       const scribe = { kind: 'agent', id: 'scribe' } as const
@@ -405,17 +420,5 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
     } finally {
       await admin.query("DELETE FROM messages WHERE id = 'stray-reply'")
     }
-  })
-
-  it('catches an opening that asks once per conversation', async () => {
-    // The check above, on an opening that reads each conversation's unread count on its own.
-    const counted = countingPool(app)
-    const id = 'member'
-    const { sent } = await counted.record(async () => {
-      const opening = await openingFor(counted.pool, { id })
-      for (const c of opening.conversations) await unreadCounts(counted.pool, [c.id], [id])
-    })
-    expect(repeated(sent)).toHaveLength(1)
-    expect(sent.length).toBeGreaterThan(SIZES.at(-1)! / 2)
   })
 })

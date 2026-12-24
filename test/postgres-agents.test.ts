@@ -937,6 +937,16 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(fake.calls.length).toBe(calls)
   }, 60_000)
 
+  it('leaves the note of an empty answer when the service gives only blanks', async () => {
+    const s = await server(alpha, { service: { model: 'blank', reply: async () => await Promise.resolve({ ok: true, text: ' \n', cut: false }) } })
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Blank', handle: 'blank' })
+    const asked = await s.chat.sendMessage({ id: FIXTURE.member }, { conversationId: FIXTURE.general, text: '@blank say something' })
+    await s.settle()
+    await expect(repliesOf(asked?.id ?? '')).resolves.toStrictEqual([{ agent_id: agent.id, reason: 'empty', status: 'failed' }])
+    const written = await messagesIn(FIXTURE.general)
+    expect(written.at(-1)?.text).toBe(failureNote('empty'))
+  }, 60_000)
+
   it('runs at most its limit at once and refuses a person over their share, with nothing written', async () => {
     const fake = fakeService()
     const s = await server(alpha, { service: fake.service, limits: { running: 1, pendingPerPerson: 2 } })

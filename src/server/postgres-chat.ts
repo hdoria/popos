@@ -43,6 +43,7 @@ import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
+import { pruneReceipts } from '../core/postgres/message-store'
 import { readProfiles, type Opening } from '../core/postgres/opening'
 import type { Stopped } from '../core/postgres/person-suspension'
 import { readersOfTeams } from '../core/postgres/teams'
@@ -224,16 +225,32 @@ export class PostgresChatPages {
   // Once, before the server listens: replies a stopped server left with the service end as interrupted, and those
   // still waiting run.
   private sweep?: NodeJS.Timeout
+  private pruning?: NodeJS.Timeout
 
   async start(): Promise<void> {
     await expireQuestions(this.pool, Date.now())
+    await this.forgetOldSends()
     await this.tools.start()
     await this.replies.start()
     if (this.replies.service() === 'available') this.clock.start()
     this.sweep = setInterval(() => {
       void expireQuestions(this.pool, Date.now()).catch((e) => this.log('question-expiry', e))
+      void this.expireProposals()
     }, 60_000)
     this.sweep.unref()
+    this.pruning = setInterval(() => {
+      void this.forgetOldSends()
+    }, 86_400_000)
+    this.pruning.unref()
+  }
+
+  // A cleanup that fails is tried again the next day, and never keeps the server from starting.
+  private async forgetOldSends(): Promise<void> {
+    try {
+      await pruneReceipts(this.pool, Date.now())
+    } catch (error) {
+      this.log('receipt-expiry', error)
+    }
   }
 
   // An AI provider was connected, checked or removed, or the default changed. Agents may answer now where nothing did:
@@ -246,15 +263,30 @@ export class PostgresChatPages {
     void this.peopleChanged()
   }
 
+  // What a call outside an agent's answer spent could not be kept. The answer went on.
+  aiUsageFailed(error: unknown): void {
+    this.log('ai-usage', error)
+  }
+
   // A service agents may use was connected, changed or removed, or its sign-in ended.
   connectionsChanged(): void {
     this.tell({ type: 'connections' })
+  }
+
+  // One that fails is tried again a minute later. A proposal past its time reads as expired meanwhile.
+  private async expireProposals(): Promise<void> {
+    try {
+      await this.tools.expire(Date.now())
+    } catch (error) {
+      this.log('proposal-expiry', error)
+    }
   }
 
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
     this.stopping = true
     clearInterval(this.sweep)
+    clearInterval(this.pruning)
     for (const line of this.lines.values()) line.end()
     await Promise.all([this.clock.stop(), this.replies.stop(), this.tools.stop(), Promise.allSettled(this.active)])
   }
