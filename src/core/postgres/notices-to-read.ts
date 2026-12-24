@@ -13,6 +13,7 @@ import { shareAdministration } from "./administration";
 import { ownerIdIn, presentPerson } from "./agents";
 import { drizzleOn } from "./drizzle";
 import { conversationsNamed } from "./history";
+import { readThose } from "./notices";
 import { historyLimit, sees } from "./opening";
 import { conversations, messageNotices, messages } from "./schema";
 import { transaction } from "./transaction";
@@ -65,12 +66,7 @@ export async function readNotices(
     if (!(await presentPerson(c, personId))) {
       refuseAgent("not-allowed");
     }
-    const { rowCount } = await c.query(
-      `UPDATE message_notices n SET read_at = $3 FROM messages m
-        WHERE n.person_id = $1 AND n.read_at IS NULL AND m.id = n.message_id AND (${where})`,
-      [personId, value, now]
-    );
-    return rowCount !== 0;
+    return await readThose(c, where, [personId, value, now]);
   });
 }
 

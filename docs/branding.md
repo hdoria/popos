@@ -75,7 +75,7 @@ Everything in `BRAND_DIR` is public: it's served before sign-in. On Docker, moun
 
 ### Colors, light and dark
 
-The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, toasts, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces; an accent that already reads stays as it is. The question card keeps the brand's accent at Christmas, when the app's own accent turns red.
+The app keeps its light, dark and automatic themes. The brand changes the accent (badges, the focused option, Leve's main button) and the buttons on the side it sets. Where the accent is used as text (links, toasts, the invite's links), the server makes a darker shade of it for the light side and a lighter one for the dark side, just enough to read at 4.5:1 on that side's surfaces; an accent that already reads stays as it is. Tucano's Christmas decoration, which turns the accent red, never comes on in PopOS (`src/shared/holiday.ts`).
 
 The icon sits on a light plate on the pairing, no-access and invite pages, so a dark logo stays visible in the dark.
 
