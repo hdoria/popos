@@ -71,6 +71,7 @@ import { contentHash, isClientId, resend, type SentContent } from './message-rec
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
+import { withReactions } from './reaction-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
@@ -337,7 +338,7 @@ export class PostgresChat {
         if (before.kind === 'conflict') throw new Refusal(L('core.postgresChat.sendConflict'))
         if (before.kind === 'sent') {
           const message = before.messageId ? await messageById(c, before.messageId) : undefined
-          return { by: 'sent-before', message: message ? (await withAttachments(c, [message]))[0] : undefined }
+          return { by: 'sent-before', message: message ? (await withReactions(c, await withAttachments(c, [message])))[0] : undefined }
         }
       }
       // Set aside by its last person: nothing is written there until they bring it back.
@@ -702,7 +703,7 @@ async function revoke(c: PoolClient, log: RevocationLog, revocation: Revocation)
 // The people with access now and the conversation, its row locked first so what follows reads it as it is
 // once no other change to it is in progress. The caller, and whose DM it is, come with all they see; the others only with
 // whether they see this conversation and which agents pinned in it (access_in in 0053_teams.sql): a send asks nothing else.
-async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
+export async function place(c: PoolClient, personId: string, conversationId: string, lock: Lock): Promise<Place> {
   const conversation = await conversationAt(c, conversationId, lock)
   const everyone = (await c.query<{ id: string; name: string; role: Role; about: string; access: PersonAccess | null }>(`SELECT id, name, role, about, CASE WHEN id = ANY($1) THEN effective_access(id, access) ELSE access_in(id, access, $2) END AS access FROM people WHERE active`, [[personId, conversation?.owner ?? ''], conversationId])).rows.map(
     (r): Person => ({ id: r.id, name: r.name, role: r.role, about: r.about, ...(r.access ? { access: r.access } : {}) })
@@ -733,7 +734,7 @@ function reach(at: Place): [Person, Conversation] {
 }
 
 // Who reads a conversation now.
-const readers = (at: Place, conv: Conversation): Person[] => at.everyone.filter((q) => sees(q, conv, at.ownerId))
+export const readers = (at: Place, conv: Conversation): Person[] => at.everyone.filter((q) => sees(q, conv, at.ownerId))
 
 async function markRead(c: PoolClient, personId: string, conv: Conversation, all: Person[], now: number): Promise<ChatDelivery[]> {
   await c.query('DELETE FROM unread u USING messages m WHERE u.person_id = $1 AND m.id = u.message_id AND m.conversation_id = $2', [personId, conv.id])

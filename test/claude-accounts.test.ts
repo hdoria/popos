@@ -57,7 +57,7 @@ import type {
   FakeStanding,
 } from "./helpers/fake-claude";
 import { Gate } from "./helpers/gate";
-import { inForce, signIns, taken } from "./helpers/plan-folders";
+import { apart, inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
@@ -855,6 +855,120 @@ describe.runIf(unix)("signing in", () => {
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
   });
 
+  it("starts its program once the sign-in it takes the place of is gone", async () => {
+    await host.close();
+    // The first one's folder, which goes after its program.
+    const left: number[] = [];
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("login")) {
+          left.push(apart(folderOf(ONE)).length);
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    const opened = async (id: string): Promise<void> => {
+      host.signIn(of(id), taken());
+      await vi.waitFor(
+        () => {
+          expect(host.signInNow(id)?.state).toBe("waiting");
+        },
+        { timeout: 10_000 }
+      );
+    };
+    await opened(ONE);
+    host.cancel(ONE);
+    await opened(TWO);
+    expect(left).toStrictEqual([1, 0]);
+  });
+
+  it("doesn't wait for the program one given up was waiting for", async () => {
+    await host.close();
+    const fetched = new Gate();
+    let asked = 0;
+    host = make({
+      programs: programs({
+        claude: async () => {
+          asked += 1;
+          if (asked === 1) {
+            await fetched.passed();
+          }
+          return fake.bin;
+        },
+      }),
+    });
+    host.signIn(of(ONE), taken());
+    await vi.waitFor(() => {
+      expect(asked).toBe(1);
+    });
+    host.cancel(ONE);
+    await signIn(TWO, `${GOOD}two`);
+    expect(host.signInNow(ONE)).toBeUndefined();
+    fetched.open();
+  });
+
+  it("goes on after one whose folder can't be deleted", async () => {
+    host.signIn(of(ONE), taken());
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    const kept = path.join(apart(folderOf(ONE))[0] ?? "", "kept");
+    mkdirSync(kept);
+    writeFileSync(path.join(kept, "file"), "");
+    chmodSync(kept, 0o500);
+    try {
+      host.cancel(ONE);
+      await signIn(TWO, `${GOOD}two`);
+      expect(apart(folderOf(ONE))).toHaveLength(1);
+    } finally {
+      chmodSync(kept, 0o700);
+    }
+  });
+
+  it("is over when the folder of the one before can't be deleted", async () => {
+    await signIn(ONE, `${GOOD}one`);
+    const kept = path.join(inForce(folderOf(ONE)), "kept");
+    mkdirSync(kept);
+    writeFileSync(path.join(kept, "file"), "");
+    chmodSync(kept, 0o500);
+    try {
+      await signIn(ONE, `${GOOD}two`);
+      expect(host.signInNow(ONE)).toBeUndefined();
+      expect(host.finishing(ONE)).toBeUndefined();
+      expect(existsSync(kept)).toBeTruthy();
+    } finally {
+      chmodSync(kept, 0o700);
+    }
+  });
+
+  it("doesn't wait for a sign-out it takes no part in", async () => {
+    await host.close();
+    const reached = new Gate();
+    const gate = new Gate();
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("logout")) {
+          reached.open();
+          await gate.passed();
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    await signIn(ONE, `${GOOD}one`);
+    const gone = host.remove(of(ONE));
+    await reached.passed();
+    host.signIn(of(TWO), taken());
+    host.cancel(TWO);
+    await signIn(THREE, `${GOOD}three`);
+    expect(signIns(folderOf(ONE))).toBe(1);
+    gate.open();
+    await gone;
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
   it("keeps nothing of a code nothing tells was taken", async () => {
     const { attempt } = host.signIn(of(ONE), taken());
     await vi.waitFor(
@@ -1036,6 +1150,35 @@ describe.runIf(unix)("signing in", () => {
     await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
       text: "still here",
     });
+  });
+
+  it("signs out of one account at a time, however many go", async () => {
+    await host.close();
+    const all = [ONE, TWO, THREE];
+    // The sign-ins there still are as each sign-out starts.
+    const left: number[] = [];
+    let made: string[] = [];
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("logout")) {
+          left.push(made.filter((file) => existsSync(file)).length);
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    await signIn(ONE, `${GOOD}one`);
+    await signIn(TWO, `${GOOD}two`);
+    await signIn(THREE, `${GOOD}three`);
+    made = all.map((id) =>
+      path.join(inForce(folderOf(id)), ".credentials.json")
+    );
+    await Promise.all(
+      all.map(async (id) => {
+        await host.remove(of(id));
+      })
+    );
+    expect(left).toStrictEqual([3, 2, 1]);
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([]);
   });
 
   it("signs out too of the sign-in being recorded as its account goes", async () => {

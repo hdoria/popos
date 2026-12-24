@@ -29,11 +29,15 @@ interface Filed {
   private_to: string | null;
 }
 
-// When each of them last wrote in each conversation, as a person.
+// In each conversation, when each of them last wrote as a person, and the
+// newest message with a reaction of theirs.
 const WRITTEN = `
   SELECT author_id AS person_id, conversation_id, max(at) AS last_at
     FROM messages WHERE author_kind = 'person' AND author_id = ANY($1)
-   GROUP BY author_id, conversation_id`;
+   GROUP BY author_id, conversation_id
+  UNION ALL SELECT r.person_id, m.conversation_id, max(m.at)
+    FROM message_reactions r JOIN messages m ON m.id = r.message_id
+   WHERE r.person_id = ANY($1) GROUP BY r.person_id, m.conversation_id`;
 
 // Those conversations, and the ones between one of them and someone else.
 const CONVERSATIONS = `
