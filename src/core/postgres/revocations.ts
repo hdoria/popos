@@ -93,7 +93,8 @@ const whole = (lines: string[]): string => {
   return body + JSON.stringify(end) + '\n'
 }
 
-function syncDirectory(dir: string): void {
+// What was renamed or removed in it stays so when the power fails.
+export function syncDirectory(dir: string): void {
   const fd = openSync(dir, 'r')
   try {
     fsyncSync(fd)

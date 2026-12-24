@@ -466,7 +466,7 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await pair(page);
     await skipFirstSetup(page);
     expect(its("stat", "-c", "%a", "/state/program")).toBe("500");
-    const editor = page.locator(".agent-editor");
+    const profile = page.locator(".agent-page");
     const dialog = page.getByRole("dialog");
     for (const name of ["Lia", "Theo", "Caio", "Nina"]) {
       await makeAgent(page, name);
@@ -612,19 +612,21 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
       [model, called] = ["anthropic claude-sonnet-5-6", "Claude Sonnet 5.6"]
     ): Promise<void> => {
       await openAgent(agent);
-      await editor
+      await profile
         .getByLabel("Modelo de IA")
         .selectOption(`${model} ${idOf(name)}`);
-      await editor.getByLabel("Modelo de IA").scrollIntoViewIfNeeded();
+      await profile.getByLabel("Modelo de IA").scrollIntoViewIfNeeded();
       await shot(page, `account-agent-${agent.toLowerCase()}-1280`);
       await expect(
-        editor
+        profile
           .getByLabel("Modelo de IA")
           .locator("option:checked")
           .textContent()
       ).resolves.toBe(`${called}, ${name}`);
-      await editor.getByRole("button", { name: "Salvar" }).click();
-      await editor.waitFor({ state: "detached" });
+      const save = page.locator(".agent-page__save");
+      await save.getByRole("button", { name: "Salvar" }).click();
+      await save.waitFor({ state: "detached" });
+      await openPeople(page);
     };
     await pick("Lia", "Claude de Ana");
     await pick("Theo", "Claude de Ana 2");
@@ -861,12 +863,12 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     const theo = ours.locator(".agent-row", { hasText: "Theo" });
     await theo.hover();
     await theo.locator(".agent-row__gear").click();
-    const editor = ours.locator(".agent-editor");
-    const warning = editor.getByText("Claude de Ana 2 responde só a você.");
+    const warning = ours
+      .locator(".agent-page")
+      .getByText("Claude de Ana 2 responde só a você.");
     await warning.waitFor();
     await both(ours, "audience-agent", warning);
-    await ours.keyboard.press("Escape");
-    await editor.waitFor({ state: "detached" });
+    await openPeople(ours);
     await openPeople(bia);
     const theirs = account(bia, "Claude de Ana 2");
     await theirs.getByText("De Ana Ficticia").waitFor();

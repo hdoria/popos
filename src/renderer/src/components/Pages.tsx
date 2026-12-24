@@ -3096,7 +3096,7 @@ function AgentSkills({ agentId, name, children }: { agentId: string; name: strin
 
 // ---------- tabs ----------
 
-type TabList = readonly (readonly [string, string])[]
+export type TabList = readonly (readonly [string, string])[]
 // The groups at the top of Settings, from settings-structure.ts: only those this person has something
 // in. A member sees only what's theirs to change; the phone (Telegram) is the owner's alone.
 export const SETTINGS_TABS = (team = false, admin = true, owner = true): TabList =>
@@ -3109,13 +3109,13 @@ const AGENT_TABS = (): TabList => [
 ]
 
 // The page's open tab, kept while the app is open; the first one when the kept one isn't there.
-function useTab(page: string, tabs: TabList): string {
+export function useTab(page: string, tabs: TabList): string {
   const kept = useStore((s) => s.tabs[page])
   return tabs.some(([id]) => id === kept) ? kept! : tabs[0]![0]
 }
 
 // `aside`: what shows at the bar's right end (an agent's "Salvando…" once its head scrolled away).
-function Tabs({ page, tabs, aside }: { page: string; tabs: TabList; aside?: ReactNode }): ReactNode {
+export function Tabs({ page, tabs, aside }: { page: string; tabs: TabList; aside?: ReactNode }): ReactNode {
   const active = useTab(page, tabs)
   return (
     <div className="tabs" role="tablist">

@@ -1,4 +1,4 @@
-// The archived row, editor, DM and event reducer share the server's snapshot and updates.
+// The archived row, its window, DM and event reducer share the server's snapshot and updates.
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
@@ -72,6 +72,7 @@ async function show(role: Person['role'], served = methods) {
 const button = (key: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === L(key))
 const click = (el: HTMLElement) => act(async () => el.click())
 const editArchived = () => click(document.querySelector<HTMLButtonElement>('.agent-row.is-archived .agent-row__gear')!)
+const askArchive = async (): Promise<void> => { await act(async () => { store.openDialog({ kind: 'agent-archive', agentId: other.id }) }) }
 const confirm = () => document.querySelector<HTMLButtonElement>('.modal__foot .btn--danger')!
 const writes = () => rpc.mock.calls.filter(([method]) => method === 'deleteAgent' || method === 'archiveAgent')
 const retire = () => emit({ type: 'agent', agent: deleted })
@@ -114,7 +115,10 @@ it.each(['owner', 'member'] as const)('keeps restore available but requires both
 it('never offers deletion on an active agent and allows cancelling a typed confirmation', async () => {
   await show('admin')
   await click(document.querySelector<HTMLButtonElement>('.agent-row:not(.is-archived) .agent-row__gear')!)
-  expect(button('ui.pages.archive')).toBeDefined()
+  expect(store.getState().view).toStrictEqual({ kind: 'agent', id: other.id })
+  expect(store.getState().dialog).toBeNull()
+  await askArchive()
+  expect(document.querySelector('.modal')?.textContent).toContain(L('ui.pages.archiveName2', { name: other.name }))
   expect(button('ui.dialogs.deleteForGood')).toBeUndefined()
   await click(button('ui.dialogs.cancel')!)
   await editArchived()
@@ -164,7 +168,7 @@ it('withdraws the confirmation when an admin becomes a member who can still mana
   expect(writes()).toEqual([])
 })
 
-it('leaves the next editor open if the delete response arrives after the event', async () => {
+it('leaves the next window open if the delete response arrives after the event', async () => {
   await show('owner')
   await editArchived()
   await click(button('ui.dialogs.deleteForGood')!)
@@ -173,9 +177,9 @@ it('leaves the next editor open if the delete response arrives after the event',
   rpc.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
   await click(confirm())
   await act(async () => retire())
-  await click(document.querySelector<HTMLButtonElement>('.agent-row:not(.is-archived) .agent-row__gear')!)
+  await askArchive()
   await act(async () => finish())
-  expect(store.getState().dialog).toEqual({ kind: 'agent-editor', agentId: other.id })
+  expect(store.getState().dialog).toEqual({ kind: 'agent-archive', agentId: other.id })
   expect(writes()).toEqual([['deleteAgent', { id: agent.id }]])
 })
 

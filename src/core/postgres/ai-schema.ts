@@ -132,7 +132,7 @@ export const aiDefault = pgTable(
   ]
 );
 
-// 0065, 0074, 0080: what each call outside an agent's answer spent (ai-usage.ts).
+// 0065, 0074, 0082: what each call outside an agent's answer spent (ai-usage.ts).
 const USAGE_PURPOSES = [
   "channel-summary",
   "dm-summary",

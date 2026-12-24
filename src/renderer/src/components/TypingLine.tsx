@@ -3,8 +3,11 @@
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
-import { personName, useStore } from "../store";
+import { initials, personName, useStore } from "../store";
 import { useTypists } from "../typists";
+import { PersonAvatar } from "./PersonPicture";
+
+const FACES = 3;
 
 function words(names: string[]): string {
   const [name = "", other = ""] = names;
@@ -24,29 +27,34 @@ export function TypingLine({
   threadId: string | undefined;
 }): ReactNode {
   const writing = useTypists(conversationId, threadId);
-  const line = useStore((s) => {
-    if (writing.length === 0) {
-      return "";
-    }
-    // Whoever left, or lost the channel, while they wrote goes at once.
+  // Whoever left, or lost the channel, while they wrote goes at once.
+  const people = useStore((s) => {
     const room = s.conversations.find((c) => c.id === conversationId)?.people;
-    const people = writing.filter(
+    return writing.filter(
       (id) =>
         s.people.some((p) => p.id === id) &&
         (room === undefined || room.some((p) => p.id === id))
     );
-    return people.length > 0
-      ? words(people.map((id) => personName(s, id)))
-      : "";
   });
-  return line ? (
+  const names = useStore((s) => people.map((id) => personName(s, id)));
+  return people.length > 0 ? (
     <p className="typing-line" data-testid="typing-line">
+      <span aria-hidden="true" className="typing-line__faces">
+        {people.slice(0, FACES).map((id, i) => (
+          <PersonAvatar
+            id={id}
+            initials={initials(names[i] ?? "")}
+            key={id}
+            size={16}
+          />
+        ))}
+      </span>
+      <span className="typing-line__words">{words(names)}</span>
       <span className="typing-line__dots" aria-hidden="true">
         <i />
         <i />
         <i />
       </span>
-      <span className="typing-line__words">{line}</span>
     </p>
   ) : null;
 }

@@ -15,7 +15,7 @@ import { audienceOf } from "./agent-knowledge";
 import { drizzleOn } from "./drizzle";
 import { agents } from "./schema";
 
-// What the reason beside the answer may have (0080).
+// What the reason beside the answer may have (0082).
 export const WHY_CHARS = 120;
 // Of each message before the last one, and of the last one.
 const EARLIER_CHARS = 800;
