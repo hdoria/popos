@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import type { Message } from '../../shared/types'
 
-// Keeper changes are part of the channel history, without an unread notification.
-export async function keeperLine(c: PoolClient, conversationId: string, text: string, at: number): Promise<Message> {
+// What the installation says in a conversation, as part of its history. It counts as unread only for whom the caller
+// marks it.
+export async function systemLine(c: PoolClient, conversationId: string, text: string, at: number): Promise<Message> {
   const id = randomUUID()
   await c.query("INSERT INTO messages (id, conversation_id, author_kind, text, at) VALUES ($1, $2, 'system', $3, $4)", [id, conversationId, text, at])
   return { id, conversationId, author: { kind: 'system' }, text, at }
