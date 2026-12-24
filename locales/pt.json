@@ -8987,6 +8987,7 @@
   "ui.newAgent.more": "Mais opções",
   "ui.newAgent.back": "Voltar",
   "ui.newAgent.continue": "Continuar",
+  "ui.newAgent.madeUnseen": "{name} já existe, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.",
   "ui.newAgent.firstSteps": "Defina o que {name} pode usar ou mande a primeira mensagem.",
   "ui.postgresAgents.cancelReply": "Parar resposta",
   "ui.postgresAgents.stopped": "Você interrompeu a resposta de {name}.",
@@ -11368,6 +11369,6 @@
   "shared.agentTemplates.supportInstructions": "Responda dúvidas de clientes usando os documentos que você pode ler.\n\nUse poucas frases e diga de qual documento veio cada resposta. Quando não encontrar a resposta, diga isso e sugira a quem perguntar.\n\nNão prometa prazo, desconto nem reembolso.",
   "shared.agentTemplates.salesInstructions": "Escreva propostas e mensagens para clientes a partir do que a equipe contar.\n\nAntes de escrever, pergunte quem é o cliente, do que ele precisa e para quando. Aponte o que ainda falta confirmar.\n\nNão invente preços nem condições.",
   "shared.agentTemplates.peopleInstructions": "Responda perguntas sobre férias, benefícios e políticas internas.\n\nUse só os documentos que você pode ler e cite o nome de cada um. Em assunto pessoal ou delicado, sugira conversar com o RH.",
-  "shared.agentTemplates.projectsInstructions": "Acompanhe as entregas da equipe e resuma como cada uma está.\n\nSepare o que está pronto, o que está parado e quem precisa agir. Pergunte quando faltar prazo ou responsável.",
+  "shared.agentTemplates.projectsInstructions": "Resuma como está cada entrega da equipe, a partir do que as pessoas contarem.\n\nSepare o que está pronto, o que está parado e quem precisa agir. Pergunte quando faltar prazo ou responsável.",
   "shared.agentTemplates.engineeringInstructions": "Ajude a equipe a investigar erros e revisar soluções.\n\nPeça o contexto que faltar antes de concluir. Separe o que você verificou do que é suposição e diga como confirmar."
 }

@@ -47,7 +47,7 @@ const desk = toAgent(
   true
 );
 let options: AiOptions;
-let refusal: string | undefined;
+let refusal: { code?: string; error: string } | undefined;
 let held: (() => void) | undefined;
 let hold = false;
 let sent: Record<string, unknown>[] = [];
@@ -63,7 +63,7 @@ const port = {
       port.onmessage({
         data:
           asked.method === "createAgent" && refusal !== undefined
-            ? { error: refusal, id: asked.id }
+            ? { ...refusal, id: asked.id }
             : {
                 id: asked.id,
                 result: asked.method === "aiOptions" ? options : { id: "made" },
@@ -89,6 +89,8 @@ Object.assign(window, { tucano: { connect: arrive } });
 
 const openDm = vi.fn<(id: string) => Promise<void>>();
 const navigate = vi.fn<(view: object) => void>();
+const toast = vi.fn<(text: string) => void>();
+let agents = [desk];
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
   return {
@@ -96,13 +98,17 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
     navigate: (view) => {
       navigate(view);
     },
+    getState: () => ({ ...real.getState(), agents }),
     openDm: async (id) => {
       await openDm(id);
+    },
+    toast: (text) => {
+      toast(text);
     },
     useStore: (select) =>
       select({
         ...real.getState(),
-        agents: [desk],
+        agents,
         people: [{ about: "", id: "me", name: "Ana", role }],
         you: "me",
       }),
@@ -209,6 +215,8 @@ describe("making an agent on PostgreSQL", () => {
     role = "owner";
     openDm.mockReset().mockResolvedValue();
     navigate.mockReset();
+    toast.mockReset();
+    agents = [desk];
     await connect(vi.fn<() => void>());
     setAgentAccess({ manage: true, service: "available" });
     root = createRoot(find("#root"));
@@ -300,16 +308,23 @@ describe("making an agent on PostgreSQL", () => {
     await toJob("Desk");
     expect(alert()).toBe(L("ui.newAgent.takenHandle", { handle: "desk" }));
     expect(document.querySelector("textarea")).toBeNull();
+    // Another name brings another handle, as long as nobody typed one.
+    await type(field("ui.postgresAgents.name"), "Front desk");
+    expect(field("ui.postgresAgents.handle").getAttribute("value")).toBe(
+      "front-desk"
+    );
+    await submit();
+    expect(document.querySelector("textarea")).not.toBeNull();
   });
 
   it("keeps everything and says why when the server refuses, then takes another try", async () => {
-    refusal = "Taken";
+    refusal = { error: "Full" };
     const close = vi.fn<() => void>();
     await open(close);
     await toJob();
     await type(find("textarea"), "Mine.");
     await submit();
-    expect(alert()).toContain("Taken");
+    expect(alert()).toContain("Full");
     expect(close).not.toHaveBeenCalled();
     expect(find("textarea").textContent).toBe("Mine.");
     refusal = undefined;
@@ -332,12 +347,41 @@ describe("making an agent on PostgreSQL", () => {
     expect(openDm).not.toHaveBeenCalled();
   });
 
+  it("goes back to the name when the server says it is taken, with the job kept", async () => {
+    refusal = { code: "name-taken", error: "In use" };
+    await open();
+    await toJob("Ana");
+    await type(find("textarea"), "Mine.");
+    await submit();
+    expect(alert()).toBe("In use");
+    refusal = undefined;
+    await type(field("ui.postgresAgents.name"), "Ada");
+    expect(alert()).toBeUndefined();
+    await submit();
+    await submit();
+    expect(sent.at(-1)).toMatchObject({ instructions: "Mine.", name: "Ada" });
+    expect(sent.at(-1)).not.toHaveProperty("handle");
+  });
+
   it("shows its page to who may not open a conversation with it", async () => {
     openDm.mockRejectedValue(new Error("Refused"));
     await open();
     await toJob();
+    agents = [desk, { ...desk, id: "made" }];
     await submit();
     expect(navigate).toHaveBeenCalledWith({ id: "made", kind: "agent" });
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("tells who can't see it yet that it was made", async () => {
+    openDm.mockRejectedValue(new Error("Refused"));
+    await open();
+    await toJob();
+    await submit();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(
+      L("ui.newAgent.madeUnseen", { name: "Susie" })
+    );
   });
 
   it("unfolds the options when the model leaves someone without an answer", async () => {
@@ -374,10 +418,7 @@ describe("making an agent on PostgreSQL", () => {
     await show(null);
     role = "member";
     await show(<AgentFirstSteps agent={desk} />);
-    expect(places()).toStrictEqual([
-      L("ui.hubs.documents"),
-      L("ui.agentCard.viewFullProfile"),
-    ]);
+    expect(places()).toStrictEqual([L("ui.agentCard.viewFullProfile")]);
     await settle(() => {
       setAgentAccess({ manage: false, service: "available" });
     });

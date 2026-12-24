@@ -3,7 +3,7 @@
 // Nothing reaches the server before the last button, which opens the agent's
 // conversation. Editing one is AgentEditor (PostgresAgents.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import { AGENT_TEMPLATES, jobFrom } from "../../../shared/agent-templates";
 import type {
@@ -21,8 +21,9 @@ import {
 import { L } from "../../../shared/lang";
 import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
+import { Refused } from "../rpc-errors";
 import { serves } from "../served";
-import { getState, navigate, openDm, useStore } from "../store";
+import { getState, navigate, openDm, toast, useStore } from "../store";
 import { AgentAiField } from "./AgentAi";
 import { AgentRoleField, lookOf, newLook } from "./AgentIdentityFields";
 import { message } from "./Invite";
@@ -32,7 +33,7 @@ import { AgentAvatar } from "./ui";
 
 import "../postgres-agents.css";
 
-// `handle` unset: made from the name, here as on the server.
+// `handle` unset or blank: made from the name, here as on the server.
 interface Who {
   handle?: string;
   look: AgentLook;
@@ -45,23 +46,29 @@ interface Options {
   wiki: boolean;
 }
 
-const handleOf = ({ handle, name }: Who): string =>
-  handle === undefined
-    ? handleFrom(name)
-    : handle.trim().replace(/^@/u, "").toLowerCase();
+const typedHandle = ({ handle = "" }: Who): string =>
+  handle.trim().replace(/^@/u, "").toLowerCase();
+const handleOf = (who: Who): string => typedHandle(who) || handleFrom(who.name);
 
 // Its conversation, or its page for whoever manages agents and may not write to
-// one. Neither, if the person went elsewhere meanwhile.
-const meet = async (id: string): Promise<void> => {
+// one. Neither, if the person went elsewhere meanwhile. Whoever sees only some
+// agents may not see this one yet, and hears that it was made.
+const meet = async (id: string, name: string): Promise<void> => {
   const from = getState().view;
   try {
     await openDm(id);
   } catch {
-    if (getState().view === from) {
+    if (!getState().agents.some((a) => a.id === id)) {
+      toast(L("ui.newAgent.madeUnseen", { name }));
+    } else if (getState().view === from) {
       navigate({ id, kind: "agent" });
     }
   }
 };
+
+// The second click of a double click lands on the button that took the place of
+// the first one: it would create the agent, or close the dialog.
+const isRepeat = (event: MouseEvent): boolean => event.detail > 1;
 
 const Preview = ({ role, who }: { role: string; who: Who }): ReactNode => {
   const name = who.name.trim();
@@ -77,24 +84,24 @@ const Preview = ({ role, who }: { role: string; who: Who }): ReactNode => {
 };
 
 const HandleField = ({
+  invalid,
   onChange,
+  onOpen,
+  open,
   who,
 }: {
+  invalid: boolean;
   onChange: (who: Who) => void;
+  onOpen: () => void;
+  open: boolean;
   who: Who;
 }): ReactNode => {
   const handle = handleOf(who);
-  if (who.handle === undefined) {
+  if (!open) {
     return handle === "" ? null : (
       <p className="hint new-agent__handle">
         <span>{L("ui.newAgent.callIt", { handle })}</span>
-        <button
-          className="text-btn"
-          onClick={() => {
-            onChange({ ...who, handle });
-          }}
-          type="button"
-        >
+        <button className="text-btn" onClick={onOpen} type="button">
           {L("ui.newAgent.changeHandle")}
         </button>
       </p>
@@ -106,13 +113,15 @@ const HandleField = ({
       <span className="row row--center modal__input">
         <span className="muted">@</span>
         <input
+          aria-invalid={invalid}
           autoFocus
           className="grow"
           maxLength={32}
           onChange={(event) => {
             onChange({ ...who, handle: event.target.value });
           }}
-          value={who.handle}
+          placeholder={handleFrom(who.name)}
+          value={who.handle ?? handle}
         />
       </span>
       <span className="hint">{L("ui.postgresAgents.handleHint")}</span>
@@ -123,8 +132,12 @@ const HandleField = ({
 const WhoStep = ({
   onChange,
   who,
+  ...handle
 }: {
+  invalid: boolean;
   onChange: (who: Who) => void;
+  onOpen: () => void;
+  open: boolean;
   who: Who;
 }): ReactNode => {
   const face = { name: who.name.trim() || "?", ...who.look };
@@ -144,7 +157,7 @@ const WhoStep = ({
           value={who.name}
         />
       </label>
-      <HandleField onChange={onChange} who={who} />
+      <HandleField onChange={onChange} who={who} {...handle} />
       <div className="field">
         <span className="field__label">{L("ui.pages.color")}</span>
         <ColorPicker agent={face} patch={patch} />
@@ -218,20 +231,23 @@ const JobStep = ({
 // Folded, until the model it would answer through leaves someone without an answer.
 const MoreOptions = ({
   onChange,
+  onOpen,
+  open,
   options,
 }: {
   onChange: (change: Partial<Options>) => void;
+  onOpen: (open: boolean) => void;
+  open: boolean;
   options: Options;
 }): ReactNode => {
-  const [open, setOpen] = useState(false);
   const unfold = useCallback(() => {
-    setOpen(true);
-  }, []);
+    onOpen(true);
+  }, [onOpen]);
   return (
     <details
       className="new-agent__more"
       onToggle={(event) => {
-        setOpen(event.currentTarget.open);
+        onOpen(event.currentTarget.open);
       }}
       open={open}
     >
@@ -279,6 +295,8 @@ export const NewAgentDialog = ({
     Partial<Record<AgentTemplateId, AgentJob>>
   >({});
   const [options, setOptions] = useState<Options>({ wiki: false });
+  const [handleOpen, setHandleOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const sent = useRef(false);
@@ -305,10 +323,10 @@ export const NewAgentDialog = ({
   const advance = (): void => {
     const handle = handleOf(who);
     if (!HANDLE.test(handle)) {
-      setWho({ ...who, handle });
+      setHandleOpen(true);
       setError(L("ui.newAgent.badHandle"));
     } else if (agents.some((a) => a.handle.toLowerCase() === handle)) {
-      setWho({ ...who, handle });
+      setHandleOpen(true);
       setError(L("ui.newAgent.takenHandle", { handle }));
     } else {
       setError(null);
@@ -329,7 +347,7 @@ export const NewAgentDialog = ({
         instructions: job.instructions,
         look: who.look,
         name: who.name.trim(),
-        ...(who.handle === undefined ? {} : { handle: handleOf(who) }),
+        ...(typedHandle(who) === "" ? {} : { handle: typedHandle(who) }),
         ...(job.role.trim() === "" ? {} : { role: job.role }),
         ...(wiki ? { wiki: "read" as const } : {}),
         ...(ai === undefined ? {} : { ai }),
@@ -337,13 +355,17 @@ export const NewAgentDialog = ({
       });
       // Closed meanwhile: the agent is made, and the person stays where they are.
       if (shown.current) {
-        void meet(id);
+        void meet(id, who.name.trim());
         onClose();
       }
     } catch (error_) {
       sent.current = false;
       setSaving(false);
       setError(message(error_));
+      if (error_ instanceof Refused && error_.code === "name-taken") {
+        setHandleOpen(true);
+        setStep("who");
+      }
     }
   };
 
@@ -367,17 +389,22 @@ export const NewAgentDialog = ({
           }
         }}
       >
-        <p className="muted small new-agent__step">
+        <p aria-live="polite" className="muted small new-agent__step">
           {L(step === "who" ? "ui.newAgent.stepWho" : "ui.newAgent.stepJob")}
         </p>
         <div className="new-agent__body">
           <div className="new-agent__fields" key={step}>
             {step === "who" ? (
               <WhoStep
+                invalid={handleOpen && error !== null}
                 onChange={(value) => {
                   setWho(value);
                   setError(null);
                 }}
+                onOpen={() => {
+                  setHandleOpen(true);
+                }}
+                open={handleOpen}
                 who={who}
               />
             ) : (
@@ -396,6 +423,8 @@ export const NewAgentDialog = ({
                     setOptions({ ...options, ...change });
                     setError(null);
                   }}
+                  onOpen={setMoreOpen}
+                  open={moreOpen}
                   options={options}
                 />
               </>
@@ -416,7 +445,10 @@ export const NewAgentDialog = ({
           <button
             className="btn btn--ghost btn--sm"
             disabled={saving}
-            onClick={() => {
+            onClick={(event) => {
+              if (isRepeat(event)) {
+                return;
+              }
               if (step === "who") {
                 onClose();
               } else {
@@ -431,6 +463,11 @@ export const NewAgentDialog = ({
           <button
             className="btn btn--primary btn--sm"
             disabled={saving || !named}
+            onClick={(event) => {
+              if (isRepeat(event)) {
+                event.preventDefault();
+              }
+            }}
             type="submit"
           >
             {L(

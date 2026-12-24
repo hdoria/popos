@@ -18,8 +18,9 @@ export const AgentFirstSteps = ({ agent }: { agent: Agent }): ReactNode => {
     return null;
   }
   const runs = role === "owner" || role === "admin";
+  // Only the owner and administrators open a folder or a connector to an agent.
   const places: { label: string; view: View }[] = [
-    ...(serves("docs")
+    ...(runs && serves("docs")
       ? [{ label: "ui.hubs.documents", view: { kind: "documents" } as const }]
       : []),
     ...(runs && serves("connections")

@@ -140,6 +140,11 @@
     align-self: end;
   }
 }
+@media (max-width: 640px) and (max-height: 560px) {
+  .new-agent__preview {
+    display: none;
+  }
+}
 
 /* An agent's conversation with nothing said yet (components/AgentFirstSteps.tsx). */
 .messages--empty:has(> .agent-first) {
