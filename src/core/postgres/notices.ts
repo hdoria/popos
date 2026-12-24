@@ -30,10 +30,12 @@ async function calledBy(
   if (text.search(MENTION) === -1) {
     return [];
   }
-  const handles = await drizzleOn(c)
+  const active = await drizzleOn(c)
     .select({ handle: agents.handle })
     .from(agents)
     .where(isNull(agents.archivedAt));
+  // Only an archived agent has none.
+  const handles = active.map(({ handle }) => ({ handle: handle ?? "" }));
   return mentionedPeople(text, everyone, handles).map((p) => p.id);
 }
 

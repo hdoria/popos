@@ -346,6 +346,46 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     ]);
   });
 
+  it("leaves what a routine says to whoever watches it", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const agent = `agent-notices-${(n += 1)}`;
+    await sql.query(
+      `INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, $1, $1, 1, 1)`,
+      [agent]
+    );
+    await sql.query("UPDATE conversations SET agent_ids = $2 WHERE id = $1", [
+      id,
+      [agent],
+    ]);
+    await sql.query(
+      `INSERT INTO routines (id, name, agent_id, conversation_id, owner, prompt, days, time, enabled, created_at)
+       VALUES ($1, 'Notes', $1, $2, $3, $4, '[1]', '12:00', true, 1)`,
+      [agent, id, ana.id, `Ask ${bia.at} for the numbers`]
+    );
+    const answering = new PostgresChat(pool, {
+      revocations: revocationsOf(alpha),
+      deliver: (out) => {
+        heard.push(...out);
+      },
+      agents: {
+        service: () => "available",
+        sent: async (c, { conversation, message, person }) => {
+          await c.query(
+            `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, created_at) VALUES ($1, $1, $2, $3, $4, 1)`,
+            [agent, conversation.id, message.id, person.id]
+          );
+        },
+        committed: () => {},
+      },
+    });
+    const asked = await answering.runRoutine({ id: ana.id }, agent);
+    await answering.idle();
+    expect(asked?.text).toContain(bia.at);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    expect(told()).toStrictEqual([]);
+  });
+
   it("says nothing of a message outside threads to whoever has the channel open, who follows its thread all the same", async () => {
     const [ana, bia] = [await newcomer(), await newcomer()];
     const id = await room([ana, bia]);
@@ -356,7 +396,11 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     expect(told()).toStrictEqual([]);
     // An open channel shows only that a thread grew: what was said in it waits.
     await say(ana, id, "and this", start.id);
-    await expect(said(bia)).resolves.toStrictEqual(["reply and this"]);
+    await say(ana, id, `and you, ${bia.at}?`, start.id);
+    await expect(said(bia)).resolves.toStrictEqual([
+      `mention and you, ${bia.at}?`,
+      "reply and this",
+    ]);
     chat.unview({ id: bia.id }, id);
   });
 
@@ -381,9 +425,13 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
   });
 
   it("opening the channel reads what called me there, not what was said in its threads", async () => {
-    const [ana, bia] = [await newcomer(), await newcomer()];
-    const [id, other] = [await room([ana, bia]), await room([ana, bia])];
-    const start = await say(ana, id, `${bia.at}, one`);
+    const [ana, bia, caio] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const [id, other] = [await room([ana, bia, caio]), await room([ana, bia])];
+    const start = await say(ana, id, `${bia.at}, ${caio.at}, one`);
     await say(ana, id, `${bia.at}, two`, start.id);
     await say(ana, other, `${bia.at}, elsewhere`);
     await quiet();
@@ -393,6 +441,7 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
       `mention ${bia.at}, elsewhere`,
       `mention ${bia.at}, two`,
     ]);
+    await expect(said(caio)).resolves.toHaveLength(2);
     // Every device of theirs hears it, once: opening it again changes nothing.
     expect(told()).toStrictEqual([bia.id]);
     await chat.markRead({ id: bia.id }, { conversationId: id });
@@ -610,6 +659,11 @@ describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
     await say(ana, id, `${bia.at}, look${" ".repeat(1000)}at this`);
     const [spaced] = await toRead(bia);
     expect(spaced?.text).toBe(`${bia.at}, look…`);
+    // All of it was read, and it is still too long to show.
+    await say(ana, id, `${bia.at}${"!".repeat(300)}`);
+    const [loud] = await toRead(bia);
+    expect(loud?.text).toMatch(/^@\w+!+…$/u);
+    expect(loud?.text).toHaveLength(201);
   });
 
   it("leaves nothing when the message it belongs to does not stand, and goes with the person", async () => {

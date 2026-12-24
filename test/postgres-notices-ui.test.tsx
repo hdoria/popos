@@ -77,6 +77,7 @@ const question: Inbox["questions"][number] = {
   askedTo: "me",
   requestedBy: "me",
   createdAt: 1,
+  deadlineAt: Number.MAX_SAFE_INTEGER,
   state: "open",
 };
 const desk: Agent = {
