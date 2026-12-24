@@ -103,8 +103,8 @@ export interface Api {
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
-  // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, in a DM, send this
-  // message's pictures and PDFs to its agent's AI service (src/shared/agent-files.ts); off unless asked, each message
+  // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
+  // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void

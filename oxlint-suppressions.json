@@ -9419,7 +9419,7 @@
       "count": 4
     },
     "curly": {
-      "count": 80
+      "count": 77
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -44595,7 +44595,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 11
+      "count": 10
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 6
