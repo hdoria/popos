@@ -18,10 +18,11 @@ import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
-import { AiAccountDialog } from "./AiAccountDialog";
+import { AiAccountDialog, Mark } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { Card } from "./Pages";
+import { Icon } from "./ui";
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -49,6 +50,14 @@ const when = (at: number): string =>
     dateStyle: "short",
     timeStyle: "short",
   });
+
+// Programs name their plans in lower case: "max", "pro".
+const planOf = (a: AiAccount): string => {
+  const { name } = PLANS[a.provider];
+  return a.plan === undefined
+    ? name
+    : `${name} ${a.plan.charAt(0).toUpperCase()}${a.plan.slice(1)}`;
+};
 
 const percent = (used: number): string =>
   used.toLocaleString(locale(), {
@@ -295,24 +304,30 @@ function Account({
     a.mine
       ? L("ui.aiAccounts.yours")
       : L("ui.aiAccounts.of", { person: a.owner }),
-    `${PLANS[a.provider].name}${a.plan === undefined ? "" : ` ${a.plan}`}`,
+    planOf(a),
     ...(a.agents > 0 ? [L("ui.aiProviders.usedBy", { n: a.agents })] : []),
   ].join(" · ");
-  const named = <span className="sr-only"> {a.name}</span>;
   return (
-    <div className="table__row people-roles__role-row" data-account={a.name}>
+    <div
+      className="table__row people-roles__role-row ai-accounts__row"
+      data-account={a.name}
+    >
+      <Mark provider={a.provider} />
       <div className="person-row__who grow">
-        {renaming ? (
-          <Rename
-            account={a}
-            onDone={() => {
-              back.current = true;
-              setRenaming(false);
-            }}
-          />
-        ) : (
-          <strong>{a.name}</strong>
-        )}
+        <div className="ai-accounts__name">
+          {renaming ? (
+            <Rename
+              account={a}
+              onDone={() => {
+                back.current = true;
+                setRenaming(false);
+              }}
+            />
+          ) : (
+            <strong>{a.name}</strong>
+          )}
+          <span className={state.tone}>{state.label}</span>
+        </div>
         <span className="muted small">{details}</span>
         {usageOf(a).map((line) => (
           <span className="muted small" key={line}>
@@ -323,6 +338,8 @@ function Account({
         {ofCompany(a) && (
           <span className="small">{L("ui.aiAccounts.company")}</span>
         )}
+      </div>
+      <div className="people-roles__actions">
         <Audience
           account={a}
           disabled={busy}
@@ -331,9 +348,6 @@ function Account({
           }}
           runs={runs}
         />
-      </div>
-      <div className="people-roles__actions">
-        <span className={state.tone}>{state.label}</span>
         {a.mine && onSignIn !== undefined && a.state === "signed-out" && (
           <button
             className="btn btn--sm"
@@ -346,12 +360,12 @@ function Account({
             type="button"
           >
             {L("ui.aiAccounts.signIn")}
-            {named}
+            <span className="sr-only"> {a.name}</span>
           </button>
         )}
         {!renaming && (
           <button
-            className="btn btn--ghost btn--sm"
+            className="icon-btn"
             disabled={busy}
             onClick={() => {
               setRenaming(true);
@@ -362,22 +376,28 @@ function Account({
                 button.focus();
               }
             }}
+            title={L("ui.aiAccounts.rename")}
             type="button"
           >
-            {L("ui.aiAccounts.rename")}
-            {named}
+            <Icon name="edit" />
+            <span className="sr-only">
+              {L("ui.aiAccounts.rename")} {a.name}
+            </span>
           </button>
         )}
         <button
-          className="btn btn--ghost btn--sm"
+          className="icon-btn"
           disabled={busy}
           onClick={() => {
             remove().catch(failed);
           }}
+          title={L("ui.aiAccounts.remove")}
           type="button"
         >
-          {L("ui.aiAccounts.remove")}
-          {named}
+          <Icon name="trash" />
+          <span className="sr-only">
+            {L("ui.aiAccounts.remove")} {a.name}
+          </span>
         </button>
       </div>
     </div>
