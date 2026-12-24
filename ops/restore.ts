@@ -17,7 +17,7 @@ import { Age, checkKey, counted, opening, readAll, start, together } from './age
 import { command, DATABASE_FILE, isBrandFile, type Manifest, MANIFEST_FILE, REGISTRY_FILE } from './backup'
 import { type Copy, copyName, type GoodCopy, type Index, isGood, type Kind, listCopies, PEOPLE_FILE, verify } from './copies'
 import {
-  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
+  checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, type Env, identityIn, identityText, type Layout, layoutOf, networkName, otherNetwork, parseEnv, privateDir, proxyAt, proxyLine, published, readEnv, rolesSql, serverEnvFromCopy, setEnv,
   settingsFromCopy, takeTurn, type Tls, VOLUME_LABEL, VOLUMES, volumeName, writeFile
 } from './installation'
 import { buildImage, checkHost, chooseImage, composeIn, defaultRoot, type Docker, dockerEnv, dockerUntil, install, lines, networksOn, REPO, SETTINGS_HEAD, UsageError, volumesOf, WAIT_SECONDS } from './new-client'
@@ -197,7 +197,8 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   const theirs = parseEnv(manifest.files['settings.env'] ?? '', 'settings.env in the copy')
   const domain = checkDomain(o.domain ?? theirs['POPOS_DOMAIN'] ?? '')
   // A mistake there stops now, and not with the data already restored.
-  const { httpsPort, tunnel } = proxyAt(readEnv(layout.proxySettings))
+  const proxy = proxyAt(readEnv(layout.proxySettings))
+  const { httpsPort, tunnel } = proxy
   const tls: Tls = o.tls ?? (theirs['POPOS_TLS'] === 'internal' ? 'internal' : 'public')
   const { values: settings, wrong } = settingsFromCopy(theirs)
   const serverEnv = serverEnvFromCopy(manifest.files['server.env'] ?? '')
@@ -225,6 +226,7 @@ export async function restore(o: Options, d: Deps): Promise<boolean> {
   say(`  volumes     ${VOLUMES.map((v) => volumeName(slug, v)).join(', ')}`)
   say(`  network     ${networkName(slug)}${kept ? ' (kept)' : ''}, for its server and the proxy only`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}`)
+  say(proxyLine(proxy, tls))
   if (registry.index.takenAt < manifest.takenAt) say('WARNING: the registry copy is older than the backup. Nothing says what was taken away after the backup')
   if (!people) say('WARNING: accesses taken away after the backup may be back. The end of a restore lists which kinds')
   if (wrong.length) say(`WARNING: settings.env in the copy has values it should not for ${wrong.join(', ')}. The usual ones are used`)

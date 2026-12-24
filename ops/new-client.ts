@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import {
   caddyfile, checkBrand, checkDomain, checkRoot, checkSlug, DATABASE, domainTaken, envPath, type Found, identityText, type Layout, layoutOf, networkName, otherNetwork, newIdentity,
-  privateDir, proxyAt, published, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
+  privateDir, proxyAt, proxyLine, published, readEnv, readIdentity, refusal, rolesSql, setEnv, siteText, slugsIn, takeTurn, type Tls, usualSettings, VOLUME_LABEL, VOLUMES, volumeName, writeFile, writeOnce
 } from './installation'
 
 export const REPO = realpathSync(fileURLToPath(new URL('..', import.meta.url)))
@@ -295,9 +295,9 @@ export async function install(options: Options, root: string, { docker: run, say
   // Everything is read and checked before anything of the installation is written.
   const settings = readEnv(layout.settings)
   const proxySettings = readEnv(layout.proxySettings)
-  const proxyName = proxySettings['POPOS_PROXY'] ?? 'popos-proxy'
+  const hostProxy = proxyAt(proxySettings)
+  const { name: proxyName, httpPort, https, httpsPort, tunnel } = hostProxy
   if (proxyName === project) throw new Error(`The slug ${slug} is taken by the proxy. Choose another`)
-  const { httpPort, https, httpsPort, tunnel } = proxyAt(proxySettings)
 
   const givenDomain = options.domain ?? settings['POPOS_DOMAIN']
   const givenBrand = options.brand ?? settings['POPOS_BRAND_DIR']
@@ -346,8 +346,7 @@ export async function install(options: Options, root: string, { docker: run, say
   say(`  volumes     ${[...ours].map((v) => `${v}${found.volumes.has(v) ? ' (kept)' : ''}`).join(', ')}`)
   say(`  network     ${network}${found.network === undefined ? '' : ' (kept)'}, for its server and the proxy only${sharing.some((s) => s.project === project) ? `. It leaves ${proxyName}, which it shared` : ''}`)
   say(`  image       ${image}${build ? ' (built from this checkout)' : ''}${found.installed && settings['POPOS_IMAGE'] !== image ? `, was ${settings['POPOS_IMAGE']}` : ''}`)
-  const certificates = tls === 'internal' ? 'certificates of its own authority' : "certificates from Let's Encrypt"
-  say(`  proxy       ${proxyName} on ports ${httpPort} and ${httpsPort}, ${tunnel ? `behind Cloudflare's tunnel, ${certificates}` : certificates}`)
+  say(proxyLine(hostProxy, tls))
   if (existsSync(layout.report)) {
     say(readFileSync(layout.report, 'utf8').trim())
     say(`That is ${layout.report}. Delete it once everyone is back in`)
