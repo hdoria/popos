@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -449,7 +449,13 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const app = await fetch(at(server, '/'), { headers: withKey(browser) })
     expect(app.status).toBe(200)
     const page = await app.text()
-    expect(page).toContain('tucano-web.js')
+    // The bridge the page runs on, by its content and never kept: a page on an older one loses what the app added.
+    const bridge = /<script src="\.(?<path>\/tucano-web\.js\?v=[0-9a-f]{16})"><\/script>/u.exec(page)?.groups?.path
+    expect(bridge).toBeDefined()
+    const served = await fetch(at(server, bridge!), { headers: withKey(browser) })
+    expect(served.status).toBe(200)
+    expect(served.headers.get('cache-control')).toBe('private, no-cache')
+    expect(bridge).toContain(createHash('sha256').update(await served.text()).digest('hex').slice(0, 16))
     expect(page).toContain('<title>Acme Works</title>')
     expect(page).toContain('id="brand-data"')
     expect(page).toContain('"name":"Acme Works"')

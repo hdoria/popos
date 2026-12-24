@@ -5,7 +5,7 @@
 import path from "node:path";
 
 import type { Quota } from "../../shared/types";
-import { isRecord, records, wordIn } from "../ai/service";
+import { isRecord, records, severalAtOnce, wordIn } from "../ai/service";
 import { num } from "./cli";
 import { codexAppArgs, codexQuota } from "./codex";
 import { SYSTEM_PATH } from "./confined";
@@ -82,7 +82,8 @@ export const codexEnvironment = (o: {
 export const catalog = ({
   effort,
   model,
-}: Pick<PlanRound, "effort" | "model">): string =>
+  tools,
+}: Pick<PlanRound, "effort" | "model" | "tools">): string =>
   JSON.stringify({
     models: [
       {
@@ -98,7 +99,7 @@ export const catalog = ({
         support_verbosity: false,
         supported_in_api: true,
         supported_reasoning_levels: [{ description: "", effort }],
-        supports_parallel_tool_calls: false,
+        supports_parallel_tool_calls: severalAtOnce(tools),
         truncation_policy: { limit: 10_000, mode: "tokens" },
         use_responses_lite: true,
         visibility: "list",
@@ -106,11 +107,12 @@ export const catalog = ({
     ],
   });
 
-// Without these it repeats all it was given twice more, pictures too.
+// Without this it repeats all it was given once more, pictures too. As a
+// message starts it says what kind it is, which its words don't.
 export const HELLO = {
   capabilities: {
     experimentalApi: true,
-    optOutNotificationMethods: ["item/started", "item/completed"],
+    optOutNotificationMethods: ["item/completed"],
   },
   clientInfo: { name: "popos", title: "PopOS", version: "1" },
 };
@@ -183,6 +185,9 @@ export class CodexOutput {
   private readonly calls: { id: string; name: string; arguments: string }[] =
     [];
   private text = "";
+  // The message in hand, before it is whole. What it says while it works is not
+  // the answer.
+  private written = { aside: false, item: "", text: "" };
   private tokens = 0;
   private given: boolean;
   private whole = false;
@@ -203,6 +208,14 @@ export class CodexOutput {
       this.answering = true;
     }
     switch (message.method) {
+      case "item/started": {
+        this.starts(params.item);
+        return undefined;
+      }
+      case "item/agentMessage/delta": {
+        this.writes(params);
+        return undefined;
+      }
       case "rawResponseItem/completed": {
         return isRecord(params.item) ? this.item(params.item) : undefined;
       }
@@ -224,6 +237,7 @@ export class CodexOutput {
           // It asks the model again, from the start.
           this.answering = false;
           this.text = "";
+          this.written = { aside: false, item: "", text: "" };
           this.calls.length = 0;
           return undefined;
         }
@@ -237,6 +251,11 @@ export class CodexOutput {
         return message.error === undefined ? undefined : this.ended();
       }
     }
+  }
+
+  // The text so far.
+  get said(): string {
+    return this.text + this.written.text;
   }
 
   get held(): PlanAnswer | undefined {
@@ -254,6 +273,21 @@ export class CodexOutput {
   // Nothing more comes.
   ended(): PlanAnswer {
     return this.held ?? this.failed("unavailable");
+  }
+
+  private starts(item: unknown): void {
+    if (isRecord(item) && item.type === "agentMessage") {
+      const aside = item.phase === "commentary";
+      this.written = { aside, item: String(item.id), text: "" };
+    }
+  }
+
+  private writes({ delta, itemId }: Message): void {
+    const { aside, item } = this.written;
+    const answers = this.given && !this.whole && !aside;
+    if (answers && item === itemId && typeof delta === "string") {
+      this.written.text += delta;
+    }
   }
 
   private item(item: Message): PlanAnswer | undefined {
@@ -275,7 +309,7 @@ export class CodexOutput {
         return undefined;
       }
       case "message": {
-        return item.role === "assistant" ? this.said(item) : undefined;
+        return item.role === "assistant" ? this.spoke(item) : undefined;
       }
       case "function_call": {
         this.answering = true;
@@ -296,11 +330,12 @@ export class CodexOutput {
     }
   }
 
-  private said(item: Message): PlanAnswer | undefined {
+  private spoke(item: Message): PlanAnswer | undefined {
     this.answering = true;
     if (!this.given) {
       return this.failed("unavailable");
     }
+    this.written = { aside: false, item: "", text: "" };
     // What it says while it works is not the message.
     if (item.phase !== "commentary") {
       this.text += records(item.content)

@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { isRecord } from "../../src/core/ai/service";
-import { ProviderItself } from "./provider-itself";
+import { APART, ProviderItself } from "./provider-itself";
 import type { Asked } from "./provider-itself";
 
 export type Plan = "enterprise" | "max" | "pro" | "team";
@@ -56,7 +56,10 @@ export function signedInFolder(
   );
 }
 
-function answers(res: ServerResponse): void {
+async function answers(
+  res: ServerResponse,
+  parts: readonly string[]
+): Promise<void> {
   res.writeHead(200, { "content-type": "text/event-stream" });
   const say = (type: string, more: object = {}): void => {
     res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...more })}\n\n`);
@@ -77,10 +80,16 @@ function answers(res: ServerResponse): void {
     content_block: { text: "", type: "text" },
     index: 0,
   });
-  say("content_block_delta", {
-    delta: { text: "Hi!", type: "text_delta" },
-    index: 0,
-  });
+  for (const [i, text] of parts.entries()) {
+    if (i > 0) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await delay(APART);
+    }
+    say("content_block_delta", {
+      delta: { text, type: "text_delta" },
+      index: 0,
+    });
+  }
   say("content_block_stop", { index: 0 });
   say("message_delta", {
     delta: { stop_reason: "end_turn", stop_sequence: null },
@@ -103,6 +112,8 @@ export class FakeAnthropic extends ProviderItself {
   // It takes no sign-in any more.
   over = false;
   fails: Fails = {};
+  // The parts it writes its answer in.
+  parts: readonly string[] = ["Hi!"];
   // How long the model takes.
   thinks = 0;
   // How long its answer takes once it renewed a sign-in and no longer takes the
@@ -121,6 +132,7 @@ export class FakeAnthropic extends ProviderItself {
     this.over = false;
     this.fails = {};
     this.thinks = 0;
+    this.parts = ["Hi!"];
     this.giving = 0;
     this.named = "Casa Fixture";
     this.settings = undefined;
@@ -147,7 +159,7 @@ export class FakeAnthropic extends ProviderItself {
     const asks = method === "POST" && url.startsWith("/v1/messages");
     if (asks && known && !this.over && fails === undefined) {
       await delay(this.thinks);
-      answers(res);
+      await answers(res, this.parts);
       return;
     }
     const [status, said] =

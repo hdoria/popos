@@ -226,7 +226,6 @@ let you = "owner";
 let docsRev = 0;
 let desk: Partial<Agent> = {};
 const navigate = vi.fn<(view: object) => void>();
-const openDialog = vi.fn<(dialog: object | null) => void>();
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
   const people = [
@@ -239,7 +238,6 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
   return {
     ...real,
     navigate,
-    openDialog,
     useStore: (select) =>
       select({
         ...real.getState(),
@@ -275,6 +273,7 @@ const { PostgresAgentPage } =
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
+const { setTab } = await import("../src/renderer/src/store");
 
 const rowsOf = (title: string): (string | null)[] | undefined => {
   const card = [...document.querySelectorAll(".agent-page > *")].find(
@@ -298,6 +297,17 @@ const click = async (text: string): Promise<void> => {
 };
 
 const text = (): string => document.body.textContent ?? "";
+const top = (): (string | null)[] =>
+  [...document.querySelectorAll(".agent-hero input")].map((i) =>
+    i.getAttribute("value")
+  );
+// The buttons that lead to people and roles.
+const ways = (): string[] =>
+  [...document.querySelectorAll("[aria-label]")]
+    .map((b) => b.getAttribute("aria-label") ?? "")
+    .filter((n) => n.includes(L("ui.peopleRoles.title")));
+const tabs = (): (string | null)[] =>
+  [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
 // The notice over its conversation, as someone who manages agents or not.
 const over = async (
   root: Root,
@@ -313,7 +323,8 @@ const over = async (
 
 describe("an agent's page", () => {
   let root: Root;
-  const open = async (id = "a1"): Promise<void> => {
+  const open = async (tab = "perfil", id = "a1"): Promise<void> => {
+    setTab("agent", tab);
     await act(async () => {
       root.render(<PostgresAgentPage id={id} />);
       await new Promise((resolve) => {
@@ -330,7 +341,6 @@ describe("an agent's page", () => {
     desk = {};
     docsRev += 1;
     navigate.mockClear();
-    openDialog.mockClear();
     setServed({ postgres: { methods: METHODS } });
     await connect(vi.fn<() => void>());
     setAgentAccess({ manage: true, service: "available" });
@@ -351,10 +361,9 @@ describe("an agent's page", () => {
 
   it("shows an administrator only what belongs to this agent", async () => {
     await open();
+    expect(top()).toStrictEqual(["Desk", "Answers suppliers", "desk"]);
 
-    expect(document.querySelector(".phead__lede")?.textContent).toBe(
-      "Answers suppliers · @desk"
-    );
+    await open("pessoas");
     expect(rowsOf(L("ui.peopleRoles.people"))).toStrictEqual([
       expect.stringContaining("Person owner"),
       expect.stringMatching(
@@ -362,6 +371,8 @@ describe("an agent's page", () => {
       ),
       expect.stringContaining("Person team"),
     ]);
+
+    await open("ferramentas");
     expect(rowsOf(L("ui.connections.title"))).toStrictEqual([
       `CRM${L("ui.connections.levelWrite")}`,
       `Mail${L("ui.connections.levelRead")} · ${L("ui.agentPage.stopped")}`,
@@ -374,6 +385,9 @@ describe("an agent's page", () => {
       "Folder contracts",
       "Folder shared",
     ]);
+    expect(text()).not.toContain("A private contact");
+
+    await open("canais");
     expect(rowsOf("Skills")).toStrictEqual([
       `Skill everyone${L("ui.docs.docAccess.allAgents")}`,
       "Skill mine",
@@ -383,36 +397,31 @@ describe("an agent's page", () => {
       expect.stringMatching(/^Routine week.*09:00/u),
       `Routine paused${L("ui.agentPage.off")}`,
     ]);
-    expect(document.body.textContent).not.toContain("A private contact");
   });
 
   it("opens the screen of each thing", async () => {
-    await open();
+    await open("ferramentas");
     await click("Folder contracts");
+    await click("CRM");
+    await open("canais");
     await click("Skill mine");
     await click("#buying");
     await click("Routine week");
-    await click("CRM");
-    await click(L("ui.agentPage.edit"));
 
     expect(navigate.mock.calls.map(([view]) => view)).toStrictEqual([
       { folder: "contracts", kind: "documents" },
+      { kind: "people" },
       { id: "mine", kind: "skills" },
       { id: "buying", kind: "conversation" },
       { agent: "a1", kind: "routines" },
-      { kind: "people" },
     ]);
-    expect(openDialog).toHaveBeenCalledWith({
-      agentId: "a1",
-      kind: "agent-editor",
-    });
   });
 
   it("names each way to people and roles by its card", async () => {
-    await open();
-    const names = [...document.querySelectorAll("[aria-label]")]
-      .map((b) => b.getAttribute("aria-label") ?? "")
-      .filter((n) => n.includes(L("ui.peopleRoles.title")));
+    await open("ferramentas");
+    const names = ways();
+    await open("pessoas");
+    names.push(...ways());
 
     expect(names).toHaveLength(3);
     expect(new Set(names).size).toBe(3);
@@ -420,36 +429,42 @@ describe("an agent's page", () => {
 
   it("asks nothing of the administrators' for a member who manages agents", async () => {
     you = "all";
-    await open();
+    await open("ferramentas");
 
     expect(asked).toStrictEqual(["docs"]);
-    expect(rowsOf(L("ui.peopleRoles.people"))).toBeUndefined();
     expect(rowsOf(L("ui.connections.title"))).toBeUndefined();
     expect(rowsOf("WhatsApp")).toBeUndefined();
+    expect(text()).toContain(L("ui.agentPage.onlySeenMember"));
+
+    // No tab of people, even when it is the one left open on another agent.
+    await open("pessoas");
+    expect(tabs()).not.toContain(L("ui.peopleRoles.people"));
+    expect(document.querySelector("textarea")).not.toBeNull();
+    expect(asked).toStrictEqual(["docs"]);
+
+    await open("canais");
     expect(rowsOf(L("ui.agentCard.channels"))).toStrictEqual(["#buying"]);
-    expect(document.body.textContent).toContain(
-      L("ui.agentPage.onlySeenMember")
-    );
   });
 
   it("says nobody can call an archived agent, and names no one", async () => {
     desk = { archived: true, wiki: "none" };
-    await open();
+    await open("pessoas");
 
     expect(asked).not.toContain("peopleAndRoles");
-    expect(document.body.textContent).toContain(
-      L("ui.agentPage.archivedPeople")
-    );
-    expect(document.body.textContent).not.toContain("Person all");
-    expect(document.body.textContent).not.toContain(L("ui.agentCard.message"));
-    expect(document.body.textContent).toContain(L("ui.agentPage.noWiki"));
+    expect(text()).toContain(L("ui.agentPage.archivedPeople"));
+    expect(text()).not.toContain("Person all");
+    expect(text()).not.toContain(L("ui.agentCard.message"));
+
+    await open("ferramentas");
+    expect(text()).toContain(L("ui.agentPage.noWiki"));
+    expect(document.querySelector('[role="switch"]')).toBeNull();
   });
 
   it("names only who manages agents while it is in test, and releases it", async () => {
     desk = { testing: true };
-    await open();
+    await open("pessoas");
 
-    expect(document.querySelector(".phead__lede")?.textContent).toContain(
+    expect(document.querySelector(".agent-hero")?.textContent).toContain(
       L("ui.agentTest.badge")
     );
     // Managing agents is enough to see it, and it answers in no channel.
@@ -476,7 +491,7 @@ describe("an agent's page", () => {
 
   it("says when a part didn't load, and asks for it again", async () => {
     broken = new Set(["connections"]);
-    await open();
+    await open("ferramentas");
 
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       L("ui.agentPage.couldntLoad")
@@ -484,7 +499,7 @@ describe("an agent's page", () => {
 
     broken = new Set();
     await click(L("ui.peopleRoles.tryAgain"));
-    await open();
+    await open("ferramentas");
 
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(rowsOf(L("ui.connections.title"))).toHaveLength(2);
@@ -501,7 +516,7 @@ describe("an agent's page", () => {
     expect(document.body.textContent).toContain(L("ui.agentPage.gone"));
 
     setAgentAccess({ manage: true, service: "available" });
-    await open("gone");
+    await open("perfil", "gone");
 
     expect(document.body.textContent).toContain(L("ui.agentPage.gone"));
   });

@@ -34,6 +34,9 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
    to the removal goes out first, also when the page disconnected its own device. Requests from that device that
    signed in just before the commit get 401.
 
+What the device was told of [while the app is closed](postgres-push.md) ends in the same transaction: its row in
+`push_devices` goes with the key.
+
 The person's other devices and other people's devices are not affected.
 
 ## Signing out the device you are on
@@ -63,7 +66,6 @@ desktop app calls it when its person [forgets the server](desktop-client.md#reco
 
 - A single server holds the event streams for the installation. See [the instance lock](server.md#one-server-per-installation).
 - Other pages of the same person don't hear of the removal. Their list updates the next time it is read.
-- Phones' push handles are not on PostgreSQL yet, so there is nothing to clear for them.
 
 ## Tests
 

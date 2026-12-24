@@ -4908,6 +4908,8 @@ const api: Handlers = {
   setMyLanguage: postgresOnly,
   setMyFold: postgresOnly,
   setMyTyping: postgresOnly,
+  webPush: postgresOnly,
+  setWebPush: postgresOnly,
   firstSetup: postgresOnly,
   putOffFirstSetup: postgresOnly,
   arrival: postgresOnly,
