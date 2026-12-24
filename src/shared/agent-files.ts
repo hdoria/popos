@@ -1,7 +1,7 @@
 // A person's pictures and PDFs sent to an agent on PostgreSQL (docs/postgres-agents.md), with no database: what a
 // message may send, and why one that asks to is refused. Nothing goes unless the person asks for it on that message
-// (sendMessage's `shareFiles`), off by default. Only in a conversation with one agent (a DM), only the files of the
-// message that calls it, only pictures and PDFs, within AGENT_FILES. Other files of that message stay in the chat.
+// (sendMessage's `shareFiles`), off by default. Only to the agents that message calls, in a DM or a channel, only the
+// files of that message, only pictures and PDFs, within AGENT_FILES. Its other files stay in the chat.
 // The store (src/core/postgres/agent-replies.ts) checks this when the message is written and again before anything
 // leaves; a page may use it to hide the choice, never to decide.
 
@@ -16,7 +16,7 @@ export type AgentFileKind = 'image' | 'pdf'
 export const isAgentFileKind = (kind: string): kind is AgentFileKind => kind === 'image' || kind === 'pdf'
 
 export type AgentFilesRefusal =
-  | 'dm-only' // asked outside a conversation with one agent
+  | 'not-called' // the message calls no agent
   | 'needs-text' // nothing written to ask the agent
   | 'nothing' // no picture or PDF among the attachments
   | 'too-many' // more than AGENT_FILES.count

@@ -1,7 +1,7 @@
 // A person's pictures and PDFs sent to an agent on PostgreSQL (src/shared/agent-files.ts, docs/postgres-agents.md):
-// off unless the person asks on that message, then only in their DM, only that message's pictures and PDFs, never an
-// earlier message's or anyone else's, within the limits, and read again when the call starts, under the same checks
-// as everything else it sends. The send's receipt tells it apart. The AI service is a transport of the test's own,
+// off unless the person asks on that message, then only to the agents it calls, only that message's pictures and PDFs,
+// never an earlier message's or anyone else's, within the limits, and read again when the call starts, under the same
+// checks as everything else it sends. In a channel, only while everyone who reads the answer can open them. The send's receipt tells it apart. The AI service is a transport of the test's own,
 // through the server's own client: nothing reaches OpenAI. Files and people are made up. These tests start real
 // PostgreSQL servers in Docker, so they run only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { agentChat } from '../src/core/postgres/agent-chat'
 import { PostgresAdministration } from '../src/core/postgres/administration'
 import { PostgresChannels } from '../src/core/postgres/channels'
+import type { AiServices } from '../src/core/postgres/ai-services'
 import { FILES_RULE } from '../src/core/postgres/files-note'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { type HttpAnswer, openAiService, type Transport } from '../src/core/postgres/openai-responses'
@@ -38,12 +39,13 @@ interface Body {
   input: { role: string; content: string | { type: string; text?: string; image_url?: string; filename?: string; file_data?: string }[] }[]
 }
 
-function fakeService(): { service: NonNullable<ReturnType<typeof openAiService>>; bodies: Body[]; raw: string[] } {
+function fakeService(during: () => Promise<void> = async () => {}): { service: NonNullable<ReturnType<typeof openAiService>>; bodies: Body[]; raw: string[] } {
   const bodies: Body[] = []
   const raw: string[] = []
   const transport: Transport = async (_url, init) => {
     raw.push(init.body)
     bodies.push(JSON.parse(init.body) as Body)
+    await during()
     return { status: 200, json: async () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'seen' }] }] }) } satisfies HttpAnswer
   }
   return { service: openAiService({ TUCANO_OPENAI_API_KEY: KEY }, transport)!, bodies, raw }
@@ -65,7 +67,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
   const pools: Pool[] = []
   const servers: { replies: { stop: () => Promise<void> } }[] = []
 
-  const server = async (installation: ProofInstallation, more: { service?: ReturnType<typeof fakeService>['service']; limits?: Partial<AgentLimits>; start?: boolean } = {}) => {
+  const server = async (installation: ProofInstallation, more: { service?: ReturnType<typeof fakeService>['service'] | AiServices; limits?: Partial<AgentLimits>; start?: boolean } = {}) => {
     const pool = await startInstallation(installation)
     pools.push(pool)
     const wired = agentChat(pool, { revocations: revocationsOf(installation), ...(more.service ? { service: more.service } : {}), limits: { timeoutMs: 5_000, ...more.limits } })
@@ -88,6 +90,13 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
   const count = async (conversationId: string): Promise<number> => Number((await sql.query('SELECT count(*) AS n FROM messages WHERE conversation_id = $1', [conversationId])).rows[0].n)
   const replyOf = async (requestId: string): Promise<{ status: string; reason: string | null; shares_files: boolean } | undefined> =>
     (await sql.query('SELECT status, reason, shares_files FROM agent_replies WHERE request_id = $1', [requestId])).rows[0]
+  const repliesIn = async (conversationId: string): Promise<{ status: string; reason: string | null; shares_files: boolean }[]> => {
+    const { rows } = await sql.query<{ status: string; reason: string | null; shares_files: boolean }>('SELECT status, reason, shares_files FROM agent_replies WHERE conversation_id = $1', [conversationId])
+    return rows
+  }
+  const stopLast = async (): Promise<void> => {
+    await servers.pop()?.replies.stop()
+  }
   const lastRequest = async (conversationId: string): Promise<string> =>
     (await sql.query("SELECT id FROM messages WHERE conversation_id = $1 AND author_kind = 'person' ORDER BY seq DESC LIMIT 1", [conversationId])).rows[0].id
   const send = (s: Server, who: string, params: Record<string, unknown>) => answerRpc(s.chat, { id: who }, 'sendMessage', params)
@@ -219,7 +228,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     }
   }, 60_000)
 
-  it('refuses the choice outside a DM, without words, with nothing to send, or over the limits, writing nothing', async () => {
+  it('refuses the choice with no agent called, without words, with nothing to send, or over the limits, writing nothing', async () => {
     const fake = fakeService()
     const s = await server(alpha, { service: fake.service })
     const ana = await newcomer(s)
@@ -227,17 +236,165 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     const dm = await s.agents.openDm(ana, agent.id)
     const inGeneral = await count(FIXTURE.general)
     const inDm = await count(dm.id)
+    const pair = await s.channels.openPair({ id: ana }, { personId: FIXTURE.owner })
 
-    expect(await refusal(send(s, ana, { conversationId: FIXTURE.general, text: '@strict look', images: [image('a.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.dmOnly'))
-    expect(await refusal(send(s, ana, { conversationId: FIXTURE.general, text: '', images: [image('a.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.dmOnly'))
+    expect(await refusal(send(s, ana, { conversationId: FIXTURE.general, text: 'look, all', images: [image('a.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.notCalled'))
+    expect(await refusal(send(s, ana, { conversationId: FIXTURE.general, text: '', images: [image('a.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.notCalled'))
+    await expect(refusal(send(s, ana, { conversationId: FIXTURE.general, text: '@strict read this', files: [file('notes.txt', Buffer.from('x'))], shareFiles: true }))).resolves.toBe(L('core.postgresAgentFiles.nothing'))
     expect(await refusal(send(s, ana, { conversationId: dm.id, text: '', images: [image('a.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.needsText'))
     expect(await refusal(send(s, ana, { conversationId: dm.id, text: 'read this', files: [file('notes.txt', Buffer.from('x'))], shareFiles: true }))).toBe(L('core.postgresAgentFiles.nothing'))
     expect(await refusal(send(s, ana, { conversationId: dm.id, text: 'read these', images: [image('1.png'), image('2.png'), image('3.png'), image('4.png')], shareFiles: true }))).toBe(L('core.postgresAgentFiles.tooMany', { max: 3 }))
+    // Between two people, not even an agent's @ calls it.
+    await expect(refusal(send(s, ana, { conversationId: pair, text: '@strict look', images: [image('a.png')], shareFiles: true }))).resolves.toBe(L('core.postgresAgentFiles.notCalled'))
     await s.settle()
+    await expect(count(pair)).resolves.toBe(0)
     expect(await count(FIXTURE.general)).toBe(inGeneral)
     expect(await count(dm.id)).toBe(inDm)
     expect(fake.bodies).toHaveLength(0)
   }, 60_000)
+
+  it('sends them in a channel to every agent the message calls, and never with a later call', async () => {
+    const fake = fakeService()
+    const s = await server(alpha, { service: fake.service })
+    const ana = await newcomer(s)
+    const bia = await newcomer(s)
+    await s.agents.create(FIXTURE.owner, { name: 'One', handle: 'one' })
+    await s.agents.create(FIXTURE.owner, { name: 'Two', handle: 'two' })
+    await s.agents.create(FIXTURE.owner, { name: 'Three', handle: 'three' })
+    const conversationId = await s.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-shared', people: [ana, bia] })
+    await send(s, ana, { conversationId, text: '@one @two what do these say?', images: [image('photo.png')], files: [file('invoice.pdf', PDF)], shareFiles: true })
+    await s.settle()
+    const answered = { status: 'done', reason: null, shares_files: true }
+    await expect(repliesIn(conversationId)).resolves.toStrictEqual([answered, answered])
+    expect(fake.bodies).toHaveLength(2)
+    const person = await s.people.person(ana)
+    for (const body of fake.bodies) {
+      expect(body.input.at(-1)!.content).toStrictEqual([
+        { type: 'input_text', text: `${person!.name}: @one @two what do these say?` },
+        { type: 'input_image', image_url: `data:image/png;base64,${b64(PNG)}`, detail: 'auto' },
+        { type: 'input_file', filename: 'document-2.pdf', file_data: `data:application/pdf;base64,${b64(PDF)}` }
+      ])
+    }
+
+    // Someone else calls one that got them and one that didn't: neither gets them now, and only the second is told.
+    await send(s, bia, { conversationId, text: '@one and you?' })
+    await send(s, bia, { conversationId, text: '@three and you?' })
+    await s.settle()
+    expect(fake.raw).toHaveLength(4)
+    for (const raw of fake.raw.slice(2)) {
+      expect(raw).not.toContain(b64(PNG))
+      expect(raw).not.toContain(b64(PDF))
+    }
+    expect(fake.raw.slice(2).filter((raw) => raw.includes("can't open: 1 picture, 1 PDF]"))).toHaveLength(1)
+  }, 60_000)
+
+  it('refuses the message for all when one of the agents it calls does not take its files', async () => {
+    const fake = fakeService()
+    const textOnly = { ...fakeService().service, takes: { images: false, pdfs: false } }
+    const services: AiServices = {
+      offers: async () => true,
+      resolve: async (_db, choice) => (choice === null ? fake.service : textOnly),
+      spent: async () => {},
+      state: () => 'available'
+    }
+    const s = await server(alpha, { service: services })
+    const ana = await newcomer(s)
+    await s.agents.create(FIXTURE.owner, { name: 'Sees', handle: 'sees' })
+    const blind = await s.agents.create(FIXTURE.owner, { name: 'Text Only', handle: 'text-only' })
+    await sql.query("UPDATE agents SET ai_provider = 'deepseek', ai_model = 'made-up' WHERE id = $1", [blind.id])
+    const conversationId = await s.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-one-cannot', people: [ana] })
+    const share = async (text: string): Promise<string> => await refusal(send(s, ana, { conversationId, text, files: [file('invoice.pdf', PDF)], shareFiles: true }))
+    await expect(share('@sees @text-only look')).resolves.toBe(L('core.ai.filesUnsupported', { name: 'Text Only' }))
+    await expect(share('@text-only @sees look')).resolves.toBe(L('core.ai.filesUnsupported', { name: 'Text Only' }))
+    await s.settle()
+    await expect(count(conversationId)).resolves.toBe(0)
+    expect(fake.bodies).toHaveLength(0)
+    // Called alone, the one that takes them answers.
+    await expect(share('@sees look')).resolves.toBe('ok')
+    await s.settle()
+    expect(fake.raw[0]).toContain(b64(PDF))
+  }, 60_000)
+
+  it('sends and publishes nothing in a closed channel once someone there cannot open the files', async () => {
+    const fake = fakeService()
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const ana = await newcomer(queue)
+    const bia = await newcomer(queue)
+    const late = await newcomer(queue)
+    await queue.agents.create(FIXTURE.owner, { name: 'Closed', handle: 'closed' })
+    const conversationId = await queue.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-closed', people: [ana, bia] })
+    const share = async (s: Server, text: string): Promise<string> => {
+      await send(s, ana, { conversationId, text: `@closed ${text}`, images: [image('a.png')], shareFiles: true })
+      return await lastRequest(conversationId)
+    }
+
+    // Someone left before the call: whoever stayed reads the message, and it goes.
+    const kept = await share(queue, 'someone leaves')
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana] })
+    const first = await server(alpha, { service: fake.service })
+    await first.settle()
+    await expect(replyOf(kept)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: true })
+    expect(fake.bodies).toHaveLength(1)
+    await stopLast()
+
+    // Someone came in before the call: they would read the answer, and not the message. Nothing leaves.
+    const before = await share(queue, 'someone comes in')
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, late] })
+    const second = await server(alpha, { service: fake.service })
+    await second.settle()
+    await expect(replyOf(before)).resolves.toStrictEqual({ status: 'refused', reason: 'revoked', shares_files: true })
+    expect(fake.bodies).toHaveLength(1)
+    await stopLast()
+
+    // Someone came in while the agent answered: the answer isn't published.
+    const answering = fakeService(async () => {
+      await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, late, bia] })
+    })
+    const third = await server(alpha, { service: answering.service })
+    const during = await share(third, 'someone comes in now')
+    await third.settle()
+    expect(answering.bodies).toHaveLength(1)
+    await expect(replyOf(during)).resolves.toStrictEqual({ status: 'refused', reason: 'revoked', shares_files: true })
+
+    // From here on everyone there reads the next message, so its files go.
+    const next = await server(alpha, { service: fake.service })
+    const after = await share(next, 'all of us now')
+    await next.settle()
+    await expect(replyOf(after)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: true })
+  }, 90_000)
+
+  it('counts someone suspended among those who read the channel, and not someone removed', async () => {
+    const fake = fakeService()
+    const queue = await server(alpha, { service: fake.service, limits: { running: 0 } })
+    const ana = await newcomer(queue)
+    const away = await newcomer(queue)
+    const gone = await newcomer(queue)
+    await queue.agents.create(FIXTURE.owner, { name: 'Waiting', handle: 'waiting' })
+    const conversationId = await queue.channels.createChannel({ id: FIXTURE.owner }, { name: 'files-suspended', people: [ana] })
+    const share = async (): Promise<string> => {
+      await send(queue, ana, { conversationId, text: '@waiting look', images: [image('a.png')], shareFiles: true })
+      return await lastRequest(conversationId)
+    }
+
+    // Came in after the message and is only suspended: they come back to read the answer, and never see the file.
+    const held = await share()
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, away] })
+    await queue.admin.suspendPerson(FIXTURE.owner, away)
+    const first = await server(alpha, { service: fake.service })
+    await first.settle()
+    await expect(replyOf(held)).resolves.toStrictEqual({ status: 'refused', reason: 'revoked', shares_files: true })
+    expect(fake.bodies).toHaveLength(0)
+    await stopLast()
+
+    // Came in after the message too, and was removed: nobody is left to read the answer without the file.
+    const sent = await share()
+    await queue.chat.setChannelPeople({ id: FIXTURE.owner }, { id: conversationId, people: [FIXTURE.owner, ana, away, gone] })
+    await queue.admin.removePerson(FIXTURE.owner, gone)
+    const second = await server(alpha, { service: fake.service })
+    await second.settle()
+    await expect(replyOf(sent)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: true })
+    expect(fake.bodies).toHaveLength(1)
+  }, 90_000)
 
   it('reads the files again when the call starts, and sends nothing once access or the files changed', async () => {
     const fake = fakeService()

@@ -86,6 +86,18 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'person.email': {
       return L('ui.teamHistory.email')
     }
+    case 'person.company_linked': {
+      return L('ui.teamHistory.companyLinked')
+    }
+    case 'person.company_unlinked': {
+      return L('ui.teamHistory.companyUnlinked')
+    }
+    case 'company.connected': {
+      return L('ui.teamHistory.companyConnected', { issuer: text('issuer') ?? '' })
+    }
+    case 'company.disconnected': {
+      return L('ui.teamHistory.companyDisconnected')
+    }
     case 'person.role':
       return role ? L('ui.people.changedWhoSRoleToRole', { who, role }) : L('ui.teamHistory.updated')
     case 'person.roles':

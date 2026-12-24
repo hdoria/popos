@@ -1,6 +1,6 @@
 // Tools an agent proposes on PostgreSQL and the decision of whoever asked (src/shared/tool-approvals.ts, migration
 // 0009): create_channel, a closed channel with only that person in it, create_task, a to-do on their board (tasks.ts,
-// migration 0076), and service_propose, one call that changes something in a connected service (connector-use.ts,
+// migration 0077), and service_propose, one call that changes something in a connected service (connector-use.ts,
 // migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now

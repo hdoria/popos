@@ -28,21 +28,34 @@ export class Limiter {
     // An address that only ever fails stays bounded: the oldest go first.
     if (this.fails.size > 10_000) this.fails.delete(this.fails.keys().next().value!)
   }
+
+  // Takes one back, counted before knowing how it would end.
+  forgive(ip: string): void {
+    const f = this.fails.get(ip)
+    if (f === undefined) {
+      return
+    }
+    f.n -= 1
+    if (f.n <= 0) {
+      this.fails.delete(ip)
+    }
+  }
 }
 
-// Two doors, each with its own count: an invite's page and form (codes tried by whoever has the
-// link, or a guesser), and everything signed in (the owner's token, a person's key). Wrong invite
-// codes from an address never lock out the owner or a person with a key at the same address.
-export type Door = 'join' | 'signin'
+// Three doors, each with its own count: an invite's page and form (codes tried by whoever has the
+// link, or a guesser), everything signed in (the owner's token, a person's key), and the way back from
+// the company's account. Wrong invite codes from an address never lock out the owner or a person with
+// a key at the same address.
+export type Door = 'company' | 'join' | 'signin'
 
-export const doorOf = (pathname: string, method: string | undefined, invite: boolean): Door =>
+export const doorOf = (pathname: string, method: string | undefined, invite: boolean): 'join' | 'signin' =>
   (pathname === '/join' && method === 'POST') || (invite && method === 'GET' && (pathname === '/' || pathname === '/index.html')) ? 'join' : 'signin'
 
 export class Doors {
   private limiters: Record<Door, Limiter>
 
   constructor(now: () => number = Date.now) {
-    this.limiters = { join: new Limiter(now), signin: new Limiter(now) }
+    this.limiters = { company: new Limiter(now), join: new Limiter(now), signin: new Limiter(now) }
   }
 
   blocked(door: Door, ip: string): boolean {
@@ -51,6 +64,10 @@ export class Doors {
 
   fail(door: Door, ip: string): void {
     this.limiters[door].fail(ip)
+  }
+
+  forgive(door: Door, ip: string): void {
+    this.limiters[door].forgive(ip)
   }
 }
 

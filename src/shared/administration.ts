@@ -166,6 +166,8 @@ export const AUDIT_KINDS = [
   'person.purged',
   'person.renamed',
   'person.email',
+  'person.company_linked',
+  'person.company_unlinked',
   'person.access',
   'person.role',
   'person.roles',
@@ -201,7 +203,9 @@ export const AUDIT_KINDS = [
   'connector.removed',
   'connector.access',
   'connector.used',
-  'connector.action'
+  'connector.action',
+  'company.connected',
+  'company.disconnected'
 ] as const
 export type AuditKind = (typeof AUDIT_KINDS)[number]
 

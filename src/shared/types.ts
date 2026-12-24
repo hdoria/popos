@@ -863,7 +863,7 @@ export interface Settings {
   accountQuotas?: Record<string, CodexQuota>
   // The harnesses agents may run on, picked in the introduction. Unset: every one that's ready.
   harnesses?: EngineId[]
-  // The first-run introduction: unset on an existing install (no intro), done:false to show it (a new install, or "Rever a introdução")
+  // The first-run introduction: unset on an existing install, done:false on a new one of Tucano. PopOS never shows it (App.tsx).
   onboarding?: {
     done: boolean
     checklistHidden?: boolean // the missions, hidden from the sidebar
