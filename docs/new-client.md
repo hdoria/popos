@@ -22,7 +22,7 @@ npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --dry
 npm run new-client -- acme --domain chat.acme.com --brand /srv/brands/acme --owner "Example Owner"
 ```
 
-The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again.
+The first run builds the image from the checkout, which takes a few minutes. The command waits for the database, the server and the HTTPS address. It ends with an error if one of them doesn't answer. If only HTTPS is missing, the installation is already running: fix the DNS or the ports and run the command again. The exit code is `0` once this installation answers, even when [another one's site is down](#when-the-proxy-stops): a script that watches every company has to read the last lines too.
 
 One run at a time can work on a host's installations. Another one started meanwhile stops and says so, before changing anything.
 
@@ -105,7 +105,7 @@ The server takes the visitor's address, which the limit on wrong guesses reads, 
 
 Always start the proxy with `new-client` or `docker start`. Running Compose on `deploy/proxy.yaml` by hand can make a proxy that is on no installation's network.
 
-If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` ends by naming such installations and what to do.
+If an installation's network is gone, or has its name and was made for something else, the proxy stays off it. That site answers 502 and the others work. Every run of `new-client` that gets as far as the proxy ends by naming such installations and what to do, even if it fails after that. A dry run names the ones that the run would leave down, as long as the proxy stays the one that is there.
 
 ### Going back to an older version of `new-client`
 

@@ -352,13 +352,13 @@
       "count": 1
     },
     "curly": {
-      "count": 41
+      "count": 35
     },
     "import/consistent-type-specifier-style": {
       "count": 3
     },
     "no-await-in-loop": {
-      "count": 7
+      "count": 6
     },
     "no-promise-executor-return": {
       "count": 1
@@ -390,9 +390,6 @@
     "typescript/no-non-null-assertion": {
       "count": 3
     },
-    "typescript/no-unsafe-return": {
-      "count": 1
-    },
     "typescript/no-unsafe-type-assertion": {
       "count": 5
     },
@@ -400,7 +397,7 @@
       "count": 1
     },
     "typescript/promise-function-async": {
-      "count": 6
+      "count": 5
     },
     "typescript/return-await": {
       "count": 1
@@ -418,7 +415,7 @@
       "count": 1
     },
     "unicorn/no-await-expression-member": {
-      "count": 6
+      "count": 4
     },
     "unicorn/no-useless-undefined": {
       "count": 2
@@ -40376,7 +40373,7 @@
       "count": 1
     },
     "curly": {
-      "count": 36
+      "count": 31
     },
     "import/consistent-type-specifier-style": {
       "count": 1
