@@ -207,6 +207,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { at: now, purpose: "thread-summary", tokens: undefined },
         { at: now, purpose: "document-question", tokens: 40 },
         { at: now, purpose: "document-catalogue", tokens: 2 },
+        { at: now, purpose: "agent-draft", tokens: 9 },
         { at: now, purpose: "wiki", status: "failed", tokens: undefined },
         // Last month's, and one that ended after the page was asked for.
         { at: month - 1, purpose: "wiki", tokens: 900 },
@@ -220,6 +221,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(usage.others).toStrictEqual([
         { calls: 2, tokens: 42, what: "documents" },
         { calls: 3, tokens: 35, what: "summaries" },
+        { calls: 1, tokens: 9, what: "agents" },
         { calls: 1, what: "wiki" },
       ]);
       // The month's own total is still the agents' replies.
