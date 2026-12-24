@@ -255,7 +255,7 @@ export function proposalView(r: ProposalRow, now: number): ToolProposalView {
 // the person nor the channel.
 export const proposalNote = (p: ToolProposal, dm: boolean): string => {
   if (p.tool === 'create_task') {
-    return dm ? L('core.toolApprovals.taskProposed', { title: p.args.title }) : L('core.toolApprovals.taskProposedInChannel')
+    return dm ? L('shared.toolApprovals.taskProposed', { title: p.args.title }) : L('shared.toolApprovals.taskProposedInChannel')
   }
   return dm
     ? `I can create the closed channel #${p.args.name}, with only you in it. Approve or refuse it below; nothing is created until you approve.`

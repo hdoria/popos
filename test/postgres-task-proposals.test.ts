@@ -443,7 +443,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.say(page, general, `@${agent.handle} note a to-do`)
       );
       await expect(said(general)).resolves.toBe(
-        L("core.toolApprovals.taskProposedInChannel")
+        L("shared.toolApprovals.taskProposedInChannel")
       );
       const theirs = await boss.call<AgentReplyView[]>("agentReplies", {
         conversationId: general,
