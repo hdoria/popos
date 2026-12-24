@@ -525,6 +525,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(all[0]).not.toContain("You sent");
     }, 60_000);
 
+    it("says which service it is using, by the name the team gave it", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const steps: unknown[] = [];
+      const notes = async (): Promise<void> => {
+        const now = await d.reply();
+        steps.push(now?.status === "running" ? (now.step ?? "none") : now);
+      };
+      fake.answers[READ.name] = async () => {
+        await notes();
+        return text("Two issues");
+      };
+      const noting =
+        (next: Step): Step =>
+        async (sent) => {
+          await notes();
+          return await next(sent);
+        };
+      const out = await d.ask([
+        noting(read(PEAR, "made-up by the agent")),
+        noting(list("", "tRACKER")),
+        noting(read()),
+        noting(say("Two are open")),
+      ]);
+      const tracker = { kind: "service", name: "Tracker" };
+      // The fourth is what the person sees while the service itself has the call.
+      expect(steps).toStrictEqual(["none", "none", tracker, tracker, tracker]);
+      expect(out).toMatchObject({ status: "done" });
+      expect(out).not.toHaveProperty("step");
+    }, 60_000);
+
     it("offers nothing without access, no change on read access, and reads nothing undeclared", async () => {
       const fake = await service();
       const s = await server();

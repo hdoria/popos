@@ -1,0 +1,64 @@
+// What a reply still being written is doing, as whoever asked sees it (docs/postgres-agents.md): the kind of thing it
+// went to read, or the connected service it is using. Never what it looked for, or found.
+import { isDeepStrictEqual } from "node:util";
+
+import type { ReadTool } from "../../shared/agent-knowledge-tools";
+import type { ServiceCall } from "../../shared/agent-service-tools";
+import type { ReplyStep } from "../../shared/agents";
+
+const WIKI = { kind: "wiki" } as const;
+const DOCUMENTS = { kind: "documents" } as const;
+const SKILLS = { kind: "skills" } as const;
+const THREADS = { kind: "threads" } as const;
+
+const STEPS: Record<ReadTool, ReplyStep> = {
+  docs_list: DOCUMENTS,
+  docs_read: DOCUMENTS,
+  docs_search: DOCUMENTS,
+  list_skills: SKILLS,
+  read_skill: SKILLS,
+  read_thread: THREADS,
+  search_memories: { kind: "memories" },
+  search_threads: THREADS,
+  wiki_index: WIKI,
+  wiki_read: WIKI,
+  wiki_search: WIKI,
+};
+
+export const readStep = (tool: ReadTool): ReplyStep => STEPS[tool];
+
+// The name comes from the services the round could use: the agent writes the other, and it may be anything. Asking to
+// change something reads nothing.
+export function serviceStep(
+  asked: ServiceCall | undefined,
+  names: readonly string[]
+): ReplyStep | undefined {
+  if (asked === undefined || asked.name === "service_propose") {
+    return undefined;
+  }
+  const wanted = asked.service.toLowerCase();
+  const name = names.find((n) => n.toLowerCase() === wanted);
+  return name === undefined ? undefined : { kind: "service", name };
+}
+
+// The last step of each reply in progress. Never in the database: a reply still running ends with its server.
+export class ReplySteps {
+  private readonly last = new Map<string, ReplyStep>();
+
+  get(replyId: string): ReplyStep | undefined {
+    return this.last.get(replyId);
+  }
+
+  // Whether there is something new to tell whoever asked.
+  went(replyId: string, step: ReplyStep | undefined): boolean {
+    if (step === undefined || isDeepStrictEqual(this.last.get(replyId), step)) {
+      return false;
+    }
+    this.last.set(replyId, step);
+    return true;
+  }
+
+  delete(replyId: string): void {
+    this.last.delete(replyId);
+  }
+}

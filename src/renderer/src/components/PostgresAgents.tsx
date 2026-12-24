@@ -8,7 +8,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_LIMITS } from '../../../shared/agents'
-import type { AgentLook, AgentReplyView, ReplyFailure } from '../../../shared/agents'
+import type { AgentLook, AgentReplyView, ReplyFailure, ReplyStep } from '../../../shared/agents'
 import type { AiChoice } from '../../../shared/ai-providers'
 import { AGENT_EFFORTS } from '../../../shared/effort'
 import type { AgentEffort } from '../../../shared/effort'
@@ -201,10 +201,26 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'account-private': 'ui.postgresAgents.failPrivate'
 }
 
+const STEP_KEYS: Record<Exclude<ReplyStep['kind'], 'service'>, string> = {
+  wiki: 'ui.postgresAgents.stepWiki',
+  documents: 'ui.postgresAgents.stepDocuments',
+  skills: 'ui.postgresAgents.stepSkills',
+  memories: 'ui.postgresAgents.stepMemories',
+  threads: 'ui.postgresAgents.stepThreads'
+}
+
+// What a reply being written is doing. A page open since before an update may not know the step: it is writing.
+function doing(name: string, step?: ReplyStep): string {
+  if (step?.kind === 'service') {
+    return L('ui.postgresAgents.stepService', { name, service: step.name })
+  }
+  return L(step !== undefined && Object.hasOwn(STEP_KEYS, step.kind) ? STEP_KEYS[step.kind] : 'ui.postgresAgents.writing', { name })
+}
+
 // What the line over the field says of one reply, and how it reads.
 function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
   if (r.status === 'pending') return { text: L('ui.postgresAgents.queued', { name }), tone: 'wait' }
-  if (r.status === 'running') return { text: L('ui.postgresAgents.writing', { name }), tone: 'work' }
+  if (r.status === 'running') return { text: doing(name, r.step), tone: 'work' }
   if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
   if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name }), tone: 'fail' }
   return undefined
