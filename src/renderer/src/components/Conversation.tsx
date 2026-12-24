@@ -177,6 +177,7 @@ import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
+import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { useAgentsOff } from '../agents-off'
 import { managesAgents, useAgentAccess } from '../postgres-agents'
@@ -405,7 +406,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
               </button>
             )}
             {dmAgent && !(gone && onPostgres()) && (!agentAccess || managesAgents(false)) && (
-              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openDialog({ kind: 'agent-editor', agentId: dmAgent.id }) : navigate({ kind: 'agent', id: dmAgent.id }))}>
+              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openAgentSettings(dmAgent) : navigate({ kind: 'agent', id: dmAgent.id }))}>
                 <Icon name="gear" size={16} />
               </button>
             )}

@@ -1,6 +1,6 @@
-// The agent editor's role, look and long instructions on PostgreSQL
-// (src/renderer/src/components/AgentIdentityFields.tsx): shown as the server
-// says, and sent only once touched here.
+// What an agent is, edited on its page on PostgreSQL
+// (src/renderer/src/components/AgentProfile.tsx): shown as the server says, and
+// sent only once touched here.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -37,6 +37,9 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 
 let desk: Agent;
 let options: AiOptions;
+let refusal: string | undefined;
+// Answers waiting to be let go, when a test holds them.
+let held: (() => void)[] | undefined;
 let sent: Record<string, unknown>[] = [];
 const port = {
   onmessage: (_message: { data: object }): void => undefined,
@@ -48,10 +51,18 @@ const port = {
     if (asked.method === "updateAgent") {
       sent.push(asked.params);
     }
-    const result = asked.method === "aiOptions" ? options : {};
-    queueMicrotask(() => {
-      port.onmessage({ data: { id: asked.id, result } });
-    });
+    const answer =
+      refusal !== undefined && asked.method === "updateAgent"
+        ? { error: refusal }
+        : { result: asked.method === "aiOptions" ? options : {} };
+    const reply = (): void => {
+      port.onmessage({ data: { id: asked.id, ...answer } });
+    };
+    if (held === undefined) {
+      queueMicrotask(reply);
+    } else {
+      held.push(reply);
+    }
   },
 };
 const arrive = (): void => {
@@ -70,8 +81,9 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { AgentEditor } =
-  await import("../src/renderer/src/components/PostgresAgents");
+const { PostgresAgentPage } =
+  await import("../src/renderer/src/components/PostgresAgentPage");
+const { discardEdits } = await import("../src/renderer/src/agent-edits");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 
@@ -107,13 +119,9 @@ const labelled = (key: string): Element => {
   }
   return found;
 };
-const input = (key: string): Element => {
-  const found = labelled(key).querySelector("input");
-  if (found === null) {
-    throw new Error(`no input in ${key}`);
-  }
-  return found;
-};
+const named = (name: string): Element => find(`[aria-label="${name}"]`);
+const role = (): Element => named(L("ui.pages.role"));
+const valueOf = (field: Element): string | null => field.getAttribute("value");
 const type = async (field: Element, value: string): Promise<void> => {
   // React writes the value itself, so the new one goes in under it.
   field.setAttribute("type", "text");
@@ -129,21 +137,23 @@ const click = async (target: Element): Promise<void> => {
     await Promise.resolve();
   });
 };
-const escape = async (target: Element): Promise<void> => {
-  const pressed = new window.Event("keydown", { bubbles: true });
-  Object.assign(pressed, { key: "Escape" });
-  await act(async () => {
-    target.dispatchEvent(pressed);
-    await Promise.resolve();
-  });
-};
 const pressed = (): (string | null)[] =>
-  [
-    ...document.querySelectorAll('.agent-look__panel [aria-pressed="true"]'),
-  ].map((choice) => choice.getAttribute("aria-label"));
+  [...document.querySelectorAll('.agent-hero__look [aria-pressed="true"]')].map(
+    (choice) => choice.getAttribute("aria-label")
+  );
+const bar = (): Element | null => document.querySelector(".agent-page__save");
+const press = async (key: string): Promise<void> => {
+  const button = [...(bar()?.querySelectorAll("button") ?? [])].find(
+    (b) => b.textContent === L(key)
+  );
+  if (button === undefined) {
+    throw new Error(`no button ${key}`);
+  }
+  await click(button);
+};
 const save = async (): Promise<Record<string, unknown>> => {
-  await click(find(".modal__foot .btn--primary"));
-  const [params] = sent;
+  await press("ui.dialogs.save");
+  const params = sent.at(-1);
   if (params === undefined) {
     throw new Error("nothing was saved");
   }
@@ -162,14 +172,17 @@ const levels = (): (string | null)[] =>
     o.getAttribute("value")
   );
 
-describe("an agent's role, look and instructions in its editor", () => {
+describe("who an agent is and what it does, on its page", () => {
   let root: Root;
-  const open = async (
-    id: string,
-    onClose = vi.fn<() => void>()
-  ): Promise<void> => {
+  const open = async (): Promise<void> => {
     await act(async () => {
-      root.render(<AgentEditor id={id} onClose={onClose} />);
+      root.render(<PostgresAgentPage id="a1" />);
+      await Promise.resolve();
+    });
+  };
+  const leave = async (): Promise<void> => {
+    await act(async () => {
+      root.render(null);
       await Promise.resolve();
     });
   };
@@ -177,38 +190,41 @@ describe("an agent's role, look and instructions in its editor", () => {
   beforeEach(async () => {
     desk = agent();
     options = { accounts: [], default: null, providers: [] };
+    refusal = undefined;
+    held = undefined;
     sent = [];
+    discardEdits("a1");
     await connect(vi.fn<() => void>());
     setAgentAccess({ manage: true, service: "available" });
     root = createRoot(find("#root"));
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
     await act(async () => {
       root.unmount();
       await Promise.resolve();
     });
   });
 
-  it("shows what the server says, and leaves out of a save what was not touched", async () => {
-    await open("a1");
-    expect(input("ui.pages.role").getAttribute("value")).toBe(
-      "Answers suppliers"
-    );
-    expect(labelled("ui.pages.look").textContent).toContain(L("ui.pages.rose"));
-    const params = await save();
-    expect(params).not.toHaveProperty("role");
-    expect(params).not.toHaveProperty("look");
+  it("shows what the server says, with nothing to save, and sends only what was touched", async () => {
+    await open();
+    expect(valueOf(role())).toBe("Answers suppliers");
+    expect(bar()).toBeNull();
+    await type(named(L("ui.pages.name")), " Front desk ");
+    await expect(save()).resolves.toStrictEqual({
+      id: "a1",
+      name: "Front desk",
+    });
+    expect(bar()).toBeNull();
   });
 
   it("sends a cleared role and the chosen look, and offers no picture, which the server would refuse", async () => {
-    await open("a1");
-    await type(input("ui.pages.role"), "");
-    await click(find(".agent-look button"));
+    await open();
+    await type(role(), "");
+    await click(named(L("ui.pages.changeTheLook")));
     expect(document.querySelector("input[type=file]")).toBeNull();
     await click(find(".swatch.c-teal"));
-    await click(find(`[aria-label="${L("ui.pages.felt")}"]`));
+    await click(named(L("ui.pages.felt")));
     const params = await save();
     expect(params).toMatchObject({
       look: { avatar: { id: FACE.id }, avatarFinish: "felt", color: "teal" },
@@ -218,37 +234,16 @@ describe("an agent's role, look and instructions in its editor", () => {
     expect(params.look).not.toHaveProperty("picture");
   });
 
-  it("closes only the look on Esc, then the dialog on the next one", async () => {
-    const close = vi.fn<() => void>();
-    await open("a1", close);
-    await type(input("ui.pages.role"), "Buys");
-    await click(find(".agent-look button"));
-    const focus = vi.spyOn(window.HTMLElement.prototype, "focus");
-    // The page behind the dialog, which closes its own panels on Esc.
-    const behind = vi.fn<() => void>();
-    window.addEventListener("keydown", behind);
-    // A clicked button has no focus in Safari, so the key can come from anywhere.
-    await escape(document.body);
-    expect(document.querySelector(".agent-look__panel")).toBeNull();
-    expect(close).not.toHaveBeenCalled();
-    expect(behind).not.toHaveBeenCalled();
-    window.removeEventListener("keydown", behind);
-    expect(focus).toHaveBeenCalledOnce();
-    expect(input("ui.pages.role").getAttribute("value")).toBe("Buys");
-    await escape(find(".agent-look button"));
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("names each choice and says which one is active", async () => {
-    await open("a1");
-    await click(find(".agent-look button"));
+  it("names each choice of the look and says which one is active", async () => {
+    await open();
+    await click(named(L("ui.pages.changeTheLook")));
     expect(pressed()).toStrictEqual([
       L("ui.pages.rose"),
       L("ui.pages.defaultFace2"),
       L("ui.pages.flat"),
     ]);
     await click(find(".swatch.c-teal"));
-    await click(find(`[aria-label="${L("ui.pages.felt")}"]`));
+    await click(named(L("ui.pages.felt")));
     expect(pressed()).toStrictEqual([
       L("ui.pages.teal"),
       L("ui.pages.defaultFace2"),
@@ -256,9 +251,67 @@ describe("an agent's role, look and instructions in its editor", () => {
     ]);
   });
 
+  it("keeps what was typed while the page is left, until it is discarded", async () => {
+    await open();
+    await type(role(), "Buys");
+    await leave();
+    await open();
+    expect(valueOf(role())).toBe("Buys");
+    expect(bar()?.textContent).toContain(L("ui.agentPage.unsaved"));
+    await press("ui.teams.discard");
+    expect(valueOf(role())).toBe("Answers suppliers");
+    expect(bar()).toBeNull();
+    expect(sent).toStrictEqual([]);
+  });
+
+  it("asks for a name before sending, and says why the server refused, keeping what was typed", async () => {
+    await open();
+    await type(named(L("ui.pages.name")), " ");
+    await press("ui.dialogs.save");
+    expect(sent).toStrictEqual([]);
+    expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe(
+      L("ui.postgresAgents.nameNeeded")
+    );
+    refusal = "Taken";
+    await type(named(L("ui.pages.name")), "Ana");
+    expect(bar()?.querySelector('[role="alert"]')).toBeNull();
+    await press("ui.dialogs.save");
+    expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe("Taken");
+    expect(valueOf(named(L("ui.pages.name")))).toBe("Ana");
+  });
+
+  it("says why a save was refused even if more was typed meanwhile", async () => {
+    await open();
+    refusal = "Taken";
+    held = [];
+    await type(role(), "Buys");
+    await press("ui.dialogs.save");
+    await type(role(), "Buys paper");
+    await act(async () => {
+      for (const answer of held ?? []) {
+        answer();
+      }
+      await Promise.resolve();
+    });
+    expect(bar()?.querySelector('[role="alert"]')?.textContent).toBe("Taken");
+    expect(valueOf(role())).toBe("Buys paper");
+  });
+
+  it("shows an archived agent as it is, with nothing to change", async () => {
+    await open();
+    await type(role(), "Buys");
+    await leave();
+    desk = { ...desk, archived: true };
+    await open();
+    expect(valueOf(role())).toBe("Answers suppliers");
+    expect(role().hasAttribute("disabled")).toBeTruthy();
+    expect(find("fieldset").hasAttribute("disabled")).toBeTruthy();
+    expect(bar()).toBeNull();
+  });
+
   it("takes instructions up to the server's limit and says when they are long", async () => {
     desk = agent("x".repeat(40_000));
-    await open("a1");
+    await open();
     expect(find("textarea").getAttribute("maxLength")).toBe(
       String(AGENT_LIMITS.instructions)
     );
@@ -268,7 +321,7 @@ describe("an agent's role, look and instructions in its editor", () => {
   it("offers the efforts the model takes and sends the one picked", async () => {
     using(AI_CATALOG.anthropic.models[0].id, "anthropic");
     desk = { ...agent(), effort: "medium" };
-    await open("a1");
+    await open();
     expect(levels()).toStrictEqual(["low", "medium", "high"]);
     expect(labelled("ui.agentEffort.label").textContent).toContain(
       L("ui.agentEffort.hint")
@@ -292,7 +345,7 @@ describe("an agent's role, look and instructions in its editor", () => {
   it("says when the model takes less than the agent asks, and leaves the agent's choice alone", async () => {
     using("glm-5.4", "zai");
     desk = { ...agent(), effort: "medium" };
-    await open("a1");
+    await open();
     // Low stays there to be picked, since it isn't what the agent has.
     expect(levels()).toStrictEqual(["low", "medium", "high"]);
     expect(labelled("ui.agentEffort.label").textContent).toContain(
@@ -301,19 +354,17 @@ describe("an agent's role, look and instructions in its editor", () => {
     expect(labelled("ui.agentEffort.label").textContent).toContain(
       L("ui.agentEffort.less", { asked: "Médio", used: "Baixo" })
     );
+    await type(role(), "Buys");
     await expect(save()).resolves.not.toHaveProperty("effort");
   });
 
   it("offers nothing to pick in a model that takes no effort, and says so only when it matters", async () => {
     using("deepseek-flash", "deepseek");
-    await open("a1");
+    await open();
     expect(document.body.textContent).not.toContain(L("ui.agentEffort.label"));
-    await act(async () => {
-      root.render(null);
-      await Promise.resolve();
-    });
+    await leave();
     desk = { ...agent(), effort: "high" };
-    await open("a1");
+    await open();
     expect(document.body.textContent).toContain(
       L("ui.agentEffort.none", { model: "DeepSeek Flash" })
     );
