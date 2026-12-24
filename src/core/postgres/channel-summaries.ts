@@ -16,7 +16,6 @@ import type { AiServices, AiSource } from './ai-services'
 import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
-import { database } from './message-store'
 import type { ReplyTurn } from './openai-responses'
 import { historyLimit } from './opening'
 import { NAME_LOCK } from './person-names'
@@ -200,8 +199,8 @@ export class ChannelSummaries {
         throw new Refusal(L('core.dmSummary.sourceChanged'))
       }
       const values = { ...origin(channel, draft), body: text.trim(), updatedAt: Math.max(Date.now(), (expectedAt ?? 0) + 1) }
-      await database(drizzleOn(c).insert(summaries).values({ channelId: id, ...values })
-        .onConflictDoUpdate({ target: summaries.channelId, set: values }))
+      await drizzleOn(c).insert(summaries).values({ channelId: id, ...values })
+        .onConflictDoUpdate({ target: summaries.channelId, set: values })
       return {
         text: values.body, updatedAt: values.updatedAt, until: values.until, canEdit: true,
         ...(values.coveredIds ? { coveredIds: values.coveredIds } : {})

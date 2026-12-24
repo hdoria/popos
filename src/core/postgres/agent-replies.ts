@@ -89,7 +89,6 @@ import { actionNote, availableServices, mayAct, offerServices, readFrom, stillGr
 import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { drizzleOn } from './drizzle'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
-import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
@@ -377,12 +376,10 @@ export class AgentReplies implements ChatAgents {
       const agent = await activeAgent(c, await soleActivePin(c, conv.members))
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
-    const candidates = await database(
-      drizzleOn(c)
-        .select({ id: agents.id, handle: agents.handle })
-        .from(agents)
-        .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
-    )
+    const candidates = await drizzleOn(c)
+      .select({ id: agents.id, handle: agents.handle })
+      .from(agents)
+      .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
     const seen = agentsMentioned(handles, candidates.filter((a) => seesAgent(s.person, [], a.id)))
     if (seen.length > this.limits.mentions) refuseAgent('limit')
     return seen

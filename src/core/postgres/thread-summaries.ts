@@ -16,7 +16,7 @@ import type { AiServices, AiSource } from './ai-services'
 import { aiServices, refuseUnanswered, serviceOrRefuse } from './ai-services'
 import { drizzleOn } from './drizzle'
 import { accessNow } from './member-access'
-import { database, storedMessage } from './message-store'
+import { storedMessage } from './message-store'
 import type { ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import { NAME_LOCK } from './person-names'
@@ -160,11 +160,11 @@ export class ThreadSummaries {
       const thread = await reach(c, actorId, rootId, !!draft, generated?.askedAt)
       if ((thread.root.version ?? 0) !== expectedAt) throw new Refusal(L('core.dmSummary.changed'))
       if (draft && !isDeepStrictEqual(draft, await context(c, rootId, thread, draft.lastSeq))) return denied()
-      await database(drizzleOn(c).update(messages).set({
+      await drizzleOn(c).update(messages).set({
         threadSummary: text.trim(), threadSummaryAt: Math.max(Date.now(), (thread.root.version ?? 0) + 1),
         threadSummaryUntil: draft?.until ?? thread.root.until ?? 0,
         ...(draft ? { threadSummaryThrough: draft.throughId } : {})
-      }).where(eq(messages.id, rootId)))
+      }).where(eq(messages.id, rootId))
       return { conversationId: thread.conversationId }
     })
     try {
