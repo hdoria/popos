@@ -136,7 +136,7 @@ A imagem passou para o Debian 13 (trixie), o primeiro cujo `setpriv` tem Landloc
 
 ## O que o workspace da conta manda
 
-O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração. No Grok, a configuração do time não é buscada ([acima](#o-isolamento)), e o que o serviço da xAI diz não leva o programa a outro endereço.
+O workspace de uma conta de empresa pode mandar configuração ao programa. Ela vence as opções do servidor. No ChatGPT, a conta cujo workspace manda algo é recusada. No Claude, contas de empresa são aceitas, com ou sem configuração. No Grok, a configuração do time não é buscada ([acima](#o-isolamento)), e o que o serviço da xAI diz não leva o programa a um endereço de fora ([No Grok](#no-grok)).
 
 ### No ChatGPT
 
@@ -204,7 +204,7 @@ O Grok respeita um proxy, então sai pelo mesmo tipo de saída do Codex (`outlet
 | `auth.x.ai`               | Entrar e renovar a entrada                 |
 | `cli-chat-proxy.grok.com` | A conta, a lista de modelos e as perguntas |
 
-A página em que a pessoa entra (`accounts.x.ai`) abre no navegador dela, não no programa. O resto é recusado, inclusive outros nomes da xAI, e com isso o envio a `code.grok.com` não acontece. Um modelo cujo endereço está fora da lista não responde, e nada sai para ele. Se a xAI passar um modelo a outro nome, ele precisa entrar em `ITS_NAMES` (`grok-round.ts`). A lista de ferramentas do PopOS fica nesta máquina (`127.0.0.1`), e o programa a lê sem o proxy.
+A página em que a pessoa entra (`accounts.x.ai`) abre no navegador dela, não no programa. O resto é recusado, inclusive outros nomes da xAI, e com isso o envio a `code.grok.com` não acontece. Um modelo cujo endereço está fora da lista não responde, e nada sai para ele. Se a xAI passar um modelo a outro nome, ele precisa entrar em `ITS_NAMES` (`grok-round.ts`). A lista de ferramentas do PopOS fica nesta máquina (`127.0.0.1`), e o programa a lê sem o proxy. Por isso, um modelo cujo endereço fosse esse chegaria ao que escuta dentro do contêiner do servidor, e nada sairia da máquina.
 
 A prova com o programa oficial faz as mesmas chamadas com a saída e sem ela. Como no Codex, o proxy é uma opção que o programa segue, e não uma regra do kernel.
 
