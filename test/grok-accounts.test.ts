@@ -32,7 +32,7 @@ import {
 import { programs, unconfined } from "./helpers/fake-claude";
 import { Person } from "./helpers/fake-codex";
 import type { FakeSignIn } from "./helpers/fake-codex";
-import { fakeGrok, GROK_CODE, GROK_PAGE } from "./helpers/fake-grok";
+import { fakeGrok, GROK_CODE, GROK_PAGE, keptIn } from "./helpers/fake-grok";
 import type {
   FakeGrok,
   FakeGrokAnswer,
@@ -604,7 +604,7 @@ describe.runIf(unix)("a call to Grok", () => {
     ["cut", (whole: string) => whole.slice(0, -20)],
     ["no words of its own", () => "\0\0\0\0"],
     ["a record of nobody", () => "{ }"],
-    ["a list", () => "[]"],
+    ["a list", () => "[null]"],
     [
       "nothing to renew it with",
       (whole: string) => whole.replace("refresh_token", "other"),
@@ -705,7 +705,7 @@ describe.runIf(unix)("the sign-in of a call to Grok that is stopped", () => {
     gate.open();
     const file = path.join(inForce(folderOf(ONE)), "auth.json");
     await vi.waitFor(() => {
-      expect(readFileSync(file, "utf-8")).toContain("one renewed");
+      expect(keptIn(readFileSync(file, "utf-8"))).toBe("one renewed");
     });
     respond = ({ account }) => ({ text: `from ${account}` });
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
@@ -742,7 +742,7 @@ describe.runIf(unix)("the sign-in of a call to Grok that is stopped", () => {
       gate.open();
       const file = path.join(inForce(folderOf(ONE)), "auth.json");
       await vi.waitFor(() => {
-        expect(readFileSync(file, "utf-8")).toContain("one renewed");
+        expect(keptIn(readFileSync(file, "utf-8"))).toBe("one renewed");
       });
     }
   );

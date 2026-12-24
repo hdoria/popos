@@ -177,6 +177,10 @@ export interface FakeGrok {
   close: () => void;
 }
 
+// Whom the file it keeps a sign-in in is of, or the whole of any other.
+export const keptIn = (text: string): string =>
+  /"key":"(?<name>[^"]*)"/u.exec(text)?.groups?.name ?? text;
+
 const isCall = (v: unknown): v is FakeGrokCall =>
   isRecord(v) && Array.isArray(v.prompt) && isRecord(v.files);
 
