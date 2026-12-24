@@ -1,8 +1,9 @@
-import { expect, it } from 'vitest'
+import { expect, it, test } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
 import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
+import { ANY_DESTINATION } from '../src/shared/destinations'
 import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
 const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
@@ -71,14 +72,14 @@ it('keeps the file without text if a parser fails and never forwards the server 
   expect(JSON.parse(await inspect('example.pdf', bytes))).toEqual([['TUCANO_LOCALE'], [], 'example'])
 })
 
-it('gives the isolated worker only the URL and returns only the page title and text', async () => {
+it('gives the isolated worker only the URL and where it may go, and returns only the page title and text', async () => {
   const read = linkReader(worker(`
     import { parentPort, workerData } from 'node:worker_threads'
     const text = JSON.stringify([workerData, Object.keys(process.env), process.execArgv])
     parentPort.postMessage({ title: 'Example', text, details: 'internal' })
   `))
   const url = 'https://example.com/page?q=1'
-  expect(await read(url)).toEqual({ title: 'Example', text: JSON.stringify([{ url }, ['TUCANO_LOCALE'], []]) })
+  expect(await read(url, ANY_DESTINATION)).toEqual({ title: 'Example', text: JSON.stringify([{ url, destinations: ANY_DESTINATION }, ['TUCANO_LOCALE'], []]) })
 })
 
 it('discards failed or malformed link results without forwarding worker errors', async () => {
@@ -91,9 +92,21 @@ it('discards failed or malformed link results without forwarding worker errors',
     'invalid-worker-path', worker("throw Error('internal')"), worker('process.exit(1)'),
     reply('file text'), reply({ title: 'Example' }), reply({ title: 42, text: 'body' }), reply({ title: 'Example', text: 42 })
   ]) {
-    expect(await linkReader(entry)(url)).toBeUndefined()
+    expect(await linkReader(entry)(url, ANY_DESTINATION)).toBeUndefined()
   }
   expect(await documentReader(reply({ title: 'Example', text: 'body' }))('example.pdf', bytes)).toBe('')
+})
+
+const replying = (value: unknown) => linkReader(worker(`
+  import { parentPort } from 'node:worker_threads'
+  parentPort.postMessage(${JSON.stringify(value)})
+`))
+
+test('says where the page reader was stopped, and nothing else of it', async () => {
+  const url = 'https://example.com/'
+  const stopped = replying({ blocked: 'other.example', details: 'internal' })
+  await expect(stopped(url, ANY_DESTINATION)).resolves.toStrictEqual({ blocked: 'other.example' })
+  await expect(replying({ blocked: 42 })(url, ANY_DESTINATION)).resolves.toBeUndefined()
 })
 
 it('limits each link reader to two workers and frees their slots after a timeout', async () => {
@@ -103,9 +116,9 @@ it('limits each link reader to two workers and frees their slots after a timeout
     parentPort.postMessage({ title: 'Example', text: 'Body' })
   `))
   const url = 'https://example.com/'
-  const pending = [stalled(url), stalled(url)]
-  await expect(stalled(url)).rejects.toBeInstanceOf(Refusal)
-  expect(await other(url)).toEqual({ title: 'Example', text: 'Body' })
+  const pending = [stalled(url, ANY_DESTINATION), stalled(url, ANY_DESTINATION)]
+  await expect(stalled(url, ANY_DESTINATION)).rejects.toBeInstanceOf(Refusal)
+  expect(await other(url, ANY_DESTINATION)).toEqual({ title: 'Example', text: 'Body' })
   expect(await Promise.all(pending)).toEqual([undefined, undefined])
-  expect(await stalled(url)).toBeUndefined()
+  expect(await stalled(url, ANY_DESTINATION)).toBeUndefined()
 })

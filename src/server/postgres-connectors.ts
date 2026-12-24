@@ -84,6 +84,11 @@ export function serveConnectors(
     await connectors.setAccess(actorId, p);
     pages.connectionsChanged();
   });
+  on("setDestinations", async (actorId, p) => {
+    const saved = await connectors.setDestinations(actorId, p);
+    pages.connectionsChanged();
+    return saved;
+  });
 }
 
 const page = (title: string, text: string, brand: PageBrand): string =>

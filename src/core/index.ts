@@ -4891,6 +4891,7 @@ const api: Handlers = {
   removeConnection: postgresOnly,
   connectionTools: postgresOnly,
   setConnectionAccess: postgresOnly,
+  setDestinations: postgresOnly,
   effectiveAccess: postgresOnly,
   setMyTheme: postgresOnly,
   setMySkin: postgresOnly,

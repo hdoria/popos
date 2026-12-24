@@ -387,6 +387,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   removeConnection: { id: 's' },
   connectionTools: { id: 's' },
   setConnectionAccess: { id: 's', agentId: 's', level: '[none,read,write]' },
+  setDestinations: { restricted: 'b', domains: 'S', revision: 'n' },
   setMyTheme: { theme: '[system,light,dark]' },
   setMySkin: { skin: `[${SKINS.join(',')}]` },
   setMyLanguage: { language: 's' },

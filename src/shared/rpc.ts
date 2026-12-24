@@ -6,6 +6,7 @@ import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { DestinationRules } from './destinations'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
@@ -535,6 +536,8 @@ export interface Api {
   removeConnection: (p: { id: string }) => void
   connectionTools: (p: { id: string }) => ConnectionTool[]
   setConnectionAccess: (p: { id: string; agentId: string; level: ConnectionLevel }) => void
+  // Where agents may reach (docs/postgres-destinations.md). Answers what was kept; revision: the one the person changed.
+  setDestinations: (p: { restricted: boolean; domains: string[]; revision: number }) => DestinationRules
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices
