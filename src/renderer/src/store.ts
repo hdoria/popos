@@ -84,7 +84,7 @@ import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, setAgent
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
-import type { MiniApp } from '../../shared/types'
+import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
 export * from '../../shared/types'
@@ -1453,6 +1453,11 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
 // Documents waiting for my yes and dates found in them: they count on my own too, where there is no "Pra você".
 export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
 export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0) + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
+// The messages "For you" with nothing to decide: apart from the count above, which only what waits on me raises. One in
+// the thread open beside its conversation is being read.
+export const noticesToRead = (s: Pick<State, 'inbox' | 'conversations' | 'view' | 'panel'>): InboxNotice[] =>
+  (s.inbox.notices ?? []).filter((n) => s.conversations.some((c) => c.id === n.conversationId) &&
+    !(s.panel?.kind === 'thread' && s.panel.id === n.threadId && s.view?.kind === 'conversation' && s.view.id === n.conversationId))
 
 export function conversationTitle(s: State, c: Conversation): string {
   // Between two people, it is called by the other one's name.
@@ -2221,6 +2226,19 @@ export async function joinedNoticeSeen(personId: string): Promise<void> {
   // Remove just this arrival, even if the person left and joined again during the call.
   if (opening !== historyOpening || !shown) return
   set(s => ({ ...s, inbox: { ...s.inbox, joined: s.inbox.joined?.filter(j => j.personId !== personId || j.at !== shown.at) } }))
+}
+// These messages "For you" are read, on every device of mine. They leave the page once the server has it.
+export async function readNotices(ids: string[]): Promise<void> {
+  if (ids.length === 0 || !serves('readNotices', 'inbox')) {
+    return
+  }
+  const opening = historyOpening
+  await call('readNotices', { ids })
+  if (opening !== historyOpening) {
+    return
+  }
+  const read = new Set(ids)
+  set((s) => (s.inbox.notices === undefined ? s : { ...s, inbox: { ...s.inbox, notices: s.inbox.notices.filter((n) => !read.has(n.id)) } }))
 }
 // Who may invite here: an admin, on a server (a desktop alone has no one to invite in).
 export const canInvite = (s: Pick<State, 'people' | 'you'>): boolean => windowless() && amAdmin(s) && serves('createInvite', 'listInvites')

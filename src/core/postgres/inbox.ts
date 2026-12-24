@@ -10,6 +10,7 @@ import { permissionsIn, shareAdministration } from './administration'
 import { ownerIdIn, presentPerson } from './agents'
 import type { PostgresDocuments } from './documents'
 import { drizzleOn } from './drizzle'
+import { noticesFor } from './notices-to-read'
 import { sees } from './opening'
 import { agentQuestions, agentReplies, agents, conversationPeople, conversations, invites, messages, people, toolApprovals } from './schema'
 import { proposalOfRow } from './tool-approvals'
@@ -49,6 +50,10 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
       .orderBy(desc(invites.usedAt), people.id).limit(200)
     if (joined.length) {
       inbox.joined = joined.map(({ personId, at }) => ({ personId, at: at! }))
+    }
+    const notices = await noticesFor(c, me)
+    if (notices.length > 0) {
+      inbox.notices = notices
     }
     const ids = [...questions, ...proposals].map((q) => q.replyId)
     if (!ids.length) return { inbox, admin }

@@ -1,0 +1,673 @@
+// What a person has to read "For you" on PostgreSQL (src/core/postgres/notices.ts): whom a channel message calls, who
+// follows a thread, what reading it on one device does on the others, and that it is gone with the conversation. It
+// starts a real PostgreSQL server in Docker, so it runs only with POSTGRES_PROOF=1. No AI service is involved: the hooks
+// agents plug in through are the test's own.
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import type { AgentGate, ChatDelivery } from "../src/core/postgres/chat";
+import { PostgresChat } from "../src/core/postgres/chat";
+import { inboxFor } from "../src/core/postgres/inbox";
+import { readNotices } from "../src/core/postgres/notices-to-read";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresChatPages } from "../src/server/postgres-chat";
+import { INBOX_NOTICES } from "../src/shared/inbox-notices";
+import type { Snapshot } from "../src/shared/rpc";
+import type { Inbox, InboxNotice, Message } from "../src/shared/types";
+import type { Page } from "./helpers/postgres-page";
+import { openPage, waitFor } from "./helpers/postgres-page";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+
+const PROOF = process.env.POSTGRES_PROOF === "1";
+const LOCAL = "http://127.0.0.1";
+const COUNT_ROWS = "SELECT 1 FROM message_notices WHERE person_id = $1";
+const NAMES = [
+  "Ana",
+  "Bia",
+  "Caio",
+  "Davi",
+  "Elis",
+  "Fabio",
+  "Gil",
+  "Hana",
+  "Igor",
+  "Julia",
+  "Kim",
+  "Lara",
+  "Mel",
+  "Nina",
+  "Otto",
+  "Pia",
+  "Quim",
+  "Rui",
+  "Sol",
+  "Tom",
+  "Uma",
+  "Vera",
+  "Will",
+  "Xena",
+  "Yara",
+  "Zeca",
+];
+
+// How many times a page was told to read the inbox again.
+const hints = (page: Page): number =>
+  page.events().filter((e) => e.type === "inbox").length;
+
+describe.skipIf(!PROOF)("messages to read on PostgreSQL", () => {
+  let root = "";
+  let alpha: ProofInstallation;
+  // The migration credentials, for looking from outside the application.
+  let sql: Pool;
+  let pool: Pool;
+  let n = 0;
+
+  const heard: ChatDelivery[] = [];
+  let chat: PostgresChat;
+
+  interface Someone {
+    id: string;
+    // What calls them in a message.
+    at: string;
+  }
+
+  // A member with a name of their own, so "@name" is nobody else.
+  const newcomer = async (
+    role: "member" | "admin" = "member"
+  ): Promise<Someone> => {
+    const name = `${NAMES[n % NAMES.length]}${(n += 1)}`;
+    const { code } = await new PostgresAdministration(pool).createInvite(
+      FIXTURE.owner,
+      { role }
+    );
+    const out = await new PostgresPeople(pool).join(code, name);
+    if ("error" in out) {
+      throw new Error(out.error);
+    }
+    return { id: out.person.id, at: `@${name.toLowerCase()}` };
+  };
+
+  // A channel of its own for each test: closed with these people in it, or open to everyone.
+  const room = async (people: Someone[] | null): Promise<string> => {
+    const id = `conversation-notices-${(n += 1)}`;
+    await sql.query(
+      `INSERT INTO conversations (id, kind, name, created_by, created_at) VALUES ($1, 'channel', $1, $2, $3)`,
+      [id, FIXTURE.owner, Date.now()]
+    );
+    if (people) {
+      await chat.setChannelPeople(
+        { id: FIXTURE.owner },
+        { id, people: people.map((p) => p.id) }
+      );
+    }
+    await quiet();
+    return id;
+  };
+
+  // Every event so far went out, and counts for nothing below.
+  const quiet = async (): Promise<void> => {
+    await chat.idle();
+    heard.length = 0;
+  };
+
+  const say = async (
+    who: Someone,
+    conversationId: string,
+    text: string,
+    threadId?: string
+  ): Promise<Message> => {
+    const m = await chat.sendMessage(
+      { id: who.id },
+      { conversationId, text, ...(threadId === undefined ? {} : { threadId }) }
+    );
+    await chat.idle();
+    if (!m) {
+      throw new Error("Not written");
+    }
+    return m;
+  };
+  const gate: AgentGate = {
+    allowed: async () => true,
+    written: async () => {},
+  };
+  const answer = async (
+    conversationId: string,
+    text: string,
+    threadId?: string,
+    notify?: string[]
+  ): Promise<Message> => {
+    const m = await chat.agentMessage(
+      {
+        conversationId,
+        agentId: "agent-1",
+        text,
+        ...(threadId === undefined ? {} : { threadId }),
+      },
+      { ...gate, ...(notify ? { notify: new Set(notify) } : {}) }
+    );
+    await chat.idle();
+    if (!m) {
+      throw new Error("Not written");
+    }
+    return m;
+  };
+
+  const toRead = async (who: Someone): Promise<InboxNotice[]> => {
+    const { notices = [] } = await inboxFor(
+      pool,
+      { waitingFor: async () => [], datesFor: async () => [] },
+      who.id
+    );
+    return notices;
+  };
+  const said = async (who: Someone): Promise<string[]> => {
+    const all = await toRead(who);
+    return all.map((x) => `${x.why} ${x.text}`);
+  };
+  const kept = async (who: Someone): Promise<number | null> => {
+    const { rowCount } = await sql.query(COUNT_ROWS, [who.id]);
+    return rowCount;
+  };
+  const told = (): string[] =>
+    heard
+      .filter((d) => d.event.type === "inbox")
+      .map((d) => d.to)
+      .toSorted();
+  const owner: Someone = { id: FIXTURE.owner, at: "" };
+
+  beforeAll(async () => {
+    process.env.TUCANO_LOCALE = "en";
+    root = path.join(mkdtempSync(path.join(tmpdir(), "pg-notices-")), "proof");
+    mkdirSync(root);
+    await prepareProof(root);
+    const [installation] = loadProof(root, ["alpha"]);
+    if (!installation) {
+      throw new Error("No installation");
+    }
+    alpha = installation;
+    sql = new Pool(connection(alpha, "admin"));
+    sql.on("error", () => {});
+    pool = await startInstallation(alpha);
+    chat = new PostgresChat(pool, {
+      revocations: revocationsOf(alpha),
+      deliver: (out) => {
+        heard.push(...out);
+      },
+      agents: {
+        service: () => "unavailable",
+        sent: async () => {},
+        committed: () => {},
+      },
+    });
+  }, 300_000);
+
+  afterAll(async () => {
+    await pool?.end().catch(() => {});
+    await sql?.end().catch(() => {});
+    if (root && existsSync(path.join(root, "proof.json"))) {
+      await cleanProof(root);
+    }
+    if (root) {
+      discardRevocations(defaultRevocations(root));
+    }
+  }, 120_000);
+
+  it("tells whoever a channel message calls by name, and no one else", async () => {
+    const [ana, bia, caio] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const id = await room([ana, bia, caio]);
+    const m = await say(
+      ana,
+      id,
+      `${bia.at}, can you look?  \n\n Thanks. ${ana.at}`
+    );
+    await expect(toRead(bia)).resolves.toStrictEqual([
+      {
+        id: m.id,
+        conversationId: id,
+        author: { kind: "person", id: ana.id },
+        why: "mention",
+        text: `${bia.at}, can you look? Thanks. ${ana.at}`,
+        at: m.at,
+      },
+    ]);
+    // Not whoever wrote it, even naming themselves, and not the others in the channel.
+    await expect(toRead(ana)).resolves.toStrictEqual([]);
+    await expect(toRead(caio)).resolves.toStrictEqual([]);
+    expect(told()).toStrictEqual([bia.id]);
+  });
+
+  it("calls no one with a name inside code, a name an agent answers by, or one two people share", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    await say(ana, id, `the log says \`${bia.at}\``);
+    await sql.query(
+      `INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, $1, $2, 1, 1)`,
+      [`agent-${bia.at.slice(1)}`, bia.at.slice(1)]
+    );
+    await say(ana, id, `${bia.at}, sum this up`);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    // Deleted, the agent's name is the person's again.
+    await sql.query(`UPDATE agents SET archived_at = 2 WHERE handle = $1`, [
+      bia.at.slice(1),
+    ]);
+    await say(ana, id, `${bia.at}, now you`);
+    await expect(said(bia)).resolves.toStrictEqual([
+      `mention ${bia.at}, now you`,
+    ]);
+  });
+
+  it("tells whoever follows a thread of each answer in it: who began it, who wrote in it and who was called there", async () => {
+    const [ana, bia, caio, davi] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const id = await room([ana, bia, caio, davi]);
+    const start = await say(ana, id, `shall we? ${davi.at}`);
+    await say(bia, id, "yes", start.id);
+    await quiet();
+    const reply = await say(caio, id, "me too", start.id);
+    expect(told()).toStrictEqual([ana.id, bia.id, davi.id].toSorted());
+    await expect(toRead(bia)).resolves.toStrictEqual([
+      {
+        id: reply.id,
+        conversationId: id,
+        threadId: start.id,
+        author: { kind: "person", id: caio.id },
+        why: "reply",
+        text: "me too",
+        at: reply.at,
+      },
+    ]);
+    await expect(said(ana)).resolves.toStrictEqual([
+      "reply me too",
+      "reply yes",
+    ]);
+    await expect(said(davi)).resolves.toStrictEqual([
+      "reply me too",
+      "reply yes",
+      `mention shall we? ${davi.at}`,
+    ]);
+    // Whoever wrote the last one is told of the next; the owner, who reads the channel and follows nothing, of none.
+    await say(ana, id, "settled", start.id);
+    await expect(said(caio)).resolves.toStrictEqual(["reply settled"]);
+    await expect(toRead(owner)).resolves.not.toContainEqual(
+      expect.objectContaining({ conversationId: id })
+    );
+  });
+
+  it("says once that a message both calls someone and answers in their thread", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const start = await say(ana, id, "anyone?");
+    await say(bia, id, `${ana.at}, me`, start.id);
+    await expect(said(ana)).resolves.toStrictEqual([`mention ${ana.at}, me`]);
+    expect(told()).toStrictEqual([ana.id]);
+  });
+
+  it("counts an agent's answer like anyone's, but a routine's only for whoever watches it", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const start = await say(ana, id, "how many?");
+    await say(bia, id, "I want to know too", start.id);
+    await answer(id, "forty", start.id);
+    await expect(said(bia)).resolves.toStrictEqual(["reply forty"]);
+    await answer(id, "forty one", start.id, [ana.id]);
+    await expect(said(bia)).resolves.toStrictEqual(["reply forty"]);
+    await expect(said(ana)).resolves.toStrictEqual([
+      "reply forty one",
+      "reply forty",
+      "reply I want to know too",
+    ]);
+  });
+
+  it("says nothing of a message outside threads to whoever has the channel open, who follows its thread all the same", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    await chat.view({ id: bia.id }, id);
+    await quiet();
+    const start = await say(ana, id, `${bia.at}, look`);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    expect(told()).toStrictEqual([]);
+    // An open channel shows only that a thread grew: what was said in it waits.
+    await say(ana, id, "and this", start.id);
+    await expect(said(bia)).resolves.toStrictEqual(["reply and this"]);
+    chat.unview({ id: bia.id }, id);
+  });
+
+  it("leaves a direct conversation to its own count", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = `conversation-notices-pair-${(n += 1)}`;
+    await sql.query(
+      `INSERT INTO conversations (id, kind, name, closed, pair, created_by, created_at) VALUES ($1, 'channel', $1, true, true, $2, 1)`,
+      [id, ana.id]
+    );
+    await sql.query(
+      "INSERT INTO conversation_people (conversation_id, person_id, joined_at) SELECT $1, unnest($2::text[]), 1",
+      [id, [ana.id, bia.id]]
+    );
+    await say(ana, id, `${bia.at}, hi`);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    const { rowCount } = await sql.query(
+      "SELECT 1 FROM unread u JOIN messages m ON m.id = u.message_id WHERE m.conversation_id = $1",
+      [id]
+    );
+    expect(rowCount).toBe(1);
+  });
+
+  it("opening the channel reads what called me there, not what was said in its threads", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const [id, other] = [await room([ana, bia]), await room([ana, bia])];
+    const start = await say(ana, id, `${bia.at}, one`);
+    await say(ana, id, `${bia.at}, two`, start.id);
+    await say(ana, other, `${bia.at}, elsewhere`);
+    await quiet();
+    await chat.markRead({ id: bia.id }, { conversationId: id });
+    await chat.idle();
+    await expect(said(bia)).resolves.toStrictEqual([
+      `mention ${bia.at}, elsewhere`,
+      `mention ${bia.at}, two`,
+    ]);
+    // Every device of theirs hears it, once: opening it again changes nothing.
+    expect(told()).toStrictEqual([bia.id]);
+    await chat.markRead({ id: bia.id }, { conversationId: id });
+    await chat.idle();
+    expect(told()).toStrictEqual([bia.id]);
+  });
+
+  it("marks as read only what is mine, and says whether anything changed", async () => {
+    const [ana, bia, caio] = [
+      await newcomer(),
+      await newcomer(),
+      await newcomer(),
+    ];
+    const id = await room([ana, bia, caio]);
+    const m = await say(ana, id, `${bia.at} ${caio.at}`);
+    await expect(
+      readNotices(pool, caio.id, ["no-such-message"], 10)
+    ).resolves.toBeFalsy();
+    await expect(readNotices(pool, ana.id, [m.id], 10)).resolves.toBeFalsy();
+    await expect(readNotices(pool, caio.id, [], 10)).resolves.toBeFalsy();
+    await expect(toRead(bia)).resolves.toHaveLength(1);
+    await expect(
+      readNotices(pool, bia.id, [m.id, m.id], 10)
+    ).resolves.toBeTruthy();
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await expect(toRead(caio)).resolves.toHaveLength(1);
+    await expect(readNotices(pool, bia.id, [m.id], 11)).resolves.toBeFalsy();
+  });
+
+  it("refuses what is no list of messages, and anyone without access", async () => {
+    const ana = await newcomer();
+    const wrong: unknown[] = [
+      undefined,
+      null,
+      "x",
+      [1],
+      [""],
+      ["a\0b"],
+      ["x".repeat(129)],
+      Array.from({ length: INBOX_NOTICES + 1 }, (_, i) => String(i)),
+    ];
+    await Promise.all(
+      wrong.map(async (ids) => {
+        await expect(readNotices(pool, ana.id, ids, 1)).rejects.toMatchObject({
+          code: "invalid",
+        });
+      })
+    );
+    await expect(readNotices(pool, "nobody", ["x"], 1)).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+    await new PostgresAdministration(pool).suspendPerson(FIXTURE.owner, ana.id);
+    await expect(readNotices(pool, ana.id, ["x"], 1)).rejects.toMatchObject({
+      code: "not-allowed",
+    });
+  });
+
+  it("is gone, words and all, with the conversation, and says nothing of what comes after", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const start = await say(ana, id, `${bia.at}, a secret`);
+    await expect(toRead(bia)).resolves.toHaveLength(1);
+    await chat.setChannelPeople(
+      { id: FIXTURE.owner },
+      { id, people: [ana.id] }
+    );
+    await quiet();
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await say(ana, id, `${bia.at}, another`, start.id);
+    expect(told()).toStrictEqual([]);
+    await expect(kept(bia)).resolves.toBe(1);
+  });
+
+  it("is gone too when the channel is no longer among the ones a person may see", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room(null);
+    await say(ana, id, `${bia.at}, a plan`);
+    await expect(toRead(bia)).resolves.toHaveLength(1);
+    await sql.query(
+      `UPDATE people SET access = '{"mode":"picked","sectors":[],"agents":[],"channels":[]}' WHERE id = $1`,
+      [bia.id]
+    );
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await sql.query(`UPDATE people SET access = NULL WHERE id = $1`, [bia.id]);
+    await expect(toRead(bia)).resolves.toHaveLength(1);
+  });
+
+  it("waits while the channel is set aside", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    await say(ana, id, `${bia.at}, later`);
+    await sql.query("UPDATE conversations SET archived = true WHERE id = $1", [
+      id,
+    ]);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await sql.query("UPDATE conversations SET archived = false WHERE id = $1", [
+      id,
+    ]);
+    await expect(toRead(bia)).resolves.toHaveLength(1);
+  });
+
+  it("never shows a channel message from before the team's history, except to the owner", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room(null);
+    const m = await say(ana, id, `${bia.at}, long ago`);
+    await sql.query(
+      "INSERT INTO message_notices (person_id, message_id, why) VALUES ($1, $2, $3)",
+      [FIXTURE.owner, m.id, "reply"]
+    );
+    await sql.query("UPDATE messages SET at = 1 WHERE id = $1", [m.id]);
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+    await expect(toRead(owner)).resolves.toContainEqual(
+      expect.objectContaining({ id: m.id })
+    );
+  });
+
+  it("shows the newest, up to a limit, with the first words of a long message", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    await sql.query(
+      `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) SELECT 'many-' || i, $1, 'person', $2, 'n ' || i, $3::bigint + i FROM generate_series(1, $4::int) i`,
+      [id, ana.id, Date.now(), INBOX_NOTICES + 5]
+    );
+    await sql.query(
+      `INSERT INTO message_notices (person_id, message_id, why) SELECT $1, 'many-' || i, 'mention' FROM generate_series(1, $2::int) i`,
+      [bia.id, INBOX_NOTICES + 5]
+    );
+    const shown = await toRead(bia);
+    expect(shown).toHaveLength(INBOX_NOTICES);
+    expect([shown.at(0)?.text, shown.at(-1)?.text]).toStrictEqual([
+      `n ${INBOX_NOTICES + 5}`,
+      "n 6",
+    ]);
+    await readNotices(
+      pool,
+      bia.id,
+      shown.map((x) => x.id),
+      1
+    );
+    await expect(said(bia)).resolves.toStrictEqual([
+      "mention n 5",
+      "mention n 4",
+      "mention n 3",
+      "mention n 2",
+      "mention n 1",
+    ]);
+
+    // Cut between two emoji, whichever half of one the limit falls on.
+    const smiles = "😀".repeat(3000);
+    await say(ana, id, `${bia.at}  ${smiles}`);
+    await say(ana, id, `${bia.at}, ${smiles}`);
+    const long = await toRead(bia);
+    for (const { text } of long.slice(0, 2)) {
+      expect(text).toMatch(/^@\w+,? (?:😀)+…$/u);
+      expect(text.length).toBeGreaterThan(199);
+      expect(text.length).toBeLessThan(202);
+    }
+  });
+
+  it("leaves nothing when the message it belongs to does not stand, and goes with the person", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const failing = new PostgresChat(pool, {
+      revocations: revocationsOf(alpha),
+      agents: {
+        service: () => "unavailable",
+        sent: async () => {
+          await Promise.resolve();
+          throw new Error("simulated failure");
+        },
+        committed: () => {},
+      },
+    });
+    await expect(
+      failing.sendMessage(
+        { id: ana.id },
+        { conversationId: id, text: `${bia.at}, no` }
+      )
+    ).rejects.toThrow("simulated failure");
+    await expect(toRead(bia)).resolves.toStrictEqual([]);
+
+    await say(ana, id, `${bia.at}, yes`);
+    const administration = new PostgresAdministration(pool);
+    await administration.removePerson(FIXTURE.owner, bia.id);
+    await administration.purgePerson(FIXTURE.owner, bia.id);
+    await expect(kept(bia)).resolves.toBe(0);
+  });
+
+  it("answers a signed-in page, and every page of the same person hears that something was read", async () => {
+    const [ana, bia] = [await newcomer(), await newcomer()];
+    const id = await room([ana, bia]);
+    const people = new PostgresPeople(pool);
+    const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+      installation: { name: alpha.identity.name },
+      log: () => {},
+    });
+    await pages.start();
+    const http = createServer((req, res) => {
+      const answerTo = async (): Promise<void> => {
+        const [, key] = (req.headers.cookie ?? "").split("tucano=");
+        const person = await people.authenticate(key);
+        if (person) {
+          pages.handle(req, res, new URL(req.url ?? "/", LOCAL), person);
+        } else {
+          res.writeHead(401).end();
+        }
+      };
+      void answerTo();
+    });
+    http.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    const at = http.address();
+    if (at === null || typeof at === "string") {
+      throw new Error("No port");
+    }
+    const opened: Page[] = [];
+    const enter = async (who: Someone): Promise<Page> => {
+      const device = await people.deviceKey(who.id, "test");
+      const page = await openPage(`${LOCAL}:${at.port}`, {
+        cookie: `tucano=${device?.key ?? ""}`,
+      });
+      opened.push(page);
+      return page;
+    };
+    try {
+      const [phone, desk, other] = [
+        await enter(bia),
+        await enter(bia),
+        await enter(ana),
+      ];
+      const opening = await phone.call<Snapshot>("snapshot");
+      expect(opening.postgres?.methods).toContain("readNotices");
+      await other.call("sendMessage", {
+        conversationId: id,
+        text: `${bia.at}, on every device`,
+      });
+      await waitFor("the news", () => hints(phone) === 1 && hints(desk) === 1);
+      await expect(said(bia)).resolves.toStrictEqual([
+        `mention ${bia.at}, on every device`,
+      ]);
+      const listed = await desk.call<Inbox>("inbox");
+      const ids = (listed.notices ?? []).map((x) => x.id);
+      expect(ids).toHaveLength(1);
+
+      await Promise.all(
+        [undefined, "x", [1], [""]].map(async (wrong) => {
+          const call = phone.call("readNotices", { ids: wrong });
+          await expect(call).rejects.toBeInstanceOf(Error);
+        })
+      );
+      // Ana can't read it for her.
+      await other.call("readNotices", { ids });
+      await expect(toRead(bia)).resolves.toHaveLength(1);
+      // The database fails: the page hears an error, and nothing was read.
+      await sql.query(
+        "ALTER TABLE message_notices RENAME TO message_notices_away"
+      );
+      await expect(phone.call("readNotices", { ids })).rejects.toBeInstanceOf(
+        Error
+      );
+      await sql.query(
+        "ALTER TABLE message_notices_away RENAME TO message_notices"
+      );
+      await expect(toRead(bia)).resolves.toHaveLength(1);
+
+      await phone.call("readNotices", { ids });
+      await waitFor("the other page", () => hints(desk) === 2);
+      await expect(desk.call("inbox")).resolves.not.toHaveProperty("notices");
+      expect(hints(other)).toBe(0);
+    } finally {
+      for (const page of opened) {
+        page.close();
+      }
+      await pages.stop();
+      http.closeAllConnections();
+      http.close();
+      await once(http, "close");
+    }
+  }, 60_000);
+});

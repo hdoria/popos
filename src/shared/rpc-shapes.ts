@@ -319,6 +319,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   connectHarness: { harness: '[claude,codex,cursor,opencode]', replace: 'b?' },
   harnessNoticeSeen: {},
   joinedNoticeSeen: { personId: 's' },
+  readNotices: { ids: 'S' },
   removePerson: { id: 's' },
   setRole: { id: 's', role: 's' },
   setPersonEmail: { id: 's', email: 's' },

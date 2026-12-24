@@ -4650,6 +4650,7 @@ const api: Handlers = {
   setTeamManagers: postgresOnly,
   setTeamGrants: postgresOnly,
   teamLosses: postgresOnly,
+  readNotices: postgresOnly,
   aiSettings: postgresOnly,
   aiOptions: postgresOnly,
   connectAiProvider: postgresOnly,

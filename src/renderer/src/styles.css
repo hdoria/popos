@@ -3149,6 +3149,52 @@ p.group-start__title {
   max-width: 640px;
   margin-bottom: 6px;
 }
+/* "For you": a message to read. It opens where it was written; nothing in it waits on a decision. */
+.to-read__title {
+  max-width: 640px;
+  justify-content: space-between;
+}
+.to-read__title .link {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.to-read__list {
+  max-width: 640px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.to-read {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.to-read__open {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+.to-read__open:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.to-read__who {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.to-read__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.to-read .btn {
+  flex-shrink: 0;
+}
 .table {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);

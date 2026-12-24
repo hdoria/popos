@@ -35,7 +35,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
 import { paramsError } from '../shared/rpc-shapes'
 import { expireQuestions } from '../core/postgres/agent-questions'
+import { isRecord } from '../core/ai/service'
 import { dismissJoinedNotice, inboxFor } from '../core/postgres/inbox'
+import { readNotices } from '../core/postgres/notices-to-read'
 import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat } from '../core/postgres/chat'
@@ -198,6 +200,16 @@ export class PostgresChatPages {
       const wrong = paramsError('joinedNoticeSeen', params)
       if (wrong) throw new Refusal(wrong)
       if (await dismissJoinedNotice(pool, person.id, (params as Params<'joinedNoticeSeen'>).personId, now)) {
+        this.tell({ type: 'inbox' }, person.id)
+      }
+    })
+    this.methods.set('readNotices', async ({ person, params, now }) => {
+      const wrong = paramsError('readNotices', params)
+      if (wrong !== undefined) {
+        throw new Refusal(wrong)
+      }
+      const ids = isRecord(params) ? params.ids : undefined
+      if (await readNotices(pool, person.id, ids, now)) {
         this.tell({ type: 'inbox' }, person.id)
       }
     })
