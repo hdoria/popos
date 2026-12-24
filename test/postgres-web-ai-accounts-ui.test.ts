@@ -1107,6 +1107,31 @@ describe.skipIf(!ready)("subscriptions in the browser on PostgreSQL", () => {
     await rows.getByText("três partes e um anexo, assinado.").waitFor();
     await expect(rows.count()).resolves.toBe(before + 1);
 
+    // In a channel it goes to a thread: the words show there alone, and the channel says who is at work.
+    const [half1, half2] = [writes(), writes()];
+    await page.locator(".sidebar").getByText("geral", { exact: true }).click();
+    await sayOn(page, "@lia escreva no canal");
+    half1({ goesOn: true, text: "Uma resposta comprida ".repeat(12) });
+    const atWork = page.locator(".messages .reply-rows .msg");
+    await atWork.locator(".steps__now", { hasText: "Escrevendo" }).waitFor();
+    await expect(page.getByText("Uma resposta comprida").count()).resolves.toBe(
+      0
+    );
+    await both(page, "draft-channel");
+    await atWork.getByRole("button", { name: "Ver thread" }).click();
+    const thread = page.locator(".side-panel--thread");
+    await thread.getByText("Uma resposta comprida").waitFor();
+    await expect(atWork.count()).resolves.toBe(1);
+    await both(page, "draft-thread");
+    half2({ text: "que termina aqui." });
+    await thread.getByText("que termina aqui.").waitFor();
+    await atWork.waitFor({ state: "detached" });
+    await expect(
+      thread.getByText("Uma resposta comprida").count()
+    ).resolves.toBe(1);
+    await page.goto(dm);
+    await page.locator(FIELD).waitFor();
+
     // Stopped: what wasn't published is gone, here and once opened again.
     const [half] = [writes(), writes()];
     await sayOn(page, "Agora outro");

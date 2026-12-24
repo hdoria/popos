@@ -133,6 +133,11 @@ describe("an answer while it is written, on the page", () => {
     expect(shown()).toStrictEqual(["Good morning"]);
     expect(document.querySelector("article")?.textContent).toContain("Desk");
     expect(document.querySelectorAll("article")).toHaveLength(1);
+    // A screen reader isn't told the words again each time they grow.
+    expect(document.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      L("ui.postgresAgents.writing", { name: "Desk" })
+    );
     expect(doing()).toBe(L("ui.replyRows.writing"));
     // Its model was asked again, from the start.
     await hears(() => {
