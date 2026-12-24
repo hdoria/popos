@@ -353,7 +353,7 @@ The server keeps file bytes in a separate PostgreSQL table. Conversation history
 
 If a confirmation goes missing, press Send again with the draft unchanged. After a reload, select the same files again. The tab keeps the draft text and a fingerprint of the pending upload. Once a send succeeds, sending the same text again creates another message.
 
-The client gives each send a `clientId`. The server records a receipt for that person, conversation and id together with the message, files, unread counts and agent requests. A retry checks current access and compares the content with the receipt. Changed content under the same id is refused. A matching retry has no new effects. Older clients that omit the id get a new message on each request.
+The client gives each send a `clientId`. The server records a receipt for that person, conversation and id together with the message, files, unread counts and agent requests. A retry checks current access and compares the content with the receipt. Changed content under the same id is refused. A matching retry has no new effects. The server keeps a receipt for seven days and clears older ones when it starts and once a day. After that, the same id sends a new message. A to-do's receipt stays, so it never starts twice. Older clients that omit the id get a new message on each request.
 
 ## Settings
 

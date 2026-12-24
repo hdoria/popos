@@ -40,6 +40,11 @@ export function contentHash(p: SentContent): string {
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
+// How long a send is recognized when it is asked again. The page keeps the id of an unanswered send only while it is
+// open or reloading, so asking again usually comes soon after. Past this the receipt goes (pruneReceipts,
+// message-store.ts), and a page still open with that send pending writes it again.
+export const RECEIPT_RETENTION_MS = 7 * 24 * 60 * 60_000
+
 // What a send with an id does: write it (no receipt yet), answer with what the first one wrote, or refuse.
 export type Resend = { kind: 'write' } | { kind: 'sent'; messageId: string | null } | { kind: 'conflict' }
 

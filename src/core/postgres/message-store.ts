@@ -2,10 +2,11 @@
 // message of a person or an agent is inserted. What to write is decided by message-routing.ts; whether a send was already
 // written, by message-receipts.ts.
 import { and, DrizzleQueryError, eq, sql } from 'drizzle-orm'
-import type { PoolClient } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import type { Message } from '../../shared/types'
 import { drizzleOn } from './drizzle'
 import type { Receipt } from './message-receipts'
+import { RECEIPT_RETENTION_MS } from './message-receipts'
 import type { NewMessage, StoredMessage } from '../message-routing'
 import { toMessage } from './opening'
 import { messageReceipts, messages, unread } from './schema'
@@ -58,6 +59,12 @@ export async function messageReceipt(c: PoolClient, key: ReceiptKey): Promise<Re
 // The receipt of a message just inserted, in its transaction: both commit or neither.
 export async function insertReceipt(c: PoolClient, key: ReceiptKey, messageId: string, contentHash: string, at: number): Promise<void> {
   await database(drizzleOn(c).insert(messageReceipts).values({ ...key, messageId, contentHash, at }))
+}
+
+// The receipts no send will ask for again go. A to-do's receipt (`task <id>`, tasks.ts) stays: it says
+// where the to-do went when it is started again, and tells the agent the message came from the board.
+export async function pruneReceipts(pool: Pool, now: number): Promise<void> {
+  await pool.query("DELETE FROM message_receipts WHERE at < $1 AND client_id NOT LIKE 'task %'", [now - RECEIPT_RETENTION_MS])
 }
 
 // A message as a page reads it.
