@@ -223,6 +223,26 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('operation reports on Pos
     expect((await reports.usage(owner, at)).total).toBe(45)
   })
 
+  it('names the account the last round went through as it is called now, and reads on once it is gone', async () => {
+    const at = new Date(2027, 7, 17, 12, 30).getTime()
+    await pool.query("INSERT INTO ai_accounts (id, provider, name, owner, created_at) VALUES ('held', 'anthropic', 'Claude Sam', $1, 1)", [owner])
+    await attempt('keyed', at)
+    await attempt('planned', at - 1)
+    await pool.query("UPDATE reply_receipts SET account = 'gone' WHERE reply_id = 'planned'")
+    await pool.query("INSERT INTO reply_receipts (reply_id, round, model, ms, status, account) VALUES ('planned', 2, 'large', 5, 'ok', 'held')")
+    const accounts = async () => {
+      const { count, rows } = await reports.executions(admin, { days: 1 }, at)
+      return { count, accounts: rows.map(r => r.account) }
+    }
+    await expect(accounts()).resolves.toStrictEqual({ count: 2, accounts: [undefined, { name: 'Claude Sam' }] })
+    await pool.query("UPDATE ai_accounts SET name = 'Claude Team' WHERE id = 'held'")
+    await expect(accounts()).resolves.toStrictEqual({ count: 2, accounts: [undefined, { name: 'Claude Team' }] })
+    await pool.query("DELETE FROM ai_accounts WHERE id = 'held'")
+    await expect(accounts()).resolves.toStrictEqual({ count: 2, accounts: [undefined, {}] })
+    // What the account answered with still counts.
+    await expect(reports.usage(owner, at)).resolves.toMatchObject({ replies: 2 })
+  })
+
   it('refuses the next call when a signed-in administrator is demoted or removed', async () => {
     const id = 'temporary-admin'
     await pool.query("INSERT INTO people (id, name, role, created_at) VALUES ($1, 'Temporary', 'admin', 1)", [id])

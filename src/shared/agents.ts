@@ -20,7 +20,7 @@ export const AGENT_LIMITS = {
   // Characters of an agent's role.
   role: 80,
   instructions: 50_000, // characters of an agent's instructions
-  // The same in UTF-8. A subscription's program takes them as one argument, which Linux keeps under 128 KiB.
+  // The same in UTF-8. Set when a subscription's program took them as one argument, which none does now.
   instructionBytes: 100_000,
   retryNote: 1000, // optional direction for this attempt only
   input: 4000, // characters of a message that calls an agent

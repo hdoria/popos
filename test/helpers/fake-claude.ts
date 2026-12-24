@@ -23,6 +23,8 @@ export interface FakeCall {
   account: string;
   input: { type: string; text?: string; source?: unknown }[];
   tools: { name: string }[];
+  // What the model is told, and who may read the file it came in.
+  system: { mode: number; text: string };
 }
 
 export interface FakeAnswer {
@@ -68,7 +70,7 @@ export const LOST = `${GOOD}lost`;
 
 const SCRIPT = String.raw`
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const file = process.env.CLAUDE_CONFIG_DIR + "/.credentials.json";
 const stands = await (await fetch("BRAIN_URL/started", { method: "POST", body: JSON.stringify({
@@ -105,9 +107,11 @@ const rpc = async (method, params) => {
 const missing = (await rpc("server/discover", {})).error?.code;
 if (missing !== -32601) throw new Error("an unknown method was not refused");
 const { result: { tools } } = await rpc("tools/list", {});
+const told = args[args.indexOf("--system-prompt-file") + 1];
+const system = { mode: statSync(told).mode % 0o1000, text: readFileSync(told, "utf-8") };
 const ask = async () => await (await fetch("BRAIN_URL", { method: "POST", body: JSON.stringify({
   account: existsSync(file) ? readFileSync(file, "utf-8") : "",
-  args, env: process.env, input: JSON.parse(input).message.content, tools,
+  args, env: process.env, input: JSON.parse(input).message.content, system, tools,
 }) })).json();
 const begins = () => say({ type: "stream_event", event: { type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 5 } } } });
 let answer = await ask();

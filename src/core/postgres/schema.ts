@@ -162,7 +162,7 @@ export const conversations = pgTable(
     agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
     summary: text('summary'),
     summaryAt: int8('summary_at'),
-    // 0068: the last message the AI service read for it. None: written by hand.
+    // 0069: the last message the AI service read for it. None: written by hand.
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
@@ -215,7 +215,7 @@ export const messages = pgTable(
     threadSummaryThrough: text('thread_summary_through'),
     // 0002: the order messages of the same millisecond were written in.
     seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
-    // 0068: its author changed its words, or deleted it. A deleted one has none.
+    // 0069: its author changed its words, or deleted it. A deleted one has none.
     editedAt: int8('edited_at'),
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
@@ -452,7 +452,9 @@ export const replyReceipts = pgTable(
     tool: text('tool', { enum: RECEIPT_TOOLS }),
     status: text('status', { enum: ['ok', 'failed'] }).notNull(),
     // 0055
-    provider: text('provider', { enum: AI_PROVIDERS })
+    provider: text('provider', { enum: AI_PROVIDERS }),
+    // 0068: an ai_accounts id, or the one an account since removed had
+    account: text('account')
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
