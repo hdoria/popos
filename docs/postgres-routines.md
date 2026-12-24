@@ -30,6 +30,8 @@ The server starts the clock only when an agent service is configured. It checks 
 
 The conversation turn checks the stored owner, destination, permissions and exact due time under lock. Saving the message, queuing the agent and advancing the deadline use one transaction. A second attempt for that same deadline has no effect. Manual runs leave the next deadline in place. Each manual click can start a separate request.
 
+While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock runs nothing and a manual run is refused. Routines can still be created and changed. What came due meanwhile is treated as after downtime.
+
 After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md).
 
 The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine can use the channel context available to the caller. Routines have no file access, knowledge tools, follow-up questions or action tools. The server checks access again before dispatch and before posting. Taking the agent out of the channel, deleting the routine or changing its destination can prevent an answer. A provider can still charge for work already sent.

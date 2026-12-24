@@ -146,7 +146,7 @@ describe('what a restore takes away', () => {
     const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']
     // Read by whoever reads where it is, or by its owner alone. What was deleted or moved since is back (docs/backup.md).
     const content = [
-      'activity', 'ai_usage', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_receipts', 'messages',
+      'activity', 'agent_pause', 'ai_usage', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_receipts', 'messages',
       'personal_memories', 'read_state', 'reply_receipts', 'routine_watchers', 'skill_versions', 'tasks', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
       'wiki_versions', 'workspace_picture'
     ]

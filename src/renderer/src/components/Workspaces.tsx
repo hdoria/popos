@@ -2,14 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import { sortWorkspaces, workspaceLabel, type WorkspaceList } from '../../../shared/workspaces'
 import type { DesktopPlaces } from '../../../shared/servers'
-import { amAdmin, amOwner, getState, navigate, openDialog, teamMode, updateSettings, useStore, windowless, type State } from '../store'
+import { amAdmin, amOwner, getState, navigate, openDialog, pauseAgents, teamMode, updateSettings, useStore, windowless, type State } from '../store'
 import { Icon } from './ui'
 import { useServers } from './Servers'
 import { useSidebarParts } from './Missions'
 import { openFeedback } from './Feedback'
 import { setChannelHidden, topLabel, setHidden, useAvailable, useHidden, useHiddenChannels } from './sidebar-top'
 import { followOmarchy, useOmarchy } from '../omarchy'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 
 export function useWorkspaceList(): { list: WorkspaceList | null; error: string } {
   const [list, setList] = useState<WorkspaceList | null>(null)
@@ -63,6 +63,18 @@ function connectorsHint(s: State): string {
   return ''
 }
 
+// What the menu calls the pause. On PostgreSQL the team is people too, and pausing also ends the replies under way.
+function pauseWords(paused: boolean): { label: string; title: string } {
+  if (onPostgres()) {
+    return paused
+      ? { label: L('ui.workspaces.resumeAgents'), title: L('ui.workspaces.resumeAgentsHint') }
+      : { label: L('ui.workspaces.pauseAllAgents'), title: L('ui.workspaces.pauseAllAgentsHint') }
+  }
+  return paused
+    ? { label: L('ui.workspaces.resumeTheTeam'), title: L('ui.workspaces.resumeAgentsInThisWorkspace') }
+    : { label: L('ui.workspaces.pauseTheTeam'), title: L('ui.workspaces.pauseThisWorkspaceNoAgent') }
+}
+
 // The workspace's name at the top of the sidebar opens this menu: the workspaces (switch, create,
 // manage), pausing the agents, and the missions when they were hidden. The theme and what shows in
 // the sidebar live in Configurações › Aparência; Conectores sits at the sidebar's foot (SidebarFoot)
@@ -72,6 +84,7 @@ function connectorsHint(s: State): string {
 export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNode; me: (close: () => void) => ReactNode } } = {}): ReactNode {
   const name = useStore((s) => workspaceLabel(s.settings))
   const paused = useStore((s) => !!s.settings.paused)
+  const pause = pauseWords(paused)
   const omarchy = useOmarchy()
   const admin = useStore(amAdmin)
   const missionsHidden = useStore((s) => amOwner(s) && !!s.settings.onboarding?.done && !!s.settings.onboarding.checklistHidden)
@@ -200,15 +213,10 @@ export function WorkspaceMenu({ leve }: { leve?: { face: ReactNode; who: ReactNo
           </button>)}
           <div className="menu__sep" role="separator" />
         </>}
-        {admin && (
-          <button
-            className="menu__item"
-            role="menuitem"
-            title={paused ? L('ui.workspaces.resumeAgentsInThisWorkspace') : L('ui.workspaces.pauseThisWorkspaceNoAgent')}
-            onClick={pick(() => updateSettings({ paused: !paused }))}
-          >
+        {admin && serves('pauseAgents') && (
+          <button className="menu__item" role="menuitem" title={pause.title} onClick={pick(() => pauseAgents(!paused))}>
             <Icon name={paused ? 'play' : 'pause'} size={15} />
-            <span className="grow">{paused ? L('ui.workspaces.resumeTheTeam') : L('ui.workspaces.pauseTheTeam')}</span>
+            <span className="grow">{pause.label}</span>
           </button>
         )}
         {omarchy && (

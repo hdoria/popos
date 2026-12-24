@@ -7,7 +7,8 @@
 // - Answered: by a message of whoever asked in that DM, in that message's transaction, after the chat wrote it and its
 //   receipt, and with the reply that message queues (settleQuestion, from AgentReplies.sent). The card's own send
 //   names the question by its send id: a question no longer waiting refuses it, and nothing of it is written. Any
-//   other message of theirs there answers the question waiting, since the agent reads it next.
+//   other message of theirs there answers the question waiting, since the agent reads it next. While agents are paused
+//   none would: the card's send is refused, any other message is only a message, and the question keeps waiting.
 //
 // Both writes take the conversation's row first (the chat's turn and lock), so an answer never races the question it
 // answers. Nothing here logs, and a question's words go only to whoever asked, in the DM they already read.
@@ -15,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import { cleanAnswer, firstUnanswered, formatAnswers, type Answer, type Decision } from '../../shared/questions'
 import { AGENT_LIMITS } from '../../shared/agents'
+import { agentsPaused, refuseWhilePaused } from './agent-pause'
 import { messageById, messageReceipt } from './message-store'
 import { agentQuestions } from './schema'
 import { drizzleOn } from './drizzle'
@@ -146,6 +148,13 @@ export async function questionFor(c: PoolClient, dm: Conversation, person: strin
   if (!open || (threadId && open.thread_id !== threadId)) return named ? closed() : undefined
   if (now >= Number(open.expires_at)) return named ? closed() : { id: open.id, status: 'expired' }
   if (named && open.id !== named.questionId) return closed()
+  // No agent would go on from an answer while they are paused: the card's is refused, and a message is only a message.
+  // The question keeps waiting, within its time.
+  if (named) {
+    await refuseWhilePaused(c)
+  } else if (await agentsPaused(c)) {
+    return undefined
+  }
   return { id: open.id, status: named?.intent === 'decline' ? 'declined' : 'answered', ...(open.thread_id ? { threadId: open.thread_id } : {}) }
 }
 

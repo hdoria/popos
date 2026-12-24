@@ -236,6 +236,18 @@ describe('routines on PostgreSQL', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  it('makes and changes routines while agents are paused, and runs none', async () => {
+    await render({ people: as('admin'), routines: [shared], settings: { ...state.settings, paused: true } })
+    expect(document.body.textContent).toContain(L('ui.postgresAgents.paused'))
+    expect(button('newRoutine')!.disabled).toBeFalsy()
+    await click(find('.cal__ev'))
+    expect(icon('edit')).not.toBeNull()
+    expect(button('runNow')).toBeUndefined()
+    await render({ settings: { ...state.settings, paused: false } })
+    expect(document.body.textContent).not.toContain(L('ui.postgresAgents.paused'))
+    expect(button('runNow')).toBeDefined()
+  })
+
   it('never offers actions the server does not serve', async () => {
     setServed({ postgres: { methods: ['listRoutines'] } })
     await render({ people: as('admin'), routines: [shared] })

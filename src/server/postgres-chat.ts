@@ -185,7 +185,7 @@ export class PostgresChatPages {
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
     this.replies = built.replies
     this.tools = built.tools
-    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), log: (what, error) => this.log(what, error) })
+    this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })
     this.sessions = sessions = new ChatSessions(this.chat)
     for (const method of CHAT_METHODS) this.methods.set(method, ({ person, params, now }) => answerRpc(this.chat, person, method, params, now))
     for (const [method, answer] of this.agentPages.methods()) this.methods.set(method, answer)
@@ -657,13 +657,16 @@ export class PostgresChatPages {
 
   // The whole opening the app reads, for this person.
   private async snapshot(person: Person, opening: Opening): Promise<Snapshot> {
-    const appearance = (await this.pool.query<{ prefs: Record<string, unknown> | null; picture: string | null }>(
-      'SELECT prefs, (SELECT picture FROM workspace_picture) AS picture FROM people WHERE id = $1', [person.id])).rows[0]
+    const appearance = (await this.pool.query<{ prefs: Record<string, unknown> | null; picture: string | null; paused: boolean | null }>(
+      'SELECT prefs, (SELECT picture FROM workspace_picture) AS picture, (SELECT paused_at IS NOT NULL FROM agent_pause) AS paused FROM people WHERE id = $1', [person.id])).rows[0]
     const prefs = appearance?.prefs ?? {}
     const me = opening.people.find((p) => p.id === opening.you)
     const agents = { service: opening.agentService ?? this.replies.service(), manage: opening.managesAgents }
     const snap = postgresSnapshot(opening, { name: me?.name ?? person.name, installation: this.o.installation.name, prefs, methods: this.available(), agents })
     if (isPersonPictureContent(appearance?.picture)) snap.settings.workspacePicture = appearance.picture
+    if (appearance?.paused === true) {
+      snap.settings.paused = true
+    }
     snap.skills = await this.skills.list(person.id)
     snap.routines = await this.routines.list(person.id)
     snap.inbox = await inboxFor(this.pool, this.documents, person.id)

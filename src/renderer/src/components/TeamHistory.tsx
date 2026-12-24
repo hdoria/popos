@@ -115,6 +115,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return `${L('ui.people.deleted')} ${L('ui.people.agent')}`
     case 'agent.restored':
       return `${L('ui.people.restored')} ${L('ui.people.agent')}`
+    case 'agent.paused': {
+      return L('ui.teamHistory.pausedAgents')
+    }
+    case 'agent.resumed': {
+      return L('ui.teamHistory.resumedAgents')
+    }
     case 'document.folder_access':
       return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')
     case 'document.to_personal':

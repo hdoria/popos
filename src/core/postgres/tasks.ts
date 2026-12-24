@@ -21,6 +21,7 @@ import { L, locale } from '../../shared/lang'
 import { AdministrationRefusal } from '../../shared/administration'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Conversation, type Person, type Task } from '../../shared/types'
 import { permissionsIn, shareAdministration } from './administration'
+import { refuseWhilePaused } from './agent-pause'
 import { activeAgent, ownerIdIn, presentPerson, reserveDm } from './agents'
 import { setAsideError } from './channel-keeping'
 import { conversationAt } from './chat'
@@ -319,6 +320,7 @@ export async function takeTask(c: PoolClient, actor: Person, ownerId: string, ta
   }
   if (task.deletedConversationId !== null) unavailable()
   if (!online) refuse('core.postgresTasks.offline')
+  await refuseWhilePaused(c)
   const agentId = task.agentId ?? refuse('core.index.pickWhoDoesItBeforeStarting')
   const due = task.dueAt ? L('core.index.due') + ': ' + new Date(task.dueAt).toLocaleDateString(locale(), { timeZone: 'UTC', day: 'numeric', month: 'long' }) : undefined
   const body = [task.title, task.notes, due].filter(Boolean).join('\n\n')

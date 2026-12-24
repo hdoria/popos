@@ -55,6 +55,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
+  pauseAgents: { paused: 'b' },
   retryAgentReply: { id: 's', note: 's?' },
   continueAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },

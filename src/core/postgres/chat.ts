@@ -62,6 +62,7 @@ import type { ChannelPerson, Conversation, Message, MessageHit, Person, PersonAc
 import { withoutGoal } from '../job-goal'
 import { channelEditError, mayEditChannel } from '../people-rules'
 import { permissionsIn, shareAdministration } from './administration'
+import { refuseWhilePaused } from './agent-pause'
 import { attachmentFile, attachmentText, type AttachmentFile, olderMessages, searchMessages, threadMessages } from './history'
 import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
@@ -356,6 +357,7 @@ export class PostgresChat {
       const conversation = at.conversation
       if (!conversation || !at.person) throw new Refusal(L('core.index.thatRoutineNoLongerExists'))
       if (this.options.agents?.service() !== 'available') throw new Refusal(L('core.postgresTasks.offline'))
+      await refuseWhilePaused(c)
       const next = await takeRoutine(c, at.person, conversation, at.ownerId, id, now, due)
       if (!next) return
       return { by: 'routine', shared: next.shared, conversation, person: at.person, agentId: next.agentId, id, run: next.run, text: next.prompt }
