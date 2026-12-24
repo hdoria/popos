@@ -40,7 +40,11 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
-import { SERVICE_LIMITS } from "../src/shared/agent-service-tools";
+import {
+  SERVICE_LIMITS,
+  SERVICE_TOOLS,
+} from "../src/shared/agent-service-tools";
+import { AGENT_LIMITS } from "../src/shared/agents";
 import type { AgentLimits } from "../src/shared/agents";
 import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
 import type { AiProvider } from "../src/shared/ai-providers";
@@ -137,6 +141,14 @@ const propose = (
     service,
     tool,
   });
+// So many readings, each of something else.
+const readings = (length: number): Step[] =>
+  Array.from({ length }, (_, i) => read({ q: `${i}` }));
+// The tools a call to the provider carried, by what each says of itself.
+const offered = (sent = ""): string[] =>
+  Object.values(SERVICE_TOOLS)
+    .filter((t) => sent.includes(JSON.stringify(t.description)))
+    .map((t) => t.name);
 const thoughtful: Step = async () => {
   await delay(3500);
   return { text: "Thought through" };
@@ -1068,7 +1080,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const fake = await service();
       fake.answers[READ.name] = silent;
       const s = await server({
-        limits: { serviceTimeoutMs: 900, timeoutMs: 800 },
+        limits: { timeoutMs: 800, workMs: 900 },
       });
       const d = await desk(s, { fake });
       const started = Date.now();
@@ -1089,7 +1101,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("gives an agent that thinks more longer with a service too, up to a limit", async () => {
       const fake = await service();
       const s = await server({
-        limits: { serviceTimeoutMs: 2500, timeoutMs: 2000 },
+        limits: { timeoutMs: 2000, workMs: 2500 },
         provider: "anthropic",
       });
       const d = await desk(s, { effort: "high", fake });
@@ -1124,31 +1136,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent.at(-1)).toContain("error");
     }, 60_000);
 
-    it("stops asking after its rounds, with an answer still possible", async () => {
+    it("stops asking after its steps, with an answer or a request still possible", async () => {
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
-      const { rounds } = SERVICE_LIMITS;
+      const { steps } = AGENT_LIMITS;
       await expect(
-        d.ask([
-          ...Array.from({ length: rounds }, (_, i) => read({ q: `${i}` })),
-          say("Enough"),
-        ])
+        d.ask([...readings(steps), say("Enough")])
       ).resolves.toMatchObject({ status: "done" });
-      expect(fake.calls).toHaveLength(rounds);
+      expect(fake.calls).toHaveLength(steps);
       const { rows } = await sql.query<{ tool: string | null }>(
         "SELECT tool FROM reply_receipts WHERE reply_id = (SELECT id FROM agent_replies WHERE agent_id = $1) ORDER BY round",
         [d.agent.id]
       );
       expect(rows.map((r) => r.tool)).toStrictEqual([
-        ...Array.from({ length: rounds }, () => "service_read"),
+        ...Array.from({ length: steps }, () => "service_read"),
         null,
       ]);
+      expect(offered(s.sent.at(-2))).toStrictEqual([
+        "service_propose",
+        "service_read",
+        "service_tools",
+      ]);
+      expect(offered(s.sent.at(-1))).toStrictEqual(["service_propose"]);
 
+      await expect(d.ask(readings(steps + 1))).resolves.toMatchObject({
+        reason: "incomplete",
+        status: "failed",
+      });
+      expect(fake.calls).toHaveLength(steps * 2);
+
+      // Nor is there another try at a request that was not right.
       await expect(
-        d.ask(Array.from({ length: rounds + 1 }, () => read()))
-      ).resolves.toMatchObject({ status: "failed" });
-      expect(fake.calls).toHaveLength(rounds * 2);
+        d.ask([...readings(steps), propose({})])
+      ).resolves.toMatchObject({ reason: "incomplete", status: "failed" });
+      expect(fake.calls).toHaveLength(steps * 3);
+
+      // What it asks to change waits for the person, as ever.
+      const { status } = await d.proposal([...readings(steps), propose()]);
+      expect(status).toBe("pending");
+      expect(fake.calls).toHaveLength(steps * 4);
+    }, 60_000);
+
+    it("goes on while the same reading brings something new, and ends once it doesn't", async () => {
+      const fake = await service();
+      let n = 0;
+      fake.answers[READ.name] = () =>
+        text(`Seen ${Math.min((n += 1), 3)} of 3`);
+      const s = await server();
+      const d = await desk(s, { fake });
+      await expect(
+        d.ask([read(), read(), read(), read(), say("All three")])
+      ).resolves.toMatchObject({ status: "done" });
+      expect(fake.calls).toHaveLength(4);
+      const ends = s.sent.map((body) => body.includes("look nothing more up"));
+      expect(ends).toStrictEqual([false, false, false, false, true]);
     }, 60_000);
 
     it("lets a hostile service reach neither another service, nor the team's knowledge, nor an approval", async () => {

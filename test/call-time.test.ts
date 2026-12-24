@@ -87,7 +87,8 @@ describe("the time a call to a model has", () => {
   it("has a limit for the wait too", () => {
     const { signal, waits } = asked();
     waits(true);
-    vi.advanceTimersByTime(180 * SECOND - 1);
+    // Three others ahead of it, each with the longest call there is.
+    vi.advanceTimersByTime(3 * 180 * SECOND - 1);
     expect(signal().aborted).toBeFalsy();
     vi.advanceTimersByTime(1);
     expect(signal().aborted).toBeTruthy();
@@ -118,6 +119,24 @@ describe("the time a call to a model has", () => {
     expect(over).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(over).toHaveBeenCalledOnce();
+  });
+
+  it("tells the longest wait from the longest a call took", () => {
+    const time = new CallTime(1000, vi.fn<() => void>());
+    for (const [before, waiting, after] of [
+      [10, 70, 20],
+      [5, 40, 40],
+      [0, 0, 15],
+    ] as const) {
+      time.start(() => 500);
+      vi.advanceTimersByTime(before);
+      time.waits(true);
+      vi.advanceTimersByTime(waiting);
+      time.waits(false);
+      vi.advanceTimersByTime(after);
+      time.end();
+    }
+    expect(time).toMatchObject({ longestTurn: 70, slowest: 45, waited: 110 });
   });
 
   it("leaves no timer behind once the call ended, whatever it is told after", () => {
