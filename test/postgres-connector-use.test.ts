@@ -1221,6 +1221,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).not.toContain('"wiki_read"');
       expect(s.sent[1]).not.toContain('"create_channel"');
       expect(s.sent[1]).not.toContain('"create_task"');
+      expect(s.sent[1]).not.toContain('"create_routine"');
       expect(s.sent[1]).not.toContain('"ask_question"');
       expect(s.sent[2]).toContain("one_service_per_answer");
 
