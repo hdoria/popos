@@ -256,12 +256,13 @@ describe('Hermes import: links inside the Hermes folder', () => {
   })
 
   it('does not walk into a linked folder inside the Hermes folder', (ctx) => {
-    const root = folder({ 'SOUL.md': 'x', 'sessions/s1/SKILL.md': skill('s1', SECRET) })
+    // A name longer than the six characters mkdtemp draws: the paths read are whole, with those in them.
+    const root = folder({ 'SOUL.md': 'x', 'sessions/old-session/SKILL.md': skill('old-session', SECRET) })
     mkdirSync(join(root, 'skills'), { recursive: true })
-    if (!link(join(root, 'sessions', 's1'), join(root, 'skills', 's1'), ctx)) return
+    if (!link(join(root, 'sessions', 'old-session'), join(root, 'skills', 'old-session'), ctx)) return
     const read: string[] = []
     const r = readHermes(root, { onRead: (p) => read.push(p) })
-    expect(read.some((p) => p.includes('sessions') || p.includes('s1'))).toBe(false)
+    expect(read.some((p) => p.includes('sessions') || p.includes('old-session'))).toBe(false)
     expect(JSON.stringify(r)).not.toContain(SECRET)
   })
 
