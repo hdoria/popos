@@ -28,7 +28,7 @@ export interface CodeRow {
   unsent: boolean;
 }
 
-export type EmailKind = "changed" | "confirm" | "sign-in";
+export type EmailKind = "changed" | "confirm" | "invite" | "sign-in";
 
 export interface Wrong {
   left: number;
@@ -76,17 +76,18 @@ export async function queueEmail(
     codeId?: string;
     email: string;
     expiresAt: number;
+    inviteId?: string;
     kind: EmailKind;
     lang: string;
     now: number;
     personId?: string | undefined;
-    says: { code?: string; device: string };
+    says: { code?: string; device?: string };
   }
 ): Promise<void> {
   const id = randomUUID();
   await c.query(
-    `INSERT INTO email_outbox (id, kind, email, person_id, code_id, lang, sealed, next_at, created_at, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
+    `INSERT INTO email_outbox (id, kind, email, person_id, code_id, lang, sealed, next_at, created_at, expires_at, invite_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10)`,
     [
       id,
       p.kind,
@@ -97,6 +98,7 @@ export async function queueEmail(
       secrets.sealer.seal([id], JSON.stringify(p.says)),
       p.now,
       p.expiresAt,
+      p.inviteId ?? null,
     ]
   );
 }

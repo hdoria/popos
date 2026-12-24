@@ -15,6 +15,7 @@ import pg from 'pg'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { makeAgent } from './helpers/make-agent'
 import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, freePort, proofInstallation, type ProofInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -163,15 +164,32 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.locator(FIELD).waitFor()
 
     // The owner makes the agent in its dialog.
-    await owner.getByRole('button', { name: 'Novo agente' }).click()
+    const geral = new URL(owner.url()).hash
+    await makeAgent(owner, 'Lia', {
+      who: async (dialog) => {
+        await dialog.locator('.swatch.c-teal').click()
+        await dialog.getByRole('button', { name: 'Feltro' }).click()
+        await dialog.getByText('chamam com @lia').waitFor()
+        await shot(owner, 'owner-new-agent-who-1280')
+      },
+      job: async (dialog) => {
+        await dialog.getByRole('button', { name: 'Atendimento' }).click()
+        await shot(owner, 'owner-new-agent-job-1280')
+        await dialog.locator('textarea').fill(SECRET)
+        await dialog.getByLabel('Papel').fill('Atende fornecedores')
+      }
+    })
+    await owner.locator('.agent-first').getByRole('button', { name: 'Ver perfil completo' }).waitFor()
+    await shot(owner, 'owner-first-steps-1280')
+    await owner.goto(`${url()}/${geral}`)
+    await owner.locator(FIELD).waitFor()
+
+    // The look folds in the agent's settings.
+    const lia = owner.locator('.agent-row', { hasText: 'Lia' })
+    await lia.hover()
+    await lia.locator('.agent-row__gear').click()
     const editor = owner.locator('.agent-editor')
-    await editor.waitFor()
-    await editor.locator('input').first().fill('Lia')
-    await editor.locator('.modal__input input').fill('lia')
-    await editor.getByLabel('Papel').fill('Atende fornecedores')
     await editor.getByRole('button', { name: 'Trocar', exact: true }).click()
-    await editor.locator('.swatch.c-teal').click()
-    await editor.getByRole('button', { name: 'Feltro' }).click()
     // Esc closes only the look: the dialog stays, and the page behind hears nothing. The simulated DOM of the other
     // tests doesn't order the capture phase, so only a real browser tells.
     await owner.evaluate(() => {
@@ -185,9 +203,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await editor.locator('.agent-look-open').waitFor({ state: 'detached' })
     await expect(editor.isVisible()).resolves.toBeTruthy()
     await expect(owner.locator('body.heard-esc').count()).resolves.toBe(0)
-    await editor.locator('textarea').fill(SECRET)
-    await shot(owner, 'owner-new-agent-1280')
-    await editor.getByRole('button', { name: 'Criar agente' }).click()
+    await owner.keyboard.press('Escape')
     await editor.waitFor({ state: 'detached' })
     await expect.poll(() => owner.locator('.sidebar').innerText()).toContain('Lia')
 
@@ -297,15 +313,19 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator(FIELD).fill('@li')
     await owner.locator('.mention-menu__item', { hasText: '@lia' }).waitFor()
     await say(owner, '@lia qual o resumo de hoje?')
-    const answered = async (page: Page) => {
+    const answered = async (page: Page, read = async (): Promise<void> => {}) => {
       // The sender sees the response card, another reader sees the thread link.
       await page.locator(page === owner ? '.thread-reply__main' : 'button.thread-link').click()
       const thread = page.locator('.side-panel--thread')
       await expect.poll(() => thread.innerText()).toMatch(/Resposta simulada para: Ana Ficticia:[\s\S]{0,20}@lia\s*qual o resumo de hoje\?/)
+      await read()
       await page.keyboard.press('Escape')
       await thread.waitFor({ state: 'detached' })
     }
-    await answered(owner)
+    // The answer called the owner in that thread, and the open thread reads it.
+    await answered(owner, async () => {
+      await expect.poll(() => ownerWatch.methods.has('readNotices')).toBe(true)
+    })
     await drawer(member)
     await member.locator('.sidebar').getByText('geral', { exact: true }).click()
     await answered(member)
@@ -329,7 +349,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.locator('.agent-row', { hasText: 'Lia Nova' }).locator('.nav-item').first().click()
     await owner.locator(`${FIELD}[placeholder="Mensagem pra Lia Nova"]`).waitFor()
     await owner.locator('button.topbar__name').click()
-    await owner.getByRole('button', { name: 'Ver perfil completo' }).click()
+    await owner.getByRole('dialog').getByRole('button', { name: 'Ver perfil completo' }).click()
     const profile = owner.locator('.agent-page')
     await profile.getByText('Quem vê este agente e pode chamá-lo.').waitFor()
     await profile.locator('.agent-page__people li').first().waitFor()
@@ -356,6 +376,36 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(await fits(owner)).toBe(true)
     await shot(owner, 'owner-edit-agent-390')
     await editor.getByRole('button', { name: 'Cancelar' }).click()
+
+    // Both steps of a new agent fit there too, and leaving makes nothing.
+    await drawer(owner)
+    await owner.getByRole('button', { name: 'Novo agente' }).click()
+    const making = owner.locator('.new-agent')
+    await making.getByLabel('Nome').fill('Rascunho')
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await shot(owner, 'owner-new-agent-who-390')
+    // A double click changes one step: it neither creates the agent nor closes the dialog.
+    await making.getByRole('button', { name: 'Continuar' }).dblclick()
+    await making.locator('textarea').fill('Texto que não pode sumir')
+    await making.getByRole('button', { name: 'Voltar' }).dblclick()
+    await making.getByLabel('Nome').waitFor()
+    await making.getByRole('button', { name: 'Continuar' }).click()
+    await expect(making.locator('textarea').inputValue()).resolves.toBe('Texto que não pode sumir')
+    await making.getByRole('button', { name: 'Comercial' }).click()
+    await making.getByRole('button', { name: 'Criar agente' }).waitFor()
+    await expect(fits(owner)).resolves.toBeTruthy()
+    await shot(owner, 'owner-new-agent-job-390')
+    // Ana Ficticia is a person here: the server's refusal brings back the step that has the name.
+    await making.getByRole('button', { name: 'Voltar' }).click()
+    await making.getByLabel('Nome').fill('Ana')
+    await making.getByRole('button', { name: 'Continuar' }).click()
+    await making.locator('textarea').waitFor()
+    await making.getByRole('button', { name: 'Criar agente' }).click()
+    await making.getByRole('alert').getByText('Esse nome ou identificador já está em uso.').waitFor()
+    await expect(making.getByLabel('Nome').inputValue()).resolves.toBe('Ana')
+    await owner.keyboard.press('Escape')
+    await making.waitFor({ state: 'detached' })
+    await expect(owner.locator('.agent-row', { hasText: 'Rascunho' }).count()).resolves.toBe(0)
     await owner.setViewportSize({ width: 1280, height: 800 })
 
     // A member's existing DM becomes read-only, even after a reload. The manager can restore the
@@ -386,9 +436,9 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
 
     expect(ownerWatch.methods.has('setMyFold')).toBe(true)
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
-    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
-    // The agent's page asks these, and only of the owner here.
-    const page = ['peopleAndRoles', 'connections', 'docs']
+    const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'updateAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
+    // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
+    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, served]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
       expect(w.failed, who).toEqual([])

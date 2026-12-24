@@ -110,8 +110,10 @@ export type ReplyFailure =
   | 'account-managed'
   // That subscription doesn't answer whoever asked.
   | 'account-private'
+  // The month's limit of the installation has no room for the call.
+  | 'spending-limit'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']
 
 // What the agent says in the conversation when it could not answer, in the installation's language: nothing about what
 // was sent, or how.
@@ -132,7 +134,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'plan-limit': 'core.agentNotes.planLimit',
   'program-missing': 'core.agentNotes.programMissing',
   'account-managed': 'core.agentNotes.accountManaged',
-  'account-private': 'core.agentNotes.accountPrivate'
+  'account-private': 'core.agentNotes.accountPrivate',
+  'spending-limit': 'core.agentNotes.spendingLimit'
 }
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.
@@ -155,6 +158,12 @@ export interface BoardReplyProgress {
   threadId?: string | null
 }
 
+// What a reply is doing now, past waiting for its text: the kind of thing it went to read, or the connected service
+// it is using, by the name the team gave it. Never what it looked for or found.
+export type ReplyStep =
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' }
+  | { kind: 'service'; name: string }
+
 // A reply as whoever asked may follow it.
 export interface AgentReplyView {
   id: string
@@ -163,6 +172,8 @@ export interface AgentReplyView {
   requestId: string // the person's message that called the agent
   threadId?: string // where the answer goes, when in a thread
   status: ReplyStatus
+  // Only while running, from the first thing it reads.
+  step?: ReplyStep
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
   attemptUnavailable?: true // the latest request no longer meets the access checks

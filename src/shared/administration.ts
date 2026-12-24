@@ -125,6 +125,9 @@ export interface AccessView {
   permissions: Permission[]
 }
 
+// The email that takes an invite to whoever it is for: on its way, taken by the mail server, or not sent.
+export type InviteMail = 'failed' | 'sent' | 'waiting'
+
 // An invite no one used or took back yet. Never its code: only its hash, as its id.
 export interface PendingInvite {
   id: string
@@ -132,6 +135,8 @@ export interface PendingInvite {
   name?: string
   // Whoever reads it accepts the invite with a code.
   email?: string
+  // Only when this server was asked to email it.
+  mail?: InviteMail
   about: string
   createdBy: string
   createdAt: number
@@ -180,6 +185,7 @@ export const AUDIT_KINDS = [
   'ai.checked',
   'ai.removed',
   'ai.default',
+  'ai.limit',
   'ai.account_connected',
   'ai.account_signed_in',
   'ai.account_sign_in_undone',

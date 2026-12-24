@@ -1,6 +1,7 @@
 // The board's cards (src/renderer/src/board.ts): one per request, read off the messages as they are.
 import { describe, expect, it } from 'vitest'
 import { boardCards, familyOf, storyOf, tasksOf, titleOf, type BoardInput } from '../src/renderer/src/board'
+import { L } from '../src/shared/lang'
 import { cleanTitle, shortTitle, titledAlready } from '../src/shared/titles'
 import type { Agent, Delegation, Inbox, Message, Run } from '../src/shared/types'
 
@@ -27,6 +28,14 @@ describe('the board’s cards', () => {
     expect(new Set(cards.map((r) => r.id)).size).toBe(2)
     expect(cards.find((r) => r.agentId === 'theo')).toMatchObject({ threadId: ask.id, state: 'question', column: 'you' })
     expect(cards.find((r) => r.agentId === 'lia')).toMatchObject({ threadId: ask.id, state: 'done', column: 'done' })
+  })
+
+  it('says that a request was deleted where its words were', () => {
+    const ask = me('ops', '@lia check', NOW - MIN)
+    const row = { conversationId: 'ops', requestId: ask.id, agentId: 'lia', answerId: null, approvalUntil: null, finishedAt: NOW, status: 'cancelled' as const, threadId: null }
+    const title = (request: Message): string[] => boardCards(input([request], { boardReplies: [row] }), NOW).map((r) => r.title)
+    expect(title(ask)).toStrictEqual(['Check'])
+    expect(title({ ...ask, deletedAt: NOW, text: '' })).toStrictEqual([L('ui.ownMessage.deleted')])
   })
 
   it('uses the progress of visible private requests, including approvals and cancellations', () => {

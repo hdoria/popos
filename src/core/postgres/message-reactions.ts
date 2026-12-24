@@ -78,8 +78,9 @@ export class PostgresMessageReactions {
         return gone();
       }
       const limit = await historyLimit(c);
+      // One its author deleted has none any more (message-edits.ts).
       const message = await c.query<{ at: string; author_kind: string }>(
-        "SELECT at, author_kind FROM messages WHERE id = $1",
+        "SELECT at, author_kind FROM messages WHERE id = $1 AND deleted_at IS NULL",
         [p.messageId]
       );
       const [said] = message.rows;

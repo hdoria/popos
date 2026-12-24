@@ -66,7 +66,8 @@ export type PlanAnswer = { tokens?: number; usage?: Quota } & (
       text: string;
       calls: { id: string; name: string; arguments: string }[];
     }
-  | { ok: false; reason: PlanFailure; until?: number }
+  // `unsent`: its program never had a yes to send it (ai-accounts.ts).
+  | { ok: false; reason: PlanFailure; until?: number; unsent?: true }
 );
 
 // Nothing was asked of the model.

@@ -41,7 +41,7 @@ const SEARCH_SHOW = 8
 const SEARCH_WINDOW_DAYS = 180
 const SEARCH_SCAN_ROWS = 20_000
 
-const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run'
+const MESSAGE = 'id, conversation_id, author_kind, author_id, text, at, thread_id, routine_run, edited_at, deleted_at'
 
 // Who reads, as the database has them now.
 interface Reader {
@@ -219,6 +219,12 @@ async function conversationAt(c: PoolClient, id: string): Promise<Conversation |
 // Every conversation, or the one named.
 async function conversations(c: PoolClient, id?: string): Promise<Conversation[]> {
   const { rows } = id === undefined ? await c.query<ConversationRow>(`${CONVERSATION} GROUP BY c.id ORDER BY c.created_at, c.id`) : await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = $1 GROUP BY c.id`, [id])
+  return rows.map(toConversation)
+}
+
+// The conversations with these ids, whoever reads them.
+export async function conversationsNamed(c: PoolClient, ids: string[]): Promise<Conversation[]> {
+  const { rows } = await c.query<ConversationRow>(`${CONVERSATION} WHERE c.id = ANY($1) GROUP BY c.id`, [ids])
   return rows.map(toConversation)
 }
 

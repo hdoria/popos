@@ -71,6 +71,7 @@ import { contentHash, isClientId, resend, type SentContent } from './message-rec
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
 import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
+import { insertNotices, seeConversation } from './notices'
 import { withReactions } from './reaction-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
@@ -607,6 +608,10 @@ export class PostgresChat {
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread)
+        const told = w.by === 'agent' ? w.gate.notify : undefined
+        const noticed = w.by === 'routine' ? [] : await insertNotices(c, message, conv, {
+          everyone: at.everyone, shown: told === undefined ? to.shown : to.shown.filter((q) => told.has(q.id)), viewing: (id) => this.viewing.get(id) === conv.id
+        })
         if (w.by === 'person') {
           if (w.receipt) await insertReceipt(c, { personId: w.person.id, conversationId: conv.id, clientId: w.receipt.clientId }, message.id, w.receipt.contentHash, now)
           const kept = await insertAttachments(c, message, w.attachments)
@@ -637,6 +642,7 @@ export class PostgresChat {
           events.push({ to: w.person.id, event: { type: 'tasks', for: w.person.id } })
         }
         if (to.unread.length) events.push(...(await conversationEvents(c, conv, audience, to.shown)))
+        events.push(...noticed.map((id): ChatDelivery => ({ to: id, event: { type: 'inbox' } })))
         return { message, events, by: w.by }
       })
       if (!out) return undefined
@@ -726,7 +732,7 @@ function present(at: Place): Person {
 }
 
 // The caller and the conversation, when they read it; otherwise why not, as People.conversationError says it.
-function reach(at: Place): [Person, Conversation] {
+export function reach(at: Place): [Person, Conversation] {
   const person = present(at)
   if (!at.conversation) throw new Refusal(L('core.people.thatConversationNoLonger'))
   if (!sees(person, at.conversation, at.ownerId)) throw new Refusal(L('core.people.thatConversationBelongsTo'))
@@ -739,7 +745,8 @@ export const readers = (at: Place, conv: Conversation): Person[] => at.everyone.
 async function markRead(c: PoolClient, personId: string, conv: Conversation, all: Person[], now: number): Promise<ChatDelivery[]> {
   await c.query('DELETE FROM unread u USING messages m WHERE u.person_id = $1 AND m.id = u.message_id AND m.conversation_id = $2', [personId, conv.id])
   await c.query('INSERT INTO read_state (person_id, conversation_id, read_at) VALUES ($1, $2, $3) ON CONFLICT (person_id, conversation_id) DO UPDATE SET read_at = excluded.read_at', [personId, conv.id, now])
-  return conversationEvents(c, conv, all)
+  const read = await seeConversation(c, personId, conv.id, now)
+  return [...(await conversationEvents(c, conv, all)), ...(read ? [{ to: personId, event: { type: 'inbox' as const } }] : [])]
 }
 
 // Pass all readers even when the history limit narrows delivery to some of them.
