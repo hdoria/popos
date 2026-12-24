@@ -109,7 +109,7 @@ function LimitForm({ limit }: { limit: number | null }): ReactNode {
   );
 }
 
-export function AiLimit({ limit, used }: MonthlyLimit): ReactNode {
+export function AiLimit({ held, limit, used }: MonthlyLimit): ReactNode {
   return (
     <section className="read-group usage-card usage-limit">
       <h2>{L("ui.aiLimit.title")}</h2>
@@ -122,6 +122,11 @@ export function AiLimit({ limit, used }: MonthlyLimit): ReactNode {
             : L("ui.aiLimit.usedOf", { limit: tokens(limit) })}
         </span>
       </p>
+      {held > 0 && (
+        <p className="muted small usage-limit__held">
+          {L("ui.aiLimit.held", { held: tokens(held) })}
+        </p>
+      )}
       {limit !== null && <Meter limit={limit} used={used} />}
       <LimitForm key={limit ?? "none"} limit={limit} />
     </section>

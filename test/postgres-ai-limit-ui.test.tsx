@@ -180,7 +180,7 @@ const alarm = (): string | undefined =>
 const asked = () => calls.filter(([m]) => m === "setAiLimit");
 
 test("without a limit it shows what was used and offers one", async () => {
-  limit = { limit: null, used: 1234 };
+  limit = { held: 0, limit: null, used: 1234 };
   await show(<UsagePage />);
   expect(said()).toContain(L("ui.aiLimit.usedNoLimit"));
   expect(document.querySelector(".usage-limit [role=progressbar]")).toBeNull();
@@ -194,11 +194,22 @@ test("without a limit it shows what was used and offers one", async () => {
   expect(asked()).toStrictEqual([["setAiLimit", { tokens: 5_000_000 }]]);
   // The server's word, not the page's.
   expect(said()).toContain(L("ui.aiLimit.usedNoLimit"));
-  await news({ limit: 5_000_000, used: 1234 });
+  await news({ held: 0, limit: 5_000_000, used: 1234 });
   expect(said()).not.toContain(L("ui.aiLimit.usedNoLimit"));
   expect(button("ui.aiLimit.save")?.disabled).toBeTruthy();
   expect(button("ui.aiLimit.remove")).toBeDefined();
 });
+
+test.each([700_000, null])(
+  "with a limit of %s it says how much is only set aside, when some is",
+  async (of) => {
+    limit = { held: 0, limit: of, used: 500_000 };
+    await show(<UsagePage />);
+    expect(document.querySelector(".usage-limit__held")).toBeNull();
+    await news({ held: 420_000, limit: of, used: 500_000 });
+    expect(said()).toContain(L("ui.aiLimit.held", { held: "420k" }));
+  }
+);
 
 test("a server that says nothing of a limit has no such card", async () => {
   limit = undefined;
@@ -218,7 +229,7 @@ test.each([
   // As it already is.
   ["700", false],
 ])("the field with %j can be saved: %s", async (value, able) => {
-  limit = { limit: 700, used: 0 };
+  limit = { held: 0, limit: 700, used: 0 };
   await show(<UsagePage />);
   await write(value);
   expect(button("ui.aiLimit.save")?.disabled).toBe(!able);
@@ -239,7 +250,7 @@ test.each([
 ])(
   "with %d of %d used it says %d%%, no room left: %s",
   async (used, of, percent, full) => {
-    limit = { limit: of, used };
+    limit = { held: 0, limit: of, used };
     await show(<UsagePage />);
     const meter = document.querySelector(".usage-limit [role=progressbar]");
     expect(meter?.getAttribute("aria-valuenow")).toBe(String(percent));
@@ -249,7 +260,7 @@ test.each([
 );
 
 test("it is taken away only when the server says so, and says what went wrong", async () => {
-  limit = { limit: 700, used: 0 };
+  limit = { held: 0, limit: 700, used: 0 };
   await show(<UsagePage />, {
     setAiLimit: () => {
       throw new Error("Not today");
@@ -261,25 +272,25 @@ test("it is taken away only when the server says so, and says what went wrong", 
     "Not today",
   ]);
   expect(button("ui.aiLimit.remove")?.disabled).toBeFalsy();
-  await news({ limit: null, used: 0 });
+  await news({ held: 0, limit: null, used: 0 });
   expect(button("ui.aiLimit.remove")).toBeUndefined();
   expect(field().value).toBe("");
 });
 
 test("numbers that can't be read again stay, with what was typed", async () => {
-  limit = { limit: 700_000, used: 0 };
+  limit = { held: 0, limit: 700_000, used: 0 };
   await show(<UsagePage />);
   await write("900000");
   const { usage } = answers;
   answers.usage = () => {
     throw new Error("Not now");
   };
-  await news({ limit: 700_000, used: 5 });
+  await news({ held: 0, limit: 700_000, used: 5 });
   expect(alarm()).toBe(L("ui.peopleRoles.couldntLoad"));
   expect(field().value).toBe("900000");
   expect(said()).toContain(L("ui.aiLimit.left", { left: "700k", percent: 0 }));
   Object.assign(answers, { usage });
-  await news({ limit: 700_000, used: 700_000 });
+  await news({ held: 0, limit: 700_000, used: 700_000 });
   expect(alarm()).toBeUndefined();
   expect(field().value).toBe("900000");
   expect(said()).toContain(L("ui.aiLimit.reached"));

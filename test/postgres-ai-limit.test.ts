@@ -93,6 +93,7 @@ const request: ReplyRequest = {
   input: [{ role: "user", text: "Hello?" }],
   instructions: "Be brief.",
   maxOutputTokens: 100,
+  still: async () => await Promise.resolve(true),
 };
 // The 30 bytes of ["Be brief.",["Hello?"],[],[]] at three a token, the answer's
 // 100 and the room above it for thinking.
@@ -132,6 +133,85 @@ const limitOf = async (page: Page): Promise<MonthlyLimit | undefined> => {
   const { limit } = await page.call<UsageReport>("usage");
   return limit;
 };
+
+// The month as a sum, without a database: each statement adds or takes away
+// what it was given. `taking` runs while a call waits for its room.
+const sumOf = (taking = (): void => {}) => {
+  const month = { held: 0, tokens: 0 };
+  const pool = {
+    query: async (sql: string, [, tokens, held]: [string, number, number?]) => {
+      if (sql.startsWith("INSERT")) {
+        await Promise.resolve();
+        taking();
+        month.tokens += tokens;
+        month.held += tokens;
+      } else {
+        month.tokens -= tokens;
+        month.held -= held ?? 0;
+      }
+      return { rowCount: 1 };
+    },
+  };
+  // oxlint-disable-next-line no-unsafe-type-assertion -- all that `limited` asks of it
+  return { month, pool: pool as unknown as Pool };
+};
+
+describe("a call whose room took a while", () => {
+  it("isn't sent once what allowed it is over, and gives its room back", async () => {
+    let stands = true;
+    const still = vi.fn<() => Promise<boolean>>(
+      async () => await Promise.resolve(stands)
+    );
+    const { month, pool } = sumOf(() => {
+      stands = false;
+    });
+    const reply = giving(answered(7));
+    const service = limited({ model: "small", reply }, pool);
+    const ask = async (more: Partial<ReplyRequest>) =>
+      await service.reply({ ...request, ...more }, AbortSignal.timeout(20_000));
+    const unsent = { ok: false, reason: "unavailable", unsent: true };
+    await expect(ask({ still })).resolves.toStrictEqual(unsent);
+    expect(still).toHaveBeenCalledOnce();
+    // Nor is one that can't say whether it stands.
+    await expect(ask({ still: undefined })).resolves.toStrictEqual(unsent);
+    expect(reply).not.toHaveBeenCalled();
+    expect(month).toStrictEqual({ held: 0, tokens: 0 });
+  });
+
+  it("isn't sent once it was stopped, and gives its room back", async () => {
+    // By a key and by a subscription.
+    for (const more of [{}, { account: "a" }]) {
+      const stop = new AbortController();
+      const { month, pool } = sumOf(() => {
+        stop.abort();
+      });
+      const reply = giving(answered(7));
+      await expect(
+        limited({ ...more, model: "small", reply }, pool).reply(
+          request,
+          stop.signal
+        )
+      ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+      expect(reply).not.toHaveBeenCalled();
+      expect(month).toStrictEqual({ held: 0, tokens: 0 });
+    }
+  });
+
+  it("leaves a subscription to ask by itself, right before it sends", async () => {
+    const still = vi.fn<() => Promise<boolean>>(
+      async () => await Promise.resolve(false)
+    );
+    const reply = giving(answered(7));
+    const { month, pool } = sumOf();
+    await limited({ account: "a", model: "small", reply }, pool).reply(
+      { ...request, still },
+      AbortSignal.timeout(20_000)
+    );
+    expect(still).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledOnce();
+    expect(month).toStrictEqual({ held: 0, tokens: 7 });
+  });
+});
 
 describe("the room a call takes", () => {
   it("is all it may use: its words, its files and the longest answer", () => {
@@ -215,6 +295,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let serial = 0;
     const ends: (() => Promise<void>)[] = [];
 
+    const held = async (): Promise<number> => {
+      const { rows } = await sql.query<{ held: number }>(
+        "SELECT coalesce(sum(held), 0)::int AS held FROM ai_months"
+      );
+      return rows[0]?.held ?? 0;
+    };
     const used = async (month = monthOf(Date.now())): Promise<number> => {
       const { rows } = await sql.query<{ tokens: string }>(
         "SELECT tokens FROM ai_months WHERE month = $1",
@@ -285,19 +371,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 120_000);
 
-    it.each<[string, ReplyOutcome, number]>([
+    // What stays counted, and how much of it no count vouches for.
+    it.each<[string, ReplyOutcome, number, number?]>([
       ["answered with a count", answered(7), 7],
       ["answered for nothing", answered(0), 0],
       ["used more than its room", answered(ROOM + 9), ROOM + 9],
-      ["answered without a count", answered(), ROOM],
+      ["answered without a count", answered(), ROOM, ROOM],
       ["failed with a count", { ok: false, reason: "refusal", tokens: 3 }, 3],
-      ["ran out of time", { ok: false, reason: "timeout" }, ROOM],
+      ["ran out of time", { ok: false, reason: "timeout" }, ROOM, ROOM],
       // The count of what went in, before the answer was over.
-      ["was cut", { ok: false, reason: "timeout", tokens: 3 }, ROOM],
+      ["was cut", { ok: false, reason: "timeout", tokens: 3 }, ROOM, ROOM - 3],
       [
         "lost its account halfway",
         { ok: false, reason: "account-private", tokens: 3 },
         ROOM,
+        ROOM - 3,
       ],
       [
         "was cut past its room",
@@ -306,17 +394,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ],
       ["never left", { ok: false, reason: "timeout", unsent: true }, 0],
       ["never arrived", { ok: false, reason: "network", unsent: true }, 0],
-      ["was lost on the way", { ok: false, reason: "network" }, ROOM],
-      ["met a failing service", { ok: false, reason: "unavailable" }, ROOM],
+      ["was lost on the way", { ok: false, reason: "network" }, ROOM, ROOM],
+      [
+        "lost its service halfway",
+        { ok: false, reason: "unavailable" },
+        ROOM,
+        ROOM,
+      ],
+      [
+        "met a failing service",
+        { ok: false, reason: "unavailable", unbilled: true },
+        0,
+      ],
       ["met a busy service", { ok: false, reason: "rate-limited" }, 0],
       ["was turned away", { ok: false, reason: "rejected" }, 0],
       ["met a full plan", { ok: false, reason: "plan-limit" }, 0],
       ["met a signed-out account", { ok: false, reason: "signed-out" }, 0],
       ["met a managed account", { ok: false, reason: "account-managed" }, 0],
       ["met no program", { ok: false, reason: "program-missing" }, 0],
-    ])("counts a call that %s", async (_name, outcome, counted) => {
+    ])("counts a call that %s", async (_name, outcome, counted, unsure = 0) => {
       await expect(calling(giving(outcome))).resolves.toBe(outcome);
       await expect(used()).resolves.toBe(counted);
+      await expect(held()).resolves.toBe(unsure);
       expect(failed).not.toHaveBeenCalled();
     });
 
@@ -569,6 +668,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const manager = await s.page(admin);
       const other = await s.page(bia);
       await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: 0,
         limit: null,
         used: 0,
       });
@@ -584,6 +684,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const [page, tokens] of steps) {
         await page.call("setAiLimit", { tokens });
         await expect(limitOf(manager)).resolves.toStrictEqual({
+          held: 0,
           limit: tokens,
           used: 0,
         });
@@ -633,6 +734,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         refused(manager.call("setAiLimit", { tokens: null }))
       ).resolves.toBe(denied);
       await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: 0,
         limit: 700,
         used: 0,
       });
@@ -667,7 +769,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.pages.chat.runRoutine({ id: owner.id }, routine.id);
       await expect(last(s, general)).resolves.toMatchObject(STOPPED);
       expect(s.calls).toStrictEqual([]);
-      await expect(limitOf(boss)).resolves.toStrictEqual({ limit: 0, used: 0 });
+      await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: 0,
+        limit: 0,
+        used: 0,
+      });
 
       await boss.call("setAiLimit", { tokens: 1_000_000 });
       await expect(ask()).resolves.toMatchObject({
@@ -677,6 +783,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "done",
       });
       await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: 0,
         limit: 1_000_000,
         used: 30,
       });
@@ -716,13 +823,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await waitFor("the call", () => s.calls.length === 1);
       const taken = await used();
       expect(taken).toBeGreaterThan(4096);
+      await expect(held()).resolves.toBe(taken);
       const { rows } = await sql.query<{ id: string }>(
         "SELECT id FROM agent_replies WHERE conversation_id = $1",
         [dm]
       );
       await boss.call("cancelAgentReply", { id: rows[0]?.id });
       await s.settle();
-      await expect(used()).resolves.toBe(taken);
+      // Told apart from what was used, for whoever wonders where it went.
+      await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: taken,
+        limit: null,
+        used: taken,
+      });
+    }, 60_000);
+
+    it("sends nothing when its access ends while it waits for its room", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const agent = await agentOf(boss);
+      const dm = await boss.call<string>("openDm", { agentId: agent.id });
+      const lock = await sql.connect();
+      try {
+        await lock.query("BEGIN; LOCK TABLE ai_months");
+        await boss.call("sendMessage", { conversationId: dm, text: "Hello?" });
+        await waitFor("the wait for its room", async () => {
+          const { rows } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE relation = 'ai_months'::regclass AND NOT granted"
+          );
+          return rows.length > 0;
+        });
+        await sql.query(
+          "UPDATE messages SET text = 'Taken back' WHERE conversation_id = $1",
+          [dm]
+        );
+        await lock.query("COMMIT");
+      } finally {
+        lock.release(true);
+      }
+      await expect(last(s, dm)).resolves.toMatchObject({
+        reason: "revoked",
+        said: [],
+        status: "refused",
+      });
+      expect(s.calls).toStrictEqual([]);
+      await expect(used()).resolves.toBe(0);
+      await expect(held()).resolves.toBe(0);
     }, 60_000);
 
     it("counts what was used by conversations and people no longer here", async () => {
@@ -746,6 +892,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       await new PostgresAdministration(pool).purgePerson(owner.id, bia.id);
       await expect(limitOf(boss)).resolves.toStrictEqual({
+        held: 0,
         limit: null,
         used: 30,
       });
