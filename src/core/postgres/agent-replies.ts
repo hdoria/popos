@@ -109,6 +109,8 @@ import { aiServices, measuredService } from './ai-services'
 import { arrival } from './arrival'
 import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
+import type { Draft } from './reply-drafts'
+import { ReplyDrafts } from './reply-drafts'
 import { asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { readStep, ReplySteps, serviceStep } from './reply-steps'
 import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
@@ -184,6 +186,8 @@ interface Reading {
   time: CallTime
   // What was to go may no longer, seen while it waited for its turn.
   revoked?: boolean
+  // The same, seen while it was written: the call ended there.
+  lost?: boolean
   // Or what the agent answers through is another now, or none: why it ends.
   moved?: Unanswered | 'interrupted'
   // The provider, model and account of the first round: only they can read back what they wrote.
@@ -291,6 +295,8 @@ export class AgentReplies implements ChatAgents {
   private reading: string | undefined
   // What each of those went to read last, for whoever asked.
   private readonly steps = new ReplySteps()
+  // And their words so far, where they may show.
+  private readonly drafts = new ReplyDrafts()
   private readonly jobs = new Set<Promise<void>>()
   private readonly interrupted = new Set<string>()
   // Replies whose person stopped them while with the service here: no answer goes through.
@@ -536,6 +542,8 @@ export class AgentReplies implements ChatAgents {
           const question = questions.get(r.id)
           const view = toView(r)
           const step = r.status === 'running' ? this.steps.get(r.id) : undefined
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and only for a reply being written
+          const written = await this.written(c, r)
           // Only the latest request has controls, at most one per mentioned agent. This is a
           // read-only snapshot. The write checks the same permission again under lock. A lead still
           // reading isn't the latest: the page keeps what came before it (ReplyLines).
@@ -543,12 +551,18 @@ export class AgentReplies implements ChatAgents {
           if (r.request_id === latest && mayGoOn(r)) {
             if (!(await stillAsked(c, r, 'offer'))) view.attemptUnavailable = true
           }
-          result.push({ ...view, ...(step ? { step } : {}), ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
+          result.push({ ...view, ...(step ? { step } : {}), ...written, ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
         }
         return [...result, ...out]
       },
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
     )
+  }
+
+  // The words of a reply being written, if its person may still have them in this same snapshot.
+  private async written(c: PoolClient, row: ReplyRow): Promise<Pick<AgentReplyView, 'draft'>> {
+    const draft = row.status === 'running' ? this.drafts.get(row.id) : undefined
+    return draft === undefined || draft === '' || (await stillAsked(c, row, 'offer')) === undefined ? {} : { draft }
   }
 
   // ---------- stopping ----------
@@ -793,9 +807,36 @@ export class AgentReplies implements ChatAgents {
       state.startedAt ??= Date.now()
       if (this.remaining(state) <= 0) return 'timeout' as const
       const input = personal ? [personal, ...withheld.input] : withheld.input
-      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, state)
-      return { response, offered, asks, dm, reads, services: services.tools, connected: services.names }
+      // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
+      // and nobody waits for a routine's.
+      const draft = untouched && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
+      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
+      return { response, draft, offered, asks, dm, reads, services: services.tools, connected: services.names }
     })
+  }
+
+  // The answer's words while they are written, each time only if whoever asked may still have it. Otherwise its call ends.
+  private draft(row: ReplyRow, call: AbortController, state: Reading): Draft {
+    return this.drafts.open(row.id, {
+      every: this.limits.draftMs,
+      // One less, where a longer answer is cut.
+      limit: this.limits.answer - 1,
+      stands: async () => await transaction(this.pool, async (c) => await this.permitted(c, row, call)) !== undefined,
+      lost: () => {
+        // It ended some other way: that one says why.
+        if (!call.signal.aborted && !this.stopped) {
+          state.lost = true
+          call.abort()
+        }
+      },
+      shown: (draft) => {
+        this.showDraft(row, draft)
+      }
+    })
+  }
+
+  private showDraft(row: ReplyRow, draft: string): void {
+    this.chat?.announce([{ to: row.requested_by, event: { type: 'agent_draft', conversationId: row.conversation_id, replyId: row.id, draft } }], row.conversation_id)
   }
 
   // The checks of `dispatch`, made again on what it was about to send. A
@@ -1056,6 +1097,10 @@ export class AgentReplies implements ChatAgents {
         return this.fail(row, dispatched)
       }
       const { outcome, receipt } = await dispatched.response
+      if (dispatched.draft?.close() === true && (!outcome.ok || (outcome.calls?.length ?? 0) > 0)) {
+        // What it wrote isn't the answer: it leaves the page before what comes in its place.
+        this.showDraft(row, '')
+      }
       if (state.again === true && !call.signal.aborted && !this.stopped && !this.cancelled.has(row.id)) {
         // Nothing of it went out: this round is made up again, without what was deleted, from what it had looked up.
         state.again = false
@@ -1097,7 +1142,7 @@ export class AgentReplies implements ChatAgents {
         }
       }
       if (this.stopped || this.cancelled.has(row.id)) return
-      if (state.revoked === true) {
+      if (state.revoked === true || state.lost === true) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.end(row, 'refused', 'revoked')
         return

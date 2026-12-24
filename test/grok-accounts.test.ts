@@ -128,6 +128,29 @@ const flag = (args: readonly string[], name: string): string | undefined =>
   args[args.indexOf(name) + 1];
 
 describe.runIf(unix)("a call to Grok", () => {
+  it("tells the words so far, with the at sign once it is whole", async () => {
+    await signIn(ONE, "one");
+    respond = (_call, n) =>
+      [
+        { goesOn: true, text: "Ask ⟨a" },
+        { goesOn: true, text: "t⟩lia" },
+      ][n - 1] ?? { text: " now" };
+    const told: string[] = [];
+    await expect(
+      host.answer(
+        of(ONE),
+        {
+          ...ROUND,
+          wrote: (words) => {
+            told.push(words);
+          },
+        },
+        never
+      )
+    ).resolves.toMatchObject({ ok: true, text: "Ask @lia now" });
+    expect(told).toStrictEqual(["Ask ", "Ask @lia"]);
+  });
+
   it("answers with the account it was asked for", async () => {
     await signIn(ONE, "one");
     await signIn(TWO, "two");

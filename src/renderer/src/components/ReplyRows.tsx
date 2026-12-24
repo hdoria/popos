@@ -1,13 +1,13 @@
 // On PostgreSQL, an agent's answer from the moment it is asked, at the end of the conversation or of the thread where
-// it will be: whose it is, what the agent is doing, for how long, and Stop. The message takes its place once it is
-// written (docs/postgres-agents.md). One for a thread that isn't open shows in the conversation, with the way there.
-// Only whoever asked has it.
+// it will be: whose it is, its words while they are written, what the agent is doing, for how long, and Stop. The
+// message takes its place once it is written (docs/postgres-agents.md). One for a thread that isn't open shows in the
+// conversation without its words, with the way there. Only whoever asked has it.
 import { useState } from "react";
 import type { ReactNode } from "react";
 
 import type { AgentReplyView, ReplyStep } from "../../../shared/agents";
 import { L } from "../../../shared/lang";
-import { useAgentAccess, useAgentReplies } from "../postgres-agents";
+import { useAgentAccess, useAgentReplies, writing } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { openThread, toast, useStore } from "../store";
@@ -24,7 +24,8 @@ const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
   wiki: ["ui.replyRows.wiki", "ui.postgresAgents.stepWiki"],
 };
 
-function doing({ picked, status, step }: AgentReplyView): [string, string] {
+function doing(reply: AgentReplyView): [string, string] {
+  const { picked, status, step } = reply;
   // Whose answer it is isn't known yet.
   if (picked === "choosing") {
     return ["ui.replyRows.choosing", "ui.channelAnswers.choosing"];
@@ -38,6 +39,9 @@ function doing({ picked, status, step }: AgentReplyView): [string, string] {
   }
   if (step?.kind === "service") {
     return ["ui.replyRows.service", "ui.postgresAgents.stepService"];
+  }
+  if (writing(reply)) {
+    return ["ui.replyRows.writing", "ui.postgresAgents.writing"];
   }
   // A page open since before an update may not know the step: it is thinking.
   return step !== undefined && Object.hasOwn(STEPS, step.kind)
@@ -75,10 +79,12 @@ function StopReply({ id }: { id: string }): ReactNode {
 function ReplyRow({
   elsewhere,
   reply,
+  words,
 }: {
   // The thread it answers in, when that isn't here.
   elsewhere: string | undefined;
   reply: AgentReplyView;
+  words: (text: string) => ReactNode;
 }): ReactNode {
   // While the AI chooses, the reply holds one of those it may choose: neither its face nor its name says anything yet.
   const choosing = reply.picked === "choosing";
@@ -90,7 +96,7 @@ function ReplyRow({
   const service = reply.step?.kind === "service" ? reply.step.name : "";
   const [short, sentence] = doing(reply);
   return (
-    <article className="msg msg--agent">
+    <article aria-busy={writing(reply)} className="msg msg--agent">
       <div className="msg__gutter">
         {agent !== undefined && (
           <AgentAvatar
@@ -109,6 +115,9 @@ function ReplyRow({
         <p className="sr-only" role="status">
           {L(sentence, { name, service })}
         </p>
+        {elsewhere === undefined && writing(reply) && (
+          <div className="md md--read">{words(reply.draft ?? "")}</div>
+        )}
         <div className="steps__live">
           <span aria-hidden="true" className="steps__pulse" />
           <span aria-hidden="true" className="steps__now shimmer">
@@ -135,11 +144,14 @@ function ReplyRow({
   );
 }
 
+const asWritten = (text: string): ReactNode => text;
+
 export function ReplyRows({
   conversationId,
   rootId,
   threadOpen,
   threads = false,
+  words = asWritten,
 }: {
   conversationId: string;
   // Of the thread this list is of; none, the conversation's own.
@@ -148,6 +160,8 @@ export function ReplyRows({
   threadOpen?: string | undefined;
   // Whether answers in threads stay in them, rather than in the conversation's order.
   threads?: boolean;
+  // How the words of an answer show while it is written.
+  words?: (text: string) => ReactNode;
 }): ReactNode {
   const access = useAgentAccess();
   const replies = useAgentReplies(conversationId);
@@ -173,6 +187,7 @@ export function ReplyRows({
           elsewhere={threads && rootId === undefined ? r.threadId : undefined}
           key={r.id}
           reply={r}
+          words={words}
         />
       ))}
     </div>

@@ -31,6 +31,8 @@ export const AGENT_LIMITS = {
   outputTokens: 1024, // max_output_tokens asked of the AI service
   pendingPerPerson: 3, // replies a person may have waiting or running at once
   running: 4, // replies an installation runs at once
+  // How often the words of an answer being written show.
+  draftMs: 1000,
   // Files read on arrival an installation runs at once. The same for wiki updates.
   aside: 2,
   timeoutMs: 45_000, // how long one call to the AI service may take
@@ -189,6 +191,8 @@ export interface AgentReplyView {
   reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
+  // Its words so far, only while it is written and only when it looked nothing up (docs/adr/0006).
+  draft?: string
   reason?: ReplyFailure
   answerId?: string // the agent's message, once written
   attemptUnavailable?: true // the latest request no longer meets the access checks

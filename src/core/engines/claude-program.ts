@@ -103,6 +103,8 @@ export function claudeProgram(bin: () => Promise<string>): PlanProgram {
             }
             return ended;
           },
+          said: () => output.said,
+          wrote: round.wrote,
         });
         return await looked(run, child, answer);
       } finally {

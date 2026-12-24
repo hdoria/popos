@@ -11,6 +11,10 @@ import { createServer } from "node:https";
 import path from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 
+// Between two parts of an answer: long enough for a program to say the first
+// before the second comes.
+export const APART = 300;
+
 export interface Asked {
   authorization: string | undefined;
   body: string;
