@@ -226,7 +226,7 @@ The first line it prints says whose link it is. The minutes always come before a
 
 The three lines after it carry the same code, and the first one used spends it:
 
-- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too.
+- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too. For a server in a [folder of an address](#reaching-it), `pair` prints this line alone, and only a browser opens it.
 - **`tucano://…`**, marked as the phone's, is for the phone's Camera. Show it as a QR code and point the Camera at it, or open it on the phone: the system hands it to the Tucano app. A QR code of the `https://` line, read by the Camera, opens the browser instead.
 - **`popos://…`** opens the PopOS app on a computer. The phone app doesn't read it.
 
@@ -249,7 +249,7 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
     }
   }
   ```
-- **A folder of an address already in use** (`https://example.com/os`): set `TUCANO_URL` to the whole address, folder included, and have the proxy take the folder off before it hands the request over and send `/os` to `/os/`. The cookie, the web app and the links stay inside the folder. It is meant for trying Tucano beside another system: both share the browser's origin, so a flaw in one reaches the other. The desktop and phone apps keep only the host and can't reach a folder, so there a one-time code and an invite have the browser's link alone. Over HTTPS, the short-lived cookies of a sign-in by email or with the company's account, and the one that remembers a browser that signed in by email, are `__Host-` cookies, which a browser only takes for the whole host: the system at the root receives them too, and could finish a sign-in that is under way. For real use, give it an address of its own.
+- **A folder of an address already in use** (`https://example.com/os`): set `TUCANO_URL` to the whole address, folder included, and have the proxy take the folder off before it hands the request over and send `/os` to `/os/`. The cookie, the web app and the links stay inside the folder. It is meant for trying Tucano beside another system: both share the browser's origin, so a flaw in one reaches the other. The desktop and phone apps keep only the host and can't reach a folder, so there a one-time code and an invite have the browser's link alone. The short-lived cookies of a sign-in by email or with the company's account, and the one that remembers a browser that signed in by email, are for the whole host (over HTTPS they are `__Host-` cookies, which a browser takes no other way): the system at the root receives them too, and could finish a sign-in that is under way. For real use, give it an address of its own.
 
 Never expose port 7337 on a public address without HTTPS. While the process is listening, an anonymous `GET /` answers `401` even if the pool cannot reach the database. Losing the lock connection stops the process. Configure the supervisor to restart it. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
 

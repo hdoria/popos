@@ -308,6 +308,7 @@ describe("on opening the app", () => {
     registration.scope = "https://acme.example/";
     subscription = { key: OTHER, serial: 93 };
     await refreshPush();
+    expect(unsubscribed).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     kept = "mine";
     await show();
