@@ -9328,7 +9328,7 @@
       "count": 3
     },
     "curly": {
-      "count": 37
+      "count": 36
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -9355,7 +9355,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 13
@@ -9376,7 +9376,7 @@
       "count": 5
     },
     "unicorn/switch-case-braces": {
-      "count": 3
+      "count": 2
     }
   },
   "src/core/postgres/agent-questions.ts": {
@@ -9461,7 +9461,7 @@
       "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -9479,7 +9479,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 31
+      "count": 30
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -10454,10 +10454,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 3
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 1
+      "count": 2
     },
     "typescript/no-unsafe-argument": {
       "count": 1
@@ -10475,7 +10472,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/opening.ts": {
@@ -51296,7 +51293,7 @@
       "count": 7
     },
     "no-plusplus": {
-      "count": 4
+      "count": 3
     },
     "no-promise-executor-return": {
       "count": 2
@@ -51324,9 +51321,6 @@
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 4
-    },
-    "typescript/prefer-for-of": {
-      "count": 1
     },
     "typescript/promise-function-async": {
       "count": 2

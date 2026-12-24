@@ -5,16 +5,15 @@
 // Each call sends the agent's instructions and a short conversation, the pictures and PDFs a person chose to send with
 // the calling message among it (src/shared/agent-files.ts) as input_image and input_file parts, asks for at most `maxOutputTokens`, with
 // store: false, and reads back the text. Tools go only when the caller offers them (src/shared/tool-approvals.ts):
-// strict function tools, at most one call per answer (parallel_tool_calls: false), and what comes back of them is
+// strict function tools, more than one call per answer only where some of them just read, and what comes back of them is
 // the structured function calls, never read from text. Nothing here runs a tool. Each call is tried once: a
 // failure is never sent again, since the service may have billed it. What fails comes back as a code (ReplyFailure): never the service's words, the
 // request or the key, which this module never logs or keeps. The transport is the only way out, so tests hand
 // it one of their own and nothing reaches the service.
-import { LOOKUP_TOOLS } from '../../shared/agent-service-tools'
 import type { AgentEffort } from '../../shared/effort'
 import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
-import { exchange, fetchTransport, roomyLimit } from '../ai/service'
+import { continuationOf, exchange, fetchTransport, roomyLimit, severalAtOnce } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
 
@@ -55,12 +54,12 @@ export function responsesService({ key, model, efforts }: { key: string; model: 
           instructions: request.instructions,
           input: [
             ...request.input.map(turnInput),
-            ...(request.reads ?? []).flatMap((r) => [...r.items, { type: 'function_call_output', call_id: r.callId, output: r.output }])
+            ...(request.reads ?? []).flatMap((r) => [...r.items, ...r.results.map(({ callId, output }) => ({ type: 'function_call_output', call_id: callId, output }))])
           ],
           max_output_tokens: efforts ? roomyLimit(request) : request.maxOutputTokens,
           store: false,
           ...(efforts ? { reasoning: { effort: request.effort ?? 'low' } } : {}),
-          ...(request.tools !== undefined && request.tools.length > 0 ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: false } : {})
+          ...(request.tools !== undefined && request.tools.length > 0 ? { tools: request.tools, tool_choice: 'auto', parallel_tool_calls: severalAtOnce(request.tools) } : {})
         }
       },
       signal,
@@ -93,13 +92,13 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   const texts: string[] = []
   const calls: ToolCall[] = []
   let refused = false
-  let callId: unknown
+  const ids: unknown[] = []
   for (const item of Array.isArray(body.output) ? body.output : []) {
     if (!item || typeof item !== 'object') continue
     const f = item as { type?: unknown; status?: unknown; name?: unknown; arguments?: unknown }
     if (f.type === 'function_call') {
       if (!tools.length) continue
-      callId = (item as { call_id?: unknown }).call_id
+      ids.push((item as { call_id?: unknown }).call_id)
       // A malformed extra call must not turn a multi-call response into one valid proposal.
       if ((f.status !== undefined && f.status !== 'completed') || typeof f.name !== 'string' || typeof f.arguments !== 'string') return { ok: false, reason: 'incomplete' }
       calls.push({ name: f.name, arguments: f.arguments })
@@ -116,12 +115,11 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   const text = texts.join('').trim()
   if (refused && calls.length) return { ok: false, reason: 'refusal' }
   const called = calls.length ? { calls } : {}
-  const name = calls.length === 1 && calls[0]!.name
-  if (body.status === 'completed' && name && Object.hasOwn(LOOKUP_TOOLS, name) && tools.some(t => t.name === name)
-    && typeof callId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(callId)
-    && Array.isArray(body.output) && body.output.every(i => i && ['message', 'reasoning', 'function_call'].includes(i.type))
-    && JSON.stringify(body.output).length <= 256_000) {
-    return { ok: true, text, cut: false, calls, continuation: { callId, items: body.output } }
+  const continuation = body.status === 'completed' && Array.isArray(body.output) && body.output.every(i => i && ['message', 'reasoning', 'function_call'].includes(i.type))
+    ? continuationOf({ calls, ids, items: body.output }, tools, /^[a-zA-Z0-9_-]{1,128}$/u)
+    : undefined
+  if (continuation) {
+    return { ok: true, text, cut: false, calls, continuation }
   }
   // A call cut at the token limit has arguments that may not be whole: only a completed answer proposes.
   if (body.status === 'completed') return text || calls.length ? { ok: true, text, cut: false, ...called } : { ok: false, reason: refused ? 'refusal' : 'empty' }
