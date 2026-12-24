@@ -67,7 +67,7 @@ import type { Answer } from '../../shared/questions'
 import { cardSend, closed, questionDm, questionFor, type QuestionAnswer } from './agent-questions'
 import { contentHash, isClientId, resend, type SentContent } from './message-receipts'
 import { insertMessage, insertReceipt, messageById, messageReceipt, storedMessage } from './message-store'
-import { addressees, visibleAt, type NewMessage, replyThread, threadOf } from '../message-routing'
+import { addressees, visibleAt, type NewMessage, replyThread, threadIn, threadOf } from '../message-routing'
 import { insertAttachments, withAttachments } from './attachment-store'
 import { type NewAttachment, toArtifact } from './attachments'
 import { setAsideError } from './channel-keeping'
@@ -390,14 +390,15 @@ export class PostgresChat {
     throw new Refusal(L('core.postgresTasks.changed'))
   }
 
-  // An agent's message in a conversation, written as a person's is. `gate` decides in the transaction whether it may
-  // still go there; nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the
-  // message written.
+  // An agent's message in a conversation, written as a person's is: blank text writes nothing, and a `threadId` that
+  // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
+  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the message written.
   agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
-      if (!conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
-      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(p.threadId ? { threadId: p.threadId } : {}) }
+      if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
+      const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
+      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }) }
     })
   }
 

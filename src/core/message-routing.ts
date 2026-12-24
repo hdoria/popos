@@ -18,11 +18,15 @@ export function visibleAt(person: Pick<Person, 'role'>, conv: Pick<Conversation,
   return person.role === 'owner' || !limit || at >= limit || conv.kind !== 'channel'
 }
 
-// The thread a person's reply to `root` goes in: the thread `root` is in, or the one it starts. None when `root`
-// is not a message of this conversation that the person may see.
+// The thread a reply to `root` goes in, whoever writes it: the thread `root` is in, or the one it starts. None when
+// `root` is not a message of this conversation.
+export function threadIn(conv: Pick<Conversation, 'id'>, rootId: string, root: StoredMessage | undefined): string | undefined {
+  return root?.conversationId === conv.id ? (root.threadId ?? rootId) : undefined
+}
+
+// A person's: none either when they may not see `root`.
 export function threadOf(person: Pick<Person, 'role'>, conv: Conversation, rootId: string, root: StoredMessage | undefined, limit: number): string | undefined {
-  if (!root || root.conversationId !== conv.id || !visibleAt(person, conv, root.at, limit)) return undefined
-  return root.threadId ?? rootId
+  return root && visibleAt(person, conv, root.at, limit) ? threadIn(conv, rootId, root) : undefined
 }
 
 // A reply stays in its thread. A team channel opens one for each new call, except when
