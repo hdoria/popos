@@ -168,11 +168,13 @@ Leave out the security and the port: the defaults are `starttls` on 587, one of 
 
 Each person puts their own address on their account, in **Pessoas e papéis** (People and roles), and confirms it with a code. An administrator can't do it for them. An invite can carry the address of whoever it is for: that person signs in with it, says their name and is in.
 
+With `TUCANO_URL` set to the address people open, that invite also goes by email. An address that only the server itself answers doesn't count: `http://127.0.0.1:7337`, which `docker-compose.yml` fills in when you leave it out, or `localhost`. The message says where to go and that a code will come, without the invite's link, who made it or anything they typed. The list of invites says whether it is being sent, was sent or couldn't be, and **Make another link** sends it again and cancels the link before it. One address gets at most 3 of them an hour and 6 a day, and one person sends at most 30 an hour and 100 a day. Past that, or without such a `TUCANO_URL`, whoever made the invite sends its link. "Sent" means that the mail server took the message.
+
 A device that came in by email is in **Your devices** like any other. Behind a reverse proxy, set `TUCANO_TRUST_PROXY=1`, or everyone shares one network's limit.
 
-When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works. Whoever is confirming their own address reads in the settings that the code could not be sent. The sign-in page never says it, since that would tell which addresses have an account.
+When a message doesn't go, the log has a line that starts with `[email]` and the mail server's error code. It never has the address or the code of a sign-in. Up to 5 tries are made while the code still works, and an invite's message waits up to a day. Whoever is confirming their own address reads in the settings that the code could not be sent. The sign-in page never says it, since that would tell which addresses have an account.
 
-At most 3,000 sign-in codes go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
+At most 3,000 sign-in codes and invites go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
 ## Activating the owner
 
@@ -367,7 +369,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_DATA` | `~/.tucano-server` | The data directory: `server.key`, pairing codes, and `owner.key` until you delete it |
 | `TUCANO_HOST` | `127.0.0.1` | The address to listen on |
 | `TUCANO_PORT` | `7337` | |
-| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints, and where services send people back to |
+| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints, where services send people back to, and where an [emailed invite](#who-has-an-address) sends them |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
 | `TUCANO_PROXY_ELSEWHERE` | off | `1` when that proxy runs in another container, on another machine, or on the host in front of a port Docker publishes on `127.0.0.1` only (published on `0.0.0.0`, the program can come back in through Docker's gateway, which isn't the server's own address). The server then counts every connection from its own container or machine as one visitor and ignores its `X-Forwarded-For`, so a [subscription's](#subscriptions) program can't change address to get around the limit on wrong guesses. Leave it off when the two share a network: both straight on one machine, `--network host`, or the same pod. There the limit has no such protection |
 | `TUCANO_LOCALE` | `pt` | The installation's language for what the server names itself, such as the first channel (`en`, `pt`, `tr`) |

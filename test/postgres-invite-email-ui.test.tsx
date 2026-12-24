@@ -1,0 +1,294 @@
+// The email of an invite, on the page (docs/adr/0013): what the window with the
+// link says of it, and what the list of invites says became of it. The real
+// store and components over a server of the test's own.
+import { parseHTML } from "linkedom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import { postgresSnapshot } from "../src/server/postgres-chat";
+import type { AccessView, PendingInvite } from "../src/shared/administration";
+import { L } from "../src/shared/lang";
+import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
+
+const noop = (): void => {};
+const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+const { document, window } = parseHTML(
+  '<html><body><div id="root"></div></body></html>'
+);
+Object.assign(document, { oninput: null });
+Object.assign(window, {
+  innerHeight: 800,
+  innerWidth: 1200,
+  tucano: { onNavigate() {}, viewing() {} },
+});
+Object.assign(globalThis, {
+  HTMLElement: window.HTMLElement,
+  IS_REACT_ACT_ENVIRONMENT: true,
+  Node: window.Node,
+  document,
+  localStorage: { getItem: () => null, removeItem() {}, setItem() {} },
+  location: {
+    hostname: "popos.example.com",
+    origin: "https://popos.example.com",
+  },
+  matchMedia: () => ({
+    addEventListener() {},
+    matches: false,
+    removeEventListener() {},
+  }),
+  window,
+});
+Object.defineProperty(globalThis.navigator, "clipboard", {
+  configurable: true,
+  value: { writeText },
+});
+
+type Answers = {
+  [M in Method]?: () => Result<M>;
+};
+let answers: Answers = {};
+const calls: [Method, unknown][] = [];
+async function fakeCall<M extends Method>(
+  method: M,
+  ...[p]: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> {
+  calls.push([method, p]);
+  const answer: Answers[M] = answers[method];
+  if (answer === undefined) {
+    throw new Error(`Nothing answers ${method}`);
+  }
+  return await Promise.resolve(answer());
+}
+let emit: (event: CoreEvent) => void = noop;
+vi.mock(import("../src/renderer/src/rpc"), () => ({
+  call: fakeCall,
+  connect: async (apply: typeof emit) => {
+    emit = apply;
+    await Promise.resolve();
+  },
+  disconnect() {},
+}));
+
+const { createRoot } = await import("react-dom/client");
+const { PeopleRolesPage } =
+  await import("../src/renderer/src/components/PeopleRoles");
+const { InviteDialogs } =
+  await import("../src/renderer/src/components/InviteFlow");
+const { setServed } = await import("../src/renderer/src/served");
+const store = await import("../src/renderer/src/store");
+
+const METHODS: Method[] = [
+  "invitePerson",
+  "myEmail",
+  "openInvites",
+  "peopleAndRoles",
+  "renewInvite",
+  "revokeInvite",
+];
+const access: AccessView = {
+  id: "me",
+  permissions: ["invite_members"],
+  role: "owner",
+  roles: [],
+};
+const EMAIL = "lia@example.com";
+const pending = (more: Partial<PendingInvite> = {}): PendingInvite => ({
+  about: "",
+  createdAt: Date.now(),
+  createdBy: "me",
+  email: EMAIL,
+  expired: false,
+  expiresAt: Date.now() + 1000,
+  id: "one",
+  role: "member",
+  ...more,
+});
+
+let root: Root;
+let invites: PendingInvite[] = [];
+let mail: PendingInvite["mail"];
+const made = (): Result<"invitePerson"> => ({
+  code: "secret-code",
+  expiresAt: 1,
+  id: "one",
+  ...(mail === undefined ? {} : { mail }),
+});
+
+beforeEach(async () => {
+  const mount = document.querySelector("#root");
+  if (mount === null) {
+    throw new Error("No page");
+  }
+  root = createRoot(mount);
+  invites = [];
+  mail = undefined;
+  calls.length = 0;
+  answers = {
+    invitePerson: made,
+    openInvites: () => invites,
+    peopleAndRoles: () => ({
+      access,
+      members: [],
+      people: [{ id: "me", name: "Ana", role: "owner" }],
+      roles: [],
+    }),
+    renewInvite: made,
+    snapshot: () =>
+      postgresSnapshot(
+        {
+          agents: [],
+          boardReplies: [],
+          conversations: [],
+          former: [],
+          managesAgents: false,
+          messages: [],
+          pendingDms: [],
+          people: [{ about: "", id: "me", name: "Ana", role: "owner" }],
+          you: "me",
+        },
+        {
+          agents: { manage: false, service: "available" },
+          installation: "Team",
+          methods: METHODS,
+          name: "Ana",
+          prefs: { language: "en" },
+        }
+      ),
+  };
+  await store.start();
+});
+afterEach(async () => {
+  await act(async () => {
+    store.openDialog(null);
+    root.unmount();
+    await Promise.resolve();
+  });
+  setServed({});
+});
+
+async function show(...list: PendingInvite[]): Promise<void> {
+  invites = list;
+  await act(async () => {
+    root.render(
+      <>
+        <PeopleRolesPage />
+        <InviteDialogs />
+      </>
+    );
+    await Promise.resolve();
+  });
+}
+const click = async (label: string): Promise<void> => {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent.trim() === label
+  );
+  if (button === undefined) {
+    throw new Error(`No button says ${label}`);
+  }
+  await act(async () => {
+    button.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+const typeEmail = async (value: string): Promise<void> => {
+  const field = document.querySelector('[role="dialog"] input[type="email"]');
+  expect(field).toBeInstanceOf(window.HTMLInputElement);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )?.set?.call(field, value);
+    field?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+const news = async (...list: PendingInvite[]): Promise<void> => {
+  invites = list;
+  await act(async () => {
+    emit({ type: "invites" });
+    await Promise.resolve();
+  });
+};
+const note = (): Element | null =>
+  document.querySelector(".invite-ready .note");
+const row = (): string =>
+  document.querySelector(".people-roles__invite")?.textContent ?? "";
+const tags = (): string[] =>
+  [...document.querySelectorAll(".people-roles__invite .tag--warn")].map(
+    (tag) => tag.textContent
+  );
+
+test.each([
+  ["waiting", "ui.invite.emailWaiting", "note"],
+  ["failed", "ui.invite.emailFailed", "note note--error"],
+] as const)(
+  "the window with the link says that its email is %s, and to whom",
+  async (state, says, look) => {
+    mail = state;
+    await show();
+    await click(L("ui.people.invite"));
+    await typeEmail(` ${EMAIL} `);
+    await click(L("ui.invite.createInvite"));
+    expect(calls).toContainEqual([
+      "invitePerson",
+      expect.objectContaining({ email: EMAIL }),
+    ]);
+    expect(note()?.textContent).toBe(L(says, { email: EMAIL }));
+    expect(note()?.className).toBe(look);
+    // It points at the message by where it is.
+    expect(note()?.textContent).not.toMatch(/above/u);
+    // The link is there all the same.
+    await click(L("ui.invite.copy"));
+    expect(writeText).toHaveBeenLastCalledWith(
+      expect.stringContaining("secret-code")
+    );
+  }
+);
+
+test("it says nothing of an email on a server that sent none", async () => {
+  await show();
+  await click(L("ui.people.invite"));
+  await typeEmail(EMAIL);
+  await click(L("ui.invite.createInvite"));
+  expect(document.querySelector(".invite-ready")).not.toBeNull();
+  expect(note()).toBeNull();
+});
+
+test("the list says what became of each email, and the news of one is read again", async () => {
+  await show(pending({ mail: "waiting" }));
+  expect(row()).toContain(L("ui.invite.mailWaiting"));
+  expect(row()).not.toMatch(/Sent today/u);
+  await news(pending({ mail: "sent" }));
+  expect(row()).toContain(L("ui.invite.mailSent"));
+  expect(tags()).toStrictEqual([]);
+});
+
+test("one that was not sent stands out, with what to do, and another link sends it again", async () => {
+  await show(pending({ mail: "failed" }));
+  expect(tags()).toStrictEqual([L("ui.invite.mailFailed")]);
+  expect(row()).toContain(L("ui.invite.mailFailedHow"));
+  // The link already sent stops working with the next one.
+  expect(L("ui.invite.mailFailedHow")).toMatch(/cancels this one/u);
+  mail = "waiting";
+  await click(L("ui.invite.makeAnotherLink"));
+  expect(calls).toContainEqual(["renewInvite", { id: "one" }]);
+  expect(note()?.textContent).toBe(
+    L("ui.invite.emailWaiting", { email: EMAIL })
+  );
+});
+
+test("who can't make another link reads only that it was not sent", async () => {
+  await show(pending({ canRenew: false, mail: "failed" }));
+  expect(tags()).toStrictEqual([L("ui.invite.mailFailed")]);
+  expect(row()).not.toContain(L("ui.invite.mailFailedHow"));
+});
+
+test("an expired one says only that, and one never emailed reads as before", async () => {
+  await show(pending({ expired: true, mail: "failed" }));
+  expect(tags()).toStrictEqual([L("ui.peopleRoles.expired")]);
+  expect(row()).not.toContain(L("ui.invite.mailFailedHow"));
+  await news(pending());
+  expect(row()).toMatch(/Sent today/u);
+  expect(tags()).toStrictEqual([]);
+});

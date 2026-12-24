@@ -48,6 +48,26 @@ export async function openInviteFor(
   return await firstValid(c, rows);
 }
 
+// Whether this very invite still lets someone in and its message hasn't left:
+// read when the message's turn comes, which may be long after it was made.
+export async function awaitsEmail(
+  c: PoolClient,
+  invite: { email: string; id: string | null },
+  now: number
+): Promise<boolean> {
+  const { rows } = await c.query<InviteRow>(
+    `SELECT ${INVITE_COLUMNS} FROM invites
+      WHERE hash = $1 AND email = $2 AND NOT emailed AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3`,
+    [invite.id, invite.email, now]
+  );
+  const [row] = rows;
+  return (
+    row !== undefined &&
+    !(await emailTaken(c, invite.email)) &&
+    (await validInvite(c, row))
+  );
+}
+
 // Whether an invite waits for this address. Never for one that is already
 // someone's: an invite made before does not let a suspended person back in under
 // another name.

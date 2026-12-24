@@ -27095,10 +27095,10 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 5
+      "count": 4
     },
     "typescript/dot-notation": {
-      "count": 10
+      "count": 9
     },
     "typescript/no-confusing-void-expression": {
       "count": 13
@@ -27119,7 +27119,7 @@
       "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
-      "count": 5
+      "count": 4
     },
     "typescript/promise-function-async": {
       "count": 7
@@ -27128,7 +27128,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 11
+      "count": 10
     },
     "typescript/strict-void-return": {
       "count": 3
