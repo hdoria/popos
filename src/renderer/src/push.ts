@@ -14,7 +14,7 @@ export type PushPlace =
   | "ready"
   | "unsupported";
 
-// The desktop app shows its own notices, and never closes behind them.
+// The desktop app has no browser service that could wake it for a notice.
 export const offersPush = (): boolean =>
   serves("webPush", "setWebPush") && !("tucanoDesktop" in window);
 

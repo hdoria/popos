@@ -31,6 +31,7 @@ import type { HttpAnswer } from "../src/core/postgres/openai-responses";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { servePeople } from "../src/server/postgres-people";
 import { servePush, startPush } from "../src/server/postgres-push";
 import type { Push } from "../src/server/postgres-push";
@@ -93,7 +94,12 @@ interface Device {
     more?: Record<string, unknown>
   ) => Promise<unknown>;
   // Which conversation its page has on screen, or that it is out of sight.
-  view: (conversationId: string | null, hidden?: boolean) => Promise<void>;
+  // `word`: which of the page's words it is, as the page counts them.
+  view: (
+    conversationId: string | null,
+    hidden?: boolean,
+    word?: number
+  ) => Promise<void>;
 }
 
 const levelOn = async ({ page }: Device): Promise<unknown> =>
@@ -169,11 +175,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               ? { level }
               : { ...browser.keys, endpoint, lang: "en", level, ...more }
           ),
-        view: async (conversationId, hidden = false) => {
+        view: async (conversationId, hidden, word) => {
           const { status } = await fetch(
             `${base}/viewing?c=${encodeURIComponent(page.id)}`,
             {
-              body: JSON.stringify({ conversationId, hidden }),
+              body: JSON.stringify({ conversationId, hidden, word }),
               headers: {
                 "content-type": "application/json",
                 cookie: `tucano=${key}`,
@@ -241,6 +247,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows.length;
     };
+    // Its service is always busy, and `change` happens before the second try.
+    // Returns how that went.
+    const meanwhile = (
+      device: Device,
+      change: () => Promise<unknown>
+    ): (() => string) => {
+      let went = "";
+      service = async (endpoint) => {
+        if (endpoint !== device.endpoint) {
+          return new Response(null, { status: 201 });
+        }
+        if (went === "") {
+          went = await refusal(change());
+        }
+        return new Response(null, {
+          headers: { "retry-after": "0" },
+          status: 503,
+        });
+      };
+      return () => went;
+    };
     let boss: Device;
 
     const APPROVE = "Something is waiting for your approval.";
@@ -293,6 +320,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       agents = new PostgresAgents(pool, pages.chat);
       serveChannels(pages, pool);
+      serveMessageEdits(pages, pool);
       // Nobody is let back in here: a link that would is only what lets the
       // server suspend.
       servePeople(pages, pool, () => ({
@@ -499,6 +527,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(post()).resolves.toStrictEqual([NEW]);
       });
 
+      it("takes the latest word of a page, whatever the order they come in", async () => {
+        const bia = await newcomer();
+        const phone = await enter(bia);
+        await phone.subscribe("all");
+        const channel = await room(bia);
+        // Locked and unlocked again: the word of the first comes last.
+        await phone.view(channel, false, 2);
+        await phone.view(channel, true, 1);
+        await say(boss, channel, "news");
+        await expect(told(phone)).resolves.toStrictEqual([[]]);
+        await phone.view(channel, true, 3);
+        await phone.view(channel, false, 2);
+        await say(boss, channel, "more news");
+        await expect(told(phone)).resolves.toStrictEqual([[NEW]]);
+      });
+
       it("tells once of a message sent twice", async () => {
         const bia = await newcomer();
         const phone = await enter(bia);
@@ -567,22 +611,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await phone.subscribe("all");
           await other.subscribe("all");
           const channel = await room(bia, caio);
-          let ended = "";
-          // Its service is busy, and the device ends before the next try.
-          service = async (endpoint) => {
-            if (endpoint !== phone.endpoint) {
-              return new Response(null, { status: 201 });
-            }
-            if (ended === "") {
-              ended = await refusal(end(phone, bia));
-            }
-            return new Response(null, {
-              headers: { "retry-after": "0" },
-              status: 503,
-            });
-          };
+          const ended = meanwhile(phone, async () => await end(phone, bia));
           await say(boss, channel, "one");
-          expect(ended).toBe("ok");
+          expect(ended()).toBe("ok");
           await expect(kept(phone)).resolves.toBe(0);
           await say(boss, channel, "two");
           await expect(told(phone, other)).resolves.toStrictEqual([
@@ -591,6 +622,78 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ]);
         }
       );
+    });
+
+    describe("a notice that waits for another try", () => {
+      interface Waiting {
+        channel: string;
+        desk: Device;
+        id: string;
+      }
+      const all = { agents: [], channels: [], mode: "all", sectors: [] };
+      const OPEN = "the open channel is no longer theirs to see";
+      const CHANGES: [string, number, (w: Waiting) => Promise<unknown>][] = [
+        ["nothing changed", 3, async () => await Promise.resolve("")],
+        [
+          "they were taken out of the channel",
+          1,
+          async ({ channel }) =>
+            await boss.page.call("setChannelPeople", {
+              id: channel,
+              people: [FIXTURE.owner],
+            }),
+        ],
+        [
+          OPEN,
+          1,
+          async ({ id }) =>
+            await boss.page.call("setPersonAccess", {
+              access: { ...all, mode: "picked" },
+              id,
+              wasAccess: all,
+            }),
+        ],
+        [
+          "the message was deleted",
+          1,
+          async ({ channel }) => {
+            const { rows } = await sql.query<{ id: string }>(
+              "SELECT id FROM messages WHERE conversation_id = $1",
+              [channel]
+            );
+            await boss.page.call("deleteMessage", { messageId: rows[0]?.id });
+          },
+        ],
+        [
+          "they read it on another device",
+          1,
+          async ({ channel, desk }) =>
+            await desk.page.call("markRead", { conversationId: channel }),
+        ],
+      ];
+
+      it.each(CHANGES)("%s: leaves %i times", async (name, times, change) => {
+        const id = await newcomer();
+        const [phone, desk] = [await enter(id), await enter(id)];
+        await phone.subscribe("all");
+        const channel =
+          name === OPEN
+            ? await boss.page.call<string>("createChannel", {
+                name: `open-${fresh()}`,
+              })
+            : await room(id);
+        const went = meanwhile(
+          phone,
+          async () => await change({ channel, desk, id })
+        );
+        await say(boss, channel, "one");
+        expect(went()).toBe("ok");
+        await expect(told(phone)).resolves.toStrictEqual([
+          Array.from({ length: times }, () => NEW),
+        ]);
+        // The device itself is still one to tell.
+        await expect(kept(phone)).resolves.toBe(1);
+      });
     });
 
     describe("a service that says no", () => {

@@ -10,11 +10,10 @@ import { PushQueue } from "../web-push/queue";
 import type { PushSend, Sent } from "../web-push/send";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
-// A message just written, and who has it to read. `viewing`: who has its
-// conversation open now, which those with something to decide may have too.
+// A message just written. `viewing`: who has its conversation open now, which
+// those with something to decide may have too.
 export interface Arrival {
   message: Pick<NewMessage, "conversationId" | "id" | "threadId">;
-  unread: readonly string[];
   viewing: (personId: string) => boolean;
 }
 
@@ -94,10 +93,10 @@ export class PostgresPush {
     }
   }
 
-  async #tell({ message, unread, viewing }: Arrival): Promise<void> {
+  async #tell({ message, viewing }: Arrival): Promise<void> {
     let targets: PushTarget[] = [];
     try {
-      targets = await this.#devices.targets(message.id, unread);
+      targets = await this.#devices.targets(message.id);
     } catch {
       this.#options.log("push: could not read whom a message is for");
     }
@@ -107,22 +106,23 @@ export class PostgresPush {
         const note = noteOf(message, target.why, { brand, lang: target.lang });
         this.#queue.add(
           `${target.keyHash} ${note.tag}`,
-          async (signal) => await this.#attempt(target, note, signal)
+          async (signal) => await this.#attempt(message, target, note, signal)
         );
       }
     }
   }
 
-  // The device is asked about each time: it may have been disconnected, or
-  // turned this off, while the message waited.
+  // Asked about each time: much can change while a notice waits.
   async #attempt(
-    { keyHash, to }: PushTarget,
+    message: Arrival["message"],
+    target: PushTarget,
     note: PushNote,
     signal: AbortSignal
   ): Promise<Sent | undefined> {
-    if (!(await this.#devices.listens(keyHash, to.endpoint))) {
+    if (!(await this.#devices.awaits(message, target))) {
       return undefined;
     }
+    const { keyHash, to } = target;
     const sent = await this.#options.send(
       to,
       { tag: note.tag, text: JSON.stringify(note), urgent: note.again },

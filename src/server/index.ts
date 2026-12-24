@@ -541,9 +541,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
   // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  let word = 0
   const tellViewing = () => {
     if (!client) return
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden' }) }).catch(() => {})
+    word += 1
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
   }
   document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in

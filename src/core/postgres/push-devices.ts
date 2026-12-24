@@ -8,9 +8,13 @@ import type { Pool, PoolClient } from "pg";
 import type { Lang } from "../../shared/lang";
 import { isLang, SOURCE_LANG } from "../../shared/lang";
 import type { PushLevel, PushSubscribed, PushWhy } from "../../shared/push";
+import type { NewMessage } from "../message-routing";
 import type { PushAddress } from "../web-push/send";
+import { ownerIdIn, presentPerson } from "./agents";
+import { conversationAt } from "./chat";
 import { deviceIdFromHash } from "./devices";
 import { drizzleOn } from "./drizzle";
+import { sees } from "./opening";
 import { pushDevices } from "./schema";
 import { transaction } from "./transaction";
 
@@ -64,8 +68,11 @@ async function keyOf(
   return rows.find(({ hash }) => deviceIdFromHash(hash) === device)?.hash;
 }
 
+const READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+
 // Whom a message waits for: whoever has it to read, and whoever its agent
 // asked something of, who may not be told of the message itself (a routine's).
+// On all their devices, or on the one named.
 const TARGETS = `WITH asked AS (
   SELECT person_id, min(why) AS why FROM (
     SELECT t.requested_by AS person_id, 'approval' AS why
@@ -82,17 +89,34 @@ const TARGETS = `WITH asked AS (
   END) AS why
     FROM messages m
     JOIN conversations c ON c.id = m.conversation_id
-    JOIN people p ON p.active AND (p.id = ANY($2::text[]) OR p.id IN (SELECT person_id FROM asked))
+    JOIN people p ON p.active AND (
+      p.id IN (SELECT person_id FROM unread WHERE message_id = $1) OR p.id IN (SELECT person_id FROM asked)
+    )
     LEFT JOIN asked a ON a.person_id = p.id
     LEFT JOIN message_notices n ON n.message_id = m.id AND n.person_id = p.id
-   WHERE m.id = $1
+   WHERE m.id = $1 AND m.deleted_at IS NULL
 )
 SELECT d.key_hash, d.endpoint, d.p256dh, d.auth, d.lang, k.person_id, told.why
   FROM told
   JOIN person_keys k ON k.person_id = told.id
   JOIN push_devices d ON d.key_hash = k.hash
- WHERE d.level = 'all' OR told.why <> 'message'
+ WHERE (d.level = 'all' OR told.why <> 'message') AND ($2::text IS NULL OR d.key_hash = $2)
  ORDER BY d.key_hash`;
+
+async function targetsOf(
+  c: Pool | PoolClient,
+  messageId: string,
+  keyHash: string | null
+): Promise<PushTarget[]> {
+  const { rows } = await c.query<TargetRow>(TARGETS, [messageId, keyHash]);
+  return rows.map(({ auth, endpoint, p256dh, ...row }) => ({
+    keyHash: row.key_hash,
+    lang: isLang(row.lang) ? row.lang : SOURCE_LANG,
+    personId: row.person_id,
+    to: { auth, endpoint, p256dh },
+    why: row.why,
+  }));
+}
 
 export class PostgresPushDevices {
   readonly #pool: Pool;
@@ -152,32 +176,35 @@ export class PostgresPushDevices {
     });
   }
 
-  async targets(
-    messageId: string,
-    unread: readonly string[]
-  ): Promise<PushTarget[]> {
-    const { rows } = await this.#pool.query<TargetRow>(TARGETS, [
-      messageId,
-      unread,
-    ]);
-    return rows.map(({ auth, endpoint, p256dh, ...row }) => ({
-      keyHash: row.key_hash,
-      lang: isLang(row.lang) ? row.lang : SOURCE_LANG,
-      personId: row.person_id,
-      to: { auth, endpoint, p256dh },
-      why: row.why,
-    }));
+  async targets(messageId: string): Promise<PushTarget[]> {
+    return await targetsOf(this.#pool, messageId, null);
   }
 
-  // Whether it is still to be told at that address, asked right before each
-  // message leaves.
-  async listens(keyHash: string, endpoint: string): Promise<boolean> {
-    const { rows } = await this.#pool.query(
-      `SELECT 1 FROM push_devices d JOIN person_keys k ON k.hash = d.key_hash JOIN people p ON p.id = k.person_id
-        WHERE d.key_hash = $1 AND d.endpoint = $2 AND p.active`,
-      [keyHash, endpoint]
+  // Whether it is still to be told of that, asked right before each notice
+  // leaves. While it waited, the device may have ended or the message been
+  // read or deleted, and its person may no longer read that conversation:
+  // losing it leaves what they had unread there.
+  async awaits(
+    { conversationId, id }: Pick<NewMessage, "conversationId" | "id">,
+    { keyHash, personId, to, why }: PushTarget
+  ): Promise<boolean> {
+    return await transaction(
+      this.#pool,
+      async (c) => {
+        const now = await targetsOf(c, id, keyHash);
+        if (!now.some((o) => o.to.endpoint === to.endpoint && o.why === why)) {
+          return false;
+        }
+        const person = await presentPerson(c, personId);
+        const conversation = await conversationAt(c, conversationId);
+        return (
+          person !== undefined &&
+          conversation !== undefined &&
+          sees(person, conversation, await ownerIdIn(c))
+        );
+      },
+      READ
     );
-    return rows.length > 0;
   }
 
   // The service says nobody is at that address. One the browser gave
