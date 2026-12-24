@@ -17,9 +17,6 @@ export interface Writing {
   threadId?: string;
 }
 
-// Half of what a page waits, so a second window of the same person adds little and none of its own is ever too soon.
-const GAP_MS = TYPING.everyMs / 2;
-
 // Whether the person asked that nobody be told (setMyTyping).
 async function hides(c: PoolClient, personId: string): Promise<boolean> {
   const { rows } = await c.query<{ hidden: boolean }>(
@@ -54,8 +51,13 @@ export class PostgresTyping {
     if (rows[0]?.kind === "dm") {
       return;
     }
-    // In the conversation's turn, so nobody hears of it after they were told that they lost it.
+    // In the conversation's turn, so nobody hears of it after they were told that they lost it. A turn that took this
+    // long to come would tell of someone who may have stopped: a page still writing said it again meanwhile.
+    const asked = performance.now();
     await this.chat.changeChannel(p.conversationId, async (c) => {
+      if (performance.now() - asked >= TYPING.shownMs) {
+        return [];
+      }
       await shareAdministration(c);
       const at = await place(c, personId, p.conversationId, "FOR SHARE");
       const [person, conversation] = reach(at);
@@ -93,7 +95,7 @@ export class PostgresTyping {
   // Whether they were just heard there. A clock set back forgets what it heard ahead.
   private again(where: string, now: number): boolean {
     for (const [key, at] of this.heard) {
-      if (Math.abs(now - at) < GAP_MS) {
+      if (Math.abs(now - at) < TYPING.gapMs) {
         break;
       }
       this.heard.delete(key);

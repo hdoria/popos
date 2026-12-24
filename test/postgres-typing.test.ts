@@ -69,7 +69,7 @@ const third: Person = {
   role: "member",
 };
 const PEOPLE = new Map([owner, member, third].map((p) => [p.id, p]));
-const GAP = TYPING.everyMs / 2;
+const GAP = TYPING.gapMs;
 
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
@@ -459,6 +459,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             .some((e) => e.type === "typing" && e.conversationId === place)
         ).toBeFalsy();
       }
+    }, 60_000);
+
+    it("tells nobody late, when the conversation's turn took long to come", async () => {
+      const id = await room();
+      const typing = new PostgresTyping(s.pool, s.pages.chat);
+      const clock = vi.spyOn(performance, "now");
+      const now = performance.now();
+      // The turn comes this long after it was said.
+      const said = async (who: Person, waited: number) => {
+        let read = 0;
+        clock.mockImplementation(() =>
+          (read += 1) === 1 ? now : now + waited
+        );
+        await typing.typing(who.id, { conversationId: id }, Date.now());
+      };
+      await said(owner, TYPING.shownMs);
+      await said(member, TYPING.shownMs - 1);
+      clock.mockRestore();
+      await waitFor("the member's news", () => heard(boss, id).length === 1);
+      await after(boss, id, other);
+      expect(heard(other, id)).toStrictEqual([]);
     }, 60_000);
 
     it("tells no one when the database fails, and works when said again", async () => {

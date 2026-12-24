@@ -1953,6 +1953,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   const opening = openNext
   try {
     await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles ? { shareFiles } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}) })
+    sentTyped(conversationId, threadId)
     return true
   } catch (e) {
     if (openNext === opening) openNext = null
@@ -1981,8 +1982,17 @@ export const submitDecisions = (messageId: string, answers?: (Answer | null)[]):
 // nobody needs to hear if it didn't work. `opened`: they only opened it (the agent's kept session
 // starts again, while they read; the router waits for them to type).
 const typed = new Map<string, number>()
+const typedWhere = (conversationId: string, threadId?: string, opened = false): string => `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
+// PostgreSQL: their message took the line with it, so the next one they write is said sooner.
+const sentTyped = (conversationId: string, threadId?: string): void => {
+  const where = typedWhere(conversationId, threadId)
+  const said = typed.get(where)
+  if (onPostgres() && said !== undefined) {
+    typed.set(where, said - TYPING.everyMs + TYPING.nextMs)
+  }
+}
 export const typing = (conversationId: string, threadId?: string, opened = false): void => {
-  const where = `${conversationId}:${threadId ?? ''}:${opened ? 'o' : 't'}`
+  const where = typedWhere(conversationId, threadId, opened)
   if (!serves('typing') || Date.now() - (typed.get(where) ?? 0) < (onPostgres() ? TYPING.everyMs : 20_000)) return
   // On PostgreSQL it's only for the others who read it, who aren't told by someone who asked for that.
   if (onPostgres() && (opened || state.settings.typingHidden === true || state.conversations.find((c) => c.id === conversationId)?.kind === 'dm')) {

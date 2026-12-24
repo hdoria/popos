@@ -23,10 +23,22 @@ export function TypingLine({
   conversationId: string;
   threadId: string | undefined;
 }): ReactNode {
-  const people = useTypists(conversationId, threadId);
-  const line = useStore((s) =>
-    people.length > 0 ? words(people.map((id) => personName(s, id))) : ""
-  );
+  const writing = useTypists(conversationId, threadId);
+  const line = useStore((s) => {
+    if (writing.length === 0) {
+      return "";
+    }
+    // Whoever left, or lost the channel, while they wrote goes at once.
+    const room = s.conversations.find((c) => c.id === conversationId)?.people;
+    const people = writing.filter(
+      (id) =>
+        s.people.some((p) => p.id === id) &&
+        (room === undefined || room.some((p) => p.id === id))
+    );
+    return people.length > 0
+      ? words(people.map((id) => personName(s, id)))
+      : "";
+  });
   return line ? (
     <p className="typing-line" data-testid="typing-line">
       <span className="typing-line__dots" aria-hidden="true">

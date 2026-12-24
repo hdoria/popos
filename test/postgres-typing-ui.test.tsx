@@ -72,6 +72,7 @@ const methods: Method[] = [
   "inbox",
   "markRead",
   "peopleAndRoles",
+  "sendMessage",
   "setMyName",
   "setMyTheme",
   "setMyTyping",
@@ -81,6 +82,7 @@ const methods: Method[] = [
 let emit: (e: CoreEvent) => void = noop;
 let snapshot: Result<"snapshot">;
 const typing = vi.fn<(where: Params<"typing">) => Promise<void>>();
+const send = vi.fn<(message: Params<"sendMessage">) => Promise<void>>();
 const hide = vi.fn<(asked: Params<"setMyTyping">) => Promise<void>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
@@ -97,6 +99,9 @@ const answers: Answers = {
       people: [...people],
       roles: [],
     }),
+  sendMessage: async (message) => {
+    await send(message);
+  },
   setMyTyping: async (asked) => {
     await hide(asked);
   },
@@ -130,10 +135,14 @@ const { PeopleRolesPage } =
 const store = await import("../src/renderer/src/store");
 
 let root: Root;
+let minute = START;
 beforeEach(() => {
-  vi.useFakeTimers({ now: START });
+  // Each a while after the one before, so what a page said there doesn't count here.
+  minute += 60_000;
+  vi.useFakeTimers({ now: minute });
   typing.mockReset().mockResolvedValue(undefined);
   hide.mockReset().mockResolvedValue(undefined);
+  send.mockReset().mockResolvedValue(undefined);
   root = createRoot(document.querySelector("#root")!);
 });
 const pass = async (ms: number) => {
@@ -238,6 +247,12 @@ const type = async (text: string, field = 0) => {
   });
 };
 
+const sends = async (text: string) => {
+  await act(async () => {
+    await store.sendMessage("room", text);
+  });
+};
+
 // The account page, and the choice in it.
 const openAccount = async (options: Parameters<typeof show>[1] = {}) => {
   await show([], options);
@@ -333,6 +348,31 @@ describe("who else is writing", () => {
   });
 });
 
+describe("someone who leaves while they write", () => {
+  it("goes at once with their access, or with the channel", async () => {
+    await show();
+    await writes("noa");
+    await writes("bia");
+    await writes("rui");
+    await act(async () => {
+      emit({ people: people.filter((p) => p.id !== "noa"), type: "people" });
+    });
+    expect(lines()).toStrictEqual(["Bia and Rui are writing…"]);
+    const here = ["me", "rui"].map((id) => ({ at: START, id }));
+    await act(async () => {
+      emit({ conversation: { ...room, people: here }, type: "conversation" });
+    });
+    expect(lines()).toStrictEqual(["Rui is writing…"]);
+    await act(async () => {
+      emit({
+        conversation: { ...room, people: here.slice(0, 1) },
+        type: "conversation",
+      });
+    });
+    expect(lines()).toStrictEqual([undefined]);
+  });
+});
+
 describe("when I am writing", () => {
   it("says so once every while, in each place, and not for opening it", async () => {
     await show([["room"], ["room", opening.id]]);
@@ -351,6 +391,43 @@ describe("when I am writing", () => {
     await type("On m");
     expect(typing).toHaveBeenCalledTimes(3);
     expect(typing).toHaveBeenLastCalledWith({ conversationId: "room" });
+  });
+
+  it("says it sooner after my message, which took the line with it", async () => {
+    await show([["room"], ["room", opening.id]]);
+    await type("On my way");
+    await type("Fine", 1);
+    await pass(500);
+    send.mockRejectedValueOnce(new Error("Not now"));
+    await sends("On my way");
+    expect(store.getState().toasts).toHaveLength(1);
+    await pass(TYPING.nextMs - 500);
+    await type("On my way!");
+    // It didn't go: what was said of it still stands.
+    expect(typing).toHaveBeenCalledTimes(2);
+    await sends("On my way");
+    await type("N");
+    await type("Fine!", 1);
+    expect(typing).toHaveBeenCalledTimes(3);
+    expect(typing).toHaveBeenLastCalledWith({ conversationId: "room" });
+    // And then as always.
+    await pass(TYPING.everyMs - 1);
+    await type("Ne");
+    expect(
+      typing.mock.calls.filter(([where]) => where.threadId === undefined)
+    ).toHaveLength(2);
+  });
+
+  it("waits a little even after my message, as the server would not tell it again", async () => {
+    await show();
+    await type("Yes");
+    await sends("Yes");
+    await pass(TYPING.nextMs - 1);
+    await type("A");
+    expect(typing).toHaveBeenCalledOnce();
+    await pass(1);
+    await type("An");
+    expect(typing).toHaveBeenCalledTimes(2);
   });
 
   it("says nothing for a field emptied, with an agent in private, or from whoever hides it", async () => {

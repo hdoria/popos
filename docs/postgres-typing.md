@@ -15,9 +15,11 @@ Abrir a conversa não conta como escrever.
 
 ## Como some
 
-O aviso some sozinho, sem que ninguém diga que a pessoa parou. A página repete a chamada a cada 4 segundos enquanto a pessoa digita, e quem recebe mostra por 7 (`src/shared/typing.ts`). Some antes quando a mensagem dela chega.
+O aviso some sozinho, sem que ninguém diga que a pessoa parou. A página repete a chamada a cada 4 segundos enquanto a pessoa digita, e quem recebe mostra por 7 (`src/shared/typing.ts`). Some antes quando a mensagem dela chega, e também se ela perde o acesso ou sai do canal enquanto escreve.
 
-O servidor não repassa a mesma pessoa no mesmo lugar duas vezes em menos de 2 segundos. Uma página que ainda está abrindo não recebe o que passou enquanto abria.
+Depois de enviar uma mensagem, a página pode avisar da próxima já aos 2 segundos do último aviso, porque a mensagem que chegou tirou a linha.
+
+O servidor não repassa a mesma pessoa no mesmo lugar duas vezes em menos de 1,5 segundo. Um aviso que esperou 7 segundos ou mais pela vez na fila da conversa não sai, porque a pessoa já pode ter parado. Uma página que ainda está abrindo não recebe o que passou enquanto abria.
 
 ## Ocultar a própria escrita
 
