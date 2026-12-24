@@ -384,12 +384,15 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
         },
       };
       const asked = provider.asked.length;
+      // A made-up key too, on every other one: it is looked for in the database
+      // before the try counts.
+      const key = `tucano=p_${"x".repeat(43)}`;
       // All at once: no more than twenty get as far as the provider.
       const tries = await Promise.all(
-        ways.map(async (way) => {
+        ways.map(async (way, i) => {
           const answer = await get(
             `sign-in/company/callback?code=made-up&state=${way.state}`,
-            way.cookie
+            i % 2 === 0 ? way.cookie : `${way.cookie}; ${key}`
           );
           return answer.status;
         })

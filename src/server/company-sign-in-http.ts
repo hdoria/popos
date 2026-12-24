@@ -123,11 +123,16 @@ const mayBeGuess = (came: CameBack): boolean =>
   !["client", "timeout", "unreachable"].includes(came.problem);
 
 // Each way back counts before the provider is asked, so that many at once count
-// too, and is taken back unless it may have been a guess.
+// too, and is taken back unless it may have been a guess. Undefined: the address
+// has to wait. Those that arrived together were all let in before any counted,
+// so this looks again, with nothing to wait for between looking and counting.
 async function counted(
   { door, ip }: CompanyVisit,
   comeBack: () => Promise<CameBack>
-): Promise<CameBack> {
+): Promise<CameBack | undefined> {
+  if (door.doors.blocked("company", ip)) {
+    return undefined;
+  }
   door.doors.fail("company", ip);
   let guess = false;
   try {
@@ -170,7 +175,9 @@ async function cameBack(v: CompanyVisit): Promise<void> {
         visit,
       })
   );
-  if (came.status === "in") {
+  if (!came) {
+    show(v, lang, { said: "limited" });
+  } else if (came.status === "in") {
     back(res, "../../", [cookieFor(req, came.key), gone]);
   } else if (came.status === "failed") {
     failed(v, lang, came.problem);
