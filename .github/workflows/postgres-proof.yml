@@ -146,6 +146,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # Before the packages: docs/new-client.md promises that a host doesn't need them.
+      - name: Open each command in a clone without packages
+        run: |
+          for command in new-client backup restore; do
+            npm run "$command" -- --help
+          done
       - run: npm ci
       - name: Install both, interrupt, repeat, change and restart them
         run: npx vitest run test/new-client.test.ts test/new-client-docker.test.ts --maxWorkers=1
