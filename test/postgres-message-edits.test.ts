@@ -1371,6 +1371,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(turns).toHaveLength(4);
       }, 60_000);
 
+      it("ends with the words it had read, edited once some of it went out", async () => {
+        const turns: (() => void)[] = [];
+        const sent: string[] = [];
+        const plan: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            await new Promise<void>((resolve) => {
+              turns.push(resolve);
+            });
+            if (request.still && !(await request.still())) {
+              return { ok: false, reason: "unavailable" };
+            }
+            return sent.push(JSON.stringify(request.input)) === 1
+              ? {
+                  calls: [
+                    {
+                      arguments: JSON.stringify({ query: "harvest" }),
+                      name: "search_threads",
+                    },
+                  ],
+                  continuation: { callId: "call_1", items: [] },
+                  cut: false,
+                  ok: true,
+                  text: "",
+                }
+              : { cut: false, ok: true, text: "Here it is" };
+          },
+        };
+        const w = await server(plan);
+        const page = await w.page(owner);
+        const turn = async (times: number) => {
+          await waitFor(`turn ${times}`, () => turns.length >= times);
+          return turns[times - 1];
+        };
+        const { dm } = await desk();
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+           VALUES ($1, $3, 'person', $4, 'When is the harvest?', 1, NULL), ($2, $3, 'person', $4, 'The harvest is in May', 2, $1)`,
+          [`root-${dm}`, `reply-${dm}`, dm, owner.id]
+        );
+        const request = await send(page, dm, "Look for the harvest");
+        (await turn(1))?.();
+        const second = await turn(2);
+        await edit(page, request, "Look for the vineyard");
+        second?.();
+        await w.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+        expect(sent).toHaveLength(2);
+        expect(sent[1]).toContain("Look for the harvest");
+        expect(turns).toHaveLength(2);
+      }, 60_000);
+
       it("still opens the thread it had just found, when that call is made up again", async () => {
         const turns: (() => void)[] = [];
         const asked: ReplyRequest[] = [];
