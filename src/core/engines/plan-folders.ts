@@ -3,6 +3,7 @@
 // force is named by when it was recorded, and one being made has a folder
 // apart, which takes its place only once it is recorded. Whatever is given up
 // never touches what the account had. Nothing here opens a program's files.
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
@@ -20,6 +21,24 @@ const EMPTY = "{}".length;
 
 const drop = async (folder: string): Promise<void> => {
   await rm(folder, { force: true, recursive: true });
+};
+
+// Only the code: a message has the path, and so the account.
+const told = (error: unknown): void => {
+  // oxlint-disable-next-line no-console -- the server's log is its output
+  console.error(
+    "[ai-accounts] a sign-in's folder could not be read or deleted:",
+    isRecord(error) && typeof error.code === "string" ? error.code : "unknown"
+  );
+};
+
+// What can't go stays for a start that can delete it.
+const dropped = async (folder: string): Promise<void> => {
+  try {
+    await drop(folder);
+  } catch (error) {
+    told(error);
+  }
 };
 
 // What is there itself, never what it is a way to.
@@ -92,14 +111,22 @@ export class PlanFolders {
   }
 
   // At the server's start: all but the sign-ins in force goes. A server that
-  // stopped half way may have left one that nothing recorded. Tells the accounts
-  // whose recorded sign-in is not there, as after a database restored without
-  // these folders.
+  // stopped half way may have left one that nothing recorded. What can't go stays
+  // for a later start, and is never in force. Tells the accounts whose recorded
+  // sign-in is not there, as after a database restored without these folders, or
+  // can't be read.
   async open(accounts: readonly Recorded[]): Promise<string[]> {
     await mkdir(this.dir, { mode: 0o700, recursive: true });
+    // What could not be moved may be the account's only sign-in: it stays whole.
+    const unmoved = new Set<string>();
     await Promise.all(
       accounts.map(async (account) => {
-        await this.moved(account);
+        try {
+          await this.moved(account);
+        } catch (error) {
+          told(error);
+          unmoved.add(account.id).add(`${account.id}${MOVING}`);
+        }
       })
     );
     for (const { id, signedInAt } of accounts) {
@@ -110,7 +137,7 @@ export class PlanFolders {
     const left = async (account: string): Promise<void> => {
       const folder = path.join(this.dir, account);
       if (!accounts.some((a) => a.id === account)) {
-        await drop(folder);
+        await dropped(folder);
         return;
       }
       const names = await readdir(folder);
@@ -118,16 +145,31 @@ export class PlanFolders {
         names
           .filter((name) => name !== this.inForce.get(account))
           .map(async (name) => {
-            await drop(path.join(folder, name));
+            await dropped(path.join(folder, name));
           })
       );
     };
     const folders = await readdir(this.dir);
-    await Promise.all(folders.map(left));
+    await Promise.all(
+      folders
+        .filter((name) => !unmoved.has(name))
+        .map(async (name) => {
+          try {
+            await left(await this.passed(name));
+          } catch (error) {
+            told(error);
+          }
+        })
+    );
     const lost = await Promise.all(
       accounts.map(async ({ credential, id, signedInAt }) => {
         const at = path.join(this.current(id), credential);
-        return signedInAt !== null && !(await hasSignIn(at)) ? [id] : [];
+        try {
+          return signedInAt !== null && !(await hasSignIn(at)) ? [id] : [];
+        } catch (error) {
+          told(error);
+          return [id];
+        }
       })
     );
     return lost.flat();
@@ -153,6 +195,17 @@ export class PlanFolders {
       await mkdir(account, { mode: 0o700, recursive: true });
       await rename(moving, folder);
     }
+  }
+
+  // One left from a move goes by another name first: if it can't be deleted, a
+  // later start would take it for a move to finish, and put it in force.
+  private async passed(name: string): Promise<string> {
+    if (!name.endsWith(MOVING)) {
+      return name;
+    }
+    const other = `${name.slice(0, -MOVING.length)}.${randomUUID()}`;
+    await rename(path.join(this.dir, name), path.join(this.dir, other));
+    return other;
   }
 
   private of(account: string): string {
