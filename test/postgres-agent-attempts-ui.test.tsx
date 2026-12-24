@@ -116,6 +116,7 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     await news(reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
     // Nor does asking that lead again, after it failed.
+    await news(reply('l1', 'failed', { requestId: 'm2', picked: 'lead', reason: 'timeout', createdAt: 2 }), reply('r1', 'cancelled'))
     await news(reply('l2', 'pending', { requestId: 'm2', picked: 'lead', createdAt: 2 }), reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
     // One not dismissed stays on screen through a reading.
