@@ -152,7 +152,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; gate: AgentGate; picked?: Message['picked'] })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -401,13 +401,14 @@ export class PostgresChat {
 
   // An agent's message in a conversation, written as a person's is: blank text writes nothing, and a `threadId` that
   // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
-  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. Returns the message written.
-  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+  // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
+  // no one had mentioned it. Returns the message written.
+  agentMessage(p: { conversationId: string; agentId: string; text: string; threadId?: string; picked?: Message['picked'] }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }) }
+      return { by: 'agent', agentId: p.agentId, gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}) }
     })
   }
 
@@ -606,6 +607,9 @@ export class PostgresChat {
           message.routine = w.run
           to.unread = []
         }
+        if (w.by === 'agent' && w.picked) {
+          message.picked = w.picked
+        }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread)
         const told = w.by === 'agent' ? w.gate.notify : undefined
@@ -719,7 +723,7 @@ export async function place(c: PoolClient, personId: string, conversationId: str
 }
 
 export async function conversationAt(c: PoolClient, id: string, lock?: Lock): Promise<Conversation | undefined> {
-  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
+  const row = (await c.query<Omit<ConversationRow, 'people'>>(`SELECT id, kind, name, closed, label, topic, threads, pair, owner, created_by, created_at, archived, kept_at, agent_ids, answers, lead_agent_id, summary, summary_at FROM conversations WHERE id = $1 ${lock ?? ''}`, [id])).rows[0]
   if (!row) return undefined
   const people = (await c.query<ChannelPerson>('SELECT person_id AS id, joined_at AS since FROM conversation_people WHERE conversation_id = $1 ORDER BY joined_at, person_id', [id])).rows
   return toConversation({ ...row, people })

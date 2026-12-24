@@ -1,0 +1,8 @@
+.channel-answers__lead {
+  width: 100%;
+}
+
+.channel-answers__why {
+  color: var(--text-2);
+  font-size: 11.5px;
+}

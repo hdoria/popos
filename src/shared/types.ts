@@ -198,6 +198,9 @@ export const PROJECTS_DIR = '/projetos'
 export type ComputerKind = 'linux' | 'mac'
 export const isMac = (a: Pick<Agent, 'computer' | 'computerKind'>): boolean => a.computer && a.computerKind === 'mac'
 
+export const CHANNEL_ANSWERS = ['mention', 'lead'] as const
+export type ChannelAnswers = (typeof CHANNEL_ANSWERS)[number]
+
 export interface Conversation {
   id: string
   kind: 'channel' | 'dm'
@@ -210,6 +213,10 @@ export interface Conversation {
   unread?: number
   wikiCapture?: boolean // false: the wiki's curator leaves this conversation out
   threads?: boolean // true: each message's answers go in its thread; unset: in the conversation, like a chat
+  // PostgreSQL: who answers in a channel when a message mentions no one, chosen by whoever may edit it. Unset: no agent,
+  // except the one fixed there for someone alone in the installation. `lead`: which one, for whoever sees it.
+  answers?: ChannelAnswers
+  lead?: string
   owner?: string // a DM's person: one DM per agent and person, and only they read it
   createdBy?: string // a channel's maker: they (and admins) rename it, change its topic and its agents
   proactive?: boolean // false: no agent is called in here on its own, only who is mentioned or picked; on unless false
@@ -752,6 +759,8 @@ export interface Message {
   editedAt?: number // when its person last changed what it says, or, on the SQLite core, which version of it is shown
   // PostgreSQL: when its author deleted it. It has no words and no files, and stays where it was, with its thread.
   deletedAt?: number
+  // PostgreSQL, on an agent's answer: no one mentioned it, and why it answered (Conversation.answers).
+  picked?: 'lead'
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }
@@ -1852,7 +1861,7 @@ export interface UsageReport {
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
   // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
   // No tokens when the service gave no count for any of them.
-  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents'; calls: number; tokens?: number }[]
+  others?: { what: 'summaries' | 'wiki' | 'documents' | 'agents' | 'leads'; calls: number; tokens?: number }[]
   // PostgreSQL: the month's limit, and what counts toward it: every call here, whoever may read this page.
   limit?: MonthlyLimit
 }

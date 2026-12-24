@@ -11,6 +11,8 @@ import { WorkspacePage } from './WorkspacePage'
 import { Modal } from './Modal'
 import { NewAgentDialog } from './NewAgent'
 import { AgentEditor, talkTo } from './PostgresAgents'
+import { answeringIn, ChannelAnswersField, saveAnswering } from './ChannelAnswers'
+import type { Answering } from './ChannelAnswers'
 import { LoginHost } from './LoginTerminal'
 import { FeedbackDialog } from './Feedback'
 import { STORE } from '../../../shared/store'
@@ -144,6 +146,8 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
   const [label, setLabel] = useState<string>()
   const [topic, setTopicText] = useState(conv?.topic ?? '')
   const [threads, setThreadsOn] = useState(!!conv?.threads)
+  const answersNow = useStore((s) => (conv?.kind === 'channel' && editable && serves('setChannelAnswers') ? answeringIn(s, conv) : undefined))
+  const [answering, setAnswering] = useState<Answering>()
   const [error, setError] = useState<string | null>(null)
   // On PostgreSQL a new channel says who reads it as it is made, so a closed one is never anyone else's news.
   const whoReads = !conv && onPostgres()
@@ -169,12 +173,12 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
           ...(whoReads ? { ...(everyone ? {} : { people: picked }), ...(keepsTopic ? { topic } : {}) } : {}),
           ...(picksThreads && threads ? { threads } : {})
         })
-      : saveChannel(conv, {
+      : saveAnswering(conv, answering, saveChannel(conv, {
           ...(channel && editable ? { name: name.trim() } : {}),
           ...changedLabel,
           ...(channel && editable && keepsTopic ? { topic: topic.trim() } : {}),
           ...(picksThreads ? { threads } : {})
-        })
+        }))
     done.then(onClose, (e: unknown) => setError(message(e)))
   }
   const enter = (e: KeyEvent): void => void (e.key === 'Enter' && save())
@@ -274,6 +278,7 @@ function SettingsDialog({ conv, onClose }: { conv?: Conversation; onClose: () =>
         </div>
         <span className="hint">{L('ui.dialogs.youCanOpenAThreadOnAMessage')}</span>
       </div>}
+      {conv && answersNow && <ChannelAnswersField conv={conv} now={answersNow} picked={answering} onChange={setAnswering} />}
       {error && <p className="field__error">{error}</p>}
       <footer className="modal__foot">
         <span className="grow" />

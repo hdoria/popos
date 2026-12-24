@@ -20,7 +20,7 @@ function remember(id: string, list: AgentReplyView[]): void {
   replies.set(id, list)
   board = new Map(board).set(id, list.map((r) => ({
     conversationId: id, requestId: r.requestId, agentId: r.agentId, status: r.status,
-    answerId: r.answerId ?? null, finishedAt: r.finishedAt ?? null,
+    answerId: r.answerId ?? null, picked: r.picked ?? null, finishedAt: r.finishedAt ?? null,
     threadId: r.threadId ?? null, questionUntil: r.question?.status === 'open' ? r.question.expiresAt : null,
     approvalUntil: r.proposal?.state === 'pending' ? r.proposal.expiresAt : null
   })))

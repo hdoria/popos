@@ -218,8 +218,15 @@ function doing(name: string, step?: ReplyStep): string {
 
 // What the line over the field says of one reply, and how it reads.
 function said(r: AgentReplyView, name: string): { text: string; tone: 'wait' | 'work' | 'fail' } | undefined {
+  // It may have nothing to add: nobody asked it.
+  if (r.picked && (r.status === 'pending' || r.status === 'running')) {
+    return { text: L('ui.channelAnswers.considering', { name }), tone: r.status === 'pending' ? 'wait' : 'work' }
+  }
   if (r.status === 'pending') return { text: L('ui.postgresAgents.queued', { name }), tone: 'wait' }
   if (r.status === 'running') return { text: doing(name, r.step), tone: 'work' }
+  if (r.picked && r.status === 'refused') {
+    return undefined
+  }
   if (r.status === 'refused') return { text: L('ui.postgresAgents.cancelled', { name }), tone: 'fail' }
   if (r.status === 'failed' && r.reason && r.reason !== 'revoked') return { text: L(FAILURE_KEYS[r.reason], { name }), tone: 'fail' }
   return undefined
