@@ -67,6 +67,9 @@ import {
   type ReplyStatus
 } from '../../shared/agents'
 import type { AiChoice } from '../../shared/ai-providers'
+import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
+import type { AgentEffort } from '../../shared/effort'
+import { CallTime } from '../ai/call-time'
 import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledge-tools'
 import type { ServiceCall } from '../../shared/agent-service-tools'
 import { SERVICE_LIMITS, SERVICE_TOOLS, serviceCall } from '../../shared/agent-service-tools'
@@ -126,12 +129,16 @@ interface Reading {
   // The connected services whose words are in the exchanges.
   uses: ServiceUse[]
   startedAt?: number
+  // Its limits, and how long it waited for its turn in a subscription, which is not in its own time.
+  time: CallTime
   // What was to go may no longer, seen while it waited for its turn.
   revoked?: boolean
   // Or what the agent answers through is another now, or none: why it ends.
   moved?: Unanswered | 'interrupted'
   // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
+  // How much it thinks, from the first round on: the time it has goes by it.
+  effort?: AgentEffort
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
@@ -596,6 +603,7 @@ export class AgentReplies implements ChatAgents {
         return 'interrupted' as const
       }
       state.answers = answers
+      state.effort ??= effortWith(service.efforts, a.agent.effort)
       let notes: ReplyNotes | undefined
       if (a.conversation.kind === 'dm' && !a.routine && !a.requestThreadId) {
         notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
@@ -640,10 +648,9 @@ export class AgentReplies implements ChatAgents {
         : '')
       if (this.stopped || call.signal.aborted) return 'ended' as const
       state.startedAt ??= Date.now()
-      const remaining = this.remaining(state)
-      if (remaining <= 0) return 'timeout' as const
+      if (this.remaining(state) <= 0) return 'timeout' as const
       const input = personal ? [personal, ...request.input] : request.input
-      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, remaining)
+      const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state) }, call, state)
       return { response, offered, asks, dm, reads, services: services.tools }
     })
   }
@@ -682,10 +689,21 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // The whole answer's time, longer once a service took part. No single wait is longer than timeoutMs.
+  // The longest an answer may take, or wait for its turn, however much it thinks and whatever takes part.
+  private longest(): number {
+    return this.limits.timeoutMs * EFFORT_NEEDS.high.times
+  }
+
+  // What is left of the whole answer's time: longer once a service took part, and the more it thinks.
+  private left(state: Reading, served = state.uses.length > 0): number {
+    const total = served ? this.limits.serviceTimeoutMs : this.limits.timeoutMs
+    const whole = Math.max(total, Math.min(total * EFFORT_NEEDS[state.effort ?? 'low'].times, this.longest()))
+    return (state.startedAt ?? Date.now()) + state.time.waited + whole - Date.now()
+  }
+
+  // The same for one call to the model.
   private remaining(state: Reading): number {
-    const total = state.uses.length ? this.limits.serviceTimeoutMs : this.limits.timeoutMs
-    return Math.min(this.limits.timeoutMs, (state.startedAt ?? Date.now()) + total - Date.now())
+    return Math.min(this.limits.timeoutMs * EFFORT_NEEDS[state.effort ?? 'low'].times, this.left(state))
   }
 
   // Whoever asked, while this reply is still theirs to answer (Permit, connector-use.ts).
@@ -698,7 +716,7 @@ export class AgentReplies implements ChatAgents {
 
   // Runs one call to a connected service between two rounds. The first use brings the longer time with it.
   private async serve(row: ReplyRow, call: AbortController, state: Reading, asked: ServiceCall): Promise<Served | 'revoked' | 'timeout'> {
-    const left = (state.startedAt ?? Date.now()) + this.limits.serviceTimeoutMs - Date.now()
+    const left = this.left(state, true)
     if (left <= 0) {
       return 'timeout'
     }
@@ -742,7 +760,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
-    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], uses: [] }
+    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], uses: [], time: new CallTime(this.longest(), () => call.abort()) }
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
       if (!dispatched || typeof dispatched === 'string') {
@@ -806,18 +824,17 @@ export class AgentReplies implements ChatAgents {
   }
 
   // The service's outcome, or a timeout once the limit passed, whatever the service does.
-  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, remaining: number): Promise<{
+  private async ask(service: AgentService, request: Omit<ReplyRequest, 'maxOutputTokens'>, call: AbortController, state: Reading): Promise<{
     outcome: ReplyOutcome
     receipt?: Omit<ReplyReceipt, 'replyId' | 'round'>
   }> {
-    let timer: NodeJS.Timeout | undefined
     const late = new Promise<void>((resolve) => {
-      timer = setTimeout(() => call.abort(), remaining)
+      state.time.start(() => this.remaining(state))
       call.signal.addEventListener('abort', () => resolve(), { once: true })
     })
     try {
       const started = performance.now()
-      const outcome = await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens }, call.signal), late])
+      const outcome = await Promise.race([service.reply({ ...request, maxOutputTokens: this.limits.outputTokens, waits: state.time.waits }, call.signal), late])
       // A local abort is not a result from the service. Never infer its cost.
       if (!outcome) return { outcome: { ok: false, reason: 'timeout' } }
       const ms = Math.round(performance.now() - started)
@@ -827,7 +844,7 @@ export class AgentReplies implements ChatAgents {
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {
-      clearTimeout(timer)
+      state.time.end()
     }
   }
 

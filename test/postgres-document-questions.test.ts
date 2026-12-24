@@ -85,6 +85,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('document questions on Po
     expect(result).toMatchObject({ found: true, answer: 'Midday [1]', sources: [{ n: 1, doc: shared, snippet: expect.stringContaining('midday') }] })
     expect(calls).toHaveLength(1)
     expect(calls[0]!.tools).toBeUndefined()
+    expect(calls[0]!.waits).toBeTypeOf('function')
     expect(calls[0]!.reads).toBeUndefined()
     expect(calls[0]!.input).toEqual([{ role: 'user', text: expect.any(String) }])
     expect(JSON.parse(calls[0]!.input[0]!.text)).toEqual({

@@ -1,5 +1,6 @@
 // A one-off question from Documents. Nothing here starts an agent, adds to chat history or grants future access.
 import type { Pool, PoolClient } from 'pg'
+import { askOnce } from '../ai/call-time'
 import { AGENT_LIMITS } from '../../shared/agents'
 import type { DocAnswer } from '../../shared/docs'
 import { L } from '../../shared/lang'
@@ -86,7 +87,7 @@ export class DocumentQuestions {
         if (!used.length) return
         const service = await serviceOrRefuse(this.services, drizzleOn(c), person)
         const text = JSON.stringify({ question, excerpts: used.map(({ doc, text }, i) => ({ n: i + 1, name: doc.name, text })) })
-        const response = service.reply({
+        const response = askOnce(service, {
           instructions: L('core.docsBrain.youAnswerQuestionsAboutA'),
           input: [{ role: 'user', text }],
           maxOutputTokens: AGENT_LIMITS.outputTokens,
@@ -94,7 +95,7 @@ export class DocumentQuestions {
             await authorize(again, person)
             return await stillReadable(again, person, p, used, askedAt)
           })
-        }, AbortSignal.any([abort.signal, AbortSignal.timeout(AGENT_LIMITS.timeoutMs)])).catch(() => undefined)
+        }, abort.signal).catch(() => undefined)
         return { used, response }
       })
       if (!started) return missing()

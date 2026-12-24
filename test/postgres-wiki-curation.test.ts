@@ -103,6 +103,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('curating an explicit wik
     expect(request!.instructions).not.toContain(text)
     expect(request!.input).toEqual([{ role: 'user', text }])
     expect(request!.maxOutputTokens).toBe(AGENT_LIMITS.outputTokens)
+    expect(request!.waits).toBeTypeOf('function')
     const sent = JSON.stringify(request)
     expect(sent).not.toMatch(/Conteúdo de outra|Alpha board notes|Welcome to Alpha/)
     expect(await changes.page(member, title)).toBeNull()

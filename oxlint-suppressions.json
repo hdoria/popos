@@ -9807,20 +9807,11 @@
     "curly": {
       "count": 14
     },
-    "no-promise-executor-return": {
-      "count": 1
-    },
     "prefer-template": {
-      "count": 1
-    },
-    "promise/avoid-new": {
       "count": 1
     },
     "require-unicode-regexp": {
       "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 2
     },
     "typescript/no-misused-spread": {
       "count": 2

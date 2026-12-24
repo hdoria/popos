@@ -25,7 +25,14 @@ const SERVICES: Record<KeyProvider, Make> = {
   minimax: chat("minimax"),
   moonshot: chat("moonshot"),
   openai: (key, model, transport) =>
-    responsesService({ key, model: model.id, thinks: model.thinks }, transport),
+    responsesService(
+      {
+        key,
+        model: model.id,
+        ...(model.thinks ? { efforts: model.efforts } : {}),
+      },
+      transport
+    ),
   openrouter: chat("openrouter"),
   zai: chat("zai"),
 };

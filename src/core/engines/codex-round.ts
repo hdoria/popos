@@ -79,13 +79,16 @@ export const codexEnvironment = (o: {
 
 // The model as this call may use it, in place of what Codex knows of it: no
 // shell, no code of its own, no other agents.
-export const catalog = (model: string): string =>
+export const catalog = ({
+  effort,
+  model,
+}: Pick<PlanRound, "effort" | "model">): string =>
   JSON.stringify({
     models: [
       {
         base_instructions: "",
         context_window: 272_000,
-        default_reasoning_level: "low",
+        default_reasoning_level: effort,
         display_name: model,
         experimental_supported_tools: [],
         input_modalities: ["text", "image"],
@@ -94,7 +97,7 @@ export const catalog = (model: string): string =>
         slug: model,
         support_verbosity: false,
         supported_in_api: true,
-        supported_reasoning_levels: [{ description: "", effort: "low" }],
+        supported_reasoning_levels: [{ description: "", effort }],
         supports_parallel_tool_calls: false,
         truncation_policy: { limit: 10_000, mode: "tokens" },
         use_responses_lite: true,
@@ -115,7 +118,7 @@ export const HELLO = {
 export const threadOf = (round: PlanRound, home: string): Message => ({
   approvalPolicy: "never",
   baseInstructions: systemOf(round),
-  config: { model_reasoning_effort: "low" },
+  config: { model_reasoning_effort: round.effort },
   cwd: home,
   dynamicTools: round.tools.map((t) => ({
     description: t.description,

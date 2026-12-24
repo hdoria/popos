@@ -254,7 +254,7 @@ export function codexProgram(bin: () => Promise<string>): PlanProgram {
     // Two at once could each renew the same sign-in, and lose it.
     alone: true,
     answer: async (round, run) => {
-      await writeFile(path.join(run.home, CATALOG), catalog(round.model));
+      await writeFile(path.join(run.home, CATALOG), catalog(round));
       const child = await launch(run, roundArgs(run.home));
       const codex = new Conversation(child);
       const asked = async (): Promise<PlanAnswer | undefined> => {
