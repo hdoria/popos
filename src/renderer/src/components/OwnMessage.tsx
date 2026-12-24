@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 
 import { L, locale } from "../../../shared/lang";
 import type { Message } from "../../../shared/types";
-import { deleteMessage, editMessage } from "../own-messages";
+import { deleteMessage, editMessage, editOf, keepEdit } from "../own-messages";
 import { onPostgres, serves } from "../served";
 import { isMine, useStore } from "../store";
 import type { State } from "../store";
@@ -146,17 +146,22 @@ function EditOwnMessage({
   message: Message;
   onDone: () => void;
 }): ReactNode {
-  const [text, setText] = useState(message.text);
+  const [text, setText] = useState(() => editOf(message.id) ?? message.text);
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const hint = useId();
   const typed = text.trim();
   const ready = !saving && (typed !== "" || hasFiles);
   useEffect(() => {
+    // Back with its row, it takes nobody from what they went on to.
+    if (editOf(message.id) !== undefined) {
+      return;
+    }
+    keepEdit(message.id, message.text);
     const { current } = field;
     current?.focus();
     current?.setSelectionRange?.(current.value.length, current.value.length);
-  }, []);
+  }, [message.id, message.text]);
   const save = async (): Promise<void> => {
     if (!ready) {
       return;
@@ -199,6 +204,7 @@ function EditOwnMessage({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
+          keepEdit(message.id, e.target.value);
         }}
         onKeyDown={press}
       />

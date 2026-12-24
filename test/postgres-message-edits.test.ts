@@ -29,7 +29,10 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { ChannelSummaries } from "../src/core/postgres/channel-summaries";
 import { DmSummaries } from "../src/core/postgres/dm-summaries";
 import { openAiService } from "../src/core/postgres/openai-responses";
-import type { AgentService } from "../src/core/postgres/openai-responses";
+import type {
+  AgentService,
+  ReplyRequest,
+} from "../src/core/postgres/openai-responses";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { ThreadSummaries } from "../src/core/postgres/thread-summaries";
 import { serveChannels } from "../src/server/postgres-channels";
@@ -126,6 +129,12 @@ const read = async (page: Page, id: string): Promise<Message[]> => {
   return snapshot.messages.filter((m) => m.conversationId === id);
 };
 
+// A private conversation's summary, as its person's page reads it.
+const recap = async (page: Page, dm: string): Promise<string | undefined> => {
+  const { conversations } = await page.call<Snapshot>("snapshot");
+  return conversations.find((c) => c.id === dm)?.summary;
+};
+
 const found = async (page: Page, q: string): Promise<string[]> => {
   const hits = await page.call<MessageHit[]>("searchMessages", { q });
   return hits.map((h) => h.messageId);
@@ -161,8 +170,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       pages: PostgresChatPages;
     }[] = [];
 
-    // A server whose AI service the test answers by hand.
-    const server = async () => {
+    // A server whose AI service the test answers by hand, or another.
+    const server = async (instead?: AgentService, timeoutMs = 30_000) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
       const calls: Call[] = [];
@@ -191,7 +200,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         throw new Error("No such model");
       }
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
-        agents: { limits: { running: 1, timeoutMs: 30_000 }, service },
+        agents: {
+          limits: { pendingPerPerson: 6, running: 1, timeoutMs },
+          service: instead ?? service,
+        },
         installation: { name: "Pomar" },
         log: () => {},
       });
@@ -224,8 +236,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await r.text();
           return r.status;
         },
-        page: async (who: Person): Promise<Page> => {
-          const page = await openPage(base, { "x-person": who.id });
+        // `late`: its opening not asked for yet.
+        page: async (who: Person, late = false): Promise<Page> => {
+          const page = await openPage(base, { "x-person": who.id }, late);
           one.list.push(page);
           return page;
         },
@@ -332,6 +345,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 300_000);
 
     beforeEach(async () => {
+      // What a test that failed left in the queue is not the next one's.
+      await sql.query(
+        "UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = 1 WHERE status IN ('pending', 'running')"
+      );
       s = await server();
       boss = await s.page(owner);
       other = await s.page(member);
@@ -513,6 +530,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(remove(other, message))).resolves.toBe("ok");
     }, 60_000);
 
+    it("tells a page still opening nothing of a channel its person left meanwhile", async () => {
+      const id = await room();
+      const message = await send(boss, id, "Between us");
+      const open = await send(boss, general, "For everyone");
+      const opening = await s.page(member, true);
+      await edit(boss, message, "Between the two of us");
+      await edit(boss, open, "For every one of us");
+      await waitFor("the news", () => changes(other).length === 2);
+
+      await boss.call("setChannelPeople", { id, people: [owner.id] });
+      await opening.call("snapshot");
+      await waitFor("what waited", () => changes(opening).length > 0);
+      expect(changes(opening).map((m) => m.id)).toStrictEqual([open]);
+    }, 60_000);
+
     it("refuses words that are not there, too many or of the wrong kind, and keeps the picture of a message without any", async () => {
       const id = await room();
       const plain = await send(other, id, "Words");
@@ -656,8 +688,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             });
           }),
       };
-      const summed = async <T>(made: Promise<T>, words: string): Promise<T> => {
+      const summed = async <T>(
+        made: Promise<T>,
+        words: string,
+        meanwhile?: () => Promise<void>
+      ): Promise<T> => {
         await waitFor("the summary's call", () => asked.length === 1);
+        await meanwhile?.();
         asked.shift()?.answer(words);
         return await made;
       };
@@ -761,7 +798,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const thread = refusal(threads.summarize(owner.id, opening));
         await waitFor("both calls", () => asked.length === 2);
         await edit(boss, opening, "The new address");
-        for (const one of asked) {
+        for (const one of asked.splice(0)) {
           one.answer("At the old address");
         }
         await expect(channel).resolves.not.toBe("ok");
@@ -771,37 +808,101 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
         const [message] = await read(boss, id);
         expect(message?.threadSummary).toBeUndefined();
+
+        const { dm } = await desk();
+        const early = await send(boss, dm, "The old password");
+        const noted = await called(1);
+        noted.answer(text("Noted"));
+        await s.settle();
+        const summaries = new DmSummaries(s.pool, s.pages.chat, model);
+        for (const change of [
+          async () => {
+            await edit(boss, early, "The new password");
+          },
+          async () => {
+            await remove(boss, early);
+          },
+        ]) {
+          const own = refusal(
+            summed(
+              summaries.generate(owner.id, dm),
+              "The old password was given",
+              change
+            )
+          );
+          await expect(own).resolves.toBe(L("core.dmSummary.changed"));
+          await expect(recap(boss, dm)).resolves.toBeUndefined();
+        }
       }, 60_000);
 
-      it("leaves a private conversation's as it is on an edit, and drops it with a message from before it", async () => {
+      it("leaves a private conversation's own words as they are on an edit, and drops them with a message from before them", async () => {
         const { dm } = await desk();
         const early = await send(boss, dm, "About the lease");
         const call = await called(1);
         call.answer(text("Noted"));
         await s.settle();
-        const summary = async () => {
-          const { conversations } = await boss.call<Snapshot>("snapshot");
-          return conversations.find((c) => c.id === dm)?.summary;
-        };
         const summaries = new DmSummaries(s.pool, s.pages.chat);
         await summaries.save(owner.id, dm, "The lease ends in May");
-        await expect(summary()).resolves.toBe("The lease ends in May");
+        await expect(recap(boss, dm)).resolves.toBe("The lease ends in May");
         await edit(boss, early, "About the contract");
-        await expect(summary()).resolves.toBe("The lease ends in May");
+        await expect(recap(boss, dm)).resolves.toBe("The lease ends in May");
         const late = await send(boss, dm, "Something else");
         const second = await called(2);
         second.answer(text("Noted too"));
         await s.settle();
         await remove(boss, late);
-        await expect(summary()).resolves.toBe("The lease ends in May");
+        await expect(recap(boss, dm)).resolves.toBe("The lease ends in May");
         await remove(boss, early);
-        await expect(summary()).resolves.toBeUndefined();
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
         const told = boss
           .events()
           .findLast(
             (e) => e.type === "conversation" && e.conversation.id === dm
           );
         expect(told).not.toHaveProperty("conversation.summary");
+      }, 60_000);
+
+      it("drops a private conversation's that an AI service made of the words an edit changed, even touched up since", async () => {
+        const { dm } = await desk();
+        const early = await send(boss, dm, "The lease ends in May");
+        const call = await called(1);
+        call.answer(text("Noted"));
+        await s.settle();
+        const summaries = new DmSummaries(s.pool, s.pages.chat, model);
+        const make = async (words: string) => {
+          await summed(summaries.generate(owner.id, dm), words);
+          await expect(recap(boss, dm)).resolves.toBe(words);
+        };
+        await make("Ends in May");
+        const late = await send(boss, dm, "Something else");
+        const second = await called(2);
+        second.answer(text("Noted too"));
+        await s.settle();
+        // It read nothing of a message written later.
+        await edit(boss, late, "Something else entirely");
+        await expect(recap(boss, dm)).resolves.toBe("Ends in May");
+        await summaries.save(owner.id, dm, "It ends in May");
+        const heard = boss.events().length;
+        await edit(boss, early, "The lease ends in June");
+        await expect(recap(boss, dm)).resolves.toBeUndefined();
+        await waitFor("the news of it", () =>
+          boss
+            .events()
+            .slice(heard)
+            .some(
+              (e) =>
+                e.type === "conversation" &&
+                e.conversation.id === dm &&
+                e.conversation.summary === undefined
+            )
+        );
+
+        // Emptied and written again by hand, it is the person's.
+        await make("Ends in June");
+        await summaries.save(owner.id, dm, "");
+        await summaries.save(owner.id, dm, "By hand");
+        await edit(boss, early, "The lease ends in July");
+        await expect(recap(boss, dm)).resolves.toBe("By hand");
       }, 60_000);
     });
 
@@ -859,6 +960,156 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           status: "done",
         });
         expect(s.calls).toHaveLength(1);
+      }, 60_000);
+
+      it("doesn't call one an edit put in another's place, nor for a file left without words", async () => {
+        const { agent, dm } = await desk();
+        const { agent: twin } = await desk();
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id, twin.id]]
+        );
+        const files = [{ data: base64("a plan"), name: "plan.txt" }];
+        await send(boss, dm, "Takes the only turn");
+        const busy = await called(1);
+        const swapped = await send(boss, id, `@${agent.handle} look at this`);
+        const both = await send(
+          boss,
+          id,
+          `@${agent.handle} @${twin.handle} look at that`
+        );
+        const emptied = await send(boss, dm, "Read the plan", {
+          files,
+        });
+        const kept = await send(boss, dm, "Read this one", {
+          files,
+        });
+        const heard = boss.events().length;
+        await edit(boss, swapped, `@${twin.handle} look at this`);
+        await edit(boss, both, `@${twin.handle} look at that`);
+        await edit(boss, emptied, "");
+        await edit(boss, kept, "Read this one first");
+        await waitFor("the replies' news", () =>
+          boss
+            .events()
+            .slice(heard)
+            .some(
+              (e) =>
+                e.type === "agent_replies" &&
+                e.replies.some(
+                  (r) => r.requestId === emptied && r.status === "cancelled"
+                )
+            )
+        );
+        const { rows } = await sql.query<{ name: string; status: string }>(
+          `SELECT r.request_id || ' ' || r.agent_id AS name, r.status FROM agent_replies r
+            WHERE r.request_id = ANY($1) ORDER BY r.created_at, r.id`,
+          [[swapped, both, emptied, kept]]
+        );
+        expect(
+          new Map(rows.map((one) => [one.name, one.status]))
+        ).toStrictEqual(
+          new Map([
+            [`${swapped} ${agent.id}`, "cancelled"],
+            [`${both} ${agent.id}`, "cancelled"],
+            [`${both} ${twin.id}`, "pending"],
+            [`${emptied} ${agent.id}`, "cancelled"],
+            [`${kept} ${agent.id}`, "pending"],
+          ])
+        );
+        busy.answer(text("Done"));
+        const second = await called(2);
+        expect(second.sent).toContain("look at that");
+        second.answer(text("Seen"));
+        const third = await called(3);
+        expect(third.sent).toContain("Read this one first");
+        third.answer(text("Read"));
+        await s.settle();
+        expect(s.calls).toHaveLength(3);
+      }, 60_000);
+
+      it("doesn't begin with a request that has no words left", async () => {
+        const { dm } = await desk();
+        await send(boss, dm, "Takes the only turn");
+        const busy = await called(1);
+        const queued = await send(boss, dm, "Then this");
+        await sql.query("UPDATE messages SET text = '' WHERE id = $1", [
+          queued,
+        ]);
+        busy.answer(text("Done"));
+        await s.settle();
+        await expect(replyTo(queued)).resolves.toMatchObject({
+          status: "refused",
+        });
+        expect(s.calls).toHaveLength(1);
+      }, 60_000);
+
+      it("doesn't begin for one whose mention an edit took out just as its turn came", async () => {
+        const { agent, dm } = await desk();
+        const { agent: twin } = await desk();
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id, twin.id]]
+        );
+        await send(boss, dm, "Takes the only turn");
+        const busy = await called(1);
+        const swapped = await send(boss, id, `@${agent.handle} look at this`);
+        const kept = await send(boss, id, `@${agent.handle} look at that`);
+        // As an edit that finds the reply already begun, and lands before it reads the message.
+        await sql.query(
+          `UPDATE messages SET text = CASE id WHEN $1 THEN $3 ELSE $4 END, edited_at = 1, sent_with_handles = true
+            WHERE id IN ($1, $2)`,
+          [
+            swapped,
+            kept,
+            `@${twin.handle} look at this`,
+            `@${agent.handle} look over there`,
+          ]
+        );
+        busy.answer(text("Done"));
+        const next = await called(2);
+        expect(next.sent).toContain("look over there");
+        next.answer(text("Seen"));
+        await s.settle();
+        await expect(replyTo(swapped)).resolves.toMatchObject({
+          status: "refused",
+        });
+        await expect(replyTo(kept)).resolves.toMatchObject({ status: "done" });
+        expect(s.calls).toHaveLength(2);
+      }, 60_000);
+
+      it("answers, and keeps what it proposed, though an edit took out the mention once it began", async () => {
+        const { agent } = await desk();
+        const id = await room();
+        await sql.query(
+          "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+          [id, [agent.id]]
+        );
+        const request = await send(
+          boss,
+          id,
+          `@${agent.handle} make a room for this`
+        );
+        const call = await called(1);
+        await edit(boss, request, "Make a room for this");
+        call.answer(
+          tool("create_channel", { name: `for-this-${(serial += 1)}` })
+        );
+        await s.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+        const [proposal] = await waiting(boss);
+        expect(proposal).toBeDefined();
+        await edit(boss, request, "Make another room");
+        await expect(waiting(boss)).resolves.toStrictEqual([proposal]);
+        await boss.call("decideApproval", {
+          decision: "approved",
+          id: proposal,
+        });
+        await expect(approval(proposal ?? "")).resolves.toBe("done");
       }, 60_000);
 
       it("cancels the answers to a deleted request, waiting or under way", async () => {
@@ -937,6 +1188,190 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         });
       }, 60_000);
 
+      it("makes up again a call that waited for its turn while a message was deleted", async () => {
+        const turns: (() => void)[] = [];
+        const asked: string[] = [];
+        const sent: string[] = [];
+        // As with a subscription: one call at a time, and what waited is checked again before it goes.
+        const plan: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            asked.push(JSON.stringify(request.input));
+            await new Promise<void>((resolve) => {
+              turns.push(resolve);
+            });
+            if (request.still && !(await request.still())) {
+              return { ok: false, reason: "unavailable" };
+            }
+            sent.push(JSON.stringify(request.input));
+            return { cut: false, ok: true, text: "Here it is" };
+          },
+        };
+        const w = await server(plan);
+        const page = await w.page(owner);
+        const { dm } = await desk();
+        const turn = async (times: number) => {
+          await waitFor(`turn ${times}`, () => turns.length >= times);
+          return turns[times - 1];
+        };
+        const secret = await send(page, dm, "The code is 7741");
+        (await turn(1))?.();
+        await w.settle();
+        const request = await send(page, dm, "Write the notice");
+        const go = await turn(2);
+        expect(asked[1]).toContain("7741");
+        await remove(page, secret);
+        go?.();
+        const again = await turn(3);
+        expect(asked[2]).toContain("Write the notice");
+        expect(asked[2]).not.toContain("7741");
+        again?.();
+        await w.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+        expect(sent).toHaveLength(2);
+        expect(sent[1]).not.toContain("7741");
+        const { rows } = await sql.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM reply_receipts c JOIN agent_replies r ON r.id = c.reply_id WHERE r.request_id = $1",
+          [request]
+        );
+        expect(rows).toStrictEqual([{ n: 1 }]);
+      }, 60_000);
+
+      it("still opens the thread it had just found, when that call is made up again", async () => {
+        const turns: (() => void)[] = [];
+        const asked: ReplyRequest[] = [];
+        const plan: AgentService = {
+          model: "fake",
+          reply: async (request) => {
+            const n = asked.push(request);
+            await new Promise<void>((resolve) => {
+              turns.push(resolve);
+            });
+            if (request.still && !(await request.still())) {
+              return { ok: false, reason: "unavailable" };
+            }
+            // The second request begins by looking for the thread.
+            return n === 2
+              ? {
+                  calls: [tool("search_threads", { query: "harvest" })],
+                  continuation: { callId: "call_1", items: [] },
+                  cut: false,
+                  ok: true,
+                  text: "",
+                }
+              : { cut: false, ok: true, text: "Here it is" };
+          },
+        };
+        const w = await server(plan);
+        const page = await w.page(owner);
+        const { dm } = await desk();
+        const turn = async (times: number) => {
+          await waitFor(`turn ${times}`, () => turns.length >= times);
+          return turns[times - 1];
+        };
+        await sql.query(
+          `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+           VALUES ($1, $3, 'person', $4, 'When is the harvest?', 1, NULL), ($2, $3, 'person', $4, 'The harvest is in May', 2, $1)`,
+          [`root-${dm}`, `reply-${dm}`, dm, owner.id]
+        );
+        const secret = await send(page, dm, "The code is 7741");
+        (await turn(1))?.();
+        await w.settle();
+        const request = await send(page, dm, "Look for the harvest");
+        (await turn(2))?.();
+        const go = await turn(3);
+        const offered = () => asked.map((r) => r.tools?.map((t) => t.name));
+        expect(offered()[2]).toStrictEqual(["read_thread"]);
+        await remove(page, secret);
+        go?.();
+        const again = await turn(4);
+        expect(JSON.stringify(asked[3]?.input)).not.toContain("7741");
+        expect(offered()[3]).toStrictEqual(offered()[2]);
+        expect(asked[3]?.reads).toStrictEqual(asked[2]?.reads);
+        again?.();
+        await w.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+      }, 60_000);
+
+      it("ends when its time does, even as a deletion makes it up again", async () => {
+        const waited: string[] = [];
+        const gate = new EventTarget();
+        const plan: AgentService = {
+          model: "fake",
+          reply: async (request, signal) => {
+            waited.push(JSON.stringify(request.input));
+            if (waited.length === 1) {
+              return { cut: false, ok: true, text: "Noted" };
+            }
+            await once(gate, "go");
+            await request.still?.();
+            await once(signal, "abort");
+            return { ok: false, reason: "unavailable" };
+          },
+        };
+        const w = await server(plan, 3000);
+        const page = await w.page(owner);
+        const { dm } = await desk();
+        const secret = await send(page, dm, "The code is 7741");
+        await w.settle();
+        const request = await send(page, dm, "Write the notice");
+        await waitFor("the call", () => waited.length === 2);
+        await remove(page, secret);
+        gate.dispatchEvent(new Event("go"));
+        await w.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          reason: "timeout",
+          status: "failed",
+        });
+      }, 60_000);
+
+      it("goes on without the private summary that went with a deleted message, and ends when its person changes it", async () => {
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be brief.",
+          description: "How to write",
+          name: `style-${(serial += 1)}`,
+        });
+        const { dm } = await desk();
+        const summaries = new DmSummaries(s.pool, s.pages.chat);
+        const secret = await send(boss, dm, "The gate opens with a code");
+        const first = await called(1);
+        first.answer(text("Noted"));
+        await s.settle();
+        await summaries.save(owner.id, dm, "The code is 7741");
+        const request = await send(boss, dm, "Write the notice");
+        const round = await called(2);
+        expect(round.sent).toContain("7741");
+        await remove(boss, secret);
+        round.answer(tool("list_skills", { query: "" }));
+        const rest = await called(3);
+        expect(rest.sent).toContain("Write the notice");
+        expect(rest.sent).not.toContain("7741");
+        rest.answer(text("Here is the notice"));
+        await s.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+
+        await summaries.save(owner.id, dm, "The code is 9000");
+        const changed = await send(boss, dm, "Write it again");
+        const begun = await called(4);
+        expect(begun.sent).toContain("9000");
+        await summaries.save(owner.id, dm, "");
+        begun.answer(tool("list_skills", { query: "" }));
+        await s.settle();
+        await expect(replyTo(changed)).resolves.toMatchObject({
+          reason: "revoked",
+          status: "refused",
+        });
+        expect(s.calls).toHaveLength(4);
+      }, 60_000);
+
       it("lets a decision taken stand, and takes back what still waited for one", async () => {
         const { dm } = await desk();
         const proposed = async (name: string) => {
@@ -965,8 +1400,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const open = await proposed(`open-${(serial += 1)}`);
         await edit(boss, open.id, "Make a different one");
         await expect(waiting(boss)).resolves.toContain(open.proposal);
+        const heard = boss.events().length;
         await remove(boss, open.id);
         await expect(waiting(boss)).resolves.not.toContain(open.proposal);
+        await expect(approval(open.proposal)).resolves.toBe("revoked");
+        await waitFor("the news of its card", () =>
+          boss
+            .events()
+            .slice(heard)
+            .some(
+              (e) =>
+                e.type === "agent_replies" &&
+                e.replies.some(
+                  (r) =>
+                    r.proposal?.id === open.proposal &&
+                    r.proposal.status === "revoked"
+                )
+            )
+        );
         const channels = await rooms();
         await refusal(
           boss.call("decideApproval", {
@@ -975,7 +1426,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           })
         );
         await expect(rooms()).resolves.toBe(channels);
-        await expect(approval(open.proposal)).resolves.not.toBe("done");
+        await expect(approval(open.proposal)).resolves.toBe("revoked");
+      }, 60_000);
+
+      it("lets the request be deleted and what it proposed approved at once, one after the other", async () => {
+        const { dm } = await desk();
+        const request = await send(boss, dm, "Make a room");
+        const call = await called(1);
+        call.answer(tool("create_channel", { name: `late-${(serial += 1)}` }));
+        await s.settle();
+        const all = await s.pages.replies.replies(owner.id, dm);
+        const proposal = all.find((r) => r.requestId === request)?.proposal?.id;
+        const channels = await rooms();
+        const stuck = async (times: number) => {
+          await waitFor(`${times} waiting`, async () => {
+            const { rows } = await sql.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            );
+            return rows[0]?.n === times;
+          });
+        };
+        const hold = await sql.connect();
+        await hold.query("BEGIN");
+        await hold.query(
+          "SELECT 1 FROM conversations WHERE id = $1 FOR UPDATE",
+          [dm]
+        );
+        const deleted = refusal(remove(boss, request));
+        await stuck(1);
+        const approved = refusal(
+          boss.call("decideApproval", { decision: "approved", id: proposal })
+        );
+        await stuck(2);
+        await hold.query("COMMIT");
+        hold.release();
+        await expect(deleted).resolves.toBe("ok");
+        await expect(approved).resolves.toBe(L("core.toolApprovals.decided"));
+        await expect(approval(proposal ?? "")).resolves.toBe("revoked");
+        await expect(rooms()).resolves.toBe(channels);
       }, 60_000);
 
       it("closes the question an agent asked about a deleted request", async () => {
@@ -992,8 +1480,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(questions(boss)).resolves.toBe(1);
         await edit(boss, request, "Make the monthly report");
         await expect(questions(boss)).resolves.toBe(1);
+        const heard = boss.events().length;
         await remove(boss, request);
         await expect(questions(boss)).resolves.toBe(0);
+        await waitFor("the news of its card", () =>
+          boss
+            .events()
+            .slice(heard)
+            .some((e) => e.type === "agent_replies")
+        );
       }, 60_000);
     });
 

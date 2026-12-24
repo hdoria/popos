@@ -130,6 +130,7 @@ import { PersonFace } from './leve/team/bits'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, useAttachments, useFileDrop } from './Attachments'
 import { composerDraft, draftFor, setComposerDraft } from '../composer-drafts'
 import { changeable, MessageWords, OwnMessageTools } from './OwnMessage'
+import { editOf, forgetEdit } from '../own-messages'
 import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
 import { KeyRequestCard } from './Vault'
@@ -985,12 +986,13 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id,
     mine: plain !== true && changeable(s, message)
   }))
-  const [opened, setOpened] = useState(false)
+  const [opened, setOpened] = useState(() => editOf(message.id) !== undefined)
   const editing = mine && opened
   const edit = (): void => {
     setOpened(true)
   }
   const doneEditing = (): void => {
+    forgetEdit(message.id)
     setOpened(false)
   }
   const attached = useStore((s) => (message.author.kind === 'person' ? attachedTo(s, message.id) : NO_ATTACHED))
@@ -1426,7 +1428,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const worded = done.filter((m) => threadPreviewText(m.text).length > 0)
   const closing = steps.length ? resultsIn(worded, steps) : []
   const lastWithText = worded.at(-1)
-  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
+  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && m.deletedAt === undefined && saidAt(m) > seen).length
 
   // Lead speaker: prefer the currently working agent, else the latest agent who spoke, else latest author, else delegator.
   // (On work done between agents, the one that brings the result, whoever else spoke after it.)
@@ -2237,7 +2239,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
   const last = done.at(-1)
   // New: what others said after I last had the thread open (while it's open, nothing is).
   const seen = useStore((s) => s.threadSeen[message.id] ?? 0)
-  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
+  const fresh = open ? 0 : done.filter((m) => !mine(m.author) && m.deletedAt === undefined && saidAt(m) > seen).length
   const go = (): void => openThread(message.id)
   return (
     <>

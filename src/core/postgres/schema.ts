@@ -162,6 +162,8 @@ export const conversations = pgTable(
     agentIds: text('agent_ids').array().notNull().default(sql`'{}'::text[]`),
     summary: text('summary'),
     summaryAt: int8('summary_at'),
+    // 0068: the last message the AI service read for it. None: written by hand.
+    summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
     owner: text('owner').references(() => people.id),
@@ -171,6 +173,7 @@ export const conversations = pgTable(
   (t) => [
     check('conversations_archived_check', sql.raw(`((NOT archived) OR ((kind = 'channel'::text) AND closed AND (NOT pair)))`)),
     check('conversations_agent_ids_check', sql.raw(`((cardinality(agent_ids) = 0) OR ((kind = 'channel'::text) AND (NOT pair)))`)),
+    check('conversations_summary_through', sql.raw('((summary_through IS NULL) OR (summary IS NOT NULL))')),
     check('conversations_dm_summary', sql.raw(`(((summary IS NULL) AND (summary_at IS NULL)) OR ((kind = 'dm'::text) AND (summary IS NOT NULL) AND (summary_at IS NOT NULL) AND (length(summary) <= 20000)))`)),
     check('conversations_kind_check', sql.raw(`(kind = ANY (ARRAY['channel'::text, 'dm'::text]))`)),
     check('conversations_label_check', sql.raw(`((label IS NULL) OR ((kind = 'channel'::text) AND (NOT pair) AND ((length(label) >= 1) AND (length(label) <= 200))))`)),
@@ -214,7 +217,9 @@ export const messages = pgTable(
     seq: int8('seq').notNull().generatedAlwaysAsIdentity(),
     // 0068: its author changed its words, or deleted it. A deleted one has none.
     editedAt: int8('edited_at'),
-    deletedAt: int8('deleted_at')
+    deletedAt: int8('deleted_at'),
+    // Whether it named an agent when it was sent, from its first edit on.
+    sentWithHandles: boolean('sent_with_handles')
   },
   (t) => [
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),

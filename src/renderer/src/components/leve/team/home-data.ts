@@ -111,7 +111,7 @@ export function callsOf(s: { conversations: Conversation[]; messages: Record<str
   const out: Call[] = []
   for (const c of talksOf(s).groups) {
     if (!c.unread) continue
-    const fresh = (s.messages[c.id] ?? []).filter((m) => m.author.kind === 'person' && m.author.id !== s.you).slice(-c.unread)
+    const fresh = (s.messages[c.id] ?? []).filter((m) => m.author.kind === 'person' && m.author.id !== s.you && m.deletedAt === undefined).slice(-c.unread)
     const m = fresh.findLast((x) => calls.test(fold(x.text)))
     if (m && m.author.kind === 'person') out.push({ conversationId: c.id, by: m.author.id, messageId: m.id, text: m.text, at: m.at })
   }

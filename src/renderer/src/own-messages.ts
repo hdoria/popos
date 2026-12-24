@@ -23,6 +23,21 @@ const change = async (
   }
 };
 
+// What was typed in place of a message, by its id, until it is saved or left: its row goes from the page with the scroll,
+// or with another conversation, and comes back.
+const edits = new Map<string, string>();
+
+export const editOf = (messageId: string): string | undefined =>
+  edits.get(messageId);
+
+export const keepEdit = (messageId: string, text: string): void => {
+  edits.set(messageId, text);
+};
+
+export const forgetEdit = (messageId: string): void => {
+  edits.delete(messageId);
+};
+
 export const editMessage = async (
   messageId: string,
   text: string

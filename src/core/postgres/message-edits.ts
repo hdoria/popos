@@ -8,6 +8,7 @@
 import type { Pool, PoolClient } from "pg";
 
 import { AdministrationRefusal } from "../../shared/administration";
+import { agentsMentioned, mentionedHandles } from "../../shared/agents";
 import { L } from "../../shared/lang";
 import type {
   Conversation,
@@ -38,7 +39,7 @@ interface Own {
   threadId: string | null;
 }
 
-// An answer that ended with the message it was for (AgentReplies.archived).
+// An answer that ended, or changed, with the message it was for (AgentReplies.archived).
 export interface Ended {
   conversationId: string;
   id: string;
@@ -50,6 +51,15 @@ interface Forgotten {
   channelSummary: boolean;
   // The thread's root, when the summary on it went.
   root?: string;
+}
+
+// What a change left behind besides the message itself.
+interface Done {
+  // The answers it ended, and those whose question or proposal closed.
+  ended?: Ended[];
+  // The private conversation's summary went.
+  summary?: boolean;
+  unread?: boolean;
 }
 
 const gone = (): never => {
@@ -110,13 +120,68 @@ async function ownMessage(
   };
 }
 
-// Its new words. False when they are the ones it has: nothing changed, and nobody hears of it.
-async function rewrite(
+// A private conversation's summary goes too when the AI service read the message for it. One its person wrote names no
+// message: only a deletion clears it, when it was written after the message was, since it may repeat it. The page says
+// so before.
+async function forgetPrivateSummary(
+  c: PoolClient,
+  conversationId: string,
+  message: Own,
+  deleted: boolean
+): Promise<boolean> {
+  if (message.threadId !== null) {
+    return false;
+  }
+  const { rowCount } = await c.query(
+    `UPDATE conversations SET summary = NULL, summary_at = NULL, summary_through = NULL
+      WHERE id = $1 AND kind = 'dm' AND summary IS NOT NULL AND (summary_through >= $2 OR ($3 AND summary_at >= $4))`,
+    [conversationId, message.seq, deleted, message.at]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+// The answers to this message still in the queue that its new words call for no longer: all of them when it has none
+// left, and in a channel those of the agents whose @ went. One an agent began goes on with the words it read.
+async function uncall(
   c: PoolClient,
   message: Own,
   text: string,
   now: number
-): Promise<boolean> {
+): Promise<Ended[]> {
+  const { rows } = await c.query<{ handle: string; id: string }>(
+    `SELECT DISTINCT a.id, a.handle FROM agent_replies r JOIN agents a ON a.id = r.agent_id
+      WHERE r.request_id = $1 AND r.status = 'pending'`,
+    [message.id]
+  );
+  const named = new Set(
+    agentsMentioned(mentionedHandles(text), rows).map((agent) => agent.id)
+  );
+  const taken =
+    text === ""
+      ? rows
+      : agentsMentioned(mentionedHandles(message.text), rows).filter(
+          (agent) => !named.has(agent.id)
+        );
+  if (taken.length === 0) {
+    return [];
+  }
+  const { rows: ended } = await c.query<Ended>(
+    `UPDATE agent_replies SET status = 'cancelled', reason = NULL, finished_at = $3
+      WHERE request_id = $1 AND agent_id = ANY($2) AND status = 'pending'
+      RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
+    [message.id, taken.map((agent) => agent.id), now]
+  );
+  return ended;
+}
+
+// Its new words. Undefined when they are the ones it has: nothing changed, and nobody hears of it.
+async function rewrite(
+  c: PoolClient,
+  conversation: Conversation,
+  message: Own,
+  text: string,
+  now: number
+): Promise<Done | undefined> {
   if (message.deleted) {
     return gone();
   }
@@ -124,23 +189,30 @@ async function rewrite(
     throw new Refusal(L("core.messageEdits.empty"));
   }
   if (text === message.text) {
-    return false;
+    return undefined;
   }
-  await c.query("UPDATE messages SET text = $2, edited_at = $3 WHERE id = $1", [
-    message.id,
-    text,
-    now,
-  ]);
-  return true;
+  await c.query(
+    `UPDATE messages SET text = $2, edited_at = $3, sent_with_handles = coalesce(sent_with_handles, $4) WHERE id = $1`,
+    [message.id, text, now, mentionedHandles(message.text).length > 0]
+  );
+  return {
+    // Only a channel's agents are called by name.
+    ended:
+      conversation.kind === "channel" || text === ""
+        ? await uncall(c, message, text, now)
+        : [],
+    summary: await forgetPrivateSummary(c, conversation.id, message, false),
+  };
 }
 
-// Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled, and the question
-// one of them asked is closed. Undefined when it was deleted before.
+// Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
+// asked, or proposed and nobody decided, is closed. Undefined when it was deleted before.
 async function erase(
   c: PoolClient,
+  conversation: Conversation,
   message: Own,
   now: number
-): Promise<{ ended: Ended[]; unread: boolean } | undefined> {
+): Promise<Done | undefined> {
   if (message.deleted) {
     return undefined;
   }
@@ -160,12 +232,23 @@ async function erase(
       RETURNING id, requested_by AS "requestedBy", conversation_id AS "conversationId"`,
     [message.id, now]
   );
-  await c.query(
+  const asked = await c.query<Ended>(
     `UPDATE agent_questions q SET status = 'cancelled', answers = NULL, closed_at = $2
-       FROM agent_replies r WHERE r.id = q.reply_id AND r.request_id = $1 AND q.status = 'open'`,
+       FROM agent_replies r WHERE r.id = q.reply_id AND r.request_id = $1 AND q.status = 'open'
+      RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
-  return { ended, unread: (unread.rowCount ?? 0) > 0 };
+  const proposed = await c.query<Ended>(
+    `UPDATE tool_approvals t SET status = 'revoked', decided_at = $2
+       FROM agent_replies r WHERE r.id = t.reply_id AND r.request_id = $1 AND t.status = 'pending'
+      RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
+    [message.id, now]
+  );
+  return {
+    ended: [...ended, ...asked.rows, ...proposed.rows],
+    summary: await forgetPrivateSummary(c, conversation.id, message, true),
+    unread: (unread.rowCount ?? 0) > 0,
+  };
 }
 
 // The summaries an AI service made from this message, in a channel and in its thread: they go with the words they were
@@ -201,24 +284,6 @@ async function forgetSummaries(
     channelSummary: false,
     ...((rowCount ?? 0) > 0 ? { root: message.threadId } : {}),
   };
-}
-
-// A private conversation's summary is its person's own text and names no message: a deletion clears it when it was
-// written after the message was, since it may repeat it. The page says so before.
-async function forgetPrivateSummary(
-  c: PoolClient,
-  conversationId: string,
-  message: Own
-): Promise<boolean> {
-  if (message.threadId !== null) {
-    return false;
-  }
-  const { rowCount } = await c.query(
-    `UPDATE conversations SET summary = NULL, summary_at = NULL
-      WHERE id = $1 AND kind = 'dm' AND summary IS NOT NULL AND summary_at >= $2`,
-    [conversationId, message.at]
-  );
-  return (rowCount ?? 0) > 0;
 }
 
 // Who reads the conversation now.
@@ -284,14 +349,6 @@ async function asRead(
   });
 }
 
-// What a change left behind besides the message itself.
-interface Done {
-  ended?: Ended[];
-  // The private conversation's summary went.
-  summary?: boolean;
-  unread?: boolean;
-}
-
 type Change = (
   c: PoolClient,
   conversation: Conversation,
@@ -303,7 +360,7 @@ export class PostgresMessageEdits {
   private readonly chat: PostgresChat;
   private readonly archived: (ended: Ended[]) => void;
 
-  // `archived`: ends the calls of the answers that went with the message they were for, once its deletion committed.
+  // `archived`: once the change committed, ends the calls of the answers that went with it, and tells whoever asked.
   constructor(
     pool: Pool,
     chat: PostgresChat,
@@ -314,8 +371,8 @@ export class PostgresMessageEdits {
     this.archived = archived;
   }
 
-  // New words for a message of the caller's own. It calls no agent and changes nothing decided on it: agents read the
-  // new words from their next answer on.
+  // New words for a message of the caller's own. It calls no agent and changes nothing decided on it, or waiting to be:
+  // agents read the new words from their next answer on.
   async edit(
     personId: string,
     p: { messageId: string; text: string },
@@ -336,7 +393,7 @@ export class PostgresMessageEdits {
           L("core.postgresChannels.youCantSendMessages")
         );
       }
-      return (await rewrite(c, own, text, now)) ? {} : undefined;
+      return await rewrite(c, conversation, own, text, now);
     });
   }
 
@@ -347,15 +404,11 @@ export class PostgresMessageEdits {
     p: { messageId: string },
     now: number
   ): Promise<void> {
-    await this.change(personId, p.messageId, async (c, conversation, own) => {
-      const erased = await erase(c, own, now);
-      return (
-        erased && {
-          ...erased,
-          summary: await forgetPrivateSummary(c, conversation.id, own),
-        }
-      );
-    });
+    await this.change(
+      personId,
+      p.messageId,
+      async (c, conversation, own) => await erase(c, conversation, own, now)
+    );
   }
 
   // One change to a person's own message, in its conversation's turn: `make` answers nothing when there is nothing to

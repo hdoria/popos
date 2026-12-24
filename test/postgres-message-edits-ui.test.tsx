@@ -14,6 +14,7 @@ import type {
   Conversation,
   Inbox,
   Message,
+  MessageHit,
 } from "../src/shared/types";
 
 const noop = (): void => {};
@@ -114,6 +115,7 @@ const methods: Method[] = [
   "threadMessages",
   "editMessage",
   "deleteMessage",
+  "searchMessages",
 ];
 
 let emit: (e: CoreEvent) => void = noop;
@@ -123,6 +125,7 @@ const erase = vi.fn<(asked: Params<"deleteMessage">) => Promise<void>>();
 const inbox = vi.fn<() => Promise<Inbox>>();
 const older = vi.fn<() => Promise<Result<"olderMessages">>>();
 const inThread = vi.fn<() => Promise<Message[]>>();
+const search = vi.fn<() => Promise<MessageHit[]>>();
 type Answers = {
   [M in Method]?: (params: Params<M>) => Promise<Result<M>>;
 };
@@ -138,6 +141,7 @@ const answers: Answers = {
     await Promise.resolve();
   },
   olderMessages: older,
+  searchMessages: search,
   snapshot: async () => await Promise.resolve(snapshot),
   threadMessages: inThread,
 };
@@ -161,15 +165,33 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { ConversationView } =
   await import("../src/renderer/src/components/Conversation");
+const { useFoundHits } = await import("../src/renderer/src/components/Dialogs");
+const { forgetEdit } = await import("../src/renderer/src/own-messages");
 const store = await import("../src/renderer/src/store");
+// The fields that took the keyboard, by their names.
+let focused: (string | null)[] = [];
+Object.assign(window.HTMLTextAreaElement.prototype, {
+  focus(this: HTMLElement) {
+    focused.push(this.getAttribute("aria-label"));
+  },
+});
+
+// What a search of the messages has found so far.
+function Found({ scope }: { scope?: string }) {
+  const { hits } = useFoundHits("monday", scope);
+  return <p id="found">{hits.map((hit) => hit.label).join(", ")}</p>;
+}
 
 let root: Root;
 beforeEach(() => {
   edit.mockReset().mockResolvedValue(undefined);
   erase.mockReset().mockResolvedValue(undefined);
   inbox.mockReset().mockResolvedValue(empty);
-  older.mockReset().mockResolvedValue({ messages: [] });
+  older.mockReset().mockResolvedValue({ messages: [], since: 0 });
   inThread.mockReset().mockResolvedValue([]);
+  search.mockReset().mockResolvedValue([]);
+  focused = [];
+  forgetEdit(mine.id);
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -297,6 +319,19 @@ const changedOnTheWay = async (
   });
   return row(mine.id)!.textContent;
 };
+// The message's row goes from the page, as with the scroll, and comes back.
+const back = async () => {
+  await act(async () => {
+    root.render(<p />);
+  });
+  expect(row(mine.id)).toBeNull();
+  await act(async () => {
+    root.render(<ConversationView id={room.id} />);
+  });
+};
+const lastReply = () =>
+  document.querySelector(".lvt-replies-link__last")!.textContent;
+const found = () => document.querySelector("#found")!.textContent;
 const toast = () => store.getState().toasts.at(-1)?.text ?? "";
 
 describe("who can", () => {
@@ -433,6 +468,36 @@ describe("changing", () => {
   });
 });
 
+describe("what is being typed", () => {
+  it("is still there when the message comes back to the page, and takes nobody from where they are", async () => {
+    await show([mine]);
+    await click(editButton());
+    expect(focused).toContain(L("ui.ownMessage.field"));
+    focused = [];
+    await type("On Tuesday, perhaps");
+    await back();
+    expect(openedWith()).toBe("On Tuesday, perhaps");
+    expect(focused).not.toContain(L("ui.ownMessage.field"));
+    await press("Enter");
+    expect(edit.mock.calls).toStrictEqual([
+      [{ messageId: mine.id, text: "On Tuesday, perhaps" }],
+    ]);
+    await back();
+    expect(field()).toBeNull();
+  });
+
+  it("is gone once it was left", async () => {
+    await show([mine]);
+    await click(editButton());
+    await type("Never sent");
+    await press("Escape");
+    await back();
+    expect(field()).toBeNull();
+    await click(editButton());
+    expect(openedWith()).toBe(mine.text);
+  });
+});
+
 describe("deleting", () => {
   it("asks before, and only goes on with a yes", async () => {
     await show([mine]);
@@ -484,6 +549,59 @@ describe("deleting", () => {
     expect(row(theirs.id)!.textContent).toContain(theirs.text);
   });
 
+  it("closes its picture, large or at the side, and leaves another's open", async () => {
+    const other = { ...photo, id: "photo-2", messageId: theirs.id };
+    const messages = [
+      { ...mine, attachments: [photo] },
+      { ...theirs, attachments: [other] },
+    ];
+    const open = async (file: Artifact) => {
+      await show(messages);
+      await act(async () => {
+        store.openLightbox(
+          [{ artifact: file, title: file.title, url: file.id }],
+          0
+        );
+        store.openPanel({ kind: "artifact", id: file.id });
+      });
+      await changed({ deletedAt: 20, text: "" });
+      const { lightbox, panel } = store.getState();
+      return [lightbox !== null, panel !== null];
+    };
+    await expect(open(photo)).resolves.toStrictEqual([false, false]);
+    await expect(open(other)).resolves.toStrictEqual([true, true]);
+  });
+
+  it("is said where its first words were, under what it answered", async () => {
+    const reply = { ...mine, threadId: theirs.id };
+    await show([theirs, reply], {
+      conversation: { ...room, threads: true },
+      light: true,
+    });
+    expect(lastReply()).toContain(mine.text);
+    await changed({ deletedAt: 20, text: "", threadId: theirs.id });
+    expect(lastReply()).toContain(L("ui.ownMessage.deleted"));
+  });
+
+  it.each([true, false])(
+    "is not a new reply under the message it answered (light view: %s)",
+    async (light) => {
+      const dot = () =>
+        document.querySelector(
+          light ? ".lvt-replies-link .lv-dot" : ".thread-link__dot"
+        );
+      const opening = { ...mine, id: "m-opening" };
+      const reply = { ...theirs, id: "m-reply", threadId: opening.id };
+      await show([opening, reply], {
+        conversation: { ...room, threads: true },
+        light,
+      });
+      expect(dot()).not.toBeNull();
+      await changed({ ...reply, deletedAt: 20, text: "" });
+      expect(dot()).toBeNull();
+    }
+  );
+
   it("says when a private conversation's summary goes too", async () => {
     const tooLate = L("ui.ownMessage.deleteSummaryToo");
     const summary = { ...dm, summary: "We meet on Monday", summaryAt: 30 };
@@ -495,6 +613,38 @@ describe("deleting", () => {
       tooLate
     );
   });
+});
+
+describe("an open search", () => {
+  it.each([undefined, room.id])(
+    "asks again when a message changes, on the page or not (in %s)",
+    async (scope) => {
+      const hit: MessageHit = {
+        at: mine.at,
+        author: "Alex",
+        conversationId: room.id,
+        messageId: mine.id,
+        snippet: mine.text,
+        where: "planning",
+      };
+      await show([theirs]);
+      search.mockResolvedValueOnce([hit]);
+      await act(async () => {
+        root.render(scope === undefined ? <Found /> : <Found scope={scope} />);
+      });
+      await vi.waitFor(async () => {
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(found()).toBe(mine.text);
+      });
+      await changed({ deletedAt: 20, text: "" });
+      expect(found()).toBe("");
+      await vi.waitFor(() => {
+        expect(search).toHaveBeenCalledTimes(2);
+      });
+    }
+  );
 });
 
 describe("what was read before the change", () => {
@@ -511,7 +661,7 @@ describe("what was read before the change", () => {
         await store.loadOlder(room.id);
       },
       () => {
-        arrive({ messages: [mine] });
+        arrive({ messages: [mine], since: 0 });
       }
     );
     expect(shown).toContain("On Tuesday");

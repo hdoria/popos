@@ -176,6 +176,8 @@ export interface State {
   connectionsRev: number
   myEmailRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
+  // Goes up when a message is edited or deleted: an open search asks again.
+  messagesRev: number
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   invitesRev: number // goes up when an invite is made, taken back, renewed or used: useInvites reads again (admins)
   browserSessionsRev: number // goes up when where the agents' browsers are signed in changes: whoever lists it reads again
@@ -242,6 +244,7 @@ let state: State = {
   connectionsRev: 0,
   myEmailRev: 0,
   whatsappRev: 0,
+  messagesRev: 0,
   docsRev: 0,
   invitesRev: 0,
   browserSessionsRev: 0,
@@ -997,14 +1000,19 @@ function apply(e: CoreEvent): void {
         // thread's summary that went are not kept from before.
         const { message } = e
         const id = message.conversationId
+        const messagesRev = s.messagesRev + 1
         if (!messageById(s, message.id, id)) {
-          return s
+          return { ...s, messagesRev }
         }
         const messages = messagesIn(s, id).map((m) => (m.id === message.id ? visibleSummary(s, message) : m))
+        const files = new Set(message.deletedAt === undefined ? [] : s.artifacts.filter((a) => a.messageId === message.id).map((a) => a.id))
         return {
           ...s,
           messages: { ...s.messages, [id]: messages },
-          artifacts: message.deletedAt === undefined ? s.artifacts : s.artifacts.filter((a) => a.messageId !== message.id)
+          messagesRev,
+          artifacts: files.size > 0 ? s.artifacts.filter((a) => !files.has(a.id)) : s.artifacts,
+          lightbox: s.lightbox?.items.some((item) => item.artifact !== undefined && files.has(item.artifact.id)) === true ? null : s.lightbox,
+          panel: s.panel?.kind === 'artifact' && files.has(s.panel.id) ? null : s.panel
         }
       }
       case 'agent': {

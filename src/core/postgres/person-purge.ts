@@ -20,7 +20,7 @@ async function clearPersonalItems(db: Tx, id: string): Promise<void> {
 // Ordinary removal keeps the DM transcript. A later purge can also cover older removals.
 export async function clearPrivateContext(c: PoolClient, id: string): Promise<void> {
   const db = drizzleOn(c)
-  await db.update(conversations).set({ summary: null, summaryAt: null }).where(ownDms(id))
+  await db.update(conversations).set({ summary: null, summaryAt: null, summaryThrough: null }).where(ownDms(id))
   await c.query(`UPDATE messages m SET thread_summary = NULL, thread_summary_at = NULL, thread_summary_until = NULL, thread_summary_through = NULL
     FROM conversations c WHERE c.id = m.conversation_id AND c.kind = 'dm' AND c.owner = $1 AND m.thread_summary_at IS NOT NULL`, [id])
   await clearPersonalItems(db, id)

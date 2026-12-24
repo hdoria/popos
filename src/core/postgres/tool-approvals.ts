@@ -35,6 +35,7 @@ import { ownerIdIn } from './agents'
 import type { ActionOutcome, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
+import { conversationAt } from './chat'
 import type { ChatDelivery } from './chat'
 import { drizzleOn } from './drizzle'
 import { namesRead } from './history'
@@ -183,6 +184,12 @@ export class ToolApprovals {
     const out = await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const db = drizzleOn(c)
+      // The conversation first and the proposal after it, as whoever deletes the request takes them: neither waits
+      // for the other with what the other needs.
+      const [at] = await db.select({ conversationId: toolApprovals.conversationId }).from(toolApprovals).where(and(eq(toolApprovals.id, id), eq(toolApprovals.requestedBy, actorId)))
+      if (at) {
+        await conversationAt(c, at.conversationId, 'FOR SHARE')
+      }
       const [row] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, id)).for('update')
       if (!row || row.requestedBy !== actorId) throw new Refusal(L('core.toolApprovals.notFound'))
       if (row.status === 'expired') {
