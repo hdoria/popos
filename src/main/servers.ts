@@ -503,7 +503,7 @@ export class Servers {
 
   // Forgetting a server: its window, its cookie and storage, its saved access, and its key on the server. Settings
   // asks in its own dialog first; the menu asks here. A server that doesn't answer is forgotten all the same, and the
-  // person hears that the key may still work there.
+  // person hears that the key may still work there. One this computer can't forget stays in the list, and they hear it.
   async forget(id: string, ask: boolean): Promise<boolean> {
     const s = this.list().find((x) => x.id === id)
     if (!s) return false
@@ -516,11 +516,24 @@ export class Servers {
       detail: L(s.given === true ? 'main.servers.onlyThisComputerForgetsThe' : 'main.servers.thisComputerSignsOutThere')
     })
     if (response !== 0 || this.forgetting.has(id)) return false
-    if (this.active === id) this.showLocal()
-    this.drop(id)
-    const ending = this.end(id)
-    this.forgetting.set(id, ending)
-    if (!(await ending)) {
+    let ended: boolean
+    try {
+      if (this.active === id) this.showLocal()
+      this.drop(id)
+      const ending = this.end(id)
+      this.forgetting.set(id, ending)
+      ended = await ending
+    } catch (error) {
+      // oxlint-disable-next-line no-console -- the app's log is its output
+      console.error('[servers] forget', error instanceof Error ? error.message : error)
+      await dialog.showMessageBox({
+        type: 'error',
+        message: L('main.servers.couldntForget', { serverName: serverName(s.origin) }),
+        detail: L('main.servers.stillInTheList')
+      })
+      return false
+    }
+    if (!ended) {
       await dialog.showMessageBox({
         type: 'warning',
         message: L('main.servers.didntConfirmTheSignOut', { serverName: serverName(s.origin) }),
