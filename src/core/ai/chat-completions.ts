@@ -1,7 +1,7 @@
 // The providers that speak OpenAI's Chat Completions: OpenRouter, DeepSeek,
 // Kimi (Moonshot AI), Z.ai and MiniMax. Same request everywhere but for what
 // DIALECTS says of each, from its own documentation. A read round replays the
-// assistant's message as it came, its reasoning included, then the result.
+// assistant's message as it came, its reasoning included, then the results.
 import type { AiModel, KeyProvider } from "../../shared/ai-providers";
 import type { AgentEffort } from "../../shared/effort";
 import {
@@ -11,6 +11,7 @@ import {
   replayedTools,
   roomyLimit,
   settle,
+  severalAtOnce,
   turnsOf,
   wordIn,
 } from "./service";
@@ -38,6 +39,8 @@ interface Dialect {
   choices: "auto and none" | "auto" | "none documented";
   // What else goes in every request.
   extra: Record<string, unknown>;
+  // It documents parallel_tool_calls.
+  parallel?: true;
   // How it is told how much to think.
   effort: (thinks: boolean, effort: AgentEffort) => Record<string, unknown>;
 }
@@ -75,11 +78,11 @@ const DIALECTS: Record<ChatProvider, Dialect> = {
     // Only to providers behind it that don't keep what they are sent, and a
     // PDF only to the model itself, never to a separate reader.
     extra: {
-      parallel_tool_calls: false,
       plugins: [{ id: "file-parser", pdf: { engine: "native" } }],
       provider: { data_collection: "deny" },
     },
     limit: "max_tokens",
+    parallel: true,
     url: "https://openrouter.ai/api/v1/chat/completions",
   },
   zai: {
@@ -130,6 +133,9 @@ function toolsOf(
     ...(dialect.choices === "none documented"
       ? {}
       : { tool_choice: offered.length > 0 ? "auto" : "none" }),
+    ...(dialect.parallel === true
+      ? { parallel_tool_calls: severalAtOnce(offered) }
+      : {}),
     tools: tools.map((t) => ({
       function: {
         description: t.description,
@@ -225,7 +231,11 @@ export function chatService(
               ...turnsOf(request).map(messageOf),
               ...(request.reads ?? []).flatMap((r) => [
                 ...r.items,
-                { content: r.output, role: "tool", tool_call_id: r.callId },
+                ...r.results.map(({ callId, output }) => ({
+                  content: output,
+                  role: "tool",
+                  tool_call_id: callId,
+                })),
               ]),
             ],
             model: model.id,

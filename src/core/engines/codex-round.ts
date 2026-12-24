@@ -5,7 +5,7 @@
 import path from "node:path";
 
 import type { Quota } from "../../shared/types";
-import { isRecord, records, wordIn } from "../ai/service";
+import { isRecord, records, severalAtOnce, wordIn } from "../ai/service";
 import { num } from "./cli";
 import { codexAppArgs, codexQuota } from "./codex";
 import { SYSTEM_PATH } from "./confined";
@@ -82,7 +82,8 @@ export const codexEnvironment = (o: {
 export const catalog = ({
   effort,
   model,
-}: Pick<PlanRound, "effort" | "model">): string =>
+  tools,
+}: Pick<PlanRound, "effort" | "model" | "tools">): string =>
   JSON.stringify({
     models: [
       {
@@ -98,7 +99,7 @@ export const catalog = ({
         support_verbosity: false,
         supported_in_api: true,
         supported_reasoning_levels: [{ description: "", effort }],
-        supports_parallel_tool_calls: false,
+        supports_parallel_tool_calls: severalAtOnce(tools),
         truncation_policy: { limit: 10_000, mode: "tokens" },
         use_responses_lite: true,
         visibility: "list",

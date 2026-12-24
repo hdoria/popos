@@ -187,7 +187,7 @@ The owner and administrators connect providers in **People and roles**, under **
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
 - **A change in the middle of a reply.** A call already sent ends with the key it left with. One still waiting to go when its key is removed or replaced isn't sent. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
 
-Every provider follows the rules on this page: one tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
+Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
 
 ## Subscriptions
 
@@ -275,7 +275,7 @@ By default, agents cannot read the wiki or documents. A manager with `manage_age
 
 In a DM, the sender can check the personal documents option for one message. This permits the agent to search all of that person's personal folders and send matching text to the AI provider. The choice is independent of sharing pictures and PDFs. Changing the text, attachments or destination clears it. The server records the choice on the reply and counts it in the message receipt. After a lost response, changing the choice and sending again can create another message and a second billable reply.
 
-The server chooses which read operations to offer according to access, including [assigned recipes](postgres-skills.md). The provider can request one at a time, over [as many steps as the limits allow](#limits-of-an-answer-that-looks-things-up). After any read, the agent cannot propose a channel or ask a structured question on that turn.
+The server chooses which read operations to offer according to access, including [assigned recipes](postgres-skills.md). The provider can request [several at once](#several-lookups-at-once), over [as many lookups as the limits allow](#limits-of-an-answer-that-looks-things-up). After any read, the agent cannot propose a channel or ask a structured question on that turn.
 
 | Operation | Result sent to the provider |
 | --- | --- |
@@ -302,7 +302,7 @@ Before each follow-up and before publication the server counts again. A count th
 
 A list for a specific folder returns its direct files and immediate subfolders. A search includes readable descendants. Without a folder the service can list visible roots and files across all allowed folders. Before each follow-up and before publication the server checks the chosen folder and the returned entries again. Moving a result outside that folder can stop the answer even when the agent can still read it elsewhere.
 
-The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and each matching `function_call_output`. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, changes the path shown for a file, or withdraws access, the server drops the answer. Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
+The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and a matching `function_call_output` for every call. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, changes the path shown for a file, or withdraws access, the server drops the answer. Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
 
 Published answers remain in chat history and can become part of later conversation context. Taking access away cannot recall text the provider has received. A [proof restore](postgres-restore.md) clears wiki and folder grants for agents.
 
@@ -310,8 +310,8 @@ Published answers remain in chat history and can become part of later conversati
 
 An agent can propose four actions: `create_channel`, `create_task` and `create_routine`, described here, and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). The server creates the channel, or saves the to-do or the routine, only when the person who called the agent approves it. The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`. Migration `0009_tool_approvals.sql` stores the proposals. `0077_task_proposals.sql` lets them hold a to-do and `0080_routine_proposals.sql` a routine.
 
-- The request offers `create_channel` only when that person holds `create_channels` at dispatch, `create_task` to everyone who may call the agent, and `create_routine` only in the person's DM with it. Each goes as a strict function tool with `tool_choice: "auto"` and `parallel_tool_calls: false`.
-- The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call to an offered tool. A channel takes a `name` and, when the person said what the channel is for, a `topic`. The channel name must still be valid after normalization. The topic becomes one line of up to 200 characters, cut there, with no control characters or hidden text, and the card shows it before the decision.
+- The request offers `create_channel` only when that person holds `create_channels` at dispatch, `create_task` to everyone who may call the agent, and `create_routine` only in the person's DM with it. Each goes as a strict function tool with `tool_choice: "auto"`, and with `parallel_tool_calls: false` unless the same request also offers a tool that looks things up.
+- The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call, to an offered tool. More than one call proposes nothing, and the model [hears why](#several-lookups-at-once). A channel takes a `name` and, when the person said what the channel is for, a `topic`. The channel name must still be valid after normalization. The topic becomes one line of up to 200 characters, cut there, with no control characters or hidden text, and the card shows it before the decision.
 - With a proposal, the agent posts a fixed note instead of the model's text. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again for a channel. Each reply holds at most one proposal.
 - Only the person who asked can decide, through `decideApproval`. "Always" is refused. The decision transaction locks the proposal and checks its expiry (24 hours). It then checks the person, their access to the source conversation and to the calling message, their permission to call the agent there and, for a channel, `create_channels`. It creates the channel through `makeChannel`, the same rule as `createChannel`: closed, with only that person. What it makes and the decision commit together. The events for what was made and for the updated reply go out after the commit, only to that person.
 - A second decision, or two decisions in a race, finds the proposal decided and changes nothing. A lost permission or access, or leaving and rejoining the channel, ends the proposal as `revoked`. A name taken in a channel the person reads, a full board, an agent with all its routines or a date that passed ends it as `failed`. Nothing is created in either case.
@@ -415,11 +415,11 @@ If dispatch or saving the answer fails in the database, the worker checks access
 
 ## Limits of an answer that looks things up
 
-An agent may look things up, one at a time, in the wiki, the documents and its recipes, or in a [connected service](postgres-connectors.md#in-an-answer). A search of [earlier threads](#looking-up-an-earlier-thread) or of the person's notes keeps its own rule. The agent goes on until it answers or reaches one of these, all in `AGENT_LIMITS` (`src/shared/agents.ts`):
+An agent may look things up in the wiki, the documents and its recipes, or in a [connected service](postgres-connectors.md#in-an-answer), [several at once](#several-lookups-at-once) or one after another. A search of [earlier threads](#looking-up-an-earlier-thread) or of the person's notes keeps its own rule. The agent goes on until it answers or reaches one of these, all in `AGENT_LIMITS` (`src/shared/agents.ts`):
 
 | Limit | Value |
 | --- | --- |
-| Lookups in one answer | 12 |
+| Lookups in one answer, each one counted | 12 |
 | Time of the whole answer | 5 minutes, without its wait for a turn in a subscription |
 | Tokens of all its calls to the AI provider | 200,000, as the provider counts them. Without a count, the most the call may have used. Read between calls, so the one that reaches it and the one that answers can go over |
 | The same lookup with the same result as before | 1 time |
@@ -427,6 +427,22 @@ An agent may look things up, one at a time, in the wiki, the documents and its r
 None of them throws away what the agent found. The next call to the provider carries no tool that looks things up and asks for the answer with what there is, saying what it could not check. It goes while there is still time for a lookup and the answer, as slow as the slowest so far: with 90 seconds left, or more when its calls take over 30 seconds, and the same for its wait for a turn in a subscription. An agent that asks for one more lookup all the same ends as `incomplete`, and a call that never comes back ends as `timeout`. The [month's limit](postgres-reports.md) counts before each call and stops an answer halfway.
 
 Who may see what is checked again before each call and before the answer is published, over everything it read so far. The person can stop the answer at any step.
+
+## Several lookups at once
+
+A model may ask for several lookups in one answer, with every [provider](#ai-providers). The server decides which it makes, and the next request carries one result for each call, tied to it by its id. A call that isn't made gets the reason as its result, and the others go on. The rules are in `src/core/postgres/reply-lookups.ts`.
+
+- **What can't be made** (a tool that isn't offered, arguments that make no sense, a service that fails) loses only itself.
+- **One source.** The first lookup says whether the answer reads the team's own or one connected service, even if it then finds nothing. The calls to any other in the same round aren't made.
+- **Notes and earlier threads** keep going alone: next to another lookup, whichever came first is made.
+- **The same call twice** in a round is made and counted once, and both calls get its result.
+- **The limit of lookups** counts each one made. Those past it aren't made, in the order the model asked.
+- **A proposal or a question next to a lookup** isn't made: the lookup is, and the model may ask for the other alone after, if its tool is still offered. Two proposals or questions and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
+- **An id missing, malformed or repeated**, in the round or from an earlier one of the answer, ends the reply as `incomplete`: a result could reach the wrong call. Nothing of the round is made.
+
+The team's own are read one after another, under the locks and in the transaction of the next request, so one answer holds one database connection for all of them. A connected service gets up to 3 readings of an answer at a time. The next begins only while there is time left for it and for the answer; those that never begin get that as their result and don't count. If someone stops the answer, or whoever asked can no longer call the agent, the readings under way are dropped and no other begins.
+
+[What the agent is doing](#in-the-browser) shows one step for the round: the first lookup made.
 
 ## In the browser
 

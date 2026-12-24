@@ -282,7 +282,9 @@ describe("the room a call takes", () => {
   });
 
   it("counts what a later round replays and the tools it offers", () => {
-    const reads = [{ callId: "c", items: [], output: "x".repeat(300) }];
+    const reads = [
+      { items: [], results: [{ callId: "c", output: "x".repeat(300) }] },
+    ];
     const tools = replayedTools(["wiki_read", "wiki_write"]);
     // Each stands where a [] of two bytes was.
     const more = (list: unknown[]): number =>

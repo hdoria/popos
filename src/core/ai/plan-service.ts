@@ -2,7 +2,6 @@
 // every provider's module takes, handed to the subscription's own program one
 // round at a time. What comes back goes through the rules every provider's
 // answer does (service.ts).
-import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import { modelOf } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import { TURNS } from "../engines/grok-round";
@@ -25,18 +24,6 @@ const FAILURES: Record<PlanFailure, ServiceFailure> = {
   unavailable: "unavailable",
 };
 
-// A program can't be told to ask one tool at a time. Of several calls that only
-// read, the first goes on and the model asks for the rest again; any other
-// mix is refused as it is for every provider.
-function onlyCall(
-  calls: { id: string; name: string; arguments: string }[]
-): typeof calls {
-  const reads = calls.every(
-    (c) => c.name !== "service_propose" && Object.hasOwn(LOOKUP_TOOLS, c.name)
-  );
-  return reads ? calls.slice(0, 1) : calls;
-}
-
 function outcomeOf(
   answer: PlanAnswer,
   request: ReplyRequest,
@@ -52,7 +39,7 @@ function outcomeOf(
       ...tokens,
     };
   }
-  const calls = onlyCall(answer.calls);
+  const { calls } = answer;
   const items = calls.map((c) => ({ arguments: c.arguments, tool: c.name }));
   return {
     ...settle(
@@ -84,9 +71,9 @@ export function planService(
           {
             effort: request.effort ?? "low",
             lookups: (request.reads ?? []).flatMap((read) =>
-              records(read.items).map((item) => ({
+              records(read.items).map((item, i) => ({
                 arguments: String(item.arguments),
-                result: read.output,
+                result: read.results[i]?.output ?? "",
                 tool: String(item.tool),
               }))
             ),

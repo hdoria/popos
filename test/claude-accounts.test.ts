@@ -720,6 +720,10 @@ describe.runIf(unix)("an agent on a subscription", () => {
     tools: [SERVICE_TOOLS.service_read, SERVICE_TOOLS.service_propose],
   };
   const read = { service: "linear", tool: "list_issues" };
+  const reading = (name: string) => ({
+    arguments: { ...read, tool: name },
+    name: "service_read",
+  });
 
   it("gives the server the tool it asks for and goes on with the result", async () => {
     respond = (call) =>
@@ -740,7 +744,19 @@ describe.runIf(unix)("an agent on a subscription", () => {
       throw new Error("nothing to go on with");
     }
     const second = await service().reply(
-      { ...request, reads: [{ ...next, output: "PRO-1, PRO-2" }], tools: [] },
+      {
+        ...request,
+        reads: [
+          {
+            items: next.items,
+            results: next.callIds.map((callId) => ({
+              callId,
+              output: "PRO-1, PRO-2",
+            })),
+          },
+        ],
+        tools: [],
+      },
       never
     );
     expect(second).toMatchObject({ ok: true, text: "Two issues." });
@@ -749,17 +765,47 @@ describe.runIf(unix)("an agent on a subscription", () => {
     expect(fake.calls[1]?.tools).toStrictEqual([]);
   });
 
-  it("goes on with one reading of several, and never picks one write", async () => {
-    const call = { arguments: read, name: "service_read" };
-    respond = () => ({ calls: [call, call] });
+  it("goes on with each reading of several, and gives back a write among them", async () => {
+    respond = (call) =>
+      call.input.length > 1
+        ? { text: "Two issues and a label." }
+        : { calls: [reading("list_issues"), reading("list_labels")] };
     const reads = await service().reply(request, never);
-    expect(reads.ok && reads.calls).toHaveLength(1);
+    expect(reads.ok && reads.calls).toHaveLength(2);
+    const next = reads.ok ? reads.continuation : undefined;
+    expect(new Set(next?.callIds).size).toBe(2);
+    const found = ["PRO-1, PRO-2", "urgent"];
+    await service().reply(
+      {
+        ...request,
+        reads: [
+          {
+            items: next?.items ?? [],
+            results: (next?.callIds ?? []).map((callId, i) => ({
+              callId,
+              output: found[i] ?? "",
+            })),
+          },
+        ],
+        tools: [],
+      },
+      never
+    );
+    // Each with its own result.
+    expect(JSON.stringify(fake.calls[1]?.input)).toMatch(
+      /list_issues.*PRO-1, PRO-2.*list_labels.*urgent/u
+    );
+
+    // The server makes the reading and proposes nothing.
     respond = () => ({
-      calls: [{ ...call, name: "service_propose" }, call],
+      calls: [
+        { ...reading("close_issue"), name: "service_propose" },
+        reading("list_issues"),
+      ],
     });
     const mixed = await service().reply(request, never);
     expect(mixed.ok && mixed.calls).toHaveLength(2);
-    expect(mixed).not.toHaveProperty("continuation");
+    expect(mixed.ok && mixed.continuation?.callIds).toHaveLength(2);
   });
 
   it.each([
