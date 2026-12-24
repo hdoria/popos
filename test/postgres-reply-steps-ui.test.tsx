@@ -12,7 +12,9 @@ import { L, setLang } from "../src/shared/lang";
 import type { Method, Params, Result } from "../src/shared/rpc";
 import type { Message } from "../src/shared/types";
 
-type Answers = { [M in Method]?: () => Result<M> };
+type Answers = {
+  [M in Method]?: () => Result<M> | Promise<Result<M>>;
+};
 let answers: Answers = {};
 async function fakeCall<M extends Method>(
   method: M,
@@ -60,7 +62,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import("react-dom/client");
 const { setServed } = await import("../src/renderer/src/served");
-const { agentNews, answerCame, setAgentAccess } =
+const { agentNews, answerCame, loadAgentReplies, setAgentAccess } =
   await import("../src/renderer/src/postgres-agents");
 const { AgentReplyStatus } =
   await import("../src/renderer/src/components/PostgresAgents");
@@ -265,6 +267,26 @@ describe("an agent at work, where its answer will be", () => {
     answers = { agentReplies: () => [reply({ id: "r2" })] };
     await comes(answer({ id: "m3" }));
     expect(row()).not.toBeNull();
+  });
+
+  it("stays gone when a read asked before the answer says it is still at work", async () => {
+    let old: (list: AgentReplyView[]) => void = vi.fn<() => void>();
+    answers = {
+      // oxlint-disable-next-line promise/avoid-new -- the read answers when the test says
+      agentReplies: async () =>
+        await new Promise((resolve) => {
+          old = resolve;
+        }),
+    };
+    loadAgentReplies("dm");
+    answers = { agentReplies: () => [reply({ status: "done" })] };
+    await comes(answer());
+    expect(row()).toBeNull();
+    await act(async () => {
+      old([reply()]);
+      await Promise.resolve();
+    });
+    expect(row()).toBeNull();
   });
 
   it("goes when the server can't answer any more", async () => {

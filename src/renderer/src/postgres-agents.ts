@@ -28,7 +28,7 @@ function remember(id: string, list: AgentReplyView[]): void {
 }
 
 let pendingAtOpen = new Set<string>()
-// How many times the server said something of a conversation's replies: a read that started before is older news.
+// How many times something was said of a conversation's replies, by the news or by an answer: a read that started before is older.
 const said = new Map<string, number>()
 // Their last news of each conversation. Never what a read brought, which may be ahead of the news still to come.
 const news = new Map<string, AgentReplyView[]>()
@@ -122,7 +122,7 @@ export function loadAgentReplies(conversationId: string): void {
 }
 
 // An agent's message comes before the news that its reply ended: what it was doing goes at once, so the two never show
-// together. It may be the answer to someone else there, so the server is asked again.
+// together. It may be the answer to someone else there, so the server is asked again, and what was asked before is left.
 export function answerCame({ author, conversationId, id, threadId }: Message): void {
   const list = replies.get(conversationId)
   const here = list?.filter((r) => author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId)
@@ -132,6 +132,7 @@ export function answerCame({ author, conversationId, id, threadId }: Message): v
     return
   }
   replies.set(conversationId, list.map((r) => (r === answered ? { ...r, status: 'done', answerId: id } : r)))
+  said.set(conversationId, (said.get(conversationId) ?? 0) + 1)
   wake()
   loadAgentReplies(conversationId)
 }
