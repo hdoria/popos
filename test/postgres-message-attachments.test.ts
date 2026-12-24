@@ -263,12 +263,18 @@ describe.skipIf(!PROOF)('pictures and files in messages on PostgreSQL', () => {
     await send(chat, ana, { conversationId: id, text: 'só para a sala', images: [{ name: 'sala.png', mime: 'image/png', data: b64(PNG) }] })
     await chat.idle()
     const attachment = (await openingFor(pool, { id: ana })).messages.find((m) => m.conversationId === id)!.attachments![0]!
-    const file = (who: string) => chat.attachmentFile({ id: who }, attachment.id)
+    // The bytes, and the same asked without them.
+    const file = async (who: string) => {
+      const [whole, details] = await Promise.all([chat.attachmentFile({ id: who }, attachment.id), chat.attachmentDetails({ id: who }, attachment.id)])
+      expect(details).toStrictEqual(whole && { name: whole.name, kind: whole.kind, mime: whole.mime, size: whole.data.length })
+      return whole
+    }
     expect((await file(bia))?.name).toBe('sala.png')
     expect((await file(FIXTURE.owner))?.name).toBe('sala.png')
     // Outside the closed channel: nothing, the same as for one that isn't there, and no details in their opening.
     expect(await file(outsider)).toBeUndefined()
     expect(await chat.attachmentFile({ id: outsider }, randomUUID())).toBeUndefined()
+    await expect(chat.attachmentDetails({ id: FIXTURE.owner }, randomUUID())).resolves.toBeUndefined()
     expect(JSON.stringify(await openingFor(pool, { id: outsider }))).not.toContain(attachment.id)
     await expect(answerRpc(chat, { id: outsider }, 'artifactText', { id: attachment.id })).resolves.toBeNull()
     // Taken out of the channel: from that commit on.
@@ -296,6 +302,7 @@ describe.skipIf(!PROOF)('pictures and files in messages on PostgreSQL', () => {
     await sql.query(`INSERT INTO message_attachments (id, message_id, ordinal, kind, name, mime, size, data, created_at) VALUES ($1, $2, 0, 'image', 'antes.png', 'image/png', $3, $4, $5)`, [attachmentId, messageId, PNG.length, PNG, limit - 5])
     expect((await chat.attachmentFile({ id: FIXTURE.owner }, attachmentId))?.name).toBe('antes.png')
     expect(await chat.attachmentFile({ id: ana }, attachmentId)).toBeUndefined()
+    await expect(chat.attachmentDetails({ id: ana }, attachmentId)).resolves.toBeUndefined()
     expect(JSON.stringify(await openingFor(pool, { id: ana }))).not.toContain(attachmentId)
     expect((await openingFor(pool, { id: FIXTURE.owner })).messages.find((m) => m.id === messageId)?.attachments?.[0]?.id).toBe(attachmentId)
   })

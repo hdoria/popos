@@ -241,6 +241,20 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
+  it("tells the model who it is in a file only the server reads, gone with the call", async () => {
+    await host.answer(of(ONE), { ...ROUND, asker: "Rui" }, never);
+    const { args = [], system } = fake.calls[0] ?? {};
+    expect(system?.text).toContain(ROUND.system);
+    expect(system?.text).toContain('"Rui"');
+    expect(system?.mode).toBe(0o600);
+    // Whoever lists the processes of the machine sees the arguments.
+    expect(args.join("\n")).not.toContain(ROUND.system);
+    expect(args.join("\n")).not.toContain('"Rui"');
+    const file = args[args.indexOf("--system-prompt-file") + 1] ?? "";
+    expect(path.isAbsolute(file)).toBeTruthy();
+    expect(existsSync(file)).toBeFalsy();
+  });
+
   it("thinks as much as the call says", async () => {
     for (const effort of ["low", "medium", "high"] as const) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other

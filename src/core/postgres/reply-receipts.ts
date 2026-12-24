@@ -7,11 +7,11 @@ export type ReplyReceipt = typeof replyReceipts.$inferInsert
 // One short statement locks the parent against a concurrent purge. A purge that
 // won leaves nothing to insert, and a repeated write keeps the original receipt.
 export async function recordReplyReceipt(pool: Pool, receipt: ReplyReceipt): Promise<void> {
-  const { replyId, round, provider, model, tokens, ms, tool, status } = receipt
+  const { replyId, round, provider, account, model, tokens, ms, tool, status } = receipt
   await pool.query(
-    `INSERT INTO reply_receipts (reply_id, round, model, tokens, ms, tool, status, provider)
-     SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM agent_replies WHERE id = $1 FOR KEY SHARE
+    `INSERT INTO reply_receipts (reply_id, round, model, tokens, ms, tool, status, provider, account)
+     SELECT id, $2, $3, $4, $5, $6, $7, $8, $9 FROM agent_replies WHERE id = $1 FOR KEY SHARE
      ON CONFLICT (reply_id, round) DO NOTHING`,
-    [replyId, round, model, tokens ?? null, ms, tool ?? null, status, provider ?? null]
+    [replyId, round, model, tokens ?? null, ms, tool ?? null, status, provider ?? null, account ?? null]
   )
 }

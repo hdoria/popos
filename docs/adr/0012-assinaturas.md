@@ -108,7 +108,7 @@ Quem conecta a primeira conta a deixa como padrão da instalação. As outras pe
 Cada programa divide contêiner e usuário com o servidor. Sem proteção, leria o `server.key`, as outras contas e a senha do banco em `/proc`. Por isso o alcance dele é imposto pelo kernel, com Landlock, aplicado pelo `setpriv`:
 
 - Lê o sistema (`/usr`, `/etc`) e o próprio programa.
-- Lê e escreve nos dispositivos do contêiner (`/dev`, como `/dev/null`), na pasta da conta e numa pasta vazia, criada para a chamada e apagada depois.
+- Lê e escreve nos dispositivos do contêiner (`/dev`, como `/dev/null`), na pasta da conta e numa pasta criada para a chamada e apagada depois. Nela o Claude Code encontra o que o agente é instruído a fazer, num arquivo que só o usuário do servidor lê. Nos argumentos, qualquer usuário da máquina que lista os processos leria. Se o servidor cai no meio de uma chamada, a pasta fica até a pasta temporária ser limpa, o que no contêiner acontece ao parar.
 - Não lê `/state`, as outras contas, `/revocations`, `/proc` nem `/tmp`.
 
 O Landlock cobre arquivos, não o resto do que um processo do mesmo usuário pode fazer. Um filtro seccomp, também aplicado pelo `setpriv`, cobre três coisas:

@@ -443,7 +443,9 @@ export const replyReceipts = pgTable(
     tool: text('tool', { enum: RECEIPT_TOOLS }),
     status: text('status', { enum: ['ok', 'failed'] }).notNull(),
     // 0055
-    provider: text('provider', { enum: AI_PROVIDERS })
+    provider: text('provider', { enum: AI_PROVIDERS }),
+    // 0068: an ai_accounts id, or the one an account since removed had
+    account: text('account')
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),

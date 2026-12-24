@@ -621,8 +621,8 @@ export class PlanAccounts {
     );
   }
 
-  // What a program does for an account, in an empty folder that is its home and
-  // where it works. All it started ends with it, or with `signal`.
+  // What a program does for an account, in a folder made for it, which is its
+  // home and where it works. All it started ends with it, or with `signal`.
   private async run<T>(
     of: PlanAccount,
     o: Use,

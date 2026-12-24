@@ -13,7 +13,7 @@ import { docKind, type DocKind, MAX_DOC_NAME, MAX_FOLDER_DEPTH, MAX_SERVER_DOC_B
 import { Refusal } from './refusal'
 
 export const DOC_LIMITS = {
-  bytes: MAX_SERVER_DOC_BYTES, // one file, decoded: its base64 fits a call's body (RPC_MAX_BODY, src/server/postgres-chat.ts)
+  bytes: MAX_SERVER_DOC_BYTES, // one file, decoded: its base64 fits a call's body (RPC_MAX_BODY, src/server/rpc-body.ts)
   totalBytes: 512 * 1024 * 1024, // all of one person's files, the trashed ones included
   files: 1_000, // one person's files, the trashed ones included
   folders: 200, // one person's folders, their personal one included
