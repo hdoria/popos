@@ -66,10 +66,12 @@ describe("the channel an agent proposes", () => {
     for (const [topic, kept] of [
       ["Or\u00ADcamento\u{E0148}", "Orcamento"],
       ["Plan 👩\u200D👧", "Plan 👩\u200D👧"],
+      ["Go ❤\uFE0F\u200D🔥", "Go ❤\uFE0F\u200D🔥"],
+      [`Dates${"\u200C\u200D".repeat(50)} here`, "Dates\u200C here"],
     ]) {
       expect(read({ name: "Launch", topic })?.args.topic).toBe(kept);
     }
-    for (const topic of [null, "", " \n ", "\u200D", "\u3164"]) {
+    for (const topic of [null, "", " \n ", "\u200D", "\u3164", "null"]) {
       expect(read({ name: "Launch", topic })?.args).toStrictEqual({
         name: "launch",
       });
@@ -111,7 +113,7 @@ describe("the channel an agent proposes", () => {
       "#launch: they approved it and the channel was created. Its name is #launch-2."
     );
     expect(told("done")).toBe(
-      "#launch: they approved it and the channel was created, but they no longer have it."
+      "#launch: they approved it and the channel was created, but it is no longer in their list of channels."
     );
     for (const status of [
       "pending",

@@ -76,6 +76,8 @@ export type Proposal = ChannelProposal | ServiceProposal
 
 // What nobody sees in a text, but for the joiners and marks that emoji and some scripts need.
 const UNSEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu
+// A run of those, of which an emoji or a letter needs one of each at most.
+const JOINERS = /(?<kept>(?:\uFE0E|\uFE0F)?(?:\u200C|\u200D)?)(?:\u200C|\u200D|\uFE0E|\uFE0F)*/gu
 const SEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)\S/u
 
 // A channel's topic as the agent sent it, on one line, cut to its limit and with nothing hidden in it: the person
@@ -87,10 +89,11 @@ function topicOf(about: unknown): string | undefined {
   if (typeof about !== 'string') {
     return undefined
   }
-  const line = about.replaceAll(UNSEEN, '').replaceAll(/[\p{Cc}\s]+/gu, ' ').trim()
+  const line = about.replaceAll(UNSEEN, '').replaceAll(JOINERS, '$<kept>').replaceAll(/[\p{Cc}\s]+/gu, ' ').trim()
   // Never half of a character written in two units.
   const topic = line.length > TOOL_LIMITS.channelTopic ? `${line.slice(0, TOOL_LIMITS.channelTopic - 1).replace(/\p{Cs}$/u, '')}…` : line
-  return SEEN.test(topic) ? topic : ''
+  // Some models write the word where the value goes.
+  return SEEN.test(topic) && topic !== 'null' ? topic : ''
 }
 
 // The one proposal an answer carries, or none: exactly one call, of a tool offered in that call, with arguments that
@@ -186,9 +189,9 @@ const OUTCOMES: Partial<Record<ProposalStatus, string>> = {
   failed: 'they approved it, but a channel they read already has that name. Nothing was created.'
 }
 
-// `channel`: the name the channel it made has now, while they still read it.
+// `channel`: the name the channel it made has now, while they still read it and have not set it aside.
 export const outcomeLine = (p: Extract<ToolProposalView, { tool: 'create_channel' }>, channel?: string): string | undefined => {
-  const created = channel === undefined ? 'they approved it and the channel was created, but they no longer have it.' : `they approved it and the channel was created.${channel === p.channelName ? '' : ` Its name is #${channel}.`}`
+  const created = channel === undefined ? 'they approved it and the channel was created, but it is no longer in their list of channels.' : `they approved it and the channel was created.${channel === p.channelName ? '' : ` Its name is #${channel}.`}`
   const outcome = p.status === 'done' ? created : OUTCOMES[p.status]
   return outcome === undefined ? undefined : `#${p.channelName}: ${outcome}`
 }

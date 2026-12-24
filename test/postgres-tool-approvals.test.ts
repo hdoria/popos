@@ -435,8 +435,14 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
       ['Channels you proposed in this conversation, and what became of each:', '#first-one: they approved it and the channel was created. Its name is #first-one-2.', '#second-one: they refused it. Nothing was created.'].join('\n')
     )
 
-    await s.channels.deleteConversation({ id: ana }, { id: made.channelId ?? '' })
-    await expect(say(ana, dm.id, 'where is it?')).resolves.toContain('#first-one: they approved it and the channel was created, but they no longer have it.')
+    // Out of it, she is told so, and never the name it got since.
+    const channelId = made.channelId ?? ''
+    await s.chat.setChannelPeople({ id: ana }, { id: channelId, people: [ana, bia] })
+    await s.channels.leaveChannel({ id: ana }, { id: channelId, to: bia })
+    await s.channels.renameChannel({ id: bia }, { id: channelId, name: 'between-us' })
+    const after = await say(ana, dm.id, 'where is it?')
+    expect(after).toContain('#first-one: they approved it and the channel was created, but it is no longer in their list of channels.')
+    expect(after).not.toContain('between-us')
 
     // The same agent hears none of it from anyone else. Where others read its answer it hears nothing, even of what it
     // proposed there.

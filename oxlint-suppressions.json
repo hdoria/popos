@@ -48204,7 +48204,7 @@
       "count": 1
     },
     "vitest/require-to-throw-message": {
-      "count": 2
+      "count": 1
     }
   },
   "test/postgres-restore-channels.test.ts": {

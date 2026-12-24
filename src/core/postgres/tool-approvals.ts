@@ -68,6 +68,9 @@ export async function channelOutcomes(c: PoolClient, a: Asked, messageIds: strin
     .from(toolApprovals)
     .innerJoin(agentReplies, eq(agentReplies.id, toolApprovals.replyId))
     .where(and(eq(toolApprovals.requestedBy, a.person.id), eq(toolApprovals.conversationId, a.conversation.id), eq(toolApprovals.tool, 'create_channel'), inArray(agentReplies.answerId, messageIds)))
+  if (rows.length === 0) {
+    return new Map()
+  }
   const names = await namesRead(c, { ownerId: await ownerIdIn(c), person: a.person }, rows.flatMap((r) => r.proposal.channelId ?? []))
   const told = new Map<string, string>()
   for (const { proposal, messageId } of rows) {
@@ -124,20 +127,28 @@ export class ToolApprovals {
   }
 
   // At a server's start: a call it left running may have happened, so it is not sent again. What expired while it was
-  // stopped ends too.
+  // stopped ends too, with no page yet to tell.
   async start(now = Date.now()): Promise<void> {
     this.stopping = new AbortController()
-    await this.expire(now)
+    await this.endLate(now)
     const left = await transaction(this.pool, (c) => drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.status, 'running')))
     await Promise.all(left.map(async (row) => {
       await this.close(row, 'unknown', now)
     }))
   }
 
-  // Proposals past their time end as expired, and an open page hears it. One being decided at this moment is left to
-  // that decision.
+  // Proposals past their time end as expired, and an open page hears it.
   async expire(now: number): Promise<void> {
-    const ended = await transaction(this.pool, async (c) => {
+    const ended = await this.endLate(now)
+    // Each page reads its conversation again once, however many ended there.
+    for (const row of new Map(ended.map((r) => [`${r.requestedBy} ${r.conversationId}`, r])).values()) {
+      this.tell(row)
+    }
+  }
+
+  // One being decided at this moment is left to that decision.
+  private async endLate(now: number): Promise<Row[]> {
+    return await transaction(this.pool, async (c) => {
       const db = drizzleOn(c)
       const late = await db
         .select({ id: toolApprovals.id })
@@ -152,10 +163,6 @@ export class ToolApprovals {
             .returning()
         : []
     })
-    // Each page reads its conversation again once, however many ended there.
-    for (const row of new Map(ended.map((r) => [`${r.requestedBy} ${r.conversationId}`, r])).values()) {
-      this.tell(row)
-    }
   }
 
   // Ends the calls in progress, each written as it ended.
