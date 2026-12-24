@@ -780,6 +780,87 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "opened by its link undoes only what whoever made it could take back",
+      async () => {
+        const { person: inviter } = await newcomer();
+        const { role } = await admin.createRole(FIXTURE.owner, {
+          name: "Convida",
+          permissions: ["invite_members"],
+        });
+        await admin.setPersonRoles(FIXTURE.owner, inviter.id, [role.id]);
+        const email = address();
+        const owners = await admin.createInvite(FIXTURE.owner, {
+          email,
+          role: "admin",
+        });
+        const plain = await invited(email);
+        await expect(
+          admin.revokeInvite(inviter.id, owners.id)
+        ).rejects.toMatchObject({ code: "owner-only" });
+        const { code } = await admin.createInvite(inviter.id, {
+          email,
+          role: "member",
+        });
+        count += 1;
+        const joined = await people.join(code, `Pessoa Ficticia ${count}`);
+        if ("error" in joined) {
+          throw new Error(joined.error);
+        }
+        await expect(revokedFor(plain.id)).resolves.toHaveLength(1);
+        await expect(revokedFor(owners.id)).resolves.toHaveLength(0);
+        // Whoever reads that mailbox may still accept it.
+        const flow = await ask(email);
+        await expect(
+          signIn.use(flow, lastCode(email), "x")
+        ).resolves.toMatchObject({ status: "join" });
+        // Once the address is proved, it goes too, and brings nobody back.
+        await mine.ask(confirming(joined.person, email));
+        await emptied();
+        await mine.confirm(confirming(joined.person, email), lastCode(email));
+        await expect(revokedFor(owners.id)).resolves.toStrictEqual([
+          { detail: { reason: "address-in-use" }, person_id: joined.person.id },
+        ]);
+        await admin.removePerson(FIXTURE.owner, joined.person.id);
+        mails = [];
+        await ask(email, Date.now() + MINUTE);
+        expect(mailsTo(email)).toHaveLength(0);
+        // The owner's own link undoes one for an admin.
+        const another = address();
+        const twin = await admin.createInvite(FIXTURE.owner, {
+          email: another,
+          role: "admin",
+        });
+        const link = await invited(another);
+        count += 1;
+        await people.join(link.code, `Pessoa Ficticia ${count}`);
+        await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
+        // So does whoever proves the address, whatever invite they accept.
+        const proved = address();
+        const higher = await admin.createInvite(FIXTURE.owner, {
+          email: proved,
+          role: "admin",
+        });
+        await admin.createInvite(
+          inviter.id,
+          { email: proved, role: "member" },
+          Date.now() + 1000
+        );
+        const asked = await ask(proved);
+        const used = await signIn.use(asked, lastCode(proved), "x");
+        count += 1;
+        await expect(
+          signIn.join(
+            used.status === "join" ? used.flow : undefined,
+            `Pessoa Ficticia ${count}`,
+            { label: "x", lang: "en" }
+          )
+        ).resolves.toMatchObject({ person: { role: "member" } });
+        await expect(revokedFor(higher.id)).resolves.toHaveLength(1);
+      },
+      LATE
+    );
+
+    it(
       "never brings back a person who was removed, or who left",
       async () => {
         for (const leaves of [false, true]) {
