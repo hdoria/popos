@@ -932,7 +932,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("sends nothing with a key that was removed or replaced, or to a model no longer chosen, since the call was prepared", async () => {
       const s = await server();
       const provider = "anthropic";
-      const [first, second] = AI_CATALOG[provider].models;
+      const [first] = AI_CATALOG[provider].models;
+      const second = AI_CATALOG[provider].models.at(-1) ?? first;
       const saved = { key: `${KEY}-saved`, provider };
       // Prepared as every way of asking does it, then changed before it goes.
       const after = async (
@@ -952,7 +953,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return await service.reply(request, AbortSignal.timeout(20_000));
       };
       const unsent = { ok: false, reason: "unavailable", unsent: true };
-      const chosen = { model: first.id, provider };
+      const chosen: AiChoice = { model: first.id, provider };
       try {
         await s.ai.connect(owner.id, saved);
         await after(chosen);
