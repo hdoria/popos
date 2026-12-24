@@ -1,6 +1,7 @@
 // The contract between the renderer and the core, carried over a MessagePort.
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
+import type { AgentEffort } from './effort'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -135,8 +136,8 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
-  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   retryAgentReply(p: { id: string; note?: string }): void
   continueAgentReply(p: { id: string }): void

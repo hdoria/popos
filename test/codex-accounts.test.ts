@@ -64,6 +64,7 @@ const ONE = "11111111-1111-4111-8111-111111111111";
 const TWO = "22222222-2222-4222-8222-222222222222";
 const of = (id: string) => ({ id, provider: "openai" }) as const;
 const ROUND: PlanRound = {
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "gpt-6.2-sol",
@@ -266,6 +267,26 @@ describe.runIf(unix)("a call to Codex", () => {
     expect(thread.dynamicTools).toMatchObject(
       ROUND.tools.map(({ name }) => ({ name }))
     );
+  });
+
+  it("thinks as much as the call says, which its list has to offer", async () => {
+    await signIn(ONE, "one");
+    for (const effort of ["low", "medium", "high"] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await host.answer(of(ONE), { ...ROUND, effort }, never);
+      const { files, thread } = fake.calls.at(-1) ?? {};
+      expect(thread).toMatchObject({
+        config: { model_reasoning_effort: effort },
+      });
+      expect(JSON.parse(files?.catalog ?? "")).toMatchObject({
+        models: [
+          {
+            default_reasoning_level: effort,
+            supported_reasoning_levels: [{ effort }],
+          },
+        ],
+      });
+    }
   });
 
   it.each<[string, FakeCodexAnswer]>([

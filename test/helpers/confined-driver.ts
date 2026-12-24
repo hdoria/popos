@@ -266,6 +266,7 @@ await accounts.open([
 ]);
 const round: PlanRound = {
   asker: "Rui",
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: modelsOf(one)[0].id,

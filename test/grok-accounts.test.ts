@@ -51,6 +51,7 @@ const ONE = "11111111-1111-4111-8111-111111111111";
 const TWO = "22222222-2222-4222-8222-222222222222";
 const of = (id: string) => ({ id, provider: "xai" }) as const;
 const ROUND: PlanRound = {
+  effort: "low",
   lookups: [],
   maxOutputTokens: 1000,
   model: "grok-4.6",
@@ -161,6 +162,17 @@ describe.runIf(unix)("a call to Grok", () => {
       "They belong to whoever connected this subscription"
     );
     expect(told).toContain('The person you are answering now is named "Rui".');
+  });
+
+  it("thinks as much as the call says", async () => {
+    await signIn(ONE, "one");
+    for (const effort of ["low", "medium", "high"] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await host.answer(of(ONE), { ...ROUND, effort }, never);
+    }
+    expect(
+      fake.calls.map(({ args }) => flag(args, "--reasoning-effort"))
+    ).toStrictEqual(["low", "medium", "high"]);
   });
 
   it("starts with nothing of the server's environment, and leaves nothing said", async () => {

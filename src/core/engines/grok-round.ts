@@ -30,7 +30,8 @@ export const roundArgs = (round: PlanRound, home: string): string[] => [
   ),
   "--model",
   round.model,
-  ..."--reasoning-effort low".split(" "),
+  "--reasoning-effort",
+  round.effort,
   "--agent",
   path.join(home, AGENT),
   // What nobody can approve is not run: `use_tool` runs nothing.

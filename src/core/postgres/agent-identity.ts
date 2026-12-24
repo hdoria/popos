@@ -1,9 +1,11 @@
-// What an agent is here, how it looks and what it is told: each value as it
+// What an agent is here, how it looks, how much it thinks and what it is told: each value as it
 // may be stored, or a refusal (src/core/postgres/agents.ts).
 import { isDeepStrictEqual } from "node:util";
 
 import { AGENT_COLORS, AGENT_LIMITS, refuseAgent } from "../../shared/agents";
 import type { AgentLook, AgentRecord } from "../../shared/agents";
+import { AGENT_EFFORTS } from "../../shared/effort";
+import type { AgentEffort } from "../../shared/effort";
 import { cleanLook } from "../agent-look";
 import { isRecord } from "../ai/service";
 import { cleanName } from "../people-rules";
@@ -47,8 +49,12 @@ function agentLook(v: unknown): AgentLook | undefined {
   return lost ? refuseAgent("invalid") : look;
 }
 
+const agentEffort = (v: unknown): AgentEffort =>
+  AGENT_EFFORTS.find((e) => e === v) ?? refuseAgent("invalid");
+
 export interface Identity {
   role: string;
+  effort: AgentEffort;
   look: AgentLook | null;
   instructions: string;
 }
@@ -61,6 +67,10 @@ export const identityOf = (
   asked: AskedIdentity,
   old: Partial<AgentRecord> = {}
 ): Identity => ({
+  effort:
+    asked.effort === undefined
+      ? (old.effort ?? "low")
+      : agentEffort(asked.effort),
   instructions:
     asked.instructions === undefined
       ? (old.instructions ?? "")
@@ -71,7 +81,7 @@ export const identityOf = (
 
 export const identityChanges = (next: Identity, old: AgentRecord): string[] => {
   const was = identityOf({}, old);
-  return (["role", "look", "instructions"] as const).filter(
+  return (["role", "look", "effort", "instructions"] as const).filter(
     (field) => !isDeepStrictEqual(next[field], was[field])
   );
 };

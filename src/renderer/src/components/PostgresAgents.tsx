@@ -10,6 +10,8 @@ import { createPortal } from 'react-dom'
 import { AGENT_LIMITS } from '../../../shared/agents'
 import type { AgentLook, AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import type { AiChoice } from '../../../shared/ai-providers'
+import { AGENT_EFFORTS } from '../../../shared/effort'
+import type { AgentEffort } from '../../../shared/effort'
 import { instructionLengthNote, RECOMMENDED_INSTRUCTION_LENGTH } from '../../../shared/instructions'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
@@ -53,6 +55,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const [look, setLook] = useState<AgentLook | undefined>(() => (id === undefined ? newLook() : undefined))
   // The same. Null is the installation's default.
   const [ai, setAi] = useState<AiChoice | null | undefined>(undefined)
+  const [effort, setEffort] = useState<AgentEffort>()
   const shownLook = look ?? (agent && lookOf(agent))
   const wikiShown = readWiki ?? agent?.wiki === 'read'
   const [error, setError] = useState<string | null>(null)
@@ -123,7 +126,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
   const save = (): void => {
     if (!name.trim()) return setError(L('ui.postgresAgents.nameNeeded'))
     setSaving(true)
-    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), ...(role === undefined ? {} : { role }), ...(look === undefined ? {} : { look }), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai === undefined ? {} : { ai }) }
+    const fields = { name: name.trim(), ...(handle.trim() ? { handle: handle.trim().replace(/^@/, '') } : {}), ...(role === undefined ? {} : { role }), ...(look === undefined ? {} : { look }), instructions, ...(readWiki !== undefined ? { wiki: readWiki ? ('read' as const) : ('none' as const) } : {}), ...(ai === undefined ? {} : { ai }), ...(effort === undefined ? {} : { effort }) }
     const done: Promise<Agent> = id ? call('updateAgent', { id, ...fields }) : call('createAgent', fields)
     done.then(() => onClose(), failed)
   }
@@ -153,7 +156,7 @@ export function AgentEditor({ id, onClose }: { id?: string; onClose: () => void 
         <input type="checkbox" checked={wikiShown} onChange={(e) => (setReadWiki(e.target.checked), setError(null))} />
         {L('ui.postgresAgents.readWiki')}
       </label>
-      {serves('aiOptions') && <AgentAiField value={ai === undefined ? (agent?.ai ?? null) : ai} onChange={(choice) => { setAi(choice); setError(null) }} />}
+      {serves('aiOptions') && <AgentAiField value={ai === undefined ? (agent?.ai ?? null) : ai} onChange={(choice) => { setAi(choice); setError(null) }} effort={effort ?? AGENT_EFFORTS.find((e) => e === agent?.effort) ?? 'low'} onEffort={(value) => { setEffort(value); setError(null) }} />}
       {access?.service === 'unavailable' && <p className="hint">{L('ui.postgresAgents.serviceOffEditor')}</p>}
       {error && (
         <p className="field__error" role="alert">

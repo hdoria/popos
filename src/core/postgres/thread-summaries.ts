@@ -1,6 +1,7 @@
 // The summary belongs to the root. Check who may change it and who reads the thread
 // under the chat's locks, both when sending text and when saving a generated answer.
 import { isDeepStrictEqual } from 'node:util'
+import { askOnce } from '../ai/call-time'
 import { and, desc, eq, gt, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
@@ -135,11 +136,11 @@ export class ThreadSummaries {
         this.busy.add(rootId)
         started = true
         // Observe a rejection immediately, even if COMMIT fails and nobody awaits the answer.
-        const response = service.reply({
+        const response = askOnce(service, {
           instructions, input: draft.input, maxOutputTokens: AGENT_LIMITS.outputTokens,
           still: still(this.pool, async (again) =>
             isDeepStrictEqual(draft, await context(again, rootId, await reach(again, actorId, rootId, true, askedAt), draft.lastSeq)))
-        }, AbortSignal.timeout(AGENT_LIMITS.timeoutMs))
+        })
           .catch(() => undefined)
         return { draft, response }
       })
