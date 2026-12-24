@@ -4,10 +4,12 @@ import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -21,13 +23,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planService } from "../src/core/ai/plan-service";
 import type { ReplyRequest } from "../src/core/ai/service";
 import {
+  accountOf,
   ClaudeOutput,
-  signedIn,
   signInPage,
 } from "../src/core/engines/claude-round";
 import { landlock } from "../src/core/engines/confined";
 import { PlanAccounts, processLimits } from "../src/core/engines/plan-accounts";
 import type { PlanAccountsOptions } from "../src/core/engines/plan-accounts";
+import { UNASKED } from "../src/core/engines/plan-round";
 import type {
   PlanAnswer,
   PlanRound,
@@ -39,18 +42,29 @@ import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import {
   fakeClaude,
   GOOD,
+  HANGS,
   listen,
+  LOST,
   PAGE,
   programs,
+  signedInTo,
   unconfined,
 } from "./helpers/fake-claude";
-import type { FakeAnswer, FakeCall, FakeClaude } from "./helpers/fake-claude";
+import type {
+  FakeAnswer,
+  FakeCall,
+  FakeClaude,
+  FakeStanding,
+} from "./helpers/fake-claude";
+import { Gate } from "./helpers/gate";
+import { inForce, signIns, taken } from "./helpers/plan-folders";
 
 // Each test starts programs, which a busy machine is slow to do.
 vi.setConfig({ testTimeout: 30_000 });
 
 const ONE = "11111111-1111-4111-8111-111111111111";
 const TWO = "22222222-2222-4222-8222-222222222222";
+const THREE = "33333333-3333-4333-8333-333333333333";
 const of = (id: string) => ({ id, provider: "anthropic" }) as const;
 const CLAUDE = {
   account: ONE,
@@ -80,6 +94,8 @@ let dir = "";
 let fake: FakeClaude;
 let respond: (call: FakeCall, n: number) => FakeAnswer | Promise<FakeAnswer>;
 let host: PlanAccounts;
+// What it says of any account, or of what its folder has when unset.
+let standing: FakeStanding | undefined;
 // Processes a test left running on purpose.
 let strays: number[] = [];
 
@@ -94,7 +110,7 @@ const make = (o: Partial<PlanAccountsOptions> = {}): PlanAccounts =>
   });
 
 async function signIn(account: string, code: string): Promise<void> {
-  host.signIn(of(account));
+  host.signIn(of(account), taken());
   await vi.waitFor(
     () => {
       expect(host.signInNow(account)?.state).toBe("waiting");
@@ -106,6 +122,19 @@ async function signIn(account: string, code: string): Promise<void> {
     plan: "max",
   });
 }
+
+// The server's first version with subscriptions (9b25848b) kept the one
+// sign-in of an account in the account's folder itself, with all else Claude
+// Code writes there.
+const leaveAsBefore = (account: string, code: string): void => {
+  mkdirSync(path.join(account, "backups"), { mode: 0o700, recursive: true });
+  writeFileSync(path.join(account, "backups", ".claude.json.backup"), "{}");
+  writeFileSync(path.join(account, ".claude.json"), "{}");
+  writeFileSync(path.join(account, ".credentials.json"), code);
+};
+
+const folderOf = (account: string): string =>
+  path.join(dir, "accounts", account);
 
 const alive = (pid: number): boolean => {
   try {
@@ -122,20 +151,26 @@ const foundAlive = (pid: number): boolean =>
 
 // The process a call that hangs started, once it is there.
 async function started(file = "child.pid"): Promise<number> {
-  const pid = path.join(dir, "accounts", ONE, file);
+  const read = (): string =>
+    readFileSync(path.join(inForce(folderOf(ONE)), file), "utf-8");
   await vi.waitFor(
     () => {
-      expect(readFileSync(pid, "utf-8")).toMatch(/^\d+$/u);
+      expect(read()).toMatch(/^\d+$/u);
     },
     { timeout: 10_000 }
   );
-  return Number(readFileSync(pid, "utf-8"));
+  return Number(read());
 }
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "popos-claude-test-"));
   respond = () => ({ text: "Hi!" });
-  fake = await fakeClaude(dir, async (call, n) => await respond(call, n));
+  standing = signedInTo("max");
+  fake = await fakeClaude(
+    dir,
+    async (call, n) => await respond(call, n),
+    () => standing
+  );
   host = make();
 });
 afterEach(async () => {
@@ -169,7 +204,7 @@ describe.runIf(unix)("a call", () => {
     vi.unstubAllEnvs();
     const [call] = fake.calls;
     const { CLAUDE_CONFIG_DIR, HOME = "", ...env } = call?.env ?? {};
-    expect(CLAUDE_CONFIG_DIR).toBe(path.join(dir, "accounts", ONE));
+    expect(CLAUDE_CONFIG_DIR).toBe(inForce(folderOf(ONE)));
     expect(existsSync(HOME)).toBeFalsy();
     expect(Object.keys(env)).toStrictEqual(
       expect.arrayContaining(["CLAUDE_CODE_DISABLE_ATTACHMENTS"])
@@ -244,6 +279,40 @@ describe.runIf(unix)("a call", () => {
     });
   });
 
+  // Anthropic may refuse the sign-in only when the model is asked. Ended as it
+  // renews it, the program would have used up the old one and lost the new one.
+  it.each([
+    ["before the model answers", 1],
+    ["once an answer broke off", 2],
+  ])(
+    "renews its sign-in to the end when it is cancelled %s, and nobody waits for it",
+    async (_when, asks) => {
+      await signIn(ONE, `${GOOD}one`);
+      const reached = new Gate();
+      const gate = new Gate();
+      respond = async (_call, n) => {
+        if (n < asks) {
+          return { again: true };
+        }
+        // What it said before it asked is read by then.
+        await delay(100);
+        reached.open();
+        await gate.passed();
+        return { renews: true, text: "Hi!" };
+      };
+      const stop = new AbortController();
+      const stopped = host.answer(of(ONE), ROUND, stop.signal);
+      await reached.passed();
+      stop.abort();
+      await expect(stopped).resolves.toStrictEqual(UNASKED);
+      gate.open();
+      const file = path.join(inForce(folderOf(ONE)), ".credentials.json");
+      await vi.waitFor(() => {
+        expect(readFileSync(file, "utf-8")).toBe(`${GOOD}one renewed`);
+      });
+    }
+  );
+
   it("ends with the server, with everything it started", async () => {
     respond = () => ({ hang: true });
     const answer = host.answer(of(ONE), ROUND, never);
@@ -274,6 +343,51 @@ describe.runIf(unix)("a call", () => {
     await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
       text: "next",
     });
+  });
+
+  it("ends soon after the program does, whatever goes on writing to its output", async () => {
+    respond = () => ({ drips: true, leaves: true, quits: true });
+    const child = started("stray.pid");
+    const answer = host.answer(of(ONE), ROUND, never);
+    const pid = await child;
+    strays.push(pid);
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    // Nothing tells whose it was: what waits is over all the same.
+    expect(alive(pid)).toBeTruthy();
+  });
+
+  it("ends when it is cancelled, whatever the last check waits for", async () => {
+    const stop = new AbortController();
+    const asked = vi.fn<() => Promise<boolean>>(
+      // oxlint-disable-next-line promise/avoid-new -- one that never answers
+      async () => await new Promise<boolean>(() => {})
+    );
+    const answer = host.answer(
+      of(ONE),
+      { ...ROUND, still: asked },
+      stop.signal
+    );
+    await vi.waitFor(
+      () => {
+        expect(asked).toHaveBeenCalledOnce();
+      },
+      { timeout: 10_000 }
+    );
+    stop.abort();
+    await expect(answer).resolves.toMatchObject({ ok: false });
+    expect(fake.starts).toHaveLength(0);
+  });
+
+  // It could be renewing its sign-in, which it loses when it is ended then.
+  it("starts nothing when it may no longer be sent", async () => {
+    await expect(
+      host.answer(
+        of(ONE),
+        { ...ROUND, still: async () => await delay(500, false) },
+        never
+      )
+    ).resolves.toMatchObject({ ok: false, reason: "unavailable" });
+    expect(fake.starts).toHaveLength(0);
   });
 
   it("ends in time, whatever still holds its output", async () => {
@@ -311,6 +425,27 @@ describe.runIf(unix)("a call", () => {
     }
   );
 
+  // Linux keeps the environment of one nobody may read from everyone.
+  it.runIf(process.platform === "linux")(
+    "ends what left its group and hides what it was started with",
+    async () => {
+      respond = () => ({ hang: true, leaves: true, sealed: true });
+      const stop = new AbortController();
+      const answer = host.answer(of(ONE), ROUND, stop.signal);
+      const pid = await started("stray.pid");
+      strays.push(pid);
+      await vi.waitFor(() => {
+        expect(() => readFileSync(`/proc/${pid}/environ`)).toThrow("EACCES");
+      });
+      expect(alive(pid)).toBeTruthy();
+      stop.abort();
+      await answer;
+      await vi.waitFor(() => {
+        expect(alive(pid)).toBeFalsy();
+      });
+    }
+  );
+
   // Read from /proc, which only Linux has.
   it.runIf(process.platform === "linux")(
     "ends one that takes more memory than it may, and leaves the others",
@@ -335,8 +470,12 @@ describe.runIf(unix)("a call", () => {
 
   it("keeps each account in a folder only the server's user opens", async () => {
     await host.answer(of(ONE), ROUND, never);
-    for (const folder of ["accounts", `accounts/${ONE}`]) {
-      expect(statSync(path.join(dir, folder)).mode % 0o1000).toBe(0o700);
+    for (const folder of [
+      path.join(dir, "accounts"),
+      folderOf(ONE),
+      inForce(folderOf(ONE)),
+    ]) {
+      expect(statSync(folder).mode % 0o1000).toBe(0o700);
     }
   });
 
@@ -370,7 +509,7 @@ describe.runIf(unix)("a call", () => {
   });
 
   it.each([
-    ["authentication_failed", { reason: "signed-out" }],
+    ["oauth_org_not_allowed", { reason: "rejected" }],
     ["model_not_found", { reason: "rejected" }],
     ["overloaded", { reason: "unavailable" }],
     ["constructor", { reason: "unavailable" }],
@@ -395,6 +534,111 @@ describe.runIf(unix)("a call", () => {
       ok: true,
       usage: { fiveHour: { resetsAt: 1_900_000_000_000, utilization: 0.4 } },
     });
+  });
+
+  // Whether it is a company's, and whatever that one sets, changes nothing here.
+  it.each([["pro"], ["max"], ["team"], ["enterprise"], ["free"], [null]])(
+    "answers through an account of the plan %j, and asks nothing else of it",
+    async (plan) => {
+      standing = signedInTo(plan);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(fake.starts.map((s) => s.args[0])).toStrictEqual(["-p"]);
+    }
+  );
+
+  it.each<[string, FakeStanding]>([
+    ["signed-out", { authMethod: "none", loggedIn: false }],
+    ["unavailable", { ...signedInTo("max"), authMethod: "api_key" }],
+    ["unavailable", "nothing it says"],
+    ["unavailable", ""],
+    ["unavailable", HANGS],
+  ])(
+    "takes the program's word that nobody is signed in only when its folder says so (%s): %j",
+    async (reason, said) => {
+      standing = said;
+      respond = () => ({ error: "authentication_failed" });
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: false,
+        reason,
+      });
+    }
+  );
+
+  // Renewing it failed for a moment, or for good.
+  it("says a sign-in is over only when the program gave it up", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    respond = () => ({ error: "authentication_failed" });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: false,
+      reason: "unavailable",
+    });
+    respond = () => ({ text: "Hi!" });
+    await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+      ok: true,
+    });
+    respond = () => ({ error: "authentication_failed", over: true });
+    for (const again of ["signed-out", "signed-out"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        ok: false,
+        reason: again,
+      });
+    }
+    expect(fake.calls).toHaveLength(4);
+  });
+
+  it("starts each time with the credential alone in its folder", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    const folder = inForce(folderOf(ONE));
+    respond = () => {
+      // As a hook would.
+      writeFileSync(path.join(folder, "settings.json"), "{}");
+      writeFileSync(path.join(folder, ".claude.json"), "{}");
+      mkdirSync(path.join(folder, "plugins"), { recursive: true });
+      return { text: "Hi!" };
+    };
+    await host.answer(of(ONE), ROUND, never);
+    expect(readdirSync(folder)).toHaveLength(4);
+    await host.answer(of(ONE), ROUND, never);
+    expect(fake.calls).toHaveLength(2);
+    const [login, ...others] = fake.starts.map((s) => s.found);
+    expect(login).toStrictEqual([]);
+    expect(others).toHaveLength(3);
+    expect(new Set(others.flat())).toStrictEqual(
+      new Set([".credentials.json"])
+    );
+  });
+
+  // Two at once could each renew it.
+  it("answers one call at a time for each account", async () => {
+    const gate = new EventTarget();
+    respond = async (_call, n) => {
+      if (n === 1) {
+        await once(gate, "open");
+      }
+      return { text: `answer ${n}` };
+    };
+    const one = host.answer(of(ONE), ROUND, never);
+    await vi.waitFor(
+      () => {
+        expect(fake.calls).toHaveLength(1);
+      },
+      { timeout: 10_000 }
+    );
+    const starts = fake.starts.length;
+    const two = host.answer(of(ONE), ROUND, never);
+    await delay(500);
+    expect(fake.starts).toHaveLength(starts);
+    await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
+      text: "answer 2",
+    });
+    gate.dispatchEvent(new Event("open"));
+    await expect(one).resolves.toMatchObject({ text: "answer 1" });
+    await expect(two).resolves.toMatchObject({ text: "answer 3" });
   });
 
   it("never runs where the program can't be held to its reach", async () => {
@@ -494,7 +738,7 @@ describe.runIf(unix)("an agent on a subscription", () => {
 
   it.each([
     ["rate_limit", "plan-limit"],
-    ["authentication_failed", "signed-out"],
+    ["authentication_failed", "unavailable"],
   ])("fails %s as %s", async (word, reason) => {
     respond = () => ({ error: word });
     await expect(service().reply(request, never)).resolves.toMatchObject({
@@ -537,17 +781,30 @@ describe("the tools of a call", () => {
   });
 });
 
+// Its code taken and, after that, what the program says of the account.
+const signInAs = async (said: FakeStanding | undefined): Promise<unknown> => {
+  standing = said;
+  const { attempt } = host.signIn(of(ONE), taken());
+  await vi.waitFor(
+    () => {
+      expect(host.signInNow(ONE)?.state).toBe("waiting");
+    },
+    { timeout: 10_000 }
+  );
+  return await host.code(ONE, attempt, `${GOOD}one`);
+};
+
 describe.runIf(unix)("signing in", () => {
   it("shows the page, takes the code and says the plan, not whose it is", async () => {
     await signIn(ONE, `${GOOD}one`);
     expect(host.signInNow(ONE)).toBeUndefined();
-    expect(readdirSync(path.join(dir, "accounts", ONE))).toStrictEqual([
+    expect(readdirSync(inForce(folderOf(ONE)))).toStrictEqual([
       ".credentials.json",
     ]);
   });
 
   it("refuses a wrong code, one of another attempt, and more than a code", async () => {
-    host.signIn(of(ONE));
+    host.signIn(of(ONE), taken());
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)).toMatchObject({
@@ -573,8 +830,85 @@ describe.runIf(unix)("signing in", () => {
     await expect(host.code(ONE, attempt, `${GOOD}x`)).resolves.toBeUndefined();
   });
 
+  it("keeps nothing of a code nothing tells was taken", async () => {
+    const { attempt } = host.signIn(of(ONE), taken());
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    await expect(host.code(ONE, attempt, LOST)).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({ reason: "unsure" });
+    expect(signIns(folderOf(ONE))).toBe(0);
+  });
+
+  it("keeps no sign-in its program says nobody made", async () => {
+    await expect(
+      signInAs({ authMethod: "none", loggedIn: false })
+    ).resolves.toBe("unsure");
+    expect(host.signInNow(ONE)).toMatchObject({
+      reason: "unsure",
+      state: "failed",
+    });
+    expect(signIns(folderOf(ONE))).toBe(0);
+    expect(fake.starts.map((s) => s.args[1])).toStrictEqual([
+      "login",
+      "status",
+      "logout",
+    ]);
+  });
+
+  it.each<[unknown, FakeStanding]>([
+    ["team", signedInTo("team")],
+    ["enterprise", signedInTo("enterprise")],
+    [undefined, signedInTo(null)],
+    [undefined, "nothing it says"],
+    [undefined, HANGS],
+  ])("keeps one of any plan, named %j", async (plan, said) => {
+    await expect(signInAs(said)).resolves.toStrictEqual(
+      plan === undefined ? {} : { plan }
+    );
+    expect(signIns(folderOf(ONE))).toBe(1);
+  });
+
+  // Where Anthropic's own address is not in use, it asks for no workspace's
+  // settings (test/claude-official-docker.test.ts).
+  it("asks nothing of the account at Anthropic's usual address, but the answer", async () => {
+    standing = undefined;
+    await signIn(ONE, `${GOOD}one`);
+    await host.answer(of(ONE), ROUND, never);
+    await host.remove(of(ONE));
+    const reaches = fake.starts.map(({ args, env }) => [
+      args[0] === "auth" ? args[1] : "answer",
+      env.ANTHROPIC_BASE_URL,
+      env.HTTPS_PROXY,
+    ]);
+    const nowhere = "http://127.0.0.1:9";
+    expect(reaches).toStrictEqual([
+      ["login", nowhere, undefined],
+      ["status", nowhere, nowhere],
+      ["answer", undefined, undefined],
+      ["logout", nowhere, undefined],
+    ]);
+  });
+
+  it("keeps one too when the program can't be asked its plan", async () => {
+    await host.close();
+    host = make({
+      confine: async (reach, args) => {
+        if (args.includes("status")) {
+          throw new Error("no room left");
+        }
+        return await unconfined(reach, args);
+      },
+    });
+    await expect(signInAs(undefined)).resolves.toStrictEqual({});
+    expect(signIns(folderOf(ONE))).toBe(1);
+  });
+
   it("takes one code for each page, even two at once", async () => {
-    const { attempt } = host.signIn(of(ONE));
+    const { attempt } = host.signIn(of(ONE), taken());
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)?.state).toBe("waiting");
@@ -591,14 +925,24 @@ describe.runIf(unix)("signing in", () => {
   });
 
   it("is only a subscription's, whatever else the program is signed in with", () => {
-    const status = { authMethod: "claude.ai", loggedIn: true };
-    expect(signedIn(JSON.stringify(status))).toStrictEqual({});
+    const status = {
+      authMethod: "claude.ai",
+      loggedIn: true,
+      // Whoever runs a workspace names it.
+      orgName: '", "subscriptionType": "max',
+      subscriptionType: "team",
+    };
+    const said = (o: object): unknown =>
+      accountOf(JSON.stringify({ ...status, ...o }, null, 2));
+    expect(said({})).toStrictEqual({ plan: "team" });
+    expect(said({ subscriptionType: null })).toStrictEqual({});
+    expect(said({ loggedIn: false })).toBe("nobody");
     for (const other of [
-      { ...status, authMethod: "console" },
-      { ...status, authMethod: "api_key" },
-      { ...status, loggedIn: false },
+      { authMethod: "console" },
+      { authMethod: "api_key" },
+      { loggedIn: "true" },
     ]) {
-      expect(signedIn(JSON.stringify(other))).toBeUndefined();
+      expect(said(other)).toBeUndefined();
     }
   });
 
@@ -614,7 +958,7 @@ describe.runIf(unix)("signing in", () => {
       expect(failed).toHaveBeenCalledOnce();
       failed.mockClear();
     };
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     await vi.waitFor(
       () => {
         expect(host.signInNow(ONE)?.state).toBe("waiting");
@@ -625,7 +969,7 @@ describe.runIf(unix)("signing in", () => {
     await host.code(ONE, attempt, "wrong-code");
     await ended("refused");
     // Whoever gives up already knows.
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     host.cancel(ONE);
     // One that leaves before its page can't run here.
     await host.close();
@@ -633,7 +977,7 @@ describe.runIf(unix)("signing in", () => {
       confine: async () =>
         await Promise.resolve({ args: ["-e", ""], file: process.execPath }),
     });
-    host.signIn(of(ONE), failed);
+    host.signIn(of(ONE), taken(failed));
     await ended("missing");
   });
 
@@ -669,6 +1013,41 @@ describe.runIf(unix)("signing in", () => {
     });
   });
 
+  it("signs out too of the sign-in being recorded as its account goes", async () => {
+    const reached = new Gate();
+    const gate = new Gate();
+    host.signIn(of(ONE), {
+      keep: async () => {
+        reached.open();
+        await gate.passed();
+        throw new Error("no such account");
+      },
+    });
+    await vi.waitFor(
+      () => {
+        expect(host.signInNow(ONE)?.state).toBe("waiting");
+      },
+      { timeout: 10_000 }
+    );
+    const { attempt } = host.signInNow(ONE) ?? { attempt: "" };
+    const given = Promise.allSettled([host.code(ONE, attempt, `${GOOD}one`)]);
+    await reached.passed();
+    const removed = host.remove(of(ONE));
+    await expect(
+      Promise.race([removed, delay(1000, "still there")])
+    ).resolves.toBe("still there");
+    gate.open();
+    await removed;
+    await expect(given).resolves.toMatchObject([
+      { reason: new Error("no such account") },
+    ]);
+    expect(fake.starts.at(-1)).toMatchObject({
+      args: ["auth", "logout"],
+      found: [".credentials.json"],
+    });
+    expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([]);
+  });
+
   it("never runs what waited for an account removed meanwhile", async () => {
     await host.close();
     host = make({ processes: 1 });
@@ -693,7 +1072,7 @@ describe.runIf(unix)("signing in", () => {
     expect(fake.calls).toHaveLength(1);
     expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
     // Nor one that was still being got ready, nor a sign-in.
-    host.signIn(of(ONE));
+    host.signIn(of(ONE), taken());
     await vi.waitFor(() => {
       expect(host.signInNow(ONE)?.state).toBe("failed");
     });
@@ -703,12 +1082,101 @@ describe.runIf(unix)("signing in", () => {
   it("drops the folders of accounts there are no more, and refuses a path", async () => {
     await signIn(ONE, `${GOOD}one`);
     await signIn(TWO, `${GOOD}two`);
-    await host.open([of(TWO)]);
+    await host.open([
+      { ...of(TWO), signedInAt: Number(path.basename(inForce(folderOf(TWO)))) },
+    ]);
     expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([TWO]);
     await expect(host.remove(of("../accounts"))).rejects.toThrow(
       "not an account"
     );
-    expect(existsSync(path.join(dir, "accounts", TWO))).toBeTruthy();
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(TWO), ROUND, never)).resolves.toMatchObject({
+      text: `from ${GOOD}two`,
+    });
+  });
+
+  it.each<[string, (account: string) => void]>([
+    [
+      "as the version before left it",
+      (account) => {
+        leaveAsBefore(account, `${GOOD}one`);
+      },
+    ],
+    [
+      "when the server stopped as it moved it",
+      (account) => {
+        leaveAsBefore(`${account}.moving`, `${GOOD}one`);
+      },
+    ],
+    [
+      "when the server stopped just before it was in place",
+      (account) => {
+        leaveAsBefore(`${account}.moving`, `${GOOD}one`);
+        mkdirSync(account, { mode: 0o700 });
+      },
+    ],
+  ])(
+    "goes on with a sign-in of the version before, %s",
+    async (_how, leave) => {
+      leave(folderOf(ONE));
+      respond = ({ account }) => ({ text: `from ${account}` });
+      // The server starts twice: the second finds it in its place.
+      for (const _start of [1, 2]) {
+        // oxlint-disable-next-line no-await-in-loop -- one start after the other
+        await host.open([{ ...of(ONE), signedInAt: 7 }]);
+        expect(readdirSync(path.join(dir, "accounts"))).toStrictEqual([ONE]);
+        expect(readdirSync(folderOf(ONE))).toStrictEqual(["7"]);
+      }
+      expect(statSync(folderOf(ONE)).mode % 0o1000).toBe(0o700);
+      expect(
+        readdirSync(path.join(folderOf(ONE), "7")).toSorted()
+      ).toStrictEqual([".claude.json", ".credentials.json", "backups"]);
+      await expect(host.answer(of(ONE), ROUND, never)).resolves.toMatchObject({
+        text: `from ${GOOD}one`,
+      });
+    }
+  );
+
+  it("takes nothing else for a sign-in of the version before", async () => {
+    // Never recorded.
+    leaveAsBefore(folderOf(ONE), `${GOOD}one`);
+    // A way to another account's.
+    const other = path.join(dir, "other");
+    writeFileSync(other, `${GOOD}other`);
+    mkdirSync(folderOf(TWO), { recursive: true });
+    symlinkSync(other, path.join(folderOf(TWO), ".credentials.json"));
+    // The one in force has its place already.
+    leaveAsBefore(folderOf(THREE), `${GOOD}old`);
+    leaveAsBefore(path.join(folderOf(THREE), "7"), `${GOOD}three`);
+    // Of the ones recorded, one is not there.
+    await expect(
+      host.open([
+        { ...of(ONE), signedInAt: null },
+        { ...of(TWO), signedInAt: 7 },
+        { ...of(THREE), signedInAt: 7 },
+      ])
+    ).resolves.toStrictEqual([TWO]);
+    expect(readdirSync(folderOf(ONE))).toStrictEqual([]);
+    expect(readdirSync(folderOf(TWO))).toStrictEqual([]);
+    expect(readFileSync(other, "utf-8")).toBe(`${GOOD}other`);
+    expect(readdirSync(folderOf(THREE))).toStrictEqual(["7"]);
+    respond = ({ account }) => ({ text: `from ${account}` });
+    await expect(host.answer(of(THREE), ROUND, never)).resolves.toMatchObject({
+      text: `from ${GOOD}three`,
+    });
+  });
+
+  it("drops, when it starts, every sign-in nothing recorded", async () => {
+    await signIn(ONE, `${GOOD}one`);
+    const recorded = Number(path.basename(inForce(folderOf(ONE))));
+    await signIn(ONE, `${GOOD}later`);
+    // The server stopped before the second was recorded.
+    await host.close();
+    mkdirSync(path.join(folderOf(ONE), String(recorded)), { recursive: true });
+    mkdirSync(path.join(folderOf(ONE), "new-half-way"));
+    host = make();
+    await host.open([{ ...of(ONE), signedInAt: recorded }]);
+    expect(readdirSync(folderOf(ONE))).toStrictEqual([String(recorded)]);
   });
 });
 

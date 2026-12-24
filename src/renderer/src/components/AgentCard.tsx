@@ -179,7 +179,7 @@ function AgentCard({ open }: { open: Open }): ReactNode {
       <div className="agent-card__band" aria-hidden />
       <div className="agent-card__head">
         <span className="agent-card__face">
-          <AgentAvatar agent={agent} size={64} busy={now.kind === 'working'} />
+          <AgentAvatar agent={agent} size={64} busy={now.kind === 'working'} asks={now.kind === 'waiting'} />
         </span>
         <div className="agent-card__who">
           <h2 id={nameId} className="agent-card__name">
@@ -248,9 +248,9 @@ function AgentCard({ open }: { open: Open }): ReactNode {
             <Icon name="send" size={13} /> {L('ui.agentCard.message')}
           </button>
         )}
-        {/* Only agent managers can open the editor. The DM preference below belongs to its participant. */}
+        {/* Only agent managers can open its page. The DM preference below belongs to its participant. */}
         {(!pg || managesAgents(false)) && (
-          <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg ? openDialog({ kind: 'agent-editor', agentId: agent.id }) : navigate({ kind: 'agent', id: agent.id })))}>
+          <button type="button" className={`btn btn--sm ${inItsDm || agent.archived ? 'btn--primary' : ''}`} onClick={() => go(() => (pg && agent.archived ? openDialog({ kind: 'agent-editor', agentId: agent.id }) : navigate({ kind: 'agent', id: agent.id })))}>
             <Icon name="user" size={13} /> {L('ui.agentCard.viewFullProfile')}
           </button>
         )}

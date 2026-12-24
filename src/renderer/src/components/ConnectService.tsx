@@ -301,7 +301,7 @@ function TargetFields({
       id={f.id}
       key={f.id}
       label={f.label()}
-      placeholder={f.placeholder}
+      placeholder={f.placeholder()}
       secret={f.secret}
       set={set}
       values={values}

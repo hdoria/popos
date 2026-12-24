@@ -17,7 +17,11 @@ import { inLang, isLang, L, type Lang } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '../../shared/types'
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
-import { linkStands, lockAdministration, PostgresAdministration, shareAdministration, validInvite } from './administration'
+import { setEmail } from './person-emails'
+import { INVITE_COLUMNS, openInviteFor } from './invite-rows'
+import type { InviteRow } from './invite-rows'
+import { keepKey } from './device-keys'
+import { linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration, validInvite } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { openSince } from './person-suspension'
@@ -55,18 +59,6 @@ interface PersonRow {
   role: Role
   about: string
   access: PersonAccess | null
-}
-
-interface InviteRow {
-  hash: string
-  role: Exclude<Role, 'owner'>
-  name: string | null
-  about: string
-  access: PersonAccess | null
-  scoped: boolean
-  created_by: string
-  created_at: string
-  expires_at: string
 }
 
 // Why a join let no one in. Said in the page's language only at the end: the language is the process's, and
@@ -139,7 +131,7 @@ export class PostgresPeople {
           : await c.query<PersonRow>("SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE role = 'owner' AND active FOR SHARE")
       const person = rows[0]
       if (!person) return undefined
-      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), person.id, typeof label === 'string' && label ? label.slice(0, 120) : 'aparelho', now])
+      await keepKey(c, key, { label, now, personId: person.id })
       return { person: toPerson(person), key }
     })
   }
@@ -205,28 +197,36 @@ export class PostgresPeople {
   // What an invite's page shows before anyone comes in: nothing for a code that doesn't let anyone in now (a
   // made-up one learns nothing). For one that does: who invited and whom for, and the people already here.
   async inviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo> {
-    return transaction(this.pool, async (c) => {
-      const invite = await openInvite(c, code, now)
-      if (!invite) return {}
-      const [workspace] = await drizzleOn(c).select({ picture: workspacePicture.picture }).from(workspacePicture)
-      const { rows } = await c.query<{ name: string; role: Role; by: boolean }>(
-        'SELECT name, role, id = $1 AS by FROM people WHERE active ORDER BY created_at, name',
-        [invite.created_by]
-      )
-      const by = rows.find((r) => r.by)?.name
-      const leve = (await this.viewModeOf(c, invite.created_by)) === 'leve'
-      return {
-        ...(isPersonPictureContent(workspace?.picture) ? { picture: workspace.picture } : {}),
-        ...(by ? { by } : {}),
-        ...(invite.name ? { name: invite.name } : {}),
-        ...(invite.about ? { about: invite.about } : {}),
-        role: invite.role,
-        access: invite.access?.mode ?? 'all',
-        people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
-        agents: [],
-        ...(leve ? { leve: true } : {})
-      }
-    }, READ)
+    return await transaction(this.pool, async (c) => await this.infoOf(c, await openInvite(c, code, now)), READ)
+  }
+
+  // The same for the newest invite made for this email, once whoever asks proved to read it.
+  async emailInviteInfo(email: string, now = Date.now()): Promise<InviteInfo> {
+    return await transaction(this.pool, async (c) => await this.infoOf(c, await openInviteFor(c, email, now)), READ)
+  }
+
+  private async infoOf(c: PoolClient, invite: InviteRow | undefined): Promise<InviteInfo> {
+    if (!invite) {
+      return {}
+    }
+    const [workspace] = await drizzleOn(c).select({ picture: workspacePicture.picture }).from(workspacePicture)
+    const { rows } = await c.query<{ name: string; role: Role; by: boolean }>(
+      'SELECT name, role, id = $1 AS by FROM people WHERE active ORDER BY created_at, name',
+      [invite.created_by]
+    )
+    const by = rows.find((r) => r.by)?.name
+    const leve = (await this.viewModeOf(c, invite.created_by)) === 'leve'
+    return {
+      ...(isPersonPictureContent(workspace?.picture) ? { picture: workspace.picture } : {}),
+      ...(by ? { by } : {}),
+      ...(invite.name ? { name: invite.name } : {}),
+      ...(invite.about ? { about: invite.about } : {}),
+      role: invite.role,
+      access: invite.access?.mode ?? 'all',
+      people: rows.slice(0, INVITE_PAGE_LIST).map((r) => ({ name: r.name, role: r.role })),
+      agents: [],
+      ...(leve ? { leve: true } : {})
+    }
   }
 
   // An invite's code and a name: the person comes in with a key of their own, shown once. A code that's
@@ -234,16 +234,28 @@ export class PostgresPeople {
   // good for another try. `about`: what they do in their own words; unset, the invite's. `lang`: the
   // language the page was read in, theirs from now on, and the one a refusal is said in.
   async join(code: unknown, name: unknown, now = Date.now(), more: { about?: unknown; lang?: unknown } = {}): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
+    const found = async (c: PoolClient): Promise<{ invite: InviteRow } | null> => {
+      const invite = await openInvite(c, code, now, true)
+      return invite ? { invite } : null
+    }
+    return await this.accept(found, name, now, { ...more, label: 'convite' })
+  }
+
+  // What `join` does, for an invite found by its code or by the email it was made for. `found` runs under the
+  // administration lock and holds the invite until the end; with an email, the person signs in with it from now on.
+  async accept(found: (c: PoolClient) => Promise<{ invite: InviteRow; email?: string } | null>, name: unknown, now: number, more: { about?: unknown; lang?: unknown; label: string }): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
     const lang: Lang | undefined = isLang(more.lang) ? more.lang : undefined
     const refuse = (why: Refusal): { error: string } => ({ error: lang ? inLang(lang, REFUSALS[why]) : REFUSALS[why]() })
-    if (typeof code !== 'string' || !code) return refuse('invalid')
     const clean = typeof name === 'string' ? cleanName(name) : ''
     const key = newKey()
     const out = await transaction<{ person: Person; invite: Invite } | Refusal>(this.pool, async (c) => {
       // Same order as administration: the permission lock before the invite row and names.
       await lockAdministration(c)
-      const invite = await openInvite(c, code, now, true)
-      if (!invite) return 'invalid'
+      const held = await found(c)
+      if (!held) {
+        return 'invalid'
+      }
+      const { invite, email } = held
       if (!clean) return 'noName'
       if (clean.length > MAX_NAME) return 'nameLong'
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
@@ -265,9 +277,19 @@ export class PostgresPeople {
           [id, clean, invite.role, about, prefs, invite.access, now]
         )
       ).rows[0]!
-      const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3 WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
+      const { rows: [made] } = await c.query<{ email: string | null }>('SELECT email FROM invites WHERE hash = $1', [invite.hash])
+      const meant = made?.email
+      const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
       if (spent.rowCount !== 1) return 'invalid'
-      await c.query('INSERT INTO person_keys (hash, person_id, label, created_at) VALUES ($1, $2, $3, $4)', [hashSecret(key), id, 'convite', now])
+      // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
+      // member could undo the owner's invite by opening one of their own.
+      if (typeof meant === 'string') {
+        await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
+      }
+      if (email !== undefined) {
+        await setEmail(c, id, email, now)
+      }
+      await keepKey(c, key, { label: more.label, now, personId: id })
       await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
       return {
         person: toPerson(person),
@@ -317,7 +339,7 @@ export class PostgresPeople {
 async function openInvite(c: PoolClient, code: unknown, now: number, spend = false): Promise<InviteRow | undefined> {
   if (typeof code !== 'string' || !code) return undefined
   const { rows } = await c.query<InviteRow>(
-    `SELECT hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites
+    `SELECT ${INVITE_COLUMNS} FROM invites
       WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2${spend ? ' FOR UPDATE' : ''}`,
     [hashSecret(code), now]
   )

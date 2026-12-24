@@ -82,6 +82,9 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.purged', { who })
     case 'person.renamed':
       return L('ui.teamHistory.renamed', { who })
+    case 'person.email': {
+      return L('ui.teamHistory.email')
+    }
     case 'person.role':
       return role ? L('ui.people.changedWhoSRoleToRole', { who, role }) : L('ui.teamHistory.updated')
     case 'person.roles':

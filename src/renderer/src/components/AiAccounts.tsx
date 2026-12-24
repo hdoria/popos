@@ -7,7 +7,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { ACCOUNT_NAME, PLANS } from "../../../shared/ai-accounts";
+import { ACCOUNT_NAME, ofCompany, PLANS } from "../../../shared/ai-accounts";
 import type {
   AiAccount,
   AiAudience,
@@ -320,6 +320,9 @@ function Account({
           </span>
         ))}
         {hint !== undefined && <span className="small">{hint}</span>}
+        {ofCompany(a) && (
+          <span className="small">{L("ui.aiAccounts.company")}</span>
+        )}
         <Audience
           account={a}
           disabled={busy}

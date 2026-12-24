@@ -66,7 +66,9 @@ it('restores the route and opens only Routines from Operations or search, even f
   try {
     await act(async () => root.render(<><Sidebar /><Hub tab="routines">Schedule</Hub></>))
     const operations = document.querySelector<HTMLButtonElement>('[data-hub="operations"]')!
-    expect(operations.closest('.top-row')?.querySelector('.top-row__more')).toBeNull()
+    // This server keeps no preferences: nothing to take out of the rail, so no menu.
+    act(() => { operations.dispatchEvent(new window.Event('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(document.querySelector('.menu')).toBeNull()
     expect(document.querySelector('.sidebar__tool--connectors')).toBeNull()
     expect([...document.querySelectorAll<HTMLElement>('[data-tab]')].map((t) => t.dataset.tab)).toEqual(['routines'])
     for (const admin of [true, false]) expect(PAGES(admin).map((p) => p.view.kind)).toEqual(['routines'])

@@ -7,7 +7,17 @@
 // through here to that program and is never kept or logged.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
 import {
@@ -29,6 +39,7 @@ import { L } from "../../shared/lang";
 import { planService } from "../ai/plan-service";
 import type { AgentService } from "../ai/service";
 import type { PlanAccount, PlanAccounts } from "../engines/plan-accounts";
+import { UnsettledError } from "../engines/plan-program";
 import type { SignedIn } from "../engines/plan-program";
 import { UNASKED } from "../engines/plan-round";
 import type { PlanAnswer, PlanFailure, PlanRound } from "../engines/plan-round";
@@ -50,7 +61,7 @@ import { transaction } from "./transaction";
 
 export type PlanPrograms = Pick<
   PlanAccounts,
-  "answer" | "cancel" | "code" | "remove" | "signIn" | "signInNow" | "signOut"
+  "answer" | "cancel" | "code" | "finishing" | "remove" | "signIn" | "signInNow"
 >;
 
 type Row = typeof aiAccounts.$inferSelect;
@@ -460,18 +471,42 @@ export class PostgresAiAccounts {
   // Another sign-in to an account there is. What it has goes on answering until
   // the new one is finished.
   async signIn(actorId: string, id: string): Promise<AiSignIn> {
-    return this.start(actorId, await this.own(actorId, id));
+    const account = await this.own(actorId, id);
+    if (this.programs.finishing(id) !== undefined) {
+      throw new Refusal(L("core.ai.accountBusy"));
+    }
+    return this.start(actorId, account);
   }
 
-  // A sign-in finished at the page itself is kept here, as asked for by whoever
-  // started it.
+  // What is made is kept as asked for by whoever started it, now.
   private start(actorId: string, account: PlanAccount): AiSignIn {
     const askedAt = Date.now();
-    return this.programs.signIn(account, async (signed) => {
-      if (signed !== undefined) {
-        await this.signed(actorId, account, { askedAt, signed });
-      }
-      this.o.changed?.();
+    return this.programs.signIn(account, {
+      ended: () => {
+        this.o.changed?.();
+      },
+      keep: async (signed, place) => {
+        let placed: number | undefined;
+        try {
+          await this.keep(actorId, account.id, {
+            askedAt,
+            place: async (at) => {
+              await place(at);
+              placed = at;
+            },
+            signed,
+          });
+        } catch (error) {
+          if (!(await this.stands(actorId, account.id, placed))) {
+            throw error;
+          }
+        }
+        try {
+          await this.o.reload();
+        } catch {
+          // It is recorded, and in force: the next change reads it again.
+        }
+      },
     });
   }
 
@@ -486,35 +521,25 @@ export class PostgresAiAccounts {
     return now?.attempt === attempt ? now : null;
   }
 
-  // The code the provider's page gave.
+  // The code the provider's page gave, and the plan it signed in to.
   async finish(
     actorId: string,
     p: AttemptOf & { code: string }
-  ): Promise<void> {
-    const askedAt = Date.now();
-    const account = await this.own(actorId, p.id);
+  ): Promise<SignedIn> {
+    await this.own(actorId, p.id);
     const code = p.code.trim();
-    if (code.length > SIGN_IN_CODE.max) {
-      throw new Refusal(L("core.ai.accountCode"));
+    const signed =
+      code.length > SIGN_IN_CODE.max
+        ? undefined
+        : await this.programs.code(p.id, p.attempt, code);
+    if (signed === undefined || signed === "unsure") {
+      throw new Refusal(
+        signed === undefined
+          ? L("core.ai.accountCode")
+          : L("core.ai.accountUnsure")
+      );
     }
-    const signed = await this.programs.code(p.id, p.attempt, code);
-    if (signed === undefined) {
-      throw new Refusal(L("core.ai.accountCode"));
-    }
-    await this.signed(actorId, account, { askedAt, signed });
-  }
-
-  private async signed(
-    actorId: string,
-    account: PlanAccount,
-    o: { askedAt: number; signed: SignedIn }
-  ): Promise<void> {
-    try {
-      await this.keep(actorId, account.id, o);
-    } catch (error) {
-      await this.undo(actorId, account);
-      throw error;
-    }
+    return signed;
   }
 
   // The first account of an installation where nothing answers by default
@@ -523,10 +548,18 @@ export class PostgresAiAccounts {
   private async keep(
     actorId: string,
     id: string,
-    { askedAt, signed }: { askedAt: number; signed: SignedIn }
+    {
+      askedAt,
+      place,
+      signed,
+    }: {
+      askedAt: number;
+      place: (at: number) => Promise<void>;
+      signed: SignedIn;
+    }
   ): Promise<void> {
     const now = Date.now();
-    await this.change(
+    await this.record(
       async (c) => {
         await administrator(c, actorId, askedAt);
       },
@@ -553,6 +586,7 @@ export class PostgresAiAccounts {
           await putDefault(db, { account: id, model, provider }, now);
           await note(c, actorId, "ai.default", { at: now, model, provider });
         }
+        await place(now);
       }
     );
   }
@@ -594,38 +628,57 @@ export class PostgresAiAccounts {
     await this.recheck([...this.calls]);
   }
 
-  // The sign-in was made and could not be recorded, as when whoever made it
-  // stopped running the installation meanwhile. What it left answers for nobody:
-  // the account asks for another sign-in, and the history says why.
-  private async undo(actorId: string, account: PlanAccount): Promise<void> {
+  // Whether a sign-in stands though recording it failed: the database may have
+  // recorded it and its answer been lost. `placed`: when it was put in force, if
+  // it was. One that doesn't stand, as when whoever made it stopped running the
+  // installation meanwhile, leaves the account as it was, and the history says
+  // why.
+  private async stands(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
     try {
-      await this.programs.signOut(account);
-    } finally {
-      await transaction(this.pool, async (c) => {
-        await lockAdministration(c);
-        const [row] = await drizzleOn(c)
-          .update(aiAccounts)
-          .set({ limitedUntil: null, status: "signed-out", usage: null })
-          .where(eq(aiAccounts.id, account.id))
-          .returning();
-        if (row !== undefined) {
-          await note(c, actorId, "ai.account_sign_in_undone", {
-            at: Date.now(),
-            name: row.name,
-            provider: row.provider,
-            target: account.id,
+      return await this.recordedAt(actorId, id, placed);
+    } catch (error) {
+      throw placed === undefined
+        ? error
+        : new UnsettledError("nothing tells whether it was recorded", {
+            cause: error,
           });
-        }
-      });
-      await this.o.reload();
-      this.o.changed?.();
     }
   }
 
+  private async recordedAt(
+    actorId: string,
+    id: string,
+    placed: number | undefined
+  ): Promise<boolean> {
+    return await transaction(this.pool, async (c) => {
+      // Whatever was still being recorded ends first.
+      await lockAdministration(c);
+      const row = await accountOf(drizzleOn(c), id);
+      if (placed !== undefined && row?.signedInAt === placed) {
+        return true;
+      }
+      if (row !== undefined) {
+        await note(c, actorId, "ai.account_sign_in_undone", {
+          at: Date.now(),
+          name: row.name,
+          provider: row.provider,
+          target: id,
+        });
+      }
+      return false;
+    });
+  }
+
   // Ends a sign-in under way, when it is this one. An account that never had
-  // one goes with it.
+  // one goes with it. One whose code was given is past that: it ends as it
+  // would, and what it made is kept or undone.
   async cancel(actorId: string, { attempt, id }: AttemptOf): Promise<void> {
     const account = await this.look(actorId, id);
+    await this.programs.finishing(id);
     const now = this.programs.signInNow(id);
     if (now !== undefined && now.attempt !== attempt) {
       return;
@@ -718,27 +771,49 @@ export class PostgresAiAccounts {
     );
   }
 
-  // `may` refuses whoever may not, under the same lock.
   private async change(may: Change, apply: Change): Promise<void> {
+    await this.record(may, apply);
+    await this.o.reload();
+  }
+
+  // `may` refuses whoever may not, under the same lock.
+  private async record(may: Change, apply: Change): Promise<void> {
     await transaction(this.pool, async (c) => {
       const db = drizzleOn(c);
       await lockAdministration(c);
       await may(c, db);
       await apply(c, db);
     });
-    await this.o.reload();
   }
 }
 
 // The accounts there are, for the program's folders at the server's start.
-export async function planAccounts(pool: Pool): Promise<PlanAccount[]> {
-  return await transaction(
+// At the server's start, before anyone asks: the programs are told of every
+// account, and one whose sign-in is not there any more asks for another.
+export async function openAccounts(
+  pool: Pool,
+  programs: PlanAccounts
+): Promise<void> {
+  const accounts = await transaction(
     pool,
     async (c) =>
       await drizzleOn(c)
-        .select({ id: aiAccounts.id, provider: aiAccounts.provider })
+        .select({
+          id: aiAccounts.id,
+          provider: aiAccounts.provider,
+          signedInAt: aiAccounts.signedInAt,
+        })
         .from(aiAccounts)
   );
+  const lost = await programs.open(accounts);
+  if (lost.length > 0) {
+    await transaction(pool, async (c) => {
+      await drizzleOn(c)
+        .update(aiAccounts)
+        .set({ limitedUntil: null, status: "signed-out" })
+        .where(inArray(aiAccounts.id, lost));
+    });
+  }
 }
 
 export async function anyAccount(db: Tx): Promise<boolean> {

@@ -1,0 +1,62 @@
+// The invites that let someone in now, by the email they were made for, in the
+// caller's transaction. By its code, one is opened in people.ts.
+import type { PoolClient } from "pg";
+
+import type { PersonAccess, Role } from "../../shared/types";
+import { validInvite } from "./administration";
+import { emailTaken } from "./person-emails";
+
+export interface InviteRow {
+  hash: string;
+  role: Exclude<Role, "owner">;
+  name: string | null;
+  about: string;
+  access: PersonAccess | null;
+  scoped: boolean;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export const INVITE_COLUMNS =
+  "hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at";
+
+async function firstValid(
+  c: PoolClient,
+  [invite, ...older]: readonly InviteRow[]
+): Promise<InviteRow | undefined> {
+  if (!invite || (await validInvite(c, invite))) {
+    return invite;
+  }
+  return await firstValid(c, older);
+}
+
+// The newest one made for this email.
+export async function openInviteFor(
+  c: PoolClient,
+  email: string,
+  now: number,
+  spend = false
+): Promise<InviteRow | undefined> {
+  const { rows } = await c.query<InviteRow>(
+    `SELECT ${INVITE_COLUMNS} FROM invites
+      WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2
+      ORDER BY created_at DESC, hash${spend ? " FOR UPDATE" : ""}`,
+    [email, now]
+  );
+  return await firstValid(c, rows);
+}
+
+// Whether an invite waits for this address. Never for one that is already
+// someone's: an invite made before does not let a suspended person back in under
+// another name.
+export async function mayJoin(
+  c: PoolClient,
+  email: string,
+  now: number
+): Promise<boolean> {
+  return (
+    !(await emailTaken(c, email)) &&
+    (await openInviteFor(c, email, now)) !== undefined
+  );
+}

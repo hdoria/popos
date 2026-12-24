@@ -4,13 +4,13 @@ This guide covers running Tucano on Arch Linux and its family, and repeating the
 
 ## Installing the AppImage
 
-Download the AppImage for your architecture from the [releases page](https://github.com/eduwxyz/tucano/releases). For x86_64, the 0.2.0 file is `tucano-linux-x86_64.AppImage`; for ARM64, `tucano-linux-arm64.AppImage`.
+Download the AppImage for your architecture from the [releases page](https://github.com/hdoria/popos/releases). For x86_64, the file is `popos-linux-x86_64.AppImage`; for ARM64, `popos-linux-arm64.AppImage`.
 
 In the download folder, for x86_64:
 
 ```bash
-chmod +x tucano-linux-x86_64.AppImage
-./tucano-linux-x86_64.AppImage
+chmod +x popos-linux-x86_64.AppImage
+./popos-linux-x86_64.AppImage
 ```
 
 If it fails with a FUSE error, check that `fuse2` is installed (`pacman -Q fuse2`). The package is in the Arch Linux repositories. Don't run the app as root or turn off the sandbox to get around a start-up failure.

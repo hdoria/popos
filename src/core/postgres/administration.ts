@@ -42,6 +42,7 @@ import { EVERYTHING } from '../../shared/access'
 import { L } from '../../shared/lang'
 import { isPersonPictureContent } from '../../shared/person-picture'
 import { type PeopleAndRoles, readableBy } from '../../shared/people-view'
+import { signInEmail } from '../../shared/sign-in-email'
 import type { PersonAccess, Role } from '../../shared/types'
 import { cleanName, hashSecret, INVITE_DAYS, MAX_NAME, nameLongError, nameTakenError, newInviteCode } from '../people-rules'
 import { isAdmin, ownerError } from '../policy-people'
@@ -49,6 +50,7 @@ import type { PlanAccount } from '../engines/plan-accounts'
 import { narrowAccountsOf, removeAccountsOf } from './ai-account-owners'
 import { drizzleOn } from './drizzle'
 import { isMemberAccess, memberAccessIn, sameAccess } from './member-access'
+import { emailOf, emailTaken, forgetEmailOf } from './person-emails'
 import { pendingInvites } from './pending-invites'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { clearPrivateContext, purgeRemoved } from './person-purge'
@@ -139,6 +141,8 @@ const MESSAGES: Record<RefusalCode, () => string> = {
   invalid: () => 'That request is not valid.',
   'name-taken': nameTakenError,
   'name-long': nameLongError,
+  'email-invalid': () => L('core.people.invalidEmail'),
+  'email-taken': () => L('core.people.emailTaken'),
   limit: () => 'There are too many already.',
   changed: () => 'That changed while you were editing it.'
 }
@@ -272,6 +276,12 @@ export async function validInvite(c: PoolClient, invite: Pick<InviteRow, 'role' 
   }
 }
 
+async function auditRevoked(c: PoolClient, rows: { hash: string }[], p: { actor: string; now: number; reason: string }): Promise<string[]> {
+  const revoked = rows.map((r) => r.hash).toSorted()
+  for (const hash of revoked) await audit(c, { actor: p.actor, kind: 'invite.revoked', target: hash, detail: { reason: p.reason }, at: p.now })
+  return revoked
+}
+
 // Take back unused invites in the same transaction as a loss of permission or access.
 async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Named>, now: number): Promise<string[]> {
   const pending = (await c.query<Pick<InviteRow, 'hash' | 'role' | 'created_by' | 'scoped'>>(
@@ -281,10 +291,21 @@ async function sweepInvites(c: PoolClient, actor: string, people: Map<string, Na
     .filter((r) => inviteRefusal(people.get(r.created_by), r.role, r.scoped))
     .map((r) => r.hash)
   if (!stale.length) return []
-  const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2 WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
-  const revoked = rows.map((r) => r.hash).sort()
-  for (const hash of revoked) await audit(c, { actor, kind: 'invite.revoked', target: hash, detail: { reason: 'maker-may-not-invite' }, at: now })
-  return revoked
+  const { rows } = await c.query<{ hash: string }>('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = ANY($1) AND used_at IS NULL AND revoked_at IS NULL RETURNING hash', [stale, now])
+  return await auditRevoked(c, rows, { actor, now, reason: 'maker-may-not-invite' })
+}
+
+// Take back every invite still waiting for this address, late ones too, since those can be renewed. The address is
+// someone's now, or was until they lost access, and none of them may bring that person in again. `within`: nobody
+// proved the address, so only those this inviter could take back themselves (revokeInvite) go.
+export async function revokeInvitesFor(c: PoolClient, email: string, p: { actor: string; now: number; reason: 'address-in-use' | 'person-removed'; within?: string }): Promise<string[]> {
+  const { rows } = await c.query<{ hash: string }>(
+    `UPDATE invites SET revoked_at = $2, email = NULL WHERE email = $1 AND used_at IS NULL AND revoked_at IS NULL
+        AND (role <> 'admin' OR $3::text IS NULL OR EXISTS (SELECT 1 FROM people WHERE id = $3 AND role = 'owner'))
+      RETURNING hash`,
+    [email, p.now, p.within ?? null]
+  )
+  return await auditRevoked(c, rows, p)
 }
 
 const toRole = (r: RoleRow, holderIds: string[]): RoleView => ({
@@ -796,9 +817,13 @@ export class PostgresAdministration {
         keeperMessages[id] = (await keeperLine(c, id, text, now)).id
       }
     }
+    // Only the address they confirmed is known here. An invite for another one of theirs stays (docs/adr/0013).
+    const email = await emailOf(c, personId)
+    const theirs = email === undefined ? [] : await revokeInvitesFor(c, email, { actor: actorId, now, reason: 'person-removed' })
+    await forgetEmailOf(c, personId)
     await c.query('DELETE FROM person_roles WHERE person_id = $1', [personId])
     await c.query('DELETE FROM team_people WHERE person_id = $1', [personId])
-    const invitesRevoked = await sweepInvites(c, actorId, await holders(c), now)
+    const invitesRevoked = [...theirs, ...(await sweepInvites(c, actorId, await holders(c), now))].toSorted()
     // Their own sign-ins with an AI provider: nobody is left here who may use them.
     const accounts = await removeAccountsOf(drizzleOn(c), personId, { at: now, by: actorId })
     return {
@@ -812,8 +837,9 @@ export class PostgresAdministration {
   // ---------- invites ----------
 
   // A new invite for a member, by whoever may invite, or for an admin, by the owner. Its code is shown once: only its
-  // hash is kept, and is its id.
-  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; about?: string; access?: PersonAccess }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
+  // hash is kept, and is its id. With an email, whoever proves to read it may accept the invite too. It is never
+  // written on an account that exists: only its own person confirms one there (email-sign-in.ts).
+  createInvite(actorId: string, p: { role: Exclude<Role, 'owner'>; name?: string; email?: string; about?: string; access?: PersonAccess }, now = Date.now()): Promise<{ id: string; code: string; expiresAt: number } & Effects> {
     return this.change(async (c) => {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
@@ -822,14 +848,18 @@ export class PostgresAdministration {
       const name = cleanName(typeof p.name === 'string' ? p.name : '')
       if (name.length > MAX_NAME) refuse('name-long')
       if (name && (await nameTaken(c, name))) refuse('name-taken')
+      const email = p.email === undefined || p.email === '' ? null : (signInEmail(p.email) ?? refuse('email-invalid'))
+      if (email !== null && (await emailTaken(c, email))) {
+        refuse('email-taken')
+      }
       await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
       const invite = await c.query<{ first: boolean }>(
-        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO invites (hash, role, name, about, created_by, created_at, expires_at, access, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING NOT EXISTS (SELECT 1 FROM invites WHERE hash <> $1) AS first`,
-        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access]
+        [id, p.role, name || null, (typeof p.about === 'string' ? p.about : '').trim().slice(0, 500), actor.id, now, expiresAt, access, email]
       )
       await audit(c, { actor: actor.id, kind: 'invite.created', target: id, detail: { role: p.role }, at: now })
       return { id, code, expiresAt, ...NONE, ...(invite.rows[0]!.first ? { summaryFloor: now } : {}) }
@@ -845,7 +875,7 @@ export class PostgresAdministration {
       const invite = (await c.query<{ role: Role }>('SELECT role FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0]
       if (!invite) return NONE
       if (invite.role === 'admin' && actor.role !== 'owner') refuse('owner-only')
-      await c.query('UPDATE invites SET revoked_at = $2 WHERE hash = $1', [inviteId, now])
+      await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
       await audit(c, { actor: actor.id, kind: 'invite.revoked', target: inviteId, at: now })
       return { notices: [], invitesRevoked: [inviteId] }
     })
@@ -858,15 +888,15 @@ export class PostgresAdministration {
       const actor = await actorOf(c, actorId)
       need(actor, 'invite_members')
       const old =
-        (await c.query<InviteRow>('SELECT hash, role, name, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
+        (await c.query<InviteRow & { email: string | null }>('SELECT hash, role, name, email, about, access, access IS NOT NULL AS scoped, created_by, created_at, expires_at FROM invites WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL FOR UPDATE', [inviteId])).rows[0] ??
         refuse('not-found', L('core.people.thatInviteIsNoLongerValid'))
       const access = await inviteAccess(c, actor, old.role, old.scoped ? old.access : undefined)
       if (Number(old.expires_at) <= now) await requireInviteSpace(c, now)
       const code = newInviteCode()
       const id = hashSecret(code)
       const expiresAt = now + INVITE_DAYS * 86_400_000
-      await c.query('UPDATE invites SET revoked_at = $2 WHERE hash = $1', [inviteId, now])
-      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt])
+      await c.query('UPDATE invites SET revoked_at = $2, email = NULL WHERE hash = $1', [inviteId, now])
+      await c.query('INSERT INTO invites (hash, role, name, about, access, created_by, created_at, expires_at, email) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [id, old.role, old.name, old.about, access, actor.id, now, expiresAt, old.email])
       await audit(c, { actor: actor.id, kind: 'invite.renewed', target: id, detail: { from: inviteId, role: old.role }, at: now })
       return { id, code, expiresAt, notices: [], invitesRevoked: [inviteId] }
     })

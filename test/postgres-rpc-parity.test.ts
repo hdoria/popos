@@ -13,7 +13,8 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
   const absent = ['revealArtifact', 'saveArtifact', ...inventory.areas.recovery]
   expect(inherited.filter(name => !Object.hasOwn(SHAPES, name)).sort()).toEqual(absent.sort())
   const local = inherited.filter(name => !absent.includes(name))
-  expect([...local, ...inventory.forkOnly].sort()).toEqual(Object.keys(SHAPES).sort())
+  const forkOptional = Object.values(inventory.forkOptional).flat()
+  expect([...local, ...inventory.forkOnly, ...forkOptional].sort()).toEqual(Object.keys(SHAPES).sort())
 
   const mapped = [...inventory.sameName, ...Object.values(inventory.optional).flat(), ...Object.keys(inventory.alternative)]
   expect(new Set(mapped).size).toBe(mapped.length)
@@ -21,6 +22,10 @@ it('accounts for each Tucano RPC exactly once and separates fork additions', () 
   for (const methods of Object.values(inventory.alternative)) {
     expect(methods.length).toBeGreaterThan(0)
     for (const name of methods) expect(inventory.forkOnly).toContain(name)
+  }
+  // Only on a server set up for them, so never among the default ones.
+  for (const name of forkOptional) {
+    expect([...mapped, ...inventory.forkOnly]).not.toContain(name)
   }
 })
 
@@ -41,5 +46,5 @@ it('keeps the published counts in sync with the RPC inventory', () => {
   const inherited = Object.values(inventory.areas).flat().length
   expect(guide).toContain(`/blob/${inventory.upstream}/src/shared/rpc.ts`)
   expect(guide).toContain(`${inherited} métodos`)
-  expect(counts).toEqual([same, optional, alternatives, inherited - same - optional - alternatives, inventory.forkOnly.length])
+  expect(counts).toEqual([same, optional, alternatives, inherited - same - optional - alternatives, inventory.forkOnly.length, Object.values(inventory.forkOptional).flat().length])
 })

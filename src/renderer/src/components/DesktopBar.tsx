@@ -98,11 +98,11 @@ export function useLayout(ready: boolean, mac: boolean): DesktopLayout {
 }
 
 // Subtle floating corner controls shown ONLY on non-conversation pages (which have no .topbar)
-// when the sidebar is collapsed or focus mode is active.
+// in focus mode. With only the list hidden, the rail that stays has the button (Rail.tsx).
 export function DesktopCornerControls(): ReactNode {
   const layout = useDesktopLayout()
   const platform = useStore((s) => s.platform)
-  if (!layout || (!layout.collapsed && !layout.focus)) return null
+  if (layout?.focus !== true) return null
   return (
     <div className="desk-corner" role="toolbar" aria-label={L('ui.desktop.expand')}>
       <button
@@ -113,17 +113,15 @@ export function DesktopCornerControls(): ReactNode {
       >
         <Icon name="panel" size={16} />
       </button>
-      {layout.focus && (
-        <button
-          className="icon-btn is-active"
-          aria-label={L('ui.desktop.leaveFocus')}
-          aria-pressed="true"
-          title={`${L('ui.desktop.leaveFocus')} · ${shortcut(platform, 'Shift+F')}`}
-          onClick={layout.concentrate}
-        >
-          <Icon name="shrink" size={15} />
-        </button>
-      )}
+      <button
+        className="icon-btn is-active"
+        aria-label={L('ui.desktop.leaveFocus')}
+        aria-pressed="true"
+        title={`${L('ui.desktop.leaveFocus')} · ${shortcut(platform, 'Shift+F')}`}
+        onClick={layout.concentrate}
+      >
+        <Icon name="shrink" size={15} />
+      </button>
     </div>
   )
 }

@@ -1,24 +1,23 @@
 #!/bin/sh
 # Installs the built app in /Applications. Copying over a running app leaves
 # it unable to quit normally, so it is closed first (after its replies end).
-# An old agent-desk.app (the app's first name) is closed and removed.
+# A Tucano on the same Mac is another app, and stays as it is.
+# The app is replaced whole: copying over it would keep files a newer build
+# no longer has, and macOS then rejects the app's signature. The build is
+# copied before the app closes, so a reopened app can't be swapped mid-copy.
 set -e
-APP=/Applications/Tucano.app
-OLD=/Applications/agent-desk.app
-BUILT="$HOME/Library/Caches/tucano/dist/mac-arm64/Tucano.app"
-running() { pgrep -f "$APP/Contents/MacOS/Tucano\$" >/dev/null || pgrep -f "$OLD/Contents/MacOS/agent-desk\$" >/dev/null; }
+APP=/Applications/PopOS.app
+BUILT="$HOME/Library/Caches/popos/dist/mac-arm64/PopOS.app"
+STAGED="$APP.installing"
+running() { pgrep -f "$APP/Contents/MacOS/PopOS\$" >/dev/null; }
+rm -rf "$STAGED"
+ditto "$BUILT" "$STAGED"
 if running; then
   echo "Closing the running app…"
-  for name in Tucano agent-desk; do
-    osascript -e 'with timeout of 20 seconds' -e "tell application \"$name\" to quit" -e 'end timeout' >/dev/null 2>&1 || true
-  done
+  osascript -e 'with timeout of 20 seconds' -e 'tell application id "br.com.popcode.popos.desktop" to quit' -e 'end timeout' >/dev/null 2>&1 || true
   for _ in $(seq 1 30); do running || break; sleep 1; done
-  if running; then echo "The app did not close. Quit it with ⌘Q and run this again." >&2; exit 1; fi
+  if running; then rm -rf "$STAGED"; echo "The app did not close. Quit it with ⌘Q and run this again." >&2; exit 1; fi
 fi
-ditto "$BUILT" "$APP"
-if [ -d "$OLD" ]; then
-  rm -rf "$OLD"
-  osascript -e 'tell application "System Events" to delete login item "agent-desk"' >/dev/null 2>&1 || true
-  echo "Removed the old agent-desk.app."
-fi
-echo "Instalado em $APP"
+rm -rf "$APP"
+mv "$STAGED" "$APP"
+echo "Installed in $APP"

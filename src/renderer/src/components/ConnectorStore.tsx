@@ -909,7 +909,7 @@ function ConnectorSetup({ entry, personal = false, onClose, onAdded }: { entry: 
               autoComplete="off"
               spellCheck={false}
               value={values[f.id] ?? ''}
-              placeholder={f.placeholder}
+              placeholder={f.placeholder()}
               onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
             />
             {f.hint && <span className="hint">{f.hint()}{f.reference && ` ${f.reference()}`}</span>}

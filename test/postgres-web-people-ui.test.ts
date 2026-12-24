@@ -33,10 +33,14 @@ interface Watch {
   methods: Set<string>
   failed: string[]
   errors: string[]
+  // While this person's access changes. The server retires their pages' lines at the commit, and a call already on its
+  // way to one is answered 410 (postgres-chat.ts): the page starts again and asks for everything anew. At any other
+  // moment a 410 is a failure.
+  accessChanging: boolean
 }
 
 function watch(page: Page): Watch {
-  const w: Watch = { methods: new Set(), failed: [], errors: [] }
+  const w: Watch = { methods: new Set(), failed: [], errors: [], accessChanging: false }
   page.on('request', (r) => {
     if (new URL(r.url()).pathname !== '/rpc') return
     const method = (r.postDataJSON() as { method?: string } | null)?.method
@@ -44,7 +48,8 @@ function watch(page: Page): Watch {
   })
   page.on('response', (r) => {
     const path = new URL(r.url()).pathname
-    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+    const retired = r.status() === 410 && path === '/rpc' && w.accessChanging
+    if (r.status() >= 400 && path !== '/favicon.ico' && !retired) w.failed.push(`${r.status()} ${path}`)
   })
   page.on('pageerror', (e) => w.errors.push(e.message))
   return w
@@ -278,10 +283,12 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await editor.locator('select').selectOption('picked')
     await editor.getByRole('group', { name: 'Canais', exact: true }).getByRole('checkbox', { name: /^#/ }).check()
     const saveSelection = async (): Promise<void> => {
+      memberWatch.accessChanging = true
       const refreshed = member.waitForEvent('domcontentloaded')
       await editor.getByRole('button', { name: 'Salvar' }).click()
       await editor.waitFor({ state: 'hidden' })
       await refreshed
+      memberWatch.accessChanging = false
       await member.locator(FIELD).waitFor()
     }
     await saveSelection()

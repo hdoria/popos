@@ -6,6 +6,21 @@ import { Icon } from './ui'
 const openModals: object[] = []
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
+// Closing plays the opening back, quicker (transitions.dev modal: open --duration-fast, close
+// --duration-quick, both from --scale-large): the card shrinks a little as the shade fades, and the
+// window goes once it has. Where nothing can animate (reduced motion, a DOM without animate) it
+// goes at once. Inert meanwhile, so a second click or Esc doesn't close what's behind it.
+function closeAnimated(shade: HTMLElement | null, done: () => void): void {
+  if (!shade?.animate) return done()
+  if (shade.hasAttribute('inert')) return
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return done()
+  shade.setAttribute('inert', '')
+  const css = getComputedStyle(shade)
+  const timing = { duration: parseFloat(css.getPropertyValue('--duration-quick')) || 150, easing: css.getPropertyValue('--ease-smooth-out').trim() || 'ease-out', fill: 'forwards' as const }
+  shade.firstElementChild?.animate({ transform: `scale(${css.getPropertyValue('--scale-large').trim() || 0.96})` }, timing)
+  shade.animate({ opacity: 0 }, timing).finished.then(done, done)
+}
+
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
 // that draws its own heading (a routine, a skill). `actions`: buttons beside the close one.
 export function Modal({ title, onClose, children, className, variant = 'dialog', actions }: {
@@ -17,12 +32,15 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
   actions?: ReactNode
 }): ReactNode {
   const card = useRef<HTMLDivElement>(null)
+  const shade = useRef<HTMLDivElement>(null)
+  const open = useRef(true)
   const close = useRef(onClose)
-  close.current = onClose
+  close.current = (): void => closeAnimated(shade.current, () => open.current && onClose())
   // What had the focus before a field inside took it (autoFocus runs before the effect below).
   const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
   useEffect(() => {
     const me = {}
+    open.current = true
     openModals.push(me)
     const before = document.activeElement as HTMLElement | null
     const taken = !!card.current?.contains(before)
@@ -33,6 +51,10 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
       // Esc with a select's menu open closes just the menu (it's in a portal, outside the card).
       // …and the same for an open level's menu (AccessPill), which closes itself.
       if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) return
+      // An agent's look open in the dialog closes first, wherever the focus is: Safari gives none to a clicked button.
+      if (e.key === 'Escape' && card.current?.querySelector('.agent-look-open')) {
+        return
+      }
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
         e.preventDefault()
@@ -49,20 +71,21 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
     window.addEventListener('keydown', keys, true)
     return () => {
       window.removeEventListener('keydown', keys, true)
+      open.current = false
       openModals.splice(openModals.indexOf(me), 1)
       if (!taken) return void (before?.isConnected && before.focus())
       if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus()
     }
   }, [])
   return (
-    <div className="modal" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal" ref={shade} onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
       <div className={`${variant === 'form' ? 'form-modal' : 'modal__card'} ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={title} ref={card}>
         {variant === 'dialog' && (
           <header className="modal__head">
             <strong>{title}</strong>
             <div className="modal__actions">
               {actions}
-              <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} onClick={onClose}>
+              <button className="icon-btn icon-btn--sm" title={L('ui.modal.close')} onClick={() => close.current()}>
                 <Icon name="x" size={14} />
               </button>
             </div>

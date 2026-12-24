@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 
 import {
   ACCOUNT_NAME,
+  ofCompany,
   PLAN_PROVIDERS,
   PLANS,
   SIGN_IN_CODE,
@@ -18,6 +19,7 @@ import type {
   AiAccount,
   AiSignIn,
   PlanProvider,
+  SignInFailure,
 } from "../../../shared/ai-accounts";
 import { AI_CATALOG } from "../../../shared/ai-providers";
 import type { KeyProvider } from "../../../shared/ai-providers";
@@ -93,18 +95,22 @@ const failed = (e: unknown): void => {
   toast(message(e));
 };
 
-const connected = (): void => {
-  toast(L("ui.aiAccounts.connected"), undefined, "ok");
+const connected = (a?: Parameters<typeof ofCompany>[0]): void => {
+  const more =
+    a !== undefined && ofCompany(a) ? ` ${L("ui.aiAccounts.company")}` : "";
+  toast(`${L("ui.aiAccounts.connected")}${more}`, undefined, "ok");
 };
 
-const reasonOf = (
-  reason: "missing" | "refused" | "expired",
-  provider: PlanProvider
-): string =>
+const reasonOf = (reason: SignInFailure, provider: PlanProvider): string =>
   ({
     expired: L("ui.aiAccounts.expired"),
+    declined: L("ui.aiAccounts.declined", {
+      company: AI_CATALOG[provider].name,
+    }),
+    managed: L("ui.aiAccounts.managed"),
     missing: L("ui.aiAccounts.missing", { program: PLANS[provider].program }),
     refused: L("ui.aiAccounts.refused"),
+    unsure: L("ui.aiAccounts.unsure"),
   })[reason];
 
 // The names to try, in order. Names are the installation's, so someone else's
@@ -719,6 +725,7 @@ export function AiAccountDialog({
     }
   };
   const finish = async (
+    provider: PlanProvider,
     id: string,
     attempt: string,
     code: string
@@ -726,9 +733,9 @@ export function AiAccountDialog({
     const mine = making.current;
     setFinishing(true);
     try {
-      await call("finishAiAccount", { attempt, code, id });
+      const signed = await call("finishAiAccount", { attempt, code, id });
       if (making.current === mine) {
-        connected();
+        connected({ provider, ...signed });
         onClose();
       }
     } catch (error) {
@@ -793,7 +800,7 @@ export function AiAccountDialog({
           finishing={finishing}
           foot={foot}
           onCode={(id, attempt, code) => {
-            finish(id, attempt, code).catch(failed);
+            finish(step.provider, id, attempt, code).catch(failed);
           }}
           provider={step.provider}
           retrying={retrying}

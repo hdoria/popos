@@ -70,8 +70,8 @@ describe('a new version in Leve', () => {
     expect(card()).toBeNull()
 
     await update({ version: '0.3.2', status: 'ready', next: '0.3.3' })
-    expect(card()!.textContent).toContain('Tucano 0.3.3 pronto')
-    expect(card()!.querySelector('a')!.getAttribute('href')).toBe('https://github.com/eduwxyz/tucano/releases/tag/v0.3.3')
+    expect(card()!.textContent).toContain('PopOS 0.3.3 pronto')
+    expect(card()!.querySelector('a')!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/tag/v0.3.3')
     await act(async () => void button('Reiniciar', card()!)!.dispatchEvent(new window.Event('click', { bubbles: true })))
     expect(installUpdate).toHaveBeenCalledOnce()
   })
@@ -95,7 +95,7 @@ describe('a new version in Leve', () => {
     as([renata, julia])
     await render(<LeveSettings />)
     await update({ version: '0.3.2', status: 'ready', next: '0.3.3' })
-    expect(versionRow()!.textContent).toContain('O Tucano 0.3.3 está pronto')
+    expect(versionRow()!.textContent).toContain('O PopOS 0.3.3 está pronto')
     expect(button('Reiniciar', versionRow()!)).toBeDefined()
   })
 
@@ -104,7 +104,7 @@ describe('a new version in Leve', () => {
     await update({ version: '0.3.2', status: 'error', errorKind: 'other' })
     expect(versionRow()!.textContent).toContain('Baixe a versão nova em Releases')
     const link = [...versionRow()!.querySelectorAll('a')].find((a) => a.textContent === 'Baixar')
-    expect(link!.getAttribute('href')).toBe('https://github.com/eduwxyz/tucano/releases/latest')
+    expect(link!.getAttribute('href')).toBe('https://github.com/hdoria/popos/releases/latest')
     expect(button('Procurar', versionRow()!)).toBeUndefined()
   })
 
@@ -112,6 +112,6 @@ describe('a new version in Leve', () => {
     as([renata], { settings: { ...real.getState().settings, viewMode: 'leve', seenVersion: '0.3.1' } as Settings })
     await render(<LeveApp />)
     await update({ version: '0.3.2', status: 'idle' })
-    expect(document.querySelector('.whats-new')!.textContent).toContain('Novidades do Tucano 0.3.2')
+    expect(document.querySelector('.whats-new')!.textContent).toContain('Novidades do PopOS 0.3.2')
   })
 })

@@ -11,6 +11,12 @@ import type { State } from '../src/renderer/src/store'
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: true }) })
 Object.assign(document, { oninput: null })
+// What an open menu asks of a browser.
+class Watcher {
+  observe = vi.fn<() => void>()
+  disconnect = vi.fn<() => void>()
+}
+Object.assign(globalThis, { ResizeObserver: Watcher, requestAnimationFrame: vi.fn<() => number>(), cancelAnimationFrame: vi.fn<() => void>() })
 vi.mock('open-bot-avatar/dom', () => ({ mountAvatar: () => new Proxy({}, { get: () => () => {} }) }))
 
 let fake: State
@@ -137,5 +143,33 @@ describe('the routines page', () => {
     await act(async () => root.render(<RoutinesPage />))
     expect(button(/^Lista$/).getAttribute('aria-checked')).toBe('true')
     await click(button(/^Semana$/))
+  })
+
+  // Opened from the agent's page: the filter comes set, and has to be there to undo.
+  it.each([false, true])('offers to clear the filter it opened with, even for an agent with no routine (the other archived: %s)', async (archived) => {
+    const bright = (): number => document.querySelectorAll('.cal__ev:not(.is-dim)').length
+    fake = { ...fake, agents: [{ ...lia, archived }, { ...lia, handle: 'nina', id: 'a2', name: 'Nina' }] }
+    await act(async () => {
+      root.render(<RoutinesPage agent="a2" />)
+      await Promise.resolve()
+    })
+    expect(bright()).toBe(0)
+    await click(button(/^Nina/u))
+    const every = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === 'Todos os agentes')
+    expect(every).toBeDefined()
+    if (every) {
+      await click(every)
+    }
+    expect(bright()).toBeGreaterThan(0)
+  })
+
+  it('opens on every agent when the one given is archived', async () => {
+    fake = { ...fake, agents: [lia, { ...lia, archived: true, handle: 'nina', id: 'a2', name: 'Nina' }] }
+    await act(async () => {
+      root.render(<RoutinesPage agent="a2" />)
+      await Promise.resolve()
+    })
+    expect(document.querySelectorAll('.cal__ev:not(.is-dim)').length).toBeGreaterThan(0)
+    expect(document.querySelector('.rt-agent')).toBeNull()
   })
 })

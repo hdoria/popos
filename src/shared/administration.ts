@@ -55,6 +55,10 @@ export type RefusalCode =
   | 'invalid' // what was asked makes no sense (an unknown permission, roles for an admin…)
   | 'name-taken'
   | 'name-long'
+  // Not an address people can sign in with.
+  | 'email-invalid'
+  // Someone here signs in with it already.
+  | 'email-taken'
   | 'limit'
   | 'changed' // what was edited changed since whoever edits it read it
 
@@ -126,6 +130,8 @@ export interface PendingInvite {
   id: string
   role: Exclude<Role, 'owner'>
   name?: string
+  // Whoever reads it accepts the invite with a code.
+  email?: string
   about: string
   createdBy: string
   createdAt: number
@@ -148,6 +154,7 @@ export const AUDIT_KINDS = [
   'person.left',
   'person.purged',
   'person.renamed',
+  'person.email',
   'person.access',
   'person.role',
   'person.roles',

@@ -103,9 +103,9 @@ export async function desktop(cwd, { channels, messages = [], since = {}, calls,
         // Pair once, before the timed launches. The app restores the open server on each restart.
         if (!paired) {
           const connect = await app.firstWindow()
-          await connect.waitForURL('tucano://desktop/connect')
+          await connect.waitForURL('popos://desktop/connect')
           await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
-          const link = 'tucano://connect?url=' + encodeURIComponent(origin) + '&token=' + token
+          const link = 'popos://connect?url=' + encodeURIComponent(origin) + '&token=' + token
           const { result } = await connect.evaluate(link => window.tucanoConnect.pair(link), link)
           assert.equal(result, 'paired', 'Pairing failed. On Linux start a disposable Secret Service keyring.')
           paired = true

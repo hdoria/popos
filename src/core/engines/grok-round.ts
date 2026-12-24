@@ -25,7 +25,9 @@ export const PROMPT = "prompt.json";
 
 export const roundArgs = (round: PlanRound, home: string): string[] => [
   "--no-auto-update",
-  ..."--output-format streaming-messages-json".split(" "),
+  ..."--output-format streaming-messages-json --include-partial-messages".split(
+    " "
+  ),
   "--model",
   round.model,
   ..."--reasoning-effort low".split(" "),
@@ -54,6 +56,11 @@ export const MACHINE = [
   "/etc/grok/requirements.toml",
 ];
 
+// It looks at the account, renews a sign-in near its end, says whether anyone
+// is signed in and the models it has, and leaves.
+export const LOOK = ["models"];
+export const isSignedIn = (said: string): boolean =>
+  /^You are logged in /mu.test(said);
 export const SIGN_IN = ["login", "--device-auth"];
 export const SIGN_OUT = ["logout"];
 
@@ -69,7 +76,6 @@ export const grokEnvironment = (o: {
   GROK_DISABLE_AUTOUPDATER: "1",
   GROK_DISABLE_EXPERIMENTS: "1",
   GROK_HOME: o.home,
-  GROK_MANAGED_CONFIG: "0",
   GROK_MAX_RETRIES: "0",
   GROK_MEMORY: "0",
   GROK_PROMPT_SUGGESTIONS: "0",
@@ -144,12 +150,39 @@ const OPEN = "${";
 const literal = (text: string): string =>
   text.replaceAll(OPEN, `${OPEN}{ "${OPEN}" }}`);
 
+type Part = { type: "image"; data: string; mimeType: string } | string;
+
+const partsOf = (round: PlanRound): Part[] =>
+  roundParts<Part>(round, {
+    file: (f) => ({
+      data: f.data.toString("base64"),
+      mimeType: f.mime,
+      type: "image",
+    }),
+    text: (text) => text,
+  });
+
+// Grok puts in the request the file an "@path" names, so no at sign goes in
+// the message. What stands for it is nowhere in the round, so that where the
+// model repeats it, it can only be an at sign.
+export const standIn = (round: PlanRound): string => {
+  const said = [
+    systemOf(round),
+    JSON.stringify(round.tools),
+    ...partsOf(round).filter((p) => typeof p === "string"),
+  ].join("\n");
+  let mark = "⟨at⟩";
+  for (let n = 1; said.includes(mark); n += 1) {
+    mark = `⟨at${n}⟩`;
+  }
+  return mark;
+};
+
 export const agentFile = (round: PlanRound): string => {
   const pictures = round.turns.some((t) => (t.files ?? []).length > 0);
   const body = [
     systemOf(round),
-    // roundPrompt writes it so.
-    String.raw`In the user message, \u0040 stands for the at sign.`,
+    `In the user message, ${standIn(round)} stands for the at sign. Write the at sign itself.`,
     ...(pictures ? [PICTURES] : []),
     ...(round.tools.length === 0
       ? []
@@ -175,23 +208,12 @@ ${literal(body)}
 `;
 };
 
-type Part = { type: "image"; data: string; mimeType: string } | string;
-
-// Grok puts in the request the file an "@path" names, so no at sign is left:
-// JSON has another way to write it, and every message is JSON.
 export const roundPrompt = (round: PlanRound): string => {
-  const parts = roundParts<Part>(round, {
-    file: (f) => ({
-      data: f.data.toString("base64"),
-      mimeType: f.mime,
-      type: "image",
-    }),
-    text: (text) => text,
-  });
+  const parts = partsOf(round);
   const text = parts
     .filter((p) => typeof p === "string")
     .join("\n")
-    .replaceAll("@", String.raw`\u0040`);
+    .replaceAll("@", standIn(round));
   return JSON.stringify([
     { text, type: "text" },
     ...parts.filter((p) => typeof p !== "string"),
@@ -204,15 +226,25 @@ const ENDS: Readonly<Record<string, "completed" | "cut">> = {
   tool_use: "completed",
 };
 
+// The words the published Grok has for a plan that is spent: its own messages,
+// and those it knows the service's by.
+const LIMIT =
+  /\b(?:credit|rate|spending|usage|weekly)[ -]limit\b|spending cap\b|out of credits|too many requests|insufficient_quota|(?:balance|resource|resource has been|usage)[ _-]exhausted/iu;
+
 // Its errors are words for a person at a terminal, with the service's own
-// inside. Only a full plan comes with no word of Grok's around the service's.
+// inside. It gives what a 429 says with no status, so one in words that are
+// not known here is no limit either: it says nothing of the plan.
 function failureOf(error: string): PlanFailure {
   if (error.startsWith("Not signed in")) {
     return "signed-out";
   }
   const status = Number(/(?<="http_status": )\d{3}\b/u.exec(error)?.[0]);
   if (status === 401) {
-    return "signed-out";
+    // It tried to renew the sign-in and could not just now. It says so, and
+    // keeps it.
+    return error.includes("Authentication is temporarily unavailable")
+      ? "unavailable"
+      : "signed-out";
   }
   if (status >= 400 && status < 500) {
     return status === 429 ? "limit" : "rejected";
@@ -220,23 +252,23 @@ function failureOf(error: string): PlanFailure {
   if (error.includes("unknown model id")) {
     return "rejected";
   }
-  return /^(?:Internal error|Couldn't|Model is temporarily overloaded)/u.test(
-    error
-  )
-    ? "unavailable"
-    : "limit";
+  return LIMIT.test(error) ? "limit" : "unavailable";
 }
 
 const names = (v: unknown): unknown[] => (Array.isArray(v) ? v : [undefined]);
 
 // Reads the output a line at a time; what `line` gives ends the call.
 export class GrokOutput {
+  private readonly at: string;
   private readonly offered: ReadonlySet<string>;
   private started = false;
   private tokens = 0;
+  // The model has begun, and isn't asked again before it ends.
+  answering = false;
 
-  constructor(tools: readonly { name: string }[]) {
-    this.offered = new Set(tools.map((t) => PREFIX + t.name));
+  constructor(round: PlanRound) {
+    this.at = standIn(round);
+    this.offered = new Set(round.tools.map((t) => PREFIX + t.name));
   }
 
   line(line: string): PlanAnswer | undefined {
@@ -247,6 +279,11 @@ export class GrokOutput {
     switch (event.type) {
       case "system": {
         return event.subtype === "init" ? this.opened(event) : undefined;
+      }
+      case "stream_event": {
+        this.answering =
+          isRecord(event.event) && event.event.type !== "message_stop";
+        return undefined;
       }
       case "assistant": {
         return isRecord(event.message)
@@ -321,18 +358,23 @@ export class GrokOutput {
         const input = b.name === USE && isRecord(b.input) ? b.input : {};
         const name = String(input.tool_name ?? b.name);
         return {
-          arguments: JSON.stringify(input.tool_input ?? {}),
+          arguments: this.whole(JSON.stringify(input.tool_input ?? {})),
           id: String(b.id),
           name: name.startsWith(PREFIX) ? name.slice(PREFIX.length) : name,
         };
       }),
       end,
       ok: true,
-      text: blocks
-        .map((b) => (b.type === "text" ? String(b.text) : ""))
-        .join(""),
+      text: this.whole(
+        blocks.map((b) => (b.type === "text" ? String(b.text) : "")).join("")
+      ),
       ...this.spent(),
     };
+  }
+
+  // With its at signs, where the model repeated what stands for them.
+  private whole(text: string): string {
+    return text.replaceAll(this.at, "@");
   }
 
   private failed(reason: PlanFailure): PlanAnswer {

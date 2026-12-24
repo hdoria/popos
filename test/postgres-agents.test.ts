@@ -178,7 +178,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
 
     expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Other', handle: 'helper-bot' }))).toBe('name-taken')
     expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Bad', handle: '@@ nope' }))).toBe('invalid')
-    expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Long', instructions: 'x'.repeat(4001) }))).toBe('too-long')
+    expect(await refusal(s.agents.create(FIXTURE.owner, { name: 'Long', instructions: 'x'.repeat(AGENT_LIMITS.instructions + 1) }))).toBe('too-long')
     expect(await refusal(s.agents.update(FIXTURE.owner, 'no-such-agent', { name: 'X' }))).toBe('not-found')
     // The activity log keeps ids and fields, never instructions.
     const audit = (await s.admin.audit(FIXTURE.owner)).filter((event) => event.target === helper.id)
@@ -427,7 +427,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     const fake = fakeService((call) => `Answer to: ${lastAsk(call)}`)
     const s = await server(alpha, { service: fake.service })
     const ana = await newcomer(s)
-    const agent = await s.agents.create(FIXTURE.owner, { name: 'Desk', handle: 'desk', instructions: SECRET_INSTRUCTIONS })
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Desk', handle: 'desk', role: 'Answers suppliers', instructions: SECRET_INSTRUCTIONS })
     await s.chat.sendMessage({ id: FIXTURE.owner }, { conversationId: FIXTURE.general, text: 'general chatter nobody sent to an agent' })
 
     const dm = await s.agents.openDm(ana, agent.id)
@@ -443,7 +443,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(call.body).toMatchObject({ model: 'gpt-5.4-mini', store: false, max_output_tokens: 1024 })
     // A channel proposal and a question in her DM, offered strict and at most one call at a time: nothing runs it.
     expect(call.body).toMatchObject({ tools: [{ type: 'function', name: 'create_channel', strict: true }, { type: 'function', name: 'ask_question', strict: true }], tool_choice: 'auto', parallel_tool_calls: false })
-    expect(call.body.instructions).toContain(SECRET_INSTRUCTIONS)
+    expect(call.body.instructions).toContain(`Your role: Answers suppliers\n\n${SECRET_INSTRUCTIONS}`)
     expect(call.body.input).toEqual([{ role: 'user', content: 'my private question' }])
     expect(allSent(call)).not.toContain('general chatter')
 

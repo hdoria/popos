@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { clampPanelWidth, clampSidebarWidth, PANEL_MIN, readPanelWidth, readSidebarWidth, savePanelWidth, saveSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from '../sidebar-size'
+import { clampPanelWidth, clampSidebarWidth, PANEL_MIN, RAIL_WIDTH, readPanelWidth, readSidebarWidth, savePanelWidth, saveSidebarWidth, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN } from '../sidebar-size'
 
 // A drag that listens on the window, so it goes on if the edge itself is redrawn in the middle (a
 // panel is, while a reply streams in), and over a page inside a panel (styles.css turns the
@@ -26,22 +26,26 @@ function drag(e: PointerEvent<HTMLDivElement>, at: (x: number) => number, show: 
   window.addEventListener('pointercancel', end)
 }
 
+// From the stylesheet, which makes it wider on a touch screen (rail.css).
+const railWidth = (): number => Number(getComputedStyle(document.documentElement).getPropertyValue('--rail-w').replace('px', '')) || RAIL_WIDTH
+const fitWidth = (width: number): number => clampSidebarWidth(width, window.innerWidth, railWidth())
+
 // The edge between the sidebar and the page: drag it to make the sidebar wider or narrower, double
 // click to go back to the default, or use the arrow keys with it focused. The width goes on the
 // app as --sidebar-w (styles.css), so the grid follows while it's dragged.
 export function SidebarResize(): ReactNode {
   const [width, setWidth] = useState<number | null>(() => readSidebarWidth(localStorage))
   const [dragging, setDragging] = useState(false)
-  const shown = clampSidebarWidth(width ?? SIDEBAR_DEFAULT, window.innerWidth)
+  const shown = fitWidth(width ?? SIDEBAR_DEFAULT)
 
   useEffect(() => {
     const root = document.documentElement
     if (width === null) root.style.removeProperty('--sidebar-w')
-    else root.style.setProperty('--sidebar-w', `${clampSidebarWidth(width, window.innerWidth)}px`)
+    else root.style.setProperty('--sidebar-w', `${fitWidth(width)}px`)
   }, [width])
   // A smaller window can't keep a sidebar that takes most of it.
   useEffect(() => {
-    const fit = (): void => setWidth((w) => (w === null ? w : clampSidebarWidth(w, window.innerWidth)))
+    const fit = (): void => setWidth((w) => (w === null ? w : fitWidth(w)))
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
   }, [])
@@ -52,12 +56,12 @@ export function SidebarResize(): ReactNode {
   }
   const down = (e: PointerEvent<HTMLDivElement>): void => {
     setDragging(true)
-    drag(e, (x) => clampSidebarWidth(x, window.innerWidth), setWidth, (w) => (setDragging(false), keep(w)))
+    drag(e, (x) => fitWidth(x - railWidth()), setWidth, (w) => (setDragging(false), keep(w)))
   }
   const key = (e: KeyboardEvent<HTMLDivElement>): void => {
     const step = e.shiftKey ? 48 : 16
-    if (e.key === 'ArrowLeft') keep(clampSidebarWidth(shown - step, window.innerWidth))
-    else if (e.key === 'ArrowRight') keep(clampSidebarWidth(shown + step, window.innerWidth))
+    if (e.key === 'ArrowLeft') keep(fitWidth(shown - step))
+    else if (e.key === 'ArrowRight') keep(fitWidth(shown + step))
     else if (e.key === 'Home') keep(null)
     else return
     e.preventDefault()

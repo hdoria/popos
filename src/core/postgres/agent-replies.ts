@@ -90,7 +90,7 @@ import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
-import type { AiServices, AiSource, AskedBy } from './ai-services'
+import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
@@ -128,9 +128,16 @@ interface Reading {
   startedAt?: number
   // What was to go may no longer, seen while it waited for its turn.
   revoked?: boolean
+  // Or what the agent answers through is another now, or none: why it ends.
+  moved?: Unanswered | 'interrupted'
   // The provider, model and account of the first round: only they can read back what they wrote.
   answers?: string
 }
+
+// What a routine asks was written by whoever saved it last, not by whoever runs it.
+const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
+
+const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
 interface ReplyRow {
   id: string
@@ -579,14 +586,12 @@ export class AgentReplies implements ChatAgents {
       if (!a) return undefined
       const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
       if (open?.status !== 'running' || this.stopped || call.signal.aborted) return 'ended' as const
-      // What a routine asks was written by whoever saved it last, not by whoever runs it.
-      const askedBy: AskedBy = a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
-      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy)
+      const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
       if (typeof service === 'string') {
         return service
       }
       // Chosen anew while it was reading: another model can't go on from here, and starting over would bill twice.
-      const answers = `${service.provider} ${service.model} ${service.account}`
+      const answers = answersOf(service)
       if (state.answers !== undefined && state.answers !== answers) {
         return 'interrupted' as const
       }
@@ -652,6 +657,11 @@ export class AgentReplies implements ChatAgents {
         if (!a) {
           return false
         }
+        const service = await this.services.resolve(drizzleOn(c), a.agent.ai ?? null, askedBy(a))
+        if (typeof service === 'string' || answersOf(service) !== state.answers) {
+          state.moved = typeof service === 'string' ? service : 'interrupted'
+          return false
+        }
         const notes = state.notes && await notesForReply(c, a.person.id, state.contextAt, state.notes)
         if (state.notes && !notes) {
           return false
@@ -665,7 +675,7 @@ export class AgentReplies implements ChatAgents {
           && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
           && await stillGranted(c, a, state.uses)
       })
-      state.revoked = !stands && !call.signal.aborted
+      state.revoked = !stands && state.moved === undefined && !call.signal.aborted
       return stands
     } catch {
       return false
@@ -766,6 +776,11 @@ export class AgentReplies implements ChatAgents {
       if (state.revoked === true) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.end(row, 'refused', 'revoked')
+        return
+      }
+      if (state.moved !== undefined) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await this.fail(row, state.moved)
         return
       }
       if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
@@ -965,7 +980,7 @@ export class AgentReplies implements ChatAgents {
     const task = follow.length
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.instructions].filter(Boolean).join('\n\n')
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions].filter(Boolean).join('\n\n')
     return { instructions, input, ...(background ? { background: { role: 'user', text: background.text } } : {}), sent: background?.sent ?? [] }
   }
 

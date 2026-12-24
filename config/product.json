@@ -1,6 +1,7 @@
 {
   "displayName": "PopOS",
   "shortName": "PopOS",
+  "server": "",
   "icons": {
     "app": "build/icon.png",
     "web": "src/renderer/public/apple-touch-icon.png",

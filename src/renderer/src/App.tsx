@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
+import { MyEmailNotice } from './components/MyEmail'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, peoplePageServed, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
@@ -43,6 +44,10 @@ const ReportPage = lazy(() => import('./components/Report').then((m) => ({ defau
 const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ default: m.SkillsPage })))
 const MemoryPage = lazy(() => import('./components/Memory').then((m) => ({ default: m.MemoryPage })))
 const DocumentsView = lazy(() => import('./components/docs/Documents').then((m) => ({ default: m.DocumentsView })))
+const PostgresAgentPage = lazy(async () => {
+  const page = await import('./components/PostgresAgentPage')
+  return { default: page.PostgresAgentPage }
+})
 const PeopleRolesPage = lazy(() => import('./components/PeopleRoles').then((m) => ({ default: m.PeopleRolesPage })))
 
 export function App(): ReactNode {
@@ -204,9 +209,10 @@ export function App(): ReactNode {
         {view.kind !== 'conversation' && <DesktopCornerControls />}
         {!layout.focus && <HolidayLights />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
+        {onPostgres() && serves('myEmail') && <MyEmailNotice />}
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
-          {view.kind === 'agent' && <AgentPage key={view.id} id={view.id} />}
+          {view.kind === 'agent' && (onPostgres() ? <PostgresAgentPage key={view.id} id={view.id} /> : <AgentPage key={view.id} id={view.id} />)}
           {view.kind === 'new-agent' && <AgentPage key={view.fromMessage ?? 'new'} draft={view.draft} fromMessage={view.fromMessage} />}
           {view.kind === 'approvals' && <ApprovalsPage />}
           {view.kind === 'connectors' && <ConnectorsPage />}
@@ -216,9 +222,9 @@ export function App(): ReactNode {
             <Hub tab={tab}>
               {tab === 'memory' && <MemoryPage />}
               {tab === 'wiki' && <WikiView />}
-              {tab === 'skills' && <SkillsPage />}
+              {tab === 'skills' && <SkillsPage {...(view.kind === 'skills' && view.id !== undefined ? { id: view.id } : {})} />}
               {tab === 'documents' && <DocumentsView />}
-              {tab === 'routines' && <RoutinesPage />}
+              {tab === 'routines' && <RoutinesPage {...(view.kind === 'routines' && view.agent !== undefined ? { agent: view.agent } : {})} />}
               {tab === 'report' && <ReportPage />}
               {tab === 'usage' && <UsagePage />}
             </Hub>

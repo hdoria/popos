@@ -17,11 +17,9 @@ O Tuca fica no topo da barra lateral. Ele recebe os seus pedidos e passa cada um
 Várias mudanças pedidas juntas chegam num grupo (**1 de 5**), com **Desfazer tudo**. **Nova conversa** começa outra e mantém as anteriores, em **Conversas**.
 
 ## A barra lateral
-- **Aprovações** (Approvals), **Memória** (Memory), **Wiki**, **Rotinas** (Routines), **Skills** e **Boletim** (Report).
-- **Loja** (Store): agentes e times prontos pra adicionar (veja **loja**).
-- **Canais** (Channels), **Mensagens diretas** (Direct messages) e **Agentes** (Agents). Agentes arquivados ficam em **Arquivados**, no fim da lista.
-- No pé: **Uso e limites** (Usage and limits), **Conectores** (Connectors) e **Configurações** (Settings).
-- No topo, o nome do workspace (troca de workspace) e o botão de pausar tudo.
+- Na coluna de ícones: **Aprovações** (Approvals), **Quadro** (Board), **Conhecimento** (Knowledge), **Operação** (Operations) e **Loja** (Store, veja **loja**); no pé, **Configurações** (Settings). Ponteiro em cima mostra o nome; botão direito, **Tirar da barra**.
+- Na lista ao lado: **Canais** (Channels), **Pessoas** (People) e **Agentes** (Agents), com os **Arquivados** no fim; no pé, **Conectores** (Connectors) e **Cofre** (Vault).
+- No topo, o nome do workspace: trocar de workspace e pausar tudo.
 - ⌘K (Ctrl+K fora do Mac) abre **Ir pra um canal, agente ou tela…**.
 
 ## Configurações

@@ -1,12 +1,17 @@
 // The product's own manifest (config/product.json): the name people see when no server says
 // otherwise, its icons and the project it builds on. Renaming the product is one edit there.
-// Nothing technical comes from here: the app's id, its data folders, the keychain service, the
-// cookie, the link scheme and the update channel stay as they are whatever the name says.
+// Nothing technical comes from here: the app's id, its data folder, its keychain entry and its link
+// scheme are config/identity.json's (identity.ts), and with the cookie and the update channel they
+// stay as they are whatever the name says.
 import manifest from '../../config/product.json' with { type: 'json' }
+import { safeOrigin } from './server-address'
 
 export interface ProductManifest {
   displayName: string
   shortName: string
+  // The server the desktop app opens on (https://popos.example.com); empty, and the app asks for one. A build for
+  // one company sets it here or with POPOS_SERVER (docs/desktop-client.md).
+  server: string
   // Paths from the repository's root. `web` and `favicon` live in src/renderer/public, so the web
   // build carries them under their own file name.
   icons: { app: string; web: string; favicon: string }
@@ -38,12 +43,17 @@ const ICON = /^[a-z0-9_./-]+\.(png|icns)$/
 export function parseProduct(raw: unknown): ProductManifest {
   const problems: string[] = []
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const known = new Set(['displayName', 'shortName', 'icons', 'basedOn'])
+  const known = new Set(['displayName', 'shortName', 'server', 'icons', 'basedOn'])
   for (const key of Object.keys(o)) if (!known.has(key)) problems.push(`${key} is not a field of the product manifest`)
   const name = displayNameProblem(o['displayName'], 'displayName', 40)
   if (name) problems.push(name)
   const short = displayNameProblem(o['shortName'], 'shortName', 12)
   if (short) problems.push(short)
+  const { server = '' } = o
+  const isAddress = typeof server === 'string' && (server === '' || safeOrigin(server) === server)
+  if (!isAddress) {
+    problems.push('server must be empty or an address like https://popos.example.com, with nothing after it')
+  }
   const icons = (o['icons'] ?? {}) as Record<string, unknown>
   for (const key of ['app', 'web', 'favicon'] as const) {
     const path = icons[key]
@@ -57,6 +67,7 @@ export function parseProduct(raw: unknown): ProductManifest {
   return {
     displayName: o['displayName'] as string,
     shortName: o['shortName'] as string,
+    server: typeof server === 'string' ? server : '',
     icons: { app: icons['app'] as string, web: icons['web'] as string, favicon: icons['favicon'] as string },
     basedOn: { name: based['name'] as string, license: based['license'] as string, url: based['url'] as string }
   }

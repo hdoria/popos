@@ -24,6 +24,12 @@ import { reconcileRestored, type ReconcileInput } from './reconcile'
 import { PostgresChatPages } from './postgres-chat'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
+import { mailConfig } from './mail-config'
+import { startEmails } from './emails'
+import type { Emails } from './emails'
+import { serveMyEmail } from './postgres-my-email'
+import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
+import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
 import { serveWiki } from './postgres-wiki'
@@ -37,7 +43,7 @@ import { serveTasks } from './postgres-tasks'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { answerServer } from '../core/postgres/server-messages'
-import { planAccounts } from '../core/postgres/ai-accounts'
+import { openAccounts } from '../core/postgres/ai-accounts'
 import { PostgresAiConnections } from '../core/postgres/ai-connections'
 import { PlanAccounts, processLimits } from '../core/engines/plan-accounts'
 import { claudeProgram } from '../core/engines/claude-program'
@@ -52,7 +58,8 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
-import { type PairingLink, pairingLink } from '../shared/servers'
+import { TUCANO_SCHEME } from '../shared/identity'
+import { inviteLink, type PairingLink, pairingLink } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
@@ -132,10 +139,21 @@ const internal = (() => {
     return refuseToStart(error)
   }
 })()
+// The SMTP server that sends the sign-in codes (docs/server.md). None: nobody signs in by email here.
+const mail = (() => {
+  try {
+    return mailConfig(process.env)
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-// Before anything in them is read.
-ownAgain(realpathSync(dataDir))
-ownAgain(revocations)
+// Before the server reads anything in them. The commands below run beside a server that may be answering, whose
+// files are its own to open.
+if (!['pair', 'owner', 'reconcile'].includes(process.argv[2] ?? '')) {
+  ownAgain(realpathSync(dataDir))
+  ownAgain(revocations)
+}
 
 // A file only this user reads, made once: the server's key.
 function kept(name: string, make: () => string): string {
@@ -150,8 +168,9 @@ const publicUrl = (process.env['TUCANO_URL'] || `http://${host === '0.0.0.0' || 
 // One-time codes that sign a device in as a person (pair-codes.ts).
 const pairCodes = new PairCodes(join(dataDir, 'pair-codes.json'))
 
-// `server.js pair [minutes] [person]`: a one-time code for the owner, as the link the phone opens (or a QR
-// code of it) and as the browser's. Good once, for 10 minutes unless asked otherwise (up to a week). With a name
+// `server.js pair [minutes] [person]`: a one-time code for the owner, as the desktop app's link, the
+// browser's and the phone app's (a phone's Camera hands it only the scheme it registers, tucano://). The first one
+// used spends it. Good for 10 minutes unless asked otherwise (up to a week). With a name
 // or id, for that person: how the others come back after a restore, when no key opens anything (docs/backup.md).
 if (process.argv[2] === 'pair') {
   const minutes = askedMinutes(process.argv[3])
@@ -163,7 +182,7 @@ if (process.argv[2] === 'pair') {
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
   console.log(pairingLink({ origin: publicUrl, code }))
-  console.log(`${publicUrl}/?code=${code}`)
+  console.log(`${publicUrl}/?code=${code}\nOn a phone, in the Tucano app: ${pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME)}`)
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -197,6 +216,7 @@ let checkDatabase: () => Promise<unknown>
 let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
+let emails: Emails | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
 // failure of the database rejects, so the request says so (503) rather than guessing.
 function ask<T>(msg: Record<string, unknown>): Promise<T | undefined> {
@@ -286,7 +306,7 @@ const unavailable = (req: IncomingMessage, res: ServerResponse) => (e: unknown):
   if (!res.headersSent) res.writeHead(503, { ...BASE_HEADERS, 'retry-after': '5' }).end()
 }
 // What answers before sign-in: an invite's page and form, a pairing code, and signing in.
-const OPEN_PATHS = new Set(['/', '/index.html', '/join', '/pair'])
+const OPEN_PATHS = new Set(['/', '/index.html', '/join', '/pair', '/sign-in'])
 // One of the app's own files (its script, styles, pictures), as the page asks for them once signed in.
 function appFileAt(pathname: string): string | undefined {
   const name = decodedPath(pathname)
@@ -300,6 +320,23 @@ function pageLang(req: IncomingMessage, picked: unknown): Lang {
   if (isLang(picked)) return picked
   const first = String(req.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim()
   return first ? langOf(first) : lang()
+}
+
+const signInDoor = (): SignInDoor => ({ brand: brand.page, emails: emails?.signIn, langOf: pageLang })
+const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
+const opensPage = (req: IncomingMessage, url: URL): boolean =>
+  req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
+
+function signInAt(path: string, visit: Visit): boolean {
+  if (path !== '/sign-in') {
+    return false
+  }
+  if (visit.req.method === 'POST') {
+    signInPost(visit).catch(unavailable(visit.req, visit.res))
+  } else {
+    signInHello(visit)
+  }
+  return true
 }
 
 // A request it can't read (a scanner's, a broken client's) gets an answer, never the whole server.
@@ -322,14 +359,15 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
   }
   // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
-  if (serveBrand(brand, req, res, url)) return
+  // Signing in by email answers there too.
+  if (serveBrand(brand, req, res, url) || signInAt(url.pathname, { door: signInDoor(), ip, req, res })) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
   // No sign-in: the code is what counts, and a wrong one counts as a guess.
   if (url.pathname === '/pair' && req.method === 'POST') return void pairPost(pairDoor, req, res, ip).catch(unavailable(req, res))
   const offeredCode = url.searchParams.get('code')
-  if (offeredCode !== null && req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+  if (offeredCode !== null && req.method === 'GET' && isIndex(url.pathname)) {
     return void seePeople().then(() => pairLinkPage(pairDoor, req, res, ip, offeredCode), unavailable(req, res))
   }
   // An invite's page and its form come before signing in: they're how someone new gets a key. A
@@ -343,8 +381,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // removed person's key must stop opening at once. A ?token= link signs no one in: it counts as a guess.
   const lookup = (key: string) => ask<Person | { removed: true }>({ type: 'auth', key }).then((found) => (found && 'removed' in found ? { removed: true } : found ? { person: found } : undefined))
   void signIn({ cookie: cookieKey(req), offered: url.searchParams.get('token') ?? undefined, ip, doors, lookup })
-    .then((r) => {
+    .then(async (r) => {
       if (r.status === 'person') return signedIn(req, res, url, r.person)
+      // A browser opening the page gets the way in instead of a bare refusal, also from an address whose wrong keys wait.
+      if (opensPage(req, url)) {
+        await signInDoorPage({ door: signInDoor(), ip, req, res }, url.searchParams.get('lang'), r.status === 'removed')
+        return
+      }
       if (r.status === 'blocked') return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
       if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
@@ -370,7 +413,7 @@ async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL
   if (!info.role) doors.fail('join', ip)
   if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
   const pick = pageLang(req, url.searchParams.get('lang'))
-  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page })), info.role ? 200 : 410)
+  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code) })), info.role ? 200 : 410)
 }
 
 const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code })) ?? {}) : {})
@@ -395,7 +438,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   const again = async (error: string): Promise<void> => {
     await seePeople()
     const info = await inviteInfo(fields.code)
-    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
+    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, fields.code), error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
   if (!fields.name.trim()) {
     const error = inLang(pick, () => L('core.people.tellUsYourName'))
@@ -416,7 +459,7 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
 // asked for it, when it is for someone else.
 function pairing(personId: string, minutes?: number, by?: string): PairingLink {
   const { code, expiresAt } = pairCodes.make(personId, minutes, by)
-  return { code, link: pairingLink({ origin: publicUrl, code }), browser: `${publicUrl}/?code=${code}`, expiresAt }
+  return { code, link: pairingLink({ origin: publicUrl, code }), phone: pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME), browser: `${publicUrl}/?code=${code}`, expiresAt }
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
@@ -766,7 +809,7 @@ try {
     programs: { anthropic: claudeProgram(published('anthropic', cli)), openai: codexProgram(published('openai', cli)), xai: grokProgram(published('xai', cli)) },
     confine: landlock(join(dataDir, 'server.key'))
   })
-  await subscriptions.open(await planAccounts(pool))
+  await openAccounts(pool, subscriptions)
   const service = new PostgresAiConnections(pool, {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
@@ -788,6 +831,10 @@ try {
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   servePeople(postgresChat, pool, pairing, service.accounts)
+  if (mail) {
+    emails = startEmails(pool, { brand: product, installationId: database.installation.id, key, mail, people: postgresPeople, told: (personId) => postgresChat?.tell({ type: 'my_email' }, personId) })
+    serveMyEmail(postgresChat, emails.mine, product)
+  }
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
@@ -808,7 +855,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close()]).finally(() => whatsapp.stop())
+    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(() => whatsapp.stop())
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

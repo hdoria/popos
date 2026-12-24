@@ -4,6 +4,7 @@ import qrcode from 'qrcode-generator'
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { productName } from '../brand'
+import { PRODUCT } from '../../../shared/product'
 import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
 import {
@@ -309,8 +310,8 @@ function InviteBack({ person, owner, onDone }: { person: Person; owner: boolean;
 // A server's page in a browser, not in the desktop app (which has its own way back, openLending).
 export const inBrowser = (): boolean => windowless() && !window.tucano?.openLending
 
-// From a browser to this computer's Tucano app in one click: a one-time code of my own, as the
-// tucano://connect link the system hands to the app (Mac, Windows, Linux), which asks before connecting.
+// From a browser to this computer's desktop app in one click: a one-time code of my own, as the
+// popos://connect link the system hands to the app (Mac, Windows, Linux), which asks before connecting.
 // Without the app installed the browser does nothing, so the way by hand is said too.
 export function openInApp(): void {
   void fetch('./pair/new', { method: 'POST' })
@@ -318,7 +319,7 @@ export function openInApp(): void {
     .then((c) => {
       location.href = c.link
       toast(
-        L('ui.people.openingInTheTucanoAppIfIt')
+        L('ui.people.openingInTheTucanoAppIfIt', { app: PRODUCT.displayName })
       )
     })
     .catch(() => toast(L('ui.people.iCouldntMakeTheLinkForThe')))
@@ -328,7 +329,7 @@ export function OpenInAppButton({ primary }: { primary?: boolean }): ReactNode {
   if (!inBrowser()) return null
   return (
     <button className={`btn btn--sm${primary ? ' btn--primary' : ''}`} onClick={openInApp}>
-      <Icon name="laptop" size={13} /> {L('ui.people.openInTheTucanoApp')}
+      <Icon name="laptop" size={13} /> {L('ui.people.openInTheTucanoApp', { app: PRODUCT.displayName })}
     </button>
   )
 }
@@ -395,7 +396,7 @@ function PhoneCard(): ReactNode {
           </div>
         ) : (
           <div className="device-pair">
-            <Qr text={code.link} />
+            <Qr text={code.phone} />
             <div className="device-pair__text">
               <ol className="small steps-list">
                 <li>{L('ui.people.onTheIphoneOpenTheCamera')}</li>
@@ -405,7 +406,7 @@ function PhoneCard(): ReactNode {
                 {L('ui.people.goodOnceFor')} {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}.
               </p>
               <div className="device-pair__actions">
-                <button className="btn btn--sm btn--ghost" onClick={() => copy(code.link)}>
+                <button className="btn btn--sm btn--ghost" onClick={() => copy(code.phone)}>
                   <Icon name="copy" size={13} /> {L('ui.people.copyTheAppLink')}
                 </button>
                 <button className="btn btn--sm btn--ghost" onClick={() => copy(code.browser)}>

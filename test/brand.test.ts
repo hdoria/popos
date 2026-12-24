@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import packageJson from '../package.json' with { type: 'json' }
 import product from '../config/product.json' with { type: 'json' }
 import { brandCss, brandPageCss, brandVars, checkBrandFile, contrast, defaultBrand, readableOn, readPublicBrand, SURFACES, TEXT_CONTRAST } from '../src/shared/brand'
+import { IDENTITY } from '../src/shared/identity'
 import { parseProduct, PRODUCT } from '../src/shared/product'
 import { brandIndex, BrandError, loadServerBrand, serveBrand, webManifest, type ServerBrand } from '../src/server/brand'
 import { invitePage, NO_ACCESS_PAGE, noAccessPage } from '../src/server/people'
@@ -105,12 +105,9 @@ describe('the product manifest (config/product.json)', () => {
     expect(PRODUCT.basedOn).toEqual({ name: 'Tucano', license: 'Apache-2.0', url: 'https://github.com/eduwxyz/tucano' })
   })
 
-  it('leaves the technical identity alone: app id, package name, data folder, link scheme, update channel', () => {
-    expect(packageJson.build.appId).toBe('dev.tucano.app')
-    expect(packageJson.build.productName).toBe('Tucano')
-    expect(packageJson.name).toBe('tucano')
-    expect(packageJson.build.protocols[0]!.schemes).toEqual(['tucano'])
-    expect(packageJson.build.publish[0]).toEqual({ provider: 'github', owner: 'eduwxyz', repo: 'tucano' })
+  it('is not where the desktop app gets what the system knows it by: that is config/identity.json, pinned here', () => {
+    // An installed app loses its servers when any of these changes: the first is its keychain and data folder.
+    expect(IDENTITY).toEqual({ appId: 'br.com.popcode.popos.desktop', name: 'PopOS', executable: 'popos', scheme: 'popos' })
   })
 
   it('refuses a manifest with a broken name, an unknown field or an icon outside the web build', () => {
@@ -121,7 +118,7 @@ describe('the product manifest (config/product.json)', () => {
 })
 
 describe("the packages' configuration", () => {
-  it("takes the names people read from the product manifest and keeps the package's identity, as electron-builder reads it", async () => {
+  it('takes the names people read from the product manifest and its own identity, never Tucano\'s, as electron-builder reads it', async () => {
     const { createRequire } = await import('node:module')
     const require = createRequire(import.meta.url)
     const { getConfig, validateConfiguration } = require('app-builder-lib/out/util/config/config.js') as {
@@ -133,9 +130,19 @@ describe("the packages' configuration", () => {
     await validateConfiguration(config, new DebugLogger(false))
     expect(config['mac'].extendInfo).toMatchObject({ CFBundleDisplayName: PRODUCT.displayName, NSMicrophoneUsageDescription: expect.stringMatching(new RegExp(`^${PRODUCT.displayName} listens`)) })
     expect(config['linux'].desktop).toEqual({ entry: { Name: PRODUCT.displayName } })
-    // What an update installs over, by the same name and id as before.
-    expect([config['productName'], config['appId'], config['linux'].executableName, config['nsis'].shortcutName, config['win'].artifactName]).toEqual(['Tucano', 'dev.tucano.app', 'tucano', 'Tucano', 'tucano-win-${arch}.${ext}'])
-    expect(config['publish']).toEqual([{ provider: 'github', owner: 'eduwxyz', repo: 'tucano' }])
+    // What an update installs over, and what keeps it off a Tucano on the same computer.
+    const { files: _files, extraResources: _resources, ...words } = config
+    expect(words).toMatchObject({
+      productName: 'PopOS',
+      appId: 'br.com.popcode.popos.desktop',
+      linux: { executableName: 'popos' },
+      nsis: { shortcutName: 'PopOS' },
+      win: { artifactName: 'popos-win-${arch}.${ext}' },
+      extraMetadata: { name: 'popos', productName: 'PopOS', desktopName: 'popos.desktop' },
+      protocols: [{ name: PRODUCT.displayName, schemes: ['popos'] }],
+      publish: [{ provider: 'generic', url: 'https://updates.invalid' }]
+    })
+    expect(JSON.stringify(words)).not.toMatch(/tucano/iu)
   }, 30_000)
 })
 

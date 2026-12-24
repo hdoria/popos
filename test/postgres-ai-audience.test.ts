@@ -22,7 +22,7 @@ import {
   vi,
 } from "vitest";
 
-import type { SignInEnded } from "../src/core/engines/plan-accounts";
+import type { SignInEnds } from "../src/core/engines/plan-accounts";
 import { UNASKED } from "../src/core/engines/plan-round";
 import type { PlanAnswer, PlanRound } from "../src/core/engines/plan-round";
 import { PostgresAgents } from "../src/core/postgres/agents";
@@ -156,7 +156,6 @@ class Programs implements PlanPrograms {
   }
 
   cancel = vi.fn<() => void>();
-  signOut = vi.fn<() => Promise<void>>();
   code = vi.fn<PlanPrograms["code"]>(async () => await Promise.resolve({}));
 
   async remove(account: { id: string }): Promise<void> {
@@ -166,13 +165,16 @@ class Programs implements PlanPrograms {
 
   // Finished at its page, a moment after it was asked for.
   signedIn: Promise<void> = Promise.resolve();
-  signIn(_account: unknown, ended?: SignInEnded): AiSignIn {
+  signIn(_account: unknown, ends: SignInEnds): AiSignIn {
     this.signedIn = (async () => {
       await Promise.resolve();
-      await ended?.({ plan: "max" });
+      await ends.keep({ plan: "max" }, async () => {});
+      ends.ended?.();
     })();
     return { attempt: "attempt", state: "preparing" };
   }
+
+  finishing = vi.fn<PlanPrograms["finishing"]>();
 
   signInNow = vi.fn<PlanPrograms["signInNow"]>(() => ({
     attempt: "attempt",
@@ -224,7 +226,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       servePeople(
         pages,
         pool,
-        () => ({ browser: "", code: "", expiresAt: 0, link: "" }),
+        () => ({ browser: "", code: "", expiresAt: 0, link: "", phone: "" }),
         ai.accounts
       );
       spied.mockRestore();
@@ -816,6 +818,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    // Demoting narrows it too, so only a row left wide shows this check.
+    it("answers its person alone while they don't run the installation, even left wide", async () => {
+      const s = await server();
+      const id = await s.connect("everyone");
+      const { id: agentId } = await s.agent(through(id));
+      await s.people(owner, "setRole", { id: ana, role: "member" });
+      await sql.query("UPDATE ai_accounts SET audience = 'everyone'");
+
+      await expect(answersOf(s, id)).resolves.toBe("owner");
+      await expect(s.ask(member, agentId)).resolves.toMatchObject({
+        reason: "account-private",
+      });
+      expect(programs.asked).toStrictEqual([]);
+      await expect(s.ask(ana, agentId)).resolves.toMatchObject({
+        status: "done",
+      });
+    }, 60_000);
 
     it("tells the open pages when its person's access changes, and that nothing answers once it is gone", async () => {
       const s = await server();
