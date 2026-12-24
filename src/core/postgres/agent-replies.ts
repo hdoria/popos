@@ -69,7 +69,7 @@ import {
 import type { AiChoice } from '../../shared/ai-providers'
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
-import { CallTime } from '../ai/call-time'
+import { callLimit, CallTime, waitLimit } from '../ai/call-time'
 import { READ_TOOLS, readCall, type ReadCall } from '../../shared/agent-knowledge-tools'
 import type { ServiceCall } from '../../shared/agent-service-tools'
 import { SERVICE_TOOLS, serviceCall } from '../../shared/agent-service-tools'
@@ -765,29 +765,23 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // The longest an answer may take, or wait for its turn, however much it thinks and whatever takes part.
-  private longest(): number {
-    return this.limits.timeoutMs * EFFORT_NEEDS.high.times
-  }
-
   // Whether an answer looks nothing more up and ends with what it has: it used its steps or its tokens, what is left of
-  // its time has no room for a lookup and then the answer (at most half of it), half of the wait for its turn went, or
-  // it looked the same thing up again and got the same.
+  // its time or of its wait for a turn has no room for a lookup and then the answer, as slow as its slowest so far, or it
+  // looked the same thing up again and got the same.
   private closing(state: Reading): boolean {
     const { exchanges, looked, time, tokens } = state
-    const { steps, timeoutMs, workMs, workTokens } = this.limits
-    const room = Math.min(timeoutMs * (1 + EFFORT_NEEDS[state.effort ?? 'low'].times), workMs / 2)
+    const { steps, timeoutMs, workTokens } = this.limits
     return exchanges.length > 0 && (exchanges.length >= steps
       || tokens >= workTokens
-      || this.left(state) < room
-      || time.waited > this.longest() / 2
+      || this.left(state) < Math.max(timeoutMs * 2, time.slowest * 3)
+      || time.waited + time.longestTurn * 2 >= waitLimit(this.limits)
       || new Set(looked).size < looked.length)
   }
 
   // What is left of the whole answer's time: longer once it looked something up, and the more it thinks.
   private left(state: Reading, looked = state.exchanges.length > 0): number {
     const total = looked ? this.limits.workMs : this.limits.timeoutMs
-    const whole = Math.max(total, Math.min(total * EFFORT_NEEDS[state.effort ?? 'low'].times, this.longest()))
+    const whole = Math.max(total, Math.min(total * EFFORT_NEEDS[state.effort ?? 'low'].times, callLimit(this.limits)))
     return (state.startedAt ?? Date.now()) + state.time.waited + whole - Date.now()
   }
 
@@ -851,7 +845,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
-    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], looked: [], last: false, tokens: 0, uses: [], time: new CallTime(this.longest(), () => call.abort()) }
+    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], looked: [], last: false, tokens: 0, uses: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
       if (!dispatched || typeof dispatched === 'string') {

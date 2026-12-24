@@ -14,6 +14,8 @@ import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
+import { AGENT_EFFORTS } from "../src/shared/effort";
+import type { AgentEffort } from "../src/shared/effort";
 import {
   cleanProof,
   defaultRevocations,
@@ -36,6 +38,7 @@ interface Options {
   query?: (n: number) => string;
   // What happens while the provider has the call.
   during?: (n: number, request: ReplyRequest) => Promise<unknown>;
+  effort?: AgentEffort;
   // Asks for one more lookup even when there is none to ask for.
   stubborn?: boolean;
   tokens?: number;
@@ -84,6 +87,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const calls: { ends: boolean; tools: string[] }[] = [];
       const service: AgentService = {
         ...(o.waited === true ? { account: "plan" } : {}),
+        efforts: AGENT_EFFORTS,
         model: "test",
         reply: async (request) => {
           const n = calls.length + 1;
@@ -121,6 +125,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await replies.start();
       const handle = `limits-${(made += 1)}`;
       const agent = await agents.create(owner, {
+        ...(o.effort === undefined ? {} : { effort: o.effort }),
         handle,
         name: handle,
         wiki: "read",
@@ -238,33 +243,75 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(said).toStrictEqual(["Found 3"]);
     }, 60_000);
 
-    it("answers while there is still time for it", async () => {
-      const d = await setup({
-        during: async () => {
-          await delay(500);
-        },
-        limits: { steps: 1000, timeoutMs: 5000, workMs: 6000 },
-      });
-      const { reply, said } = await d.ask();
-      expect(reply).toMatchObject({ status: "done" });
-      expect(said).toHaveLength(1);
-      expect(d.calls.length).toBeGreaterThan(2);
-      expect(d.calls.at(-1)).toStrictEqual({ ends: true, tools: [] });
-    }, 60_000);
+    // Each call well within its own time. With a high effort that is four times
+    // as long, and what the answer needs is known only from the calls before it.
+    it.each([
+      { effort: "low", limits: { timeoutMs: 1000, workMs: 4000 }, takes: 500 },
+      { effort: "high", limits: { timeoutMs: 500, workMs: 5000 }, takes: 1200 },
+    ] as const)(
+      "answers while there is still time for it, with a $effort effort",
+      async ({ effort, limits, takes }) => {
+        const d = await setup({
+          during: async () => {
+            await delay(takes);
+          },
+          effort,
+          limits: { ...limits, steps: 1000 },
+        });
+        const { reply, said } = await d.ask();
+        expect(reply).toMatchObject({ status: "done" });
+        expect(said).toHaveLength(1);
+        expect(d.calls.length).toBeGreaterThan(1);
+        expect(d.calls.at(-1)).toStrictEqual({ ends: true, tools: [] });
+      },
+      60_000
+    );
 
     it("answers before its wait for a turn runs out", async () => {
       const d = await setup({
         during: async (_n, { waits }) => {
           waits?.(true);
-          await delay(1100);
+          await delay(2200);
           waits?.(false);
         },
-        // Up to 6 seconds of waiting in all.
-        limits: { timeoutMs: 1500 },
+        // Up to 6 seconds of waiting in all: two such waits, and not a third.
+        limits: { running: 2, timeoutMs: 1500 },
       });
-      const { reply, said } = await d.ask();
+      const { reply } = await d.ask();
       expect(reply).toMatchObject({ status: "done" });
-      expect(said).toStrictEqual(["Found 3"]);
+      expect(d.calls.map((c) => c.ends)).toStrictEqual([false, true]);
+    }, 60_000);
+
+    it("answers all that run at once, on an account that takes one call at a time", async () => {
+      let line = Promise.resolve();
+      const d = await setup({
+        during: async (_n, { waits }) => {
+          const ahead = line;
+          let leave: (() => void) | undefined;
+          line = new Promise<void>((resolve) => {
+            leave = resolve;
+          });
+          waits?.(true);
+          await ahead;
+          waits?.(false);
+          await delay(600);
+          leave?.();
+        },
+        // Each of the four waits for the other three in every call.
+        limits: { pendingPerPerson: 4, steps: 3, timeoutMs: 1000 },
+      });
+      const [{ said }] = await Promise.all([
+        d.ask(),
+        d.ask(),
+        d.ask(),
+        d.ask(),
+      ]);
+      expect(said).toHaveLength(4);
+      for (const words of said) {
+        expect(words).toMatch(/^Found /u);
+      }
+      // All of their steps, and the answer.
+      expect(d.calls).toHaveLength(4 * 4);
     }, 60_000);
 
     it("publishes nothing once the access it read with is gone, however far it went", async () => {
