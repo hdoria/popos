@@ -39,7 +39,7 @@ const { setServed } = await import('../src/renderer/src/served')
 const { L } = await import('../src/shared/lang')
 let root: ReturnType<typeof createRoot>
 
-const SERVED = ['myAccess', 'peopleAndRoles', 'setMyTheme', 'setMyName'] as const
+const SERVED = ['peopleAndRoles', 'setMyTheme', 'setMyName'] as const
 const fields = (): HTMLInputElement[] => [...document.querySelectorAll(`[data-card="${L('ui.people.you2')}"] input`)] as unknown as HTMLInputElement[]
 const saveButton = (): HTMLButtonElement => document.querySelector(`[data-card="${L('ui.people.you2')}"] button`) as unknown as HTMLButtonElement
 const draw = async (): Promise<void> => act(async () => root.render(<PeopleRolesPage />))
@@ -85,7 +85,7 @@ it('starts over from what the server says of me when it changes', async () => {
 })
 
 it('is not offered where the server does not answer setMyName', async () => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', 'setMyTheme'] } } as never)
+  setServed({ postgres: { methods: ['peopleAndRoles', 'setMyTheme'] } } as never)
   await draw()
   expect(fields()).toEqual([])
 })

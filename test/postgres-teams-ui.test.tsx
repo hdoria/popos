@@ -50,8 +50,7 @@ const confirmDialog = vi.fn(async (_o: { title: string; body?: string; danger?: 
 vi.mock('../src/renderer/src/rpc', () => ({
   call: (method: Method, params: unknown) => {
     const me = state.people[0]!
-    if (method === 'myAccess') return Promise.resolve({ id: me.id, role: me.role, permissions, roles: [] } satisfies AccessView)
-    if (method === 'peopleAndRoles') return personLists().then(() => ({ people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions: holds[p.id] ?? [] })), suspended, roles: [], members: [] }))
+    if (method === 'peopleAndRoles') return personLists().then(() => ({ access: { id: me.id, role: me.role, permissions, roles: [] } satisfies AccessView, people: state.people.map((p) => ({ id: p.id, role: p.role, name: p.name, permissions: holds[p.id] ?? [] })), suspended, roles: [], members: [] }))
     if (method === 'teams') return teams()
     if (method === 'effectiveAccess') return effectiveAccess(params as Params<'effectiveAccess'>)
     if (method === 'teamLosses') return teamLosses(params as Params<'teamLosses'>)
@@ -79,7 +78,7 @@ const { NoAnswer, Refused } = await import('../src/renderer/src/rpc-errors')
 const TEAMS: Method[] = ['teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants']
 let root: ReturnType<typeof createRoot>
 const draw = async (methods = TEAMS): Promise<void> => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', 'setPersonAccess', ...methods] } })
+  setServed({ postgres: { methods: ['peopleAndRoles', 'setPersonAccess', ...methods] } })
   await act(async () => root.render(<PeopleRolesPage />))
 }
 // The 'people' event: a new roster, and the teams as the server has them by then.

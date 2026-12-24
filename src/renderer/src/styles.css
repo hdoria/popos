@@ -1155,6 +1155,8 @@ h3 {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* The whole line: the name's share below is a part of this width, and would cut a name that set it. */
+  flex: 1;
   min-width: 0;
 }
 .topbar__title h1 {
@@ -10338,10 +10340,6 @@ button.rep-line__who:hover strong {
     padding-top: env(safe-area-inset-top);
   }
   /* A conversation's header: its name first; the agents' count and Summary's label go. */
-  .conversation .topbar__title {
-    min-width: 0;
-    flex: 1;
-  }
   .conversation .topbar__title h1 {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -16714,6 +16712,11 @@ button.agent-card__now:hover {
 .topbar__title > .topbar__name {
   flex-shrink: 0;
   max-width: 60%;
+}
+/* With nothing beside it to leave room for, it has the whole line. */
+.topbar__title > .topbar__name:last-child {
+  flex-shrink: 1;
+  max-width: none;
 }
 .topbar__title > .topbar__name h1 {
   min-width: 0;

@@ -4,6 +4,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- **`docker-compose.yml` sets `TUCANO_PROXY_ELSEWHERE=1`.** With `TUCANO_TRUST_PROXY=1`, the server no longer reads the forwarded address of what connects from its own container. If your proxy shares that container's network (`network_mode: service:tucano`), set `TUCANO_PROXY_ELSEWHERE=0` in `.env`, or everyone counts as one visitor.
+
 ## [0.8.5] - 2026-12-23
 
 > **Em português:**

@@ -166,6 +166,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'ai.account_removed': {
       return name === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.removedAiAccount', { name })
     }
+    case 'ai.account_renamed': {
+      const was = text('was')
+      return name === undefined || was === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.renamedAiAccount', { name, was })
+    }
     case 'ai.account_audience': {
       if (name === undefined) {
         return L('ui.teamHistory.updated')

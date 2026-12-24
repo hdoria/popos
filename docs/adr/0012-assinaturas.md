@@ -177,7 +177,7 @@ As outras contas, o `server.key`, a senha do banco e o processo do servidor fica
 **O que um hook `http` alcança.** O Landlock desta forma não cobre a rede. O pedido sai do contêiner do servidor e chega:
 
 - à internet e ao proxy que fica na frente do servidor, como qualquer programa;
-- à porta do próprio servidor, como um visitante sem sessão. As chaves de pessoa têm 256 bits e os códigos de entrada, 144, então não se adivinham. O limite de tentativas por endereço não vale contra ele, porque ali ele pode escrever o `X-Forwarded-For`;
+- à porta do próprio servidor, como um visitante sem sessão. As chaves de pessoa têm 256 bits e os códigos de entrada, 144, então não se adivinham. O limite de tentativas por endereço vale contra ele, porque com `TUCANO_PROXY_ELSEWHERE=1`, que o `new-client` já liga, o servidor conta tudo o que conecta de dentro do contêiner como um visitante só e ignora o `X-Forwarded-For` dele. Atrás do túnel da Cloudflare sobra um caminho: pelo proxy, ele ainda pode escrever o `CF-Connecting-IP` ([porquê](../new-client.md#behind-cloudflares-tunnel));
 - ao endereço do banco, que não fala HTTP e pede uma senha que o programa não alcança.
 
 A rede de cada instalação só tem o servidor, o banco e o proxy, então outra instalação fica fora.

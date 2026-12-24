@@ -108,7 +108,9 @@ Bring the folders from your storage as they were, `acme/backups/…` and `acme/r
 npm run restore -- acme --from /srv/fetched --key ~/popos-backup.key --dry-run
 ```
 
-This decrypts and checks every byte. It says which copies it would use and how old they are. Without `--dry-run` it does it. To keep the key off the new host's disk, pass it on standard input with `--key -`. A key on the command line is refused.
+This decrypts and checks every byte. It says which copies it would use, how old they are, and the ports and certificates of this host's proxy. Without `--dry-run` it does it. To keep the key off the new host's disk, pass it on standard input with `--key -`. A key on the command line is refused.
+
+On a host [behind Cloudflare's tunnel](new-client.md#behind-cloudflares-tunnel), write `<root>/_proxy/settings.env` before the restore. The dry run names the tunnel when it found it there. The restore ends by saying what to publish in it.
 
 It then:
 
@@ -118,7 +120,7 @@ It then:
 4. says what it took away, and keeps that in `<root>/acme/restore-report.txt`;
 5. makes the [network between the server and the proxy](new-client.md#https), starts both, and checks health and HTTPS.
 
-Point the domain at the new host. If HTTPS isn't ready by the end, the data is already restored: run `npm run new-client -- acme` once the DNS is right. `--domain` restores to another address.
+Point the domain at the new host, or publish it in the new host's tunnel. If HTTPS isn't ready by the end, the data is already restored: run `npm run new-client -- acme` once the DNS is right. `--domain` restores to another address.
 
 If it fails or is interrupted before step 5, it removes what it made. If it was killed, run it again: it clears up first, and `new-client` refuses until then. After step 5 begins, finish with `new-client`. It shows the report again on every run, until you delete the file.
 
@@ -202,7 +204,7 @@ Continuous archiving, to lose minutes instead of hours, is not here.
 
 ## Test it
 
-The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. It removes what it made.
+The unit tests run with the general suite. The Docker test makes an installation, copies it while people write, destroys it and restores it on a clean root with another proxy. "Off the host" is a folder. It checks that messages, files, documents, the wiki and people come back, that people removed or suspended later stay out with the same device, that a role, a member permission, a folder and an agent cut later stay cut, that a forged copy gives the host only checked values, and each refusal above. Then it restores once more on a host behind the tunnel, with a request like the ones `cloudflared` makes and no Cloudflare. It removes what it made.
 
 ```bash
 NEW_CLIENT_PROOF=1 npx vitest run test/backup-docker.test.ts

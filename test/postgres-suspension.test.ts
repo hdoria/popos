@@ -22,10 +22,12 @@ import { type HttpAnswer, openAiService } from '../src/core/postgres/openai-resp
 import { PostgresPeople } from '../src/core/postgres/people'
 import { PostgresRoutines } from '../src/core/postgres/routines'
 import { answerRpc, answerServer } from '../src/core/postgres/server-messages'
+import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresTasks } from '../src/core/postgres/tasks'
 import { PostgresTeams } from '../src/core/postgres/teams'
 import { ThreadSummaries } from '../src/core/postgres/thread-summaries'
 import { PostgresWiki } from '../src/core/postgres/wiki'
+import { PostgresWikiChanges } from '../src/core/postgres/wiki-changes'
 import { PostgresWikiCuration } from '../src/core/postgres/wiki-curation'
 import { PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import { Doors, signIn } from '../src/server/guard'
@@ -37,6 +39,7 @@ import { servePeople } from '../src/server/postgres-people'
 import { serveTasks } from '../src/server/postgres-tasks'
 import { serveTeamHistory } from '../src/server/postgres-team-history'
 import { AdministrationRefusal, type Permission } from '../src/shared/administration'
+import type { DocFolder } from '../src/shared/docs'
 import type { PeopleAndRoles } from '../src/shared/people-view'
 import type { CoreEvent, Snapshot } from '../src/shared/rpc'
 import { TUCANO_SCHEME } from '../src/shared/identity'
@@ -52,6 +55,9 @@ const b64 = (text: string): string => Buffer.from(text).toString('base64')
 const refused = (p: Promise<unknown>): Promise<string> =>
   p.then(() => 'done', (error: unknown) => (error instanceof AdministrationRefusal ? error.code : Promise.reject(error as Error)))
 const fails = (p: Promise<unknown>): Promise<boolean> => p.then(() => false, () => true)
+
+const editedBy = (people: string[]) => ({ people: Object.fromEntries(people.map((id) => [id, 'edit' as const])), agents: {} })
+const arrival = (name: string) => ({ name: `${name}.txt`, data: b64(name), consent: true })
 
 const said = (text: string): HttpAnswer => ({ status: 200, json: async () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] }) })
 const calls = (name: string, args: unknown): HttpAnswer => ({
@@ -211,6 +217,16 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     } finally {
       c.release()
     }
+  }
+  const isNamed = async (s: Server, viewer: string, id: string): Promise<boolean> => {
+    const { former } = await s.chat.snapshot({ id: viewer })
+    return former.some((p) => p.id === id)
+  }
+  // A team folder these people may change, and everyone may read with `everyone`.
+  const folderFor = async (s: Server, people: string[], everyone?: 'view'): Promise<DocFolder> => {
+    n += 1
+    const { value } = await s.docs.saveFolder(owner, { parentId: null, name: `Pasta ${n}`, rule: '', access: { ...editedBy(people), everyone } })
+    return value
   }
   const stillWaiting = async (p: Promise<unknown>, ms = 300): Promise<boolean> => (await Promise.race([p.then(() => 'ended', () => 'ended'), new Promise((r) => setTimeout(() => r('waiting'), ms))])) === 'waiting'
 
@@ -544,6 +560,42 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect(wrong).toEqual([])
   }, 120_000)
 
+  it('asks the AI service nothing about a file that arrived before the suspension, even once the account is open again', async () => {
+    const s = await server()
+    const bia = await newcomer(s, null, 'admin')
+    const suspended = async (): Promise<void> => {
+      await s.admin.suspendPerson(owner, bia)
+      await s.admin.reactivatePerson(owner, bia)
+    }
+    // Once the file is kept, and before what goes of it is read.
+    const docs = new PostgresDocuments(s.pool, { service: s.service })
+    const keep: unknown = Reflect.get(docs, 'addFile')
+    if (typeof keep !== 'function') {
+      throw new TypeError('addFile no longer keeps an arrival')
+    }
+    Object.defineProperty(docs, 'addFile', { value: async (...given: unknown[]) => {
+      const doc: unknown = await Reflect.apply(keep, docs, given)
+      await suspended()
+      return doc
+    } })
+    const before = s.asked()
+    await expect(fails(docs.arrive(bia, arrival('primeiro')))).resolves.toBeTruthy()
+    expect(s.asked()).toBe(before)
+    // And while it waits for its turn at a service that asks once more before it goes (ReplyRequest.still).
+    const may: (boolean | undefined)[] = []
+    const waiting = new PostgresDocuments(s.pool, { service: {
+      model: 'fake',
+      reply: async ({ still }) => {
+        may.push(await still?.())
+        await suspended()
+        may.push(await still?.())
+        return { ok: false, reason: 'unavailable' }
+      }
+    } })
+    await waiting.arrive(bia, arrival('segundo'))
+    expect(may).toStrictEqual([true, false])
+  }, 60_000)
+
   it('keeps no file or link still being read when the account was suspended, even once it is open again', async () => {
     const s = await server()
     const bia = await newcomer(s, null, 'admin')
@@ -860,6 +912,136 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     expect((await s.chat.searchMessages({ id: reader }, { q: 'rejunte' })).map((h) => h.author).sort()).toEqual(names)
     await sql.query('DELETE FROM messages WHERE conversation_id = $1', [open])
     expect((await s.chat.snapshot({ id: reader })).former.map((p) => p.name).filter((name) => names.includes(name)).sort()).toEqual(names)
+  }, 60_000)
+
+  it('names who wrote before the history limit only to the owner, who reads that far', async () => {
+    const s = await server()
+    const [away, admin, reader] = [await newcomer(s, null), await newcomer(s, null, 'admin'), await newcomer(s, null)]
+    const open = await channel(s, 'antigo')
+    await s.chat.sendMessage({ id: away }, { conversationId: open, text: 'Antes de todos' })
+    await s.admin.suspendPerson(owner, away)
+    const written = async (at: string): Promise<boolean[]> => {
+      await sql.query(`UPDATE messages SET at = (SELECT min(created_at) FROM invites) ${at} WHERE conversation_id = $1`, [open])
+      return await Promise.all([owner, admin, reader].map(async (id) => await isNamed(s, id, away)))
+    }
+    await expect(written('- 1')).resolves.toStrictEqual([true, false, false])
+    await expect(written('+ 0')).resolves.toStrictEqual([true, true, true])
+  }, 60_000)
+
+  it('names who is in the private history of a file only to whoever that history is of', async () => {
+    const s = await server()
+    const [away, reader, other] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const folder = await folderFor(s, [], 'view')
+    const doc = await s.docs.add(owner, { folderId: folder.id, name: 'planta.txt', data: b64('planta') })
+    await sql.query("INSERT INTO document_events (document_id, at, action, detail, by_person, private_to) VALUES ($1, 1, 'renamed', 'planta.txt', $2, $3)", [doc.id, away, reader])
+    await s.admin.suspendPerson(owner, away)
+    const named = async (): Promise<boolean[]> => await Promise.all([reader, other, owner].map(async (id) => await isNamed(s, id, away)))
+    await expect(named()).resolves.toStrictEqual([true, false, false])
+    await sql.query('UPDATE document_events SET private_to = NULL WHERE by_person = $1', [away])
+    await expect(named()).resolves.toStrictEqual([true, true, true])
+  }, 60_000)
+
+  it('names who proposed to the wiki, decided there or changed a skill only to the owner and admins', async () => {
+    const s = await server()
+    const [proposed, decided, skilled] = [await newcomer(s, null, 'admin'), await newcomer(s, null, 'admin'), await newcomer(s, null, 'admin')]
+    const [admin, reader] = [await newcomer(s, null, 'admin'), await newcomer(s, null)]
+    const wiki = new PostgresWikiChanges(s.pool)
+    const change = await wiki.propose(proposed, { ops: [{ op: 'create', page: 'Só uma proposta', text: 'Como fazemos' }] })
+    await wiki.refuseChange(decided, change.id)
+    const skills = new PostgresSkills(s.pool)
+    const recipe = { name: 'receita-da-suspensao', description: 'Como responder', body: 'Responda curto.', agents: [] }
+    const skill = await skills.save(skilled, recipe)
+    await skills.save(skilled, { ...recipe, id: skill.id, body: 'Responda longo.' }, skill.updatedAt)
+    const gone = [proposed, decided, skilled]
+    await Promise.all(gone.map(async (id) => await s.admin.suspendPerson(owner, id)))
+    const named = async (viewer: string): Promise<boolean[]> => await Promise.all(gone.map(async (id) => await isNamed(s, viewer, id)))
+    await expect(named(reader)).resolves.toStrictEqual([false, false, false])
+    await expect(named(admin)).resolves.toStrictEqual([true, true, true])
+  }, 60_000)
+
+  it('names who no longer has access to an open page once a folder is shared with it', async () => {
+    const s = await server()
+    const [left, reader] = [await newcomer(s, null), await newcomer(s, null)]
+    const boss = await s.enter(await s.keyOf(owner))
+    const folder = await folderFor(s, [left])
+    await s.docs.add(left, { folderId: folder.id, name: 'cofre.txt', data: b64('cofre') })
+    await s.admin.removePerson(owner, left)
+    const page = await s.enter(await s.keyOf(reader))
+    await expect(isNamed(s, reader, left)).resolves.toBeFalsy()
+    await boss.call('docFolderSave', { id: folder.id, parentId: null, name: folder.name, rule: '', access: { people: {}, everyone: 'view', agents: {} } })
+    await waitFor('the open page to hear their name', () => page.events().some((e) => e.type === 'people' && (e.former ?? []).some((p) => p.id === left)))
+  }, 60_000)
+
+  it('says the same of a folder that names someone suspended as of one that names someone removed', async () => {
+    const s = await server()
+    const [away, left, reader, active] = [await newcomer(s, null), await newcomer(s, null), await newcomer(s, null), await newcomer(s, null)]
+    const [named, unnamed] = [await folderFor(s, [away, left, reader]), await folderFor(s, [reader])]
+    const audience = async (): Promise<(string | undefined)[]> => {
+      const { folders } = await s.docs.tree(reader)
+      return [named, unnamed].map(({ id }) => folders.find((f) => f.id === id)?.audience)
+    }
+    const whole = await audience()
+    await s.admin.suspendPerson(owner, away)
+    const without = await audience()
+    expect(without.filter((digest, i) => digest === undefined || digest === whole[i])).toStrictEqual([])
+    // What was offered while they were out reaches one more person once they are back.
+    const doc = await s.docs.arrive(reader, { name: 'planta.txt', data: b64('planta') })
+    const publish = async (digest: string | undefined): Promise<unknown> => await s.docs.move(reader, doc.id, named.id, undefined, Date.now(), { version: doc.version, audience: digest })
+    await s.admin.reactivatePerson(owner, away)
+    await expect(fails(publish(without[0]))).resolves.toBeTruthy()
+    await expect(audience()).resolves.toStrictEqual(whole)
+    await publish(whole[0])
+    await s.admin.removePerson(owner, away)
+    await expect(audience()).resolves.toStrictEqual(without)
+
+    // Saving a folder with either of them in what the page sent: the same answer, and nothing kept of it.
+    await s.admin.suspendPerson(owner, left)
+    const save = async (by: string, folder: DocFolder, people: string[]): Promise<string[] | 'refused'> => {
+      if (await fails(s.docs.saveFolder(by, { id: folder.id, parentId: null, name: folder.name, rule: `Para ${people.length}`, access: editedBy(people) }))) {
+        return 'refused'
+      }
+      const { rows } = await sql.query<{ id: string }>('SELECT person_id AS id FROM document_folder_access WHERE folder_id = $1 ORDER BY person_id', [folder.id])
+      return rows.map((g) => g.id)
+    }
+    await expect(save(reader, unnamed, [reader, away])).resolves.toStrictEqual([reader])
+    await expect(save(reader, unnamed, [reader, left])).resolves.toStrictEqual([reader])
+    await expect(save(reader, unnamed, [reader, active])).resolves.toBe('refused')
+    // What the folder already gave them stays, whether the page sent it or not.
+    const kept = [away, left, reader].toSorted()
+    await expect(save(reader, named, [reader, left])).resolves.toStrictEqual(kept)
+    await expect(save(reader, named, [reader])).resolves.toStrictEqual(kept)
+    // Whoever shares folders sees them there, and still gives and takes.
+    await expect(save(owner, unnamed, [reader, left])).resolves.toStrictEqual([left, reader].toSorted())
+    await expect(save(owner, named, [reader])).resolves.toStrictEqual([reader])
+  }, 90_000)
+
+  it('tells the open pages when whoever goes had a routine on, however they go', async () => {
+    const s = await server()
+    const bot = await agent(s, 'Relator')
+    const room = await channel(s, 'rotinas', [bot])
+    const page = await s.enter(await s.keyOf(await newcomer(s, null)))
+    const boss = await s.enter(await s.keyOf(owner))
+    const heard = (): number => page.events().filter((e) => e.type === 'routines_changed').length
+    // The one with nothing on goes first: had the pages been told of it too, there would be one more by the time they
+    // hear who is still here without the other.
+    const hears = async (how: string, go: (id: string) => Promise<unknown>): Promise<number> => {
+      const before = heard()
+      const [off, on] = [await newcomer(s, null), await newcomer(s, null)]
+      const routine = { name: 'Resumo', prompt: 'Resuma', agentId: bot, conversationId: room, schedule: { days: [1], time: '09:00', times: ['09:00'] } }
+      await s.routines.save(off, { ...routine, enabled: false })
+      await s.routines.save(on, { ...routine, enabled: true })
+      await go(off)
+      const from = page.events().length
+      await go(on)
+      await waitFor(`the open page to hear of the routines of whoever was ${how}`, () => heard() > before && page.events().slice(from).some((e) => e.type === 'people' && !e.people.some((p) => p.id === on)))
+      return heard() - before
+    }
+    await expect(hears('suspended', async (id) => await boss.call('suspendPerson', { id }))).resolves.toBe(1)
+    await expect(hears('removed', async (id) => await boss.call('removePerson', { id }))).resolves.toBe(1)
+    await expect(hears('gone on their own', async (id) => {
+      const own = await s.enter(await s.keyOf(id))
+      await own.call('leave')
+    })).resolves.toBe(1)
   }, 60_000)
 
   it('keeps a closed channel and its keeper as they were, and gives nobody else the channel', async () => {

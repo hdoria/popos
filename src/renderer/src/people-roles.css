@@ -202,7 +202,14 @@
   margin: 0 0 4px;
 }
 
-/* AI providers (components/AiProviders.tsx). */
+/* AI accounts (components/AiProviders.tsx): subscriptions, then keys. */
+.ai-providers__part + .ai-providers__part {
+  margin-top: 16px;
+}
+.ai-providers__part h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
 .ai-providers__default {
   margin-top: 16px;
 }
@@ -210,12 +217,75 @@
   max-width: 100%;
 }
 
-/* Signing in to a subscription (components/AiAccountDialog.tsx). */
+/* Adding one and signing in to a subscription (components/AiAccountDialog.tsx). */
 .ai-accounts__rules {
   margin: 0 0 16px;
   padding: 10px 12px;
   border-radius: var(--radius);
   background: var(--warn-soft);
+}
+.ai-accounts__rules p {
+  margin: 0;
+}
+.ai-accounts__rules p + p {
+  margin-top: 8px;
+}
+.ai-accounts__rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ai-accounts__rule > span {
+  flex: 1;
+  min-width: 0;
+}
+.ai-accounts__rule .icon-btn {
+  flex: none;
+  margin: -4px -6px -4px 0;
+}
+.ai-accounts__kinds {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-accounts__kind {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ai-accounts__kind:hover {
+  background: var(--hover);
+}
+.ai-accounts__kind .catalog__logo {
+  width: 36px;
+  height: 36px;
+  color: var(--on-solid);
+}
+.ai-accounts__kind .catalog__logo--own {
+  color: var(--text-2);
+}
+.ai-accounts__kind .catalog__logo b {
+  font-size: 16px;
+}
+.ai-accounts__kind > .icon {
+  flex: none;
+  color: var(--text-2);
+}
+/* Grok's initial: a near-black tile that still reads on the dark theme, as the introduction's. */
+.ai-accounts__ink {
+  background: #211e1b;
+  box-shadow: inset 0 0 0 1px rgba(var(--white-tint), 0.14);
 }
 .ai-accounts__audience {
   display: flex;
@@ -228,15 +298,41 @@
   width: auto;
   max-width: 100%;
 }
-.ai-accounts__steps {
-  margin: 0 0 12px;
-  padding-left: 20px;
+.ai-accounts__rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 4px;
 }
-.ai-accounts__steps li + li {
-  margin-top: 4px;
+.ai-accounts__rename input {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 320px;
+}
+.ai-accounts__rename .note {
+  flex-basis: 100%;
+}
+/* On a phone the name takes the whole line, and its buttons go under it. */
+@media (max-width: 560px) {
+  .ai-accounts__rename input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+.ai-accounts__go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.ai-accounts__go .btn {
+  height: 40px;
+  text-decoration: none;
 }
 .ai-accounts__code {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 0 0 12px;
@@ -245,11 +341,6 @@
   font-size: 20px;
   letter-spacing: 0.08em;
   user-select: all;
-}
-.ai-accounts__dialog a.btn {
-  margin-bottom: 16px;
-  color: inherit;
-  text-decoration: none;
 }
 
 /* Connected services (components/Connections.tsx, ConnectService.tsx and ConnectionDialog.tsx). */

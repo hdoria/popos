@@ -4,7 +4,7 @@
 // postgres-chat.ts, with /events, /rpc and /viewing. There is no SQLite here, no server token, and no core:
 // what still needs the desktop's core answers 503.
 //
-//   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_REVOCATIONS)
+//   node out/main/server.js                  (TUCANO_DATABASE_URL, TUCANO_INSTALLATION_ID, TUCANO_DATA, TUCANO_HOST, TUCANO_PORT, TUCANO_URL, TUCANO_TRUST_PROXY, TUCANO_PROXY_ELSEWHERE, TUCANO_REVOCATIONS)
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
@@ -14,7 +14,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
-import { BASE_HEADERS, body, clientIp, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn } from './guard'
+import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, sameOrigin, signIn, visitorAddress } from './guard'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf } from '../core/postgres/devices'
@@ -278,7 +278,7 @@ function index(): string {
     .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
 }
 
-const trustProxy = process.env['TUCANO_TRUST_PROXY'] === '1'
+const addressOf = visitorAddress(process.env)
 const doors = new Doors()
 // A one-time code's door (pair-http.ts): a spent code's person gets a key of this device's own, from the database.
 const pairDoor: PairDoor = {
@@ -351,7 +351,7 @@ const server = createServer((req, res) => {
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
-  const ip = clientIp(req, trustProxy)
+  const ip = addressOf(req)
   // The container checks the same pool as the app, from loopback. Ignore forwarded addresses.
   if (url.pathname === '/readyz' && req.method === 'HEAD') {
     const peer = req.socket.remoteAddress
@@ -814,7 +814,8 @@ try {
     keys: aiKeys(key, database.installation.id),
     env: process.env,
     programs: subscriptions,
-    changed: () => postgresChat?.aiChanged()
+    changed: () => postgresChat?.aiChanged(),
+    usageFailed: (e) => postgresChat?.aiUsageFailed(e)
   })
   await service.load()
   connectors = new PostgresConnectors(pool, {

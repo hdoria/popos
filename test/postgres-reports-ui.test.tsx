@@ -1,7 +1,7 @@
 // The actual browser store, routes, reports and access events on a simulated PostgreSQL server.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toAgent } from '../src/shared/agents'
 import { setLang } from '../src/shared/lang'
 import type { CoreEvent, Method, Params } from '../src/shared/rpc'
@@ -189,6 +189,23 @@ it('leaves unavailable actions out and distinguishes missing token counts from n
   expect(text()).toContain('Private answer')
   expect(text()).not.toContain('Abra uma linha')
   expect(api.executionSteps).not.toHaveBeenCalled()
+})
+
+describe('what the AI spent outside the replies', () => {
+  it('shows it for everyone together, even in a month with no reply', async () => {
+    await render(<UsagePage />)
+    expect(text()).not.toContain('Behind the scenes')
+    api.usage.mockResolvedValue({
+      ...usage, total: 0, replies: 0, days: [{}], who: [], models: [],
+      others: [{ what: 'summaries', calls: 3, tokens: 612 }, { what: 'documents', calls: 1, tokens: 0 }, { what: 'wiki', calls: 2 }]
+    })
+    await click('Refresh')
+    expect(text()).toContain('No receipts this month')
+    expect(text()).toContain('Behind the scenes')
+    expect(text()).not.toContain('By agent')
+    const rows = [...rootElement.querySelectorAll('.usage-card .usage-list__row')].map((r) => [...r.children].map((c) => c.textContent))
+    expect(rows).toStrictEqual([['Summaries', '3 calls', '612'], ['Documents', '1 call', '0'], ['Wiki', '2 calls', '']])
+  })
 })
 
 it('forgets usage, rows, statistics, steps and late pagination when a conversation disappears', async () => {

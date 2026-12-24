@@ -14,6 +14,7 @@ import { docGone, invalid } from './documents-rules'
 import { documentArrivals, documentDates, documents } from './documents-schema'
 import type { Tx } from './drizzle'
 import type { AiServices } from './ai-services'
+import { measuredService } from './ai-services'
 import { canManageRoutine, insertRoutine, requireRoutineRoom } from './routines'
 import { routines } from './schema'
 import { cleanRoutine } from './routine-rules'
@@ -50,7 +51,7 @@ export async function startCatalogue(c: PoolClient, db: Tx, w: World, doc: Doc, 
     return
   }
   // Without an answer the file stays where it is, like one that got no suggestion.
-  const service = await o.services.resolve(db, null, [w.actor.id])
+  const service = await measuredService(o.services, db, { personId: w.actor.id, purpose: 'document-catalogue' })
   if (typeof service === 'string') {
     return
   }

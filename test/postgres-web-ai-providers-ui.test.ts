@@ -73,7 +73,7 @@ const fits = async (page: Page): Promise<boolean> =>
   );
 const providers = (page: Page): Locator =>
   page.locator(".card").filter({
-    has: page.getByRole("heading", { exact: true, name: "Provedores de IA" }),
+    has: page.getByRole("heading", { exact: true, name: "Contas de IA" }),
   });
 const openPeople = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "Pessoas e papéis" }).click();
@@ -84,13 +84,22 @@ const typeKey = async (page: Page, key: string): Promise<void> => {
   await page.getByLabel("Chave de API").fill(key);
   await page.keyboard.press("Enter");
 };
+// "Adicionar conta", then a key, from the keyboard.
+const openKey = async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name: "Adicionar conta" }).focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Chave de API" })
+    .focus();
+  await page.keyboard.press("Enter");
+};
 const connect = async (
   page: Page,
   provider: string,
   key: string
 ): Promise<void> => {
-  await page.getByRole("button", { name: "Conectar provedor" }).focus();
-  await page.keyboard.press("Enter");
+  await openKey(page);
   await page.getByRole("dialog").locator("select").selectOption(provider);
   await typeKey(page, key);
   await page.getByRole("dialog").waitFor({ state: "detached" });
@@ -284,11 +293,10 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await editor.waitFor({ state: "detached" });
     await openPeople(owner);
     const card = providers(owner);
-    await card.getByText("Nenhum provedor está conectado ainda").waitFor();
+    await card.getByText("Nenhuma conta de IA está conectada ainda").waitFor();
 
     // A key the provider refuses is not kept, and the dialog says why.
-    await owner.getByRole("button", { name: "Conectar provedor" }).focus();
-    await owner.keyboard.press("Enter");
+    await openKey(owner);
     const dialog = owner.getByRole("dialog");
     const key = dialog.getByLabel("Chave de API");
     await expect(

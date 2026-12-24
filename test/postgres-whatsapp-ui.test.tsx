@@ -34,8 +34,7 @@ const access = vi.fn(async () => ({ id: reader.id, role: state.people[0]!.role, 
 const read = vi.fn(async () => ({ numbers }))
 const chats = vi.fn(async () => [contact])
 const rpc = vi.fn(async (method: Method, params?: unknown): Promise<unknown> => {
-  if (method === 'myAccess') return access()
-  if (method === 'peopleAndRoles') return { people: state.people, roles: [], members: [] }
+  if (method === 'peopleAndRoles') return { access: await access(), people: state.people, roles: [], members: [] }
   if (method === 'whatsappState') return read()
   if (method !== 'whatsappAdd' && (params as WhatsAppNumber).revision !== numbers[0]?.revision) throw new Error(L('shared.whatsapp.changed'))
   if (method === 'whatsappChats') return chats()
@@ -60,7 +59,7 @@ const { getState } = await import('../src/renderer/src/store')
 const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleRoles')
 let root: Root
 const draw = async (available = methods): Promise<void> => {
-  setServed({ postgres: { methods: ['myAccess', 'peopleAndRoles', 'setMyTheme', ...available] } })
+  setServed({ postgres: { methods: ['peopleAndRoles', 'setMyTheme', ...available] } })
   await act(async () => root.render(<PeopleRolesPage />))
 }
 const click = (selector: string) => act(async () => document.querySelector<HTMLElement>(selector)!.click())

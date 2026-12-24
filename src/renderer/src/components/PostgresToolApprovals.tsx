@@ -66,6 +66,7 @@ function Proposed({ proposal }: { proposal: ToolProposalView }): ReactNode {
       <h3 className="approval__title" tabIndex={-1}>
         {L('ui.toolApprovals.createClosedChannel')} <strong>#{proposal.channelName}</strong>
       </h3>
+      {proposal.channelTopic !== undefined && <p className="approval__why">{L('ui.toolApprovals.topic', { topic: proposal.channelTopic })}</p>}
       <p className="approval__why">{L('ui.toolApprovals.onlyYou')}</p>
     </>
   )

@@ -83,6 +83,7 @@ ignored by the package; keep it out of version control if it names your hosts.
 | `openai.model` | `TUCANO_OPENAI_MODEL` | Optional |
 | `config.TUCANO_URL` | `TUCANO_URL` | The address people open, printed by `pair` and invites |
 | `config.TUCANO_TRUST_PROXY` | `TUCANO_TRUST_PROXY` | `"1"` behind the gateway or another proxy that sets `X-Forwarded-For` |
+| `config.TUCANO_PROXY_ELSEWHERE` | `TUCANO_PROXY_ELSEWHERE` | `"1"` when that proxy is outside this pod, as the gateway is. A program in the pod that connects to the server's own address then can't pass for another visitor. Through the Service it may arrive as the node, which this doesn't recognize. Empty with a sidecar proxy |
 | `config.TUCANO_LOCALE` | `TUCANO_LOCALE` | `pt` (default) or `en` |
 | `config.TUCANO_CONNECTOR_INTERNAL_ORIGINS` | `TUCANO_CONNECTOR_INTERNAL_ORIGINS` | Servers inside your network that [connectors](../../docs/postgres-connectors.md#the-servers-network) may reach, separated by commas |
 | `config.TUCANO_AI_PROCESSES` | `TUCANO_AI_PROCESSES` | Calls to [subscriptions](../../docs/server.md#subscriptions) at once, 2 when empty. The nodes need Linux 6.2 or newer |
@@ -131,8 +132,9 @@ restarts it with back-off; `kubectl logs` names the setting or the reason.
 
 ## Ingress
 
-Gateway API (`gateway.enabled`), which needs `gateway.parentRefs`. Set `config.TUCANO_URL` and
-`config.TUCANO_TRUST_PROXY: "1"`, turn off response buffering for `/events` on the gateway if it
+Gateway API (`gateway.enabled`), which needs `gateway.parentRefs`. Set `config.TUCANO_URL`,
+`config.TUCANO_TRUST_PROXY: "1"` and, unless a sidecar proxy runs in the pod,
+`config.TUCANO_PROXY_ELSEWHERE: "1"`. Turn off response buffering for `/events` on the gateway if it
 buffers, and keep query strings out of its access log: pairing and invite links carry codes.
 
 ## Upgrading

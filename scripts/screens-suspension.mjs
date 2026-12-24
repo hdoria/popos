@@ -21,9 +21,11 @@ function world() {
   const move = tell => tell({ type: 'people', people: people.map(profile), former: former() })
   const events = [['person.reactivated', 'carla'], ['person.suspended', 'maria'], ['person.suspended', 'davi'], ['person.suspended', 'carla']]
     .map(([kind, target], i) => ({ id: `e${i}`, at: Date.UTC(2026, 0, 5, 15, 40 - i), kind, personId: 'reader', target, detail: {} }))
+  const access = { id: 'reader', role: 'owner', permissions: ALL, roles: [] }
   const calls = {
-    myAccess: () => ({ id: 'reader', role: 'owner', permissions: ALL, roles: [] }),
-    peopleAndRoles: () => ({ people, suspended, roles: [], members: MEMBER }),
+    // What earlier builds ask apart.
+    myAccess: () => access,
+    peopleAndRoles: () => ({ access, people, suspended, roles: [], members: MEMBER }),
     suspendPerson: ({ id }, tell) => {
       suspended = [...suspended, people.find(p => p.id === id)]
       people = people.filter(p => p.id !== id)

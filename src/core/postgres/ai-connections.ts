@@ -50,6 +50,8 @@ import {
 } from "./ai-administration";
 import type { AiKeys } from "./ai-keys";
 import type { AiServices, AskedBy, Unanswered } from "./ai-services";
+import { recordAiUse } from "./ai-usage";
+import type { AiUse } from "./ai-usage";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import {
@@ -76,6 +78,8 @@ export interface AiConnectionsOptions {
   // changed on its own.
   programs: PlanPrograms;
   changed?: () => void;
+  // Told that what a call spent could not be kept.
+  usageFailed?: (error: unknown) => void;
 }
 
 const REFUSALS: Record<
@@ -114,6 +118,7 @@ export class PostgresAiConnections implements AiServices {
   // chose one of OpenAI's models.
   private readonly own: { key: string; model: string } | undefined;
   private readonly pool: Pool;
+  private readonly usageFailed: ((error: unknown) => void) | undefined;
   readonly accounts: PostgresAiAccounts;
   private connected = false;
   private loading: Promise<void> = Promise.resolve();
@@ -123,6 +128,7 @@ export class PostgresAiConnections implements AiServices {
     this.keys = o.keys;
     this.transport = o.transport ?? fetchTransport;
     this.probe = o.probe ?? fetchTransport;
+    this.usageFailed = o.usageFailed;
     const model = openAiService(o.env ?? {}, this.transport)?.model;
     const key = o.env?.[OPENAI_KEY_ENV]?.trim();
     this.own =
@@ -208,6 +214,14 @@ export class PostgresAiConnections implements AiServices {
         ? own && responsesService({ key, model: own.model }, this.transport)
         : serviceFor(use, key, this.transport);
     return service ?? "provider-unavailable";
+  }
+
+  async spent(use: AiUse): Promise<void> {
+    try {
+      await recordAiUse(this.pool, use);
+    } catch (error) {
+      this.usageFailed?.(error);
+    }
   }
 
   private serverKey(provider: KeyProvider): string | undefined {

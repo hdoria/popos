@@ -9,8 +9,10 @@ import type { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { type Effects, PostgresAdministration } from '../src/core/postgres/administration'
+import { openInviteFor } from '../src/core/postgres/invite-rows'
 import { loadMigrations, migrate } from '../src/core/postgres/migrations'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { transaction } from '../src/core/postgres/transaction'
 import { AdministrationRefusal, AUDIT_KINDS, type AuditEntry, MAX_PENDING_INVITES, MEMBER_DEFAULTS, type PendingInvite, PERMISSIONS, type RefusalCode } from '../src/shared/administration'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, scratchDatabase, startInstallation } from './helpers/postgres-proof'
 
@@ -229,10 +231,30 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     await here.admin.revokeInvite(FIXTURE.owner, forAdmin.id)
   }, 60_000)
 
+  it('lists the invites of the same millisecond by the bytes of their hash, and an entry by email takes the first', async () => {
+    const at = Date.now()
+    const email = 'tie@example.com'
+    // By their bytes. A language's order would put the lowercase one before the uppercase one.
+    const hashes = ['-tie', 'Btie', '_tie', 'atie']
+    await sql.query(
+      "INSERT INTO invites (hash, role, email, created_by, created_at, expires_at) SELECT unnest($1::text[]), 'member', $2, $3, $4::bigint, $4::bigint + 1",
+      [hashes.toReversed(), email, FIXTURE.owner, at]
+    )
+    try {
+      const listed = await here.admin.invites(FIXTURE.owner, at)
+      expect(listed.filter((i) => i.email === email).map((i) => i.id)).toStrictEqual(hashes)
+      await expect(transaction(here.pool, async (c) => await openInviteFor(c, email, at))).resolves.toMatchObject({ hash: '-tie' })
+      await sql.query("UPDATE invites SET revoked_at = $1 WHERE hash = '-tie'", [at])
+      await expect(transaction(here.pool, async (c) => await openInviteFor(c, email, at))).resolves.toMatchObject({ hash: 'Btie' })
+    } finally {
+      await sql.query('UPDATE invites SET revoked_at = $2 WHERE email = $1 AND revoked_at IS NULL', [email, at])
+    }
+  }, 60_000)
+
   it('lists pending invites as the plain SQL reading does: newest first, ties by hash, lapsed ones marked, used and taken back ones gone', async () => {
-    // The reading the listing replaced, kept here to compare against on the same installation.
+    // The same reading in plain SQL, to compare against on the same installation.
     const plain = async (now: number): Promise<PendingInvite[]> =>
-      (await sql.query('SELECT hash, role, name, about, created_by, created_at, expires_at FROM invites WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC, hash')).rows.map((r) => ({
+      (await sql.query('SELECT hash, role, name, about, created_by, created_at, expires_at FROM invites WHERE used_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC, hash COLLATE "C"')).rows.map((r) => ({
         id: r.hash,
         role: r.role,
         ...(r.name ? { name: r.name } : {}),
@@ -257,11 +279,10 @@ describe.skipIf(!PROOF)('administering people, roles and invites on PostgreSQL',
     // At the moment the tied ones lapse: the oldest lapsed before, the tied ones lapse right now, the newest has a week.
     const listed = await here.admin.invites(FIXTURE.owner, at)
     expect(listed).toStrictEqual(await plain(at))
-    // The SQL comparison checks the tie in database order, which can differ from JavaScript string order.
     const own = listed.filter((i) => mine.has(i.id))
     expect(own.map((i) => i.expired)).toEqual([false, true, true, true])
     expect(own[0]).toStrictEqual({ id: newest.id, role: 'member', name: 'Nico Neves', about: 'Design', createdBy: FIXTURE.owner, createdAt: at, expiresAt: at + week, expired: false })
-    expect(new Set(own.slice(1, 3).map((i) => i.id))).toEqual(new Set(tied.map((i) => i.id)))
+    expect(own.slice(1, 3).map((i) => i.id)).toStrictEqual(tied.map((i) => i.id).toSorted())
     expect(own[3]).toStrictEqual({ id: older.id, role: 'member', about: 'Oldest', createdBy: FIXTURE.owner, createdAt: at - 2 * week, expiresAt: at - week, expired: true })
     // A millisecond earlier the tied ones still let people in.
     expect((await here.admin.invites(FIXTURE.owner, at - 1)).filter((i) => tied.some((t) => t.id === i.id)).map((i) => i.expired)).toEqual([false, false])

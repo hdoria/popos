@@ -32,7 +32,8 @@ function restoreOnce(): void {
       draftFor(key).restore({
         text: d.text,
         ...(typeof d.clientId === 'string' ? { clientId: d.clientId } : {}),
-        ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {})
+        ...(typeof d.uploadHash === 'string' ? { uploadHash: d.uploadHash } : {}),
+        ...(d.personalDocs === true ? { personalDocs: true as const } : {})
       })
     }
   } catch {}

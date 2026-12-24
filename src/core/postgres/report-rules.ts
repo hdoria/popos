@@ -92,6 +92,20 @@ export type UsageRow = {
   ms: string
 }
 
+// The calls outside the agents' replies, by what they were for. A private chat's summary counts with the others: which
+// ones were private is not said.
+export interface OtherUsageRow extends Record<string, unknown> {
+  what: 'summaries' | 'wiki' | 'documents'
+  calls: number
+  tokens: string | null
+}
+
+export function otherUsage(rows: OtherUsageRow[]): NonNullable<UsageReport['others']> {
+  return rows
+    .map(({ what, calls, tokens }) => ({ what, calls, ...(tokens === null ? {} : { tokens: Number(tokens) }) }))
+    .toSorted((a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.calls - a.calls)
+}
+
 export function monthlyUsage({ starts, daysInMonth }: ReturnType<typeof usageWindow>, rows: UsageRow[]): UsageReport {
   const days: UsageReport['days'] = starts.map(() => Object.create(null))
   const agents = new Map<string, { tokens: number; replies: number; ms: number }>()

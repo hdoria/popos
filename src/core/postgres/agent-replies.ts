@@ -89,14 +89,13 @@ import { actionNote, availableServices, mayAct, offerServices, readFrom, stillGr
 import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { drizzleOn } from './drizzle'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
-import { database } from './message-store'
 import { agents } from './schema'
 import type { AgentService, ReadContinuation, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
 import type { AiServices, AiSource, AskedBy, Unanswered } from './ai-services'
 import { aiServices } from './ai-services'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
-import { insertProposal, offeredTools, proposalsOn } from './tool-approvals'
+import { channelOutcomes, insertProposal, offeredTools, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -123,6 +122,8 @@ interface Reading {
   contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'> & { background?: ReplyTurn }
   notes?: ReplyNotes
+  // What became of the channels it proposed here, read once: a decision taken meanwhile changes no answer in progress.
+  outcomes?: Map<string, string>
   next?: { call: ReadCall; continuation: ReadContinuation }
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
@@ -143,6 +144,12 @@ interface Reading {
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
+
+// Only in their DM: in a channel everyone reads the answer, and a proposal is between the agent and whoever asked.
+const outcomesFor = async (c: PoolClient, a: Asked, state: Reading, messageIds: string[]): Promise<Map<string, string>> => {
+  state.outcomes ??= a.routine || a.conversation.kind !== 'dm' ? new Map() : await channelOutcomes(c, a, messageIds, state.contextAt)
+  return state.outcomes
+}
 
 const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
@@ -377,12 +384,10 @@ export class AgentReplies implements ChatAgents {
       const agent = await activeAgent(c, await soleActivePin(c, conv.members))
       return agent && seesAgent(s.person, [], agent.id) ? [agent] : []
     }
-    const candidates = await database(
-      drizzleOn(c)
-        .select({ id: agents.id, handle: agents.handle })
-        .from(agents)
-        .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
-    )
+    const candidates = await drizzleOn(c)
+      .select({ id: agents.id, handle: agents.handle })
+      .from(agents)
+      .where(and(isNull(agents.archivedAt), sql`${agents.handle} = ANY(${sql.param(handles)}::text[])`))
     const seen = agentsMentioned(handles, candidates.filter((a) => seesAgent(s.person, [], a.id)))
     if (seen.length > this.limits.mentions) refuseAgent('limit')
     return seen
@@ -609,7 +614,7 @@ export class AgentReplies implements ChatAgents {
         notes = await notesForReply(c, a.person.id, state.contextAt, state.notes)
         if (!notes) return undefined
       }
-      const built = await this.request(c, row, a, notes?.prompt)
+      const built = await this.request(c, row, a, state, notes?.prompt)
       if (!built) return undefined
       const { sent, ...context } = built
       const { background, ...request } = context
@@ -673,7 +678,7 @@ export class AgentReplies implements ChatAgents {
         if (state.notes && !notes) {
           return false
         }
-        const built = await this.request(c, row, a, notes?.prompt)
+        const built = await this.request(c, row, a, state, notes?.prompt)
         if (!built) {
           return false
         }
@@ -817,7 +822,7 @@ export class AgentReplies implements ChatAgents {
       }
       if (proposal) return this.answer(row, proposalNote(proposal, dispatched.dm), 'done', undefined, Date.now(), { proposal })
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question })
-      if (!outcome.text) return this.fail(row, 'empty')
+      if (!outcome.text.trim()) return this.fail(row, 'empty')
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
       return this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, uses: state.uses, truncated: outcome.cut || outcome.text.length > this.limits.answer })
     }
@@ -921,8 +926,9 @@ export class AgentReplies implements ChatAgents {
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
   // conversation and thread, from people and agents, newest kept first within the limits; with the calling message's
   // pictures and PDFs when its person asked for that. Undefined when those files may no longer go. What the agent knows
-  // of the person in private comes apart, as the turn that goes first.
-  private async request(c: PoolClient, row: ReplyRow, a: Asked, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[] } | undefined> {
+  // of the person in private comes apart, as the turn that goes first. What became of the channels it proposed goes with
+  // the messages that proposed them.
+  private async request(c: PoolClient, row: ReplyRow, a: Asked, state: Reading, notes?: Memory[]): Promise<{ instructions: string; input: ReplyTurn[]; background?: ReplyTurn; sent: Memory[] } | undefined> {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
@@ -954,6 +960,7 @@ export class AgentReplies implements ChatAgents {
     const follow: ReplyTurn[] = []
     let calling: ReplyTurn | undefined
     let used = 0
+    const shown: string[] = []
     for (const m of rows) {
       const own = m.author_kind === 'agent' && m.author_id === a.agent.id
       const body = agentInput(m.text, channel && m.task).slice(0, this.limits.input)
@@ -962,6 +969,7 @@ export class AgentReplies implements ChatAgents {
       // The calling message always goes; the ones before it while they fit.
       if (input.length && (used + text.length > this.limits.context || input.length + follow.length >= this.limits.contextMessages)) break
       used += text.length
+      shown.unshift(m.id)
       const turn: ReplyTurn = { role: own ? 'assistant' : 'user', text }
       if (m.id === row.request_id) {
         calling = turn
@@ -982,6 +990,8 @@ export class AgentReplies implements ChatAgents {
       if (!files || calling?.role !== 'user') return undefined
       calling.files = files
     }
+    const outcomes = await outcomesFor(c, a, state, shown)
+    const proposed = shown.flatMap((id) => outcomes.get(id) ?? [])
     const background = notes ? privateContext(notes, conv.summary, this.limits.context - used) : undefined
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'
@@ -997,7 +1007,7 @@ export class AgentReplies implements ChatAgents {
     const task = follow.length
       ? 'Answer the original request in its language. The final user turn gives directions for this attempt of that request.'
       : `Answer the last message, briefly, in its language.${after}`
-    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions].filter(Boolean).join('\n\n')
+    const instructions = [`You are ${a.agent.name} (@${a.agent.handle}), an AI agent. ${setting} ${task}`, a.agent.role === undefined ? '' : `Your role: ${a.agent.role}`, a.agent.instructions, proposed.length ? `Channels you proposed in this conversation, and what became of each:\n${proposed.join('\n')}` : ''].filter(Boolean).join('\n\n')
     return { instructions, input, ...(background ? { background: { role: 'user', text: background.text } } : {}), sent: background?.sent ?? [] }
   }
 

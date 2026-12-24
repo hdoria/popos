@@ -4,7 +4,7 @@ This page is part of the [PostgreSQL proof](postgres-proof.md). It describes cus
 
 The web server calls `PostgresAdministration` through `src/server/postgres-people.ts`. For `peopleAndRoles`, the server identifies the reader from the session. The page sends no person id.
 
-One read-only `REPEATABLE READ` transaction on one connection covers the reader's permissions, people, roles and member defaults. An unknown or removed reader gets a refusal. The next request reads the current access again.
+One read-only `REPEATABLE READ` transaction on one connection covers the reader's permissions, people, roles and member defaults. The answer carries the reader's own access with the lists, so what the page offers and what it shows are the same version. An unknown or removed reader gets a refusal. The next request reads the current access again.
 
 - Everyone sees the member defaults and each current person's name and base role.
 - Readers with `manage_members` or `manage_roles` also see all custom roles, their holders and each person's roles and permissions.
@@ -63,7 +63,7 @@ Every member holds `post`, `talk_to_agents`, `dm_agents` and `create_channels` i
 
 ## Pending invites
 
-`PostgresAdministration.invites` checks `invite_members` and passes the same PostgreSQL client to `pendingInvites` in `src/core/postgres/pending-invites.ts`. Both reads share one read-only `REPEATABLE READ` transaction. The list includes expired invites until they are used or revoked. It sorts by creation time, newest first, then by hash. The hash is the id. Neither the code nor the access scope goes to the page.
+`PostgresAdministration.invites` checks `invite_members` and passes the same PostgreSQL client to `pendingInvites` in `src/core/postgres/pending-invites.ts`. Both reads share one read-only `REPEATABLE READ` transaction. The list includes expired invites until they are used or revoked. It sorts by creation time, newest first, then by hash. The hash goes by its bytes (`COLLATE "C"`), so invites of the same millisecond come in the same order in every installation, whatever the locale its database was created with. Someone who comes in with a code sent by email takes the first invite of their address that still admits someone, in that same order. The hash is the id. Neither the code nor the access scope goes to the page.
 
 The pending list and member access queries use `drizzleOn(c)` from `src/core/postgres/drizzle.ts` on the transaction's client. The helper takes no pool connection and opens no transaction. Every Drizzle query runs inside a transaction opened by `transaction` in `src/core/postgres/transaction.ts`.
 

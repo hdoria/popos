@@ -80,6 +80,8 @@ export interface Effects {
   invitesRevoked: string[]
   // What a suspension stopped, for the server to end what is still under way.
   stopped?: Stopped
+  // Whoever left or was removed had routines on: they are off now, in the channels others read too.
+  routinesOff?: true
   // The subscriptions that went with their person, for the server to sign out of.
   accounts?: PlanAccount[]
 }
@@ -329,6 +331,8 @@ async function rolesIn(c: PoolClient): Promise<{ members: Permission[]; roles: R
   return { members: PERMISSIONS.filter((p) => members.includes(p)), roles: rows.map((r) => toRole(r, r.holders)) }
 }
 
+const accessView = (h: Holder, roles: AccessView['roles']): AccessView => ({ id: h.id, role: h.role, roles, permissions: [...h.permissions] })
+
 // Role rows are already sorted by name. Walk each membership once to keep that order for each person.
 function withRoles(all: Map<string, Named>, roles: RoleView[]): PersonAdmin[] {
   const people = new Map<string, PersonAdmin>()
@@ -408,13 +412,13 @@ export class PostgresAdministration {
         const h = await holder(c, personId)
         if (!h) return undefined
         const { rows } = await c.query<{ id: string; name: string }>('SELECT r.id, r.name FROM person_roles pr JOIN roles r ON r.id = pr.role_id WHERE pr.person_id = $1 ORDER BY lower(r.name)', [personId])
-        return { id: h.id, role: h.role, roles: rows, permissions: [...h.permissions] }
+        return accessView(h, rows)
       },
       READ
     )
   }
 
-  // Read and filter the people screen in the same snapshot as the reader's permissions.
+  // The people screen, read and filtered in the same snapshot as the reader's own access, which goes with it.
   peopleAndRoles(actorId: string): Promise<PeopleAndRoles> {
     return transaction(
       this.pool,
@@ -422,7 +426,8 @@ export class PostgresAdministration {
         const all = await holders(c)
         const reader = all.get(actorId) ?? refuse('not-allowed')
         const { roles, members } = await rolesIn(c)
-        return readableBy(reader, { people: withRoles(all, roles), suspended: await suspendedIn(c), roles, members })
+        const held = roles.filter((r) => r.holders.includes(reader.id)).map((r) => ({ id: r.id, name: r.name }))
+        return { access: accessView(reader, held), ...readableBy(reader, { people: withRoles(all, roles), suspended: await suspendedIn(c), roles, members }) }
       },
       READ
     )
@@ -798,7 +803,7 @@ export class PostgresAdministration {
     const removed = await c.query("UPDATE people SET removed_at = $2, suspended_at = NULL, picture = NULL WHERE id = $1 AND removed_at IS NULL AND role <> 'owner'", [personId, now])
     if (!removed.rowCount) refuse('not-found')
     // Shared routines stay in the channel. An administrator must take over before they run again.
-    await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1', [personId])
+    const off = await c.query('UPDATE routines SET enabled = false, next_at = NULL WHERE owner = $1 AND enabled', [personId])
     // Keep the membership rows for the historical limits. The remaining readers need a new
     // list even when the departing person did not look after the channel.
     const { rows } = await c.query<{ id: string; keeper: boolean }>(
@@ -829,6 +834,7 @@ export class PostgresAdministration {
     return {
       notices: [{ type: 'person-removed', id: personId }], invitesRevoked,
       ...(accounts.length ? { accounts } : {}),
+      ...((off.rowCount ?? 0) > 0 ? { routinesOff: true as const } : {}),
       ...(rows.length ? { changedChannels: rows.map((r) => r.id) } : {}),
       ...(Object.keys(keeperMessages).length ? { keeperMessages } : {})
     }

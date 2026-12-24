@@ -124,15 +124,18 @@ export const may = (w: World, folderId: string, need: DocLevel): boolean => pers
 
 // A stale upload dialog must not publish to an audience that has expanded since it opened.
 // Hash the membership once per tree and combine it with the effective (possibly inherited) grant.
+// Only people with access now count, so a suspension changes it as a removal does, and says nothing more. Opening the
+// account again widens the audience, and changes it too.
 export function audienceOf(w: World): (folderId: string) => string {
   const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-  const members = digest([...w.people.values()].map((p) => [p.id, p.role]).sort())
+  const members = digest([...w.people.values()].filter((p) => w.active.has(p.id)).map((p) => [p.id, p.role]).sort())
   return (id) => {
     const { access } = effectiveAccess(w.folders, id)
     const agents = Object.entries(access.agents).sort()
     // Agents that read it widen the audience too; a folder no agent reads keeps the digest it had before 0028.
     const read = access.allAgents || agents.length ? [access.allAgents ?? null, agents] : []
-    return digest([members, access.everyone, Object.entries(access.people).sort(), ...read])
+    const people = Object.entries(access.people).filter(([person]) => w.active.has(person)).sort()
+    return digest([members, access.everyone, people, ...read])
   }
 }
 

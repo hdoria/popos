@@ -7,17 +7,14 @@ import type { PoolClient } from 'pg'
 import type { Message } from '../../shared/types'
 import { type AttachmentInfo, type NewAttachment, toArtifact } from './attachments'
 import { drizzleOn } from './drizzle'
-import { database } from './message-store'
 import { messageAttachments, messages } from './schema'
 
 // The attachments of a message just written, in the order they were sent, as its readers get them.
 export async function insertAttachments(c: PoolClient, message: Pick<Message, 'id' | 'conversationId' | 'at'>, list: NewAttachment[]): Promise<AttachmentInfo[]> {
   if (!list.length) return []
-  await database(
-    drizzleOn(c)
-      .insert(messageAttachments)
-      .values(list.map((a, ordinal) => ({ id: a.id, messageId: message.id, ordinal, kind: a.kind, name: a.name, mime: a.mime, size: a.data.length, data: a.data, createdAt: message.at })))
-  )
+  await drizzleOn(c)
+    .insert(messageAttachments)
+    .values(list.map((a, ordinal) => ({ id: a.id, messageId: message.id, ordinal, kind: a.kind, name: a.name, mime: a.mime, size: a.data.length, data: a.data, createdAt: message.at })))
   return list.map((a) => ({ id: a.id, messageId: message.id, conversationId: message.conversationId, kind: a.kind, name: a.name, size: a.data.length, createdAt: message.at }))
 }
 
@@ -26,14 +23,12 @@ export async function insertAttachments(c: PoolClient, message: Pick<Message, 'i
 export async function withAttachments(c: PoolClient, list: Message[]): Promise<Message[]> {
   const ids = list.filter((m) => m.author.kind === 'person').map((m) => m.id)
   if (!ids.length) return list
-  const rows = await database(
-    drizzleOn(c)
-      .select({ id: messageAttachments.id, messageId: messageAttachments.messageId, kind: messageAttachments.kind, name: messageAttachments.name, size: messageAttachments.size, createdAt: messageAttachments.createdAt })
-      .from(messageAttachments)
-      // One array parameter, however many messages an opening brings (PostgreSQL takes at most 65535 parameters).
-      .where(sql`${messageAttachments.messageId} = ANY(${sql.param(ids)}::text[])`)
-      .orderBy(asc(messageAttachments.messageId), asc(messageAttachments.ordinal))
-  )
+  const rows = await drizzleOn(c)
+    .select({ id: messageAttachments.id, messageId: messageAttachments.messageId, kind: messageAttachments.kind, name: messageAttachments.name, size: messageAttachments.size, createdAt: messageAttachments.createdAt })
+    .from(messageAttachments)
+    // One array parameter, however many messages an opening brings (PostgreSQL takes at most 65535 parameters).
+    .where(sql`${messageAttachments.messageId} = ANY(${sql.param(ids)}::text[])`)
+    .orderBy(asc(messageAttachments.messageId), asc(messageAttachments.ordinal))
   if (!rows.length) return list
   const byMessage = new Map<string, AttachmentInfo[]>()
   const conversationOf = new Map(list.map((m) => [m.id, m.conversationId]))
@@ -46,19 +41,17 @@ export async function withAttachments(c: PoolClient, list: Message[]): Promise<M
 
 // One attachment's details, with where and when its message was written: what deciding who may read it needs.
 export async function attachmentAt(c: PoolClient, id: string): Promise<(AttachmentInfo & { mime: string; at: number }) | undefined> {
-  const [row] = await database(
-    drizzleOn(c)
-      .select({ id: messageAttachments.id, messageId: messageAttachments.messageId, conversationId: messages.conversationId, kind: messageAttachments.kind, name: messageAttachments.name, mime: messageAttachments.mime, size: messageAttachments.size, createdAt: messageAttachments.createdAt, at: messages.at })
-      .from(messageAttachments)
-      .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-      .where(eq(messageAttachments.id, id))
-      .limit(1)
-  )
+  const [row] = await drizzleOn(c)
+    .select({ id: messageAttachments.id, messageId: messageAttachments.messageId, conversationId: messages.conversationId, kind: messageAttachments.kind, name: messageAttachments.name, mime: messageAttachments.mime, size: messageAttachments.size, createdAt: messageAttachments.createdAt, at: messages.at })
+    .from(messageAttachments)
+    .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
+    .where(eq(messageAttachments.id, id))
+    .limit(1)
   return row
 }
 
 // One attachment's bytes.
 export async function attachmentData(c: PoolClient, id: string): Promise<Buffer | undefined> {
-  const [row] = await database(drizzleOn(c).select({ data: messageAttachments.data }).from(messageAttachments).where(eq(messageAttachments.id, id)).limit(1))
+  const [row] = await drizzleOn(c).select({ data: messageAttachments.data }).from(messageAttachments).where(eq(messageAttachments.id, id)).limit(1)
   return row?.data
 }

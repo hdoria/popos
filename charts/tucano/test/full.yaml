@@ -16,6 +16,7 @@ openai:
 config:
   TUCANO_URL: https://tucano.example.com
   TUCANO_TRUST_PROXY: "1"
+  TUCANO_PROXY_ELSEWHERE: "1"
   TUCANO_LOCALE: en
   TUCANO_CONNECTOR_INTERNAL_ORIGINS: https://mcp.example.internal:8443
   TUCANO_AI_PROCESSES: "4"

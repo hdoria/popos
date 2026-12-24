@@ -1765,6 +1765,9 @@ export interface UsageReport {
   days: Record<string, number>[] // one per day so far, raw tokens by who
   who: { id: string; tokens: number; replies: number; avgMs: number }[] // biggest first
   models: { model: string; engine: EngineId; tokens: number }[] // biggest first
+  // PostgreSQL: the calls outside the agents' replies, biggest first, everyone's together and not in the totals above.
+  // No tokens when the service gave no count for any of them.
+  others?: { what: 'summaries' | 'wiki' | 'documents'; calls: number; tokens?: number }[]
 }
 
 // Uso e limites › Execuções: finished agent replies, one row each (src/core/executions.ts).

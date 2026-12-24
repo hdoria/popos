@@ -18,6 +18,8 @@ services:
       TUCANO_INSTALLATION_NAME: ${TUCANO_INSTALLATION_NAME:-}
       TUCANO_URL: ${TUCANO_URL:-http://127.0.0.1:7337}
       TUCANO_TRUST_PROXY: ${TUCANO_TRUST_PROXY:-0}
+      # 0 only for a proxy that shares this container's network (network_mode: service:tucano).
+      TUCANO_PROXY_ELSEWHERE: ${TUCANO_PROXY_ELSEWHERE:-1}
       TUCANO_LOCALE: ${TUCANO_LOCALE:-pt}
       TUCANO_OPENAI_API_KEY: ${TUCANO_OPENAI_API_KEY:-}
       TUCANO_OPENAI_MODEL: ${TUCANO_OPENAI_MODEL:-}

@@ -63,6 +63,8 @@ services:
       TUCANO_LOCALE: ${POPOS_LOCALE:-pt}
       TUCANO_URL: ${POPOS_URL:?Run ops/new-client.ts}
       TUCANO_TRUST_PROXY: '1'
+      # The proxy is another container. An older image ignores this one.
+      TUCANO_PROXY_ELSEWHERE: '1'
       BRAND_DIR: /etc/popos-brand
     volumes:
       - state:/state
@@ -101,7 +103,8 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
   # Only this server and the proxy, so no other installation reaches the server. TUCANO_TRUST_PROXY relies on it: the
-  # server takes the visitor's address from whoever can connect. External, because the proxy is on it too.
+  # server takes the visitor's address from whoever connects from outside its own container. External, because the proxy
+  # is on it too.
   proxy:
     name: popos-${POPOS_SLUG}_proxy
     external: true
