@@ -121,7 +121,7 @@ export const AI_CATALOG: Record<
     models: [
       model("kimi-k3.1-pro", "Kimi K3.1 Pro", "images", { efforts: NO_MIDDLE }),
       model("kimi-k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed", "images", {
-        efforts: LITTLE,
+        efforts: NO_MIDDLE,
       }),
       model("kimi-k3", "Kimi K3", "images", { efforts: NO_MIDDLE }),
     ],

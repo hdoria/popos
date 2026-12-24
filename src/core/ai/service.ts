@@ -55,6 +55,9 @@ export interface ReplyRequest {
   // service that can't send it at once asks this last (plan-service.ts), and
   // sends nothing without it.
   still?: () => Promise<boolean>;
+  // Told by such a service when this starts to wait for its turn, and when it
+  // gets it.
+  waits?: (waiting: boolean) => void;
 }
 
 export type ServiceFailure = Exclude<

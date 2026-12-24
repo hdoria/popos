@@ -38,18 +38,28 @@ export function AgentEffortField({
             AGENT_EFFORTS.find((e) => e === event.target.value) ?? "low"
           );
         }}
-        value={used}
+        value={value}
       >
-        {model.efforts.map((e) => (
+        {AGENT_EFFORTS.filter(
+          (e) => e === value || model.efforts.includes(e)
+        ).map((e) => (
           <option key={e} value={e}>
-            {nameOf(e)}
+            {model.efforts.includes(e)
+              ? nameOf(e)
+              : L("ui.agentEffort.asOther", {
+                  asked: nameOf(e),
+                  used: nameOf(used),
+                })}
           </option>
         ))}
       </select>
       <span className="hint" id={hint}>
         {used === value
           ? L("ui.agentEffort.hint")
-          : L("ui.agentEffort.less", { asked: nameOf(value) })}
+          : L("ui.agentEffort.less", {
+              asked: nameOf(value),
+              used: nameOf(used),
+            })}
       </span>
     </label>
   );

@@ -324,9 +324,13 @@ describe("an agent's role, look and instructions in its editor", () => {
     using("glm-5.4", "zai");
     desk = { ...agent(), effort: "medium" };
     await open("a1");
-    expect(levels()).toStrictEqual(["low", "high"]);
+    // Low stays there to be picked, since it isn't what the agent has.
+    expect(levels()).toStrictEqual(["low", "medium", "high"]);
     expect(labelled("ui.agentEffort.label").textContent).toContain(
-      L("ui.agentEffort.less", { asked: "Médio" })
+      "Médio (usa Baixo)"
+    );
+    expect(labelled("ui.agentEffort.label").textContent).toContain(
+      L("ui.agentEffort.less", { asked: "Médio", used: "Baixo" })
     );
     await expect(save()).resolves.not.toHaveProperty("effort");
   });

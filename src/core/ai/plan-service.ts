@@ -96,6 +96,7 @@ export function planService(
             tools: request.tools ?? [],
             turns: turnsOf(request),
             ...(request.asker === undefined ? {} : { asker: request.asker }),
+            ...(request.waits === undefined ? {} : { waits: request.waits }),
           },
           signal
         );

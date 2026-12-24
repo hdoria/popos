@@ -126,7 +126,7 @@ describe("how much an agent thinks", () => {
     expect(offered("moonshot")).toStrictEqual({
       "kimi-k3": "low high",
       "kimi-k3.1-pro": "low high",
-      "kimi-k3.1-pro-highspeed": "low",
+      "kimi-k3.1-pro-highspeed": "low high",
     });
     expect(new Set(Object.values(offered("deepseek")))).toStrictEqual(
       new Set([""])

@@ -40,6 +40,9 @@ export interface PlanRound {
   // Asked once the program is ready and waits for its input, which is only
   // given on a yes: the round may have waited long for its turn.
   still: () => Promise<boolean>;
+  // Told when the round starts to wait for its turn, and when it gets it: the
+  // time another answer takes is not this one's.
+  waits?: (waiting: boolean) => void;
 }
 
 // signed-out: the account has to be signed in to again. limit: the plan's own

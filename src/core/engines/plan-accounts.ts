@@ -224,7 +224,7 @@ export class PlanAccounts {
   ): Promise<PlanAnswer> {
     const program = this.o.programs[of.provider];
     const alone = program.alone === true;
-    if (!(await this.turn(of.id, alone, signal))) {
+    if (!(await this.turn(of.id, alone, signal, round.waits))) {
       return UNASKED;
     }
     const left = new AbortController();
@@ -284,10 +284,15 @@ export class PlanAccounts {
   private async turn(
     id: string,
     alone: boolean,
-    signal: AbortSignal
+    signal: AbortSignal,
+    waits?: (waiting: boolean) => void
   ): Promise<boolean> {
     const full = (): boolean =>
       this.calls >= this.o.processes || (alone && this.alone.has(id));
+    const waited = full();
+    if (waited) {
+      waits?.(true);
+    }
     while (full() && !signal.aborted && !this.closed) {
       // oxlint-disable-next-line no-await-in-loop -- woken by whoever leaves, or by the end of the wait
       await this.woken(signal);
@@ -298,6 +303,9 @@ export class PlanAccounts {
     this.calls += 1;
     if (alone) {
       this.alone.add(id);
+    }
+    if (waited) {
+      waits?.(false);
     }
     return true;
   }
