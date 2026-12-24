@@ -12,7 +12,7 @@ export type MiniAppDataOp = { op: 'list' } | { op: 'put'; id: string; value: unk
 export type MiniAppDataChange = { op: 'put'; id: string; value: unknown; by?: string; at: number } | { op: 'remove'; id: string; at: number }
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
-import type { AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
+import type { AgentLook, AgentReplyView, AgentServiceState, BoardReplyProgress } from './agents'
 import type { ThreadSummary, HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
@@ -134,8 +134,8 @@ export interface Api {
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
   // replies this person asked for in a conversation they read, newest first. The SQLite core refuses them.
-  createAgent(p: { name: string; handle?: string; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
-  updateAgent(p: { id: string; name?: string; handle?: string; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  createAgent(p: { name: string; handle?: string; role?: string; look?: AgentLook | null; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   retryAgentReply(p: { id: string; note?: string }): void
   continueAgentReply(p: { id: string }): void

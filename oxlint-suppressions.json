@@ -3854,7 +3854,7 @@
       "count": 2
     },
     "typescript/strict-boolean-expressions": {
-      "count": 3
+      "count": 1
     }
   },
   "src/core/apps-os.ts": {
@@ -9361,7 +9361,7 @@
       "count": 3
     },
     "curly": {
-      "count": 36
+      "count": 34
     },
     "eqeqeq": {
       "count": 2
@@ -9406,7 +9406,7 @@
       "count": 6
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 2
+      "count": 1
     },
     "typescript/parameter-properties": {
       "count": 3

@@ -7,6 +7,7 @@
 // predicates are written as PostgreSQL prints them back (pg_get_constraintdef, pg_get_expr), so the comparison
 // can be exact.
 import type { Answer, Decision } from '../../shared/questions'
+import type { AgentLook } from '../../shared/agents'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
@@ -333,6 +334,9 @@ export const agents = pgTable(
     name: text('name').notNull(),
     handle: text('handle'),
     instructions: text('instructions').notNull().default(''),
+    // 0061: what it is here, and how it looks; no look, the color made from its id.
+    role: text('role').notNull().default(''),
+    look: jsonb('look').$type<AgentLook>(),
     createdBy: text('created_by').references(() => people.id),
     createdAt: int8('created_at').notNull(),
     updatedAt: int8('updated_at').notNull(),
@@ -353,7 +357,9 @@ export const agents = pgTable(
     check('agents_ai_check', sql.raw('((ai_provider IS NULL) = (ai_model IS NULL))')),
     check('agents_name_check', sql.raw('((length(name) >= 1) AND (length(name) <= 40))')),
     check('agents_handle_check', sql.raw(`(handle ~ '^[a-z0-9][a-z0-9_-]{1,31}$'::text)`)),
-    check('agents_instructions_check', sql.raw('(length(instructions) <= 4000)')),
+    check('agents_instructions_check', sql.raw('(length(instructions) <= 50000)')),
+    check('agents_role_check', sql.raw('(length(role) <= 80)')),
+    check('agents_look_check', sql.raw(`((jsonb_typeof(look) = 'object'::text) AND (length((look)::text) <= 8000))`)),
     check('agents_wiki_check', sql.raw(`(wiki = ANY (ARRAY['none'::text, 'read'::text]))`)),
     check('agents_deletion_check', sql.raw(`(((deleted_at IS NULL) AND (handle IS NOT NULL)) OR ((deleted_at IS NOT NULL) AND (archived_at IS NOT NULL) AND (handle IS NULL) AND (instructions = ''::text) AND (wiki = 'none'::text)))`)),
     uniqueIndex('agents_by_handle').on(t.handle)
