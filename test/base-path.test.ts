@@ -163,6 +163,24 @@ describe("the folder of a server's address", () => {
     expect(basePath("https://acme.example/os//")).toBe("/os/");
   });
 
+  it("refuses a folder without https:// in front, instead of taking it for the root", () => {
+    for (const address of [
+      "acme.example/os",
+      "acme.example:8443/os/",
+      "localhost:7337/os",
+      "//acme.example/os",
+      "ftp://acme.example/os",
+      "https//acme.example/os",
+    ]) {
+      expect(() => basePath(address)).toThrow(
+        `TUCANO_URL: ${address} needs https:// in front to answer in a folder`
+      );
+    }
+    for (const address of ["acme.example/", "acme.example:8443//"]) {
+      expect(basePath(address)).toBe("/");
+    }
+  });
+
   it("refuses what could leave the cookie, the header or the page it goes into", () => {
     for (const path of ["/a;b", "/a,b", "//evil.example", "/a%22b", "/v1.2"]) {
       expect(() => basePath(`https://acme.example${path}`)).toThrow(
