@@ -19,6 +19,84 @@ const MOST = { title: 1000, text: 500_000 }
 let reading = 0
 const waiting: (() => void)[] = []
 
+// What a reading waits on besides the other readers: a turn of the server's heavy work, which is the same turn an
+// opening takes, and room in the server's memory (opening-room.ts). `waitMs`: how long it waits for both before
+// its person is told that the readers are busy.
+export interface ReaderLeave {
+  room: () => boolean
+  turn: () => Promise<() => void>
+  waitMs: number
+}
+let leave: ReaderLeave | undefined
+// The server that runs here says what its readers wait on. Without one they wait only on each other. Returns
+// what takes it back, when the server stops.
+export const readersWaitOn = (asked: ReaderLeave): (() => void) => {
+  leave = asked
+  return () => {
+    if (leave === asked) {
+      leave = undefined
+    }
+  }
+}
+
+const LOOK_MS = 250
+const pause = async (ms: number): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- a timer is all it waits for
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+const givenBack = async (turn: Promise<() => void>): Promise<void> => {
+  const give = await turn
+  give()
+}
+
+// A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
+async function turnBy(asked: ReaderLeave, end: number): Promise<(() => void) | undefined> {
+  const turn = asked.turn()
+  const late = Symbol('late')
+  const first = await Promise.race([turn, pause(Math.max(0, end - Date.now())).then(() => late)])
+  if (typeof first === 'function') {
+    return first
+  }
+  void givenBack(turn)
+  return undefined
+}
+
+// The server's leave to read now: what gives its turn back. Undefined: nobody waits any more. Refused with `busy`
+// when there was no turn or no room until `end`.
+async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal): Promise<(() => void) | undefined> {
+  const asked = leave
+  if (asked === undefined) {
+    return () => {
+      // No server here: no turn to give back.
+    }
+  }
+  for (;;) {
+    if (signal?.aborted === true) {
+      return undefined
+    }
+    if (asked.room()) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
+      const give = await turnBy(asked, end)
+      if (give === undefined) {
+        throw busy()
+      }
+      // Its turn may have come after the room went.
+      if (asked.room()) {
+        return give
+      }
+      give()
+    }
+    if (Date.now() >= end) {
+      throw busy()
+    }
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    await pause(LOOK_MS)
+  }
+}
+
 // False: nobody waits for this reading any more, so it leaves the line.
 async function called(signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted === true) {
@@ -85,11 +163,25 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
   let active = 0
   // `stands`: whether it may still be read, asked when its turn comes.
   return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
-    if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
+    const busy = (): Refusal => new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
+    if (active >= 2) throw busy()
     active++
+    // Counted from when it was asked for, so the wait for the other readers is in it.
+    const end = Date.now() + (leave?.waitMs ?? 0)
     try {
-      return await inTurn(async () => (stands === undefined || (await stands()) ? await readOnce(entry, request, timeout, signal) : undefined), signal)
-    } catch {
+      return await inTurn(async () => {
+        const give = await admitted(busy, end, signal)
+        try {
+          return give !== undefined && (stands === undefined || (await stands())) ? await readOnce(entry, request, timeout, signal) : undefined
+        } finally {
+          give?.()
+        }
+      }, signal)
+    } catch (error) {
+      // Busy is said to whoever asked, like the other time it is.
+      if (error instanceof Refusal) {
+        throw error
+      }
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
     } finally {

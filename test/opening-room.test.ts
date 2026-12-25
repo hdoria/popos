@@ -3,7 +3,13 @@
 // server runs with.
 import { describe, expect, it } from "vitest";
 
-import { mayOpen, OPENING_ROOM, stallFor } from "../src/server/opening-room";
+import {
+  lineMayAnswer,
+  mayOpen,
+  mayRead,
+  OPENING_ROOM,
+  stallFor,
+} from "../src/server/opening-room";
 import type { Room } from "../src/server/opening-room";
 
 const MB = 1024 * 1024;
@@ -11,6 +17,10 @@ const MB = 1024 * 1024;
 // Half the soft ceiling is 100, and a person's share of it 50.
 const room: Room = {
   hardBytes: 400,
+  lineBytes: 60,
+  lineCalls: 3,
+  readerWaitMs: 20,
+  readersBelowBytes: 80,
   shares: 4,
   softBytes: 200,
   stallHeldMs: 20,
@@ -43,6 +53,10 @@ describe(mayOpen, () => {
   it("runs with a soft ceiling of 128 MB, eight shares and a hard limit of 256 MB", () => {
     expect(OPENING_ROOM).toStrictEqual({
       hardBytes: 256 * MB,
+      lineBytes: 32 * MB,
+      lineCalls: 16,
+      readerWaitMs: 20_000,
+      readersBelowBytes: 64 * MB,
       shares: 8,
       softBytes: 128 * MB,
       stallHeldMs: 20_000,
@@ -55,6 +69,44 @@ describe(mayOpen, () => {
     expect(mayOpen(128 * MB, 1)).toBeFalsy();
     expect(mayOpen(256 * MB - 1, 0)).toBeTruthy();
     expect(mayOpen(256 * MB, 0)).toBeFalsy();
+  });
+});
+
+describe(mayRead, () => {
+  it("lets a page or file be read while less than the readers' limit is unsent", () => {
+    expect(mayRead(0, room)).toBeTruthy();
+    expect(mayRead(room.readersBelowBytes - 1, room)).toBeTruthy();
+  });
+
+  it("lets none be read from that limit on", () => {
+    expect(mayRead(room.readersBelowBytes, room)).toBeFalsy();
+    expect(mayRead(room.hardBytes, room)).toBeFalsy();
+  });
+
+  it("runs with 64 MB, and a wait of 20 s", () => {
+    expect(OPENING_ROOM.readersBelowBytes).toBe(64 * MB);
+    expect(OPENING_ROOM.readerWaitMs).toBe(20_000);
+    expect(mayRead(64 * MB - 1)).toBeTruthy();
+    expect(mayRead(64 * MB)).toBeFalsy();
+  });
+});
+
+describe(lineMayAnswer, () => {
+  it("answers a line that has less than a line's ceiling unsent", () => {
+    expect(lineMayAnswer(0, room)).toBeTruthy();
+    expect(lineMayAnswer(room.lineBytes - 1, room)).toBeTruthy();
+  });
+
+  it("makes a line at its ceiling wait", () => {
+    expect(lineMayAnswer(room.lineBytes, room)).toBeFalsy();
+  });
+
+  it("runs with 32 MB, above the largest opening measured as it waits to be sent", () => {
+    expect(OPENING_ROOM.lineBytes).toBe(32 * MB);
+    // A person who reads every conversation: 15 MB as a page takes it, 7 MB
+    // as a phone's waits. Twice over, it is still answered.
+    expect(lineMayAnswer(2 * 15 * MB)).toBeTruthy();
+    expect(lineMayAnswer(32 * MB)).toBeFalsy();
   });
 });
 

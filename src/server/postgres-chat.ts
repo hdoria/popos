@@ -31,7 +31,7 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
-import { documentReader, linkReader } from './document-reader'
+import { documentReader, linkReader, readersWaitOn } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
@@ -78,7 +78,7 @@ import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted, seesAgent } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
-import { mayOpen, OPENING_ROOM, stallFor } from './opening-room'
+import { lineMayAnswer, mayOpen, mayRead, OPENING_ROOM, stallFor } from './opening-room'
 import type { Room } from './opening-room'
 import { turns } from './opening-turns'
 import type { Turns } from './opening-turns'
@@ -121,6 +121,9 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
+  // The bytes it has ready and not yet sent, and its calls that wait for some of them to leave (LINE: lineBytes).
+  unsent: () => number
+  less: (() => void)[]
   // Who its page was last told has no access any more, by id (former-names.ts).
   former: string
   // Whether its page was last told its person manages agents.
@@ -140,6 +143,32 @@ const turnAway = (line: Line, call: Asked): void => {
     line.send({ id: call.id, error: L('server.postgresChat.couldntAnswerTryAgain') })
   }
   line.holding -= 1
+}
+
+// The calls of a line that waited for some of its bytes to leave look again.
+const letOn = (line: Line): void => {
+  for (const look of line.less.splice(0)) {
+    look()
+  }
+}
+
+// Runs `go` now, or when the line has little enough to send. Never, if the line ends first. A line that keeps calling meanwhile is ended at `lineCalls` of them, and its page starts over: what they came
+// with is held for them and counted nowhere.
+const whenLess = (line: Line, room: Room, go: () => void): void => {
+  if (line.ended) {
+    return
+  }
+  if (lineMayAnswer(line.unsent(), room)) {
+    go()
+    return
+  }
+  if (line.less.length >= room.lineCalls) {
+    line.end()
+    return
+  }
+  line.less.push(() => {
+    whenLess(line, room, go)
+  })
 }
 
 // An opening, and the line's `access` when its read began.
@@ -207,6 +236,8 @@ export class PostgresChatPages {
   private readonly unsentOf = new Map<string, number>()
   // How many of them there may be before an opening waits, and how long a line may keep some (opening-room.ts).
   private readonly room: Room
+  // Takes back what this server's page and file readers wait on.
+  private readonly readersFree: () => void
   private readonly methods = new Map<Method, PostgresMethod>()
   // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
@@ -233,6 +264,17 @@ export class PostgresChatPages {
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
+    // A page or file is read in a process of its own that takes memory nothing here counts, so it takes a turn like
+    // an opening, a place in the same line, and starts only while little is unsent.
+    let readings = 0
+    this.readersFree = readersWaitOn({
+      room: () => mayRead(this.unsent, this.room),
+      turn: async () => {
+        readings += 1
+        return await this.openings.take(`reading ${readings}`, OPENING_TURN_MS)
+      },
+      waitMs: this.room.readerWaitMs
+    })
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
@@ -399,6 +441,7 @@ export class PostgresChatPages {
   // No more replies are taken, and the calls in progress end; they are taken back at the next start.
   async stop(): Promise<void> {
     this.stopping = true
+    this.readersFree()
     clearInterval(this.sweep)
     clearInterval(this.pruning)
     for (const line of this.lines.values()) line.end()
@@ -601,7 +644,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes) }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
@@ -612,6 +655,7 @@ export class PostgresChatPages {
       if (closed) return
       closed = true
       line.ended = true
+      letOn(line)
       clearInterval(beat)
       clearTimeout(letGo)
       this.lines.delete(id)
@@ -625,7 +669,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, less: [], former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -671,14 +715,18 @@ export class PostgresChatPages {
           this.askOpening(line, person, { id, params: call.params })
           return
         }
-        void this.answer(person, method, call.params, line.device).then(
-          (result) => {
-            if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
-          },
-          (error: unknown) => {
-            if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
-          }
-        )
+        // A line that already holds much to send has this call wait until some of it left: its answer would only
+        // be more to hold. A line that ends first never gets it, as with any call its page did not see answered.
+        whenLess(line, this.room, () => {
+          void this.answer(person, method, call.params, line.device).then(
+            (result) => {
+              if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
+            },
+            (error: unknown) => {
+              if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
+            }
+          )
+        })
       },
       () => {
         refuseTooLarge(req, res, BASE_HEADERS)

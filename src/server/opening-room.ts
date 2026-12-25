@@ -6,6 +6,18 @@
 export interface Room {
   // Above this nobody's opening is read.
   hardBytes: number;
+  // From this much unsent on one line, that line's next call waits for some of
+  // it to leave. Every other line goes on.
+  lineBytes: number;
+  // With this many calls of one line waiting so, the line is ended at its
+  // next: what the calls came with is held for them, and counted nowhere.
+  lineCalls: number;
+  // How long a page or file waits to be read before its person is told that
+  // the readers are busy.
+  readerWaitMs: number;
+  // From this much unsent no page or file is read: a reader is a process of
+  // its own, and the memory it takes is not in these counts.
+  readersBelowBytes: number;
   // How many people's shares the soft ceiling is.
   shares: number;
   // Above this only someone with nothing unsent gets an opening. From half of
@@ -28,6 +40,19 @@ export const OPENING_ROOM: Room = {
   // for the processes that read pages and files (reader-process.ts, up to
   // 384 MB each, two at once), which these numbers do not take into account.
   hardBytes: 256 * MB,
+  // Twice the largest opening measured as it waits to be sent (15 MB, for a
+  // person who reads every conversation), so a line with one opening on its
+  // way never reaches it.
+  lineBytes: 32 * MB,
+  // A page waits for its opening before it calls much: more than this is not
+  // a page that waits.
+  lineCalls: 16,
+  // As long as a reading itself may take once it has started.
+  readerWaitMs: 20_000,
+  // Two readers at work took the default container from 300 to 767 MB,
+  // measured. With no more than this unsent beside them, and no opening read
+  // while both work (they take the same turns), it stays under 900 MB.
+  readersBelowBytes: 64 * MB,
   shares: 8,
   softBytes: 128 * MB,
   // The system takes bytes for a slow connection in bursts, measured 15 s
@@ -53,6 +78,16 @@ export const mayOpen = (
   }
   return true;
 };
+
+// Whether a page or file may be read now.
+export const mayRead = (unsent: number, room: Room = OPENING_ROOM): boolean =>
+  unsent < room.readersBelowBytes;
+
+// Whether a line with this much unsent of its own gets its next call answered.
+export const lineMayAnswer = (
+  unsentOfLine: number,
+  room: Room = OPENING_ROOM
+): boolean => unsentOfLine < room.lineBytes;
 
 // How long a line of this person may have bytes to send with none leaving.
 // `waits`: whether an opening of theirs is in line.

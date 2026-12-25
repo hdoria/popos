@@ -14,7 +14,15 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type { Room } from "../src/server/opening-room";
 import { serveChannels } from "../src/server/postgres-channels";
@@ -80,6 +88,22 @@ const said = async (call: Promise<unknown>): Promise<string> => {
     return "answered";
   } catch (error) {
     return error instanceof Error ? error.message : "";
+  }
+};
+
+// Reads a line to its end and keeps nothing.
+const drained = async (
+  reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+): Promise<void> => {
+  try {
+    for (;;) {
+      const part = await reader?.read();
+      if (part === undefined || part.done) {
+        return;
+      }
+    }
+  } catch {
+    // Closed by the test.
   }
 };
 
@@ -150,9 +174,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       running.push(one);
       // Asks for a line's opening and returns once the server took the
       // request, without waiting for the opening.
-      const ask = async (line: string, who: Person, id = 1): Promise<void> => {
+      const ask = async (
+        line: string,
+        who: Person,
+        id = 1,
+        method = "snapshot"
+      ): Promise<void> => {
         const taken = await fetch(`${base}/rpc?c=${encodeURIComponent(line)}`, {
-          body: JSON.stringify({ id, method: "snapshot", params: {} }),
+          body: JSON.stringify({ id, method, params: {} }),
           headers: {
             "content-type": "application/json",
             origin: base,
@@ -205,6 +234,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           };
         },
         logged: () => logged,
+        // A file given to the server's own reader, as an upload gives it.
+        read: async (): Promise<string> =>
+          await pages.extractDocument("a.txt", Buffer.from("a")),
         // A phone app's line that takes its hello and nothing after it, and
         // asks for its opening. What it is sent stays with the server.
         sleeper: async (who: Person) => {
@@ -220,8 +252,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           const id = /^data: (?<id>.*)$/mu.exec(hello)?.groups?.id ?? "";
           await ask(id, who);
           return {
+            // A call on this line: taken by the server, its answer not waited for.
+            call: async (method: string): Promise<void> => {
+              await ask(id, who, 2, method);
+            },
             leave: (): void => {
               gone.abort();
+            },
+            // Takes everything it is sent from here on. Settles when the
+            // line ends.
+            wake: async (): Promise<void> => {
+              await drained(reader);
             },
           };
         },
@@ -439,6 +480,118 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       asleep.leave();
       await waitFor("her own opening", () => hers.taken() > 20 * MB, 150_000);
+    }, 180_000);
+
+    it("reads no page or file while more than the readers' limit is unsent, and says so after its wait", async () => {
+      // Nothing is unsent, which is already at this limit.
+      const s = await server({
+        room: { readerWaitMs: 300, readersBelowBytes: 0 },
+      });
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+    }, 180_000);
+
+    it("gives a reading one of the turns the openings take", async () => {
+      // Eva's opening stays with the server, over the hard limit: nobody's
+      // turn comes, a reading's neither, though the readers' own limit is far.
+      const s = await server({
+        atOnce: 1,
+        room: {
+          hardBytes: 10 * MB,
+          readerWaitMs: 2000,
+          readersBelowBytes: 1024 * MB,
+          softBytes: 1024 * MB,
+        },
+      });
+      const asleep = await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      const waiting = said(page.call<Snapshot>("snapshot", {}));
+      await wait(4000);
+      await expect(s.read()).rejects.toThrow(
+        L("core.postgresDocuments.readersBusy")
+      );
+
+      asleep.leave();
+      await expect(waiting).resolves.toBe("answered");
+      // No reader is built beside the tests, so there is no text: it was
+      // started, which is what a turn lets it.
+      await expect(s.read()).resolves.toBe("");
+    }, 180_000);
+
+    it("makes the next call of a line that holds much wait until it left, and no other line's", async () => {
+      const answered = vi.spyOn(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- the test looks at what the server answers, which the class keeps to itself
+        PostgresChatPages.prototype as unknown as {
+          answer: (who: Person, method: string) => Promise<unknown>;
+        },
+        "answer"
+      );
+      const asked = (): string[] =>
+        answered.mock.calls
+          .map(([, method]) => method)
+          .filter((method) => method.startsWith("asked-by"));
+      try {
+        // One at a time: Dora's opening is read once Eva's is ready and with
+        // the server, where it is far more than this ceiling for one line.
+        const s = await server({ atOnce: 1, room: { lineBytes: MB } });
+        const asleep = await s.sleeper(eva);
+        const other = await s.page(dora, true);
+        await other.call<Snapshot>("snapshot", {});
+        await asleep.call("asked-by-the-full-line");
+        const hers = await s.page(eva, true);
+        await said(hers.call("asked-by-her-other-line"));
+        await said(other.call("asked-by-someone-else"));
+        await wait(2000);
+        expect(asked()).toStrictEqual([
+          "asked-by-her-other-line",
+          "asked-by-someone-else",
+        ]);
+
+        void asleep.wake();
+        await waitFor(
+          "the call that waited",
+          () => asked().includes("asked-by-the-full-line"),
+          60_000
+        );
+      } finally {
+        answered.mockRestore();
+      }
+    }, 180_000);
+
+    it("ends a line that holds much and keeps calling, with none of its calls answered", async () => {
+      const answered = vi.spyOn(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+        PostgresChatPages.prototype as unknown as {
+          answer: (who: Person, method: string) => Promise<unknown>;
+        },
+        "answer"
+      );
+      try {
+        const s = await server({
+          atOnce: 1,
+          room: { lineBytes: MB, lineCalls: 2 },
+        });
+        const asleep = await s.sleeper(eva);
+        const other = await s.page(dora, true);
+        await other.call<Snapshot>("snapshot", {});
+        // Two wait, and the third is one too many.
+        for (const nth of ["first", "second", "third"]) {
+          await asleep.call(`asked-by-the-full-line-${nth}`);
+        }
+        const line = await Promise.race([
+          asleep.wake().then(() => "ended"),
+          wait(20_000).then(() => "still open"),
+        ]);
+        expect(line).toBe("ended");
+        expect(
+          answered.mock.calls.filter(([, method]) =>
+            method.startsWith("asked-by")
+          )
+        ).toStrictEqual([]);
+      } finally {
+        answered.mockRestore();
+      }
     }, 180_000);
 
     it("ends a sleeping line sooner when its own person's next opening waits on it", async () => {
