@@ -113,15 +113,19 @@ const views = async (page: Page, conversationId: string) =>
   await page.call<AgentReplyView[]>("agentReplies", { conversationId });
 
 // The service says what the test wrote, or fails, once the test lets it go on.
-// `choice` is what it says when it is asked who answers, and `chose` what it read for that.
+// `choice` is what it says when it is asked who answers, `next` what it says from the second time on, if anything, and
+// `chose` what it read for that. While it is `busy`, what is to go waits for its turn, and nothing went yet.
 const line = {
   asked: "",
+  busy: false,
   calls: 0,
   choice: "",
   choices: 0,
   chose: "",
   held: false,
+  next: "",
   say: "Tudo certo.",
+  turns: 0,
   up: true,
 };
 const transport: Transport = async (_url, { body }) => {
@@ -134,14 +138,16 @@ const transport: Transport = async (_url, { body }) => {
     line.asked = body;
   }
   await waitFor("the service", () => !line.held);
+  const said = choosing ? line.choice : line.say;
+  if (choosing && line.next !== "") {
+    line.choice = line.next;
+  }
   return {
     json: async () =>
       await Promise.resolve({
         output: [
           {
-            content: [
-              { text: choosing ? line.choice : line.say, type: "output_text" },
-            ],
+            content: [{ text: said, type: "output_text" }],
             type: "message",
           },
         ],
@@ -154,6 +160,16 @@ const transport: Transport = async (_url, { body }) => {
 // What the AI says when it chooses that one, or no one.
 const pick = (agent: Agent | null, why = "cuida disso"): string =>
   JSON.stringify({ agent: agent?.handle ?? null, why });
+// What that agent says there once the AI chose it.
+const spokenBy = (agent: Agent) => [
+  { author_id: agent.id, picked: "auto", text: "Tudo certo." },
+];
+// The answers that page heard had changed.
+const changed = (page: Page): Message[] =>
+  page
+    .events()
+    .flatMap((e) => (e.type === "message_changed" ? [e.message] : []))
+    .filter((m) => m.author.kind === "agent");
 // What is left where a reply ended before it was written.
 const none = (status: string, reason: string | null) => [
   [{ reason, status }],
@@ -402,7 +418,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       if (service === undefined) {
         throw new Error("No such model");
       }
-      const services = aiServices(limited(service, pool));
+      const counted = limited(service, pool);
+      const services = aiServices({
+        ...counted,
+        reply: async (request, signal) => {
+          line.turns += 1;
+          await waitFor("its turn", () => !line.busy);
+          return await counted.reply(request, signal);
+        },
+      });
       const served = new PostgresChatPages(pool, revocationsOf(alpha), {
         agents: {
           limits: { input: LONGEST, running, timeoutMs: 30_000 },
@@ -462,8 +486,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     afterEach(async () => {
       Object.assign(line, {
+        busy: false,
         choice: "",
         held: false,
+        next: "",
         say: "Tudo certo.",
         up: true,
       });
@@ -1337,6 +1363,195 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(replies(id)).resolves.toMatchObject([
         { picked: "choosing", reason: "spending-limit", status: "failed" },
       ]);
+    });
+
+    // A question in a channel of those agents, with this done while the AI chooses who answers it.
+    const whileChoosing = async (
+      boss: Page,
+      agents: Agent[],
+      change: (id: string) => Promise<unknown>
+    ): Promise<string> => {
+      const id = await room(boss, agents, "auto");
+      line.held = true;
+      const before = line.choices;
+      await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the question", () => line.choices > before);
+      await change(id);
+      line.held = false;
+      await settle();
+      return id;
+    };
+
+    it("chooses among those left when one of them is archived, or leaves the channel, meanwhile", async () => {
+      const boss = await pageOf(owner);
+      const three = async (): Promise<[Agent, Agent, Agent]> => [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const archive = async (...gone: Agent[]): Promise<void> => {
+        for (const { id } of gone) {
+          await boss.call("archiveAgent", { archived: true, id });
+        }
+      };
+      // The reply holds the first one of them until the AI answers.
+      const [held, other, third] = await three();
+      let { choices } = line;
+      line.choice = pick(other);
+      let id = await whileChoosing(boss, [held, other, third], async () => {
+        await archive(held);
+      });
+      await expect(said(id)).resolves.toMatchObject(spokenBy(other));
+      expect(line.choices).toBe(choices + 1);
+
+      // The one the AI names is the one that went: it is asked again, without it.
+      const again = await three();
+      ({ choices } = line);
+      Object.assign(line, { choice: pick(again[1]), next: pick(again[2]) });
+      id = await whileChoosing(boss, again, async () => {
+        await archive(again[1]);
+      });
+      expect(line.choices).toBe(choices + 2);
+      expect(line.chose).not.toContain(again[1].handle);
+      await expect(said(id)).resolves.toMatchObject(spokenBy(again[2]));
+
+      // Out of the channel is the same. With a single one left there is nothing to ask.
+      const [stays, leaves] = await three();
+      ({ choices } = line);
+      Object.assign(line, { choice: pick(leaves), next: "" });
+      id = await whileChoosing(boss, [leaves, stays], async (channel) => {
+        await boss.call("setChannelMembers", {
+          agentIds: [stays.id],
+          id: channel,
+        });
+      });
+      expect(line.choices).toBe(choices + 1);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: stays.id, picked: "auto", picked_why: null },
+      ]);
+
+      // Of one still in the queue too.
+      const waiting = await three();
+      line.choice = pick(waiting[1]);
+      const queue = await room(boss, waiting, "auto");
+      await whileChoosing(boss, await three(), async () => {
+        await boss.call("sendMessage", { conversationId: queue, text: "E?" });
+        await archive(waiting[0]);
+      });
+      await expect(said(queue)).resolves.toMatchObject(spokenBy(waiting[1]));
+    });
+
+    it("tells whoever wrote, and nobody else, when none is left to choose", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [, second] = agents;
+      line.choice = pick(second ?? null);
+      const id = await whileChoosing(boss, agents, async () => {
+        for (const agent of agents) {
+          await boss.call("archiveAgent", { archived: true, id: agent.id });
+        }
+      });
+      await expect(said(id)).resolves.toStrictEqual([]);
+      await expect(views(boss, id)).resolves.toMatchObject([
+        { picked: "choosing", reason: "interrupted", status: "failed" },
+      ]);
+      await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
+    });
+
+    it("leaves out an agent in test, and calls nobody when the AI names it", async () => {
+      const boss = await pageOf(owner);
+      const [first, second, testing] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const id = await room(boss, [first, testing, second], "auto");
+      // No page puts one there: an agent goes back to test only in a copy brought from elsewhere.
+      await sql.query("UPDATE agents SET testing = true WHERE id = $1", [
+        testing.id,
+      ]);
+      line.choice = pick(second);
+      await say(boss, id, "Alguém ajuda?");
+      expect(line.chose).toContain(first.handle);
+      expect(line.chose).not.toContain(testing.handle);
+      await expect(said(id)).resolves.toMatchObject([{ author_id: second.id }]);
+      line.choice = pick(testing);
+      await say(boss, id, "E agora?");
+      await expect(said(id)).resolves.toHaveLength(1);
+      await expect(replies(id)).resolves.toMatchObject([
+        {},
+        { picked: "choosing", reason: "incomplete", status: "failed" },
+      ]);
+    });
+
+    it("chooses with the words as they are, when they change before the question goes", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      const id = await room(boss, [first, second], "auto");
+      const { choices, turns } = line;
+      Object.assign(line, { busy: true, choice: pick(second) });
+      await boss.call("sendMessage", {
+        conversationId: id,
+        text: "Quanto vendeu a loja?",
+      });
+      await waitFor("its turn", () => line.turns > turns);
+      await boss.call("editMessage", {
+        messageId: await messageOf(id, "Quanto vendeu a loja?"),
+        text: "Que horas abre?",
+      });
+      line.busy = false;
+      await settle();
+      // What was to go first never did.
+      expect(line.choices).toBe(choices + 1);
+      expect(line.chose).toContain("Que horas abre?");
+      expect(line.chose).not.toContain("Quanto vendeu a loja?");
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: second.id, picked: "auto", text: "Tudo certo." },
+      ]);
+    });
+
+    it("takes the reason away with the question, for everyone, and leaves the others", async () => {
+      const boss = await pageOf(owner);
+      const other = await pageOf(member);
+      const [first, second] = [await make(boss), await make(boss)];
+      const id = await room(boss, [first, second], "auto");
+      line.choice = pick(second, "cuida da demissão do Rui");
+      await say(other, id, "O Rui vai ser demitido?");
+      line.choice = pick(second, "cuida das férias");
+      await say(other, id, "Quando são as férias?");
+      const kept = async () => {
+        const { rows } = await sql.query<{ why: string | null }>(
+          "SELECT picked_why AS why FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at, id",
+          [id]
+        );
+        const beside = await said(id);
+        return [rows.map((r) => r.why), beside.map((m) => m.picked_why)];
+      };
+      const both = ["cuida da demissão do Rui", "cuida das férias"];
+      await expect(kept()).resolves.toStrictEqual([both, both]);
+      const question = await messageOf(id, "O Rui vai ser demitido?");
+      // Other words for the same question keep it, as they keep the answer.
+      await other.call("editMessage", {
+        messageId: question,
+        text: "O Rui vai sair?",
+      });
+      await expect(kept()).resolves.toStrictEqual([both, both]);
+
+      await other.call("deleteMessage", { messageId: question });
+      await settle();
+      const left = [null, "cuida das férias"];
+      await expect(kept()).resolves.toStrictEqual([left, left]);
+      // The open pages hear of the answer as it is now, and a new one reads it so.
+      for (const page of [boss, other]) {
+        await waitFor("the answer", () => changed(page).length === 1);
+        const [answer] = changed(page);
+        expect(answer).toMatchObject({ picked: "auto", text: "Tudo certo." });
+        expect(answer).not.toHaveProperty("pickedWhy");
+      }
+      const later = await pageOf(admin);
+      expect(
+        JSON.stringify(await later.call<Snapshot>("snapshot"))
+      ).not.toContain("demissão do Rui");
     });
 
     it("follows the agent: archived it waits, deleted the channel is back to mentions", async () => {
