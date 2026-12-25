@@ -98,7 +98,7 @@ async function sourcesOf(
   }
   // A service's name goes to whoever already reads it: the administrators, who see every connector, and the person the
   // routine runs for, who sees the one an answer of theirs is using (reply-steps.ts). Anyone else in the channel reads
-  // that there are services, as in an agent's note there.
+  // only that there is one, as an agent's note there names none.
   const named = isAdmin(viewer) || viewer.id === writer.id;
   return { kinds: [...kinds, "services"], ...(named ? { services } : {}) };
 }
