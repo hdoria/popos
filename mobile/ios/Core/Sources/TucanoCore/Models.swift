@@ -308,16 +308,8 @@ public struct Run: Decodable, Hashable, Sendable {
     public var isWorking: Bool { status == "working" }
     public var needsMe: Bool { status == "waiting_input" || status == "waiting_approval" }
 
-    /// A step that only says the model is working is not work the reply got done
-    /// (src/shared/run-progress.ts WORKLESS_LABELS).
-    static let worklessLabels: Set<String> = ["Pensou", "Pensando", "Pausou", "Thought", "Thinking", "Paused"]
     /// A reply the app cut, rather than one that ran to its own end.
     public var wasCut: Bool { ["stopped", "interrupted", "failed"].contains(status) }
-    /// At least one step came back: something was read, written, edited or run, or a call failed.
-    public var workedOn: Bool { steps.contains { $0.status != "running" && !Run.worklessLabels.contains($0.label) } }
-    /// A reply paused at its budget always goes on; a cut one only when there is something to go on with.
-    /// The same rule as the desktop's canContinue, so the phone offers what the core will take (Tucano 0.2.33).
-    public var canContinue: Bool { status == "paused" || (wasCut && workedOn) }
 }
 
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
@@ -685,8 +677,10 @@ public struct Snapshot: Decodable, Sendable {
     public var inbox: Inbox?
     public var asks: [Ask] // work handed down the tree, open or just ended; none from an older server
     public var org: Bool // this server knows who answers to whom: an older one sends no list at all
+    public var replies: ReplyAccess
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations" }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations", postgres }
+    private struct Postgres: Decodable { let agents: AgentAccess }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -711,6 +705,8 @@ public struct Snapshot: Decodable, Sendable {
         let listed: [Ask]? = c.maybe(.asks)
         asks = listed ?? []
         org = listed != nil
+        let postgres: Postgres? = c.maybe(.postgres)
+        replies = ReplyAccess(available: postgres?.agents.available ?? false, paused: settings.raw["paused"] == .bool(true))
     }
 }
 

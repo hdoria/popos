@@ -1,0 +1,117 @@
+import Foundation
+
+/// Whether agents answer on this server, and whether someone paused them.
+public struct ReplyAccess: Equatable, Sendable {
+    public var available: Bool
+    public var paused: Bool
+    public init(available: Bool, paused: Bool) { self.available = available; self.paused = paused }
+}
+
+/// What the server says of its agents (src/shared/agents.ts AgentAccess).
+struct AgentAccess: Decodable {
+    let service: String
+    var available: Bool { service == "available" }
+}
+
+/// A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking
+/// again goes by its id, not the message's.
+public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
+    public enum Attempt: Sendable { case retry, goOn }
+
+    public let id: String
+    public var agentId: String
+    public var conversationId: String
+    public var requestId: String // the message that asked for it: each agent it called has a reply of its own
+    public var threadId: String?
+    public var status: String // pending | running | done | failed | refused | cancelled
+    public var picked: String? // lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself
+    public var reason: String?
+    public var considering: Bool // an agent still deciding whether it answers
+    public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
+    var truncated: Bool
+    var unavailable: Bool
+
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, truncated, unavailable = "attemptUnavailable" }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        agentId = c.value(.agentId, "")
+        conversationId = c.value(.conversationId, "")
+        requestId = c.value(.requestId, "")
+        threadId = c.maybe(.threadId)
+        status = c.value(.status, "")
+        picked = c.maybe(.picked)
+        reason = c.maybe(.reason)
+        considering = c.value(.considering, false)
+        leadOut = c.value(.leadOut, false)
+        truncated = c.value(.truncated, false)
+        unavailable = c.value(.unavailable, false)
+    }
+
+    public var choosing: Bool { picked == "choosing" }
+    public var going: Bool { !leadOut && (status == "pending" || status == "running") }
+
+    /// What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt).
+    public var attempt: Attempt? {
+        if unavailable { return nil }
+        if status == "done" { return truncated ? .goOn : nil }
+        if status == "cancelled" || (status == "failed" && reason != "revoked") { return .retry }
+        return nil
+    }
+}
+
+/// The replies this person asked for, by conversation, newest first as the server sends them.
+public struct ReplyBook: Sendable {
+    public var access = ReplyAccess(available: false, paused: false)
+    private var lists: [String: [AgentReply]] = [:]
+    private var clock = 0
+    private var opened = 0
+    private var news: [String: Int] = [:]
+    public init() {}
+
+    /// A new snapshot: what was here is from before it.
+    public mutating func open(_ access: ReplyAccess) {
+        self.access = access
+        lists = [:]
+        news = [:]
+        clock += 1
+        opened = clock
+    }
+
+    public mutating func heard(_ conversationId: String, _ list: [AgentReply]) {
+        clock += 1
+        news[conversationId] = clock
+        lists[conversationId] = list
+    }
+
+    public mutating func forget(_ conversationId: String) {
+        clock += 1
+        news[conversationId] = clock
+        lists[conversationId] = nil
+    }
+
+    /// Taken when a read goes out; `read` gives it back with the answer.
+    public var reading: Int { clock }
+
+    /// A read's answer, dropped when news of the conversation came after the read went out.
+    public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
+        guard since >= max(opened, news[conversationId] ?? 0) else { return }
+        lists[conversationId] = list
+    }
+
+    /// What can be stopped, the latest last. In a thread, only its own.
+    public func going(_ conversationId: String, thread: String?) -> [AgentReply] {
+        shown(conversationId).filter { $0.going && (thread == nil || $0.threadId == thread) }.reversed()
+    }
+
+    /// What can be tried again or continued: only from the latest message that asked, as on the page.
+    public func attempts(_ conversationId: String, thread: String?, archived: (String) -> Bool) -> [AgentReply] {
+        let own = shown(conversationId).filter { !$0.leadOut }
+        let last = own.first { !$0.considering }
+        return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    private func shown(_ conversationId: String) -> [AgentReply] {
+        access.available && !access.paused ? lists[conversationId] ?? [] : []
+    }
+}

@@ -46,6 +46,7 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
+                replyBook = ReplyBook()
                 conversations = []
                 agents = []
                 revision += 1
@@ -73,6 +74,8 @@ final class Store {
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
     var needsName = false // the owner hasn't said their name yet
+    // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
+    private var replyBook = ReplyBook()
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: a reply streaming in word by word changes its
@@ -155,6 +158,7 @@ final class Store {
     func opened(_ conversationId: String) {
         onScreen.append(conversationId) // counted: a thread over its channel is the same one twice
         tellViewing()
+        Task { await loadReplies(conversationId) }
     }
     func closed(_ conversationId: String) {
         guard let i = onScreen.lastIndex(of: conversationId) else { return }
@@ -301,9 +305,11 @@ final class Store {
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
             org = snap.org
+            replyBook.open(snap.replies)
             revision += 1
             loaded = true
             phase = .live
+            loadOpenReplies()
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -330,9 +336,18 @@ final class Store {
             guard stored[id] != nil, !syncing else { return }
             pendingText[id, default: ""] += text
             flushText()
-        case .agent(let a): upsert(&agents, a)
-        case .conversation(let c): upsert(&conversations, c)
-        case .conversationRemoved(let id): conversations.removeAll { $0.id == id }
+        case .agent(let a):
+            let before = agent(a.id)
+            upsert(&agents, a)
+            if let before, before.archived != a.archived { loadOpenReplies() }
+        case .conversation(let c):
+            let before = conversation(c.id)
+            upsert(&conversations, c)
+            // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
+            if before?.unread == c.unread, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+        case .conversationRemoved(let id):
+            conversations.removeAll { $0.id == id }
+            replyBook.forget(id)
         case .messagesRemoved(let ids):
             for id in ids { pendingText[id] = nil }
             index.remove(ids)
@@ -357,6 +372,11 @@ final class Store {
             if let me, !me.name.isEmpty { needsName = false }
         case .inbox(let i): inbox = i
         case .asks(let list): asks = list
+        case .agentReplies(let id, let list): replyBook.heard(id, list)
+        case .agentAccess(let available):
+            replyBook.access.available = available
+            loadOpenReplies()
+        case .agentsPaused(let paused): replyBook.access.paused = paused
         case .other: break
         }
     }
@@ -568,9 +588,45 @@ final class Store {
         }
     }
 
-    func stop(_ message: Message) async { await act("stopRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui parar.")) }
-    func retry(_ message: Message) async { await act("retryRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui tentar de novo.")) }
-    func continueRun(_ message: Message) async { await act("continueRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui continuar.")) }
+    /// Waiting or being written, with Stop.
+    func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
+        phase == .live ? replyBook.going(conversationId, thread: thread) : []
+    }
+
+    /// Ended without a whole answer, with another go.
+    func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
+        phase == .live ? replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true } : []
+    }
+
+    private func loadReplies(_ conversationId: String) async {
+        guard phase == .live, replyBook.access.available else { return }
+        let since = replyBook.reading
+        // Without it, the news of each reply still comes down the stream.
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
+        replyBook.read(conversationId, since: since, list)
+    }
+
+    private func loadOpenReplies() {
+        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    }
+
+    func stop(_ reply: AgentReply) async {
+        await act("cancelAgentReply", ["id": .string(reply.id)], failed: String(localized: "Não consegui parar."))
+        await loadReplies(reply.conversationId)
+    }
+
+    /// Another go at a reply, from the start (with a direction, if any) or from where it was cut. Throws what the server refused.
+    func attempt(_ reply: AgentReply, direction: String) async throws {
+        defer { Task { await loadReplies(reply.conversationId) } }
+        if reply.attempt == .goOn {
+            try await request("continueAgentReply", ["id": .string(reply.id)])
+        } else {
+            var p: [String: JSON] = ["id": .string(reply.id)]
+            let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !note.isEmpty { p["note"] = .string(note) }
+            try await request("retryAgentReply", p)
+        }
+    }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
     func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {

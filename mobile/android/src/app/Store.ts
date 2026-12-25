@@ -43,6 +43,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
+import { AgentReply, ReplyBook } from '../core/Replies'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -193,6 +194,7 @@ export class Store {
       this.s.connectors = []
       this.s.artifacts = []
       this.s.revision++
+      this.replyBook.open({ available: false, paused: false })
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -397,6 +399,7 @@ export class Store {
   opened(conversationId: string): void {
     this._onScreen = [...this._onScreen, conversationId]
     this.tellViewing()
+    void this.loadReplies(conversationId)
   }
   closedConversation(conversationId: string): void {
     const i = this._onScreen.lastIndexOf(conversationId)
@@ -548,10 +551,12 @@ export class Store {
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
       this.s.org = snap.org
+      this.replyBook.open(snap.replies)
       this.s.revision++
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
+      this.loadOpenReplies()
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -583,9 +588,23 @@ export class Store {
         this.pendingText.set(e.id, (this.pendingText.get(e.id) ?? '') + e.text)
         this.flushText()
         break
-      case 'agent': this.agents = upsert(this.agents, e.agent, (x) => x.id); break
-      case 'conversation': this.conversations = upsert(this.conversations, e.conversation, (x) => x.id); break
-      case 'conversationRemoved': this.conversations = this.conversations.filter((c) => c.id !== e.id); break
+      case 'agent': {
+        const before = this.agent(e.agent.id)
+        this.agents = upsert(this.agents, e.agent, (x) => x.id)
+        if (before !== null && before.archived !== e.agent.archived) this.loadOpenReplies()
+        break
+      }
+      case 'conversation': {
+        const before = this.conversation(e.conversation.id)
+        this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
+        // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
+        if (before?.unread === e.conversation.unread && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        break
+      }
+      case 'conversationRemoved':
+        this.conversations = this.conversations.filter((c) => c.id !== e.id)
+        this.replyBook.forget(e.id)
+        break
       case 'messagesRemoved':
         for (const id of e.ids) this.pendingText.delete(id)
         this.index.remove(e.ids)
@@ -612,6 +631,13 @@ export class Store {
         break
       case 'inbox': this.inbox = e.inbox; break
       case 'asks': this.asks = e.asks; break
+      case 'agentReplies': this.replyBook.heard(e.conversationId, e.replies); this.changed(); break
+      case 'agentAccess':
+        this.replyBook.available(e.available)
+        this.changed()
+        this.loadOpenReplies()
+        break
+      case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
       case 'other': break
     }
   }
@@ -823,9 +849,47 @@ export class Store {
     }
   }
 
-  stopRun(message: Message): Promise<void> { return this.act('stopRun', { messageId: message.id }, t('Não consegui parar.')) }
-  retry(message: Message): Promise<void> { return this.act('retryRun', { messageId: message.id }, t('Não consegui tentar de novo.')) }
-  continueRun(message: Message): Promise<void> { return this.act('continueRun', { messageId: message.id }, t('Não consegui continuar.')) }
+  // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
+  private readonly replyBook = new ReplyBook()
+
+  /** Waiting or being written, with Stop. */
+  goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
+  }
+
+  /** Ended without a whole answer, with another go. */
+  replyAttempts(conversationId: string, threadId: string | null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true) : []
+  }
+
+  private async loadReplies(conversationId: string): Promise<void> {
+    if (this.phase !== 'live' || !this.replyBook.answers) return
+    const since = this.replyBook.reading()
+    try {
+      const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
+      if (this.replyBook.read(conversationId, since, list)) this.changed()
+    } catch { /* The news of each reply still comes down the stream. */ }
+  }
+
+  private loadOpenReplies(): void {
+    for (const id of new Set(this._onScreen)) void this.loadReplies(id)
+  }
+
+  async stopReply(reply: AgentReply): Promise<void> {
+    await this.act('cancelAgentReply', { id: reply.id }, t('Não consegui parar.'))
+    await this.loadReplies(reply.conversationId)
+  }
+
+  /** Another go at a reply, from the start (with a direction, if any) or from where it was cut. Throws what the server refused. */
+  async attemptReply(reply: AgentReply, direction: string): Promise<void> {
+    const note = direction.trim()
+    try {
+      if (reply.attempt === 'continue') await this.request('continueAgentReply', { id: reply.id })
+      else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
+    } finally {
+      void this.loadReplies(reply.conversationId)
+    }
+  }
 
   async decide(a: Approval, approve: boolean, reason: string | null = null, always = false): Promise<void> {
     const p: Record<string, JSON> = { id: a.id, decision: approve ? 'approved' : 'refused' }
