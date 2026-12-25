@@ -224,7 +224,9 @@ struct ProposalView: View {
 
     private var name: String { store.agent(reply.agentId)?.name ?? String(localized: "O agente") }
 
-    private func small(_ words: String) -> Text { Text(verbatim: words).font(.footnote).foregroundStyle(Theme.text2) }
+    private func small(_ words: String) -> some View {
+        Text(verbatim: words).font(.footnote).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+    }
 
     private func title(_ p: ToolProposal) -> some View {
         HStack(spacing: 10) {
