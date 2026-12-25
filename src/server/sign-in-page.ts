@@ -1,7 +1,8 @@
 // The page someone sees when this browser isn't signed in: their email, then
 // the code sent to it, then their name when an invite waits for that address
 // (docs/adr/0013). Without an SMTP server it only says how to come in. Light and
-// dark, no script, and the brand is this server's.
+// dark, and the brand is this server's. It works without script: the one it may
+// be sent with only empties the tab (forget-texts.ts).
 import { L, LANGS, langName, tagOf } from "../shared/lang";
 import type { Lang } from "../shared/lang";
 import type { InviteInfo } from "../shared/types";

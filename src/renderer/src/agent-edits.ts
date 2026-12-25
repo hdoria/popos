@@ -11,6 +11,7 @@ import { aiChoice } from "../../shared/ai-providers";
 import type { AiChoice } from "../../shared/ai-providers";
 import { AGENT_EFFORTS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
+import { TAB_TEXTS } from "../../shared/tab-texts";
 import type { Agent } from "../../shared/types";
 import { lookOf } from "./components/AgentIdentityFields";
 import { sessionScope } from "./session";
@@ -30,7 +31,7 @@ export interface AgentFields {
 }
 export type AgentEdits = Partial<AgentFields>;
 
-const KEY = "tucano-agent-edits";
+const KEY = TAB_TEXTS.agentEdits;
 const NONE: AgentEdits = {};
 
 export const fieldsOf = (agent: Agent): AgentFields => ({

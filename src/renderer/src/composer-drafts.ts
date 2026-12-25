@@ -6,11 +6,12 @@
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this tab for that moment,
 // with the id of a send whose answer never came, and come back once, to the same account only. Images aren't: attach
 // them again.
+import { TAB_TEXTS } from '../../shared/tab-texts'
 import { type KeptDraft, MessageDraft } from './components/Attachments'
 import { sessionScope } from './session'
 import { getState } from './store'
 
-const RELOAD_KEY = 'tucano-drafts'
+const RELOAD_KEY = TAB_TEXTS.drafts
 type Kept = { account: string; drafts: Record<string, KeptDraft> }
 
 const drafts = new Map<string, MessageDraft>()
