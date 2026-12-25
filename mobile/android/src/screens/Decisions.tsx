@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Refusal, useStore, useStoreRef, type Store } from '../app/Store';
-import { Author, type Message, type Question, type Run } from '../core/Models';
+import { Author, type Message, type Run } from '../core/Models';
 import { Answer, AnswerDraft, type Decision, Decisions } from '../core/Questions';
 import { MarkdownView } from '../ui/Components';
 import { Field, Flow, Icon, Icons, PillButton, type IconName } from '../ui/Design';
@@ -81,26 +81,6 @@ export function ReplyQuestionCard({ message, run }: { message: Message; run: Run
       />
     );
   }
-  if (inbox?.needsConfirm === true) {
-    return (
-      <StoreAskCard
-        id={message.id}
-        questions={questions}
-        saved={run.answers}
-        mode={AskMode.View}
-        badge={t('%@ quer perguntar a %@', who, name)}
-        extra={
-          <>
-            <Text style={[body(13), { color: T.text2 }]}>{t('%@ vê só a pergunta, nunca esta conversa.', name)}</Text>
-            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              <PillButton title={t('Não pergunte')} icon={null} fill={T.chip} text={T.text} onClick={() => confirm(store, inbox, false)} />
-              <PillButton title={t('Pode perguntar a %@', name)} icon={null} fill={T.action} text={WHITE} onClick={() => confirm(store, inbox, true)} />
-            </View>
-          </>
-        }
-      />
-    );
-  }
   if (inbox != null || (store.isAdmin && answering)) {
     return (
       <StoreAskCard
@@ -130,17 +110,6 @@ export function ReplyQuestionCard({ message, run }: { message: Message; run: Run
       }
     />
   );
-}
-
-function confirm(store: Store, q: Question, ok: boolean): void {
-  store.launch(async () => {
-    try {
-      await store.confirm(q, ok);
-    } catch (e) {
-      if (e instanceof Refusal) store.problem = e.why;
-      else throw e;
-    }
-  });
 }
 
 /** A question from before decisions, waiting: what it asks, answered by the next message here. */

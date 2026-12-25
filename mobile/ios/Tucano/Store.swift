@@ -485,7 +485,7 @@ final class Store {
     /// (an agent's go to its person, whoever covers for them, and the admins).
     var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
 
-    /// Questions agents asked this person (or that wait for their yes to ask someone else).
+    /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
     /// On an older server: replies waiting for an answer of mine (the agent asked something).
@@ -594,7 +594,8 @@ final class Store {
 
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
-    func confirm(_ q: Question, _ ok: Bool) async throws { try await request("confirmQuestion", ["id": .string(q.id), "ok": .bool(ok)]) }
+    /// Closes the question without an answer: the agent isn't woken.
+    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", ["messageId": .string(q.id)]) }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])

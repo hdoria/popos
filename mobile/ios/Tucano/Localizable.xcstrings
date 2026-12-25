@@ -546,22 +546,6 @@
         }
       }
     },
-    "%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wants to take this question to %@. They'll see only the question, not this conversation."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa."
-          }
-        }
-      }
-    },
     "%@ quer mudar": {
       "localizations": {
         "en": {
@@ -574,22 +558,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ quer mudar"
-          }
-        }
-      }
-    },
-    "%@ quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ wants to ask %2$@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer perguntar a %@"
           }
         }
       }
@@ -702,22 +670,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ vai usar %@ sem pedir de novo."
-          }
-        }
-      }
-    },
-    "%@ vê só a pergunta, nunca esta conversa.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ sees the question only, never this conversation."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ vê só a pergunta, nunca esta conversa."
           }
         }
       }
@@ -1526,22 +1478,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "**%@** pergunta"
-          }
-        }
-      }
-    },
-    "**%@** quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** wants to ask %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** quer perguntar a %@"
           }
         }
       }
@@ -2535,22 +2471,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ainda não foi escrito."
-          }
-        }
-      }
-    },
-    "Ainda não perguntou": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not asked yet"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ainda não perguntou"
           }
         }
       }
@@ -9563,22 +9483,6 @@
         }
       }
     },
-    "Não": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não"
-          }
-        }
-      }
-    },
     "Não achei seu computador": {
       "localizations": {
         "en": {
@@ -10219,6 +10123,7 @@
         }
       }
     },
+    "Dispensar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Dismiss"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Dispensar"}}}},
     "Não consegui reconectar.": {
       "localizations": {
         "en": {
@@ -10551,22 +10456,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não perguntar mais pra %@"
-          }
-        }
-      }
-    },
-    "Não pergunte": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don't ask"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não pergunte"
           }
         }
       }
@@ -12632,22 +12521,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pode levar meio minuto."
-          }
-        }
-      }
-    },
-    "Pode perguntar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go ahead and ask"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pode perguntar"
           }
         }
       }
@@ -18605,22 +18478,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "quando acontecer"
-          }
-        }
-      }
-    },
-    "quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "wants to ask %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "quer perguntar a %@"
           }
         }
       }

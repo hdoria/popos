@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { Link } from '../Link'
-import { Author, type DecodableLike, Memory, Message, Person, Question, Snapshot, decodeWith, parseJSON } from '../Models'
+import { Author, type DecodableLike, Memory, Message, Person, Snapshot, decodeWith, parseJSON } from '../Models'
 import { Pairing } from '../Pairing'
 import { Incoming } from '../Wire'
 import { assertNotNullOf, env, receiveWithin } from './live'
@@ -35,11 +35,6 @@ describe('PeopleTests', () => {
     expect(s.inbox?.questions[0]?.askedTo === 'p2' && s.inbox.proposals === 1).toBe(true)
     const older = decode('{"agents":[],"messages":[]}', Snapshot)
     expect(older.you === null && older.people.length === 0 && older.inbox === null).toBe(true)
-  })
-
-  test("a question in someone's DM waits for their yes before it reaches another person", () => {
-    const q = decode('{"id":"q","agentId":"a","text":"?","askedTo":"p2","requestedBy":"p1","confirm":"pending","state":"open","deadlineAt":1,"createdAt":1}', Question)
-    expect(q.needsConfirm && q.conversationId === null).toBe(true)
   })
 
   test('people and the inbox come down the stream', () => {

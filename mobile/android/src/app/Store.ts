@@ -858,7 +858,8 @@ export class Store {
 
   // people
   async answer(q: Question, text: string): Promise<void> { await this.request('answerQuestion', { id: q.id, text }) }
-  async confirm(q: Question, ok: boolean): Promise<void> { await this.request('confirmQuestion', { id: q.id, ok }) }
+  /** Closes the question without an answer: the agent isn't woken. */
+  async dismissQuestion(q: Question): Promise<void> { await this.request('cancelQuestion', { messageId: q.id }) }
   // A question with decisions (ask_user's options), answered on its card: each answer is kept on
   // the asking message as it's given (null clears it), and sending turns them into my message.
   answerDecision(messageId: string, index: number, answer: Answer | null): Promise<void> {

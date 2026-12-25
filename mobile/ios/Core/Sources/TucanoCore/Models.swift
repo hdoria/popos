@@ -760,8 +760,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// A question an agent asked someone (ask_user). `confirm` "pending": in a DM, a question to someone
-/// else waits first for the DM's person to say yes. From someone else's DM it comes without where.
+/// A question an agent asked someone (ask_user). From someone else's DM it comes without where.
 public struct Question: Decodable, Identifiable, Hashable, Sendable {
     public let id: String // the agent's message that asked it
     public var conversationId: String?
@@ -770,7 +769,6 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
     public var text: String
     public var askedTo: String
     public var requestedBy: String
-    public var confirm: String? // pending | yes | no
     public var state: String // open | answered | closed
     public var deadlineAt: Double
     public var answeredBy: String?
@@ -778,7 +776,7 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
     public var decisions: [Decision] // the decisions asked (ask_user's options); none: `text` is the question
     public var answers: [Answer?] // what was answered on its card so far
 
-    enum K: String, CodingKey { case id, conversationId, threadId, agentId, text, askedTo, requestedBy, confirm, state, deadlineAt, answeredBy, createdAt, decisions, answers }
+    enum K: String, CodingKey { case id, conversationId, threadId, agentId, text, askedTo, requestedBy, state, deadlineAt, answeredBy, createdAt, decisions, answers }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -788,7 +786,6 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         text = c.value(.text, "")
         askedTo = c.value(.askedTo, "")
         requestedBy = c.value(.requestedBy, "")
-        confirm = c.maybe(.confirm)
         state = c.value(.state, "open")
         deadlineAt = c.value(.deadlineAt, 0)
         answeredBy = c.maybe(.answeredBy)
@@ -796,9 +793,6 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         decisions = c.value(.decisions, [])
         answers = c.value(.answers, [])
     }
-
-    /// Waiting for the DM's person to say whether the agent may ask someone else.
-    public var needsConfirm: Bool { confirm == "pending" }
 }
 
 /// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.

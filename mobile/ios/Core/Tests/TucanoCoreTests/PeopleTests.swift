@@ -32,12 +32,6 @@ struct PeopleTests {
         #expect(older.you == nil && older.people.isEmpty && older.inbox == nil)
     }
 
-    @Test("a question in someone's DM waits for their yes before it reaches another person")
-    func confirm() throws {
-        let q = try decode(#"{"id":"q","agentId":"a","text":"?","askedTo":"p2","requestedBy":"p1","confirm":"pending","state":"open","deadlineAt":1,"createdAt":1}"#, as: Question.self)
-        #expect(q.needsConfirm && q.conversationId == nil)
-    }
-
     @Test("people and the inbox come down the stream")
     func events() {
         if case .event(.people(let list, let former))? = Incoming.parse(event: "message", data: #"{"event":{"type":"people","people":[{"id":"p1","name":"Ana","role":"admin","about":""}],"former":[]}}"#) {
