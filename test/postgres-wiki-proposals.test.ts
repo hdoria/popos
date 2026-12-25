@@ -104,6 +104,10 @@ const calling = (...calls: [name: string, args: object][]): Step =>
 const inWords =
   (text: string): Step =>
   () => ({ cut: false, ok: true, text, tokens: 1 });
+// Stopped at its limit, in the middle of these calls.
+const cutAt =
+  (text: string, ...dropped: string[]): Step =>
+  () => ({ cut: true, dropped, ok: true, text, tokens: 10 });
 const open = calling(["wiki_read", { page: TITLE }]);
 const create = (title = "Pears", text = "Ripe in **March**."): Step =>
   calling(["create_wiki_page", { text, title }]);
@@ -479,6 +483,60 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 90_000);
 
+    it("never sends a change without its place in the page, though the page is again as it read it before the answer goes out", async () => {
+      const d = await setup([]);
+      const { boss, dm, page } = d;
+      await boss.call("wikiSave", { body: BODY, title: TITLE });
+      // Every receipt puts the page back: written after the server looks for the passage, and before the answer.
+      await sql.query(`CREATE TABLE page_as_read AS SELECT key, body, hash FROM wiki_pages;
+        CREATE FUNCTION put_page_back() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+          UPDATE wiki_pages w SET body = r.body, hash = r.hash FROM page_as_read r WHERE r.key = w.key;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER put_page_back AFTER INSERT ON reply_receipts FOR EACH ROW EXECUTE FUNCTION put_page_back()`);
+      try {
+        d.steps.push(
+          open,
+          async (request) => {
+            await boss.call("wikiSave", { body: "Nothing yet", title: TITLE });
+            return await edit()(request);
+          },
+          open,
+          edit()
+        );
+        const card = cardOf(await d.say(page, dm));
+        expect(d.sent).toHaveLength(4);
+        expect(card).toMatchObject({
+          after: "- We pick on Friday, early.",
+          before: "- We pick on Monday, early.",
+        });
+        await expect(decide(page, card.id)).resolves.toBe("ok");
+        await expect(pageAt(page)).resolves.toMatchObject({ body: NEXT });
+      } finally {
+        await sql.query(
+          "DROP TRIGGER put_page_back ON reply_receipts; DROP FUNCTION put_page_back(); DROP TABLE page_as_read"
+        );
+      }
+    }, 90_000);
+
+    it("writes no proposal of an agent that stopped reading the wiki while it answered", async () => {
+      const d = await setup([]);
+      d.steps.push(async (request) => {
+        await sql.query("UPDATE agents SET wiki = 'none' WHERE id = $1", [
+          d.agent.id,
+        ]);
+        return await create()(request);
+      });
+      await expect(d.say(d.page, d.dm)).resolves.toBeUndefined();
+      expect(writesIn(d.sent[0])).toStrictEqual(["create_wiki_page"]);
+      await expect(said(d.dm)).resolves.toBe("");
+      const { rows } = await sql.query(
+        "SELECT 1 FROM tool_approvals WHERE agent_id = $1",
+        [d.agent.id]
+      );
+      expect(rows).toStrictEqual([]);
+    }, 90_000);
+
     it("proposes nothing for an agent that doesn't read the wiki, and saves nothing of one that no longer does", async () => {
       const blind = await setup([create()], { wiki: "none" });
       await expect(blind.say(blind.page, blind.dm)).resolves.toBeUndefined();
@@ -579,6 +637,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ],
         // The note never makes it speak: neither with no words of its own, nor when it has nothing to add.
         [open, edit({ old: "Sunday" })],
+        // Nor cut at the change, which its words may call done.
+        [open, cutAt(done, "edit_wiki_page")],
         [both, inWords(done)],
         [both, inWords("NOTHING_TO_ADD")],
         // What it only looked up still goes out.
@@ -606,6 +666,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(ends).toStrictEqual([
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: null, status: "done" },
@@ -614,7 +675,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 90_000);
 
     it("says nothing of it where others read, and forgets the proposal with the person, not the page", async () => {
-      const d = await setup([create(), create("Plums")], { who: leaver });
+      const d = await setup(
+        [
+          create(),
+          create("Plums"),
+          calling(["wiki_read", { page: "Pears" }]),
+          edit({ new: "April", old: "March", page: "Pears" }),
+        ],
+        { who: leaver }
+      );
       const { agent, boss, page } = d;
       const { general } = FIXTURE;
       const card = cardOf(
@@ -630,6 +699,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(boss.events())).not.toMatch(/pears/iu);
       await decide(page, card.id);
       await d.say(page, d.dm);
+      const change = cardOf(
+        await d.say(page, general, `@${agent.handle} correct it`)
+      );
+      expect(change).toMatchObject({ after: "Ripe in **April**." });
 
       const staff = new PostgresAdministration(d.pool);
       await staff.removePerson(owner.id, leaver.id);

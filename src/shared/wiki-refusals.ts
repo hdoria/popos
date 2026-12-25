@@ -13,10 +13,11 @@ export const writesWiki = (name: string): boolean => WRITES.has(name);
 
 // access: the agent doesn't read the wiki. together: it came with another call, or in an answer that had read something
 // else than the wiki. unread: it changes a page it hadn't read. unclear: its words make no page, or no change. The other
-// two, only the database tells (src/core/postgres/wiki-proposals.ts). passage: what it changes isn't in the page, or is
-// there more than once. taken: a page already has that title.
+// three, only the database tells (src/core/postgres/wiki-proposals.ts). long: the paragraph it changes is more than the
+// card shows. passage: what it changes isn't in the page, or is there more than once. taken: a page already has that title.
 export type WikiRefusal =
   | "access"
+  | "long"
   | "passage"
   | "taken"
   | "together"
@@ -43,6 +44,7 @@ export function wikiRefusal(
 
 const NOTES: Record<WikiRefusal, string> = {
   access: "shared.toolApprovals.pageNoAccess",
+  long: "shared.toolApprovals.pageLong",
   passage: "shared.toolApprovals.pagePassage",
   taken: "shared.toolApprovals.pageTaken",
   together: "shared.toolApprovals.pageTogether",
@@ -55,4 +57,6 @@ export const isWikiRefusal = (why: string): why is WikiRefusal =>
 
 // In the installation's language, as every fixed note of an agent.
 export const wikiRefusalNote = (why: WikiRefusal): string =>
-  L(NOTES[why], { max: TOOL_LIMITS.pageCall });
+  L(NOTES[why], {
+    max: why === "long" ? TOOL_LIMITS.pageLines : TOOL_LIMITS.pageCall,
+  });

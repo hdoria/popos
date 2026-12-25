@@ -3762,6 +3762,7 @@
   "shared.toolApprovals.pageTaken": "Nothing was saved in the wiki: there's already a page with that title. Ask me to change that page, or give me another title.",
   "shared.toolApprovals.pageUnread": "Nothing was saved in the wiki: I can only change a page I have just read. Ask me again, with the title of the page.",
   "shared.toolApprovals.pagePassage": "Nothing was saved in the wiki: I couldn't find the exact passage to change, or it is there more than once. Tell me which part of the page to change.",
+  "shared.toolApprovals.pageLong": "Nothing was saved in the wiki: the paragraph to change has more than {max} characters, too many to show you here. Split it into shorter ones in the wiki, then ask me again.",
   "shared.toolApprovals.noChannel": "No channel was created.",
   "shared.toolApprovals.noFile": "No file was made.",
   "shared.toolApprovals.noMemory": "I kept nothing in memory. If there was something to remember, ask me in a message just for it.",

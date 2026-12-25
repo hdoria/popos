@@ -169,6 +169,7 @@ const WHY: Record<ProposalRefusal["why"], string> = {
   access: "shared.toolApprovals.notMadeHere",
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
+  long: "shared.toolApprovals.notMadeUnclear",
   passage: "shared.toolApprovals.notMadeUnclear",
   past: "shared.toolApprovals.notMadeUnclear",
   taken: "shared.toolApprovals.notMadeUnclear",

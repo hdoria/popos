@@ -3762,6 +3762,7 @@
   "shared.toolApprovals.pageTaken": "Nada foi salvo na wiki: já existe uma página com esse título. Peça para eu mudar aquela página ou diga outro título.",
   "shared.toolApprovals.pageUnread": "Nada foi salvo na wiki: só consigo mudar uma página que acabei de ler. Peça de novo, com o título da página.",
   "shared.toolApprovals.pagePassage": "Nada foi salvo na wiki: não achei o trecho exato que ia mudar, ou ele aparece mais de uma vez. Diga qual parte da página é para mudar.",
+  "shared.toolApprovals.pageLong": "Nada foi salvo na wiki: o parágrafo que ia mudar tem mais de {max} caracteres, e não cabe inteiro aqui para você conferir. Divida-o em partes menores na wiki e peça de novo.",
   "shared.toolApprovals.noChannel": "Nenhum canal foi criado.",
   "shared.toolApprovals.noFile": "Nenhum arquivo foi feito.",
   "shared.toolApprovals.noMemory": "Nada foi guardado na minha memória. Se era para eu lembrar de algo, peça numa mensagem só para isso.",

@@ -258,13 +258,26 @@ describe("a new page, tied to the wiki as it is", () => {
   });
 });
 
+// The change tied to that page, and the page once it is saved.
+const tied = (p: WikiWrite | undefined, at: typeof BUYING): WikiWrite => {
+  const placed = placedOn(some(p), at, READ);
+  return some(typeof placed === "string" ? undefined : placed);
+};
+const saved = ({ args }: WikiWrite, at: typeof BUYING): string | undefined =>
+  "before" in args ? changedBody(at, args) : undefined;
+
+// A page with one line, this long.
+const line = (length: number): typeof BUYING => ({
+  ...BUYING,
+  body: `Monday${"a".repeat(length - 6)}\n`,
+});
+
 // The page once this passage is taken out of it, as the card shows it.
 const without = (body: string, old: string): string | undefined => {
   const at = { ...BUYING, body };
-  const placed = placedOn(some(change({ new: "", old })), at, READ);
-  const p = some(typeof placed === "string" ? undefined : placed);
+  const p = tied(change({ new: "", old }), at);
   expect(p.args).toMatchObject({ after: "" });
-  return "before" in p.args ? changedBody(at, p.args) : undefined;
+  return saved(p, at);
 };
 
 describe("a change, tied to the page the agent read", () => {
@@ -348,6 +361,29 @@ describe("a change, tied to the page the agent read", () => {
     ]);
   });
 
+  it("leaves one empty line where a paragraph was, however many of the breaks beside it go along", () => {
+    const apart = "a\n\nb\n\nc\n";
+    for (const old of ["b", "b\n", "\nb", "\nb\n", "\n\nb", "b\n\n"]) {
+      const at = { ...BUYING, body: apart };
+      expect(saved(tied(change({ new: "", old }), at), at)).toBe("a\n\nc\n");
+    }
+    expect([
+      without("a\n \nb\n\t\nc\n", "b"),
+      without("a\n\nb\n\nc\n\nd\n", "b\n\nc"),
+      // At the edges of the page, none.
+      without("b\n\nc\n", "b"),
+      without("a\n\nb\n", "b"),
+      // The page had two there.
+      without("a\n\nb\n\n\nc\n", "b"),
+    ]).toStrictEqual(["a\n \nc\n", "a\n\nd\n", "c\n", "a\n", "a\n\n\nc\n"]);
+  });
+
+  it("starts over when the page isn't the one it read, even if it may be again once the answer goes out", () => {
+    expect(placedOn(some(change()), { ...BUYING, hash: "h2" }, READ)).toBe(
+      "edited"
+    );
+  });
+
   it("saves nothing over a page that is no longer the one it read", () => {
     const args = { after: "b", before: "a", hash: "h1", page: "Buying" };
     expect(changedBody({ ...BUYING, body: "a" }, args)).toBe("b\n");
@@ -363,18 +399,70 @@ describe("a change, tied to the page the agent read", () => {
     ).toBeUndefined();
   });
 
-  it("shows every character that would go, though not the ones nobody sees", () => {
-    const body = "one\u200B two\nthree";
-    const placed = placedOn(
-      some(change({ new: "2", old: "two" })),
-      { ...BUYING, body },
-      READ
-    );
-    const p = some(typeof placed === "string" ? undefined : placed);
-    expect(p.args).toMatchObject({ after: "one 2", before: "one\u200B two" });
-    expect(view(p)).toMatchObject({ after: "one 2", before: "one two" });
-    // The hash is the server's.
-    expect(JSON.stringify(view(p))).not.toContain("h1");
+  it("leaves what it didn't write as the page has it, and hides none of it on the card", () => {
+    // A flag and a letter's variant, drawn with characters nobody sees, the end of a verse, a hidden space.
+    const flag =
+      "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+    for (const kept of [flag, "\u845B\u{E0100}", "\u06DD", "one\u200B"]) {
+      const body = `${kept} two ${kept}\n${kept}\n`;
+      const at = { ...BUYING, body };
+      // What it writes itself is still tidied.
+      const p = tied(change({ new: "2\u200B", old: "two" }), at);
+      const lines = {
+        after: `${kept} 2 ${kept}`,
+        before: `${kept} two ${kept}`,
+      };
+      expect(p.args).toMatchObject(lines);
+      expect(view(p)).toMatchObject(lines);
+      expect(saved(p, at)).toBe(body.replace("two", "2"));
+      // The hash is the server's.
+      expect(JSON.stringify(view(p))).not.toContain("h1");
+    }
+  });
+
+  it("takes the passage out when nobody would see what comes in its place", () => {
+    for (const none of ["\u200D", "\uFE0F", " \u200D\n", "\uE000", "\uFFFC"]) {
+      const p = tied(change({ new: none, old: "- Ask Ana." }), BUYING);
+      expect(p.args).toMatchObject({ after: "", before: "- Ask Ana.\n" });
+      expect(saved(p, BUYING)).toBe("# Rules\n\n- We buy on Monday, early.\n");
+    }
+    // Within a line, what else it says stays, and so does the space it asked for.
+    const word = tied(change({ new: "\u200D", old: ", early" }), BUYING);
+    expect(word.args).toMatchObject({ after: "- We buy on Monday." });
+    const space = tied(change({ new: " \u200D", old: ", early" }), BUYING);
+    expect(space.args).toMatchObject({ after: "- We buy on Monday ." });
+    // What only paints what went goes with it: the card would show an empty line.
+    const heart = { ...BUYING, body: "a\n\u2764\uFE0F\nb\n" };
+    const mark = tied(change({ new: "", old: "\u2764" }), heart);
+    expect(mark.args).toMatchObject({ after: "", before: "\u2764\uFE0F\n" });
+    expect(saved(mark, heart)).toBe("a\nb\n");
+    // But not a sign somebody sees.
+    const verse = { ...BUYING, body: "a\nb\u06DD\n" };
+    expect(tied(change({ new: "", old: "b" }), verse).args).toMatchObject({
+      after: "\u06DD",
+      before: "b\u06DD",
+    });
+  });
+
+  it("is refused where the page itself would hide its words, or it would cut a character in two", () => {
+    const gap = { ...BUYING, body: `${"\u200D".repeat(500)}Monday\n` };
+    expect(placedOn(some(change()), gap, READ)).toBe("unclear");
+    // Spaces hang where their line ends.
+    const table = { ...BUYING, body: `| a |${" ".repeat(200)}| Monday |\n` };
+    expect(tied(change(), table).args).toMatchObject({
+      before: table.body.trimEnd(),
+    });
+    const face = { ...BUYING, body: "\u{1F600}\n" };
+    for (const old of ["\uD83D", "\uDE00"]) {
+      expect(placedOn(some(change({ old })), face, READ)).toBe("passage");
+    }
+  });
+
+  it("is refused in a paragraph longer than the card shows, and says what to do", () => {
+    const { pageLines } = TOOL_LIMITS;
+    expect(tied(change(), line(pageLines))).toBeDefined();
+    expect(placedOn(some(change()), line(pageLines + 1), READ)).toBe("long");
+    expect(wikiRefusalNote("long")).toContain(String(pageLines));
   });
 });
 
