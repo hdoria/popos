@@ -14,7 +14,11 @@ On an agent's page, open **More actions** and choose **Export**. Other agents ca
 
 The server writes each field by name. A field added to an agent or a skill later stays home until someone adds it to `src/core/postgres/agent-transfer-format.ts`. A skill that every agent uses goes as a skill of the exported ones, and a skill shared with an agent that stays doesn't mention it.
 
-People write the instructions and the skills, so they can hold a name, a price or a password. The page asks to read them again, and lists what looks like a password or key, an email, a phone or document number, an address, or the name of someone here. It shows a password or key masked, whole, also inside an address, on the line under "Password:" and in the address of a chat's webhook. The list helps and can miss things: nothing is taken out of the file.
+People write the instructions and the skills, so they can hold a name, a price or a password. The page asks to read them again, and lists what looks like a password or key, an email, a phone or document number, an address, or the name of someone here. It shows a password or key masked, whole: whatever follows the sign of "Password:" or `DB_PASS=` on the line, or is on the line under it. The list helps and can miss things: nothing is taken out of the file.
+
+- **A link** right after the label, as in "Password: https://…", is the password, and none of it shows. A link further along the line, or after a sentence such as "To change the password in the app:", is listed as an address.
+- **Inside an address**, only the key is masked: a password before the `@`, `?token=`, `?sig=`, and all that comes after the start of a webhook of Slack, Discord, Teams, Google Chat, Zapier or Make, or of a Telegram bot.
+- **Without a sign**, as in "password - …", a title, a table or "the password is …", and after "pass:" and "PIN:", it counts only when what follows looks like a password. After "is", that takes a digit, a sign or a capital inside it, or quotes: "the password is required" says nothing, and neither does a plain word there.
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 

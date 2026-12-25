@@ -15,6 +15,7 @@ import {
   seenText,
   writeAgentFile,
 } from "../src/core/postgres/agent-transfer-format";
+import { maskSecrets } from "../src/core/step-text";
 import { exportTeam } from "../src/core/team";
 import { AGENT_FILE } from "../src/shared/agent-transfer";
 import type { AgentRecord } from "../src/shared/agents";
@@ -38,6 +39,17 @@ const recipe = (over: Record<string, unknown> = {}) => ({
   name: "weekly-report",
   ...over,
 });
+
+const taken = (work: () => void, times: number): number =>
+  Math.min(
+    ...Array.from({ length: times }, () => {
+      const start = performance.now();
+      work();
+      return performance.now() - start;
+    })
+  );
+const filled = (piece: string): string =>
+  piece.repeat(AGENT_FILE.text / piece.length);
 
 const file = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   agents: [
@@ -583,6 +595,84 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it.each([
+    ["userPassword: tucano azul", "userPassword: ••••"],
+    ["password1: tucano azul", "password1: ••••"],
+    ["DB_PASS=tucano azul", "DB_PASS=••••"],
+    ["authorization: ApiKey tucano", "authorization: ••••"],
+    ["Authorization: Bearer tucano-azul ipê", "Authorization: ••••"],
+    ["**userPassword:** tucano azul", "**userPassword:** ••••"],
+    ["access_key: tucano, azul", "access_key: ••••"],
+    ["private_key=tucano azul 912345678", "private_key=••••"],
+    // What a phone, a name or an address in it would show again.
+    ["userPassword: tucano 912345678", "userPassword: ••••"],
+    ["userPassword: tucano Caio", "userPassword: ••••"],
+    ["userPassword: tucano,azul@example.com", "userPassword: ••••"],
+    ["**Password:** tucano@example.com", "**Password:** ••••"],
+  ])("masks all of the value in %j", (line, shown) => {
+    expect(kinds(line, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["Senha: https://example.com/join/tucano", "Senha: ••••"],
+    ["Chave: https://example.com/join/tucano", "Chave: ••••"],
+    ["- **Chave:** <https://example.com/join/tucano>", "- **Chave:** ••••"],
+    ["Senha: [o convite](https://example.com/join/tucano)", "Senha: ••••"],
+    [
+      "Senha do grupo:\nhttps://example.com/join/tucano",
+      "Senha do grupo: ••••",
+    ],
+    ["A senha é https://example.com/join/tucano", "A senha é ••••"],
+  ])("shows none of the link that is the password in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["senha - tucano azul", "senha - ••••"],
+    ["- **Senha** \u2014 tucano", "- **Senha** \u2014 ••••"],
+    ["Wi-Fi password - tucano1", "Wi-Fi password - ••••"],
+    ["A senha é tucano123", "A senha é ••••"],
+    [
+      'The password for the Wi-Fi is "tucano azul"',
+      "The password for the Wi-Fi is ••••",
+    ],
+    ["## Senha\n\ntucano azul", "## Senha ••••"],
+    ["**Senha do banco**\n`tucano`", "**Senha do banco** ••••"],
+    ["## API key\ntucano123", "## API key ••••"],
+    ["pass: tucano azul", "pass: ••••"],
+    ["user: ana, pass: tucano", "user: ana, pass: ••••"],
+    ["PIN: 4821", "PIN: ••••"],
+    ["PIN:\n4821", "PIN: ••••"],
+    ["credenciais: ana / tucano", "credenciais: ••••"],
+    ["Palavra-passe: tucano azul", "Palavra-passe: ••••"],
+    ["senha2: tucano azul", "senha2: ••••"],
+    ["| Senha | tucano azul |", "| Senha | •••• |"],
+    ["Senha | tucano", "Senha | ••••"],
+    ["| Nome | Senha |\n| --- | :-: |\n| Loja | tucano |", "| Loja | •••• |"],
+    ["Nome | PIN\n--- | ---\nLoja | 4821", "Loja | ••••"],
+  ])("finds the password in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    "A senha é obrigatória",
+    "The password is 8 characters long",
+    "Senha - obrigatória",
+    "## Senha\n\nPeça ao time quando alguém precisar trocar a dela.",
+    "## Senha\n\n## Outros",
+    "## Reset the password\n\nOpen the settings",
+    "| Campo | Senha |\n| --- | --- |\n| Regra | obrigatória |",
+    "| password | string | required |",
+    "| Chave | Valor |\n| --- | --- |\n| cor | azul |",
+    "| Senha | Validade |\n| --- | --- |",
+    "pass: true",
+    "Don't pass the ball to a colleague: answer",
+    "Pin the message at the top: it helps",
+    "First-pass: read it all",
+  ])("says nothing of %j", (text) => {
+    expect(kinds(text)).toStrictEqual([]);
+  });
+
   it("finds a password whose line says what it opens", () => {
     expect(
       kinds(
@@ -779,6 +869,13 @@ describe("what to look at before sharing", () => {
     ["https://hooks.slack.com/", "workflows/T00000000/A00000000/1/a1B2c3D4"],
     ["https://discord.com/api/webhooks/", "100000000000000000/a1B2c3D4-e5F6"],
     ["https://example.webhook.office.com/", "webhookb2/a1B2c3D4@e5F6/g7H8"],
+    ["https://hooks.slack.com:443/", "services/T00000000/B00000000/a1B2c3"],
+    ["https://outlook.office.com/webhook/", "a1B2@c3D4/IncomingWebhook/e5F6"],
+    ["https://hook.eu1.make.com/", "a1b2c3d4e5f6"],
+    ["https://api.telegram.org/bot", "100000000:a1B2c3D4/sendMessage"],
+    ["https://hooks.zapier.com/", "hooks/catch/100000/a1b2c3/"],
+    ["https://chat.googleapis.com/v1/spaces/", "a1B2/messages?key=c3D4"],
+    ["https://a.example.com:443/run?sv=1.0&sig=", "a1B2c3D4-e5F6"],
   ])("never shows the whole address of a webhook of %s", (host, key) => {
     const found = kinds(`Post to ${host}${key} at noon.`);
     expect(found).toStrictEqual([
@@ -811,21 +908,31 @@ describe("what to look at before sharing", () => {
     ).toStrictEqual([]);
   });
 
-  it("answers fast whatever the text is", () => {
-    const start = performance.now();
-    for (const piece of ["a", "1 ", "@", "a.", "https://", "senha:", "-"]) {
-      findingsIn(
-        [
-          {
-            text: piece.repeat(AGENT_FILE.text / piece.length),
-            where: "Faro",
-          },
-        ],
-        ["Bia Souza"]
-      );
+  // How long hiding the keys alone takes here, line by line: what a machine's speed
+  // changes, it changes in both.
+  const ORDINARY = filled("Answer in two sentences.\n");
+  const hiding = taken(() => {
+    for (const line of ORDINARY.split("\n")) {
+      maskSecrets(line);
     }
-    expect(performance.now() - start).toBeLessThan(20_000);
+  }, 5);
+
+  it("takes little more than hiding the keys of a long text of short lines", () => {
+    const reading = taken(() => {
+      findingsIn([{ text: ORDINARY, where: "Faro" }], ["Bia Souza"]);
+    }, 5);
+    expect(reading / hiding).toBeLessThan(3);
   });
+
+  it.each(["a", "1 ", "@", "a.", "https://", "senha:", "-"])(
+    "answers fast to a long text of %j",
+    (piece) => {
+      const reading = taken(() => {
+        findingsIn([{ text: filled(piece), where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
+    }
+  );
 
   it.each([
     ["senha ", ""],
@@ -840,6 +947,14 @@ describe("what to look at before sharing", () => {
     ["a-", ""],
     ["https://hooks.slack.com/", ""],
     [`${"-".repeat(30)}senha${" ".repeat(78)}x\n`, ""],
+    ["senha - ", ""],
+    ["senha é ", ""],
+    ["pass: ", ""],
+    ["userPassword: a ", ""],
+    ["?token=a&", ""],
+    ["## senha\n", ""],
+    ["| senha | a |\n", ""],
+    ["|senha", ""],
     // What repeats, and then what doesn't match it.
     [" ", "x"],
     ["\t", "x"],
@@ -847,9 +962,10 @@ describe("what to look at before sharing", () => {
     ["`", "x"],
     ["-", "x"],
   ])("answers fast to a long text of %j and then %j", (piece, end) => {
-    const start = performance.now();
-    const text = `senha:\n${piece.repeat(AGENT_FILE.text / piece.length)}${end}`;
-    findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
-    expect(performance.now() - start).toBeLessThan(20_000);
+    const text = `senha:\n${filled(piece)}${end}`;
+    const reading = taken(() => {
+      findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+    }, 1);
+    expect(reading / hiding).toBeLessThan(60);
   });
 });
