@@ -12,6 +12,8 @@ const member: Holder = { id: 'm', role: 'member', permissions: [...MEMBER_DEFAUL
 const inviter: Holder = { id: 'i', role: 'member', permissions: [...MEMBER_DEFAULTS, 'invite_members'] }
 const manager: Holder = { id: 'g', role: 'member', permissions: [...MEMBER_DEFAULTS, 'manage_members', 'manage_roles', 'invite_members'] }
 
+const read = (file: string): string => readFileSync(`${MIGRATIONS_DIR}${file}`, 'utf8')
+
 describe('what a person may do', () => {
   it('gives the owner and admins every permission, and a member what everyone gets plus their roles', () => {
     expect(permissionsFor('owner', [], [])).toEqual([...PERMISSIONS])
@@ -38,10 +40,9 @@ describe('what a person may do', () => {
   })
 
   it('has the migration hold the same permissions and member defaults as the code', () => {
-    const sql = readFileSync(`${MIGRATIONS_DIR}0005_roles_and_administration.sql`, 'utf8')
-    const lists = [...sql.matchAll(/ARRAY\[([^\]]*)\]::text\[\]/g)].map((m) => m[1]!.split(',').map((x) => x.trim().replace(/'/g, '')))
+    const lists = [...read('0091_agent_computers.sql').matchAll(/ARRAY\[([^\]]*)\]::text\[\]/g)].map((m) => m[1]!.split(',').map((x) => x.trim().replace(/'/g, '')))
     expect(lists).toEqual([[...PERMISSIONS], PERMISSIONS.filter((p) => !SENSITIVE.includes(p))])
-    const seeded = /VALUES \('\{([^}]*)\}'/.exec(sql)![1]!.split(',')
+    const seeded = /VALUES \('\{([^}]*)\}'/.exec(read('0005_roles_and_administration.sql'))![1]!.split(',')
     expect(seeded).toEqual([...MEMBER_DEFAULTS])
   })
 })

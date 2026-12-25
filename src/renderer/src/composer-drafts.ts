@@ -56,9 +56,25 @@ export const composerDraft = (key: string): string => {
   return drafts.get(slot(key))?.read().text ?? ''
 }
 
+// Until this page goes, a moment after it hears that this device was signed out: what is typed meanwhile isn't kept
+// either. Signing in again opens another page, which starts without this.
+let signedOut = false
+
+// This device was signed out: nothing they wrote stays in it.
+export function forgetComposerDrafts(): void {
+  signedOut = true
+  stashed = false
+  drafts.clear()
+  try {
+    sessionStorage.removeItem(RELOAD_KEY)
+  } catch {
+    // Storage is off: nothing was kept.
+  }
+}
+
 // Before the page reloads: this account's texts, and the sends among them still waiting for an answer.
 export function keepForReload(): void {
-  if (!getState().you) return
+  if (signedOut || !getState().you) return
   restoreOnce()
   const mine = `${account()}\u0000`
   const kept: Kept = { account: account(), drafts: {} }

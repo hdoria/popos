@@ -142,6 +142,16 @@ test('says that the words of a proposal were changed before it was approved', as
   }
 })
 
+test('says which agent proposed what somebody approved, by what it was', async () => {
+  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit']] as const
+  activity.mockResolvedValueOnce(kinds.map(([tool]) => ({ ...entry, detail: { agent: 'Desk', tool }, id: tool, kind: 'agent.proposal', target: 'a1' })))
+  await open()
+  const said = rows().map((r) => r.textContent ?? '')
+  for (const [at, [, key]] of kinds.entries()) {
+    expect(said[at]).toContain(L(`ui.teamHistory.${key}`, { agent: 'Desk' }))
+  }
+})
+
 it('hides old names if purge is refused and retries reads only', async () => {
   readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   purgePerson.mockRejectedValueOnce(new Error('internal details'))
@@ -195,8 +205,8 @@ it('requests only the sections the server offers, with an empty state for each',
 })
 
 it('keeps ids and arbitrary details out of the text, even for unknown events or missing names', async () => {
-  // The name of a connector or a subscription is what its entries are about: they have a test of their own.
-  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|ai\.account)/u.test(kind))
+  // The name of a connector, a computer or a subscription is what its entries are about: they have a test of their own.
+  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|computer|ai\.account)/u.test(kind))
   activity.mockResolvedValueOnce([...kinds, 'hidden.kind'].map((kind, i) => ({
     kind, id: String(i), at: 1, personId: 'hidden.actor', target: 'hidden.target', detail: { name: 'hidden.name', role: 'admin', to: 'member' }
   })))
@@ -233,7 +243,7 @@ it('says what happened to team documents and routines and offers their filters',
   }
 })
 
-test('says what happened to connectors, browsers and subscriptions, by the names they had', async () => {
+test('says what happened to connectors, browsers, computers and subscriptions, by the names they had', async () => {
   const about = [
     ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
     ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
@@ -251,6 +261,11 @@ test('says what happened to connectors, browsers and subscriptions, by the names
     ['browser.changed', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.changedBrowser', { agent: 'Clio', name: 'Loja' })],
     ['browser.removed', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.removedBrowser', { agent: 'Clio', name: 'Loja' })],
     ['browser.taken', { agent: 'Clio', name: 'Loja' }, L('ui.teamHistory.tookBrowser', { agent: 'Clio', name: 'Loja' })],
+    ['computer.connected', { name: 'Main' }, L('ui.teamHistory.connectedComputer', { name: 'Main' })],
+    ['computer.removed', { name: 'Main' }, L('ui.teamHistory.removedComputer', { name: 'Main' })],
+    ['computer.access', { agent: 'Clio', level: 'on' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'on' })],
+    ['computer.access', { agent: 'Clio', level: 'off' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'off' })],
+    ['computer.used', { agent: 'Clio', name: 'Main' }, L('ui.teamHistory.usedComputer', { agent: 'Clio', name: 'Main' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

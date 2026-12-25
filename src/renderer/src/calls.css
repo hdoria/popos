@@ -1,0 +1,348 @@
+/* Calls (docs/postgres-calls.md): the card in the conversation, the window that
+   rings, the preview, and the call itself over the page. */
+.call-card {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--ok-soft);
+}
+.call-card__faces {
+  display: flex;
+  flex: none;
+}
+.call-card__faces > * + * {
+  margin-left: -8px;
+}
+.call-card__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.call-card__text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.call-rings {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 16px);
+  left: 50%;
+  z-index: 1000;
+  display: grid;
+  gap: 8px;
+  width: min(460px, calc(100vw - 24px));
+  transform: translateX(-50%);
+}
+.call-ring {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-lg);
+  animation: call-ring-in var(--duration-fast) var(--ease-smooth-out) both;
+}
+@keyframes call-ring-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--distance-base)));
+  }
+}
+.call-ring__title {
+  flex: 1;
+  min-width: 180px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.call-ring__answers {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.modal__card.call-preview {
+  width: min(480px, calc(100vw - 32px));
+}
+.call-preview > :not(.modal__head, .modal__foot) {
+  flex: none;
+  margin: 0 0 12px;
+}
+.call-preview__picture {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--ink);
+  color: var(--on-ink-soft);
+}
+.call-preview__picture > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.call-preview__switches {
+  position: absolute;
+  bottom: 12px;
+  display: flex;
+  gap: 10px;
+}
+.is-mirrored {
+  transform: scaleX(-1);
+}
+.call-level {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hover);
+}
+.call-level::after {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ok);
+  content: "";
+  transform: scaleX(var(--level, 0));
+  transform-origin: left;
+}
+.call-trouble {
+  margin: 0;
+  color: var(--danger);
+}
+
+.call-switch {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.call-switch:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+.call-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.call-switch:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.call-switch.is-off {
+  border-color: transparent;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.call-preview__switches .call-switch.is-off {
+  background: var(--danger);
+  color: var(--on-solid);
+}
+.call-switch.is-plain {
+  border-color: transparent;
+  background: transparent;
+}
+.call-switch.is-leave {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--on-solid);
+}
+
+.call-stage {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 46vh;
+  padding: 10px 20px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.call-stage__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.call-stage__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.call-stage__name:hover {
+  background: var(--hover);
+}
+.call-stage__name > strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-stage__live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.call-stage__live.is-on {
+  background: var(--ok);
+}
+.call-stage__line {
+  min-width: 0;
+}
+.call-seats {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-auto-rows: 104px;
+  gap: 8px;
+  min-height: 0;
+  margin: 0;
+  overflow-y: auto;
+  padding: 0;
+  list-style: none;
+}
+.call-seats.has-pictures {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-auto-rows: clamp(120px, 24vh, 260px);
+}
+.call-seat {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  place-items: center;
+  border: 2px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--active);
+}
+.call-seat.is-speaking {
+  border-color: var(--ok);
+}
+.call-seat > video {
+  width: 100%;
+  height: 100%;
+  background: var(--ink);
+  grid-area: 1 / 1;
+  object-fit: contain;
+}
+.call-seat__name {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 12px);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--overlay-strong);
+  color: var(--on-ink);
+  font-size: 12px;
+}
+.call-seat__words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-seat__state {
+  flex: none;
+  font-weight: 600;
+}
+.call-seat__state::before {
+  content: "· ";
+}
+
+/* The call alone on the page, until it is shrunk or the person goes elsewhere. */
+.call-stage.is-wide {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+:is(.main, .setup-page):has(> .call-stage.is-wide) > :not(.call-stage) {
+  display: none;
+}
+.is-wide > .call-seats {
+  grid-auto-rows: minmax(160px, 1fr);
+}
+
+/* The first setup, with the call over it as over any other page. */
+.setup-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.setup-page > .first-setup {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* The call is what the phone's own edge is over now. */
+.setup-page > .call-stage + .first-setup {
+  padding-top: 32px;
+}
+
+/* The window's own buttons, or the menu's on a phone, are over the page's first
+   line, which is the call's while there is one. */
+:root[data-os="mac"] .app.is-focused .call-stage__bar {
+  padding-left: calc(var(--buttons-w) - 14px);
+}
+@media (width <= 760px) {
+  /* No room for both: the panel of who is here counts the people too. */
+  .topbar:has(.topbar__call) .topbar__title > button.tag {
+    display: none;
+  }
+  .call-card {
+    padding-inline: 12px;
+  }
+  .call-stage {
+    padding: calc(env(safe-area-inset-top) + 6px) 12px 10px;
+  }
+  /* The first setup has no menu button to leave room for. */
+  .main > .call-stage > .call-stage__bar {
+    flex-wrap: wrap;
+    padding-left: 40px;
+  }
+  .call-seats {
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+  .call-seats.has-pictures {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    grid-auto-rows: 120px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-ring {
+    animation: none;
+  }
+}

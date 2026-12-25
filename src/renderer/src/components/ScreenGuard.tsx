@@ -1,7 +1,8 @@
-// Around a screen that loads when it opens (React's lazy). One request the
-// network lost, or files a newer version replaced, and it can't be drawn: this
-// says so in its place, where React alone would take the whole page away.
-import { Component } from "react";
+// Around a screen that loads when it opens (React's lazy). When it can't be
+// drawn (a request the network lost, files a newer version replaced, a mistake
+// of ours), this says so in its place, where React alone would take the whole
+// page away.
+import { Component, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
@@ -9,21 +10,31 @@ import { L } from "../../../shared/lang";
 import "../screen-guard.css";
 
 // The page is loaded again rather than the screen alone: React keeps the
-// failure, and Vite doesn't ask twice for a style that didn't arrive.
-export const ScreenFailed = (): ReactNode => (
-  <div className="screen-failed" role="alert">
-    <p>{L("ui.screenGuard.failed")}</p>
-    <button
-      className="btn btn--primary"
-      onClick={() => {
-        location.reload();
-      }}
-      type="button"
-    >
-      {L("ui.panel.reload")}
-    </button>
-  </div>
-);
+// failure of a screen that didn't load. On a server, only once it answers:
+// without network the app would give way to the browser's own error.
+export const ScreenFailed = (): ReactNode => {
+  const [waiting, setWaiting] = useState(false);
+  return (
+    <div className="screen-failed" role="alert">
+      <p>{L(waiting ? "ui.screenGuard.waiting" : "ui.screenGuard.failed")}</p>
+      <button
+        className="btn btn--primary"
+        disabled={waiting}
+        onClick={() => {
+          if (window.tucano.reload === undefined) {
+            location.reload();
+          } else {
+            setWaiting(true);
+            window.tucano.reload();
+          }
+        }}
+        type="button"
+      >
+        {L("ui.panel.reload")}
+      </button>
+    </div>
+  );
+};
 
 interface Props {
   children: ReactNode;

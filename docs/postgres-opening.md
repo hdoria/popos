@@ -27,6 +27,8 @@ The [HTTP measurement](plans/postgres-decision.md#tempo-de-abertura-pelo-http) u
 
 `openingFor` uses one read-only `REPEATABLE READ` transaction on one connection. It reads profiles, roles, access and the history limit (the time of the earliest invite). It selects the conversations visible to the viewer, then reads page boundaries, messages, attachment details and unread counts for those conversations in batches. The same transaction reads permissions, agents, pending replies in visible DMs, board progress and personal memories. A viewer without DMs skips the pending DM query.
 
+The transaction starts with `SET LOCAL jit = off`. On a large installation PostgreSQL chose to compile the message query on every opening, and compiling took longer than running it. With 250 people, 400 conversations and 90,977 messages, on PostgreSQL 18.7 with the image's defaults, the time PostgreSQL spent on one opening fell from 1,976 to 719 ms for a member of every conversation, from 1,749 to 541 ms for the owner and from 1,894 to 467 ms for a member of few (medians of 20 openings a side, alternating, on a busy machine). Compiling started between about 4,900 and 7,600 messages in an opening and never paid for itself at any size measured. The setting ends with the transaction, so no other statement on that connection changes.
+
 The first page uses `OPENING_PAGE` (100) and includes the following messages.
 
 - The newest 100 messages outside threads, plus every message in the same millisecond as the oldest of them. The next page starts strictly before that millisecond, so a tie never splits across pages.

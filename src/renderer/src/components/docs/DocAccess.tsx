@@ -113,7 +113,10 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
   const agentRow = (head: Agent | undefined, a: Agent): ReactNode => (
     <div key={a.id} className="dc-acc dc-acc--agent">
       <AgentAvatar agent={a} size={22} still />
-      <span className="dc-acc__who">{a.name}</span>
+      <span className="dc-acc__who">
+        {a.name}
+        {a.testing && agentLevel(head, a) < allAgents && <span className="dc-acc__why">{L('ui.docs.docAccess.inTest')}</span>}
+      </span>
       <Seg label={a.name} labels={AGENTS()} value={agentLevel(head, a)} floor={head ? num(draft.sectors[head.id]) : 0} onChange={(n) => edit({ agents: put(draft.agents, a.id, AL[n]) })} />
     </div>
   )

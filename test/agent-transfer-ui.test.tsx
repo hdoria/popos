@@ -141,8 +141,8 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
 const { createRoot } = await import("react-dom/client");
 const { effortName } =
   await import("../src/renderer/src/components/AgentEffort");
-const { ExportAgent } =
-  await import("../src/renderer/src/components/AgentTransfer");
+const { AgentHead } =
+  await import("../src/renderer/src/components/AgentProfile");
 const { NewAgentDialog } =
   await import("../src/renderer/src/components/NewAgent");
 const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
@@ -176,6 +176,12 @@ const click = async (
     );
   });
 };
+const more = (): Element | null =>
+  document.querySelector(`[aria-label="${L("ui.pages.moreActions")}"]`);
+const inMenu = (): (string | undefined)[] =>
+  [...document.querySelectorAll('[role="menuitem"]')].map((item) =>
+    item.textContent?.trim()
+  );
 const calls = (): string[] => asked.map(({ method }) => method);
 const pick = async (file: { size: number; text: () => Promise<string> }) => {
   const input = document.querySelector('input[type="file"]');
@@ -199,6 +205,11 @@ describe("agents in a file", () => {
     await settle(() => {
       root.render(what);
     });
+  };
+  const startExport = async (): Promise<void> => {
+    await show(<AgentHead agent={desk} edits={{}} />);
+    await click(more());
+    await click(button(L("ui.agentTransfer.export")));
   };
 
   beforeEach(async () => {
@@ -261,8 +272,8 @@ describe("agents in a file", () => {
     ) {
       saved.push({ name: this.download, ...(parts && { parts }) });
     });
-    await show(<ExportAgent agent={desk} />);
-    await click(button(L("ui.agentTransfer.export")));
+    await startExport();
+    expect(inMenu()).toStrictEqual([]);
     expect(text()).toContain(L("ui.agentTransfer.stays"));
     // The one it was opened from, and the others here, but for the archived.
     const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
@@ -294,8 +305,7 @@ describe("agents in a file", () => {
 
   it("says why there is no file, and stays where it was", async () => {
     answers.exportAgents = { error: "Too much" };
-    await show(<ExportAgent agent={desk} />);
-    await click(button(L("ui.agentTransfer.export")));
+    await startExport();
     await click(button(L("ui.agentTransfer.prepare")));
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(
       "Too much"
@@ -303,24 +313,64 @@ describe("agents in a file", () => {
     expect(button(L("ui.agentTransfer.prepare"))).toBeDefined();
   });
 
+  // A dialog gives the focus back to what had it, and the menu's item is gone by then.
+  it("leaves the focus on the menu's button for the dialog to give it back", async () => {
+    await show(<AgentHead agent={desk} edits={{}} />);
+    const focused: boolean[] = [];
+    more()?.addEventListener("focus", () => {
+      focused.push(document.querySelector('[role="dialog"]') === null);
+    });
+    await click(more());
+    expect(focused).toStrictEqual([]);
+    await click(button(L("ui.agentTransfer.export")));
+    expect(focused).toStrictEqual([true]);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("doesn't come back with an agent that was archived meanwhile", async () => {
+    await startExport();
+    await show(<AgentHead agent={{ ...desk, archived: true }} edits={{}} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await show(<AgentHead agent={desk} edits={{}} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(more()).not.toBeNull();
+  });
+
   it("is offered only where it is served, to whoever manages agents", async () => {
-    await show(<ExportAgent agent={stored} />);
-    expect(text()).toBe("");
+    await show(<AgentHead agent={stored} edits={{}} />);
+    expect(more()).toBeNull();
     await settle(() => {
       setAgentAccess({ manage: false, service: "available" });
-      root.render(<ExportAgent agent={desk} />);
+      root.render(<AgentHead agent={desk} edits={{}} />);
     });
-    expect(text()).toBe("");
+    expect(more()).toBeNull();
     setAgentAccess({ manage: true, service: "available" });
     setServed({ postgres: { methods: ["createAgent"] } });
     await show(
       <>
-        <ExportAgent agent={desk} />
+        <AgentHead agent={{ ...desk }} edits={{}} />
         <NewAgentDialog onClose={onClose} />
       </>
     );
-    expect(button(L("ui.agentTransfer.export"))).toBeUndefined();
+    expect(more()).toBeNull();
     expect(button(L("ui.agentTransfer.import"))).toBeUndefined();
+  });
+
+  it("keeps only the release and the message beside the face of an agent in test", async () => {
+    setServed({
+      postgres: { methods: ["archiveAgent", "exportAgents", "releaseAgent"] },
+    });
+    await show(<AgentHead agent={{ ...desk, testing: true }} edits={{}} />);
+    expect(
+      [...document.querySelectorAll(".agent-hero__actions > .btn")].map((b) =>
+        b.textContent?.trim()
+      )
+    ).toStrictEqual([L("ui.agentTest.release"), L("ui.agentCard.message")]);
+    await click(more());
+    expect(inMenu()).toStrictEqual([
+      L("ui.agentTransfer.export"),
+      L("ui.pages.archive"),
+    ]);
   });
 
   it("shows all that a file would bring before it brings any", async () => {

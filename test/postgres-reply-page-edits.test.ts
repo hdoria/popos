@@ -82,6 +82,27 @@ const quoteAll: Step = ({ reads = [] }) => ({
   tokens: 1,
 });
 
+// A routine that it says is done, and that a new attempt can't propose.
+const routine: Step = () => ({
+  calls: [
+    {
+      arguments: JSON.stringify({
+        name: "Sales",
+        request: "Tell me the sales",
+        times: ["09:00"],
+        weekdays: [1],
+      }),
+      name: "create_routine",
+    },
+  ],
+  continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
+  cut: false,
+  ok: true,
+  text: "Done, every Monday at nine.",
+  tokens: 10,
+});
+const failing: Step = () => ({ ok: false, reason: "unavailable" });
+const cut: Step = () => ({ cut: true, ok: true, text: "Half", tokens: 1 });
 // The page, asked for together with a routine that nobody can make: it reads the page, and no routine is made.
 const openWithRoutine: Step = () => ({
   calls: [
@@ -251,7 +272,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           said: said.map((m) => m.text),
         };
       };
-      return { actor, admin, agent, agents, ask, chat, dm, replies, sent };
+      // Another attempt at the last one, or what continues it, and what the agent said last.
+      const attempt = async (how: "continue" | "retry") => {
+        const [last] = await replies.replies(actor, dm.id);
+        await replies[how](actor, last?.id ?? "");
+        await replies.idle();
+        await chat.idle();
+        const [reply] = await replies.replies(actor, dm.id);
+        const { rows } = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq DESC LIMIT 1",
+          [dm.id]
+        );
+        return { reply, said: rows[0]?.text };
+      };
+      return {
+        actor,
+        admin,
+        agent,
+        agents,
+        ask,
+        attempt,
+        chat,
+        dm,
+        replies,
+        sent,
+      };
     };
 
     it.each([
@@ -332,6 +377,82 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: "page-edited", status: "failed" },
       ]);
     }, 60_000);
+
+    describe("asked to try again", () => {
+      const twice = [
+        open(),
+        editing(NEW, quote),
+        open(),
+        editing("red vault", quote),
+      ];
+      const WIKI = ["wiki_index", "wiki_search", "wiki_read"];
+
+      it("reads the page as it is now before it answers, and reads nothing else", async () => {
+        const skills = new PostgresSkills(pool);
+        await skills.save(owner, {
+          agents: [],
+          body: "In one line",
+          description: "How to answer",
+          name: "short",
+        });
+        const d = await setup([...twice, open(), quote]);
+        await d.ask();
+        expect(tools(d.sent[0])).toContain("read_skill");
+        const { reply, said } = await d.attempt("retry");
+        expect(reply).toMatchObject({ status: "done" });
+        expect(said).toContain("red vault");
+        const [first, last] = d.sent.slice(4);
+        expect(tools(first)).toStrictEqual(WIKI);
+        expect(first?.instructions).toContain("read it as it is now");
+        // Told once: it did.
+        expect(last?.instructions).not.toContain("read it as it is now");
+        expect(words(d.sent.slice(4))).not.toContain(NEW);
+        // Nothing it could make or propose either.
+        expect(first?.tools).toHaveLength(WIKI.length);
+      }, 60_000);
+
+      it("still does after an attempt that failed for something else, and not to continue what went out", async () => {
+        const d = await setup([...twice, failing, open(), cut, quote]);
+        await d.ask();
+        await expect(d.attempt("retry")).resolves.toMatchObject({
+          reply: { reason: "unavailable" },
+        });
+        await expect(d.attempt("retry")).resolves.toMatchObject({
+          reply: { status: "done", truncated: true },
+          said: "Half",
+        });
+        await d.attempt("continue");
+        expect(d.sent.slice(4).map((r) => tools(r))).toStrictEqual([
+          WIKI,
+          WIKI,
+          WIKI,
+          [],
+        ]);
+      }, 60_000);
+
+      it("ends when all it calls for is a routine", async () => {
+        const d = await setup([...twice, routine]);
+        await d.ask();
+        const { reply, said } = await d.attempt("retry");
+        expect(reply).toMatchObject({ reason: "incomplete", status: "failed" });
+        expect(said).not.toContain("Done");
+        expect(d.sent).toHaveLength(5);
+      }, 60_000);
+
+      it("reads nothing once the agent may not read the wiki, nor after any other failure", async () => {
+        const d = await setup([...twice, failing, quote]);
+        await d.ask();
+        await d.agents.update(owner, d.agent.id, { wiki: "none" });
+        await d.attempt("retry");
+        const other = await setup([failing, quote]);
+        await other.ask();
+        await other.attempt("retry");
+        for (const request of [d.sent.at(-1), other.sent.at(-1)]) {
+          expect(tools(request)).toStrictEqual([]);
+          expect(request?.instructions).not.toContain("read it as it is now");
+        }
+      }, 60_000);
+    });
 
     const withdrawals: {
       what: string;

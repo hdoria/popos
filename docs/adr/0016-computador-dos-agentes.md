@@ -8,7 +8,7 @@ Como instalar e conferir está em [Computador dos agentes](../agent-computers.md
 
 O executor tem dois tipos de contêiner:
 
-- O **elo** (_link_) é o único que terá rede e que falará com o servidor. Ele nunca roda código de agente.
+- O **elo** (_link_) é o único que tem rede e que fala com o servidor. Ele nunca roda código de agente.
 - A **caixa** (_box_) roda o código e não tem rede nenhuma: só a interface `lo`, sem rota para lugar algum. Não é uma regra de firewall que alguém possa esquecer de aplicar.
 
 Os dois dividem só uma pasta em memória de 64 KB, com um socket. **O elo sempre chama, e a caixa só responde.** Quem dominar a caixa não consegue pedir nada a ninguém. O que ela responde tem tamanho e prazo limitados, e o elo confere o formato antes de usar.
@@ -24,6 +24,22 @@ Uma caixa atende um ambiente e termina. O Docker a religa com as pastas vazias, 
 O Docker demora cada vez mais, até um minuto, para religar um contêiner que termina antes de 10 segundos. Por isso uma caixa fechada antes disso mata tudo, recusa todo mundo e só então espera completar esse tempo.
 
 **O ambiente dura enquanto a conexão de quem o abriu dura.** O elo a mantém aberta. Se ele cai, reinicia ou desiste de esperar a resposta, a conexão se fecha e a caixa termina, sem ficar ocupada até o prazo máximo.
+
+## O elo e o servidor
+
+**O elo pergunta e o servidor responde.** Ele faz um pedido HTTPS, que o servidor segura por até 25 segundos, e recebe o que há para fazer. Assim nenhuma porta se abre na máquina do executor, e ela pode ficar atrás de um roteador.
+
+Cada executor tem uma chave própria, mostrada uma vez, da qual o servidor guarda só o resumo. O elo só a envia por HTTPS ou para um nome da rede interna, e não segue redirecionamento.
+
+**A resposta diz o que deve estar aberto, e o elo encerra o resto.** Se um pedido para fechar se perde, a próxima resposta já não traz aquele ambiente. Quando um dos lados passa 60 segundos sem ouvir o outro, cada um encerra o que tinha. **Nada é refeito sozinho**, porque um comando repetido pode gravar duas vezes.
+
+O estado fica na memória do servidor. Um reinício encerra os ambientes, que já não teriam quem os esperasse.
+
+## Quem pode usar
+
+Vem desligado. Para um agente usar o computador é preciso um executor conectado, a escolha daquele agente por um administrador e a permissão `use_computers` de quem pediu. Nenhum membro a tem de início.
+
+O servidor confere tudo na mesma transação que entrega cada passo, e a cada 5 segundos enquanto o ambiente está aberto, também entre um passo e outro. Um "não" encerra o ambiente. O histórico diz quem usou qual computador e quando, nunca o que rodou.
 
 ## Dentro da caixa
 
@@ -59,6 +75,6 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 
 ## O que ainda falta
 
-- A ligação com o servidor, a chave do executor e a permissão de cada pessoa e de cada agente, conferida a cada passo.
+- O agente usar o computador numa resposta. Junto vem a regra de fonte única: a resposta que leu um serviço conectado não usa o computador, e a que usou o computador não lê um serviço. Assim um texto lido de fora não dispara uma ação.
 - Guardar a pasta de trabalho entre uma conversa e outra.
 - A rede para destinos permitidos. Até lá não existe jeito de ligar a rede de uma caixa.

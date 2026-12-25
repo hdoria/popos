@@ -30,6 +30,13 @@ function Status({ busy }: { busy: boolean }): ReactNode {
   return <p role="status" className="muted small">{busy ? L('ui.account.loading') : L('ui.people.nothingHereYet')}</p>
 }
 
+// What someone approved of an agent, by the tool it proposed.
+const APPROVED: Record<string, string> = {
+  create_wiki_page: 'ui.teamHistory.approvedPage',
+  edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
+  remember: 'ui.teamHistory.approvedMemory'
+}
+
 // Its name and the agent's are kept with the entry: either may be gone since.
 function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
   switch (kind) {
@@ -80,6 +87,20 @@ function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent
       return L('ui.teamHistory.changedBrowser', { agent, name })
     }
   }
+}
+
+// Undefined when the entry lacks a name it is about.
+function computerChange(kind: string, { agent, level, name }: { agent: string | undefined; level: string | undefined; name: string | undefined }): string | undefined {
+  if (kind === 'computer.access') {
+    return agent === undefined ? undefined : L('ui.teamHistory.computerAccess', { agent, level: level ?? '' })
+  }
+  if (name === undefined) {
+    return undefined
+  }
+  if (kind === 'computer.used') {
+    return agent === undefined ? undefined : L('ui.teamHistory.usedComputer', { agent, name })
+  }
+  return kind === 'computer.connected' ? L('ui.teamHistory.connectedComputer', { name }) : L('ui.teamHistory.removedComputer', { name })
 }
 
 function change(e: ActivityEntry, names: Map<string, string>): string {
@@ -161,7 +182,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.resumedAgents')
     }
     case 'agent.proposal': {
-      const what = L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      const what = L(APPROVED[text('tool') ?? ''] ?? 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
       return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     case 'document.folder_access':
@@ -241,6 +262,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.used':
     case 'connector.action': {
       return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+    }
+    case 'computer.connected':
+    case 'computer.removed':
+    case 'computer.access':
+    case 'computer.used': {
+      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name }) ?? L('ui.teamHistory.updated')
     }
     case 'destination.changed': {
       const [mode, added, removed] = [text('mode'), text('added'), text('removed')]
@@ -419,6 +446,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           {serves('aiSettings') && <option value="ai">{L('ui.aiProviders.title')}</option>}
           {serves('connections') && <option value="connector">{L('ui.connections.title')}</option>}
           {serves('setDestinations') && <option value="destination">{L('ui.destinations.title')}</option>}
+          {serves('agentComputers') && <option value="computer">{L('ui.computers.title')}</option>}
           <option value="document">{L('ui.people.documents')}</option>
           <option value="routine">{L('ui.people.routines')}</option>
         </select>

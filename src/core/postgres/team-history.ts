@@ -48,6 +48,10 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'browser.access': ['name', 'agent', 'self'],
   'browser.removed': ['name', 'agent'],
   'browser.taken': ['name', 'agent'],
+  'computer.connected': ['name'],
+  'computer.removed': ['name'],
+  'computer.access': ['agent', 'level'],
+  'computer.used': ['agent', 'name'],
   'company.connected': ['issuer']
 }
 

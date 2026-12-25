@@ -18,6 +18,7 @@ Removal and voluntary departure both drop custom roles and revoke unused invites
 - Personal notes and tasks, read positions, unread counts, message receipts and private instructions for retrying an agent reply.
 - What agents [keep](postgres-agent-memories.md) of those conversations, and what was proposed to them to keep, wherever they asked for it.
 - Requests to change something in a [connected service](postgres-connectors.md#approve-a-change), with their arguments, including those asked in channels.
+- The [pages of the wiki](postgres-agents.md#a-page-of-the-wiki) an agent proposed to them, wherever they asked for them. The ones they approved stay in the wiki.
 - The topic of a channel that an agent proposed to them, wherever they asked for it. The proposal and the channel's name stay, and so does the channel they approved, with its topic.
 - Their name on what the AI spent for them outside an agent's reply. [The totals](postgres-reports.md#behind-the-scenes) stay.
 - Their name on the cards of a [team's board](postgres-team-board.md) and on [what they said there](postgres-team-board.md#comments). The cards and the comments stay.

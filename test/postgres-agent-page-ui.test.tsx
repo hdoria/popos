@@ -493,6 +493,7 @@ describe("an agent's page", () => {
     expect(text()).not.toContain(L("ui.agentTest.release"));
     await over(root, { testing: true });
     expect(text()).toContain(L("ui.agentTest.banner", { name: "Desk" }));
+    expect(text()).toContain(L("ui.agentTest.openToAll"));
     await click(L("ui.agentTest.release"));
     expect(released).toStrictEqual([{ id: "a1" }]);
   });

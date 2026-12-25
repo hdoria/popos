@@ -80,6 +80,11 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
+import { PostgresComputers } from '../core/postgres/computers'
+import { Runners } from '../core/runners/runners.ts'
+import { serveComputers } from './postgres-computers'
+import { LastRequests } from './last-requests'
+import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
@@ -249,6 +254,9 @@ let checkDatabase: () => Promise<unknown>
 let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
+// The runners agents' code goes to, and what each was asked (docs/agent-computers.md).
+const runners = new Runners()
+let computers: PostgresComputers | undefined
 let emails: Emails | undefined
 // Calls, on a server with somewhere for their media to go.
 let calls: Calls | undefined
@@ -425,12 +433,24 @@ const server = createServer((req, res) => {
     if (!res.headersSent) res.writeHead(400, BASE_HEADERS).end()
   }
 })
+const lastRequests = new LastRequests(server)
 
 // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
 // notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
   return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || (calls?.answer(req, res) ?? false) || atSignIn({ ip, req, res, url })
+}
+
+// A runner's link (docs/agent-computers.md): its key is its own, never a person's.
+function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): boolean {
+  const here = computers
+  if (!here || !isRunnerPath(url.pathname)) {
+    return false
+  }
+  const door = { runnerOf: async (offered: string) => await here.runnerOf(offered), runners }
+  answerRunner(door, req, res, url).catch(unavailable(req, res))
+  return true
 }
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -442,7 +462,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return void res.writeHead(404, BASE_HEADERS).end()
     return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
   }
-  if (forAnyone(req, res, url, ip)) return
+  if (forAnyone(req, res, url, ip) || atRunnerDoor(req, res, url)) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
@@ -858,6 +878,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect,
     isSignedOut: () => access.gone,
+    reload: restart,
     pickFolder: (o) => pickFolder(o),
     // A file from this computer up to the server; where it landed there.
     upload: (file, purpose) =>
@@ -941,6 +962,9 @@ try {
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
+  computers = new PostgresComputers(pool, { runners, server: publicUrl })
+  runners.changed = () => postgresChat?.computersChanged()
+  serveComputers(postgresChat, computers)
   await postgresChat.start()
   serveChannels(postgresChat, pool)
   serveMessageReactions(postgresChat, pool)
@@ -1015,14 +1039,26 @@ try {
     stopping = true
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
+    // Their links hold a request open.
+    runners.stop()
+    lastRequests.stop()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+    // A request that never ends, such as a body that stops half way, must not keep the rest from being put away.
+    setTimeout(() => {
+      const cut = lastRequests.cut()
+      if (cut > 0) {
+        // oxlint-disable-next-line no-console -- the server's log is its output
+        console.error(`[server] stopping: closed ${cut} connection(s) that did not end by themselves`)
+      }
+    }, 10_000).unref()
     void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))
   }
-  process.once('SIGTERM', shutdown)
-  process.once('SIGINT', shutdown)
+  // Each time: with nobody listening, a second one would end the process at once.
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
 } catch (error) {
   refuseToStart(error)
 }

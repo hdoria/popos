@@ -232,6 +232,21 @@ describe("the to-do an agent proposes", () => {
     expect(readTask({ notes, title: "Call" })?.args).toMatchObject({
       notes: "Ask about:\n\n- the price\n\n- the bank details",
     });
+    // Nor below lines that only look empty: in a to-do, a memory or a routine.
+    for (const blank of ["\u200D", "\uFE0F", "\uFFFC", "\u0378", "\uE000"]) {
+      const text = `Open at 9.${`\n${blank}`.repeat(500)}\nClosed.`;
+      const seen = "Open at 9.\n\nClosed.";
+      expect(readTask({ notes: text, title: "Call" })?.args).toMatchObject({
+        notes: seen,
+      });
+      expect(memoryText(text)).toBe(seen);
+      expect(readRoutine({ request: text })?.args).toMatchObject({
+        prompt: seen,
+      });
+    }
+    // One of them, an emoji and its joiners stay as they are.
+    const kept = "Ask 👩\u200D👧\n\uE000\n❤\uFE0F and\n\nAna";
+    expect(memoryText(kept)).toBe(kept);
   });
 
   it("cuts what passes the limits of the board, which the person reads before approving", () => {

@@ -5,7 +5,7 @@
 // agent asked in its DM shows over the field until it is answered (PostgresAgentQuestions.tsx).
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_LIMITS } from '../../../shared/agents'
+import { AGENT_LIMITS, LASTING_FAILURES } from '../../../shared/agents'
 import type { AgentReplyView, ReplyFailure } from '../../../shared/agents'
 import { L } from '../../../shared/lang'
 import type { Agent } from '../../../shared/types'
@@ -48,6 +48,12 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'page-edited': 'ui.postgresAgents.failPageEdited'
 }
 
+function canAttempt(r: AgentReplyView): boolean {
+  if (r.attemptUnavailable) return false
+  if (r.status === 'done') return !!r.truncated && serves('continueAgentReply')
+  return (r.status === 'cancelled' || (r.status === 'failed' && r.reason !== 'revoked')) && serves('retryAgentReply')
+}
+
 // What the line over the field says of a reply that ended without an answer.
 function said(r: AgentReplyView, name: string): string | undefined {
   // Nobody asked it.
@@ -55,6 +61,10 @@ function said(r: AgentReplyView, name: string): string | undefined {
   if (r.status === 'refused') return L('ui.postgresAgents.cancelled', { name })
   // None was fit for it, or what came back named none: an @ settles it.
   const choosing = r.picked === 'choosing'
+  // With no one left to choose, nor a button to do it again: whatever ended it, but for what someone has to see to.
+  if (choosing && r.status === 'failed' && !canAttempt(r) && !LASTING_FAILURES.some((reason) => reason === r.reason)) {
+    return L('ui.channelAnswers.mentionOne')
+  }
   if (choosing && r.status === 'failed' && (r.reason === 'empty' || r.reason === 'incomplete' || r.reason === 'interrupted')) {
     return L('ui.channelAnswers.notChosen')
   }
@@ -75,10 +85,11 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
   const paused = useStore((s) => s.settings.paused === true)
   // A retry or continuation can become available again when another tab restores an agent.
   const archived = useStore((s) => s.agents.filter((a) => a.archived).map((a) => a.id).join(' '))
-  // What keeps a lead, or the AI's choice, from answering goes with that choice.
+  // What keeps a lead, or the AI's choice, from answering goes with that choice. Whether the AI may choose again goes with
+  // the channel's agents.
   const answering = useStore((s) => {
     const c = s.conversations.find((x) => x.id === conversationId)
-    return `${c?.answers ?? ''} ${c?.lead ?? ''}`
+    return [c?.answers ?? '', c?.lead ?? '', ...(c?.members ?? [])].join(' ')
   })
   const enabled = !!access && !pair && hasAgents
   useEffect(() => {
@@ -93,12 +104,6 @@ export function AgentReplyStatus({ conversationId, dmAgent }: { conversationId: 
       {access.service === 'available' && !paused && <LeadOut because={FAILURE_KEYS} reply={replies.find((r) => r.leadOut)} />}
     </>
   )
-}
-
-function canAttempt(r: AgentReplyView): boolean {
-  if (r.attemptUnavailable) return false
-  if (r.status === 'done') return !!r.truncated && serves('continueAgentReply')
-  return (r.status === 'cancelled' || (r.status === 'failed' && r.reason !== 'revoked')) && serves('retryAgentReply')
 }
 
 // While the AI chooses, the reply holds one of those it may choose: the name says nothing yet.
@@ -196,8 +201,9 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   const nameOf = (r: AgentReplyView): string => names.find((a) => a.id === r.agentId)?.name ?? L('ui.postgresAgents.theAgent')
   // A lead still reading takes no one's place: it may end without a word, and what was asked before it keeps its line.
   const last = replies.find((r) => r.reading === undefined)
-  // One message may have called several agents. The server returns the latest attempt for each.
-  const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && !names.find((a) => a.id === r.agentId)?.archived)
+  // One message may have called several agents. The server returns the latest attempt for each. The one a choice held
+  // says nothing: archived, there may be others to choose.
+  const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && (r.picked === 'choosing' || !names.find((a) => a.id === r.agentId)?.archived))
   const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
   const text = ended && said(ended, nameOf(ended))
   const status = ended !== undefined && text !== undefined && (

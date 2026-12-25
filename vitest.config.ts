@@ -11,7 +11,7 @@ import { ByWeight } from './test/helpers/shards.ts'
 export default defineConfig({
   test: {
     globalSetup: ['./test/helpers/run-temp.ts'],
-    setupFiles: ['./test/helpers/worker-temp.ts'],
+    setupFiles: ['./test/helpers/worker-temp.ts', './test/helpers/lost-requests.ts'],
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**'],
     // Split across CI's machines by how long each file takes, not by how many there are.
     sequence: { sequencer: ByWeight },

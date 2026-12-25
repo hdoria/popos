@@ -35,6 +35,7 @@ import { agentNameKey, matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
+import { endUnfinished } from './unfinished-choice'
 import { WhatsAppStore } from './whatsapp-store'
 
 // Someone here now, with what they see; undefined for someone removed, suspended or never here. `askedAt`: when they asked
@@ -110,11 +111,14 @@ const withWhereShown = async (db: Tx, id: string, news: ChatDelivery[]): Promise
 }
 
 // End open work in the archive transaction. Otherwise a quick restore could publish a late
-// answer or authorize an old proposal. Keep all messages, receipts and completed decisions.
+// answer or authorize an old proposal. Keep all messages, receipts and completed decisions. A reply whose agent the AI
+// is still choosing isn't this one's, even while it holds its place: it goes on with those left (AgentReplies.choose).
+// One the AI gave it goes back unfinished, unless part of its answer is out already (unfinished-choice.ts).
 async function pauseAgent(db: Tx, id: string, now: number) {
   await db.update(routines).set({ enabled: false, nextAt: null }).where(eq(routines.agentId, id))
+  const given = await endUnfinished(db, eq(agentReplies.agentId, id), now)
   const replies = await db.update(agentReplies).set({ status: 'refused', reason: 'revoked', finishedAt: now })
-    .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running'])))
+    .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running']), sql`${agentReplies.picked} IS DISTINCT FROM 'choosing'`))
     .returning({ id: agentReplies.id, requestedBy: agentReplies.requestedBy, conversationId: agentReplies.conversationId })
   const questions = await db.update(agentQuestions)
     .set({ status: sql`CASE WHEN ${agentQuestions.expiresAt} <= ${now} THEN 'expired' ELSE 'cancelled' END`, answers: null, closedAt: now })
@@ -124,11 +128,12 @@ async function pauseAgent(db: Tx, id: string, now: number) {
     .set({ status: sql`CASE WHEN ${toolApprovals.expiresAt} <= ${now} THEN 'expired' ELSE 'revoked' END`, decidedAt: now })
     .where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.status, 'pending')))
     .returning({ id: toolApprovals.replyId, requestedBy: toolApprovals.requestedBy, conversationId: toolApprovals.conversationId })
-  return [...replies, ...questions, ...approvals]
+  return [...given, ...replies, ...questions, ...approvals]
 }
 
-// An agent about to be made, each value already as it may be stored.
+// An agent about to be made, each value already as it may be stored. `id`: set by a caller that named it somewhere first.
 export interface NewAgent extends Identity {
+  id?: string
   name: string
   handle: string
   wiki: AgentWiki
@@ -208,14 +213,14 @@ export class PostgresAgents {
   // One more agent, in the transaction of whoever calls: it holds the administration and name locks, and checked that
   // `actorId` may manage agents. `out` is for announce(), after the commit.
   async add(c: PoolClient, actorId: string, agent: NewAgent, now: number): Promise<{ record: AgentRecord; out: ChatDelivery[] }> {
-    const { name, handle, role, look, effort, instructions, wiki, ai, testing } = agent
+    const { id = randomUUID(), name, handle, role, look, effort, instructions, wiki, ai, testing } = agent
     await checkIdentity(c, name, handle, 'create')
     await this.mayUse(c, ai, undefined)
     const row = (
       await c.query<AgentRow>(
         `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort, testing) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)
          ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-        [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
+        [id, name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
       )
     ).rows[0]
     if (!row) refuseAgent('name-taken')

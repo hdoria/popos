@@ -225,10 +225,15 @@ test("goes back to mentions, and sends nothing when nothing changed", async () =
 });
 
 test("leaves the choice to the AI, and comes back to a lead", async () => {
-  await settings();
+  // Whose AI does it, which may be another account than the agents'.
+  const whose = "a IA padrão da instalação";
+  await expect(settings()).resolves.not.toContain(whose);
+  await click(LEAD);
+  expect(page().innerHTML).not.toContain(whose);
   await click(AUTO);
   expect(leadField()).toBeNull();
   expect(page().innerHTML).toContain("mesmo quando ninguém responde");
+  expect(page().innerHTML).toContain(whose);
   await click("Salvar");
   expect(writes()).toStrictEqual([
     ["setChannelAnswers", { answers: "auto", id: "ch" }],
@@ -403,6 +408,39 @@ test("drops what kept the lead from answering once the channel chooses another w
     await Promise.resolve();
   });
   expect(page().innerHTML).not.toContain(why);
+  setAgentAccess(undefined);
+});
+
+test("asks again whether a choice may be tried again when the channel's agents change", async () => {
+  setServed({
+    postgres: { methods: [...METHODS, "agentReplies", "retryAgentReply"] },
+  });
+  setAgentAccess({ manage: false, service: "available" });
+  const failed = {
+    agentId: "leo",
+    conversationId: "ch",
+    createdAt: 1,
+    id: "r1",
+    picked: "choosing",
+    reason: "empty",
+    requestId: "m1",
+    status: "failed",
+  };
+  let left: unknown[] = [failed];
+  rpc.mockImplementation(
+    async (method) =>
+      await Promise.resolve(method === "agentReplies" ? left : undefined)
+  );
+  conversation({ answers: "auto" });
+  await chat();
+  expect(page().innerHTML).toContain("Tentar de novo");
+  left = [{ ...failed, attemptUnavailable: true }];
+  await act(async () => {
+    conversation({ answers: "auto", members: [] });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).not.toContain("Tentar de novo");
+  expect(page().innerHTML).toContain("Marque um agente com @.");
   setAgentAccess(undefined);
 });
 

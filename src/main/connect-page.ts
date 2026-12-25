@@ -63,7 +63,8 @@ button{font:inherit;cursor:pointer;color:inherit}button:disabled{cursor:default}
 .more{display:flex;flex-wrap:wrap;column-gap:20px;align-items:center;margin-top:12px;color:var(--ink3);font-size:14px}.more:empty{display:none}
 #host{font-weight:600;color:var(--ink2);overflow-wrap:anywhere}#host:has(~ .link ~ .link){flex-basis:100%}
 :is(input,button,summary):focus-visible{outline:2px solid var(--go-ink);outline-offset:2px}
-.err{margin:16px 0 0;padding:12px 14px;border-radius:12px;color:var(--bad);font-weight:550;box-shadow:inset 0 0 0 1px currentColor}
+.err,.note{margin:16px 0 0;padding:12px 14px;border-radius:12px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.err{color:var(--bad);font-weight:550;box-shadow:inset 0 0 0 1px currentColor}
 details{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-size:14px;min-height:28px;color:var(--ink2)}
 #pair{grid-template-columns:1fr auto;gap:8px;margin-top:12px}#pair button{height:46px;border-radius:12px}
 #status:empty{display:none}#status strong{display:block;color:var(--ink)}
@@ -150,6 +151,8 @@ function draw(view, asked) {
   step = view.title + (view.go ? view.go.do : '')
   $('title').textContent = view.title
   $('text').textContent = view.text
+  $('note').hidden = !view.note
+  $('note').textContent = view.note || ''
   $('err').hidden = !view.error
   $('err').textContent = view.error || ''
   $('door').hidden = !view.go
@@ -163,7 +166,7 @@ function draw(view, asked) {
   }
   $('more').replaceChildren(...(view.host ? [make('span', { id: 'host', textContent: view.host })] : []), ...view.links.map(link))
   const first = view.fields[0] && $(view.fields[0].name)
-  if (first && (moved || view.error) && !document.body.classList.contains('on-server')) first.focus()
+  if (first && (moved || view.error || view.note) && !document.body.classList.contains('on-server')) first.focus()
 }
 async function render() {
   const list = await api.list()
@@ -215,7 +218,7 @@ function markup(page: ConnectPage): string {
   const link = esc(L("main.connect.link"));
   return [
     `<div id="top"></div><div id="bar"><button id="back" type="button" class="plain">${esc(L("main.connect.back"))}</button><span id="bar-name"></span></div>`,
-    `<div class="wrap"><main>${mark}<h1 id="title"></h1><p id="text"></p><p class="err" id="err" role="alert" hidden></p>`,
+    `<div class="wrap"><main>${mark}<h1 id="title"></h1><p id="text"></p><p class="note" id="note" role="alert" hidden></p><p class="err" id="err" role="alert" hidden></p>`,
     `<form id="door"></form><div class="more" id="more"></div>`,
     `<details id="with-link"><summary>${esc(L("main.connect.haveLink"))}</summary><p>${esc(L("main.connect.lead"))}</p>`,
     `<form id="pair"><input id="link" type="password" aria-label="${link}" placeholder="${link}" autocomplete="off" spellcheck="false" required><button id="connect" type="submit" class="plain">${esc(L("main.servers.connect"))}</button></form>`,

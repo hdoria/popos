@@ -3,7 +3,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { drizzleOn } from './drizzle'
-import { agentMemories, agents, browserSessions, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
+import { agentMemories, agents, browserSessions, computerAccess, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
 import { WhatsAppStore } from './whatsapp-store'
 
 export async function retireAgent(c: PoolClient, id: string, now: number) {
@@ -23,6 +23,7 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
     .where(sql`${id} = ANY(${conversations.agentIds})`)
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
+  await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
   // What it kept of conversations, and what it proposed to keep.
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.tool, 'remember')))

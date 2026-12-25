@@ -9455,16 +9455,13 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 8
+      "count": 7
     },
     "typescript/strict-boolean-expressions": {
       "count": 28
     },
     "unicorn/no-await-expression-member": {
       "count": 13
-    },
-    "unicorn/no-lonely-if": {
-      "count": 1
     },
     "unicorn/no-negated-condition": {
       "count": 1
@@ -19088,16 +19085,13 @@
   },
   "src/renderer/src/components/Modal.tsx": {
     "curly": {
-      "count": 12
+      "count": 10
     },
     "import/consistent-type-specifier-style": {
       "count": 1
     },
     "jsx-a11y/no-static-element-interactions": {
       "count": 1
-    },
-    "no-unused-expressions": {
-      "count": 2
     },
     "no-void": {
       "count": 1
@@ -19130,13 +19124,10 @@
       "count": 2
     },
     "typescript/no-confusing-void-expression": {
-      "count": 10
+      "count": 8
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 2
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 3
@@ -19148,7 +19139,7 @@
       "count": 4
     },
     "unicorn/prefer-at": {
-      "count": 2
+      "count": 1
     },
     "unicorn/prefer-number-coercion": {
       "count": 1
@@ -28015,7 +28006,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     },
     "no-plusplus": {
       "count": 1
@@ -61562,7 +61553,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 7
+      "count": 6
     },
     "prefer-template": {
       "count": 10
@@ -61587,9 +61578,6 @@
     },
     "typescript/no-implied-eval": {
       "count": 18
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 1
     },
     "typescript/no-unsafe-assignment": {
       "count": 5

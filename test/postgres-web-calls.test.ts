@@ -20,6 +20,12 @@ import type { EnteredCall } from "../src/shared/calls";
 import type { Snapshot } from "../src/shared/rpc";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import {
+  FAKE_DEVICES,
+  linesOf,
+  saidBy,
+  watchLines,
+} from "./helpers/call-media";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
@@ -29,6 +35,8 @@ import type { Page } from "./helpers/postgres-page";
 declare global {
   interface Window {
     LivekitClient: typeof LiveKitClient;
+    // Every time the room was left, and why.
+    left: string[];
     room: LiveKitClient.Room;
   }
 }
@@ -73,6 +81,7 @@ async function person(id: string): Promise<Someone> {
   await context.route(/\/tucano-web\.js/u, async (route) => {
     await route.abort();
   });
+  await watchLines(context);
   const tab = await context.newPage();
   await tab.goto(server.url);
   await tab.evaluate(CLIENT);
@@ -87,6 +96,14 @@ const enter = async (
   await tab.evaluate(async (path) => {
     const room = new window.LivekitClient.Room();
     window.room = room;
+    // This coming-in's own: an earlier one may still be ending.
+    const left: string[] = [];
+    window.left = left;
+    room.on("disconnected", (why) => {
+      const { DisconnectReason } = window.LivekitClient;
+      const reason = why === undefined ? "no reason" : DisconnectReason[why];
+      left.push(`${new Date().toISOString()} ${reason}`);
+    });
     room.on("trackSubscribed", (track) => {
       const player = track.attach();
       player.muted = true;
@@ -124,15 +141,81 @@ const received = async ({ tab }: Someone): Promise<Record<string, number>> =>
     return bytes;
   });
 
-const hears = async (one: Someone): Promise<void> => {
-  const before = await received(one);
-  await waitFor("audio and video", async () => {
-    const now = await received(one);
-    return (
-      (now.audio ?? 0) > (before.audio ?? 0) + 1000 &&
-      (now.video ?? 0) > (before.video ?? 0) + 1000
-    );
+// What LiveKit's client knows in this page: whether it is in, why it left, and
+// whom it has with it.
+const roomOf = async (tab: Tab): Promise<string> =>
+  await tab.evaluate(() => {
+    const { left, room } = window;
+    return JSON.stringify({
+      left,
+      others: [...room.remoteParticipants.values()].map((other) => ({
+        identity: other.identity,
+        tracks: [...other.trackPublications.values()].map((one) => ({
+          kind: one.kind,
+          muted: one.isMuted,
+          subscribed: one.isSubscribed,
+        })),
+      })),
+      state: room.state,
+      who: room.localParticipant.identity,
+    });
   });
+
+// A failure of media with what each side knows: a run that fails in CI is the
+// only one there is to look at.
+const explained = async (
+  what: () => Promise<unknown>,
+  tabs?: Record<string, Tab>
+): Promise<void> => {
+  try {
+    await what();
+  } catch (error) {
+    const pages = await Promise.all(
+      Object.entries(tabs ?? { Ana: ana.tab, Bia: bia.tab }).map(
+        async ([name, tab]) => {
+          const [room, lines] = await Promise.all([
+            saidBy(roomOf(tab)),
+            linesOf(tab),
+          ]);
+          return `${name}: ${room}\n ${lines}`;
+        }
+      )
+    );
+    throw new Error(
+      [
+        String(error),
+        ...pages,
+        `This server: ${server.log()}`,
+        `LiveKit: ${livekit.log}`,
+      ].join("\n"),
+      { cause: error }
+    );
+  }
+};
+
+const hears = async (
+  one: Someone,
+  tabs?: Record<string, Tab>
+): Promise<void> => {
+  let before: Record<string, number> = {};
+  let now = before;
+  await explained(async () => {
+    before = await received(one);
+    try {
+      await waitFor("audio and video", async () => {
+        now = await received(one);
+        return (
+          (now.audio ?? 0) > (before.audio ?? 0) + 1000 &&
+          (now.video ?? 0) > (before.video ?? 0) + 1000
+        );
+      });
+    } catch (error) {
+      throw new Error(
+        `${one.id} got ${JSON.stringify(before)}, then ${JSON.stringify(now)}`,
+        { cause: error }
+      );
+    }
+  }, tabs);
 };
 
 const channel = async (name: string): Promise<string> =>
@@ -170,7 +253,9 @@ const both = async (
   const id = await channel(name);
   const call = await start(ana, id);
   const hers = await join(bia, call.id);
-  await Promise.all([enter(ana, call), enter(bia, hers)]);
+  await explained(
+    async () => await Promise.all([enter(ana, call), enter(bia, hers)])
+  );
   await Promise.all([hears(ana), hears(bia)]);
   await expect(livekit.people(call.id)).resolves.toStrictEqual(
     [`u:${ana.id}`, `u:${bia.id}`].toSorted()
@@ -245,11 +330,7 @@ describe.skipIf(!ready)("a call with real media", () => {
       "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
     );
     browser = await chromium.launch({
-      args: [
-        "--use-fake-device-for-media-stream",
-        "--use-fake-ui-for-media-stream",
-        "--autoplay-policy=no-user-gesture-required",
-      ],
+      args: FAKE_DEVICES,
     });
     ana = await person(rows[0]?.id ?? "");
     bia = await person("person-bia");
@@ -378,7 +459,11 @@ describe.skipIf(!ready)("a call with real media", () => {
     await expect(state(ana)).resolves.toBe("disconnected");
     await expect(state({ tab })).resolves.toBe("connected");
     await expect(livekit.people(call.id)).resolves.toHaveLength(2);
-    await hears(bia);
+    await hears(bia, {
+      "Ana's first tab": ana.tab,
+      "Ana's second tab": tab,
+      Bia: bia.tab,
+    });
     // What the first tab still knows takes nobody out.
     await leave(ana, call);
     await expect(state({ tab })).resolves.toBe("connected");
