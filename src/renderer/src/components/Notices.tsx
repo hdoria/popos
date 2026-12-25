@@ -29,7 +29,7 @@ function goTo(s: State, id: string | undefined, message?: string, thread?: strin
   if (thread) openThread(thread, message)
 }
 
-// What an agent asks to do on PostgreSQL, in its own words: the channel, the to-do, the page, or the service's call.
+// What an agent asks to do on PostgreSQL, in its own words: the channel, the to-do, the page, the document, or the service's call.
 const proposed = (p: ToolProposalView): string => {
   if (p.tool === 'create_channel') {
     return `#${p.channelName}`
@@ -40,7 +40,7 @@ const proposed = (p: ToolProposalView): string => {
   if (p.tool === 'remember') {
     return p.text
   }
-  return p.tool === 'create_routine' ? p.name : p.title
+  return p.tool === 'create_routine' || p.tool === 'create_document' ? p.name : p.title
 }
 
 export function waitingRows(s: State): Waiting[] {

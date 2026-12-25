@@ -283,6 +283,11 @@ export class PostgresChatPages {
       changed: (personId, conversationId) => agentPages?.changed(personId, conversationId),
       wikiChanged: () => {
         this.tell({ type: 'wiki' })
+      },
+      documentsChanged: (personIds) => {
+        for (const id of personIds) {
+          this.tell({ type: 'docs' }, id)
+        }
       }
     })
     this.chat = built.chat
