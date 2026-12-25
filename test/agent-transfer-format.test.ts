@@ -938,11 +938,20 @@ describe("what to look at before sharing", () => {
     ],
     [">Loja | Senha\n>--- | ---\n>Centro | tucano", ">Centro | ••••"],
     [
-      "> > | Senha | Loja |\n> > | --- | --- |\n> > | tucano@example.com | Centro |",
-      "> > | •••• | Centro |",
+      "> > | Loja | Senha |\n> > | --- | --- |\n> > | Centro | tucano@example.com |",
+      "> > | Centro | •••• |",
     ],
   ])("reads the table in the quotation %j", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it("warns of a few words beside a label in the first row of a quotation", () => {
+    expect(
+      kinds("> | Senha | tucano azul |\n> |---|---|\n> | tucano9 | Centro |")
+    ).toStrictEqual([
+      ["secret", "> | Senha | •••• |"],
+      ["secret", "> | •••• | Centro |"],
+    ]);
   });
 
   it.each(["", "> "])(
@@ -952,6 +961,10 @@ describe("what to look at before sharing", () => {
         "tucano@example.com",
         "11912345678",
         "https://example.com/join/tucano",
+        "ab tucano@example.com",
+        "tucano, 11912345678",
+        "ver https://example.com/tucano",
+        "loja tucanoAzul",
       ]) {
         expect(
           kinds(
@@ -964,6 +977,13 @@ describe("what to look at before sharing", () => {
       }
     }
   );
+
+  it("masks all that a first row with a password may hold", () => {
+    expect(
+      kinds("| PIN | 4821 | PIN_atual | tucano |\n|---|---|---|---|")
+    ).toStrictEqual([["secret", "| PIN | •••• | PIN_atual | •••• |"]]);
+    expect(kinds("| Senha | Loja 2 | Rede |\n|---|---|---|")).toStrictEqual([]);
+  });
 
   it("takes no line out of a quotation for the title of the table in it", () => {
     expect(kinds("| Senha | tucano azul claro |\n> |---|---|")).toStrictEqual([
@@ -1168,7 +1188,7 @@ describe("what to look at before sharing", () => {
     "O token é OAuth2 do Google.",
     "- A **Senha** - mínimo 8 caracteres",
     "Senha - mínimo 8 caracteres",
-    "Password - at least 12 characters.\n\nAsk for a new one when it is old.",
+    "Password - at least 12 characters.\n\nAsk for a new one every other month.",
     "Pass: 80% ou mais",
   ])("takes no rule for a password, in %j", (text) => {
     expect(kinds(text)).toStrictEqual([]);
@@ -1189,10 +1209,14 @@ describe("what to look at before sharing", () => {
     ["Senha - mínimo 8 caracteres\n\n\ntucano azul", "Senha - ••••"],
     ["Senha - mínimo 8 caracteres\nA senha é tucano", "Senha - ••••"],
     ["Senha - mínimo 8 caracteres\nUse tucano.", "Senha - ••••"],
-    [
-      "Senha - mínimo 8 caracteres\nA nossa senha da loja nova fica sendo tucano",
-      "Senha - ••••",
-    ],
+    ...[
+      "A nossa senha da loja nova continua sendo tucano",
+      "A que a gente combinou na loja é tucano",
+      'Aqui na loja nova todo mundo digita "tucano"',
+      "Aqui na loja nova todo mundo digita tucanoAzul",
+      "Aqui na loja nova todo mundo usa tucano",
+      "Aqui na loja nova todo mundo digita Tuc@no",
+    ].map((below) => [`Senha - mínimo 8 caracteres\n${below}`, "Senha - ••••"]),
   ])("still warns of %j, which may be one", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
   });

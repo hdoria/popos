@@ -219,6 +219,19 @@ const STANDARD =
   /(?:[Oo][Aa]uth ?\d(?:\.\d)?|JWT|jwt)(?:\s(?:d[aeo]s?|del|of|from|by)\s\p{Lu}[\p{L}\p{N}]{1,20})?[.!…]?\s{0,9}$/uy;
 // A line of so many plain words is no password.
 const PROSE = /^(?!.{0,400}\d)(?:\S{1,40}\s{1,3}){6}\S/u;
+// Unless it may be telling one: "the one we have here is tucano", "… use tucano".
+const TELLS = new RegExp(
+  String.raw`[=:@#$%&*+~^]|(?<!\p{L})(?:["'\x60“‘«]|us[aeo]|${VERB})|\s[\u2013\u2014-]\s`,
+  "iu"
+);
+const INNER = /\p{Ll}\p{Lu}/u;
+const isProse = (text: string): boolean =>
+  PROSE.test(text) &&
+  !LABELED.test(text) &&
+  !TELLS.test(text) &&
+  !INNER.test(text);
+// What is no name of a column, wherever it is in the cell.
+const GIVEN = /@|https?:\/\/|\d(?:[ ()./-]?\d){3}|\p{Ll}\p{Lu}/u;
 // A fence or a rule, of a line without the spaces around it.
 const NOTHING = /^(?:[`~]{3,}\s*\w*|[*_=-]+)$/u;
 const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
@@ -377,7 +390,7 @@ const isKind = (text: string, kind: RegExp, below: () => string): boolean => {
     return false;
   }
   const said = unmarked(below().slice(0, 500));
-  return said === "" || (PROSE.test(said) && !LABELED.test(said));
+  return said === "" || isProse(said);
 };
 
 const looseIn = (text: string, below: () => string): Loose[] => {
@@ -539,24 +552,35 @@ const labelsIn = (
   return { alone, labels };
 };
 
-// The row that names the columns. A code beside a label is no name.
+// The row that names the columns. What looks like a code, or has one in it, beside a
+// label is no name. With one there, the row may hold more. In a quotation, any few words
+// count, for a warning too many is better than a password that nobody sees.
 const titleRow = (written: string, row: string): Table => {
   const cells = row.split(BAR);
   const { labels } = labelsIn(cells);
-  const out = hiddenIn(cells);
+  const all = hiddenIn(cells);
+  const hiding = hiddenIn(cells);
   let known = false;
-  for (const [at, cell] of cells.entries()) {
-    const sure = labels.get(at - 1) ?? null;
-    if (sure !== null && !labels.has(at) && CODE.test(cell.trim())) {
-      out.hide(at, false);
+  for (const [at, own] of cells.entries()) {
+    const cell = own.trim();
+    const sure = labels.get(at - 1);
+    if (sure === undefined || labels.has(at) || cell === "") {
+      continue;
+    }
+    all.hide(at, false);
+    if (
+      sure !== null &&
+      looksGiven(cell, sure) &&
+      (row !== written || CODE.test(cell) || GIVEN.test(cell))
+    ) {
+      hiding.hide(at, false);
       known ||= sure;
     }
   }
-  const shown = cited(written, row) + out.text();
   return {
-    all: shown,
+    all: cited(written, row) + all.text(),
     columns: { labels, width: cells.length },
-    row: shown,
+    row: cited(written, row) + hiding.text(),
     sure: known,
   };
 };
