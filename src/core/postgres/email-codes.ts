@@ -39,10 +39,11 @@ export interface Wrong {
 export const CODE_COLUMNS =
   "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent";
 
+// Once the code was right there is no wait for another (EmailSignIn.ask).
 export const pendingOf = (row: CodeRow): PendingEmail => ({
   email: row.email,
   expiresAt: Number(row.expires_at),
-  resendAt: Number(row.created_at) + RESEND_MS,
+  resendAt: row.proven_at === null ? Number(row.created_at) + RESEND_MS : 0,
 });
 
 export const langIn = (lang: string): Lang => (isLang(lang) ? lang : "en");

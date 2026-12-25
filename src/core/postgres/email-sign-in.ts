@@ -243,17 +243,19 @@ export class EmailSignIn {
     );
   }
 
-  // What this browser is waiting for, to show the right step again.
+  // What this browser is waiting for, to show the right step again. Opened again
+  // before the answer to its code came, it asks for the code as it did: the same
+  // one still opens, and no secret does without it.
   async flow(flow: unknown, now = Date.now()): Promise<Flow | undefined> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
-      return row && !isSpent(row)
-        ? {
-            ...pendingOf(row),
-            lang: langIn(row.lang),
-            proven: row.proven_at !== null,
-          }
-        : undefined;
+      return (
+        row && {
+          ...pendingOf(row),
+          lang: langIn(row.lang),
+          proven: row.proven_at !== null && !isSpent(row),
+        }
+      );
     });
   }
 

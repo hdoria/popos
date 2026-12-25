@@ -607,10 +607,13 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         expect(rows).toStrictEqual([
           { code_hash: "", stays: String(AGAIN), waiting: 0 },
         ]);
-        // The page opened again starts at the address, as it always did, even with
-        // an invite left for it.
+        // The page opened again asks for the code, as before it was sent, and says
+        // nothing more, even with an invite left for the address.
         await besides(email);
-        await expect(signIn.flow(flow)).resolves.toBeUndefined();
+        await expect(signIn.flow(flow)).resolves.toMatchObject({
+          email,
+          proven: false,
+        });
         await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
         // Asking for another code ends it.
         const next = await signIn.ask(request(email), flow);
@@ -887,12 +890,15 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     it(
       "tells nothing to whoever holds only the first secret, or only the code",
       async () => {
-        const { code, flow } = await guest();
+        const { code, email, flow } = await guest();
         const used = await signIn.use(flow, code, "x");
         const proof = used.status === "join" ? used.flow : undefined;
         const { shown } = await signIn.invite(proof);
-        // The first secret, within the ten seconds.
-        await expect(signIn.flow(flow)).resolves.toBeUndefined();
+        // The first secret, within the ten seconds: a page that asks for the code.
+        await expect(signIn.flow(flow)).resolves.toMatchObject({
+          email,
+          proven: false,
+        });
         await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
         count += 1;
         await expect(

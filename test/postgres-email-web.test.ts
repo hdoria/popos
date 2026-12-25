@@ -724,6 +724,19 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         await enterTwice(await atCode());
         await expect(devicesOf(GIL)).resolves.toBe(2);
 
+        // The page opened again before the answer: it asks for the code as it did,
+        // and the same one lets them in on the device it had made.
+        const hasty = await atCode();
+        const typed = await hasty.locator("#code").inputValue();
+        await enterInVain(hasty);
+        await hasty.reload();
+        await expect(hasty.locator("#email").count()).resolves.toBe(0);
+        await hasty.locator("#code").fill(typed);
+        await hasty.keyboard.press("Enter");
+        await hasty.locator(APP).waitFor();
+        await hasty.context().close();
+        await expect(devicesOf(GIL)).resolves.toBe(3);
+
         // The answer came, and the form went again before the page changed.
         const { origin } = new URL(server.url);
         const had = mailsTo(GIL).length;
@@ -737,7 +750,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
           303,
           "./",
         ]);
-        await expect(devicesOf(GIL)).resolves.toBe(3);
+        await expect(devicesOf(GIL)).resolves.toBe(4);
         // Once that device is signed out, its key opens nothing here either.
         const out = await fetch(`${server.url}/sign-out`, {
           headers: { cookie: key, origin },
