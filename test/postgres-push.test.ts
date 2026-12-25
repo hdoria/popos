@@ -782,7 +782,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           return new Response(null, { status: 201 });
         }
         at.push(performance.now());
-        if (at.length === 2) {
+        if (at.length === 1) {
+          // Read, so that only the time asked for it is left.
+          await boss.page.call("markRead", { conversationId: dm.id });
+        } else if (at.length === 2) {
           await refuse(dm.id);
         }
         // Three seconds for the first, which is a direct message; none for the
@@ -795,8 +798,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             });
       };
       await say(boss, dm.id, "good morning");
-      // Read, so that only the time asked for it is left.
-      await boss.page.call("markRead", { conversationId: dm.id });
       respond = () => calls("create_channel", { name: `plan-${fresh()}` });
       await say(boss, dm.id, "open a channel");
       await vi.waitFor(() => {

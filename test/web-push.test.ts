@@ -305,7 +305,8 @@ const endless: Attempt = async (signal) =>
 
 describe("the waiting line", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ now: 0 });
+    // Far from the time elapsed, so that neither passes for the other.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 24) });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -337,7 +338,7 @@ describe("the waiting line", () => {
     const [old, newer] = [busy(60_000), says(SENT)];
     line.add(place("a"), old);
     await settle();
-    vi.setSystemTime(by);
+    vi.setSystemTime(Date.now() + by);
     line.add(place("a"), newer);
     await settle(59_999);
     expect(newer).not.toHaveBeenCalled();
