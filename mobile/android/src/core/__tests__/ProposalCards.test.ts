@@ -198,10 +198,25 @@ describe('changing the words before approving', () => {
     expect(reworded(service, { '/n': '3' })).toBeNull()
   })
 
+  test('words are tidied as the server keeps them, which refuses any other', () => {
+    const title = (text: string) => reworded(task, { title: text })?.texts.title
+    const notes = (text: string) => reworded(task, { notes: text })?.texts.notes
+    const to = (text: string) => reworded(service, { '/to': text })?.texts['/to']
+    expect(title('Pay\u202E now\u200B\u0007')).toBe('Pay now')
+    expect(title('x\u200D\u200D\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')).toBe('x\u200Dy \u{1F468}\u200D\u{1F469} \u2764\uFE0F')
+    expect(reworded(channel, { topic: 'All\u2060 of\u0000it\u2028now' })?.texts).toEqual({ topic: 'All of it now' })
+    expect(notes('a\u00AD\u0001b\r\n\uE000\n\uFFFC\nc')).toBe('a b\n\nc')
+    expect(to('a\u202Eb\u0007\tc\u2028d ')).toBe('ab\tc\nd ')
+    expect(wrongText(task, { title: '\u200B' })).toBe('title')
+    expect(wrongText(task, { title: 'null' })).toBe('title')
+    expect(wrongText(service, { '/to': '\u202E' })).toBe('/to')
+    expect(wrongText(service, { '/to': '\uFE0F' })).toBe('/to')
+  })
+
   test('what nobody would see in a call shows as its code', () => {
     const args = { to: 'a@example.com' }
     const p = proposal('service_propose', { arguments: globalThis.JSON.stringify(args, null, 2), editable: { tool: 'service_propose', args: { arguments: args } } })
-    expect(fields(reworded(p, { '/to': 'a\u202Eb\u{1F600}\uFE0F' })!.proposal)?.[2]).toEqual(['sent', '{\n  "to": "a\\u{202E}b\u{1F600}\uFE0F"\n}'])
+    expect(fields(reworded(p, { '/to': 'a\u200Db\u{1F600}\uFE0F' })!.proposal)?.[2]).toEqual(['sent', '{\n  "to": "a\\u{200D}b\u{1F600}\uFE0F"\n}'])
   })
 })
 

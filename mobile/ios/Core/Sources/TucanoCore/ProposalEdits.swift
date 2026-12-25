@@ -17,7 +17,7 @@ public struct EditableText: Hashable, Identifiable, Sendable {
     public var max: Int { switch kind { case .name: 80; case .topic: 200; case .title: 300; case .details, .argument: 8000 } }
     public var lines: Bool { kind == .details || kind == .argument }
 
-    fileprivate func fits(_ typed: String) -> Bool { typed.utf16.count <= max && (optional || !kind.tidy(typed).isBlank) }
+    fileprivate func fits(_ typed: String) -> Bool { typed.utf16.count <= max && (optional || kind.tidy(typed).hasWords) }
 }
 
 extension ToolProposal {
@@ -72,19 +72,17 @@ extension ToolProposal {
 }
 
 private extension EditableText.Kind {
-    /// A text as the server keeps it.
+    /// A text as the server keeps it (src/shared/tool-approvals.ts textOf, proposal-edits.ts plainText): any other is refused.
     func tidy(_ text: String) -> String {
         switch self {
-        case .argument: return text.oneBreak
+        case .argument: return text.oneBreak.without { $0.isControl && $0 != "\n" && $0 != "\t" }.withoutHidden
         case .name:
             var name = text.trimmed
             if name.unicodeScalars.first == "#" { name.unicodeScalars.removeFirst() }
-            let plain = String(String.UnicodeScalarView(name.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !(0x300...0x36F).contains($0.value) }))
+            let plain = name.decomposedStringWithCanonicalMapping.without { (0x300...0x36F).contains($0.value) }
             return String(plain.trimmed.lowercased().spaces("-").unicodeScalars.filter { $0.isASCII && ($0.properties.isAlphabetic || "0123456789_-".unicodeScalars.contains($0)) }.map(Character.init).prefix(60))
-        case .title, .topic: return text.spaces(" ").trimmed
-        case .details:
-            let lines = String(String.UnicodeScalarView(text.oneBreak.unicodeScalars.map { $0.isSpace && $0 != "\n" ? " " : $0 }))
-            return lines.replacingOccurrences(of: "\n(?: *\n){2,}", with: "\n\n", options: .regularExpression).trimmed
+        case .title, .topic: return text.withoutHidden.plainSpaces { _ in false }.spaces(" ").trimmed.orNothing
+        case .details: return text.withoutHidden.oneBreak.plainSpaces { $0 == "\n" }.inSight.trimmed.orNothing
         }
     }
 }
@@ -108,6 +106,11 @@ private extension Unicode.Scalar {
         }
     }
 
+    var isControl: Bool { value <= 0x1F || (0x7F...0x9F).contains(value) }
+
+    /// One of the joiners and marks that emoji and some scripts need.
+    var joins: Bool { [0x200C, 0x200D, 0xFE0E, 0xFE0F].contains(value) }
+
     var isPicture: Bool { [0xA9, 0xAE, 0x203C, 0x2049, 0x2122, 0x2139].contains(value) || value >= 0x2190 }
 }
 
@@ -121,6 +124,33 @@ extension String {
         let all = unicodeScalars
         guard let first = all.firstIndex(where: { !$0.isSpace }), let last = all.lastIndex(where: { !$0.isSpace }) else { return "" }
         return String(all[first...last])
+    }
+
+    /// Something to read, and not only spaces and joiners.
+    fileprivate var hasWords: Bool { unicodeScalars.contains { !$0.isSpace && !$0.joins } }
+
+    /// Some models write the word where the value goes: the server takes it for nothing.
+    fileprivate var orNothing: String { hasWords && self != "null" ? self : "" }
+
+    fileprivate func without(_ gone: (Unicode.Scalar) -> Bool) -> String { String(String.UnicodeScalarView(unicodeScalars.filter { !gone($0) })) }
+
+    /// Without what nobody sees. Of a run of joiners, one of each stays.
+    fileprivate var withoutHidden: String {
+        without { $0.hides && !$0.joins && !$0.isControl && $0.value != 0x2028 && $0.value != 0x2029 }
+            .replacingOccurrences(of: #"([\x{FE0E}\x{FE0F}]?[\x{200C}\x{200D}]?)[\x{200C}\x{200D}\x{FE0E}\x{FE0F}]*"#, with: "$1", options: .regularExpression)
+    }
+
+    /// Nothing after a long gap or many empty lines stays out of sight. For a text already without what hides.
+    fileprivate var inSight: String {
+        let empty = #"[ \x{200C}\x{200D}\x{FE0E}\x{FE0F}\x{FFFC}\x{1D159}\x{E000}-\x{F8FF}\x{F0000}-\x{FFFFD}\x{100000}-\x{10FFFD}]"#
+        // A gap of spaces alone hangs where its line ends: it stays.
+        return replacingOccurrences(of: "(?<!\(empty))(?![\\x{200C}\\x{FE0E}\\x{FE0F}]{0,6}+ ++(?!\(empty)))\(empty){80,}", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\n(?:\(empty)*\n){2,}", with: "\n\n", options: .regularExpression)
+    }
+
+    /// Each space or control as a plain space, but for the ones to keep.
+    fileprivate func plainSpaces(_ keep: (Unicode.Scalar) -> Bool) -> String {
+        String(String.UnicodeScalarView(unicodeScalars.map { ($0.isSpace || $0.isControl) && !keep($0) ? " " : $0 }))
     }
 
     /// Every run of spaces as one of these.

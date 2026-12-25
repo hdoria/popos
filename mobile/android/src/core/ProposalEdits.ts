@@ -89,15 +89,35 @@ const channelName = (text: string): string =>
   text.trim().replace(/^#/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '').slice(0, 60)
 const breaks = (text: string): string => text.replace(/\r\n?|[\u2028\u2029]/g, '\n')
 
-/** A text as the server keeps it. */
+/** The joiners and marks that emoji and some scripts need: one of each stays, of a run of them. */
+const JOINERS = new Set([0x200c, 0x200d, 0xfe0e, 0xfe0f])
+const isControl = (c: number): boolean => c <= 0x1f || (c >= 0x7f && c <= 0x9f)
+const unseen = (c: number): boolean =>
+  (hides(c) && !JOINERS.has(c) && !isControl(c) && c !== 0x2028 && c !== 0x2029) || (c >= 0xd800 && c <= 0xdfff)
+const without = (text: string, gone: (c: number) => boolean): string => [...text].filter((sign) => !gone(sign.codePointAt(0) ?? 0)).join('')
+const withoutHidden = (text: string): string =>
+  without(text, unseen).replace(/((?:\uFE0E|\uFE0F)?(?:\u200C|\u200D)?)(?:\u200C|\u200D|\uFE0E|\uFE0F)*/g, '$1')
+const hasWords = (text: string): boolean => /[^\s\u200C\u200D\uFE0E\uFE0F]/.test(text)
+
+/** What leaves a place empty in a text already without what hides: spaces, joiners, signs drawn as nothing and private use. */
+const EMPTY = '[ \\u200C\\u200D\\uFE0E\\uFE0F\\uFFFC\\u{1D159}\\u{E000}-\\u{F8FF}\\u{F0000}-\\u{FFFFD}\\u{100000}-\\u{10FFFD}]'
+const GAP = new RegExp(`${EMPTY}{80,}`, 'gu')
+const EMPTY_LINES = new RegExp(`\\n(?:${EMPTY}*\\n){2,}`, 'gu')
+/** Nothing after a long gap or many empty lines stays out of sight. */
+const inSight = (text: string): string =>
+  text.replace(GAP, (gap) => (/^[\u200C\uFE0E\uFE0F]{0,6} +$/.test(gap) ? gap : ' ')).replace(EMPTY_LINES, '\n\n')
+
+/** A text as the server keeps it (src/shared/tool-approvals.ts textOf, proposal-edits.ts plainText): any other is refused. */
 function tidy(kind: EditableText['kind'], text: string): string {
-  if (kind === 'argument') return breaks(text)
   if (kind === 'name') return channelName(text)
-  if (kind === 'details') return breaks(text).replace(/[^\S\n]/g, ' ').replace(/\n(?: *\n){2,}/g, '\n\n').trim()
-  return text.replace(/\s+/g, ' ').trim()
+  if (kind === 'argument') return withoutHidden(without(breaks(text), (c) => isControl(c) && c !== 0xa && c !== 0x9))
+  const seen = withoutHidden(text)
+  const kept = (kind === 'details' ? inSight(breaks(seen).replace(/[^\S\n]|[\0-\x09\x0B-\x1F\x7F-\x9F]/g, ' ')) : seen.replace(/[\s\0-\x1F\x7F-\x9F]+/g, ' ')).trim()
+  // Some models write the word where the value goes: the server takes it for nothing.
+  return hasWords(kept) && kept !== 'null' ? kept : ''
 }
 
-const fits = (field: EditableText, text: string): boolean => text.length <= field.max && (field.optional || tidy(field.kind, text).trim() !== '')
+const fits = (field: EditableText, text: string): boolean => text.length <= field.max && (field.optional || hasWords(tidy(field.kind, text)))
 
 /** The place of the first text that can't be used, if one can't. */
 export function wrongText(p: ToolProposal, typed: OwnTexts): string | null {
