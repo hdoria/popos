@@ -3,8 +3,8 @@
 // expects, or when the database belongs to another installation. There is no fallback: writing to
 // a local SQLite store instead would leave two histories that diverge.
 import { createHash } from 'node:crypto'
-import pg from 'pg'
-import type { Pool, PoolClient, PoolConfig } from 'pg'
+import { Pool } from 'pg'
+import type { PoolClient, PoolConfig } from 'pg'
 import { type AppliedMigration, type Migration, pendingMigrations } from './migrations'
 
 export type StartupFailure = 'connection' | 'schema' | 'identity'
@@ -37,26 +37,114 @@ export function keyFingerprint(key: Uint8Array): string {
   return createHash('sha256').update(key).digest('hex')
 }
 
-// The pool, once the installation has checked it is talking to its own, up-to-date database.
-export async function openInstallation({ connection, identity, migrations }: OpenOptions): Promise<Pool> {
-  const pool = new pg.Pool({ connectionTimeoutMillis: 5_000, ...connection })
-  // A connection the server drops while idle (a restart, say) is replaced on next use; without a
-  // listener the pool's error event would end the process.
-  pool.on('error', () => undefined)
-  // The pool listens to idle connections only. One dropped while in use, between two statements, tells it by an
-  // event too, which would end the process just the same; the next statement on it fails, and says why.
+const REPEAT_MS = 60_000
+const NO_CODE = 'no code given'
+
+// What PostgreSQL says when it ends a session or takes none, and what the network says of a connection. Not all of
+// class 08: 08P01 is also a query given the wrong number of values, and leaves the connection up.
+const CONNECTION_CODE =
+  /^(?:0800[01346]|57P0[1-5]|25P0[34]|EAI_AGAIN|ECONNABORTED|ECONNREFUSED|ECONNRESET|EHOSTDOWN|EHOSTUNREACH|ENETDOWN|ENETUNREACH|ENOTFOUND|EPIPE|ETIMEDOUT)$/u
+
+// The code each pool last lost a connection with while someone had it.
+const lostInUse = new WeakMap<Pool, string>()
+
+function codeOf(error: unknown): string | undefined {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+  return typeof code === 'string' && /^[A-Z0-9_]{1,24}$/u.test(code) ? code : undefined
+}
+
+// Only the code: the error's own words can carry a query, an address or a name. A database that restarts drops every
+// connection at once, so the same line comes at most once a minute.
+function reporter(): (code: string) => void {
+  const said = new Map<string, number>()
+  return (code) => {
+    const now = performance.now()
+    const last = said.get(code)
+    if (last === undefined || now - last >= REPEAT_MS) {
+      said.set(code, now)
+      // oxlint-disable-next-line no-console -- the server's log is its output
+      console.error('[server] lost a connection to PostgreSQL:', code)
+    }
+  }
+}
+
+// The one place that makes a pool of connections to an installation's PostgreSQL (test/postgres-pool.test.ts holds the
+// rest of src/ to it). A lost connection tells it by an event, and one nobody listens to ends the process. pg's pool
+// listens to its idle connections only, so each connection gets a listener of its own here, at the server's start as
+// much as while it runs.
+export function openPool(connection: PoolConfig): Pool {
+  const pool = new Pool({ connectionTimeoutMillis: 5000, ...connection })
+  const say = reporter()
+  const lost = new WeakMap<PoolClient, string>()
+  // The first to tell has the reason: the end of the session comes after it, as another error without a code.
+  const lose = (client: PoolClient, error: unknown): void => {
+    if (!lost.has(client)) {
+      const code = codeOf(error) ?? NO_CODE
+      lost.set(client, code)
+      say(code)
+    }
+  }
+  const heard = (client: PoolClient, said: unknown): void => {
+    if (CONNECTION_CODE.test(codeOf(said) ?? '')) {
+      lose(client, said)
+    }
+  }
   pool.on('connect', (client) => {
-    client.on('error', () => {
-      // Nothing to do here: whoever has it learns from the next statement.
+    client.on('error', (error) => {
+      lose(client, error)
+    })
+    // The connection's own error comes without the reason when a statement was running, which takes it, and when
+    // PostgreSQL crashed or was stopped at once, which says it in a notice.
+    client.connection.on('errorMessage', (error: unknown) => {
+      heard(client, error)
+    })
+    client.on('notice', (notice) => {
+      heard(client, notice)
     })
   })
+  pool.on('error', () => {
+    // An idle connection lost is replaced on next use, and its own listener has told it already.
+  })
+  pool.on('release', (_error, client) => {
+    const code = lost.get(client)
+    if (code !== undefined) {
+      lostInUse.set(pool, code)
+    }
+  })
+  return pool
+}
+
+// What the connection was lost with when `error` came of that, else undefined. After a connection is lost between two
+// statements, the next one says only that it's "not queryable": the reason is what the pool heard. For a pool that
+// does one thing at a time, as at the server's start.
+export function whyLost(pool: Pool, error: unknown): string | undefined {
+  const code = codeOf(error)
+  if (code === undefined) {
+    return lostInUse.get(pool)
+  }
+  return CONNECTION_CODE.test(code) ? code : undefined
+}
+
+const where = (connection: PoolConfig): string => `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
+
+// The refusal of a step on `pool` that failed because its connection did, with the code it was lost with; undefined when
+// it failed for another reason. Refused as the schema's, it would send someone to look for a fault that isn't there.
+export function connectionRefusal(pool: Pool, error: unknown, connection: PoolConfig, doing: string): PostgresStartupError | undefined {
+  const code = whyLost(pool, error)
+  return code === undefined ? undefined : new PostgresStartupError('connection', `The connection to PostgreSQL at ${where(connection)} failed (${code}) while ${doing}`, { cause: error })
+}
+
+// The pool, once the installation has checked it is talking to its own, up-to-date database.
+export async function openInstallation({ connection, identity, migrations }: OpenOptions): Promise<Pool> {
+  // A connection lost, idle or in use, is told in the log with its code (openPool). In use, the statement running on it
+  // or the next one fails too, and the next one doesn't say why.
+  const pool = openPool(connection)
   try {
     let client: PoolClient
     try {
       client = await pool.connect()
     } catch (error) {
-      const where = `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
-      throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where}: ${(error as Error).message}`, { cause: error })
+      throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(connection)}: ${(error as Error).message}`, { cause: error })
     }
     try {
       await checkSchema(client, migrations)
@@ -67,7 +155,9 @@ export async function openInstallation({ connection, identity, migrations }: Ope
     return pool
   } catch (error) {
     await pool.end().catch(() => undefined)
-    throw error
+    // checkSchema takes any failure to read the schema for a missing one, a connection lost there included.
+    const failed = error instanceof PostgresStartupError && error.reason === 'schema' ? error.cause : error
+    throw failed instanceof PostgresStartupError ? failed : (connectionRefusal(pool, failed, connection, 'checking the installation') ?? error)
   }
 }
 

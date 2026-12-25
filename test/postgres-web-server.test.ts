@@ -130,7 +130,7 @@ const opens = async (server: Started, cookie: string): Promise<number> => {
 }
 
 // The answer a removed person's browser gets: the no-access page, never the unauthorized text. It may run the script
-// that empties the tab (src/server/forget-texts.ts).
+// that empties the tab and forgets the address asked for (src/server/forget-texts.ts).
 async function signedOut(r: Response): Promise<boolean> {
   return r.status === 401 && /text\/html/.test(r.headers.get('content-type') ?? '') && /script-src 'sha256-/u.test(r.headers.get('content-security-policy') ?? '')
 }

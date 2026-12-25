@@ -31,6 +31,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -1461,6 +1462,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
     }, 60_000);
 
+    it("names no folder in an answer that may read a service, and reads none in one that was told them", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const FOLDER = "Minutes 2026";
+      await new PostgresDocuments(s.pool).saveFolder(owner, {
+        access: {
+          agents: { [d.agent.id]: "read" },
+          allAgents: null,
+          everyone: null,
+          people: { [d.actor]: "edit" },
+        },
+        name: FOLDER,
+        needsApproval: false,
+        parentId: null,
+        rule: "",
+      });
+      await d.ask([list("find"), read(), say("Read")]);
+      expect(s.sent).toHaveLength(3);
+      expect(s.sent[0]).toContain('"create_document"');
+      expect(s.sent[0]).toContain('"service_read"');
+      expect(s.sent.join("\n")).not.toContain(FOLDER);
+      expect(fake.calls).toHaveLength(1);
+      // The agent still proposes there, with the path as they wrote it.
+      const paper = { folder: FOLDER, name: "Monday", text: "Pears" };
+      await expect(
+        d.ask([calling("create_document", paper)])
+      ).resolves.toMatchObject({ proposal: { folder: FOLDER } });
+
+      // Without a service the names go. One it is given meanwhile isn't read: the agent may repeat them.
+      await s.connectors.remove(owner, d.id);
+      s.sent.length = 0;
+      fake.calls.length = 0;
+      await d.ask([
+        async (body) => {
+          await d.grant("write", await connects(s, fake, "Late"));
+          return await calling("docs_search", {})(body);
+        },
+        read({ q: FOLDER }),
+      ]);
+      expect(s.sent[0]).toContain(FOLDER);
+      expect(s.sent[1]).toContain('"service_propose"');
+      expect(s.sent[1]).not.toContain('"service_read"');
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     it("reads a service or a web page in one answer, never both", async () => {
       const page = "https://example.com/plans";
       const opened: string[] = [];
@@ -2207,6 +2254,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       await expect(d.run([read(), late], owner)).resolves.toMatchObject(gone);
       expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("says nothing of a service once someone who doesn't see the agent comes in during a routine's run", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      const other = await joins(s);
+      await s.admin.setPersonAccess(owner, other, {
+        agents: [],
+        channels: [],
+        mode: "picked",
+        sectors: [],
+      });
+      const late = async (): Promise<Said> => {
+        await s.chat.setChannelPeople(
+          { id: owner },
+          { id: d.channel, people: [owner, d.writer, d.actor, other] }
+        );
+        return { text: "Two pears" };
+      };
+      await expect(d.run([read(), late], owner)).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("sends a service nothing once a routine is saved by someone who came in after the messages it took", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, $1, 'person', $2, 'Before them', $3)`,
+        [d.channel, owner, Date.now()]
+      );
+      const other = await joins(s, "admin");
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: d.channel, people: [owner, d.writer, d.actor, other] }
+      );
+      // While the service says what it offers, before the call.
+      fake.beforeList = async () => {
+        await sql.query(
+          "UPDATE routines SET owner = $2 WHERE conversation_id = $1",
+          [d.channel, other]
+        );
+      };
+      await expect(
+        d.run([read(), say("Two pears")], owner)
+      ).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Before them");
+      expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
     it("says nothing of a service taken from the agent during a routine's run, nor uses it in the next", async () => {

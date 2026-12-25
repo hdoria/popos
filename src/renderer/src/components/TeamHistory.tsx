@@ -32,6 +32,7 @@ function Status({ busy }: { busy: boolean }): ReactNode {
 
 // What someone approved of an agent, by the tool it proposed.
 const APPROVED: Record<string, string> = {
+  create_document: 'ui.teamHistory.approvedDocument',
   create_wiki_page: 'ui.teamHistory.approvedPage',
   edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
   remember: 'ui.teamHistory.approvedMemory'

@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import { AgentAccess } from './AgentAccess'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
 
@@ -329,17 +330,9 @@ export class Agent {
   readonly computerKind: string | null
   readonly browser: boolean
   readonly kind: string | null
-  /** The agent it answers to (Org.ts): that one hands it work. */
-  readonly reportsTo: string | null
-  /** On a sector's head: the sector's name; unset: "Setor de <name>". */
-  readonly sectorName: string | null
-  /** On a sector's head: what the sector solves, in a line, read by the other heads. */
-  readonly sectorDoes: string | null
-  /** The person chose it as an entry point (Org.entries): over the sectors, in none. */
-  readonly entry: boolean
   /** A drawn character (open-bot-avatar), as its page draws it. */
   readonly avatar: JSON | null
-  /** Everything the server sent, kept so a save sends back the fields the app doesn't show. */
+  /** Everything the server sent: the form reads from it what no other screen shows. */
   readonly raw: Record<string, JSON>
 
   constructor(f: AgentInit) {
@@ -359,10 +352,6 @@ export class Agent {
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
     this.kind = f.kind ?? null
-    this.reportsTo = f.reportsTo ?? null
-    this.sectorName = f.sectorName ?? null
-    this.sectorDoes = f.sectorDoes ?? null
-    this.entry = f.entry ?? false
     this.avatar = f.avatar ?? null
     this.raw = f.raw ?? {}
   }
@@ -405,10 +394,6 @@ export class Agent {
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),
       kind: c.str('kind'),
-      reportsTo: c.str('reportsTo'),
-      sectorName: c.str('sectorName'),
-      sectorDoes: c.str('sectorDoes'),
-      entry: c.bool('entry', false),
       avatar: c.maybe('avatar', Decodable.json),
       raw: c.o,
     })
@@ -434,6 +419,10 @@ export class Conversation {
   readonly owner: string | null
   /** A channel's maker. */
   readonly createdBy: string | null
+  /** A channel only its own people read. */
+  readonly closed: boolean
+  /** A conversation between two people, with no agents of its own. */
+  readonly pair: boolean
   /** Who answers a message that names no agent (lead | auto), and which one leads. */
   readonly answers: string | null
   readonly lead: string | null
@@ -449,6 +438,8 @@ export class Conversation {
     this.summary = f.summary ?? null
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
+    this.closed = f.closed ?? false
+    this.pair = f.pair ?? false
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
@@ -483,6 +474,8 @@ export class Conversation {
       summary: c.str('summary'),
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
+      closed: arr(at(c.o, 'people')) !== undefined,
+      pair: c.bool('pair', false),
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
@@ -1302,12 +1295,12 @@ export class Snapshot {
   readonly inbox: Inbox | null
   /** Work handed down the tree, open or just ended; none from an older server. */
   readonly asks: Ask[]
-  /** This server knows who answers to whom: an older one sends no list at all. */
-  readonly org: boolean
   readonly replies: ReplyAccess
   readonly atWork: AtWork[]
   /** The methods it answers: an older server sends no list at all. */
   readonly served: Served
+  /** What this person may do with agents. */
+  readonly agentAccess: AgentAccess
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1330,10 +1323,10 @@ export class Snapshot {
     this.needsName = f.needsName ?? false
     this.inbox = f.inbox ?? null
     this.asks = f.asks ?? []
-    this.org = f.org ?? false
     this.replies = f.replies ?? { available: false, paused: false }
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
+    this.agentAccess = f.agentAccess ?? new AgentAccess()
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1349,6 +1342,8 @@ export class Snapshot {
     const bounds = obj(c.maybe('since', Decodable.json))
     const settings = c.value('settings', new Settings(), Settings)
     const conversations = c.value('conversations', [], Conversation.list)
+    const postgres = at(c.o, 'postgres')
+    const agentAccess = AgentAccess.decode(at(obj(postgres), 'agents') ?? null)
     return new Snapshot({
       since: bounds ? Object.fromEntries(Object.entries(bounds).filter((pair): pair is [string, number] => typeof pair[1] === 'number')) : null,
       settings,
@@ -1370,10 +1365,10 @@ export class Snapshot {
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
       asks: c.value('delegations', [], Ask.list),
-      org: c.maybe('delegations', Ask.list) !== null,
-      replies: { available: at(obj(at(obj(at(c.o, 'postgres')), 'agents')), 'service') === 'available', paused: at(settings.raw, 'paused') === true },
-      atWork: atWorkAtOpening(at(c.o, 'postgres'), conversations),
+      replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
+      atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),
+      agentAccess,
     })
   }
 

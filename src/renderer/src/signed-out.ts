@@ -4,6 +4,7 @@
 import type { Root } from "react-dom/client";
 
 import { forgetAgentEdits } from "./agent-edits";
+import { forgetAskedEmails } from "./asked-email";
 import { closeCalls } from "./call-room";
 import { forgetComposerDrafts } from "./composer-drafts";
 import { forgetProposalDrafts } from "./proposal-drafts";
@@ -12,8 +13,9 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
   window.addEventListener(
     "tucano:signed-out",
     () => {
-      // Whoever opens this tab next is not shown what was written in it.
+      // Whoever opens this browser next doesn't find what was written in it.
       forgetAgentEdits();
+      forgetAskedEmails();
       forgetComposerDrafts();
       forgetProposalDrafts();
       root.unmount();

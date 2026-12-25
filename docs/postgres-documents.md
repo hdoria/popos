@@ -114,7 +114,7 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 
 - **Who switches it**: `docFolderSave` with `needsApproval`, only on a team folder, only by an owner or an admin ("Only the owner or an admin can do that."). Left out, or sent as it is, it stays, so an editor can rename a folder that asks. On a personal folder it gets "A personal folder cannot be shared.", and the database refuses it too (`document_folders_approval`). A folder under one that asks follows it, whatever its own value says.
 - **Who decides**: the owner and the admins who see the folder. This is the difference from SQLite, where what waits comes from agents and the scan and anyone who may change the folder also decides. Here only people save, so with that rule nothing would ever wait: an editor's save waits for an owner or an admin.
-- **Saving** (`docAdd`, `docAddVersion`, `docRestoreVersion`) in a folder that asks: the decider's own save is `official` at that version. Anyone else's is `review`, keeping the version approved before in `officialVersion`. A file saved before the folder asked counts its previous version as approved. Outside such a folder a save leaves no status, a draft included.
+- **Saving** (`docAdd`, `docAddVersion`, `docRestoreVersion`, and approving [a document an agent proposed](postgres-agents.md#a-document)) in a folder that asks: the decider's own save is `official` at that version. Anyone else's is `review`, keeping the version approved before in `officialVersion`. A file saved before the folder asked counts its previous version as approved. Outside such a folder a save leaves no status, a draft included.
 - **Moving** (`docMove`) into a folder that asks: a file with a status keeps it; one without waits, or is official when the decider moves it. Out of one: `review` and `official` are cleared, and a draft stays a draft with its note. A rename keeps the status. Trashing and restoring keep it too, but a trashed file waits for no one.
 - **Switching it off, or moving a folder out from under one that asks** (an owner's or an admin's move): every file under it in a folder that no longer asks loses `review` and `official`. A draft stays a draft. Switching it on changes no file until it is saved or moved.
 - Both `docDecide({ id, ok, note?, version })` and `docMakeOfficial({ id, version })` require the version shown to the person. The server checks the current status and version again when it writes. If a new upload won the race, the person must reopen the file.
@@ -129,7 +129,7 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 
 - `docTrash` sets `trashedAt`. The file stays in its folder and its name is free again there. Trashing it again changes nothing.
 - `docRestore` brings it back, under the next free name if its own was taken meanwhile.
-- `docPurge` deletes a trashed file and its history for good: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
+- `docPurge` deletes a trashed file and its history for good, with the words of [the proposal](postgres-agents.md#a-document) when an agent proposed it: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
 - A trashed file can't be renamed or moved ("This document is in the trash. Restore it before changing it."). It can still be read and downloaded.
 - Trashing and restoring a team file needs a change of its folder.
 - `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), `version`, `reverted`, `approved`, `changes-asked` and `made-official`, each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
@@ -175,7 +175,7 @@ Dropping a file on the page background sends it to Chegada when the server offer
 
 ## Differences from SQLite
 
-- Team folders support read grants for named agents and for all agents. The server does not support sectors or agent writes.
+- Team folders support read grants for named agents and for all agents. The server does not support sectors or agent writes. An agent can [propose a new text file](postgres-agents.md#a-document) in a folder it reads, and it is the person who approves that saves it.
 - In a folder that asks for approval, only the owner and the admins decide, and an editor's save waits for them. On SQLite anyone who may change the folder decides, and what waits comes from agents and the scan.
 - Files are in the database, not on disk, and nothing outside the app adds or changes them.
 - The kind must agree with the bytes. SQLite trusts the extension.

@@ -39,6 +39,11 @@ public enum JSON: Codable, Hashable, Sendable {
         default: return nil
         }
     }
+
+    /// Just what it says it is, for reading an answer that may say anything.
+    var text: String? { if case .string(let s) = self { s } else { nil } }
+    var list: [JSON]? { if case .array(let a) = self { a } else { nil } }
+    subscript(_ key: String) -> JSON? { if case .object(let o) = self { o[key] } else { nil } }
 }
 
 extension KeyedDecodingContainer {
@@ -63,15 +68,11 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public var computerKind: String?
     public var browser: Bool
     public var kind: String?
-    public var reportsTo: String? // the agent it answers to (Org.swift): that one hands it work
-    public var sectorName: String? // on a sector's head: the sector's name; unset: "Setor de <name>"
-    public var sectorDoes: String? // on a sector's head: what the sector solves, in a line, read by the other heads
-    public var entry: Bool // the person chose it as an entry point (Org.entries): over the sectors, in none
     public var avatar: JSON? // a drawn character (open-bot-avatar), as its page draws it
 
-    /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
+    /// Everything the server sent: the form reads from it what no list shows (AgentForm.swift).
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar, reportsTo, sectorName, sectorDoes, entry }
+    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -91,16 +92,12 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
         computerKind = c.maybe(.computerKind)
         browser = c.value(.browser, false)
         kind = c.maybe(.kind)
-        reportsTo = c.maybe(.reportsTo)
-        sectorName = c.maybe(.sectorName)
-        sectorDoes = c.maybe(.sectorDoes)
-        entry = c.value(.entry, false)
         avatar = c.maybe(.avatar)
     }
 
-    public init(id: String, name: String, role: String = "", color: String = "graphite", reportsTo: String? = nil, archived: Bool = false, kind: String? = nil, sectorName: String? = nil, entry: Bool = false) {
+    public init(id: String, name: String, role: String = "", color: String = "graphite", archived: Bool = false, kind: String? = nil) {
         self.id = id; self.name = name; handle = name.lowercased(); self.role = role; self.color = color
-        self.reportsTo = reportsTo; self.kind = kind; self.sectorName = sectorName; self.entry = entry
+        self.kind = kind
         modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false; computer = false; browser = false
     }
 
@@ -124,11 +121,13 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var summary: String? // what it covered before its recent messages
     public var owner: String? // a DM's person: only they read it
     public var createdBy: String? // a channel's maker
+    public var closed: Bool // only some of the people see it
+    public var pair: Bool // the conversation of two people
     public var answers: String? // who answers a message that names no agent: lead | auto
     public var lead: String?
     public var archived: Bool
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, answers, lead, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -140,6 +139,8 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         summary = c.maybe(.summary)
         owner = c.maybe(.owner)
         createdBy = c.maybe(.createdBy)
+        closed = c.contains(.people)
+        pair = c.value(.pair, false)
         answers = c.maybe(.answers)
         lead = c.maybe(.lead)
         archived = c.value(.archived, false)
@@ -550,14 +551,13 @@ public struct Snapshot: Decodable, Sendable {
     public var needsName: Bool // the owner hasn't said their name yet
     public var since: [String: Double]?
     public var inbox: Inbox?
-    public var asks: [Ask] // work handed down the tree, open or just ended; none from an older server
-    public var org: Bool // this server knows who answers to whom: an older one sends no list at all
+    public var asks: [Ask] // work agents handed one another, open or just ended; none from an older server
     public var replies: ReplyAccess
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
+    public var agentAccess: AgentAccess // what this person may do with agents
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
-    private struct Postgres: Decodable { let agents: AgentAccess }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -579,14 +579,12 @@ public struct Snapshot: Decodable, Sendable {
         needsName = c.value(.needsName, false)
         since = c.maybe(.since)
         inbox = c.maybe(.inbox)
-        let listed: [Ask]? = c.maybe(.asks)
-        asks = listed ?? []
-        org = listed != nil
-        let postgres: Postgres? = c.maybe(.postgres)
-        replies = ReplyAccess(available: postgres?.agents.available ?? false, paused: settings.raw["paused"] == .bool(true))
-        let answered: JSON? = c.maybe(.postgres)
-        served = answered.map { Served($0) } ?? Served()
-        atWork = atWorkAtOpening(answered, conversations)
+        asks = c.value(.asks, [])
+        let postgres: JSON? = c.maybe(.postgres)
+        served = postgres.map { Served($0) } ?? Served()
+        agentAccess = AgentAccess(postgres?["agents"])
+        replies = ReplyAccess(available: agentAccess.answers, paused: settings.raw["paused"] == .bool(true))
+        atWork = atWorkAtOpening(postgres, conversations)
     }
 }
 

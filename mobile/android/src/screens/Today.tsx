@@ -67,7 +67,6 @@ function needId(n: Need): string {
 }
 
 const WHITE = '#ffffff'
-const BLACK = '#000000'
 
 export function TodayScreen({ openConversation }: { openConversation: (id: string) => void }) {
   const store = useStore()
@@ -752,7 +751,7 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
   const channels = store.conversations.filter(c => c.isChannel && c.members.some(id => store.team.some(a => a.id === id)))
   const target = resolveTarget(ask, selected, store.team, channels)
   const label = target.kind === 'invalid' ? t('Menção inválida. Escolha o destino') :
-    t('Enviar para %@', target.kind === 'agent' ? target.agent.name : target.kind === 'channel' ? '#' + target.channel.name : 'Tuca')
+    t('Enviar para %@', target.kind === 'agent' ? target.agent.name : '#' + target.channel.name)
   const choose = (key: string) => {
     setSelected(key)
     setAsk(ask.trimStart().replace(/^@[^\s,:;!?]*[,:;!?]?\s*/, ''))
@@ -786,8 +785,8 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
     })
   }
 
-  // With no agent and no channel, a request would go to the Tuca: only where there is one.
-  if (store.team.length === 0 && channels.length === 0 && !store.serves('ensureTuca')) return null
+  // With no agent and no channel there is no one to ask.
+  if (store.team.length === 0 && channels.length === 0) return null
 
   return (
     <View
@@ -866,17 +865,11 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
 
 /**
  * Where a request goes: @someone's conversation; the one agent's; the team's channel (#geral
- * first); the first agent's; with no team yet, the Tuca's (who makes agents).
+ * first); the first agent's.
  */
 async function destination(store: Store, target: RequestTarget): Promise<string | null> {
   if (target.kind === 'agent') return store.dm(target.agent)
-  if (target.kind === 'channel') return target.channel.id
-  if (target.kind === 'invalid') return null
-  try {
-    return await store.tuca()
-  } catch {
-    return null
-  }
+  return target.kind === 'channel' ? target.channel.id : null
 }
 
 /**

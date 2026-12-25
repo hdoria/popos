@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
  */
 const EXCEPTIONS: Record<string, string[]> = {
   '#486 invites': ['createInvite'],
-  '#487 agents': ['engineModels', 'ensureTuca', 'saveAgent', 'setDelegation'],
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#490 connectors': [
@@ -37,7 +36,6 @@ const EXCEPTIONS: Record<string, string[]> = {
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
 const UNGATED: Record<string, string[]> = {
   'on screen on purpose: #486 is changing this call': ['createInvite'],
-  'in the agent editor, which opens with saveAgent': ['engineModels'],
   'in the connectors, which open with connectorCatalog, addCatalogConnector and addConnector': [
     'authorizeConnector', 'finishConnectorAuth', 'ownApp', 'ownAppGuide', 'reconnectConnector', 'removeConnector',
     'setConnectorToken', 'setOwnApp', 'updateTool',
@@ -50,16 +48,12 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
     decideMemory: ['MemoryUsage.swift', 'Root.swift'],
     decideSkill: ['Root.swift', 'SkillScreens.swift'],
-    ensureTuca: ['Screens.swift', 'Today.swift'],
-    saveAgent: ['FirstSteps.swift', 'Onboarding.swift', 'OrgScreen.swift', 'Screens.swift'],
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
     updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
     decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
     decideSkill: ['More.tsx', 'Skills.tsx'],
-    ensureTuca: ['Team.tsx', 'Today.tsx'],
-    saveAgent: ['Onboarding.tsx', 'OrgScreen.tsx', 'StartFirstSteps.tsx', 'Team.tsx'],
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
     updateSettings: ['More.tsx', 'Onboarding.tsx'],
   },

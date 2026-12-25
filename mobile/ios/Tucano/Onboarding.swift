@@ -79,7 +79,7 @@ struct OnboardingFlow: View {
             let noName = store.you != nil && (store.needsName || (store.me?.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
             let noSpace = store.isAdmin && store.serves("updateSettings") && OnboardingFlow.spaceIsDefault(store)
             if noName || noSpace { s.append(.you) }
-            if store.isAdmin && store.team.isEmpty && store.serves("saveAgent") { s.append(.firstAgent) }
+            if store.managesAgents && store.team.isEmpty { s.append(.firstAgent) }
         }
         steps = s
     }

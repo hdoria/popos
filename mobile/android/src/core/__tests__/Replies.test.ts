@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { AgentAccess } from '../AgentAccess'
 import { Conversation, type JSON, Message, Snapshot, decodeWith } from '../Models'
 import { AgentReply, ReplyBook } from '../Replies'
 import { Incoming } from '../Wire'
@@ -185,7 +186,7 @@ describe('RepliesTests', () => {
     expect(news.conversationId).toBe('c')
     expect(news.replies[0]).toMatchObject({ id: 'r', agentId: 'a', requestId: 'm', threadId: 't', status: 'running' })
     expect(event({ type: 'inbox' })).toEqual({ kind: 'inbox', inbox: null })
-    expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', available: false })
+    expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', access: new AgentAccess(false, false) })
     expect(event({ type: 'agents_paused', paused: true })).toEqual({ kind: 'agentsPaused', paused: true })
   })
 
