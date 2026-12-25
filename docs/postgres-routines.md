@@ -41,6 +41,17 @@ The server checks all of this at every run, before each call to the provider and
 
 A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
+### What its page says
+
+A routine's card, and its page in the simple look (Leve), say what it can look up by itself. Opening one calls `routineSources({ id })`, in `src/core/postgres/routine-sources.ts`:
+
+- **Who gets an answer:** whoever sees the routine. Anyone else gets the same refusal as for a routine that doesn't exist.
+- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service the [allowed destinations](postgres-destinations.md) leave out isn't there, since no run reaches it.
+- **Names of services:** only for administrators and for the person the routine runs for, who already see them in the connectors and while an answer of theirs uses one. Anyone else in the channel reads that there are connected services.
+- **When it needs a review:** whoever saved it last can no longer run it. The page says so, and lists nothing.
+
+It is what holds when the page asks. Every run checks again.
+
 ### Connected services
 
 "Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. It asks for no change, even when its agent may write there: the request isn't offered, the server refuses one that comes all the same, and nothing is left waiting for an approval.
