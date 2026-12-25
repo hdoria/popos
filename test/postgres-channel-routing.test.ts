@@ -1493,15 +1493,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const before = line.choices;
       await other.call("sendMessage", { conversationId: id, text: "Pode?" });
       await waitFor("the question", () => line.choices > before);
-      // A team gives no archived agent: they no longer see the one it holds, and still follow the choice.
+      // A team gives no archived agent: their page opens again without the one it holds, and still follows the choice.
       await boss.call("archiveAgent", { archived: true, id: first.id });
-      await expect(views(other, id)).resolves.toMatchObject([
+      await expect(views(await pageOf(narrow), id)).resolves.toMatchObject([
         { agentId: "", picked: "choosing", status: "running" },
       ]);
       await boss.call("archiveAgent", { archived: true, id: second.id });
       line.held = false;
       await settle();
-      await expect(views(other, id)).resolves.toMatchObject([
+      await expect(views(await pageOf(narrow), id)).resolves.toMatchObject([
         {
           agentId: "",
           attemptUnavailable: true,
