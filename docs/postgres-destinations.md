@@ -35,7 +35,7 @@ The list says which names may be asked for. It doesn't replace [the check of the
 
 ## When it is checked
 
-Every request asks before its name is looked up. A call to a service's tool asks again in the transaction that hands it to the open connection. A change to the list waits for that transaction and the next one waits for the change. Once a change is saved, no call it leaves out is handed over, even one approved before. A call handed over just before may still be on its way.
+Every request asks before its name is looked up. Connecting a service also asks about the address that trades and renews its sign-in before the server registers there, so a refusal leaves no unused app at the service. A call to a service's tool asks again in the transaction that hands it to the open connection. A change to the list waits for that transaction and the next one waits for the change. Once a change is saved, no call it leaves out is handed over, even one approved before. A call handed over just before may still be on its way.
 
 Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki follows the list of when it started, for up to 20 seconds.
 

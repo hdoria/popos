@@ -20,6 +20,7 @@ import type { EnteredCall } from "../src/shared/calls";
 import type { Snapshot } from "../src/shared/rpc";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
@@ -73,6 +74,7 @@ async function person(id: string): Promise<Someone> {
   await context.route(/\/tucano-web\.js/u, async (route) => {
     await route.abort();
   });
+  await watchLines(context);
   const tab = await context.newPage();
   await tab.goto(server.url);
   await tab.evaluate(CLIENT);
@@ -126,13 +128,29 @@ const received = async ({ tab }: Someone): Promise<Record<string, number>> =>
 
 const hears = async (one: Someone): Promise<void> => {
   const before = await received(one);
-  await waitFor("audio and video", async () => {
-    const now = await received(one);
-    return (
-      (now.audio ?? 0) > (before.audio ?? 0) + 1000 &&
-      (now.video ?? 0) > (before.video ?? 0) + 1000
+  let now = before;
+  try {
+    await waitFor("audio and video", async () => {
+      now = await received(one);
+      return (
+        (now.audio ?? 0) > (before.audio ?? 0) + 1000 &&
+        (now.video ?? 0) > (before.video ?? 0) + 1000
+      );
+    });
+  } catch (error) {
+    const lines = await Promise.all(
+      [ana, bia].map(async (p) => await linesOf(p.tab))
     );
-  });
+    throw new Error(
+      [
+        `${one.id} got ${JSON.stringify(before)}, then ${JSON.stringify(now)}`,
+        `${ana.id}: ${lines[0]}`,
+        `${bia.id}: ${lines[1]}`,
+        `LiveKit: ${livekit.log}`,
+      ].join("\n"),
+      { cause: error }
+    );
+  }
 };
 
 const channel = async (name: string): Promise<string> =>
@@ -245,11 +263,7 @@ describe.skipIf(!ready)("a call with real media", () => {
       "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
     );
     browser = await chromium.launch({
-      args: [
-        "--use-fake-device-for-media-stream",
-        "--use-fake-ui-for-media-stream",
-        "--autoplay-policy=no-user-gesture-required",
-      ],
+      args: FAKE_DEVICES,
     });
     ana = await person(rows[0]?.id ?? "");
     bia = await person("person-bia");

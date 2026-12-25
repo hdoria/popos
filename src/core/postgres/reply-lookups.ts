@@ -188,18 +188,32 @@ export const readsIn = ({ lookups }: Round): ReadCall[] =>
 // What the receipt of a round says of the tools it asked for
 // (docs/postgres-reports.md): each one that was offered, and whether its
 // arguments made sense, whatever the server then did with it. The same lookup
-// asked twice at once is one.
+// asked twice at once is one, also where the answer goes on with none of them.
 export function askedIn(
   calls: readonly ToolCall[],
-  round: Round | undefined,
-  o: { offered: readonly FunctionTool[]; valid: (call: ToolCall) => boolean }
+  o: {
+    offered: readonly FunctionTool[];
+    // What a call asks for. Undefined: its arguments make no sense.
+    read: (call: ToolCall) => unknown;
+  }
 ): Pick<ReplyReceipt, "calls" | "tool"> &
   Partial<Pick<ReplyReceipt, "status">> {
-  const asked = calls.flatMap((call, i): ReceiptCall[] => {
+  const before = new Set<string>();
+  const asked = calls.flatMap((call): ReceiptCall[] => {
     const tool = o.offered.find((t) => t.name === call.name)?.name;
-    return tool === undefined || round?.lookups[i]?.same !== undefined
-      ? []
-      : [{ status: o.valid(call) ? "ok" : "failed", tool }];
+    if (tool === undefined) {
+      return [];
+    }
+    const ask = o.read(call);
+    if (ask === undefined) {
+      return [{ status: "failed", tool }];
+    }
+    const key = JSON.stringify([tool, ask]);
+    if (looksUp(tool) && before.has(key)) {
+      return [];
+    }
+    before.add(key);
+    return [{ status: "ok", tool }];
   });
   const [first, second] = asked;
   return second === undefined ? { ...first } : { calls: asked };

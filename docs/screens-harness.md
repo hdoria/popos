@@ -21,7 +21,8 @@ covers real storage, access and delivery.
 each change to its own lists, so the story also creates a team, adds a person and removes them.
 
 `node scripts/screens.mjs team-board` draws [a team's board](postgres-team-board.md#on-the-page) in both themes and on a phone:
-the columns, an open card with its comments, a change someone else made meanwhile and the window that edits the columns.
+the columns, an open card with its comments, a change someone else made meanwhile, the window that edits the columns
+and a comment deleted while its author changes it.
 
 `node scripts/screens.mjs suspension` draws the [suspended accounts](postgres-suspension.md#rpc-e-tela): the list, the
 confirmation, the new link and the history, in both themes and on a narrow window.

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
+import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openInstallation } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
@@ -191,6 +192,44 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
     await alpha.end()
     expect(rows).toEqual([{ n: 1 }])
   }, 120_000)
+
+  it('goes on when a connection is lost between two statements of a transaction', async () => {
+    const [alpha] = loadProof(root)
+    const pool = await startInstallation(alpha!)
+    const admin = new Pool(connection(alpha!, 'admin'))
+    // Without a listener on the connection in use, its error event is an uncaught exception: the server ends.
+    const uncaught: Error[] = []
+    const others = process.listeners('uncaughtException')
+    process.removeAllListeners('uncaughtException')
+    process.on('uncaughtException', (e) => {
+      uncaught.push(e)
+    })
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      const told = new Promise<void>((resolve) => {
+        client.once('end', resolve)
+        process.once('uncaughtException', () => {
+          resolve()
+        })
+      })
+      await admin.query('SELECT pg_terminate_backend($1)', [rows[0]!.pid])
+      await told
+      expect(uncaught.map(String)).toStrictEqual([])
+      await expect(client.query('SELECT 1')).rejects.toThrow(/terminat|not queryable/u)
+    } finally {
+      client.release(true)
+      process.removeAllListeners('uncaughtException')
+      for (const other of others) {
+        process.on('uncaughtException', other)
+      }
+      await admin.end()
+    }
+    const next = await pool.query('SELECT 1 AS n')
+    await pool.end()
+    expect(next.rows).toStrictEqual([{ n: 1 }])
+  }, 60_000)
 
   it('fails closed while its server is down, without touching the other installation', async () => {
     const [alpha, beta] = loadProof(root)

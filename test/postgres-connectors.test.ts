@@ -840,11 +840,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       const traded = () => fake.asked.filter((a) => a.path === "/token").length;
 
-      // Before the person goes and signs in for nothing.
+      // Before the person goes and signs in for nothing, and before this server
+      // leaves an app at the service that nobody will use.
       await allow([place]);
       await expect(refusal(s.connectors.connect(owner, asked))).resolves.toBe(
         blocked
       );
+      expect(fake.oauth.registered).toStrictEqual([]);
       // Left out while they were at the service's page.
       await allow([place, elsewhere]);
       const away = await signInAt(

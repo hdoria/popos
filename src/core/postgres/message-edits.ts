@@ -65,6 +65,8 @@ interface Forgotten {
 
 // What a change left behind besides the message itself.
 interface Done {
+  // The answers to it that changed too, by message.
+  answers?: string[];
   // The answers it ended, and those whose question or proposal closed.
   ended?: Ended[];
   // The private conversation's summary went.
@@ -235,7 +237,8 @@ async function rewrite(
 
 // Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
 // asked, or proposed and nobody decided, is closed. Those rows stay, since what an agent looks up still tells its answer
-// from one that asks or proposes nothing, but without what they said. What an agent kept from it goes too. Undefined when it was deleted before.
+// from one that asks or proposes nothing, but without what they said. What an agent kept from it goes too, and so does
+// why the AI chose the one that answered. Undefined when it was deleted before.
 async function erase(
   c: PoolClient,
   conversation: Conversation,
@@ -268,7 +271,15 @@ async function erase(
     [message.id, now]
   );
   await c.query(
-    "UPDATE agent_replies SET retry_note = NULL WHERE request_id = $1 AND retry_note IS NOT NULL",
+    `UPDATE agent_replies SET retry_note = NULL, picked_why = NULL
+      WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL)`,
+    [message.id]
+  );
+  // The AI that chose who answers wrote why from these words, for everyone there to read.
+  const answers = await c.query<{ id: string }>(
+    `UPDATE messages m SET picked_why = NULL FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND m.picked_why IS NOT NULL
+      RETURNING m.id`,
     [message.id]
   );
   const asked = await c.query<Ended>(
@@ -285,6 +296,7 @@ async function erase(
   );
   const remembered = await forgetMemoriesFrom(c, message.id);
   return {
+    answers: answers.rows.map(({ id }) => id),
     ended: [...ended, ...asked.rows, ...proposed.rows, ...remembered],
     summary: await forgetPrivateSummary(c, conversation.id, message, true),
     unread: (unread.rowCount ?? 0) > 0,
@@ -494,7 +506,9 @@ export class PostgresMessageEdits {
       );
       const { channelSummary, root } = await forgetSummaries(c, id, own);
       const audience = await readersOf(c, conversation, ownerId);
-      const ids = [...new Set([messageId, root ?? messageId])];
+      const ids = [
+        ...new Set([messageId, root ?? messageId, ...(done.answers ?? [])]),
+      ];
       const events = await asRead(c, conversation, audience, limit, ids);
       if (channelSummary) {
         events.push(

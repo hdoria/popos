@@ -8,6 +8,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
+import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { editableOf } from "../src/shared/proposal-edits";
 import type { Method, Params, Result } from "../src/shared/rpc";
@@ -27,6 +28,15 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
   Node: window.Node,
   window,
+});
+// What this tab kept from the page before.
+const tab = new Map<string, string>();
+Object.assign(globalThis, {
+  sessionStorage: {
+    getItem: (key: string) => tab.get(key) ?? null,
+    removeItem: (key: string) => tab.delete(key),
+    setItem: (key: string, value: string) => tab.set(key, value),
+  },
 });
 // React checks for it before it listens for typing.
 Object.assign(document, { oninput: null });
@@ -51,17 +61,22 @@ vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
   call: fakeCall,
 }));
+// Nobody yet, until the page knows who it is.
+let you = "";
 vi.mock(import("../src/renderer/src/store"), async (original) => {
   const real = await original();
   return {
     ...real,
+    getState: () => ({ ...real.getState(), you }),
     useStore: <T,>(select: (s: State) => T): T =>
       select({ ...real.getState(), agents: [] }),
   };
 });
 const { createRoot } = await import("react-dom/client");
-const { ToolProposalCard } =
+const { ToolProposalCard, ToolProposals } =
   await import("../src/renderer/src/components/PostgresToolApprovals");
+const { keepProposalDraft, proposalDraft } =
+  await import("../src/renderer/src/proposal-drafts");
 
 const TASK: Proposal = {
   args: { due: "2027-01-15", notes: "- the price", title: "Call the supplier" },
@@ -117,12 +132,15 @@ const away = async (): Promise<void> => {
   });
 };
 const said = (): string => document.querySelector("#root")?.textContent ?? "";
-const button = (key: string): HTMLButtonElement | undefined =>
-  [...document.querySelectorAll("button")].find(
-    (b) => b.textContent === L(key)
-  );
-const press = async (key: string): Promise<void> => {
-  const at = button(key);
+// The window over the page, while it asks.
+const asking = (): Element | null => document.querySelector('[role="dialog"]');
+const button = (
+  key: string,
+  within: ParentNode = document
+): HTMLButtonElement | undefined =>
+  [...within.querySelectorAll("button")].find((b) => b.textContent === L(key));
+const press = async (key: string, within?: ParentNode): Promise<void> => {
+  const at = button(key, within);
   if (at === undefined) {
     throw new Error(`No ${key}`);
   }
@@ -173,6 +191,8 @@ describe("the words of a proposal, changed on its card", () => {
     }
     root = createRoot(at);
     sent.length = 0;
+    tab.clear();
+    you = "";
     fails = false;
     cards += 1;
     id = `p${cards}`;
@@ -334,23 +354,115 @@ describe("the words of a proposal, changed on its card", () => {
     expect(sent).toMatchObject([{ params: { texts: { title: "Call Ana" } } }]);
   });
 
-  it("are left by Escape, which closes nothing else", async () => {
+  it("are left by Escape, which closes nothing else and asks before it drops any", async () => {
     await show(from(TASK));
     await press("ui.toolApprovals.edit");
-    await typeIn(0, "Left behind");
     const stopPropagation = vi.fn<() => void>();
-    const escape = (isComposing: boolean) => ({
-      key: "Escape",
-      nativeEvent: { isComposing },
-      stopPropagation,
-    });
-    await told(0, "onKeyDown", escape(true));
+    const escape = async (isComposing = false): Promise<void> => {
+      await told(0, "onKeyDown", {
+        key: "Escape",
+        nativeEvent: { isComposing },
+        stopPropagation,
+      });
+    };
+    await escape(true);
     expect(fields()).toHaveLength(2);
     expect(stopPropagation).not.toHaveBeenCalled();
-    await told(0, "onKeyDown", escape(false));
+    // Nothing written, nothing to ask.
+    await escape();
     expect(stopPropagation).toHaveBeenCalledOnce();
     expect(fields()).toStrictEqual([]);
-    expect(said()).toContain("Call the supplier");
+    expect(asking()).toBeNull();
+
+    await press("ui.toolApprovals.edit");
+    await typeIn(0, "Call Ana");
+    await escape();
+    expect(asking()?.getAttribute("aria-label")).toBe(
+      L("ui.toolApprovals.discardTitle")
+    );
+    // Enter, or any way out of the window but one, keeps them.
+    expect(focusing.mock.contexts).toContain(
+      button("ui.dialogs.cancel", asking() ?? undefined)
+    );
+    await press("ui.dialogs.cancel", asking() ?? undefined);
+    expect(asking()).toBeNull();
+    expect(fields()).toHaveLength(2);
+    await use();
+    expect(said()).toContain("Call Ana");
+    // What they had put on the card stays there.
+    await press("ui.toolApprovals.edit");
+    await typeIn(0, "Left behind");
+    await escape();
+    await press("ui.toolApprovals.discard", asking() ?? undefined);
+    expect(asking()).toBeNull();
+    expect(fields()).toStrictEqual([]);
+    expect(said()).toContain("Call Ana");
+    expect(said()).not.toContain("Left behind");
+  });
+
+  it("are there after the page starts over, as they were left", async () => {
+    // As the page before this one left them (test/proposal-drafts.test.ts).
+    const draft = {
+      typed: { title: "Call Ana" },
+      words: { title: "Call Bia" },
+    };
+    tab.set(
+      "tucano-proposal-drafts",
+      JSON.stringify({
+        account: JSON.stringify(["", "ana"]),
+        drafts: { [id]: draft },
+      })
+    );
+    you = "ana";
+    await show(from(TASK));
+    expect(fields()).toHaveLength(2);
+    expect(focusing).not.toHaveBeenCalled();
+    // Back to what was on the card, and from there to the server.
+    await press("ui.dialogs.cancel");
+    expect(said()).toContain("Call Bia");
+    expect(said()).toContain(L("ui.toolApprovals.editedNow"));
+    await press("ui.conversation.approve");
+    expect(sent).toMatchObject([{ params: { texts: { title: "Call Bia" } } }]);
+
+    // In the fields too. What they don't say reads as the agent wrote it.
+    await away();
+    keepProposalDraft(id, draft);
+    await show(from(TASK));
+    await use();
+    expect(document.querySelector("strong")?.textContent).toBe("Call Ana");
+    expect(said()).toContain("- the price");
+  });
+
+  it("go once the proposal is decided, here or elsewhere", async () => {
+    await show(from(TASK));
+    await press("ui.toolApprovals.edit");
+    await typeIn(0, "Call Ana");
+    await use();
+    expect(proposalDraft(id)).toStrictEqual({ words: { title: "Call Ana" } });
+    await press("ui.conversation.approve");
+    expect(proposalDraft(id)).toStrictEqual({});
+
+    cards += 1;
+    id = `p${cards}`;
+    await show(from(TASK));
+    await press("ui.toolApprovals.edit");
+    await typeIn(0, "Call Bia");
+    expect(proposalDraft(id)).toMatchObject({ typed: { title: "Call Bia" } });
+    // On another device, and read with the conversation's other replies.
+    const reply: AgentReplyView = {
+      agentId: "a1",
+      conversationId: "c1",
+      createdAt: 1,
+      id: "r1",
+      proposal: from(TASK, "refused"),
+      requestId: "m1",
+      status: "done",
+    };
+    await act(async () => {
+      root.render(<ToolProposals replies={[reply]} />);
+      await Promise.resolve();
+    });
+    expect(proposalDraft(id)).toStrictEqual({});
   });
 
   it("wait on the card when the server refuses them", async () => {

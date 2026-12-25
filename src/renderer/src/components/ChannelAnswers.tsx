@@ -177,6 +177,9 @@ export const ChannelAnswersField = ({
           ? L("ui.channelAnswers.noAgents")
           : L("ui.channelAnswers.cost")}
       </span>
+      {value.answers === "auto" && (
+        <span className="hint">{L("ui.channelAnswers.autoAi")}</span>
+      )}
     </div>
   );
 };
