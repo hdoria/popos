@@ -129,21 +129,25 @@ describe("a page's event stream", () => {
     ['a phone app', { 'user-agent': 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
   ])('tells %s’s writer, once, when it leaves in the middle of a large write', async (_who, headers) => {
     const { stream, leave } = await line(headers, false)
-    let left = 0
-    // More than a socket takes while nobody reads, and nothing a compressor can shrink. Twice: Windows takes one
-    // write whole, however large, and makes the next one wait.
-    const large = `data: ${randomBytes(16 * 1024 * 1024).toString('base64')}\n\n`
-    stream.write(large)
-    stream.write(large, () => {
-      left += 1
-    })
-    await wait(300)
-    expect(left).toBe(0)
+    // Nothing a compressor can shrink. How much a system takes while nobody reads differs (Windows takes a whole
+    // write, however large), so it is written one at a time until one is held back.
+    const large = `data: ${randomBytes(8 * 1024 * 1024).toString('base64')}\n\n`
+    const writes: { told: number }[] = []
+    const untilHeld = async (): Promise<number> => {
+      const write = { told: 0 }
+      writes.push(write)
+      stream.write(large, () => {
+        write.told += 1
+      })
+      await wait(300)
+      return write.told > 0 && writes.length < 12 ? await untilHeld() : write.told
+    }
+    await expect(untilHeld()).resolves.toBe(0)
 
     leave()
-    await expect.poll(() => left, { timeout: 5000 }).toBe(1)
+    await expect.poll(() => writes.at(-1)?.told, { timeout: 5000 }).toBe(1)
     await wait(200)
-    expect(left).toBe(1)
+    expect(writes).toStrictEqual(writes.map(() => ({ told: 1 })))
   }, 15_000)
 
   it('opens nothing for a page that left while it was being signed in', () => {
