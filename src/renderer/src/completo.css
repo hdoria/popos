@@ -733,7 +733,17 @@ button.agent-hero__face {
 .agent-hero__sub > span {
   color: var(--text-3);
 }
-.agent-hero__body > .btn {
+/* What to do with it moves as one: beside who it is or, without room, all of it below. */
+.agent-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  max-width: 100%;
+}
+.agent-hero__actions:empty {
+  display: none;
+}
+.agent-hero__actions > .btn {
   flex: none;
   height: 38px;
   padding: 0 17px;
@@ -758,6 +768,13 @@ button.agent-hero__face {
   .agent-hero__who {
     padding-top: 0;
     flex-basis: 100%;
+  }
+  /* Two of them fill the row, or a row each when the words are long. */
+  .agent-hero__actions {
+    flex-basis: 100%;
+  }
+  .agent-hero__actions > .btn:not(:only-child) {
+    flex: 1 0 auto;
   }
   .agent-hero__look {
     margin: 0 12px 14px;

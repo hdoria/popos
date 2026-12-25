@@ -130,10 +130,11 @@ export function writeAgentFile(
 const UNSEEN =
   /(?!\t|\n|\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFC]/gu;
 const JOINED = /(?:\u200C|\u200D|\uFE0E|\uFE0F){3,}/gu;
-// What leaves a place empty: every space, the two signs drawn as nothing, and
-// what stays of the above. Many together, in a line or as lines of their own,
-// would leave what comes after them out of sight.
-const EMPTY = String.raw`(?:[\t\p{Zs}\u2800\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`;
+// What leaves a place empty: every space, the two signs drawn as nothing, what
+// Unicode gives to no character, and what stays of the above. Many together, in
+// a line or as lines of their own, would leave what comes after them out of
+// sight.
+const EMPTY = String.raw`(?:[\t\p{Zs}\p{Cn}\u2800\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`;
 const EMPTY_LINE = new RegExp(`^${EMPTY}+$`, "gmu");
 const LONG_GAP = new RegExp(`${EMPTY}{80,}`, "gu");
 export const seenText = (text: string): string =>
