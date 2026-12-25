@@ -19,4 +19,16 @@ struct AgentAccessTests {
         guard case .agentAccess(let access)? = Event.decode(json) else { Issue.record("not read as agent access"); return }
         #expect(access == AgentAccess(manage: true, answers: true))
     }
+
+    @Test func anAgentIsEditedBroughtBackOrLeftAlone() throws {
+        func offered(_ more: String, _ access: AgentAccess = AgentAccess(manage: true)) throws -> AgentAccess.Change? {
+            access.offers(try JSONDecoder().decode(Agent.self, from: Data(#"{"id":"a"\#(more)}"#.utf8)))
+        }
+        #expect(try offered("") == .edit)
+        #expect(try offered(#","archived":true"#) == .restore)
+        #expect(try offered(#","archived":true,"deleted":true"#) == nil)
+        #expect(try offered(#","kind":"tuca""#) == nil)
+        #expect(try offered("", AgentAccess()) == nil)
+        #expect(try offered(#","archived":true"#, AgentAccess()) == nil)
+    }
 }

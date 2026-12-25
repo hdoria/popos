@@ -1,9 +1,10 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Server } from '../../app/Servers'
 import { Refusal, Store } from '../../app/Store'
+import { AgentAccess } from '../AgentAccess'
 import { type AgentFields, agentFields, newAgent } from '../AgentForm'
 import { Link } from '../Link'
-import { type JSON, Snapshot } from '../Models'
+import { Agent, type JSON, Snapshot } from '../Models'
 import { Event } from '../Wire'
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
@@ -126,4 +127,14 @@ test('a draft goes with the model chosen for the agent', async () => {
     ['draftAgent', { job: 'responder clientes', ai: { provider: 'openai', model: 'gpt-6-luna' } }],
     ['draftAgent', { job: 'responder clientes' }],
   ])
+})
+
+test('an agent is edited, brought back, or left alone', () => {
+  const agent = (f: object) => Agent.decode({ id: 'a', ...f })
+  const access = new AgentAccess(true, true)
+  expect(access.offers(agent({}))).toBe('edit')
+  expect(access.offers(agent({ archived: true }))).toBe('restore')
+  expect(access.offers(agent({ archived: true, deleted: true }))).toBeNull()
+  expect(access.offers(agent({ kind: 'tuca' }))).toBeNull()
+  expect([agent({}), agent({ archived: true })].map((a) => new AgentAccess().offers(a))).toEqual([null, null])
 })

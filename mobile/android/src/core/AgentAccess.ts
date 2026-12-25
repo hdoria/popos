@@ -1,4 +1,4 @@
-import { type JSON, obj } from './Models'
+import { type Agent, type JSON, obj } from './Models'
 
 /**
  * What this person may do with agents, as the server says it (`postgres.agents`, and the
@@ -12,6 +12,15 @@ export class AgentAccess {
     /** An AI service answers here: a draft can be asked for. */
     readonly answers: boolean = false,
   ) {}
+
+  /**
+   * What this person may do to an agent from its page. The server doesn't edit an archived one: it
+   * only comes back, and one deleted for good doesn't even that.
+   */
+  offers(a: Agent): 'edit' | 'restore' | null {
+    if (!this.manage || a.deleted || a.kind === 'tuca') return null
+    return a.archived ? 'restore' : 'edit'
+  }
 
   static decode(json: JSON): AgentAccess {
     const o = obj(json)

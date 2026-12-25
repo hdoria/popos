@@ -986,6 +986,8 @@ export class Store {
   get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
   /** An AI service can write what a new agent does, from a few words. */
   get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
+  /** What may be done to this agent: its form, bringing it back, or nothing. */
+  offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
   editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
   /** Makes the agent and puts it in its channels: its id. Made, it stays, even when a channel doesn't take it. */
   async createAgent(f: AgentFields, handleTyped: boolean): Promise<string> {

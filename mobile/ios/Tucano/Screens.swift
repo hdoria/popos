@@ -466,12 +466,12 @@ struct AgentScreen: View {
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if store.managesAgents && !a.deleted {
+                if let change = store.offers(a) {
                     ToolbarItem(placement: .primaryAction) {
-                        if !a.archived {
+                        if change == .edit {
                             Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))
                         } else if store.serves("archiveAgent") {
-                            // Archiving is in the editor. The server doesn't edit an archived one: here it only comes back.
+                            // Archiving is in the editor.
                             Button { restoring = true } label: { Image(systemName: "arrow.uturn.backward") }.accessibilityLabel("Trazer de volta pro time")
                         }
                     }
@@ -484,7 +484,7 @@ struct AgentScreen: View {
             }
             .sheet(item: $routine) { RoutineEditor(existing: $0) }
             #if DEBUG
-            .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil { editing = true } }
+            .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil, store.offers(a) == .edit { editing = true } }
             #endif
         } else {
             // Removed while its page was open: said, and back.

@@ -387,6 +387,8 @@ final class Store {
     var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
     /// An AI service can write what a new agent does, from a few words.
     var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    /// What may be done to this agent: its form, bringing it back, or nothing.
+    func offers(_ a: Agent) -> AgentAccess.Change? { managesAgents ? agentAccess.offers(a) : nil }
     func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// Written by this phone's person.

@@ -7,5 +7,14 @@ public struct AgentAccess: Equatable, Sendable {
 
     public init(manage: Bool = false, answers: Bool = false) { self.manage = manage; self.answers = answers }
 
+    public enum Change: Equatable, Sendable { case edit, restore }
+
+    /// What this person may do to an agent from its page. The server doesn't edit an archived one: it
+    /// only comes back, and one deleted for good doesn't even that.
+    public func offers(_ a: Agent) -> Change? {
+        guard manage, !a.deleted, a.kind != "tuca" else { return nil }
+        return a.archived ? .restore : .edit
+    }
+
     init(_ json: JSON?) { self.init(manage: json?["manage"] == .bool(true), answers: json?["service"] == .string("available")) }
 }
