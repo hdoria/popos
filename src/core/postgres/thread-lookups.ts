@@ -17,8 +17,8 @@ type Hit = { root: Line; replies: Line[]; order: number }
 type Search = Extract<ReadCall, { name: 'search_threads' }>
 type Open = Extract<ReadCall, { name: 'read_thread' }>
 
-const allowed = (a: Asked) => !a.routine && (a.conversation.kind === 'dm' ||
-  (!a.conversation.pair && a.conversation.members.includes(a.agent.id)))
+const allowed = (a: Asked) => a.conversation.kind === 'dm' ||
+  (!a.conversation.pair && a.conversation.members.includes(a.agent.id))
 
 // The reply is for everyone in this conversation. For each side of the
 // thread, apply the most restrictive time and sequence boundaries of its

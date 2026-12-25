@@ -1,6 +1,7 @@
 // What signing in by email keeps under the server's own key (server.key, which
 // never enters the database or its dump): the codes, the counters' names, a
-// browser's proof that it signed in before, and the messages waiting to go.
+// browser's proof that it signed in before, and the messages waiting to go. The
+// key a device gets for its code or its invite comes from it too.
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 
 import { sealer } from "./sealing";

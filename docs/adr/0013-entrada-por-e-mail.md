@@ -26,7 +26,7 @@ Quem convida é avisado se o endereço já é de alguém da equipe. Isso conta a
 
 ## O código
 
-São 6 dígitos sorteados por `crypto.randomInt`. Vale 10 minutos, uma vez, e aceita 5 tentativas.
+São 6 dígitos sorteados por `crypto.randomInt`. Vale 10 minutos, abre um aparelho só e aceita 5 tentativas.
 
 O código só vale junto com um segredo de 256 bits que fica com quem pediu: num cookie do navegador, ou na memória do app. Quem lê o código por cima do ombro não o usa em outro lugar. O segredo muda a cada pedido e muda de novo quando o código é aceito e falta só dizer o nome. Assim, um segredo plantado no navegador de alguém não serve para entrar depois dela.
 
@@ -34,7 +34,23 @@ O código só vale junto com um segredo de 256 bits que fica com quem pediu: num
 
 O banco guarda o hash do segredo e um HMAC do código com a chave do servidor (`server.key`). Um hash simples de 6 dígitos se desfaz em segundos por quem tem uma cópia do banco.
 
-A chave do aparelho nasce na mesma transação que gasta o código e que confere se a pessoa pode entrar. Uma suspensão no meio do caminho ou termina antes, e o código não abre nada, ou vem depois, e leva a chave junto. A chave é feita pelo mesmo caminho dos links. Aparece em **Seus aparelhos** e pode ser desconectada.
+A chave do aparelho nasce na mesma transação que gasta o código e que confere se a pessoa pode entrar. Uma suspensão no meio do caminho ou termina antes, e o código não abre nada, ou vem depois, e leva a chave junto. Ela aparece em **Seus aparelhos**, como a dos links, e pode ser desconectada.
+
+## O mesmo envio duas vezes
+
+Quem clica duas vezes, ou segura Enter numa rede lenta, manda o mesmo formulário de novo, e o navegador abandona a primeira resposta, que trazia a chave. A pessoa já entrou, e a segunda resposta não pode ser uma recusa.
+
+- **O mesmo sim, até 10 segundos depois do que entrou, recebe a mesma chave.** Vale para o código de quem já tem conta e para o nome de quem aceita um convite, na página e no app. Nasce uma pessoa e um aparelho só, por mais vezes que o envio se repita. Na [conta da empresa](0014-entrada-pela-empresa.md#aceitar-um-convite), cada repetição ganha outra chave, até cinco, e quem passa disso segue para o provedor. Aqui não haveria para onde seguir.
+- **A chave não fica guardada para isso.** Ela sai, por HMAC com a chave do servidor, do segredo do pedido e do que foi dito: o código, ou o convite que a página mostrou. O banco só tem o hash dela, como o de todas. É a mesma ideia da mudança de um servidor para uma pasta (`src/server/folder-key.ts`).
+- **Só o mesmo sim serve:** o mesmo segredo e o mesmo código ou convite. E só enquanto aquela chave ainda abre: quem foi suspenso, removido, trocou de e-mail ou desconectou o aparelho nesse meio-tempo não entra. A resposta é a de sempre, a de um pedido que acabou, e não conta que alguém acabou de entrar.
+- **Um código errado nesses 10 segundos acaba com o pedido.** Sem isso, quem tivesse o segredo poderia tentar códigos sem limite até o prazo acabar.
+- **O pedido fica no banco por esse tempo, sem o código** nem a mensagem que o levava, e sai na limpeza dos que venceram. Se o relógio do servidor for acertado, os 10 segundos valem para os dois lados.
+- **Quando a primeira resposta chegou, mas a página ainda não trocou**, o navegador já tem a chave e já largou o pedido. O envio que vem sem pedido, de um navegador em que alguém já entrou, segue para o app, como na conta da empresa.
+- **Depois dos 10 segundos, repetir não abre nada.** Quem segura Enter por mais de 10 segundos sem que nenhuma resposta chegue volta à página do e-mail, lê que o código passou do prazo ou que o convite não vale mais, e entra com outro código.
+
+Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. A diferença é que os dois ficam com a mesma chave, e **Seus aparelhos** mostra um só: desconectá-lo tira os dois. Em `https`, outro site não consegue plantar esse cookie.
+
+O código de quem ainda vai aceitar um convite ficou de fora: ele troca o segredo do pedido por outro, e quem o envia duas vezes ainda pode precisar pedir um novo.
 
 ## Não dizer quem tem conta
 
@@ -64,7 +80,7 @@ Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está con
 | Convites por e-mail, por quem convida | 30 por hora, 100 por dia |
 | Códigos de entrada e convites que saem pelo servidor de e-mail | 3000 por hora |
 
-O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo sorteado, e o banco guarda o hash. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
+O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo que sai, por HMAC com a chave do servidor, da chave daquele aparelho, e o banco guarda o hash. Quem envia o mesmo código duas vezes recebe a mesma. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
 
 Passado o limite de convites por e-mail, o convite é criado do mesmo jeito, e a tela pede a quem convidou que mande o link.
 
@@ -83,7 +99,7 @@ Quem fala com o servidor é o processo principal. A página só desenha o que el
 O convite aceito também é o que o app mostrou. O servidor escreve qual foi junto do segredo do pedido, no campo `flow`, que todo app devolve como veio. Por isso a regra vale para os apps já instalados, sem nada novo no banco:
 
 - **O app desta versão** recebe o outro convite, mostra com o aviso e espera outro sim.
-- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
+- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. Um app desta versão num servidor anterior a ela também não mostra o papel, que só o servidor sabe dizer. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
 
 O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa do sistema e receber um sim. Um convite aberto assim ainda pede o nome antes de ser usado.
 

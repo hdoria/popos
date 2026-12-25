@@ -16,7 +16,8 @@ import type {
   RemoteTrack,
 } from "livekit-client";
 
-import type { DeviceKind, Wants } from "./call-devices";
+import { whyOff } from "./call-devices";
+import type { DeviceKind, Trouble, Wants } from "./call-devices";
 
 // What puts a camera in a <video> of the page, and takes it out.
 export interface Picture {
@@ -71,24 +72,45 @@ const SEATS = [
 const LOOK_MS = 2000;
 const LOOKS = 3;
 
+// What came so far: the bytes of someone's sound, and signs of life of the
+// connection it comes by, which has some even when nobody sends anything. No
+// `line`: none of the sound ever came, so nothing says what it would come by.
+interface Arrived {
+  line: number | undefined;
+  sound: number;
+}
+
 // `undefined`: the browser didn't say, which is no reason to doubt the sound.
-const bytesOf = async (
+const arrivedOf = async (
   track: RemoteTrack | undefined
-): Promise<number | undefined> => {
+): Promise<Arrived | undefined> => {
+  if (track === undefined) {
+    return { line: undefined, sound: 0 };
+  }
   let report: RTCStatsReport | undefined;
   try {
-    report = await track?.getRTCStatsReport();
+    report = await track.getRTCStatsReport();
   } catch {
     return undefined;
   }
-  let bytes = 0;
+  let sound = 0;
+  let signs: number | undefined;
   // oxlint-disable-next-line unicorn/no-array-for-each -- the browser's own report offers no typed iterator
   report?.forEach((one: Record<string, unknown>) => {
-    if (one.type === "inbound-rtp" && typeof one.bytesReceived === "number") {
-      bytes += one.bytesReceived;
+    const { bytesReceived: bytes, responsesReceived: answers, type } = one;
+    if (type === "inbound-rtp") {
+      sound += typeof bytes === "number" ? bytes : 0;
+    } else if (type === "transport" || type === "candidate-pair") {
+      // Firefox has only the second. The answers are to the browser's own knocks,
+      // every few seconds.
+      for (const sign of [bytes, answers]) {
+        if (typeof sign === "number") {
+          signs = (signs ?? 0) + sign;
+        }
+      }
     }
   });
-  return bytes;
+  return signs === undefined && sound > 0 ? undefined : { line: signs, sound };
 };
 
 const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
@@ -109,8 +131,8 @@ export async function openMedia(
   address: string,
   wants: Wants,
   hear: (news: MediaNews) => void,
-  // A device that was on stopped reaching the call, and was turned off.
-  dropped: (kind: DeviceKind) => void
+  // A device that was on was turned off, and not by the person.
+  dropped: (kind: DeviceKind, trouble: Trouble) => void
 ): Promise<Media> {
   setLogLevel(LogLevel.error);
   const room = new Room({
@@ -138,7 +160,7 @@ export async function openMedia(
     };
   };
   // What had arrived of each one's sound, and for how many looks it is the same.
-  const sound = new Map<string, { bytes: number; still: number }>();
+  const sound = new Map<string, Arrived & { still: number }>();
   const unheard = (identity: string): boolean =>
     (sound.get(identity)?.still ?? 0) >= LOOKS;
   // Whoever has the microphone on, while this page has a line to hear them by.
@@ -202,21 +224,24 @@ export async function openMedia(
     const looked = await Promise.all(
       speakers().map(async (one) => {
         const heard = one.getTrackPublication(Track.Source.Microphone);
-        return [one.identity, await bytesOf(heard?.track)] as const;
+        return [one.identity, await arrivedOf(heard?.track)] as const;
       })
     );
     busy = false;
     if (left) {
       return;
     }
-    for (const [identity, bytes] of looked) {
+    for (const [identity, arrived] of looked) {
       const last = sound.get(identity);
-      if (bytes === undefined) {
+      if (arrived === undefined) {
         sound.delete(identity);
-      } else {
-        const still = last?.bytes === bytes ? last.still + 1 : 0;
-        sound.set(identity, { bytes, still });
+      } else if (last?.sound !== arrived.sound) {
+        sound.set(identity, { ...arrived, still: 0 });
+      } else if (arrived.line === undefined || last.line !== arrived.line) {
+        sound.set(identity, { ...arrived, still: last.still + 1 });
       }
+      // Nothing at all came in: it is this page's own line, long before LiveKit
+      // says so, and it tells nothing of them.
     }
     tell();
   };
@@ -275,7 +300,7 @@ export async function openMedia(
         track.stop();
         tell();
         if (!track.isMuted) {
-          dropped(kind);
+          dropped(kind, "unsent");
         }
       } else if (kind === "camera" && track.isMuted) {
         // Turned off while LiveKit opened it: it did, light and all.
@@ -296,6 +321,26 @@ export async function openMedia(
       void me.unpublishTrack(track, true);
     }
   });
+  // LiveKit mutes a device that ended, unplugged or no longer allowed, once it
+  // finds no other to use, and doesn't say why.
+  const muting = new Set<DeviceKind>();
+  const ended = async (kind: DeviceKind): Promise<void> => {
+    if (muting.has(kind)) {
+      return;
+    }
+    const trouble = await whyOff(kind);
+    if (!left && own.get(kind)?.isMuted === true) {
+      dropped(kind, trouble);
+    }
+  };
+  const turnOff = async (kind: DeviceKind): Promise<void> => {
+    muting.add(kind);
+    try {
+      await own.get(kind)?.mute();
+    } finally {
+      muting.delete(kind);
+    }
+  };
   const publish = async (
     kind: DeviceKind,
     track: LocalTrack
@@ -305,6 +350,9 @@ export async function openMedia(
     // among them.
     track.on(TrackEvent.Restarted, () => {
       void check(kind);
+    });
+    track.on(TrackEvent.Muted, () => {
+      void ended(kind);
     });
     if (left) {
       track.stop();
@@ -350,7 +398,7 @@ export async function openMedia(
     },
     turn: async (kind, on) => {
       await inTurn(kind, async () => {
-        await (on ? turnOn(kind) : own.get(kind)?.mute());
+        await (on ? turnOn(kind) : turnOff(kind));
       });
       tell();
     },
