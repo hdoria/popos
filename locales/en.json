@@ -3770,6 +3770,7 @@
   "shared.toolApprovals.noRoutine": "No routine was created.",
   "shared.toolApprovals.noServiceAction": "Nothing was changed in the connected service.",
   "shared.toolApprovals.noTask": "No to-do was created.",
+  "shared.toolApprovals.notMadeBlocked": "This service isn’t one of the destinations your team allows. An owner or administrator can add it in Allowed destinations.",
   "shared.toolApprovals.notMadeCut": "My answer reached its size limit before I finished. Ask me again, in a message just for it.",
   "shared.toolApprovals.notMadeHere": "I can’t do that for you in this conversation.",
   "shared.toolApprovals.notMadeTogether": "I can only propose one thing at a time, on its own. Ask me for each one in a message just for it.",
