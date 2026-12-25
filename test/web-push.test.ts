@@ -136,6 +136,17 @@ describe("who this server says it is", () => {
     });
   });
 
+  // Apple's service refuses `localhost`, and takes a note without an address.
+  it("gives no address when only this machine answers there", () => {
+    const me = new PushIdentity(Buffer.alloc(32, 7), "one", undefined);
+    const note = me.authorization("https://web.push.apple.com/Qx", 0);
+    const [, claims = ""] = note.split(".");
+    expect(JSON.parse(bytes(claims).toString("utf-8"))).toStrictEqual({
+      aud: "https://web.push.apple.com",
+      exp: 12 * 60 * 60,
+    });
+  });
+
   it("names a topic that gives nothing away", () => {
     const topic = identity().topic(ENDPOINT, "mention:c-1");
     expect(topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/u);

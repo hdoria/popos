@@ -40,7 +40,8 @@ export function startPush(
     key: Buffer;
     // What reaches the push services: only a test has another.
     request?: typeof fetch;
-    site: string;
+    // The address people open, when it isn't this machine's alone.
+    site: string | undefined;
   }
 ): Push {
   const identity = new PushIdentity(o.key, o.installationId, o.site);

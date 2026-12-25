@@ -17,6 +17,7 @@ O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas pri
 - Nos navegadores com Web Push, no computador e no Android: Chrome, Edge, Brave, Opera, Samsung Internet e Firefox. O Safari, no Mac.
 - No iPhone e no iPad, só depois de pôr a página na Tela de Início, que é uma regra da Apple. O cartão explica como.
 - Só com o endereço em HTTPS. `localhost` também serve, para testar.
+- A Apple recusa o aviso de um servidor cujo `TUCANO_URL` tem nome só da rede interna, como `https://chat.internal`: o Safari não é avisado.
 - O app de mesa ainda não mostra o cartão nem estes avisos.
 
 Não é preciso conta, chave nem variável nova. O servidor precisa alcançar por HTTPS o serviço de avisos de cada navegador: `fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.notify.windows.com` e `*.push.apple.com`.
@@ -26,6 +27,8 @@ Não é preciso conta, chave nem variável nova. O servidor precisa alcançar po
 O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "Mencionaram você", por exemplo. Nunca diz quem escreveu, em que canal nem o que escreveu, porque a tela bloqueada é de quem passar por ela.
 
 O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, para um tomar o lugar do outro, mas não qual é a conversa.
+
+A cada envio, o servidor diz ao serviço o endereço dele, o de `TUCANO_URL`, para quem cuida do serviço saber de quem é. Sem `TUCANO_URL`, ou com um endereço que só a própria máquina atende, não diz nenhum.
 
 A chave com que o servidor se identifica (RFC 8292) sai da chave do próprio servidor, `server.key`. Ela é a mesma depois de reiniciar ou de restaurar uma cópia. Se a `server.key` for trocada, cada aparelho se inscreve de novo sozinho, na próxima vez que abrir o app.
 
