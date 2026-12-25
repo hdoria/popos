@@ -139,6 +139,26 @@ describe(turns, () => {
     expect(held.order).toStrictEqual(["ana", "bia"]);
   });
 
+  it("says whether a person has someone in line", async () => {
+    const some = turns(1);
+    const one = line(some);
+    one.ask("ana");
+    await settle();
+    // Ana's is being done, not waiting.
+    expect(some.waits("ana")).toBeFalsy();
+
+    one.ask("ana");
+    one.ask("bia");
+    await settle();
+    expect(some.waits("ana")).toBeTruthy();
+    expect(some.waits("bia")).toBeTruthy();
+    expect(some.waits("caio")).toBeFalsy();
+
+    await one.give("ana");
+    await one.give("bia");
+    expect(some.waits("ana")).toBeFalsy();
+  });
+
   it("holds back only the person it is told to, who keeps their place", async () => {
     const heldBack = new Set(["ana"]);
     const some = turns(1, (who) => !heldBack.has(who));

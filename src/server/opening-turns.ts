@@ -12,6 +12,8 @@ export interface Turns {
   // twice counts once. A turn kept longer than `limitMs` is given back for its
   // holder, so work that never ends cannot stop the line.
   take: (who: string, limitMs: number) => Promise<() => void>;
+  // Whether this person has someone in line.
+  waits: (who: string) => boolean;
   // What `open` looks at changed: turns it held back may start now.
   wake: () => void;
 }
@@ -79,6 +81,7 @@ export const turns = (
       limit.unref();
       return give;
     },
+    waits: (who) => lines.has(who),
     wake: start,
   };
 };

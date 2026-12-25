@@ -77,6 +77,8 @@ import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted, seesAgent } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
+import { mayOpen, OPENING_ROOM, stallFor } from './opening-room'
+import type { Room } from './opening-room'
 import { turns } from './opening-turns'
 import type { Turns } from './opening-turns'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
@@ -181,20 +183,6 @@ const OPENINGS_AT_ONCE = 2
 // if it can: a read the database never answers must not stop everyone else. About as long as a page waits for an
 // opening on its way: it starts over at its third beat, 50 to 75 s later.
 const OPENING_TURN_MS = 60_000
-// How many bytes all lines together may have ready and not yet sent before no new opening is read. A turn ends once
-// its opening is compressed, whether or not the page took a byte, so this is what bounds the memory of openings on
-// their way to slow pages. One person's lines may hold an eighth of it: past that, that person's next opening waits
-// for some of theirs to leave, and everyone else's goes on.
-const UNSENT_CEILING = 128 * 1024 * 1024
-const UNSENT_SHARES = 8
-// How long a line may have bytes to send with none leaving before it is ended: a page that stopped taking them
-// (asleep, gone without closing) would hold them for as long as its line stays. The system takes bytes for a slow
-// connection in bursts, measured 15 s apart at 1 Mbit/s and 69 s apart at 160 kbit/s: a page on a slower one than
-// that may be ended and come back.
-const STALL_MS = 90_000
-// The same while the unsent bytes are at their ceiling and everyone's next opening waits on them: the lines that
-// take nothing are ended sooner, at the cost of a page slower than 1 Mbit/s, which may be ended then too.
-const STALL_FULL_MS = 20_000
 
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
@@ -216,7 +204,8 @@ export class PostgresChatPages {
   // them may let the next opening start.
   private unsent = 0
   private readonly unsentOf = new Map<string, number>()
-  private readonly ceiling: number
+  // How many of them there may be before an opening waits, and how long a line may keep some (opening-room.ts).
+  private readonly room: Room
   private readonly methods = new Map<Method, PostgresMethod>()
   // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
@@ -239,10 +228,10 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; ceiling?: number } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; room?: Partial<Room> } }
   ) {
-    this.ceiling = o.openings?.ceiling ?? UNSENT_CEILING
-    this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => this.unsent < this.ceiling && (this.unsentOf.get(who) ?? 0) < this.ceiling / UNSENT_SHARES)
+    this.room = { ...OPENING_ROOM, ...o.openings?.room }
+    this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
@@ -609,7 +598,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes) }, stallMs: () => (this.unsent >= this.ceiling ? STALL_FULL_MS : STALL_MS) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes) }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.

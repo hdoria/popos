@@ -2,6 +2,7 @@
 // a time, one person after another, through signed-in pages. Real PostgreSQL
 // in Docker: only with POSTGRES_PROOF=1.
 
+import { randomBytes } from "node:crypto";
 /* oxlint-disable no-await-in-loop -- one scenario's steps go in order */
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -15,6 +16,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import type { Room } from "../src/server/opening-room";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { L } from "../src/shared/lang";
@@ -59,7 +61,17 @@ const dora: Person = {
   name: "Dora",
   role: "member",
 };
-const PEOPLE = new Map([owner, member, caio, dora].map((p) => [p.id, p]));
+// Whoever has a large opening: a closed channel of theirs alone holds it.
+const eva: Person = {
+  about: "",
+  id: "person-eva",
+  name: "Eva",
+  role: "member",
+};
+const PEOPLE = new Map([owner, member, caio, dora, eva].map((p) => [p.id, p]));
+const MB = 1024 * 1024;
+// A phone app's line: its answers go as they are, with no compression.
+const PHONE = "Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0";
 
 // What a call was answered: "answered", or the words of its refusal.
 const said = async (call: Promise<unknown>): Promise<string> => {
@@ -97,7 +109,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       openings: {
         atOnce?: number;
         beatMs?: number;
-        ceiling?: number;
+        room?: Partial<Room>;
         turnMs?: number;
       } = {}
     ) => {
@@ -164,12 +176,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             signal: gone.signal,
           });
           let heard = "";
+          let taken = 0;
           const read = async (): Promise<void> => {
             try {
               for await (const part of answer.body?.pipeThrough(
                 new TextDecoderStream()
               ) ?? []) {
-                heard += part;
+                taken += part.length;
+                // A large answer is only counted: its text is not looked at.
+                if (heard.length < MB) {
+                  heard += part;
+                }
               }
             } catch {
               // Closed by the test.
@@ -183,9 +200,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
               await ask(id, who);
             },
             heard: () => heard,
+            // How much it was sent so far, in characters.
+            taken: () => taken,
           };
         },
         logged: () => logged,
+        // A phone app's line that takes its hello and nothing after it, and
+        // asks for its opening. What it is sent stays with the server.
+        sleeper: async (who: Person) => {
+          const gone = new AbortController();
+          one.lines.push(gone);
+          const answer = await fetch(`${base}/events`, {
+            headers: { origin: base, "user-agent": PHONE, "x-person": who.id },
+            signal: gone.signal,
+          });
+          const reader = answer.body?.getReader();
+          const first = await reader?.read();
+          const hello = new TextDecoder().decode(first?.value);
+          const id = /^data: (?<id>.*)$/mu.exec(hello)?.groups?.id ?? "";
+          await ask(id, who);
+          return {
+            leave: (): void => {
+              gone.abort();
+            },
+          };
+        },
         // `late`: its opening not asked for yet.
         page: async (who: Person, late = false): Promise<Page> => {
           const page = await openPage(base, { "x-person": who.id }, late);
@@ -256,6 +295,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 1), ($3, $4, 'member', 2)",
         [caio.id, caio.name, dora.id, dora.name]
       );
+      // An opening of about 24 MB that hardly compresses, for one person.
+      const now = Date.now();
+      await sql.query(
+        "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 3)",
+        [eva.id, eva.name]
+      );
+      await sql.query(
+        "INSERT INTO conversations (id, kind, name, closed, created_by, created_at) VALUES ('conversation-large', 'channel', 'large', true, $1, $2)",
+        [eva.id, now]
+      );
+      await sql.query(
+        "INSERT INTO conversation_people (conversation_id, person_id, joined_at) VALUES ('conversation-large', $1, $2)",
+        [eva.id, now]
+      );
+      for (let n = 0; n < 8; n += 1) {
+        await sql.query(
+          "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, 'conversation-large', 'person', $2, $3, $4)",
+          [
+            `message-large-${n}`,
+            eva.id,
+            randomBytes(2.25 * MB).toString("base64"),
+            now + n,
+          ]
+        );
+      }
     }, 300_000);
 
     afterEach(async () => {
@@ -329,14 +393,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await Promise.all(asked);
     }, 60_000);
 
-    it("starts no opening while the bytes not yet sent are at their ceiling", async () => {
-      // A ceiling of nothing: whatever is unsent is already at it.
-      const s = await server({ ceiling: 0 });
+    it("starts no opening at the hard limit of bytes not yet sent", async () => {
+      // A limit of nothing: whatever is unsent is already at it.
+      const s = await server({ room: { hardBytes: 0 } });
       await hold();
       const page = await s.page(owner, true);
       await s.ask(page, owner);
       await expect(mostRead()).resolves.toBe(0);
     }, 60_000);
+
+    it("keeps its turn until an opening is ready and counted, and reads nobody's at the hard limit", async () => {
+      // One at a time: the second is looked at when the first gives its turn back.
+      const s = await server({
+        atOnce: 1,
+        room: { hardBytes: 10 * MB, softBytes: 1024 * MB },
+      });
+      const asleep = await s.sleeper(eva);
+      const page = await s.page(dora, true);
+      const waiting = said(page.call<Snapshot>("snapshot", {}));
+      // Eva's opening stays with the server, over the limit: Dora's waits,
+      // though she has nothing unsent.
+      await expect(
+        Promise.race([waiting, wait(4000).then(() => "still waiting")])
+      ).resolves.toBe("still waiting");
+
+      asleep.leave();
+      await expect(waiting).resolves.toBe("answered");
+    }, 180_000);
+
+    it("makes a person with more than their share unsent wait, and nobody else", async () => {
+      // Half the soft ceiling is 12 MB and a share of it 3 MB: Eva's sleeping
+      // line holds more than both, under the ceiling itself.
+      const s = await server({
+        atOnce: 1,
+        room: { hardBytes: 1024 * MB, softBytes: 24 * MB },
+      });
+      const asleep = await s.sleeper(eva);
+      const hers = await s.line(eva);
+      await hers.ask();
+      const other = await s.page(dora, true);
+      const opening = await other.call<Snapshot>("snapshot", {});
+      expect(opening.you).toBe(dora.id);
+      await wait(4000);
+      expect(hers.taken()).toBeLessThan(MB);
+
+      asleep.leave();
+      await waitFor("her own opening", () => hers.taken() > 20 * MB, 150_000);
+    }, 180_000);
+
+    it("ends a sleeping line sooner when its own person's next opening waits on it", async () => {
+      // Left alone the sleeping line would stay ten minutes.
+      const s = await server({
+        atOnce: 1,
+        room: {
+          hardBytes: 1024 * MB,
+          softBytes: 24 * MB,
+          stallHeldMs: 200,
+          stallMs: 600_000,
+        },
+      });
+      await s.sleeper(eva);
+      const hers = await s.line(eva);
+      await hers.ask();
+      // Nobody leaves: the line that takes nothing is ended, and hers follows.
+      await waitFor("her own opening", () => hers.taken() > 20 * MB, 150_000);
+      expect(hers.taken()).toBeGreaterThan(20 * MB);
+    }, 180_000);
 
     it("reads one opening at a time for one person, whatever is free", async () => {
       const s = await server({ atOnce: 2 });
