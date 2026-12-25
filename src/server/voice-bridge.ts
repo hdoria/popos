@@ -19,6 +19,9 @@ const HEADERS = {
 };
 const BODY_MS = 10_000;
 const BODY_BYTES = 1_000_000;
+// Of one request, whatever its events: each is written while nobody may change
+// who may do what here.
+const LINES = 200;
 
 const STATUS: Record<VoiceRefusalCode, number> = {
   "call.agent_not_in": 403,
@@ -53,7 +56,9 @@ function text(from: Fields, field: string, most: number, least = 1): string {
   if (
     typeof value !== "string" ||
     value.length > most ||
-    value.length < least
+    value.length < least ||
+    // PostgreSQL stores none, and one would lose everything sent with it.
+    value.includes("\0")
   ) {
     throw new ShapeError(field);
   }
@@ -100,14 +105,19 @@ function turnOf(message: Fields): ReplyTurn {
 // has a use for: whoever is in a call is known here from its own door.
 function linesOf(body: Fields): Map<string, SpokenLine[]> {
   const said = new Map<string, SpokenLine[]>();
+  let count = 0;
   for (const event of list(body, "events", 200)) {
     if (event.type === "utterances") {
       const callId = id(event, "callId");
-      const lines = list(event, "items", 200).map((item) => ({
+      const lines = list(event, "items", LINES).map((item) => ({
         speaker: text(item, "speaker", 80),
         startMs: whole(item, "startMs", 0, 2 ** 31 - 1),
         text: text(item, "text", 4000, 0),
       }));
+      count += lines.length;
+      if (count > LINES) {
+        throw new ShapeError("items");
+      }
       said.set(callId, [...(said.get(callId) ?? []), ...lines]);
     }
   }

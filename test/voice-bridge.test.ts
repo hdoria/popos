@@ -119,6 +119,30 @@ describe("the door of the voice service", () => {
         ],
       },
     ],
+    // However they are split between events.
+    [
+      "/events",
+      {
+        events: Array.from({ length: 3 }, (_, i) => ({
+          callId: `call-${i}`,
+          items: Array.from({ length: 67 }, () => LINE),
+          type: "utterances",
+        })),
+      },
+    ],
+    [
+      "/events",
+      {
+        events: [
+          {
+            callId: "call-1",
+            items: [LINE, { ...LINE, text: "O\0i" }],
+            type: "utterances",
+          },
+        ],
+      },
+    ],
+    ["/events", { events: [], more: "x".repeat(1_000_001) }],
     ["/reply", { ...ASKED, messages: [] }],
     ["/reply", { ...ASKED, messages: [{ content: "x", role: "system" }] }],
     ["/reply", { ...ASKED, maxTokens: 301 }],
