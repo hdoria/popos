@@ -1,7 +1,8 @@
 // Signing in with the company's account (docs/adr/0014), against a real
 // PostgreSQL and an identity provider of the tests' own: who may connect it, who
-// each account lets in and what ends that. How the provider is spoken with is
-// test/oidc-provider.test.ts; the pages are test/postgres-company-web.test.ts.
+// each account lets in and what ends that. Who comes in by an invite is
+// test/postgres-company-invites.test.ts, how the provider is spoken with is
+// test/oidc-provider.test.ts, and the pages are test/postgres-company-web.test.ts.
 // They start PostgreSQL in Docker, so they run only with POSTGRES_PROOF=1.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
@@ -64,6 +65,7 @@ const open = (key = serverKey, installation = alpha): PostgresCompanySignIn => {
   const internal = [provider.issuer];
   return new PostgresCompanySignIn(pool, {
     callback: CALLBACK,
+    people,
     providers: new OidcProviders({
       fetch: remoteFetch({ internal, maxBytes: 100_000 }),
       internal,
@@ -336,6 +338,7 @@ describe.skipIf(!PROOF)("signing in with the company's account", () => {
           const reach = open();
           company = new PostgresCompanySignIn(pool, {
             callback: CALLBACK,
+            people,
             providers: new OidcProviders({
               fetch: remoteFetch({
                 internal: [provider.issuer, other.issuer],

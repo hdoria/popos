@@ -476,6 +476,14 @@ describe("an agent's page", () => {
     expect(released).toStrictEqual([{ id: "a1" }]);
   });
 
+  it("lists only the folders and skills that name it while it is in test", async () => {
+    desk = { testing: true };
+    await open("ferramentas");
+    expect(rowsOf(L("ui.hubs.documents"))).toStrictEqual(["Folder contracts"]);
+    await open("canais");
+    expect(rowsOf("Skills")).toStrictEqual(["Skill mine"]);
+  });
+
   it("offers the release over its conversation, only to who manages agents", async () => {
     await over(root, {});
     expect(text()).not.toContain(L("ui.agentTest.badge"));
