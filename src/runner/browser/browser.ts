@@ -687,17 +687,13 @@ export class Browser {
     const before = await focused(tab);
     this.#follow(before);
     if (input.kind === "text") {
-      let after: Focused = { place: "", secret: true, value: "" };
+      let after: Focused | undefined;
       try {
         await write(tab, input.text);
         // The page may have moved to a password field in between.
         after = await focused(tab);
       } finally {
-        // Given back halfway, it may be on the page all the same.
-        if (before.secret || after.secret) {
-          this.#secrets.typed(input.text);
-          this.#shown(after);
-        }
+        this.#typed(input.text, before, after);
       }
     } else if (input.kind === "scroll") {
       await scroll(tab, input, input.down);
@@ -719,18 +715,21 @@ export class Browser {
       await press(tab, key);
       after = await focused(tab);
     } finally {
-      // Given back halfway, it may have got there all the same.
       if (key === "backspace") {
         this.#secrets.erased(after === undefined);
-      } else if (
-        key === "space" &&
-        (before.secret || after?.secret !== false)
-      ) {
-        this.#secrets.typed(" ");
       }
-      if (after) {
-        this.#shown(after);
-      }
+      this.#typed(key === "space" ? " " : "", before, after);
+    }
+  }
+
+  // Without a look after it, it failed or was given back halfway, and may have
+  // got there all the same.
+  #typed(words: string, before: Focused, after?: Focused): void {
+    if (words !== "" && (before.secret || after?.secret !== false)) {
+      this.#secrets.typed(words, after === undefined);
+    }
+    if (after) {
+      this.#shown(after);
     }
   }
 

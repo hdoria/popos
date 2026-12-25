@@ -760,6 +760,61 @@ describe("what a person types while the page moves on", () => {
     30_000
   );
 
+  // It failed, they go on typing, and the field never tells what it holds.
+  it.each([
+    { failed: { key: "space", kind: "key" }, landed: "hun ter", typed: "hun" },
+    { failed: { kind: "text", text: "X" }, landed: "hunXter", typed: "hun" },
+    {
+      failed: { key: "backspace", kind: "key" },
+      landed: "hunter",
+      not: "hunXter",
+      typed: "hunX",
+    },
+  ] as const)(
+    "is hidden whether or not what failed got there: $failed",
+    async ({ failed, landed, typed, ...rest }) => {
+      const missed = "not" in rest ? rest.not : "hunter";
+      const typedNow = (params: Record<string, unknown>): boolean =>
+        failed.kind === "key" || text(params.text) === failed.text;
+      const { from, say, to } = chromeThat(({ method, params }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        }
+        const input =
+          failed.kind === "key" ? "Input.dispatchKeyEvent" : "Input.insertText";
+        if (method === input && typedNow(params)) {
+          return { error: {} };
+        }
+        const page = {
+          [FOCUSED]: password,
+          [LOOK]: { title: `${landed}, ${missed}` },
+        };
+        const results: Record<string, Record<string, unknown>> = {
+          "Runtime.evaluate": {
+            result: { value: page[text(params.expression)] ?? "complete" },
+          },
+          "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+        };
+        return { result: results[method] ?? {} };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      await browser.take(1);
+      await expect(
+        browser.input(1, [{ kind: "text", text: typed }, failed])
+      ).rejects.toMatchObject({ code: "failed" });
+      await browser.input(1, [{ kind: "text", text: "ter" }]);
+      const view = await browser.handBack(2);
+      expect(view.title).toBe("••••, ••••");
+    },
+    30_000
+  );
+
   it("is hidden when it went into a password field after all", async () => {
     const title = await typedInto(
       [plain, plain, password],
