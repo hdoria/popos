@@ -3,6 +3,7 @@
 // Two ways to see them: the week (the default), where every run sits at its own hour, and a light
 // list that starts with what needs me.
 import { L, locale } from '../../../shared/lang'
+import { noNewsPhrase } from '../../../shared/routine-news'
 import type { BoardReplyProgress } from '../../../shared/agents'
 import { nodeOf } from '../../../shared/node-link'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -524,15 +525,17 @@ function runsOf(messages: Message[], routines: Routine[], replies?: BoardReplyPr
     if (pg && (!r || r.trigger)) return
     const progress = replies?.find((p) => p.requestId === ask.id)
     let reply: Message | undefined
-    for (let j = i + 1; j < messages.length && !reply; j++) {
+    // One with nothing new left no reply: what comes in its thread later answers someone else.
+    for (let j = i + 1; j < messages.length && !reply && ask.noNews !== true; j++) {
       const m = messages[j]!
       // A server reply belongs to the request's thread. The next line by the same agent can be unrelated.
       if (m.author.kind === 'agent' && (pg ? m.threadId === ask.id && (!progress?.answerId || progress.answerId === m.id) : !r || m.author.id === r.agentId)) reply = m
     }
     const agentId = r?.agentId ?? (reply?.author.kind === 'agent' ? reply.author.id : undefined)
     if (!agentId) return
-    const status = progress ? progressStatus[progress.status] : reply?.run?.status
-    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply })
+    const replied = progress ? progressStatus[progress.status] : reply?.run?.status
+    const status = ask.noNews === true ? 'done' : replied
+    out.push({ key: ask.id, routine: r, name: r?.name ?? ask.routine?.name ?? L('ui.routines.routine'), agentId, at: calendarAt(ask.at), conversationId: ask.conversationId, status, replyId: reply?.id, reply, ...(ask.noNews === true ? { noNews: true as const } : {}) })
   })
   return out
 }
@@ -556,8 +559,16 @@ function planned(routines: Routine[], week: number, now: number): Occ[] {
   return out
 }
 
+// How a run that happened went, in words.
+const wentWords = (o: Occ): string | undefined => {
+  if (o.noNews === true) {
+    return noNewsPhrase()
+  }
+  return o.status && LAST()[o.status]?.label
+}
+
 // A run's state in words, for a tick's or a block's tooltip.
-const statusWords = (o: Occ): string => (o.upcoming ? (isOff(o) ? L('ui.routines.off') : L('ui.routines.willRun')) : (o.status && LAST()[o.status]?.label) || '')
+const statusWords = (o: Occ): string => (o.upcoming ? (isOff(o) ? L('ui.routines.off') : L('ui.routines.willRun')) : wentWords(o) ?? '')
 
 function Calendar({
   days,
@@ -992,9 +1003,12 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
   const live = occ.status === 'working' || history.at(-1)?.status === 'working'
   const where = access.pg && (!conv || conv.archived) ? L('ui.board.channelUnavailable') : conv?.kind === 'channel' ? `#${conv.name}` : 'DM'
   const status = occ.status ? LAST()[occ.status] : undefined
+  const went = wentWords(occ)
   const happened = !occ.upcoming && occ.at > 0
   const now = calendarNow()
   const go = (o: Occ): void => (onClose(), openRun(o))
+  const seeRun = occ.noNews === true ? L('ui.routines.openTheConversation') : L('ui.routines.seeTheReply')
+  const seeWords = happened ? seeRun : L('ui.routines.seeTheLastOne')
 
   return (
     <div ref={ref} className="cal-pop" style={pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden', left: 0, top: 0 }}>
@@ -1014,7 +1028,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
         {happened ? (
           <span>
             {L('ui.routines.ran')} {when(occ.at, now)}
-            {status && <span className={`cal-pop__status ${status.tone}`}> · {status.label}</span>}
+            {status && <span className={`cal-pop__status ${status.tone}`}> · {went}</span>}
           </span>
         ) : occ.upcoming ? (
           <span>{isOff(occ) ? L('ui.routines.offWouldRun') : L('ui.routines.willRun2')} {when(occ.at, now)}</span>
@@ -1043,7 +1057,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
             <button
               key={h.key}
               className={h.status === 'working' ? 'is-live' : h.status && WAITS.has(h.status) ? 'is-wait' : h.status && OK_STATUSES.has(h.status) ? 'is-ok' : h.status ? 'is-bad' : ''}
-              title={`${when(h.at, now)}${h.status && LAST()[h.status] ? ` · ${LAST()[h.status]!.label}` : ''}`}
+              title={`${when(h.at, now)}${wentWords(h) ? ` · ${wentWords(h)}` : ''}`}
               onClick={() => go(h)}
             />
           ))}
@@ -1071,7 +1085,7 @@ function Popover({ access, runs, occ, rect, onClose, onEdit, onDuplicate }: { ac
             )}
             {(happened || history.length > 0) && (
               <button className="btn btn--sm" onClick={() => go(happened ? occ : history.at(-1)!)}>
-                {happened ? L('ui.routines.seeTheReply') : L('ui.routines.seeTheLastOne')}
+                {seeWords}
               </button>
             )}
             <span className="grow" />

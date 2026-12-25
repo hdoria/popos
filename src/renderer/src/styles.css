@@ -6239,6 +6239,11 @@ table.csv th {
 .msg--routine .md {
   color: var(--text-2);
 }
+.msg__no-news {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 13px;
+}
 .routine-examples {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
