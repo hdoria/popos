@@ -122,7 +122,14 @@ Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir um
 - **Uma execução não herda o acesso nem as leituras de outra.** O acesso é lido de novo em cada uma, antes de cada leitura e antes de publicar.
 - **O resto é igual a qualquer resposta:** uma fonte, os mesmos limites e, num canal, só enquanto todos os que o leem veem o agente.
 
-Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-vazamento), com uma diferença: a rotina se repete sem ninguém olhando. Um texto malicioso num chamado pode convencer o modelo a pôr parte do que recebeu nos argumentos da leitura seguinte, até 2.000 caracteres, para o mesmo serviço. Numa conversa particular, a rotina leva só o próprio pedido, sem notas, resumo nem mensagens anteriores. Num canal, leva também as mensagens recentes que quem a roda pode ler, com as respostas que o agente já publicou ali. Assim, o que uma execução leu num serviço e publicou pode ir, na execução seguinte, nos argumentos para outro, como já acontece entre duas perguntas. Cada leitura fica no histórico da equipe, no nome dessa pessoa.
+Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-vazamento), com uma diferença: a rotina se repete sem ninguém olhando. Um texto malicioso num chamado pode agir de dois jeitos:
+
+- **Nas leituras seguintes da mesma execução.** Ele pode convencer o modelo a pôr nos argumentos, para o mesmo serviço, parte do que a execução recebeu: as instruções do agente, o pedido da rotina, o que o serviço já respondeu e, num canal, as mensagens recentes que quem a roda pode ler. O limite de 2.000 caracteres é de cada leitura. Uma execução faz até 12, então podem sair perto de 24.000.
+- **Na mensagem publicada.** Ele influencia o que o agente escreve, com os links que estiverem ali, e quem lê pode não saber de onde aquilo veio.
+
+**O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte ainda pode procurar aquela conversa, como qualquer [conversa antiga](../postgres-agents.md#looking-up-an-earlier-thread), mas aí não lê serviço nenhum.
+
+**Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
 
 ## Perda de acesso
 
@@ -132,7 +139,7 @@ O pedido guarda quando o agente recebeu o acesso. Tirar e devolver o acesso ence
 
 ## O histórico
 
-Cada leitura que saiu e cada decisão ficam no histórico da equipe, com quem pediu, o agente, o serviço, a ferramenta e o resultado. Argumentos e respostas não entram. O dono e os administradores veem que alguém usou um serviço numa conversa particular, mas não o que foi dito. Os argumentos de um pedido ficam no banco, junto dele, e só quem pediu os lê.
+Cada leitura que saiu e cada decisão ficam no histórico da equipe, com quem pediu, o agente, o serviço, a ferramenta e o resultado. Numa rotina ninguém pediu na hora: a entrada diz que foi uma rotina, no nome da pessoa por quem ela rodou. Argumentos e respostas não entram. O dono e os administradores veem que alguém usou um serviço numa conversa particular, mas não o que foi dito. Os argumentos de um pedido ficam no banco, junto dele, e só quem pediu os lê.
 
 ## Depois de restaurar um backup
 
