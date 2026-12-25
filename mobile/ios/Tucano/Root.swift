@@ -222,9 +222,14 @@ struct RootView: View {
         .environment(\.openURL, OpenURLAction { url in
             // A site an agent runs on the server: through the server, signed in.
             if let page = store.reachable(url) { store.page = page; return .handled }
-            if url.host == store.server.origin.host { store.page = url; return .handled }
-            guard url.scheme == "tucano-wiki" else { return .systemAction }
-            open(.wiki(url.absoluteString.dropFirst("tucano-wiki:".count).removingPercentEncoding ?? ""), in: i)
+            switch TextLink.decide(url, server: store.server.origin) {
+            case .wiki(let title): open(.wiki(title), in: i)
+            case .chat(let id): if store.conversation(id) != nil { open(.chat(id), in: i) }
+            case .agent(let id): if store.agent(id) != nil { open(.agent(id), in: i) }
+            case .server: store.page = url
+            case .outside: return .systemAction
+            case .refuse: return .discarded
+            }
             return .handled
         })
         // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
