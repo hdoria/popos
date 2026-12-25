@@ -103,7 +103,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
+import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -970,7 +970,8 @@ export class AgentReplies implements ChatAgents {
       const holds = alone ? [] : heldAfter(await offeredTools(c, a), { ...state, last: state.last || writing })
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
-      const asks = dm && !alone && untouched
+      // No question follows an action in a service that came back, whoever turned it back.
+      const asks = dm && !alone && untouched && !actionBack(state.refused)
       const personal = state.uses.length ? undefined : withheld.background
       const services = offerServices(alone || writing || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
@@ -1269,7 +1270,8 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const proposal: Proposal = { args: served.proposal, tool: 'service_propose' }
+      const ranCode = state.computer?.ran === true || await this.ranBefore(row) ? { ranCode: true as const } : {}
+      const proposal: Proposal = { args: { ...served.proposal, ...ranCode }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
     } else {
@@ -1285,6 +1287,18 @@ export class AgentReplies implements ChatAgents {
       return state.edited === true && await this.startOver(row, state)
     }
     return false
+  }
+
+  // Whether another answer of the conversation asked to run code. What it found in a file may have shaped what this one
+  // asks for, also through a summary or an answer in between, so it isn't only about the messages this one read.
+  private async ranBefore(row: ReplyRow): Promise<boolean> {
+    const { rows } = await this.pool.query<{ ran: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
+          WHERE r.conversation_id = $1 AND r.id <> $2
+            AND (x.tool = 'run_code' AND x.status = 'ok' OR x.calls @> '[{"tool": "run_code", "status": "ok"}]')) AS ran`,
+      [row.conversation_id, row.id]
+    )
+    return rows[0]?.ran === true
   }
 
   private freshRead(call: AbortController): Reading {

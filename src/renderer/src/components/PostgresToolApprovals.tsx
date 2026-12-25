@@ -156,6 +156,7 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
           {L('ui.toolApprovals.runInService', { service: proposal.service })}
         </h3>
         {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.serviceExactly')}</p>}
+        {proposal.status === 'pending' && proposal.ranCode === true && <p className="approval__why">{L('ui.toolApprovals.serviceAfterCode')}</p>}
         <div className="approval__call">
           <code>{proposal.call}</code>
           <pre className="approval__sent" role="region" aria-label={L('ui.toolApprovals.serviceArguments')}>{proposal.arguments}</pre>

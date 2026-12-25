@@ -58,6 +58,17 @@ jobs:
         shell: pwsh
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP, "$env:USERPROFILE\AppData\Local\npm-cache"
       - uses: actions/checkout@v7
+        with:
+          # Only the first shard needs the parent of GitHub's test merge.
+          fetch-depth: ${{ github.event_name == 'pull_request' && startsWith(matrix.shard, '1/') && 2 || 1 }}
+      - if: github.event_name == 'pull_request' && startsWith(matrix.shard, '1/')
+        id: go
+        shell: bash
+        # Compare the merge with its base. On a missing parent or diff error, run Go as usual.
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- native/ go.work go.work.sum .github/workflows/ci.yml; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -68,12 +79,12 @@ jobs:
       - run: npx vitest run --shard=${{ matrix.shard }}
       - if: startsWith(matrix.shard, '1/') # once per system
         run: npm run build
-      - if: startsWith(matrix.shard, '1/')
+      - if: startsWith(matrix.shard, '1/') && steps.go.outputs.unchanged != 'true'
         uses: actions/setup-go@v7
         with:
           go-version-file: native/whatsapp/go.mod
           cache-dependency-path: native/whatsapp/go.sum
-      - if: startsWith(matrix.shard, '1/') # the WhatsApp link program: vet and its own tests
+      - if: startsWith(matrix.shard, '1/') && steps.go.outputs.unchanged != 'true'
         working-directory: native/whatsapp
         run: go vet ./... && go test ./...
 
