@@ -27,6 +27,8 @@ import {
   startServer,
   stopServer
 } from './helpers/postgres-proof'
+import { nothing, sender } from './helpers/slow-sender'
+import type { Sender } from './helpers/slow-sender'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
@@ -610,6 +612,32 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       await Promise.all([pool.end(), betaPool.end(), admin.end()])
     }
   }, 600_000)
+
+  // The other forms sent before signing in are in test/entry-too-large.test.ts, without a database.
+  it('says at once that an invite form is too big, and cuts one that goes on', async () => {
+    const server = await listening(dataDir(alpha.secrets.serverKey), settingsOf(alpha))
+    const max = 16 * 1024
+    const sending = async (length: number): Promise<Sender> => await sender(server.port, length, '/join', { 'content-type': 'application/json' })
+
+    // As big as it takes: read, and with no name in it.
+    const full = await fetch(at(server, '/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: nothing(max) })
+    expect(full.status).toBe(400)
+    await expect(full.json()).resolves.toHaveProperty('error', expect.stringMatching(/./u))
+
+    const { answered, ended, socket } = await sending(128 * 1024)
+    socket.write(nothing(max + 1))
+    const heard = await answered()
+    expect(heard).toMatch(/^HTTP\/1\.1 413 /u)
+    expect(heard).toMatch(/^connection: close\r$/imu)
+    expect(socket.closed).toBeFalsy()
+    socket.write(nothing(128 * 1024 - max - 1))
+    await expect(ended()).resolves.toBe('')
+
+    // More than that is what the system itself holds of a connection.
+    const { flood } = await sending(1024 * 1024 * 1024)
+    await expect(flood()).resolves.toBeLessThan(32 * 1024 * 1024)
+    await server.stop()
+  }, 300_000)
 
   it('moved into a folder of its address, changes the key of a browser that is in, without signing it out', async () => {
     const dir = dataDir(alpha.secrets.serverKey)
