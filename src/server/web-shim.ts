@@ -106,6 +106,7 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
 // for good (asks the server once; a network error is not a refusal).
+// The app hears `tucano:signed-out` first, and forgets what was written over proposals (App.tsx).
 // The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
 // brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
@@ -126,6 +127,7 @@ export const ACCESS_SHIM = `const access = (() => {
   const show = () => {
     if (gone) return
     gone = true
+    window.dispatchEvent(new Event('tucano:signed-out'))
     const { name, icon } = pageBrand()
     const words = {
       en: { title: 'This device has been signed out of ' + name + '.', why: 'To sign in again, get a code on another connected device or ask for a new invite.', back: 'Sign in again' },

@@ -137,7 +137,12 @@ const lastPicture = (icon: string): string | undefined => {
       textContent: JSON.stringify({ icon, name: "Acme" }),
     }),
   };
-  runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, { document });
+  const window = { dispatchEvent: () => true };
+  runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
+    document,
+    Event,
+    window,
+  });
   return made.find((node) => node.tag === "img")?.src;
 };
 

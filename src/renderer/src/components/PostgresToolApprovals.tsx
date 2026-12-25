@@ -9,11 +9,13 @@
 // be approved, with those words.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
-import { previewOf, typedIn } from '../../../shared/proposal-edits'
-import type { ProposalTexts } from '../../../shared/proposal-edits'
+import { previewOf, typedIn, typedOver, withWords } from '../../../shared/proposal-edits'
+import type { EditableProposal, ProposalTexts } from '../../../shared/proposal-edits'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
+import { dropProposalDraft, keepProposalDraft, proposalDraft } from '../proposal-drafts'
+import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { ProposalEditor } from './ProposalEditor'
@@ -163,25 +165,34 @@ const focusOn = (card: HTMLElement | null, what: string): void => {
   card?.querySelector<HTMLElement>(what)?.focus()
 }
 
-// What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back.
-interface Draft {
-  // In the fields, while they are open.
-  typed?: ProposalTexts | undefined
-  words?: OwnWords | undefined
-}
-const drafts = new Map<string, Draft>()
-
-function useDraft(id: string): [Draft, (next: Draft) => void] {
-  const [draft, setDraft] = useState<Draft>(() => drafts.get(id) ?? {})
-  const keep = (next: Draft): void => {
-    if (next.typed || next.words) {
-      drafts.set(id, next)
-    } else {
-      drafts.delete(id)
-    }
+// What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back, or
+// when the page reloads by itself.
+function useDraft(id: string): [ProposalDraft, (next: ProposalDraft) => void] {
+  const [draft, setDraft] = useState<ProposalDraft>(() => proposalDraft(id))
+  const keep = (next: ProposalDraft): void => {
+    keepProposalDraft(id, next)
     setDraft(next)
   }
   return [draft, keep]
+}
+
+interface Editing {
+  editable: EditableProposal
+  own: OwnWords | undefined
+  // What the fields start from.
+  started: ProposalTexts
+  typed: ProposalTexts | undefined
+}
+
+// What may change now, with what they wrote there: nothing once it is decided, or on a server that doesn't take it.
+function editingOf(proposal: ToolProposalView, { typed, words }: ProposalDraft): Editing | undefined {
+  const editable = proposal.status === 'pending' ? proposal.editable : undefined
+  if (!editable) {
+    return undefined
+  }
+  const next = words && withWords(editable, words)
+  const own = next && Object.keys(next.texts).length > 0 ? next : undefined
+  return { editable, own, started: typedIn(own?.proposal ?? editable), typed: typed && typedOver(editable, typed) }
 }
 
 // The fields in place of the card. Where a call goes stays in sight, and is not theirs to change here.
@@ -297,11 +308,11 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
   const agent = useStore((s) => agentById(s, agentId))
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
-  const [{ typed, words }, keep] = useDraft(proposal.id)
-  // What may change now: nothing once it is decided, or on a server that doesn't take it.
-  const editable = proposal.status === 'pending' ? proposal.editable : undefined
-  const own = editable && words
-  const open = editable !== undefined && typed !== undefined
+  const [draft, keep] = useDraft(proposal.id)
+  const { words } = draft
+  const editing = editingOf(proposal, draft)
+  const own = editing?.own
+  const open = editing?.typed !== undefined
   const card = useRef<HTMLDivElement>(null)
   const wasOpen = useRef(open)
   // Into the fields and out of them, a keyboard or a screen reader goes on from there. Never on arriving: the
@@ -319,6 +330,9 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
     void decideApproval(proposal.id, how, undefined, undefined, undefined, how === 'approved' ? own?.texts : undefined).then((ok) => {
       setAsking(false)
       setUnconfirmed(!ok)
+      if (ok) {
+        dropProposalDraft(proposal.id)
+      }
     })
   }
   const status = STATUS_KEYS[proposal.status]
@@ -332,11 +346,12 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         </span>
         {agent && <span className="approval__who">{agent.name}</span>}
       </div>
-      {open ? (
+      {editing?.typed ? (
         <EditedProposal
-          editable={editable}
+          editable={editing.editable}
           proposal={proposal}
-          typed={typed}
+          started={editing.started}
+          typed={editing.typed}
           onCancel={() => {
             keep({ words })
           }}
@@ -345,7 +360,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
           }}
           onUse={(next) => {
             setUnconfirmed(false)
-            keep({ words: next })
+            keep({ words: next?.texts })
           }}
         />
       ) : (
@@ -366,9 +381,9 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
               unconfirmed={unconfirmed}
               onDecide={decide}
               onEdit={
-                editable &&
+                editing &&
                 (() => {
-                  keep({ typed: typedIn(own?.proposal ?? editable), words })
+                  keep({ typed: editing.started, words })
                 })
               }
             />
@@ -387,6 +402,14 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
 // Over the field: this person's pending proposals here, oldest first, and the last one that ended until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
   const [closed, setClosed] = useState<string | null>(null)
+  // Decided, here or on another device, or out of time: what was written there and not used goes.
+  useEffect(() => {
+    for (const { proposal } of replies) {
+      if (proposal && proposal.status !== 'pending') {
+        dropProposalDraft(proposal.id)
+      }
+    }
+  }, [replies])
   if (!serves('decideApproval')) return null
   const withProposal = replies.filter((r) => r.proposal)
   const pending = withProposal.filter((r) => r.proposal!.status === 'pending').reverse()
