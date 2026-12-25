@@ -303,16 +303,34 @@ describe.skipIf(!ready)("a call with real media", () => {
     await page.evaluate(CLIENT);
     await page.evaluate(
       async ([url = "", key = ""]) => {
-        window.room = new window.LivekitClient.Room();
-        await window.room.connect(url, key);
+        const room = new window.LivekitClient.Room();
+        window.room = room;
+        let inside = false;
+        room.on("signalConnected", () => {
+          inside = true;
+        });
+        try {
+          await room.connect(url, key);
+        } catch (error) {
+          // LiveKit let them in, and they were put out before their media was up.
+          if (!inside || !String(error).includes("cancelled")) {
+            throw error;
+          }
+        }
       },
       [livekit.url.replace("http", "ws"), token]
     );
-    await expect(livekit.people(call.id)).resolves.toHaveLength(3);
     await waitFor("them to be out", async () => {
+      const now = await state({ tab: page });
+      return now === "disconnected";
+    });
+    await waitFor("the room to have only the two", async () => {
       const people = await livekit.people(call.id);
       return people?.length === 2;
     });
+    await expect(livekit.people(call.id)).resolves.toStrictEqual(
+      [`u:${ana.id}`, `u:${bia.id}`].toSorted()
+    );
     await page.close();
     await Promise.all([hears(ana), hears(bia)]);
     await leave(ana, call);
@@ -396,7 +414,7 @@ describe.skipIf(!ready)("a call with real media", () => {
     });
     await waitFor("the end for everyone", async () => {
       const { calls } = await ana.page.call<Snapshot>("snapshot");
-      return calls === undefined;
+      return calls?.some((one) => one.id === call.id) !== true;
     });
     await ana.page.call("sendMessage", {
       conversationId: id,
