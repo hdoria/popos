@@ -1,6 +1,6 @@
 # Team skills on PostgreSQL
 
-Open Knowledge and choose Skills. Owners and administrators can create, edit, archive, reactivate and delete recipes. Members can read active recipes assigned to at least one active agent they can see. A recipe for all agents is visible to every member. An archived agent keeps its assignments. An assignment list becomes global only when an administrator saves it empty.
+Open Knowledge and choose Skills. Owners and administrators can create, edit, archive, reactivate and delete recipes. Members can read active recipes assigned to at least one active agent they can see. A recipe for all agents is visible to every member. An agent [in test](postgres-agents.md#testing-before-the-team-sees-it) uses it only after its release. An archived agent keeps its assignments. An assignment list becomes global only when an administrator saves it empty.
 
 ## Creating and editing
 

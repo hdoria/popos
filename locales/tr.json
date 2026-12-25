@@ -1987,7 +1987,7 @@
   "ui.agentTransfer.importTitle": "Ajanları içe aktar",
   "ui.agentTransfer.imported": "{n, plural, other {# ajan}} test olarak geldi.",
   "ui.agentTransfer.importing": "İçe aktarılıyor…",
-  "ui.agentTransfer.inTest": "Ajanlar test olarak, hiçbir erişim olmadan gelir. Sen yayınlayana kadar onları yalnızca ajanları yönetenler görür.",
+  "ui.agentTransfer.inTest": "Ajanlar test olarak, hiçbir erişim olmadan gelir. Sen yayınlayana kadar onları yalnızca ajanları yönetenler görür ve onlar tüm ajanlara açık klasörleri ve skill'leri okuyamaz.",
   "ui.agentTransfer.left": "Dosyada olup alınmayanlar",
   "ui.agentTransfer.left.access": "Erişimler",
   "ui.agentTransfer.left.channels": "Kanallar",

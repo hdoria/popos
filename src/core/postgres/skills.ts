@@ -96,11 +96,14 @@ async function keep(db: Tx, old: Row, by: string, at: number): Promise<void> {
 const nextTime = (old: Row) => Math.max(Date.now(), old.updatedAt + 1)
 
 // The caller holds the shared administration and skills locks. Even an
-// all-agent recipe is unavailable to an archived or nonexistent agent.
+// all-agent recipe is unavailable to an archived or nonexistent agent, and to
+// one in test, which may have come from a file: it reads only what names it.
 export function skillScope(db: Tx, agentId: string, allowAssigned: boolean) {
-  const available = db.select({ id: agents.id }).from(agents).where(and(eq(agents.id, agentId), isNull(agents.archivedAt)))
+  const present = and(eq(agents.id, agentId), isNull(agents.archivedAt))
+  const available = db.select({ id: agents.id }).from(agents).where(present)
+  const released = db.select({ id: agents.id }).from(agents).where(and(present, eq(agents.testing, false)))
   return and(active, exists(available),
-    or(allAgents, allowAssigned ? sql`${agentId} = ANY(${skills.agents})` : undefined))
+    or(and(allAgents, exists(released)), allowAssigned ? sql`${agentId} = ANY(${skills.agents})` : undefined))
 }
 
 export class PostgresSkills {

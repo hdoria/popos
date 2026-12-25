@@ -1,4 +1,5 @@
-import { agentMayFor, effectiveAccess, type Who } from '../../shared/doc-access'
+import type { AgentOf, Who } from '../../shared/doc-access'
+import { agentMayFor, effectiveAccess } from '../../shared/doc-access'
 import type { DocFolder, DocStatus } from '../../shared/docs'
 
 // The server builds this audience under the conversation lock. In a channel
@@ -6,7 +7,7 @@ import type { DocFolder, DocStatus } from '../../shared/docs'
 export type KnowledgeAudience = { kind: 'dm'; personal: boolean } | { kind: 'channel'; readers: Who[] }
 type Folder = Pick<DocFolder, 'id' | 'parentId' | 'access' | 'privateTo'>
 
-export function canReadFolder(actor: Who, agentId: string, audience: KnowledgeAudience, folders: Folder[], id: string): boolean {
+export function canReadFolder(actor: Who, agent: AgentOf, audience: KnowledgeAudience, folders: Folder[], id: string): boolean {
   if (audience.kind === 'channel' && !audience.readers.some(p => p.id === actor.id)) return false
   const { access, privateTo } = effectiveAccess(folders, id)
   if (privateTo && (audience.kind !== 'dm' || !audience.personal || privateTo !== actor.id)) return false
@@ -14,7 +15,7 @@ export function canReadFolder(actor: Who, agentId: string, audience: KnowledgeAu
   // Resolve inheritance once for the whole audience. Otherwise each reader
   // walks the same tree again while the conversation is locked.
   const resolved = { id, parentId: null, access, privateTo }
-  return agentMayFor({ id: agentId }, [], requester, [resolved], id, 'read')
+  return agentMayFor(agent, [], requester, [resolved], id, 'read')
 }
 
 // A pending file must not match a search by words found only in the pending

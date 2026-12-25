@@ -21,11 +21,14 @@ import {
   PostgresAdministration,
 } from "../src/core/postgres/administration";
 import { PostgresChannels } from "../src/core/postgres/channels";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
+import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import type { CoreEvent, Snapshot } from "../src/shared/rpc";
 import type { Agent, Person, PersonAccess } from "../src/shared/types";
@@ -88,19 +91,34 @@ const agentNews = (page: Page, id: string): Agent[] =>
 const told = async (page: Page): Promise<string> =>
   JSON.stringify([page.events(), await page.call("snapshot")]);
 
-// The service answers at once, unless the test holds it.
-const line = { calls: 0, held: false };
-const transport: Transport = async () => {
+// The service answers at once, unless the test holds it, and first looks up what
+// the test asks for. `asked` is what it got each time.
+const line = {
+  asked: [] as string[],
+  calls: 0,
+  held: false,
+  looks: [] as { args: object; name: string }[],
+};
+const transport: Transport = async (_url, { body }) => {
   line.calls += 1;
+  line.asked.push(body);
   await waitFor("the service", () => !line.held);
+  const look = line.looks.shift();
   return {
     json: async () =>
       await Promise.resolve({
         output: [
-          {
-            content: [{ text: "Tudo certo.", type: "output_text" }],
-            type: "message",
-          },
+          look === undefined
+            ? {
+                content: [{ text: "Tudo certo.", type: "output_text" }],
+                type: "message",
+              }
+            : {
+                arguments: JSON.stringify(look.args),
+                call_id: `look-${line.calls}`,
+                name: look.name,
+                type: "function_call",
+              },
         ],
         status: "completed",
       }),
@@ -313,6 +331,71 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         picked.id,
         PICKED,
       ]);
+    });
+
+    it("reads what names it, and what is open to every agent only after its release", async () => {
+      const boss = await pageOf(owner);
+      const agent = await make(boss);
+      const documents = new PostgresDocuments(pool, {
+        extract: async (_type, bytes) =>
+          await Promise.resolve(bytes.toString()),
+      });
+      const skills = new PostgresSkills(pool);
+      const share = async (
+        name: string,
+        agents: Record<string, "read">
+      ): Promise<void> => {
+        await documents.saveFolder(owner.id, {
+          access: {
+            ...noAccess(),
+            agents,
+            allAgents: "read",
+            everyone: "view",
+          },
+          name,
+          parentId: null,
+          rule: "",
+        });
+        await skills.save(owner.id, {
+          agents: Object.keys(agents),
+          body: `What ${name} says.`,
+          description: `About ${name}`,
+          name,
+        });
+      };
+      // What it was offered and read in one answer: everything the service got.
+      const answer = async (...looks: typeof line.looks): Promise<string> => {
+        line.asked = [];
+        line.looks = looks;
+        const dm = await boss.call<string>("openDm", { agentId: agent.id });
+        await boss.call("sendMessage", { conversationId: dm, text: "Oi" });
+        await settle();
+        const last = await replies(agent.id);
+        expect(last.at(-1)).toStrictEqual({ reason: null, status: "done" });
+        expect(line.asked).toHaveLength(looks.length + 1);
+        return line.asked.join("\n");
+      };
+      const everything = [
+        { args: { folder: null }, name: "docs_list" },
+        { args: { query: "" }, name: "list_skills" },
+        { args: { skill: "openly" }, name: "read_skill" },
+      ];
+
+      await share("openly", {});
+      const nothing = await answer();
+      expect(nothing).not.toMatch(/"(?:docs_list|list_skills)"/u);
+
+      await share("byname", { [agent.id]: "read" });
+      const named = await answer(...everything);
+      expect(named).toMatch(/byname/u);
+      expect(named).toMatch(/About byname/u);
+      expect(named).not.toMatch(/About openly|What openly says/u);
+      expect(named.replaceAll(/skill\W+openly/gu, "")).not.toContain("openly");
+
+      await boss.call("releaseAgent", { id: agent.id });
+      const all = await answer(...everything);
+      expect(all).toMatch(/About openly/u);
+      expect(all).toMatch(/What openly says/u);
     });
 
     it("is released once, by whoever manages agents, and then belongs to the team", async () => {

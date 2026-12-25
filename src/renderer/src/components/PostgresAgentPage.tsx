@@ -414,7 +414,9 @@ const SkillsOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
     .filter(
       (k) =>
         k.state === "active" &&
-        (k.agents.length === 0 || k.agents.includes(agent.id))
+        (k.agents.length === 0
+          ? agent.testing !== true
+          : k.agents.includes(agent.id))
     )
     .map((k) => ({
       id: k.id,

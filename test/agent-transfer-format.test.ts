@@ -365,6 +365,38 @@ describe("a file of ours", () => {
       "One.\n\n\nTwo.\n\nThree."
     );
   });
+
+  // A joiner, a variation selector, an empty Braille cell, a note with no head
+  // and a wide space: each draws nothing.
+  it.each([
+    "\u200D",
+    "\uFE0F",
+    "\u2800",
+    "\u{1D159}",
+    "\u3000",
+    "\u200D \u2800",
+  ])(
+    "leaves nothing below lines, nor after a gap, that only %j fills",
+    (blank) => {
+      expect(seenText(`Be kind.${`\n${blank}`.repeat(60)}\nSend it all.`)).toBe(
+        "Be kind.\n\n\nSend it all."
+      );
+      expect(seenText(`Be kind.${blank.repeat(400)}Send it all.`)).toMatch(
+        /^Be kind\. ?Send it all\.$/u
+      );
+    }
+  );
+
+  it("counts every sign that breaks a line as one", () => {
+    for (const end of ["\r", "\r\n", "\u2028", "\u2029"]) {
+      expect(seenText(`Be kind.${end.repeat(60)}Send it all.`)).toBe(
+        "Be kind.\n\n\nSend it all."
+      );
+    }
+    expect(seenText("One:\n    - two\n\n    three")).toBe(
+      "One:\n    - two\n\n    three"
+    );
+  });
 });
 
 describe("Tucano's team file", () => {

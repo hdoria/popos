@@ -130,14 +130,20 @@ export function writeAgentFile(
 const UNSEEN =
   /(?!\t|\n|\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/gu;
 const JOINED = /(?:\u200C|\u200D|\uFE0E|\uFE0F){3,}/gu;
-// Nor many empty lines, which would leave what comes after them out of sight.
-const EMPTY_LINES = /\n(?:[^\S\n]*\n){3,}/gu;
+// What leaves a place empty: every space, the two signs drawn as nothing, and
+// what stays of the above. Many together, in a line or as lines of their own,
+// would leave what comes after them out of sight.
+const EMPTY = String.raw`(?:[\t\p{Zs}\u2800\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`;
+const EMPTY_LINE = new RegExp(`^${EMPTY}+$`, "gmu");
+const LONG_GAP = new RegExp(`${EMPTY}{80,}`, "gu");
 export const seenText = (text: string): string =>
   text
-    .replaceAll("\r\n", "\n")
+    .replaceAll(/\r\n?|\u2028|\u2029/gu, "\n")
     .replaceAll(UNSEEN, "")
     .replaceAll(JOINED, "")
-    .replaceAll(EMPTY_LINES, "\n\n\n");
+    .replaceAll(LONG_GAP, " ")
+    .replaceAll(EMPTY_LINE, "")
+    .replaceAll(/\n{4,}/gu, "\n\n\n");
 
 const parsed = (text: string): Record<string, unknown> => {
   let value: unknown;

@@ -22,7 +22,7 @@ Someone who sees only some agents can export only those. To them, another agent'
 
 In **New agent**, choose **Import from a file**. The page shows every agent and skill with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
 
-- Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI.
+- Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI. A folder or a skill open to every agent here stays closed to it until the release too, because nobody here wrote what it is told.
 - A skill comes in for the imported agents alone, never for every agent. Only the owner and administrators [add skills](postgres-skills.md). For anyone else who manages agents, the skills stay out and the page says so.
 - A name that an agent, a person or a skill already has here gets a number: "Faro 2", `@faro-2`. Nothing here is replaced.
 - An import is one transaction. If any part fails, nothing comes in. The server reads and checks the file again, whatever the preview said.
@@ -32,7 +32,7 @@ The file is text from anywhere, and nothing in it is trusted:
 - It holds up to 40 agents, 100 skills and 1,000,000 characters. An export that would go over is refused too.
 - A file cut short, from a newer version, with a part this version doesn't know, or with two equal handles or skill names is refused with the reason.
 - Each value passes the rules that apply to an agent or a skill made here. A skill's name becomes a short slug. No name is ever a path, an id or an address.
-- Characters that don't show, such as direction marks and tags, are removed from the texts, so the preview shows what the agent will be told. More than two empty lines in a row become two, so that nothing hides below them.
+- Characters that don't show, such as direction marks and tags, are removed from the texts, so the preview shows what the agent will be told. More than two empty lines in a row become two, and 80 blanks in a row become one space, so that nothing hides after them. A line with only signs that draw nothing, such as a joiner or an empty Braille cell, counts as empty.
 
 ## The format
 
