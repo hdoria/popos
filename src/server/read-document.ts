@@ -1,9 +1,9 @@
 // One file or link. The server uses the public page reader's guarded fetch.
-import { publicAddress } from '../core/remote-mcp/reach'
 import { DestinationError, safeFetch } from '../core/safe-fetch'
 import { extractFile, extractPublicPage } from '../core/wiki-extract'
 import type { ReadRequest } from './document-reader'
 import { readOne } from './reader-process'
+import { publicAddress } from '../shared/public-address'
 
 const isAsked = (request: unknown): request is ReadRequest => typeof request === 'object' && request !== null && ('url' in request || 'name' in request)
 

@@ -13,7 +13,6 @@ import type { OAuthOptions } from "../src/core/remote-mcp/oauth";
 import { RemoteError } from "../src/core/remote-mcp/problem";
 import {
   internalOrigins,
-  publicAddress,
   reachFrom,
   remoteFetch,
 } from "../src/core/remote-mcp/reach";
@@ -25,6 +24,7 @@ import {
   withRemote,
 } from "../src/core/remote-mcp/session";
 import type { SessionOptions } from "../src/core/remote-mcp/session";
+import { publicAddress } from "../src/shared/public-address";
 import { fakeRemote, originOf, text } from "./helpers/fake-remote-mcp";
 import type { FakeAnswer, FakeRemote } from "./helpers/fake-remote-mcp";
 
