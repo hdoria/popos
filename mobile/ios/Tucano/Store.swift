@@ -629,20 +629,20 @@ final class Store {
 
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
 
-    /// Approves or refuses what an agent proposed. Returns how it ended, or nil when this phone wasn't told, or was already
-    /// deciding it. Throws what the server refused.
-    func decide(_ reply: AgentReply, approve: Bool) async throws -> ToolProposal? {
+    /// Approves or refuses what an agent proposed. Returns the status it ended with, "unconfirmed" when the server
+    /// took it but this phone couldn't read how it ended, or nil when it was already deciding it. Throws what the server
+    /// refused.
+    func decide(_ reply: AgentReply, approve: Bool) async throws -> String? {
         guard let id = reply.proposal?.id else { return nil }
-        let ended = try await deciding.run(id) { () async throws -> ToolProposal? in
+        return try await deciding.run(id) {
             var refused: Error?
             do { try await request("decideApproval", ["id": .string(id), "decision": .string(approve ? "approved" : "refused")]) } catch { refused = error }
             replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
             await loadReplies(reply.conversationId)
             if let refused { throw refused }
-            return replyBook.proposal(reply.conversationId, id)
+            return replyBook.proposal(reply.conversationId, id)?.status ?? "unconfirmed"
         }
-        return ended ?? nil
     }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.

@@ -1,6 +1,5 @@
 import { ScrollView, Text, View } from 'react-native';
 import { Refusal, useStore, type Store } from '../app/Store';
-import type { ToolProposal } from '../core/Proposals';
 import type { AgentReply } from '../core/Replies';
 import { AgentFace } from '../ui/Components';
 import { SoftButton } from '../ui/Design';
@@ -12,8 +11,8 @@ import { rememberHaptics } from './TeamKit';
 // asked. The server decides who sees it; this phone shows what it sends.
 
 /** Says how it ended. The server may end it another way than asked. */
-function tell(store: Store, ended: ToolProposal): void {
-  switch (ended.status) {
+function tell(store: Store, ended: string): void {
+  switch (ended) {
     case 'done':
       store.notice = t('Guardado. Você pode mudar ou apagar na página Memória.');
       break;
@@ -29,6 +28,8 @@ function tell(store: Store, ended: ToolProposal): void {
     case 'failed':
       store.problem = t('Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo.');
       break;
+    default:
+      store.problem = t('Sua decisão foi enviada, mas não consegui ver como terminou. Confira na página Memória.');
   }
 }
 
@@ -43,7 +44,7 @@ export function MemoryProposal({ reply, maxTextHeight }: { reply: AgentReply; ma
       try {
         const ended = await store.decideProposal(reply, approve);
         if (ended === null) return;
-        if (ended.status === 'done') haptics.success();
+        if (ended === 'done') haptics.success();
         tell(store, ended);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;

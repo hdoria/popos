@@ -9,11 +9,11 @@ public struct AgentMemory: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public let agentId: String
     public let conversationId: String // where it was said, and the only place where it is used
-    public internal(set) var text: String
-    public let edited: Bool // someone changed it since it was approved
-    public let by: String // who changed it last, or who approved it
-    public let at: Double // …and when
-    public let used: Bool // the agent goes by it: everyone who reads the conversation now could read it then
+    public private(set) var text: String
+    public private(set) var edited: Bool // someone changed it since it was approved
+    public private(set) var by: String // who changed it last, or who approved it
+    public private(set) var at: Double // …and when
+    public private(set) var used: Bool // the agent goes by it: everyone who reads the conversation now could read it then
     public let canEdit: Bool // this person may change it or delete it: the server says so of each one
 
     enum K: String, CodingKey { case id, agentId, conversationId, text, keptBy, keptAt, editedBy, editedAt, used, canEdit }
@@ -29,6 +29,15 @@ public struct AgentMemory: Decodable, Identifiable, Hashable, Sendable {
         at = c.maybe(.editedAt) ?? c.value(.keptAt, 0)
         used = c.value(.used, true)
         canEdit = c.value(.canEdit, false)
+    }
+
+    /// As the server has it once this person saved these words: in use again, for whoever reads the conversation now.
+    mutating func saved(_ words: String, by you: String?) {
+        text = words
+        edited = true
+        by = you ?? by
+        at = Date().timeIntervalSince1970 * 1000
+        used = true
     }
 }
 
@@ -46,6 +55,7 @@ public struct AgentMemoryList: Decodable, Sendable {
 
 @MainActor
 public protocol MemoryServer: AnyObject {
+    var you: String? { get } // the person this phone is
     @discardableResult
     func request(_ method: String, _ params: [String: JSON]) async throws -> JSON?
 }
@@ -92,7 +102,7 @@ public final class MemoryShelf {
         try await change(memory.id) {
             try await server.request("editAgentMemory", ["id": .string(memory.id), "text": .string(text)])
         } done: { all in
-            for i in all.indices where all[i].id == memory.id { all[i].text = text }
+            for i in all.indices where all[i].id == memory.id { all[i].saved(text, by: server.you) }
         }
     }
 

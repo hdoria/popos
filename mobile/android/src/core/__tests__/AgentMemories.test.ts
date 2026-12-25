@@ -6,6 +6,7 @@ type Call = { method: string; params: Record<string, JSON>; answer: (json?: JSON
 
 /** The server, answering each call only when the test says so. */
 class Server {
+  readonly you = 'me'
   readonly calls: Call[] = []
   request(method: string, params: Record<string, JSON> = {}): Promise<JSON | null> {
     return new Promise((resolve, reject) => {
@@ -123,7 +124,7 @@ describe('what agents keep of the conversations', () => {
   })
 
   test('new words go to the server, and show even when the list cannot be read again', async () => {
-    const { server, shelf, one } = await shelfWith(memory('m1'))
+    const { server, shelf, one } = await shelfWith(memory('m1', { used: false }))
     const editing = shelf.edit(one('m1'), 'other words')
     expect([server.calls[0].method, server.calls[0].params]).toEqual(['editAgentMemory', { id: 'm1', text: 'other words' }])
     server.calls[0].answer()
@@ -131,6 +132,9 @@ describe('what agents keep of the conversations', () => {
     server.calls[1].refuse('offline')
     await editing
     expect(texts(shelf)).toEqual(['other words'])
+    // As the server has it now: changed by this person, and in use again.
+    const changed = one('m1')
+    expect([changed.edited, changed.by, changed.used, changed.at > 1]).toEqual([true, 'me', true, true])
   })
 
   test('what the server refuses is said, and the list goes back to what it has', async () => {

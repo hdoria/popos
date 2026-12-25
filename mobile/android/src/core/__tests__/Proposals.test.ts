@@ -118,10 +118,22 @@ describe('deciding it from the phone', () => {
   test('goes through decideApproval, and says how it ended', async () => {
     const s = await store()
     const [p1, p2] = s.proposedMemories()
-    expect((await s.decideProposal(p1, true))?.status).toBe('done')
-    expect((await s.decideProposal(p2, false))?.status).toBe('refused')
+    expect(await s.decideProposal(p1, true)).toBe('done')
+    expect(await s.decideProposal(p2, false)).toBe('refused')
     expect(decisions()).toEqual([{ id: 'p1', decision: 'approved' }, { id: 'p2', decision: 'refused' }])
     expect(s.waitingCount).toBe(0)
+  })
+
+  test('one taken by the server whose outcome cannot be read says so, and does not come back', async () => {
+    const s = await store()
+    const [p1] = s.proposedMemories()
+    const answers = call.getMockImplementation()!
+    call.mockImplementation(async (method, ...rest) => {
+      if (method === 'agentReplies') throw new Error('offline')
+      return answers(method, ...rest)
+    })
+    expect(await s.decideProposal(p1, true)).toBe('unconfirmed')
+    expect(ids(s.proposedMemories())).toEqual(['p2'])
   })
 
   test('two quick taps decide once, and one that is refused lets go only of its own', async () => {

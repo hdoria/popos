@@ -81,6 +81,8 @@ struct AgentMemoryRows: View {
                 Text("Não consegui ler as memórias dos agentes.").font(.subheadline).foregroundStyle(Theme.danger)
                 Button("Tentar de novo") { Task { await desk.shelf?.load() } }.buttonStyle(.bordered).controlSize(.small)
             }
+        } else if list == nil, store.phase == .offline {
+            Text("Sem conexão: tentando de novo").font(.subheadline).foregroundStyle(Theme.text2)
         } else if list == nil {
             ProgressView().frame(maxWidth: .infinity)
         } else if list?.memories.isEmpty == true {

@@ -44,21 +44,21 @@ struct MemoryProposal: View {
         Task {
             do {
                 guard let ended = try await store.decide(reply, approve: approve) else { return }
-                if ended.status == "done" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                if ended == "done" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 tell(ended)
             } catch { store.problem = error.localizedDescription }
         }
     }
 
     /// Says how it ended. The server may end it another way than asked.
-    private func tell(_ ended: ToolProposal) {
-        switch ended.status {
+    private func tell(_ ended: String) {
+        switch ended {
         case "done": store.notice = String(localized: "Guardado. Você pode mudar ou apagar na página Memória.")
         case "refused": store.notice = String(localized: "Você recusou. Nada foi guardado.")
         case "expired": store.problem = String(localized: "Expirou sem decisão. Nada foi guardado.")
         case "revoked": store.problem = String(localized: "Nada foi guardado: seu acesso mudou antes da aprovação.")
         case "failed": store.problem = String(localized: "Nada foi guardado: este agente já guarda o máximo de memórias desta conversa. Apague uma na página Memória e peça de novo.")
-        default: break
+        default: store.problem = String(localized: "Sua decisão foi enviada, mas não consegui ver como terminou. Confira na página Memória.")
         }
     }
 }

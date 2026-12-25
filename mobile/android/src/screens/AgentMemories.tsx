@@ -42,6 +42,7 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
   const [removing, setRemoving] = useState<AgentMemory | null>(null);
   if (!store.serves('agentMemories')) return null;
   const { list } = shelf;
+  const waiting = list === null && !shelf.failed;
 
   const remove = (m: AgentMemory) =>
     store.launch(async () => {
@@ -66,7 +67,8 @@ export function AgentMemories({ shelf, named }: { shelf: MemoryShelf; named: boo
             <SmallButton title={t('Tentar de novo')} onClick={() => void shelf.load()} />
           </View>
         ) : null}
-        {list === null && !shelf.failed ? <ActivityIndicator color={T.text3} style={{ paddingVertical: 14 }} /> : null}
+        {waiting && store.phase === 'offline' ? <Text style={[body(15), { color: T.text2, paddingVertical: 12 }]}>{t('Sem conexão: tentando de novo')}</Text> : null}
+        {waiting && store.phase !== 'offline' ? <ActivityIndicator color={T.text3} style={{ paddingVertical: 14 }} /> : null}
         {list !== null && list.memories.length === 0 && !shelf.failed ? (
           <Text style={[body(15), { color: T.text2, paddingVertical: 12 }]}>
             {t('Nenhuma memória ainda. Quando alguém conta uma decisão ou corrige o agente, ele pode propor guardar.')}

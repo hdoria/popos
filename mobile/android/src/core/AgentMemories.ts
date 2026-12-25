@@ -23,8 +23,9 @@ export class AgentMemory {
     readonly canEdit: boolean,
   ) {}
 
-  with(text: string): AgentMemory {
-    return new AgentMemory(this.id, this.agentId, this.conversationId, text, this.edited, this.by, this.at, this.used, this.canEdit)
+  /** As the server has it once this person saved these words: in use again, for whoever reads the conversation now. */
+  saved(text: string, you: string | null): AgentMemory {
+    return new AgentMemory(this.id, this.agentId, this.conversationId, text, true, you ?? this.by, Date.now(), true, this.canEdit)
   }
 
   static decode(json: JSON): AgentMemory {
@@ -56,6 +57,8 @@ function decodeList(json: JSON): AgentMemoryList {
 }
 
 export interface MemoryServer {
+  /** The person this phone is. */
+  readonly you: string | null
   request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
 }
 
@@ -111,7 +114,7 @@ export class MemoryShelf {
 
   /** New words for it: from then on it is for whoever reads the conversation now. */
   edit(memory: AgentMemory, text: string): Promise<boolean> {
-    return this.change(memory.id, () => this.server.request('editAgentMemory', { id: memory.id, text }), (all) => all.map((m) => (m.id === memory.id ? m.with(text) : m)))
+    return this.change(memory.id, () => this.server.request('editAgentMemory', { id: memory.id, text }), (all) => all.map((m) => (m.id === memory.id ? m.saved(text, this.server.you) : m)))
   }
 
   /** Gone for good. */

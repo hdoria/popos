@@ -41,7 +41,6 @@ import {
   plain,
   str,
 } from '../core/Models'
-import type { ToolProposal } from '../core/Proposals'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { Served } from '../core/Served'
@@ -885,10 +884,11 @@ export class Store {
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
-   * Approves or refuses what an agent proposed. Returns how it ended, or null when this phone wasn't told, or was already
-   * deciding it. Throws what the server refused.
+   * Approves or refuses what an agent proposed. Returns the status it ended with, 'unconfirmed' when the server
+   * took it but this phone couldn't read how it ended, or null when it was already deciding it. Throws what the server
+   * refused.
    */
-  async decideProposal(reply: AgentReply, approve: boolean): Promise<ToolProposal | null> {
+  async decideProposal(reply: AgentReply, approve: boolean): Promise<string | null> {
     const id = reply.proposal?.id
     if (id === undefined) return null
     try {
@@ -902,7 +902,7 @@ export class Store {
           this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
           await this.loadReplies(reply.conversationId)
         }
-        return this.replyBook.proposal(reply.conversationId, id)
+        return this.replyBook.proposal(reply.conversationId, id)?.status ?? 'unconfirmed'
       })
     } finally {
       this.changed()

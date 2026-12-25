@@ -6,6 +6,7 @@ import Testing
 @MainActor
 private final class FakeServer: MemoryServer {
     struct Refused: Error, Equatable { let why: String }
+    let you: String? = "me"
     private(set) var calls: [(method: String, params: [String: JSON])] = []
     private var waiting: [Int: CheckedContinuation<JSON, Error>] = [:]
 
@@ -138,7 +139,7 @@ struct AgentMemoriesTests {
 
     @Test("new words go to the server, and show even when the list cannot be read again")
     func editing() async throws {
-        let (server, shelf) = try await shelf(memory("m1"))
+        let (server, shelf) = try await shelf(memory("m1", #""used":false,"canEdit":true"#))
         let m1 = try one(shelf, "m1")
         let editing = Task { try await shelf.edit(m1, "other words") }
         try await server.answer(1)
@@ -146,7 +147,12 @@ struct AgentMemoriesTests {
         _ = try await editing.value
         #expect(server.calls[1].method == "editAgentMemory")
         #expect(server.calls[1].params == ["id": .string("m1"), "text": .string("other words")])
-        #expect(try one(shelf, "m1").text == "other words")
+        // As the server has it now: changed by this person, and in use again.
+        let changed = try one(shelf, "m1")
+        #expect(changed.text == "other words")
+        #expect(changed.edited && changed.used)
+        #expect(changed.by == "me")
+        #expect(changed.at > 1)
     }
 
     @Test("what the server refuses is said, and the list goes back to what it has")
