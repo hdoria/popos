@@ -30,6 +30,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | O que um agente [guardou](postgres-agent-memories.md) a partir dela | Fica como foi aprovado | Sai do banco, também se alguém tiver mudado o texto depois |
 | Pergunta aberta do agente | Continua | Fecha, e o texto e as opções saem do cartão no banco |
 | Orientação dada numa nova tentativa da resposta | Fica | Sai do banco |
+| Motivo que a IA deu ao [escolher quem responde](postgres-agents.md#when-the-ai-chooses) | Fica, como a resposta | Sai do banco e das páginas abertas. A resposta passa a dizer só que foi por escolha automática |
 
 Editar com o mesmo texto não muda nada, e a página não recebe aviso. Apagar de novo também não. Uma mensagem sem texto só pode existir se tiver foto ou arquivo: sem eles, o servidor pede para apagar.
 
