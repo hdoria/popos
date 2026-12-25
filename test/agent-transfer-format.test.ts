@@ -605,6 +605,10 @@ describe("what to look at before sharing", () => {
     ["access_key: tucano, azul", "access_key: ••••"],
     ["private_key=tucano azul 912345678", "private_key=••••"],
     ["user=ana&password=tucano azul", "user=ana&password=••••"],
+    ["userPassword: 👉 tucano azul", "userPassword: ••••"],
+    ["DB_PASS= 👉 tucano azul", "DB_PASS= ••••"],
+    ["DB_PASS=!@#$% tucano", "DB_PASS=••••"],
+    ["DB_PASS: !@#$% tucano", "DB_PASS: ••••"],
     // What a phone, a name or an address in it would show again.
     ["userPassword: tucano 912345678", "userPassword: ••••"],
     ["userPassword: tucano Caio", "userPassword: ••••"],
@@ -628,6 +632,9 @@ describe("what to look at before sharing", () => {
     ["| Senha: | https://example.com/join/tucano |", "| Senha: ••••"],
     ["Senha: 👉 https://example.com/join/tucano", "Senha: ••••"],
     ["Senha: - tucano@example.com", "Senha: ••••"],
+    ["Password: 👉 https://example.com/join/tucano", "Password: ••••"],
+    ["| Password: | https://example.com/join/tucano |", "| Password: ••••"],
+    ["Token: → tucano@example.com", "Token: ••••"],
     ["Senha:\n- [ ] https://example.com/join/tucano", "Senha: ••••"],
     ["Senha (loja): https://example.com/join/tucano", "Senha ••••"],
     ["Senha (loja):\nhttps://example.com/join/tucano", "Senha ••••"],
@@ -640,6 +647,13 @@ describe("what to look at before sharing", () => {
   });
 
   it.each([
+    "Senha: **** https://example.com/login",
+    "Para trocar a senha (no app): https://example.com/login",
+  ])("still finds the address in %j", (text) => {
+    expect(kinds(text)).toContainEqual(["link", "https://example.com/login"]);
+  });
+
+  it.each([
     ["Senha do painel:\ntucano2024, PIN: 4821", "Senha do painel: ••••"],
     ["Senha:\ntucano token=abc", "Senha: ••••"],
     ["Senha:\ntucano (userPassword: abc)", "Senha: ••••"],
@@ -647,6 +661,7 @@ describe("what to look at before sharing", () => {
     ["Senha:\n912345678 access_key: abc", "Senha: ••••"],
     ["Senha:\n912345678 senha: abc", "Senha: ••••"],
     ["Senha:\nsenha123, PIN: 4821", "Senha: ••••"],
+    ["Senha:\nToken - tucano azul, PIN: 4821", "Senha: ••••"],
     ["## Senha\ntucano azul, PIN: 4821", "## Senha ••••"],
   ])(
     "shows none of the password below in %j, whatever else is on its line",
@@ -933,6 +948,13 @@ describe("what to look at before sharing", () => {
       kinds("Use postgres://app:a1@B2@c3@db.example.com/loja here")
     ).toStrictEqual([
       ["secret", "Use postgres://app:••••@db.example.com/loja here"],
+    ]);
+    expect(
+      kinds("https://ana:a1@example.com?cc=vendas@example.org")
+    ).toStrictEqual([
+      ["secret", "https://ana:••••@example.com?cc=vendas@example.org"],
+      ["email", "vendas@example.org"],
+      ["link", "https://ana:••••@example.com?cc=vendas@example.org"],
     ]);
   });
 

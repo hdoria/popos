@@ -36,8 +36,9 @@ const HOOK = new RegExp(
 const SIGNED =
   /(?<head>[?&;](?:(?:x-(?:amz|goog)-)?sig(?:nature)?|pass|pin)=)[^\s&<>"')\]]+/giu;
 // A password in an address may have an "@" too, and maskSecrets stops at the first.
+// Not the one of an email further along: "?cc=ana@example.com".
 const REST = new RegExp(
-  String.raw`(?<head>:\/\/[^\s/:@]{0,64}:${MASK}@)(?:[^\s/@]{1,200}@)+`,
+  String.raw`(?<head>:\/\/[^\s/:@]{0,64}:${MASK}@)(?:(?:(?!\?[\w.-]{1,64}=)[^\s/@,;]){1,200}@)+`,
   "gu"
 );
 
@@ -68,16 +69,18 @@ const SIGN = String.raw`["'”’*_\x60\]]{0,3}\s*(?:=|:(?!\/\/|(?<=(?<!\p{L})\d
 // `head` is shown as it is. After `word` there may be anything, the password too
 // ("the password is blue, network: shop"), so only the word is shown.
 const HEAD = String.raw`(?<head>(?:${NAME}|${TOKEN})${OPENS}(?: ${VERB})?${SIGN})`;
-const NEAR = String.raw`(?<near>${NAME}) ?\([^()\n]{1,40}\)${SIGN}`;
+const NEAR = String.raw`(?<near>${NAME}) ?\((?!${JOIN})[^()\n]{1,40}\)${SIGN}`;
 const AFAR = String.raw`(?<word>${NAME})(?:[^\n:=.;!?]|\.(?=\S)){1,60}${SIGN}`;
-// The end of "**Senha:**" is not a password. maskSecrets passes over a blank, so
-// each mark waits as one.
-const CLOSING = /(?<=[:=])[*_`]{1,3}(?=\s|$)/gu;
-const BLANKS = new Map([
-  ["*", "\u2001"],
-  ["_", "\u2002"],
-  ["`", "\u2003"],
-]);
+// Up to three signs on their own, as in "Senha: 👉 https://…". Code has the ones
+// that aren't here.
+const SIGNS = String.raw`(?:[^\s\p{L}\p{N}•"'*_\x60.(){}=;]{1,8}\s{1,3}){0,3}`;
+// Neither those nor the end of "**Senha:**" is a password. maskSecrets passes over a
+// blank, so each waits as one.
+const BLANK = "\u2001";
+const WAITING = new RegExp(
+  String.raw`(?<=[:=])[*_\x60]{1,3}(?=\s|$)|(?<=[:=][*_\x60]{0,3}\s{1,3})(?=[^\s\p{L}\p{N}])${SIGNS}(?=\S)|${BLANK}`,
+  "gu"
+);
 const START = String.raw`(?![*_\x60]{1,3}\s*$)\S`;
 const PASSWORD = new RegExp(`(?:${HEAD}|${AFAR})${START}`, "iu");
 // Up to where its sentence ends, and its first word: only to look for the rest in
@@ -86,7 +89,6 @@ const SENTENCE = String.raw`${START}.*?(?=[.;]\s|$)`;
 const PASSWORD_SENTENCE = new RegExp(`(?:${HEAD}|${AFAR})${SENTENCE}`, "giu");
 // A link right after the label is the password. After a sentence, or further along
 // the line, it is an address like any other.
-const SIGNS = String.raw`(?:[^\s\p{L}\p{N}•]{1,8}\s{1,3}){0,3}`;
 const FIRST_WORD = String.raw`${SIGNS}${START}(?:(?<=\[)[^\]\n]{1,80}\]\()?\S*`;
 const NOT_LINK = String.raw`(?!${SIGNS}https?:\/\/)`;
 const PASSWORD_WORD = new RegExp(
@@ -196,15 +198,18 @@ const isSure = ({ groups }: RegExpExecArray): boolean =>
   groups?.sure !== undefined && (groups.lead ?? "") === "";
 
 const hidden = (line: string): string => {
-  const waiting = line.replaceAll(CLOSING, (marks) =>
-    Array.from(marks, (mark) => BLANKS.get(mark) ?? mark).join("")
+  const signs: string[] = [];
+  const waiting = line.replaceAll(WAITING, (found) =>
+    found.replaceAll(/[\S\u2001]/gu, (sign) => {
+      signs.push(sign);
+      return BLANK;
+    })
   );
-  let safe = maskSecrets(waiting);
-  if (waiting !== line) {
-    for (const [mark, blank] of BLANKS) {
-      safe = safe.replaceAll(blank, mark);
-    }
-  }
+  const back = signs.values();
+  const safe = maskSecrets(waiting).replaceAll(
+    BLANK,
+    () => back.next().value ?? ""
+  );
   return REACHED.test(safe)
     ? safe
         .replaceAll(HOOK, `$<head>${MASK}`)
@@ -212,6 +217,11 @@ const hidden = (line: string): string => {
         .replaceAll(REST, "$<head>")
     : safe;
 };
+
+const HELD = new RegExp(
+  String.raw`(?<sign>[:=][*_\x60]{0,3}\s*)(?<signs>${SIGNS})(?:(?:bearer|basic|token)\s+)?["'\x60*_]{0,3}$`,
+  "iu"
+);
 
 // Where maskSecrets hid a value after ":" or "=": it hides one word, and the value
 // may go on. In an address, the value ends with the address.
@@ -228,13 +238,11 @@ const heldIn = (text: string): number[] => {
     const run = before.split(/[\s"'<>;]/u);
     inside =
       (inside && run.length === 1) || /:\/\/|\?[\w.-]/u.test(run.at(-1) ?? "");
-    if (
-      !inside &&
-      /[:=][*_`]{0,3}\s*(?:(?:bearer|basic|token)\s+)?["'`*_]{0,3}$/iu.test(
-        before
-      )
-    ) {
-      spots.push(at);
+    const held = inside ? null : HELD.exec(before);
+    if (held) {
+      const { sign = "", signs = "" } = held.groups ?? {};
+      // The signs may be the password.
+      spots.push(signs === "" ? at : from + held.index + sign.length);
     }
     from = at + MASK.length;
   }
@@ -381,9 +389,13 @@ const unmarked = (text: string): string =>
 
 // Whether the line under the one that announced it is a password. One with another
 // further along may start with it.
-const isBelow = (safe: string, head: Announced, given: boolean): boolean =>
-  !(given && OWN.test(safe)) &&
-  (head.looks === null || head.looks(unmarked(safe), given));
+const isBelow = (line: Line, head: Announced, given: boolean): boolean => {
+  const [own = ""] = (given ? OWN.exec(line.safe) : null) ?? [];
+  const itsOwn = given && shownOf(line).length - MASK.length <= own.length;
+  return (
+    !itsOwn && (head.looks === null || head.looks(unmarked(line.safe), given))
+  );
+};
 
 interface Masked {
   secrets: Set<string>;
@@ -421,7 +433,7 @@ const masked = (text: string): Masked => {
       sure.push(safe);
       continue;
     }
-    if (head !== null && !next && isBelow(safe, head, given)) {
+    if (head !== null && !next && isBelow(line, head, given)) {
       const below = unmarked(saidOf(line));
       secrets.add(clip(`${head.text} ${MASK}`));
       said.push(
