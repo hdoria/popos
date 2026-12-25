@@ -74,6 +74,7 @@ public enum Event: Sendable {
     case settings(Settings)
     case wiki
     case people([Person], former: [Person]) // someone joined, left or changed their name
+    case invites // an invite was made, taken back, renewed or used
     case inbox(Inbox) // what waits on this person changed
     case asks([Ask]) // the work handed down the tree, as this person sees it now
     case other(String)
@@ -103,6 +104,7 @@ public enum Event: Sendable {
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "wiki": return .wiki
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
+        case "invites": return .invites
         case "inbox": return .inbox(field("inbox", Inbox.self) ?? Inbox())
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         default: return .other(type)

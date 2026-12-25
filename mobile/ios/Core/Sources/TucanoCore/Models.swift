@@ -122,8 +122,9 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var summary: String? // what it covered before its recent messages
     public var owner: String? // a DM's person: only they read it
     public var createdBy: String? // a channel's maker
+    public var open: Bool // a channel anyone may be given: not closed, not between two people, not archived
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, people, pair, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -135,6 +136,8 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         summary = c.maybe(.summary)
         owner = c.maybe(.owner)
         createdBy = c.maybe(.createdBy)
+        let closed: JSON? = c.maybe(.people)
+        open = (closed ?? .null) == .null && !c.value(.pair, false) && !c.value(.archived, false)
     }
 
     public var isChannel: Bool { kind == "channel" }
@@ -726,8 +729,9 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     public var delegateUntil: Double? // …until then
     public var seenAt: Double?
     public var devices: Int?
+    public var limited = false // a member who sees only what was picked for them (src/shared/access.ts restricted)
 
-    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices }
+    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, access }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -738,6 +742,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
         delegateUntil = c.maybe(.delegateUntil)
         seenAt = c.maybe(.seenAt)
         devices = c.maybe(.devices)
+        if role == "member", case .object(let access)? = c.maybe(.access) as JSON? { limited = access["mode"] == .string("picked") }
     }
 
     public init(id: String, name: String, role: String = "member") {

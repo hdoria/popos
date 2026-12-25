@@ -88,6 +88,7 @@ final class Store {
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     var wikiRevision = 0 // goes up when the wiki changed
+    var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
@@ -302,6 +303,7 @@ final class Store {
             asks = snap.asks
             org = snap.org
             revision += 1
+            invitesRevision += 1
             loaded = true
             phase = .live
             try? offline.cache(snap)
@@ -351,6 +353,7 @@ final class Store {
         case .browser(let b): browsers[b.agentId] = b
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
+        case .invites: invitesRevision += 1
         case .people(let list, let gone):
             people = list
             if !gone.isEmpty { former = gone }

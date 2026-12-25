@@ -158,6 +158,7 @@ export class Store {
     inbox: null as Inbox | null,
     route: null as Route | null, // a screen to open from anywhere; the open tab takes it
     wikiRevision: 0,
+    invitesRevision: 0,
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
@@ -238,6 +239,8 @@ export class Store {
   set route(v: Route | null) { this.set('route', v) }
   get wikiRevision(): number { return this.s.wikiRevision }
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
+  /** Goes up when the open invites changed, or may have (a new snapshot). */
+  get invitesRevision(): number { return this.s.invitesRevision }
   get problem(): string | null { return this.s.problem }
   set problem(v: string | null) { this.set('problem', v) }
   get notice(): string | null { return this.s.notice }
@@ -549,6 +552,7 @@ export class Store {
       this.s.asks = snap.asks
       this.s.org = snap.org
       this.s.revision++
+      this.s.invitesRevision++
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
@@ -605,6 +609,7 @@ export class Store {
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
       case 'settings': this.settings = e.settings; break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
+      case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
       case 'people':
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
