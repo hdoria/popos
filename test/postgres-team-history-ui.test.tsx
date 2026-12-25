@@ -124,6 +124,23 @@ it('asks the owner about the named person, then refreshes recent names and the c
   expect(rows()[1]!.textContent).toContain(`${left.name} ${L('ui.teamHistory.left')}`)
 })
 
+const own = <T extends { detail: object; id: string }>(e: T): T => ({ ...e, detail: { ...e.detail, edited: 'yes' }, id: `${e.id}-own` })
+
+test('says that the words of a proposal were changed before it was approved', async () => {
+  const task = { ...entry, detail: { agent: 'Desk', tool: 'create_task' }, id: 'task', kind: 'agent.proposal', target: 'a1' }
+  const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'done', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
+  activity.mockResolvedValueOnce([own(task), task, own(call), call])
+  await open()
+  const approved = L('ui.teamHistory.approvedTask', { agent: 'Desk' })
+  const sent = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'done', tool: 'create_issue' })
+  const said = rows().map((r) => r.textContent ?? '')
+  for (const [at, what] of [[0, approved], [2, sent]] as const) {
+    expect(said[at]).toContain(L('ui.teamHistory.withOwnWords', { what }))
+    expect(said[at + 1]).toContain(what)
+    expect(said[at + 1]).not.toContain(L('ui.teamHistory.withOwnWords', { what: '' }).trim())
+  }
+})
+
 it('hides old names if purge is refused and retries reads only', async () => {
   readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   purgePerson.mockRejectedValueOnce(new Error('internal details'))
@@ -225,6 +242,10 @@ test('says what happened to connectors and subscriptions, by the names they had'
     ['connector.access', { agent: 'Clio', level: 'read', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'read', name: 'Issues' })],
     ['connector.access', { agent: 'Clio', level: 'none', name: 'Issues' }, L('ui.teamHistory.serviceAccess', { agent: 'Clio', level: 'none', name: 'Issues' })],
     ['connector.access', undefined, L('ui.teamHistory.updated')],
+    ['destination.changed', { mode: 'listed', added: 'example.com, *.example.org' }, L('ui.teamHistory.destinations', { mode: 'listed', hasAdded: true, added: 'example.com, *.example.org', hasRemoved: false, removed: '' })],
+    ['destination.changed', { mode: 'any', removed: 'example.com' }, L('ui.teamHistory.destinations', { mode: 'any', hasAdded: false, added: '', hasRemoved: true, removed: 'example.com' })],
+    ['destination.refused', { agent: 'Clio', destination: 'mcp.linear.app', name: 'Linear' }, L('ui.teamHistory.destinationRefused', { by: 'agent', agent: 'Clio', destination: 'mcp.linear.app', hasService: true, service: 'Linear' })],
+    ['destination.refused', { destination: 'other.example' }, L('ui.teamHistory.destinationRefused', { by: 'person', agent: '', destination: 'other.example', hasService: false, service: '' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

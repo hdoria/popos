@@ -260,7 +260,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
   const err = o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''
   let right: string
   if (!live) {
-    right = `<div class="body dead"><h2>${esc(L('shared.invite.deadTitle'))}</h2>${err}<p>${esc(L('shared.invite.deadText'))}</p><p><a href="/">${esc(L('server.people.deadOpen', { product }))}</a></p></div>`
+    right = `<div class="body dead"><h2>${esc(L('shared.invite.deadTitle'))}</h2>${err}<p>${esc(L('shared.invite.deadText'))}</p><p><a href="./">${esc(L('server.people.deadOpen', { product }))}</a></p></div>`
   } else {
     const name = o.name ?? i.name ?? ''
     const about = o.about ?? i.about ?? ''

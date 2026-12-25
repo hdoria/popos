@@ -204,6 +204,8 @@ export const AUDIT_KINDS = [
   'connector.access',
   'connector.used',
   'connector.action',
+  'destination.changed',
+  'destination.refused',
   'company.connected',
   'company.disconnected'
 ] as const

@@ -138,7 +138,8 @@ describe('a proposal over the field on PostgreSQL', () => {
       ['changed', 'serviceChanged'],
       ['failed', 'serviceFailed'],
       ['unknown', 'serviceUnknown'],
-      ['reconnected', 'serviceReconnected']
+      ['reconnected', 'serviceReconnected'],
+      ['blocked', 'serviceBlocked']
     ] as const
     for (const [status, key] of ends) {
       act(() => {

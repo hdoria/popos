@@ -31,6 +31,7 @@ Object.assign(globalThis, {
   location: {
     hostname: "popos.example.com",
     origin: "https://popos.example.com",
+    pathname: "/",
   },
   matchMedia: () => ({
     addEventListener() {},

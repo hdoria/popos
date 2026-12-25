@@ -143,7 +143,10 @@ const inexact = (v: unknown): boolean => {
 };
 
 // Some models send the object itself, which providers' readers turn to text.
-function argumentsOf(v: unknown, limit: number): ServiceArguments | undefined {
+export function argumentsOf(
+  v: unknown,
+  limit: number
+): ServiceArguments | undefined {
   const text = isObject(v) ? JSON.stringify(v) : v;
   if (typeof text !== "string" || text.length > limit) {
     return undefined;
@@ -196,7 +199,8 @@ export function serviceCall(
   };
 }
 
-// A call waiting for its person: what runs is exactly this.
+// A call waiting for its person: what runs is exactly this, or the same with
+// words of theirs in place of the agent's (proposal-edits.ts).
 export interface ServiceAction {
   connectorId: string;
   // When the agent was let in: taking its access away and giving it back
@@ -210,6 +214,8 @@ export interface ServiceAction {
   // The tool as offered then. Offered any other way, it does not run.
   fingerprint: string;
   arguments: ServiceArguments;
+  // Whoever asked changed its words before approving.
+  edited?: true;
 }
 
 const HIDDEN =
@@ -222,13 +228,15 @@ const plain = (c: string, at: number, whole: string): boolean =>
   c === "\n" ||
   (c === "\uFE0F" && EMOJI.test(whole.slice(Math.max(0, at - 2), at)));
 
-// The arguments as the person reads them before approving. A character that
-// would hide, or turn the text around, shows as its code.
-export const shownArguments = (args: ServiceArguments): string =>
-  JSON.stringify(args, null, 2).replaceAll(
-    HIDDEN,
-    (c, at: number, whole: string) =>
-      plain(c, at, whole)
-        ? c
-        : `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`
+// A text as a person reads it. A character that would hide, or turn the text
+// around, shows as its code.
+export const shownText = (text: string): string =>
+  text.replaceAll(HIDDEN, (c, at: number, whole: string) =>
+    plain(c, at, whole)
+      ? c
+      : `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`
   );
+
+// The arguments as the person reads them before approving.
+export const shownArguments = (args: ServiceArguments): string =>
+  shownText(JSON.stringify(args, null, 2));
