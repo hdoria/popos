@@ -3177,7 +3177,7 @@
   "main.connect.wait": "Um momento…",
   "main.servers.allow": "Permitir",
   "main.servers.allowTheScreenInSettings": "Permita o {product} em gravação de tela, nos ajustes de privacidade do sistema. Depois, abra o {product} de novo e compartilhe a tela.",
-  "main.servers.cameraWhenAsked": "Quem estiver nas suas reuniões de lá vê você enquanto a câmera estiver ligada. A pergunta é feita uma vez para cada servidor.",
+  "main.servers.cameraWhenAsked": "Quem estiver nas suas reuniões de lá vê você enquanto a câmera estiver ligada. Ela continua ligada quando você vai para outro servidor, até você desligar. A pergunta é feita uma vez para cada servidor.",
   "main.servers.cancel": "Cancelar",
   "main.servers.chooseWhatToShow": "Escolha o que compartilhar",
   "main.servers.connect": "Conectar",

@@ -3177,7 +3177,7 @@
   "main.connect.wait": "One moment…",
   "main.servers.allow": "Allow",
   "main.servers.allowTheScreenInSettings": "Allow {product} under screen recording, in the system's privacy settings. Then open {product} again and share your screen.",
-  "main.servers.cameraWhenAsked": "People in your calls there see you while your camera is on. This is asked once for each server.",
+  "main.servers.cameraWhenAsked": "People in your calls there see you while your camera is on. It stays on when you go to another server, until you turn it off. This is asked once for each server.",
   "main.servers.cancel": "Cancel",
   "main.servers.chooseWhatToShow": "Choose what to share",
   "main.servers.connect": "Connect",

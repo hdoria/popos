@@ -66,6 +66,7 @@ const fake = vi.hoisted(() => ({
   screens: [] as unknown[],
   sees: "granted",
   system: true,
+  systemAnswering: Promise.resolve(),
   systemAsked: [] as string[],
   views: [] as ReturnType<typeof contents>[],
 }));
@@ -163,7 +164,7 @@ vi.mock(import("electron"), () => {
     systemPreferences: {
       askForMediaAccess: async (kind: string) => {
         fake.systemAsked.push(kind);
-        await Promise.resolve();
+        await fake.systemAnswering;
         return fake.system;
       },
       getMediaAccessStatus: () => fake.sees,
@@ -305,6 +306,7 @@ beforeEach(async () => {
     source("screen:1:0", "Entire screen"),
     source("window:7:0", "Payroll & <b>pay</b>"),
   ];
+  fake.systemAnswering = Promise.resolve();
   on("linux");
   dir = mkdtempSync(path.join(tmpdir(), "popos-server-media-"));
   writeFileSync(
@@ -406,13 +408,26 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(2);
   });
 
-  it("answered no after the page was made again, listens to the new page", async () => {
+  it.each([
+    [
+      "its page crashed",
+      async (): Promise<void> => {
+        say(pageOf("ana"), "render-process-gone");
+        await servers.show("ana");
+      },
+    ],
+    [
+      "the server was paired again",
+      async (): Promise<void> => {
+        await servers.keep(ANA, "another");
+      },
+    ],
+  ])("answered no after %s, listens to the new page", async (_why, again) => {
     const answer = latch();
     fake.answering = answer.opened;
     fake.says = 1;
     const old = ask("ana", ["video"]);
-    say(pageOf("ana"), "render-process-gone");
-    await servers.show("ana");
+    await again();
     const sender = fake.views.at(-1);
     expect(sender).not.toBe(pageOf("ana"));
     answer.open();
@@ -422,6 +437,15 @@ describe("the question about a server's camera", () => {
     fake.says = 0;
     input("mouseDown");
     await expect(ask("ana", ["video"], { sender })).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+  });
+
+  it("answered no for one server, is asked still for another", async () => {
+    fake.says = 1;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    fake.says = 0;
+    await servers.show("bia");
+    await expect(ask("bia", ["video"])).resolves.toBeTruthy();
     expect(fake.asked).toHaveLength(2);
   });
 
@@ -480,7 +504,10 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(1);
   });
 
-  it("is about the camera alone", async () => {
+  it("is about the camera alone, and the microphone works out of sight too", async () => {
+    await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+    await expect(ask("bia", ["audio"])).resolves.toBeTruthy();
+    window.isVisible.mockReturnValue(false);
     await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
     expect(fake.asked).toStrictEqual([]);
   });
@@ -508,6 +535,18 @@ describe("what a Mac asks the person", () => {
     fake.system = false;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     await expect(ask("ana", ["audio"])).resolves.toBeFalsy();
+  });
+
+  it("answered with the server out of sight, gives it no camera", async () => {
+    const answer = latch();
+    fake.systemAnswering = answer.opened;
+    const asked = ask("ana", ["video"]);
+    await vi.waitFor(() => {
+      expect(fake.systemAsked).toStrictEqual(["camera"]);
+    });
+    await servers.show("bia");
+    answer.open();
+    await expect(asked).resolves.toBeFalsy();
   });
 
   it("isn't asked for a server the person refused", async () => {
