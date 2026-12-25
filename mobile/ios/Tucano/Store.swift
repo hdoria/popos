@@ -787,10 +787,14 @@ final class Store {
         guard let list = try? await request("listSkills", as: [Skill].self) else { return }
         if !stopped, phase != .signedOut, skillReads.keeps(read) { skills = list }
     }
-    /// Throws the server's words, for the form.
+    /// Throws the server's words, for the form. Saved, it ends once the list has the new revision,
+    /// which the next change goes over.
     func saveSkill(_ form: SkillForm) async throws {
-        defer { Task { await readSkills() } } // also refused: the one here may be from before
-        try await request("saveSkill", form.params)
+        do { try await request("saveSkill", form.params) } catch {
+            Task { await readSkills() } // the one here may be from before
+            throw error
+        }
+        await readSkills()
     }
     func skillVersions(_ id: String) async throws -> [SkillVersion] {
         try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self).sorted { $0.at > $1.at }

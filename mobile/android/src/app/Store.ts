@@ -1088,13 +1088,15 @@ export class Store {
       if (!this.closed && this.phase !== 'signedOut' && this.skillReads.keeps(read)) this.skills = list
     } catch { /* The next change, or the next opening, reads it again. */ }
   }
-  /** Throws the server's words, for the form. */
+  /** Throws the server's words, for the form. Saved, it ends once the list has the new revision, which the next change goes over. */
   async saveSkill(form: SkillForm): Promise<void> {
     try {
       await this.request('saveSkill', form.params)
-    } finally {
-      void this.readSkills() // also refused: the one here may be from before
+    } catch (e) {
+      void this.readSkills() // the one here may be from before
+      throw e
     }
+    await this.readSkills()
   }
   async skillVersions(id: string): Promise<SkillVersion[]> {
     return [...(await this.request('skillVersions', { skillId: id }, SkillVersion.list))].sort((a, b) => b.at - a.at)

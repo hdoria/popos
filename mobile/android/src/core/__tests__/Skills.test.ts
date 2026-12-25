@@ -235,9 +235,18 @@ describe('the store', () => {
       'saveSkill',
       { skill: { id: 's', name: 'renamed', description: 'When running the tests', body: '# Steps', agents: ['vera'] }, expectedAt: 10 },
     ])
-    sent.bring(raw(skill({ name: 'renamed', updatedAt: 12 })))
+    const saved = raw(skill({ name: 'renamed', updatedAt: 12 }))
+    sent.bring(saved)
+    // The form closes over the skill as it is now: over the one from before, the next change would be refused.
+    let closed = false
+    void done.then(() => { closed = true })
+    const read = await next(2)
+    expect(read.method).toBe('listSkills')
+    await new Promise((r) => setTimeout(r))
+    expect(closed).toBe(false)
+    read.bring([saved])
     await done
-    expect((await next(2)).method).toBe('listSkills')
+    expect(store.skills.map((s) => s.updatedAt)).toEqual([12])
   })
 
   it('gives a refused save to the form, in the server’s words', async () => {
