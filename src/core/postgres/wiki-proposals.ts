@@ -2,13 +2,14 @@
 // is, before the person reads it, and the page saved once they approve, by the rules of the wiki's own screen.
 //
 // A change is one passage for another in a page the agent read in that answer, and carries the hash of what it read. The
-// passage has to be there exactly once, and goes on the card as whole lines, so the person sees where it is. Saved only
-// over that very page: one changed, renamed or deleted since is left as it is.
+// passage has to be there exactly once, and goes on the card as whole lines, so the person sees where it is. What the
+// agent didn't write of them stays as the page has it. Saved only over that very page: one changed, renamed or deleted
+// since is left as it is.
 import { eq } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
 import { L } from "../../shared/lang";
-import { hasWords, pageText, TOOL_LIMITS } from "../../shared/tool-approvals";
+import { inSight, isDrawn, TOOL_LIMITS } from "../../shared/tool-approvals";
 import type {
   PageEditProposal,
   PageProposal,
@@ -35,9 +36,9 @@ async function pageAt(c: PoolClient, title: string): Promise<Page | undefined> {
   return row;
 }
 
-// Where a passage starts, when it is there only once.
+// Where a passage starts, when it is there only once. Half of a character is nowhere.
 function onlyPlace(body: string, passage: string): number | undefined {
-  const at = body.indexOf(passage);
+  const at = /\p{Cs}/u.test(passage) ? -1 : body.indexOf(passage);
   return at === -1 || body.includes(passage, at + 1) ? undefined : at;
 }
 
@@ -73,16 +74,28 @@ function newPage(
   }
 }
 
-// Nothing stays of those lines, and no line break beside them goes along. Theirs has to go then, or an empty line would
-// stay where they were, which ends a table there.
-const takenOut = (left: string, lines: string): boolean =>
-  /^[^\S\n]*$/u.test(left) && !/^\n|\n$/u.test(lines);
+// Where the cut ends once nothing stays of the lines between `from` and `to`. Their own line break goes, or an empty line
+// would stay where they were, which ends a table there. It stays when an empty line went along with them and there is no
+// other to tell apart what was around them. Between two empty lines, or at the start of the page, one of those goes too.
+function cutEnd(body: string, from: number, to: number): number {
+  const lines = body.slice(from, to).split("\n");
+  const above =
+    from === 0 ||
+    body.slice(body.lastIndexOf("\n", from - 2) + 1, from).trim() === "";
+  const next = Math.min(to + 1, body.length);
+  const end = body.indexOf("\n", next);
+  const below = body.slice(next, end === -1 ? body.length : end).trim() === "";
+  if (lines.at(0)?.trim() === "" || lines.at(-1)?.trim() === "") {
+    return above || below ? next : to;
+  }
+  return above && below && end !== -1 ? end + 1 : next;
+}
 
 function changedPage(
   p: PageEditProposal,
   page: Page | undefined,
   reads: readonly KnowledgeRead[]
-): PageEditProposal | WikiRefusal {
+): PageEditProposal | WikiRefusal | "edited" {
   const key = pageKey(p.args.page);
   const read = reads
     .filter(({ call }) => call.name === "wiki_read")
@@ -93,8 +106,8 @@ function changedPage(
   }
   const { hash } = read;
   if (page.hash !== hash) {
-    // Edited since: the answer won't go out, and starts over (AgentReplies.answer).
-    return { ...p, args: { ...p.args, hash } };
+    // Nothing tells where its passage would fall, not even if the page is again as it was before the answer goes out.
+    return "edited";
   }
   const { after, before: passage } = p.args;
   const { body, title } = page;
@@ -106,27 +119,34 @@ function changedPage(
   const from = at === 0 ? 0 : body.lastIndexOf("\n", at - 1) + 1;
   const next = body.indexOf("\n", end);
   const to = next === -1 ? body.length : next;
-  // What stays of those lines is tidied too: they are saved as the person reads them.
-  const left = pageText(body.slice(from, at) + after + body.slice(end, to));
-  const gone = takenOut(left, body.slice(from, to));
-  const before = body.slice(from, gone && next !== -1 ? next + 1 : to);
-  const lines = gone ? "" : left;
+  const [head, tail] = [body.slice(from, at), body.slice(end, to)];
+  // With nothing to see left in them, those lines go, and the card says so.
+  const gone = after.trim() === "" && !isDrawn(head + tail);
+  const lines = gone ? "" : (head + after + tail).normalize("NFC");
+  const before = body.slice(from, gone ? cutEnd(body, from, to) : to);
   const args = { after: lines, before, hash, page: title };
   const saved = changedBody(page, args);
-  return saved === undefined ||
+  if (
+    saved === undefined ||
     saved === body ||
-    !hasWords(saved) ||
-    before.length > TOOL_LIMITS.pageText * 2
-    ? "unclear"
-    : { ...p, args };
+    !isDrawn(saved) ||
+    // A gap the page has there would leave the agent's words out of sight on the card.
+    inSight(lines) !== lines
+  ) {
+    return "unclear";
+  }
+  return before.length > TOOL_LIMITS.pageLines ? "long" : { ...p, args };
 }
 
-// The call as it would run on the page that is there, or why it can't.
+// The call as it would run on the page that is there, or why it can't. edited: the page isn't the one the answer read, so
+// it starts over (AgentReplies.rounds).
+type Placed = WikiWrite | WikiRefusal | "edited";
+
 export const placedOn = (
   p: WikiWrite,
   page: Page | undefined,
   reads: readonly KnowledgeRead[]
-): WikiWrite | WikiRefusal =>
+): Placed =>
   p.tool === "create_wiki_page"
     ? newPage(p, page)
     : changedPage(p, page, reads);
@@ -135,7 +155,7 @@ export const placedInWiki = async (
   c: PoolClient,
   p: WikiWrite,
   reads: readonly KnowledgeRead[]
-): Promise<WikiWrite | WikiRefusal> =>
+): Promise<Placed> =>
   placedOn(
     p,
     await pageAt(c, p.tool === "create_wiki_page" ? p.args.title : p.args.page),

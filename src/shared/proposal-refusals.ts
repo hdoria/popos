@@ -179,6 +179,7 @@ const WHY: Record<ProposalRefusal["why"], string> = {
   blocked: "shared.toolApprovals.notMadeBlocked",
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
+  long: "shared.toolApprovals.notMadeUnclear",
   passage: "shared.toolApprovals.notMadeUnclear",
   past: "shared.toolApprovals.notMadeUnclear",
   reads: "shared.toolApprovals.notMadeUnclear",
@@ -220,6 +221,11 @@ export function proposalRefusalNote(
     (name) => (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
   );
   const said = missed.includes(rest) ? [rest] : missed;
+  // Asked again as it was, a page too long is only cut again.
+  const reason =
+    why === "cut" && onlyPage(refusal)
+      ? "shared.toolApprovals.notMadeCutPage"
+      : WHY[why];
   // A page it would create and one it would change are told of once.
-  return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");
+  return [...new Set([...said, reason])].map((key) => L(key)).join(" ");
 }

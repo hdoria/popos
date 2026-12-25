@@ -1503,6 +1503,15 @@ export class AgentReplies implements ChatAgents {
       }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
+      if (placed === 'edited') {
+        // Its page was edited after it was read. The change is never sent without its place in the page as it is.
+        state.edited = true
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+        if (await this.startOver(row, state)) {
+          continue
+        }
+        return
+      }
       // Only the database tells that a page's title is taken, or that the passage it changes isn't there.
       const missedNow = called !== undefined && typeof placed === 'string'
         ? { called: [called.tool], why: placed }
