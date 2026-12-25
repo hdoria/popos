@@ -1306,7 +1306,10 @@ describe("an answer in parts", () => {
   });
 
   it("stops at an answer, or an event, that has no end", async () => {
-    const run = async (chunk: string) => {
+    const signal = AbortSignal.timeout(20_000);
+    const run = async (chunk: string, limit: number) => {
+      // Leave the response open just past the limit. Even if the kernel can
+      // buffer it all, only a reader that stops on its own will close it.
       const state = { closed: false, sent: 0 };
       const url = await reaching((_req, res) => {
         res.writeHead(200, { "content-type": "text/event-stream" });
@@ -1314,14 +1317,13 @@ describe("an answer in parts", () => {
           state.closed = true;
         });
         const more = (): void => {
-          while (!res.destroyed && state.sent < 64 * MB) {
+          while (!res.destroyed && state.sent <= limit) {
             state.sent += chunk.length;
             if (!res.write(chunk)) {
               res.once("drain", more);
               return;
             }
           }
-          res.end();
         };
         more();
       });
@@ -1332,18 +1334,19 @@ describe("an answer in parts", () => {
             body: JSON.stringify(body),
             headers,
             method: "POST",
-            signal: AbortSignal.timeout(20_000),
+            signal,
           })
       );
-      await expect(
-        ask({ wrote: () => {} }, AbortSignal.timeout(20_000))
-      ).resolves.toStrictEqual({ ok: false, reason: "unavailable" });
+      await expect(ask({ wrote: () => {} }, signal)).resolves.toStrictEqual({
+        ok: false,
+        reason: "unavailable",
+      });
       await expect.poll(() => state.closed).toBeTruthy();
-      return state.sent;
+      expect(signal.aborted).toBeFalsy();
     };
     const ping = `data: ${JSON.stringify({ pad: "x".repeat(60_000), type: "ping" })}\n\n`;
-    await expect(run(ping)).resolves.toBeLessThan(48 * MB);
-    await expect(run("x".repeat(60_000))).resolves.toBeLessThan(16 * MB);
+    await run(ping, 32 * MB);
+    await run("x".repeat(60_000), 4 * MB);
   });
 
   it("is a timeout when it is ended on the way, and tells nothing more", async () => {
