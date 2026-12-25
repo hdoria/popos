@@ -119,8 +119,10 @@ export type ReplyFailure =
   | 'account-private'
   // The month's limit of the installation has no room for the call.
   | 'spending-limit'
+  // A wiki page it read was edited, and again when it started over, or with no room left to.
+  | 'page-edited'
 
-export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']
+export const REPLY_FAILURES: readonly ReplyFailure[] = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited']
 
 // Those that stay until someone sees to them: the same message sent again would end the same way.
 export const LASTING_FAILURES = ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const satisfies readonly ReplyFailure[]
@@ -145,7 +147,8 @@ const FAILURE_NOTES: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'program-missing': 'core.agentNotes.programMissing',
   'account-managed': 'core.agentNotes.accountManaged',
   'account-private': 'core.agentNotes.accountPrivate',
-  'spending-limit': 'core.agentNotes.spendingLimit'
+  'spending-limit': 'core.agentNotes.spendingLimit',
+  'page-edited': 'core.agentNotes.pageEdited'
 }
 const PLAN_LIMIT_UNTIL = 'core.agentNotes.planLimitUntil'
 // `until`: when the plan's limit renews. In UTC, since the note is everyone's and nobody's clock is the server's.
@@ -163,7 +166,7 @@ export interface BoardReplyProgress {
   status: ReplyStatus
   answerId: string | null
   // No one mentioned it: work only once it answers.
-  picked?: 'lead' | null
+  picked?: 'lead' | 'auto' | 'choosing' | null
   finishedAt: number | null
   approvalUntil: number | null
   questionUntil?: number | null
@@ -184,9 +187,10 @@ export interface AgentReplyView {
   requestId: string // the person's message that called the agent
   threadId?: string // where the answer goes, when in a thread
   status: ReplyStatus
-  // No one mentioned it: it was the channel's lead.
-  picked?: 'lead'
-  // The lead's own reading of a message, not over yet: it may end without a word.
+  // No one mentioned it: it was the channel's lead, or the one the AI chose there. `choosing`: it hasn't yet, and
+  // `agentId` is only one of those it is choosing among.
+  picked?: 'lead' | 'auto' | 'choosing'
+  // Its own reading of a message nobody asked it for, not over yet: it may end without a word.
   reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
@@ -200,8 +204,9 @@ export interface AgentReplyView {
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   createdAt: number
-  // Not a reply this person follows: why the channel's lead left a message there without an answer, whoever wrote it.
-  // Only for whoever chooses the lead.
+  // Not a reply this person follows: why the channel's lead, or the AI choosing who answers, left a message there
+  // without an answer, whoever wrote it. Only for whoever makes that choice in the channel. `agentId` is empty while
+  // `picked` is `choosing`.
   leadOut?: true
 }
 

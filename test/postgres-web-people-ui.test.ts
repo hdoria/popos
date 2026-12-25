@@ -67,6 +67,11 @@ async function whileLinesChange(watches: Watch[], change: () => Promise<void>): 
   }
 }
 
+// What a page shows once it hears of a change and reads its lists again. A read the network lost comes 1, 3 or 9 seconds
+// later (read-again.ts), and on a busy machine the news alone took over the second `expect.poll` gives. As long as the
+// page's own waits.
+const NEWS = { timeout: 20_000 }
+
 describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
   let root = ''
   let db: ProofInstallation
@@ -259,12 +264,14 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await ownerTab.locator(FIELD).waitFor()
     expect(await notice(ownerTab).count()).toBe(0)
     await ownerTab.close()
-    await expect.poll(() => card(owner, 'Pessoas').innerText()).toContain('Carla Ficticia')
-    await expect.poll(() => card(owner, 'Convites').innerText()).toContain('Nenhum convite pendente')
+    await expect.poll(() => card(owner, 'Pessoas').innerText(), NEWS).toContain('Carla Ficticia')
+    await expect.poll(() => card(owner, 'Convites').innerText(), NEWS).toContain('Nenhum convite pendente')
 
     // An invite renewed and then taken back, from its row.
     await invite(owner, 'Davi Ficticio', 'Membro')
     const row = card(owner, 'Convites').locator('.table__row').filter({ hasText: 'Davi Ficticio' })
+    // The list with the new invite is in before the next one is held.
+    await row.waitFor()
     // The renewed link has a new id. Even if the list is slow, the old row must not cancel the spent id.
     let releaseInvites!: () => void
     const refresh = new Promise<void>((resolve) => { releaseInvites = resolve })
@@ -282,7 +289,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     }
     await row.getByRole('button', { name: 'Cancelar convite' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Cancelar convite' }).click()
-    await expect.poll(() => card(owner, 'Convites').innerText()).not.toContain('Davi Ficticio')
+    await expect.poll(() => card(owner, 'Convites').innerText(), NEWS).not.toContain('Davi Ficticio')
 
     // Cancelling leaves all channels available. Save a selection, inspect it
     // in a fresh editor, then return to all before assigning a custom role.
@@ -337,8 +344,11 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await inTeam.getByText('O servidor não está respondendo.').waitFor()
     expect(await inTeam.getByRole('checkbox', { name: '#geral' }).isChecked()).toBe(true)
     expect(await inTeam.getByRole('button', { name: 'Salvar' }).isEnabled()).toBe(false)
-    await owner.unroute('**/rpc?*')
+    // Asked while the server is still away: once it is back, the page may read the list by itself before the click.
     await inTeam.getByRole('button', { name: 'Tentar de novo' }).click()
+    await expect(inTeam.getByText('O servidor não está respondendo.').isVisible()).resolves.toBeTruthy()
+    await owner.unroute('**/rpc?*')
+    await inTeam.getByText('O servidor não está respondendo.').waitFor({ state: 'detached' })
     await inTeam.getByRole('button', { name: 'Salvar' }).click()
     await inTeam.getByRole('tab', { name: 'O que a equipe dá (1)' }).waitFor()
     await expect.poll(() => owner.evaluate(() => document.activeElement?.id)).toBe('team-panel')
@@ -361,8 +371,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await inTeam.getByRole('button', { name: 'Excluir equipe' }).click()
     await owner.locator('.team-delete').getByRole('button', { name: 'Excluir equipe' }).click()
     await member.locator('.team-dialog').waitFor({ state: 'detached' })
-    await expect.poll(() => card(member, 'Equipes').count()).toBe(0)
-    await expect.poll(() => card(owner, 'Atividade').innerText()).toContain('excluiu uma equipe')
+    await expect.poll(() => card(member, 'Equipes').count(), NEWS).toBe(0)
+    await expect.poll(() => card(owner, 'Atividade').innerText(), NEWS).toContain('excluiu uma equipe')
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
     await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
     await card(owner, 'Quem saiu').waitFor()
@@ -395,23 +405,23 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await bruno.getByRole('button', { name: 'Papéis' }).click()
     await owner.locator('.modal').getByLabel(/Recrutamento/).uncheck()
     await owner.locator('.modal').getByRole('button', { name: 'Salvar' }).click()
-    await expect.poll(() => card(member, 'Convites').count()).toBe(0)
+    await expect.poll(() => card(member, 'Convites').count(), NEWS).toBe(0)
     expect(await permissionsOf(member)).not.toContain('Convidar membros')
 
     // What every member holds, the owner's to change: the member's page follows.
     await card(owner, 'Padrão dos membros').getByLabel('Criar canais').uncheck()
-    await expect.poll(() => permissionsOf(member)).not.toContain('Criar canais')
+    await expect.poll(() => permissionsOf(member), NEWS).not.toContain('Criar canais')
     await card(owner, 'Padrão dos membros').getByLabel('Criar canais').check()
-    await expect.poll(() => permissionsOf(member)).toContain('Criar canais')
+    await expect.poll(() => permissionsOf(member), NEWS).toContain('Criar canais')
 
     // The base role, the owner's alone; the member's page says it at once.
     const pictureRow = (page: Page) => page.locator('.people-roles .server-picture')
     expect(await pictureRow(member).count()).toBe(0)
     await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('admin')
-    await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Admin')
+    await expect.poll(() => card(member, 'Seu acesso').innerText(), NEWS).toContain('Admin')
     await pictureRow(member).waitFor()
     await bruno.getByLabel('Papel de Bruno Ficticio').selectOption('member')
-    await expect.poll(() => card(member, 'Seu acesso').innerText()).toContain('Membro')
+    await expect.poll(() => card(member, 'Seu acesso').innerText(), NEWS).toContain('Membro')
     await pictureRow(member).waitFor({ state: 'detached' })
 
     // The admin: invites for members only, no base roles to change, what every member holds to read only.
@@ -461,8 +471,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await nameField(owner).fill('Ana Lopes')
     await profile.getByPlaceholder('Ex.: cuida do financeiro').fill('Projetos')
     await profile.getByRole('button', { name: 'Salvar' }).click()
-    await expect.poll(() => nameField(phone).inputValue()).toBe('Ana Lopes')
-    await expect.poll(() => card(member, 'Pessoas').innerText()).toContain('Ana Lopes')
+    await expect.poll(() => nameField(phone).inputValue(), NEWS).toBe('Ana Lopes')
+    await expect.poll(() => card(member, 'Pessoas').innerText(), NEWS).toContain('Ana Lopes')
 
     // Pick a synthetic image on the wide screen and clear it on the phone. The member sees both changes live.
     const memberPhoto = card(member, 'Pessoas').locator('[data-person="Ana Lopes"] img.avatar__photo')
@@ -499,19 +509,19 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     for (const page of [owner, member]) await showsPicture(page)
     expect(await pictureRow(member).count()).toBe(0)
 
-    // After a restart, both come back with their own theme and the shared picture. The other two pages
-    // start over by themselves. Until then a page can still ask on its old line, for example to read
-    // again an inbox that the restart cut short, and the new server answers 410.
+    // After a restart, both come back with their own theme and the shared picture. Every page starts over by
+    // itself, and that would break a `reload` of the test at that moment. Until then a page can still ask on its
+    // old line, for example to read again an inbox that the restart cut short, and the new server answers 410.
     await whileLinesChange([ownerWatch, memberWatch, adminWatch, phoneWatch], async () => {
-      const startedOver = Promise.all([adminPage.waitForEvent('domcontentloaded'), phone.waitForEvent('domcontentloaded')])
+      const startedOver = Promise.all([owner, member, adminPage, phone].map(async (page) => { await page.waitForEvent('domcontentloaded') }))
       await stop()
       await start()
+      await startedOver
       for (const page of [owner, member]) {
         await page.reload()
         await card(page, 'Seu acesso').waitFor()
         await showsPicture(page)
       }
-      await startedOver
     })
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
@@ -587,7 +597,7 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await card(owner, 'Pessoas').locator('[data-person="Bruno Ficticio"]').getByRole('button', { name: 'Remover' }).click()
     await owner.locator('.modal').getByRole('button', { name: 'Remover Bruno Ficticio' }).click()
     for (const page of [member, second]) await page.getByText(/^Este aparelho foi desconectado de /).waitFor()
-    await expect.poll(() => card(owner, 'Pessoas').innerText()).not.toContain('Bruno Ficticio')
+    await expect.poll(() => card(owner, 'Pessoas').innerText(), NEWS).not.toContain('Bruno Ficticio')
     for (const title of ['Quem saiu', 'Atividade']) {
       await card(owner, title).getByRole('listitem').filter({ hasText: 'Bruno Ficticio' }).first().waitFor()
     }

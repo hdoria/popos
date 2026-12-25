@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { isRecord, severalAtOnce } from "../src/core/ai/service";
 import {
+  askedIn,
   exchangeOf,
   madeIn,
   outOfTime,
@@ -12,9 +13,14 @@ import {
   roundOf,
 } from "../src/core/postgres/reply-lookups";
 import type { Round } from "../src/core/postgres/reply-lookups";
+import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import type { ReadTool } from "../src/shared/agent-knowledge-tools";
-import { FILE_TOOL } from "../src/shared/agent-made-files";
-import { SERVICE_TOOL_NAMES } from "../src/shared/agent-service-tools";
+import { FILE_SPEC, FILE_TOOL } from "../src/shared/agent-made-files";
+import {
+  SERVICE_TOOL_NAMES,
+  SERVICE_TOOLS,
+} from "../src/shared/agent-service-tools";
+import { TOOL_SPECS } from "../src/shared/tool-approvals";
 
 const READS: ReadTool[] = [
   "docs_read",
@@ -22,6 +28,13 @@ const READS: ReadTool[] = [
   "search_threads",
   "wiki_read",
   "wiki_search",
+];
+
+const OFFERED = [
+  ...READS.map((t) => READ_TOOLS[t]),
+  ...SERVICE_TOOL_NAMES.map((t) => SERVICE_TOOLS[t]),
+  TOOL_SPECS.create_task,
+  FILE_SPEC,
 ];
 
 type Call = [name: string, args: unknown];
@@ -47,7 +60,7 @@ const roundWith = (calls: Call[], room = 12): Round | undefined =>
       name,
     })),
     { callIds: calls.map((_, i) => `call_${i}`), items: ["as it came"] },
-    { reads: READS, room, services: SERVICE_TOOL_NAMES }
+    { reads: READS, room, services: SERVICE_TOOL_NAMES, tools: OFFERED }
   );
 
 const asked = (calls: Call[], room?: number): Round => {
@@ -208,11 +221,29 @@ describe("the calls of one answer", () => {
     }
   });
 
+  it("propose nothing next to a tool that doesn't exist, and say which is which", () => {
+    expect(became(asked([TASK, ["plant_everything", {}]]))).toStrictEqual([
+      "one_at_a_time",
+      "not_available",
+    ]);
+  });
+
   it("leave a single call to what reads it", () => {
     expect(became(asked([wiki("a")]))).toStrictEqual(["made"]);
     expect(became(asked([PROPOSE]))).toStrictEqual(["made"]);
     expect(roundWith([TASK])).toBeUndefined();
-    expect(roundWith([["wiki_search", "{not json"]])).toBeUndefined();
+  });
+
+  it("tell a lookup that makes no sense why, alone or next to another", () => {
+    const odd: Call = ["wiki_search", "{not json"];
+    for (const calls of [[odd], [odd, odd], [["service_read", {}] as Call]]) {
+      const round = asked(calls);
+      expect(became(round)).toStrictEqual(calls.map(() => "not_available"));
+      expect(madeIn(round)).toStrictEqual([]);
+    }
+    // What goes alone and makes no sense is left to what reads it.
+    expect(roundWith([["service_propose", {}]])).toBeUndefined();
+    expect(roundWith([[FILE_TOOL, "{not json"]])).toBeUndefined();
   });
 
   it("say so when time ran out before one of them", () => {
@@ -232,5 +263,54 @@ describe("the calls of one answer", () => {
     expect(exchange.results[1]?.output).toContain("time_limit");
     // Not made: it counts as no lookup.
     expect(looked).toHaveLength(1);
+  });
+});
+
+// Only the empty arguments make no sense.
+const receiptOf = (calls: Call[], room?: number) =>
+  askedIn(
+    calls.map(([name, args]) => ({ arguments: JSON.stringify(args), name })),
+    roundWith(calls, room),
+    {
+      offered: OFFERED,
+      valid: (call) => call.arguments !== "{}",
+    }
+  );
+const page = (title: string): Call => ["wiki_read", { page: title }];
+
+describe("what the receipt of a round says it asked for", () => {
+  const read = { status: "ok", tool: "wiki_read" };
+
+  it("is the one tool, or nothing", () => {
+    expect(receiptOf([page("A")])).toStrictEqual(read);
+    expect(receiptOf([["wiki_read", {}]])).toStrictEqual({
+      ...read,
+      status: "failed",
+    });
+    expect(receiptOf([TASK])).toStrictEqual({
+      status: "ok",
+      tool: "create_task",
+    });
+    // Never the name of what wasn't offered.
+    expect(receiptOf([["my_own_words", {}]])).toStrictEqual({});
+    expect(receiptOf([page("A"), ["my_own_words", {}]])).toStrictEqual(read);
+    expect(receiptOf([])).toStrictEqual({});
+  });
+
+  it("is each of several, made or not, and the same one twice only once", () => {
+    const five = ["A", "B", "C", "D", "E"].map(page);
+    expect(receiptOf(five)).toStrictEqual({ calls: five.map(() => read) });
+    expect(receiptOf(five, 2)).toStrictEqual(receiptOf(five));
+    expect(
+      receiptOf([page("A"), wiki("a"), page("A"), ["wiki_read", {}], TASK])
+    ).toStrictEqual({
+      calls: [
+        read,
+        { status: "ok", tool: "wiki_search" },
+        { status: "failed", tool: "wiki_read" },
+        { status: "ok", tool: "create_task" },
+      ],
+    });
+    expect(receiptOf([page("A"), page("A")])).toStrictEqual(read);
   });
 });

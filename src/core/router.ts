@@ -8,6 +8,7 @@ import { MENTION } from '../shared/mention-text'
 import { CODE_SPANS, modelInfo, reservesOf, usable, type Agent, type Connector, type EngineId, type Message, type Person, type Settings } from '../shared/types'
 import type { Engine, TurnShape, Usage } from './engines/types'
 import type { ThreadDigest } from './memory'
+import { opensAndEnds } from './message-ends'
 
 export const ROUTER_HISTORY = 10
 export const MAX_ROUTED = 2
@@ -54,15 +55,6 @@ export function describeAgent(a: Agent, connectors: Connector[] = []): string {
 export const REPLY_JSON = (): string => L('core.router.replyWithTheJsonOnly')
 
 const said = (m: Message): boolean => !!m.text.trim() && m.author.kind !== 'system'
-
-// A long message as its opening and its end: a question or a request is usually at the end of a
-// long reply ("…posso disparar agora?"), and the router needs it to know who is waiting for an answer.
-export const opensAndEnds = (text: string, max: number): string => {
-  const t = text.replace(/\s+/g, ' ').trim()
-  if (t.length <= max) return t
-  const half = Math.floor((max - 5) / 2)
-  return `${t.slice(0, half).trimEnd()} […] ${t.slice(-half).trimStart()}`
-}
 
 // Who wrote a message, as the router reads it.
 // A person's message reads with their name (one not in `people`, as `me`).

@@ -40,11 +40,17 @@ export class PushIdentity {
   // What a browser is given to subscribe with.
   readonly publicKey: string;
   readonly #key: KeyObject;
-  readonly #site: string;
+  readonly #site: string | undefined;
   readonly #topics: Buffer;
 
-  // `site`: this server's address, which a push service may write to about it.
-  constructor(serverKey: Buffer, installationId: string, site: string) {
+  // `site`: the address people open, for a push service to know whose server
+  // this is. None when only this machine answers there: Apple's takes no
+  // message that says `localhost`, and takes one that says nothing.
+  constructor(
+    serverKey: Buffer,
+    installationId: string,
+    site: string | undefined
+  ) {
     if (serverKey.length !== 32) {
       throw new Error("the server key must be 32 bytes");
     }
@@ -76,7 +82,7 @@ export class PushIdentity {
       JSON.stringify({
         aud: new URL(endpoint).origin,
         exp: Math.floor((now + HOURS_12) / 1000),
-        sub: this.#site,
+        ...(this.#site === undefined ? {} : { sub: this.#site }),
       })
     );
     const signed = sign("sha256", Buffer.from(`${header}.${claims}`), {

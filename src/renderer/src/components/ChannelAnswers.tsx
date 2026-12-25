@@ -16,6 +16,7 @@ import {
   agentById,
   isReleased,
   mentionsOnly,
+  messagesIn,
   repliesOf,
   useStore,
 } from "../store";
@@ -102,6 +103,11 @@ export const ChannelAnswersField = ({
       answers: "lead",
       label: L("ui.channelAnswers.lead"),
     },
+    {
+      about: L("ui.channelAnswers.autoAbout"),
+      answers: "auto",
+      label: L("ui.channelAnswers.auto"),
+    },
   ] as const;
   const pick = (answers: ChannelAnswers): void => {
     if (answers === value.answers) {
@@ -110,9 +116,7 @@ export const ChannelAnswersField = ({
     }
     const [first] = options;
     onChange(
-      answers === "lead" && first
-        ? { agentId: first.id, answers }
-        : { answers: "mention" }
+      answers === "lead" ? { agentId: first?.id, answers } : { answers }
     );
   };
   return (
@@ -125,7 +129,11 @@ export const ChannelAnswersField = ({
           <button
             aria-checked={value.answers === c.answers}
             className={`choice ${value.answers === c.answers ? "is-on" : ""}`}
-            disabled={c.answers === "lead" && !led && options.length === 0}
+            disabled={
+              c.answers !== "mention" &&
+              c.answers !== value.answers &&
+              options.length === 0
+            }
             key={c.answers}
             onClick={() => {
               pick(c.answers);
@@ -165,7 +173,7 @@ export const ChannelAnswersField = ({
         <span className="hint">{L("ui.channelAnswers.undecided")}</span>
       )}
       <span className="hint">
-        {!led && options.length === 0
+        {value.answers === "mention" && options.length === 0
           ? L("ui.channelAnswers.noAgents")
           : L("ui.channelAnswers.cost")}
       </span>
@@ -173,39 +181,53 @@ export const ChannelAnswersField = ({
   );
 };
 
-// What the field of a channel says of a message that mentions no one, once someone chose who answers there. Undefined
-// where the usual words hold: nobody chose, or its lead is not one this person can hear from now.
-export const useAnswersHint = (conversationId: string): string | undefined => {
-  const chosen = useStore((s) => {
-    const conv = s.conversations.find((c) => c.id === conversationId);
-    return conv?.answers !== undefined && serves("setChannelAnswers")
-      ? (leads(s, conv).find((a) => a.id === conv.lead)?.name ?? "")
-      : undefined;
-  });
-  if (chosen === undefined) {
-    return undefined;
+// The agents this person may hear from there without an @: its lead, or any of them where the AI chooses.
+const mayAnswer = (s: Pick<State, "agents">, conv: Channel): Agent[] => {
+  if (conv.answers === undefined || conv.answers === "mention") {
+    return [];
   }
-  return chosen === ""
-    ? L("ui.conversation.agentRepliesOnlyWhenYouIt")
-    : L("ui.channelAnswers.hint", { name: chosen });
+  const all = leads(s, conv);
+  return conv.answers === "auto" ? all : all.filter((a) => a.id === conv.lead);
 };
 
-// Whether the lead goes on in that thread without an @: only in one it answered in (channel-routing.ts).
-export const useLeadGoesOn = (
+// What the field of a channel says of a message that mentions no one, once someone chose who answers there. Undefined
+// where the usual words hold: nobody chose.
+export const useAnswersHint = (conversationId: string): string | undefined => {
+  const conv = useStore((s) =>
+    s.conversations.find((c) => c.id === conversationId)
+  );
+  const agents = useStore((s) => s.agents);
+  if (conv?.answers === undefined || !serves("setChannelAnswers")) {
+    return undefined;
+  }
+  const [first, ...others] = mayAnswer({ agents }, conv);
+  if (first === undefined) {
+    return L("ui.conversation.agentRepliesOnlyWhenYouIt");
+  }
+  return others.length === 0
+    ? L("ui.channelAnswers.hint", { name: first.name })
+    : L("ui.channelAnswers.hintAuto");
+};
+
+// Whether an agent goes on in that thread without an @: only one that answered in it (channel-routing.ts).
+export const useGoesOn = (
   conversationId: string,
   threadId: string | undefined
 ): boolean =>
   useStore((s) => {
-    const lead = s.conversations.find((c) => c.id === conversationId)?.lead;
+    const conv = s.conversations.find((c) => c.id === conversationId);
+    if (conv === undefined || threadId === undefined) {
+      return false;
+    }
+    const ids = new Set(mayAnswer(s, conv).map((a) => a.id));
+    const spoke = (m: Message): boolean =>
+      m.author.kind === "agent" &&
+      ids.has(m.author.id) &&
+      m.deletedAt === undefined;
+    // The message the thread hangs from counts too.
     return (
-      threadId !== undefined &&
-      lead !== undefined &&
-      repliesOf(s, conversationId, threadId).some(
-        (m) =>
-          m.author.kind === "agent" &&
-          m.author.id === lead &&
-          m.deletedAt === undefined
-      )
+      repliesOf(s, conversationId, threadId).some(spoke) ||
+      messagesIn(s, conversationId).some((m) => m.id === threadId && spoke(m))
     );
   });
 
@@ -219,14 +241,25 @@ export const PickedReason = ({ message }: { message: Message }): ReactNode => {
   if (message.picked === undefined || message.deletedAt !== undefined) {
     return null;
   }
+  const who = name ?? L("ui.postgresAgents.theAgent");
+  if (message.picked === "lead") {
+    return (
+      <span
+        className="channel-answers__why"
+        title={L("ui.channelAnswers.whyAbout", { name: who })}
+      >
+        {L("ui.channelAnswers.why")}
+      </span>
+    );
+  }
   return (
     <span
       className="channel-answers__why"
-      title={L("ui.channelAnswers.whyAbout", {
-        name: name ?? L("ui.postgresAgents.theAgent"),
-      })}
+      title={L("ui.channelAnswers.whyAutoAbout", { name: who })}
     >
-      {L("ui.channelAnswers.why")}
+      {message.pickedWhy === undefined
+        ? L("ui.channelAnswers.whyAuto")
+        : L("ui.channelAnswers.whyAutoReason", { why: message.pickedWhy })}
     </span>
   );
 };

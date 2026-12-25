@@ -446,6 +446,13 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       await guest.locator("#name").fill("Caio Reis");
       await guest.keyboard.press("Enter");
       await guest.locator(APP).waitFor();
+      // The next tests stop the server. A page left open would lose a request, or
+      // load again halfway through, and its error would count as a problem.
+      await Promise.all(
+        [desk, theirs, guest].map(async (page) => {
+          await page.context().close();
+        })
+      );
     },
     LATE
   );
