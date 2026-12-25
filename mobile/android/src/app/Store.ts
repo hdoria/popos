@@ -263,6 +263,8 @@ export class Store {
   private bumping = false
   private lastBump = 0
   private syncing = false // a snapshot is on its way: text chunks before it are in it
+  /** The snapshot on its way, if there is one. */
+  private reloading: Promise<void> | null = null
   private loaded = false
 
   /** The conversations on screen, the top one last: quiet notifications, read on the server. */
@@ -484,7 +486,14 @@ export class Store {
   }
 
   /** The whole state again: when the line opens, and when pulled down. */
-  async reload(): Promise<void> {
+  reload(): Promise<void> {
+    // One at a time: whoever asks meanwhile gets the one on its way. With two, the failure of one
+    // would undo what the other brought. A line that ends fails its calls, so none is left over.
+    this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
+    return this.reloading
+  }
+
+  private async takeSnapshot(): Promise<void> {
     // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
     this.syncing = true
     try {
@@ -826,6 +835,7 @@ export class Store {
     if (note != null && note.length > 0) p.note = note
     await this.request('docDecide', p)
     this.notice = approve ? t('Documento aprovado') : t('Ajustes solicitados')
+    await this.reloading // one from before the decision doesn't have it
     await this.reload()
   }
 

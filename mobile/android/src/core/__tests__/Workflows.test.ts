@@ -131,3 +131,37 @@ test('a snapshot that fails is asked for again at the next beat, also with one f
   expect(store.phase).toBe('live')
   expect(store.messages.has('meanwhile')).toBe(true)
 })
+
+test('only one snapshot is on its way at a time: who asks meanwhile gets that one', async () => {
+  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
+  inside.link.viewing = async () => true
+  const asked: { bring(id: string): void; fail(): void }[] = []
+  call.mockReset()
+  call.mockImplementation((method: string) => method !== 'snapshot' ? Promise.resolve(null) : new Promise((resolve, reject) => asked.push({
+    bring: (id) => resolve(Snapshot.decode({ conversations: [{ id: 'c', kind: 'channel' }], messages: [{ id, conversationId: 'c', at: 1 }], you: 'me' })),
+    fail: () => reject(new Error('replaced')),
+  })))
+  await inside.handle({ kind: 'down' })
+  expect(store.phase).toBe('offline')
+
+  // Back to the app without a line, and the server's beat right after.
+  store.resume()
+  const beat = inside.handle({ kind: 'ping' })
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  asked[0]!.bring('one')
+  await beat
+  expect(store.phase).toBe('live')
+  expect(asked).toHaveLength(1)
+
+  // The next one is a new one, also after a failure.
+  const failed = store.reload()
+  asked[1]!.fail()
+  await failed
+  expect(store.phase).toBe('offline')
+  const again = store.reload()
+  asked[2]!.bring('two')
+  await again
+  expect(store.phase).toBe('live')
+  expect(store.messages.has('two')).toBe(true)
+})

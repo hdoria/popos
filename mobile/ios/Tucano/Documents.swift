@@ -108,7 +108,7 @@ struct DocumentReview: View {
                 if asking { params["note"] = .string(note.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 try await store.request("docDecide", params)
                 store.notice = asking ? String(localized: "Ajustes solicitados") : String(localized: "Documento aprovado")
-                await store.reload()
+                await store.reloadAfterChange()
             } catch { store.problem = error.localizedDescription }
         }
     }

@@ -99,6 +99,7 @@ final class Store {
     private var cursors: [String: Double] = [:]
     private(set) var wholeHistory: Set<String> = []
     @ObservationIgnored private var syncing = false // a snapshot is on its way: text chunks before it are in it
+    @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
     @ObservationIgnored private var loaded = false // a snapshot came, at least once
@@ -232,6 +233,24 @@ final class Store {
 
     /// The whole state again: when the line opens, and when pulled down.
     func reload() async {
+        // One at a time: whoever asks meanwhile gets the one on its way. With two, the failure of one
+        // would undo what the other brought. A line that ends fails its calls, so none is left over.
+        if let reloading { return await reloading.value }
+        let task = Task {
+            await takeSnapshot()
+            reloading = nil
+        }
+        reloading = task
+        await task.value
+    }
+
+    /// The whole state again, after something this phone changed: one on its way may be from before it.
+    func reloadAfterChange() async {
+        await reloading?.value
+        await reload()
+    }
+
+    private func takeSnapshot() async {
         // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
         syncing = true
         do {
