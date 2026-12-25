@@ -235,8 +235,8 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   for (const r of input.boardReplies ?? []) {
     const m = byId.get(r.requestId)
     if (!m || m.conversationId !== r.conversationId || m.author.kind !== 'person' || m.author.id !== you || !team.has(r.agentId)) continue
-    // A channel's lead has no work here until it answers: nobody asked it.
-    if (r.picked === 'lead' && r.answerId === null) {
+    // An agent nobody mentioned has no work here until it answers.
+    if (r.picked && r.answerId === null) {
       continue
     }
     const answer = r.answerId ? byId.get(r.answerId) : undefined

@@ -27,6 +27,10 @@ const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
 
 function doing(reply: AgentReplyView): [string, string] {
   const { picked, status, step } = reply;
+  // Whose answer it is isn't known yet.
+  if (picked === "choosing") {
+    return ["ui.replyRows.choosing", "ui.channelAnswers.choosing"];
+  }
   // It may have nothing to add: nobody asked it.
   if (picked !== undefined) {
     return ["ui.replyRows.considering", "ui.channelAnswers.considering"];
@@ -83,7 +87,11 @@ function ReplyRow({
   reply: AgentReplyView;
   words: (text: string) => ReactNode;
 }): ReactNode {
-  const agent = useStore((s) => s.agents.find((a) => a.id === reply.agentId));
+  // While the AI chooses, the reply holds one of those it may choose: neither its face nor its name says anything yet.
+  const choosing = reply.picked === "choosing";
+  const agent = useStore((s) =>
+    choosing ? undefined : s.agents.find((a) => a.id === reply.agentId)
+  );
   const waited = useVisibleClock(true) - reply.createdAt;
   const name = agent?.name ?? L("ui.postgresAgents.theAgent");
   const service = reply.step?.kind === "service" ? reply.step.name : "";
@@ -100,9 +108,11 @@ function ReplyRow({
         )}
       </div>
       <div className="msg__body">
-        <div className="msg__head">
-          <span className="msg__author">{name}</span>
-        </div>
+        {!choosing && (
+          <div className="msg__head">
+            <span className="msg__author">{name}</span>
+          </div>
+        )}
         <p className="sr-only" role="status">
           {L(sentence, { name, service })}
         </p>

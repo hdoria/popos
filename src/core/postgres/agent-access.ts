@@ -38,6 +38,8 @@ interface AgentRequest {
   agent_id: string
   request_id: string
   parent_reply_id?: string | null
+  // Why this agent, when no one had mentioned it (channel-routing.ts).
+  picked?: string | null
 }
 
 // Whoever called, the conversation and the agent, while the call may still be answered: they are here, read the
@@ -64,7 +66,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   }
   // A later attempt must never resurface the private part of a channel from before its first invite.
   if (conversation.kind === 'channel' && (purpose || row.parent_reply_id) && Number(rows[0].at) < (await historyLimit(c))) return undefined
-  // A call without an @ was for the channel's lead (channel-routing.ts) or for the sole agent fixed in a solo channel.
+  // A call without an @ was for the channel's lead, for one of its agents the AI chose or is choosing among
+  // (channel-routing.ts), or for the sole agent fixed in a solo channel.
   // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
   if (rows[0].author_kind === 'routine') {
@@ -79,7 +82,10 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined
   } else if (conversation.kind === 'channel' && !(rows[0].sent_with_handles ?? mentionedHandles(rows[0].text).length > 0)) {
     if (conversation.answers) {
-      if (conversation.lead !== agent.id) {
+      const its = conversation.answers === 'auto' ? conversation.members.includes(agent.id) : conversation.lead === agent.id
+      // One taken up under the other choice ends with it.
+      const under = row.picked === 'choosing' ? 'auto' : (row.picked ?? conversation.answers)
+      if (!its || under !== conversation.answers) {
         return undefined
       }
     } else {

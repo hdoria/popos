@@ -166,7 +166,7 @@ export interface BoardReplyProgress {
   status: ReplyStatus
   answerId: string | null
   // No one mentioned it: work only once it answers.
-  picked?: 'lead' | null
+  picked?: 'lead' | 'auto' | 'choosing' | null
   finishedAt: number | null
   approvalUntil: number | null
   questionUntil?: number | null
@@ -187,9 +187,10 @@ export interface AgentReplyView {
   requestId: string // the person's message that called the agent
   threadId?: string // where the answer goes, when in a thread
   status: ReplyStatus
-  // No one mentioned it: it was the channel's lead.
-  picked?: 'lead'
-  // The lead's own reading of a message, not over yet: it may end without a word.
+  // No one mentioned it: it was the channel's lead, or the one the AI chose there. `choosing`: it hasn't yet, and
+  // `agentId` is only one of those it is choosing among.
+  picked?: 'lead' | 'auto' | 'choosing'
+  // Its own reading of a message nobody asked it for, not over yet: it may end without a word.
   reading?: true
   // Only while running, from the first thing it reads.
   step?: ReplyStep
@@ -203,8 +204,9 @@ export interface AgentReplyView {
   proposal?: ToolProposalView // the tool its answer proposed, for whoever asked to decide (src/shared/tool-approvals.ts)
   question?: AgentQuestionView // the question its answer asked, for whoever asked to answer (src/shared/agent-questions.ts)
   createdAt: number
-  // Not a reply this person follows: why the channel's lead left a message there without an answer, whoever wrote it.
-  // Only for whoever chooses the lead.
+  // Not a reply this person follows: why the channel's lead, or the AI choosing who answers, left a message there
+  // without an answer, whoever wrote it. Only for whoever makes that choice in the channel. `agentId` is empty while
+  // `picked` is `choosing`.
   leadOut?: true
 }
 
