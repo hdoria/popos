@@ -1082,8 +1082,8 @@ export class AgentReplies implements ChatAgents {
       }
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
-      const before = row.picked && state.looked.length > 0 ? undefined : state.refused
-      state.refused = proposal || question ? undefined : routineRefusal(calls ?? [], dispatched) ?? before
+      const leadFound = row.picked !== null && state.looked.length > 0
+      state.refused = proposal || question || leadFound ? undefined : routineRefusal(calls ?? [], dispatched) ?? state.refused
       if (state.refused && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.refuseRoutine(row, state, state.refused, outcome)
@@ -1140,7 +1140,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   // A routine that wasn't taken: the person hears that nothing was created, and why, whatever the model says of it. Its
-  // words stand only over that, and only with something it looked up.
+  // words stand only next to that, and only with something it looked up.
   private async refuseRoutine(row: ReplyRow, state: Reading, why: RoutineRefusal, said?: { cut: boolean; text: string }): Promise<void> {
     if (row.picked) {
       // Nobody called a channel's lead: no notice goes there.
