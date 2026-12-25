@@ -3233,6 +3233,8 @@
   "server.companySignIn.notNow": "Agora não",
   "server.companySignIn.off": "Este servidor não aceita a conta da empresa. Entre de outro jeito.",
   "server.companySignIn.offTitle": "Esta entrada está desligada",
+  "server.companySignIn.onward": "A sua conta já está pronta. Para abri-la neste navegador, vamos à página de entrada da empresa.",
+  "server.companySignIn.onwardTitle": "Falta pouco",
   "server.companySignIn.setup": "A página de entrada da empresa e este servidor não se entenderam, e tentar de novo não resolve. Avise quem é dono deste espaço e entre de outro jeito por enquanto.",
   "server.companySignIn.setupTitle": "Esta entrada precisa de um ajuste",
   "server.companySignIn.stranger": "Quem já está aqui entra do jeito de sempre e vincula a conta da empresa no próprio perfil. Quem recebeu um convite entra pelo link dele ou com o e-mail em que ele chegou.",

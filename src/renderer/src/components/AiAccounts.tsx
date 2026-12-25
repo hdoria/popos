@@ -4,7 +4,7 @@
 // renaming and removing it. Only its own person signs in to it or lets it
 // answer everyone, while they run the installation. After that they still see,
 // rename and remove theirs.
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { ACCOUNT_NAME, ofCompany, PLANS } from "../../../shared/ai-accounts";
@@ -18,11 +18,16 @@ import { AI_CATALOG } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
+import { useReadAgain } from "../use-read-again";
+import { LoadFailed } from "./AccessOrigins";
 import { AiAccountDialog, Mark } from "./AiAccountDialog";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
+
+const askMine = async (): Promise<readonly AiAccount[]> =>
+  await call("myAiAccounts");
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -443,35 +448,26 @@ export function AiAccountList({
 // does. Nothing where there is none.
 export function MyAiAccountsCard(): ReactNode {
   const rev = useStore((s) => s.aiRev);
-  const [accounts, setAccounts] = useState<readonly AiAccount[]>([]);
-  useEffect(() => {
-    let live = true;
-    const read = async (): Promise<void> => {
-      try {
-        const found = await call("myAiAccounts");
-        if (live) {
-          setAccounts(found);
-        }
-      } catch {
-        // The last list stays until the next change.
-      }
-    };
-    read().catch(failed);
-    return () => {
-      live = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the list is old
-  }, [rev]);
-  return accounts.length === 0 ? null : (
+  const { found, over, retry, said } = useReadAgain(askMine, rev);
+  // Most people have none, and no card. Without the list nobody knows, so it is
+  // said only once nothing else will ask for it: before that, the card would
+  // come and go on the page of someone who has none.
+  if (found === undefined ? !over : found.length === 0) {
+    return null;
+  }
+  return (
     <Card
-      lead={L("ui.aiAccounts.mineLead")}
+      lead={found && L("ui.aiAccounts.mineLead")}
       title={L("ui.aiAccounts.mineTitle")}
     >
-      <div className="table">
-        {accounts.map((a) => (
-          <Account account={a} key={a.id} />
-        ))}
-      </div>
+      {said && <LoadFailed retry={retry} />}
+      {found !== undefined && (
+        <div className="table">
+          {found.map((a) => (
+            <Account account={a} key={a.id} />
+          ))}
+        </div>
+      )}
     </Card>
   );
 }

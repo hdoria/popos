@@ -8,6 +8,7 @@ import { PRODUCT } from '../../../shared/product'
 import { folderOf } from '../../../shared/base-path'
 import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
+import { useReadAgain } from '../use-read-again'
 import {
   accountEnabled,
   amAdmin,
@@ -42,6 +43,7 @@ import {
   type State
 } from '../store'
 import { accessSummary, covers, restricted, withTeams } from '../../../shared/access'
+import { LoadFailed } from './AccessOrigins'
 import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
@@ -444,9 +446,7 @@ export function PhoneCard(): ReactNode {
 // One that never signed in was made by something that opened a pairing link before its person did
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {
-  const [list, setList] = useState<Device[]>([])
-  const reload = (): void => void myDevices().then(setList, () => {})
-  useEffect(reload, [count, refresh])
+  const { found: list, retry: reload, said } = useReadAgain(myDevices, refresh ?? count)
   const disconnect = (d: Device): void => {
     const go = (): void => void removeDevice(d.id).then(reload, (e: unknown) => toast(message(e)))
     if (!d.current) return go()
@@ -460,7 +460,9 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
   return (
     <>
       <p className="muted small">{lead ?? L('ui.people.youreSignedInOnCountDevices', { count })}</p>
-      {list.length > 0 && (
+      {said && <LoadFailed retry={reload} />}
+      {!list && !said && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
+      {list && list.length > 0 && (
         <div className="table">
           {list.map((d) => (
             <div key={d.id} className="table__row">
