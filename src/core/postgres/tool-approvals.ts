@@ -95,7 +95,7 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 }
 
 // A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was, or one
-// nobody took that lost its words (proposal-words.ts): nobody reads it any more.
+// never made that lost its words (proposal-words.ts): nobody reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.

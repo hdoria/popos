@@ -538,16 +538,21 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
       const message = randomUUID()
       await source.pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
         VALUES ($1, $2, 'agent', $3, 'Original digest', $4)`, [message, dm, active.id, Date.now()])
-      // Two to-dos it proposed: one still waiting in the copy, and one approved.
+      // What it proposed: a to-do still waiting in the copy and one approved, a channel still waiting and a routine
+      // taken back.
       const soon = Date.now() + 3_600_000
       await source.pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
-        VALUES ('waiting', $1, 'person', $2, 'Note it', $3), ('approved', $1, 'person', $2, 'Note it', $3)`, [dm, owner, Date.now()])
+        SELECT id, $1, 'person', $2, 'Note it', $3::bigint FROM unnest($4::text[]) id`, [dm, owner, Date.now(), ['approved', 'room', 'taken-back', 'waiting']])
       await source.pool.query(`INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, status, created_at)
-        SELECT id, $1, conversation_id, id, author_id, 'done', 1 FROM messages WHERE id IN ('waiting', 'approved')`, [active.id])
+        SELECT id, $1, conversation_id, id, author_id, 'done', 1 FROM messages WHERE text = 'Note it'`, [active.id])
       await source.pool.query(`INSERT INTO tool_approvals (id, reply_id, agent_id, conversation_id, requested_by, tool, args, status, decided_at, created_at, expires_at)
-        SELECT id, id, agent_id, conversation_id, requested_by, 'create_task', '{"title": "Call the printer"}',
-               CASE id WHEN 'approved' THEN 'done' ELSE 'pending' END, CASE id WHEN 'approved' THEN 3 END, 1, $1::bigint
-          FROM agent_replies WHERE id IN ('waiting', 'approved')`, [soon])
+        SELECT r.id, r.id, r.agent_id, r.conversation_id, r.requested_by, p.tool, p.args::jsonb, p.status, p.decided_at, 1, $1::bigint
+          FROM agent_replies r JOIN (VALUES
+            ('approved', 'create_task', '{"title": "Call the printer"}', 'done', 3),
+            ('room', 'create_channel', '{"name": "printers"}', 'pending', NULL),
+            ('taken-back', 'create_routine', '{"name": "Prices", "prompt": "Compare them", "schedule": {"days": [1], "time": "09:00"}}', 'revoked', 3),
+            ('waiting', 'create_task', '{"title": "Call the printer"}', 'pending', NULL)
+          ) p (id, tool, args, status, decided_at) ON p.id = r.id`, [soon])
       const prior = log.read()
       expect(prior.at(-1)).toMatchObject({ agentId: previous.id })
       await backupInstallation(root, 'beta', snapshot)
@@ -577,10 +582,12 @@ describe.skipIf(!PROOF)('restoring an installation on PostgreSQL', () => {
         expect(opening.conversations.find((c) => c.id === channel)?.members).toEqual([])
         expect(opening.conversations.find((c) => c.id === dm)).toMatchObject({ kind: 'dm', name: active.id })
         expect(opening.messages.find((m) => m.id === message)).toMatchObject({ text: 'Original digest', author: { kind: 'agent', id: active.id } })
-        // What nobody approved expires here, and its words go with the agent.
+        // What nobody approved expires here, and the words of all that was never made go with the agent.
         const { rows: proposed } = await back.pool.query('SELECT id, status, args FROM tool_approvals WHERE agent_id = $1 ORDER BY id', [active.id])
         expect(proposed).toStrictEqual([
           { args: { title: 'Call the printer' }, id: 'approved', status: 'done' },
+          { args: {}, id: 'room', status: 'expired' },
+          { args: {}, id: 'taken-back', status: 'revoked' },
           { args: {}, id: 'waiting', status: 'expired' }
         ])
         const recovered = new PostgresAgents(back.pool, back.chat)
