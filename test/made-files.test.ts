@@ -164,6 +164,9 @@ describe("what was written for a document", () => {
     expect(cleanText("a\u0000b\u001Bc\r\nd\te\uD83D\uFFFE")).toBe(
       "abc\nd\te\uFFFD"
     );
+    expect(cleanText("a\u202Eb\u2066c\u2069 \u05D0\u200F")).toBe(
+      "abc \u05D0\u200F"
+    );
     expect(unfenced("```markdown\n# A\n```\n")).toBe("# A");
     // Cut before its end, or with code of its own inside.
     expect(unfenced("```csv\na,b\n1,2")).toBe("a,b\n1,2");
@@ -286,7 +289,7 @@ describe("a PDF", () => {
     ).resolves.toContain("a -> b <= c OK d ½ e f g");
   });
 
-  it.each(["Привет", "中文", "İstanbul ğ", "Łódź"])(
+  it.each(["Привет", "中文", "İstanbul ğ", "Łódź", "10⁶", "H₂O", "1⅓"])(
     "is not made with letters it can't write: %s",
     (text) => {
       expect(pdfOf(blocksOf(text).blocks, ABOUT)).toBeUndefined();

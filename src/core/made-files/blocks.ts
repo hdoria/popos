@@ -35,13 +35,13 @@ export const lettersOf = (text: string): string[] =>
 const LEVELS = [1, 2, 3] as const;
 const levelOf = (signs = "#"): 1 | 2 | 3 => LEVELS[signs.length - 1] ?? 3;
 
-// What no file here may carry: controls but for the line break and the tab, halves of a character, and code points
-// that are none, which XML refuses.
+// What no file here may carry: controls but for the line break and the tab, halves of a character, code points
+// that are none, which XML refuses, and the marks that turn text around, which make an address read as another.
 export const cleanText = (text: string): string =>
   wellFormed(text)
     .normalize("NFC")
     .replaceAll(/\r\n?|[\u2028\u2029]/gu, "\n")
-    .replaceAll(/[^\P{Cc}\t\n]|[\uFFFE\uFFFF]/gu, "");
+    .replaceAll(/[^\P{Cc}\t\n]|[\u202A-\u202E\u2066-\u2069\uFFFE\uFFFF]/gu, "");
 
 // Models wrap a whole file in a code fence, asked or not. One that was cut halfway has no end, and one that says it
 // is Markdown may have code of its own inside.
