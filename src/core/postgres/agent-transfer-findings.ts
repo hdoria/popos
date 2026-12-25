@@ -256,6 +256,12 @@ const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
 const ITEM =
   /^(?<indent>\s*)(?<mark>(?:[*+\u2022\u25E6\u25AA\u00B7\u2013\u2014-]|\d{1,3}[.)]|\p{L}\))\s+)?/u;
 const LINE = /\r\n?|[\n\u2028\u2029]/u;
+// A line with no mark under "Senhas:", "Wi-Fi: tucano", and the names that say that it
+// tells how to reach someone.
+const ENTRY =
+  /^\s*(?<name>[\p{L}\p{N}][^:=|]{0,40}?)(?:\s*[:=]\s*|\s[\u2013\u2014-]\s)(?<value>\S.{1,130})$/u;
+const REACHES =
+  /(?<!\p{L})(?:conta[ct]|d[úu]vida|duda|suporte|soporte|support|ajuda|ayuda|help|atend|e-?mail|correo|e-?posta|(?:tele)?(?:fone|phone|fon)|tel(?!\p{L})|celular|m[óo]vil|whats|site|link|url|p[áa]gina|endere|login|usu[áa]rio|user|kullan|destek|iletişim|respons|gerente|pix)/iu;
 // A quote that opens a value and that nobody closes, except in the cell of a table.
 const NO_END = String.raw`(?:(?<plain>["'\x60])(?:(?!\k<plain>)[^|”’])*|“[^“”"|]*|‘[^‘’'|]*|«[^«»|]*)$`;
 const UNCLOSED = new RegExp(
@@ -1054,6 +1060,8 @@ interface Under {
   head: Announced;
   indent: number;
   mark: string;
+  // It may go on with no marks, up to an empty line.
+  loose: boolean;
   // Each item has to be a value and nothing else.
   single: boolean;
 }
@@ -1102,6 +1110,7 @@ const blockOf = (line: string): Under | null => {
     head: all,
     // The key of "- senha: |" is where its item starts.
     indent: indent + (mark === "" ? 0 : mark.length + 1),
+    loose: false,
     mark,
     single: false,
   };
@@ -1114,6 +1123,7 @@ const listOf = (line: string, head: Announced): Under | null => {
           block: false,
           first: head,
           head: { ...head, looks: null, whole: true },
+          loose: false,
           single: true,
           ...placeOf(line),
         }
@@ -1134,6 +1144,7 @@ const listOf = (line: string, head: Announced): Under | null => {
       looks: (text, given) => given || isItem(text, signed),
       whole: true,
     },
+    loose: signed,
     single: false,
     ...placeOf(line),
   };
@@ -1172,14 +1183,30 @@ const isValue = (line: string, first: boolean): boolean => {
   );
 };
 
+const isEntry = (line: string): boolean => {
+  const { name = "", value = "" } = ENTRY.exec(uncited(line))?.groups ?? {};
+  const isPlain = FEW.test(value) && !SAYS.test(value) && !GIVEN.test(value);
+  return (VALUE.test(value) || isPlain) && !REACHES.test(name);
+};
+
 const stillUnder = (
   under: Under | null,
   line: string,
   first: boolean
-): Under | null =>
-  under && goesOn(under, line) && (!under.single || isValue(line, first))
-    ? under
-    : null;
+): Under | null => {
+  if (!under) {
+    return null;
+  }
+  if (goesOn(under, line)) {
+    const ends = under.single && !isValue(line, first);
+    return ends ? null : { ...under, loose: false };
+  }
+  return under.loose && isEntry(line) ? under : null;
+};
+
+// The lines with no mark end at an empty one, unless it comes before the first.
+const afterEmpty = (under: Under | null, first: boolean): Under | null =>
+  under && !first ? { ...under, loose: false } : under;
 
 // What a line gives: how it is listed, if it holds a password, and what is left of it
 // to look for other things in.
@@ -1263,6 +1290,7 @@ const masked = (text: string): Masked => {
   for (const [at, own] of lines.entries()) {
     if (own.trim() === "") {
       columns = NO_COLUMNS;
+      under = afterEmpty(under, head !== null);
       continue;
     }
     // The list holds no more, and these come first.

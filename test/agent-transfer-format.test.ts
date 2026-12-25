@@ -1193,6 +1193,32 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it.each([
+    ["Senhas:\nWi-Fi: 11987654321\nPortão: tucano@example.com", "Senhas: ••••"],
+    [
+      "Senhas:\n\nWi-Fi: tucano azul\nCofre da loja - x9\nPortão = tucano@example.com",
+      "Senhas: ••••",
+    ],
+    ["> Passwords:\n> Gate: 11 91234-5678\n> Shop: Caio", "> Passwords: ••••"],
+  ])("shows none of the passwords in the lines under %j", (text, shown) => {
+    expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    "Senhas:\nWi-Fi: x9\nDúvidas: vendas@example.com",
+    "Senhas:\nWi-Fi: x9\nE-mail da loja: vendas@example.com",
+    "Senhas:\nWi-Fi: x9\nPortão: peça a vendas@example.com",
+    "Senhas:\nWi-Fi: x9\nFale com a loja\nCentro: vendas@example.com",
+    "Senhas:\nWi-Fi: x9\n\nCentro: vendas@example.com",
+    "Senhas:\n- Wi-Fi: x9\nCentro: vendas@example.com",
+    "## Senhas\nWi-Fi: x9\nCentro: vendas@example.com",
+  ])("still finds the address in the lines under %j", (text) => {
+    expect(kinds(text)).toStrictEqual([
+      ["secret", expect.stringMatching(/^(?:## )?Senhas:? ••••$/u)],
+      ["email", "vendas@example.com"],
+    ]);
+  });
+
   it("keeps the label of an item, and goes on to the next ones", () => {
     expect(
       kinds(
