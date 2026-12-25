@@ -26,7 +26,8 @@ import type { AskedIdentity, Identity } from './agent-identity'
 import { identityChanges, identityOf } from './agent-identity'
 import { cleanName } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
-import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
+import { freeLost } from './browser-holds'
+import { type ChatDelivery, conversationAt, conversationEvents, place, type PostgresChat, readers } from './chat'
 import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
@@ -308,6 +309,7 @@ export class PostgresAgents {
       const saw = await this.viewers(c, id)
       await db.update(agents).set({ archivedAt: archived ? now : null, updatedAt: now }).where(eq(agents.id, id))
       if (archived) await new WhatsAppStore(c).dropAgent(id)
+      await freeLost(c, permissionsIn)
       const ended = archived ? await pauseAgent(db, id, now) : []
       await this.audit(c, actorId, archived ? 'agent.archived' : 'agent.restored', id, now, ['archived'])
       const out = await withWhereShown(db, id, await this.agentEvents(c, { ...old, archived, updatedAt: now }))
@@ -324,7 +326,7 @@ export class PostgresAgents {
   // manager may archive or restore an agent, but cannot erase its settings.
   async delete(actorId: string, id: string, now = Date.now()): Promise<void> {
     if (typeof id !== 'string' || !id.trim() || id.length > 128 || id.includes('\0')) refuseAgent('invalid')
-    const out = await transaction(this.pool, async (c) => {
+    const deleted = await transaction(this.pool, async (c) => {
       await lockAdministration(c)
       const actor = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
       if (!isAdmin(actor)) refuseAgent('not-allowed')
@@ -336,14 +338,36 @@ export class PostgresAgents {
       if (!affected) return
       await this.audit(c, actorId, 'agent.deleted', id, now, ['deleted'])
       const events = await this.agentEvents(c, toRecord({ ...row, deleted_at: String(now), updated_at: String(now) }))
+      const saw = new Set(events.map(({ to }) => to))
       // A personal reminder's suggested date goes with its routine. Only the
       // affected pages need a refresh, even if they no longer see the agent.
       for (const to of affected.routineOwners) events.push({ to, event: { type: 'docs' } })
       for (const to of affected.taskOwners) events.push({ to, event: { type: 'tasks', for: to } })
       await this.chat.recordAgentDeletion(c, id, now)
-      return events
+      return { events, saw, channels: affected.channels }
     })
-    if (out) this.announce(out)
+    if (!deleted) return
+    this.announce(deleted.events)
+    for (const { id: channel, led } of deleted.channels) {
+      void this.refreshChannel(channel, deleted.saw, led).catch(() => {
+        // The deletion already committed. The next opening recovers a failed refresh.
+      })
+    }
+  }
+
+  // An agent of this channel was deleted for good. If it led there, everyone who reads the channel hears how it stands
+  // now. Otherwise only whoever saw the agent (`saw`): for the others nothing changed, and they aren't told that
+  // something did.
+  private async refreshChannel(id: string, saw: ReadonlySet<string>, led: boolean): Promise<void> {
+    await this.chat.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, '', id, 'FOR SHARE')
+      if (!at.conversation) {
+        return []
+      }
+      const all = readers(at, at.conversation)
+      return await conversationEvents(c, at.conversation, all, led ? all : all.filter((p) => saw.has(p.id)))
+    })
   }
 
   // This person's DM with an agent they see, made the first time: one per person and agent, whoever asks twice or

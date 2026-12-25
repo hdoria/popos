@@ -36,7 +36,7 @@ import {
 import { forgetCompanyAccount } from "./company-accounts";
 import { inviteFor } from "./company-invites";
 import type { Newcomer, NoInvite } from "./company-invites";
-import { keepKey } from "./device-keys";
+import { isSecondClick, keepKey, SECOND_CLICK_MS } from "./device-keys";
 import type { MyDevice } from "./my-email";
 import type { PostgresPeople } from "./people";
 import { openSince } from "./person-suspension";
@@ -50,9 +50,9 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
-// How long after the yes that linked the account the same one still opens: a
-// second click, not a second device.
-const SECOND_CLICK_MS = 10_000;
+// With how many keys made since the yes that linked an account another one for it
+// no longer opens: second clicks, not other devices.
+const MOST_KEYS = 5;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
 
@@ -139,12 +139,17 @@ export type Joined =
   // that one, with this proof and the same secret.
   | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
-  | { status: "gone" | "stale" | "uninvited" };
+  // `enough`: this account has come in already, and its yes opens no more keys:
+  // there are too many of them, or it is too late. The way in is the provider's
+  // page.
+  | { status: "enough" | "gone" | "stale" | "uninvited" };
 
-// `stale`: the account was linked too long ago for the way they came.
+// Why another yes opens nothing. `stale`: the account was unlinked meanwhile.
+type NotAgain = "enough" | "stale";
+
 type Entered =
   | { key: string; status: "in" }
-  | { status: "stale" }
+  | { status: NotAgain }
   | { status: "stranger" };
 
 export type Linked =
@@ -218,6 +223,35 @@ async function keepCompanyAccount(
     kind: "person.company_linked",
     target: personId,
   });
+}
+
+// What keeps another yes from opening: it does just after the one that linked
+// the account, by this server's clock whichever way it was set since, and few
+// times. Those that come together wait here for each other, and each then counts
+// the keys of the ones before it. The caller shares the administration lock.
+async function secondClick(
+  c: PoolClient,
+  personId: string,
+  now: number
+): Promise<NotAgain | undefined> {
+  const { rows } = await c.query<{ linked_at: string }>(
+    "SELECT linked_at FROM company_accounts WHERE person_id = $1 FOR NO KEY UPDATE",
+    [personId]
+  );
+  const [account] = rows;
+  if (!account) {
+    return "stale";
+  }
+  const linked = Number(account.linked_at);
+  if (!isSecondClick(linked, now)) {
+    return "enough";
+  }
+  // Those made on either side of that yes: the clock may have been set back.
+  const made = await c.query<{ n: string }>(
+    "SELECT count(*) AS n FROM person_keys WHERE person_id = $1 AND created_at > $2",
+    [personId, linked - SECOND_CLICK_MS]
+  );
+  return Number(made.rows[0]?.n) < MOST_KEYS ? undefined : "enough";
 }
 
 export class PostgresCompanySignIn {
@@ -505,7 +539,7 @@ export class PostgresCompanySignIn {
         label: o.label,
         now,
       });
-      if (came.status !== "stranger") {
+      if (came.status === "in") {
         return came;
       }
       const arrival: Arrival = {
@@ -635,9 +669,9 @@ export class PostgresCompanySignIn {
     // This same account may have come in just now, in another tab or on a second
     // click. Later than that, the way in is the provider's page, as on any day.
     const came = await this.enter(arrival, {
+      again: true,
       at: arrival.at,
       label: p.label,
-      linkedAfter: now - SECOND_CLICK_MS,
       now,
     });
     return came.status === "stranger" ? { status: seen.refused } : came;
@@ -684,15 +718,15 @@ export class PostgresCompanySignIn {
   // is held until it is written, as with a code by email: a suspension under
   // way ends first and wins, and one that comes after takes the key with the
   // others. An account reactivated since they left takes only a newer visit.
-  // `linkedAfter`: for whoever didn't come straight from the provider.
+  // `again`: for whoever didn't come straight from the provider.
   private async enter(
     proof: Proof,
-    o: { at: number; label: string; linkedAfter?: number; now: number }
+    o: { again?: boolean; at: number; label: string; now: number }
   ): Promise<Entered> {
     return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
-      const { rows } = await c.query<{ id: string; linked_at: string }>(
-        `SELECT p.id, a.linked_at FROM company_accounts a
+      const { rows } = await c.query<{ id: string }>(
+        `SELECT p.id FROM company_accounts a
           JOIN company_sign_in s ON s.issuer = a.issuer
           JOIN people p ON p.id = a.person_id
          WHERE a.issuer = $1 AND a.subject = $2 AND s.client_id = $3
@@ -703,8 +737,10 @@ export class PostgresCompanySignIn {
       if (!person) {
         return { status: "stranger" };
       }
-      if (Number(person.linked_at) <= (o.linkedAfter ?? 0)) {
-        return { status: "stale" };
+      const not =
+        o.again === true ? await secondClick(c, person.id, o.now) : undefined;
+      if (not !== undefined) {
+        return { status: not };
       }
       const key = newKey();
       await keepKey(c, key, {

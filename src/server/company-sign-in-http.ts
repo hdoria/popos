@@ -23,7 +23,7 @@ import type {
 import { inLang } from "../shared/lang";
 import type { Lang } from "../shared/lang";
 import type { PageBrand } from "./brand";
-import { companyPage, STATUS } from "./company-sign-in-page";
+import { companyPage, companyWay, STATUS } from "./company-sign-in-page";
 import type { CompanyAnswer } from "./company-sign-in-page";
 import { body, sameOrigin, WINDOW_MS } from "./guard";
 import type { Door, Doors } from "./guard";
@@ -148,8 +148,10 @@ const mayBeGuess = (came: CameBack): boolean =>
   (came.status === "failed" &&
     !["client", "timeout", "unreachable"].includes(came.problem));
 
-// As at the invite's own form: whoever doesn't come in may be guessing.
-const notIn = (done: Joined): boolean => done.status !== "in";
+// As at the invite's own form: whoever doesn't come in may be guessing. Not who
+// has come in already, and only said yes again.
+const notIn = (done: Joined): boolean =>
+  done.status !== "in" && done.status !== "enough";
 
 // The name is counted with the invite's own form: a mistyped one never keeps out
 // the people of the same office, who only sign in.
@@ -329,16 +331,24 @@ async function join(v: CompanyVisit): Promise<void> {
       setCookie(req, JOIN_COOKIE, "", 0),
     ]);
   } else if (done.status === "again" || done.status === "changed") {
-    // What they typed stays, with what is wrong or with the other invite.
+    // What they typed stays, with what is wrong or with the other invite. That
+    // it changed stays too, while they put the name right.
     const { status, ...page } = done;
     show(v, lang, {
       about,
-      changed: status === "changed",
+      changed: status === "changed" || fields.get("changed") === "yes",
       name,
       proof,
       ...page,
       said: "join",
     });
+  } else if (done.status === "enough") {
+    // Their account is linked, and no answer with a key reached this browser. On
+    // to the provider's page, from a page of its own: this one's policy keeps a
+    // form from being sent on to another site. Its cookie stays, for a yes that
+    // is still on its way.
+    res.setHeader("refresh", `0; url=${companyWay("../", lang)}`);
+    show(v, lang, { said: "onward" });
   } else {
     show(v, lang, { said: done.status === "stale" ? "again" : done.status });
   }

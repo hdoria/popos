@@ -416,6 +416,7 @@ export const COUNTED: Record<Method, boolean> = {
   setConnectionAccess: false,
   setDestinations: false,
   agentComputers: false,
+  agentsWithComputer: false,
   addRunner: false,
   checkRunner: false,
   removeRunner: false,

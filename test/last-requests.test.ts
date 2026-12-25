@@ -123,6 +123,33 @@ describe("the last requests of a server that stops", () => {
     expect(heard.split("saved")).toHaveLength(3);
   });
 
+  it("says on the last answer of a connection that it closes", async () => {
+    const client = await send(get("/first") + get("/second"));
+    let heard = "";
+    client.setEncoding("utf-8").on("data", (part: string) => {
+      heard += part;
+    });
+    await vi.waitFor(() => {
+      expect(working).toBe(2);
+    });
+    const ended = once(client, "end");
+    last.stop();
+    server.close();
+    // Came with the server already stopping: the last one is this now.
+    client.write(get("/third"));
+    await vi.waitFor(() => {
+      expect(working).toBe(3);
+    });
+    for (const path of ["/first", "/second", "/third"]) {
+      done.dispatchEvent(new Event(path));
+    }
+    await ended;
+    const answers = heard.split("saved").slice(0, -1);
+    expect(
+      answers.map((a) => /^connection: (?<said>.+)\r$/imu.exec(a)?.groups?.said)
+    ).toStrictEqual(["keep-alive", "keep-alive", "close"]);
+  });
+
   it("cuts a page that stopped reading its events", async () => {
     const client = await send(get("/events"));
     client.pause();

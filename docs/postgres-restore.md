@@ -70,7 +70,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
    - Take everyone out of the calls in the copy. Any media room that is still there closes when the server starts.
    - Expire open questions in private chats. A person may already have answered them after the copy.
-   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. A call to a connected service that was running becomes `unknown`.
+   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. The to-dos and wiki pages that nobody took lose their text when the registry has their agent deleted. A call to a connected service that was running becomes `unknown`.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
@@ -98,6 +98,10 @@ A copy doesn't carry the sign-ins of the [subscriptions](postgres-agents.md#subs
 ### Checking connectors
 
 Every [connector](postgres-connectors.md) comes back waiting for a check, and no agent has access to any. The access may have been taken away after the snapshot, or the token replaced. An administrator checks each connector, then gives the agents their access again. An ordinary restart changes nothing.
+
+### Agents' browsers
+
+Every [browser session](postgres-browser.md) comes back with nobody allowed to use it. Someone may have been taken off its list after the snapshot. A copy never has a session's sign-ins, but a runner still in place may keep them. An administrator lists its people again. An ordinary restart changes nothing.
 
 ### Connecting the agents' computer again
 

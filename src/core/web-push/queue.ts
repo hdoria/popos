@@ -78,15 +78,17 @@ const NOTHING = async (): Promise<undefined> => {
 // Older than any other, so that none gives way to it.
 const NOTHING_AGE = 0;
 
+// Not the time of day, which may be set while they wait: put back by weeks, it
+// would ask for a timer longer than Node has, and those end at once.
+const elapsed = (): number => performance.now();
+
 interface Options {
   // A message was given up: the service's answer, never where it was going.
   gaveUp?: (code: number | undefined) => void;
-  now?: () => number;
 }
 
 export class PushQueue {
   readonly #gaveUp: Options["gaveUp"];
-  readonly #now: () => number;
   readonly #stopping = new AbortController();
   // All that wait, whatever for.
   readonly #waiting = new Map<string, Waiting>();
@@ -96,9 +98,8 @@ export class PushQueue {
   #ages = NOTHING_AGE;
   #turns = 0;
 
-  constructor({ gaveUp, now = Date.now }: Options = {}) {
+  constructor({ gaveUp }: Options = {}) {
     this.#gaveUp = gaveUp;
-    this.#now = now;
   }
 
   // One with the same key still waiting is replaced.
@@ -164,7 +165,7 @@ export class PushQueue {
   // asked.
   #replace(key: string, message: Message): void {
     const held = this.#take(key)?.held ?? 0;
-    const due = Math.max(this.#now(), held);
+    const due = Math.max(elapsed(), held);
     this.#wait(key, { ...message, due, held });
   }
 
@@ -174,7 +175,7 @@ export class PushQueue {
     if (this.#sending.has(key)) {
       return;
     }
-    const left = one.due - this.#now();
+    const left = one.due - elapsed();
     if (left > 0) {
       one.timer = setTimeout(() => {
         this.#wait(key, one);
@@ -219,7 +220,7 @@ export class PushQueue {
   }
 
   async #send(key: string, one: Waiting): Promise<void> {
-    const start = this.#now();
+    const start = elapsed();
     let went: Moved | Sent | undefined;
     try {
       went = await one.attempt(this.#stopping.signal, key);
@@ -233,7 +234,7 @@ export class PushQueue {
       return;
     }
     if (went !== undefined && went.status !== "moved") {
-      const soon = this.#now() - start <= SOON_MS;
+      const soon = elapsed() - start <= SOON_MS;
       service.well = soon && went.status !== "later";
     }
     // It came meanwhile, and was waiting for this end.
@@ -264,7 +265,7 @@ export class PushQueue {
     { age, attempt, service, tries: before }: Waiting,
     { after, code }: Extract<Sent, { status: "later" }>
   ): void {
-    const now = this.#now();
+    const now = elapsed();
     const held = after === undefined ? 0 : now + after;
     const tries = before + 1;
     const newer = this.#waiting.get(key);

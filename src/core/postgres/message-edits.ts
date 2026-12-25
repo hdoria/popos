@@ -33,8 +33,15 @@ import { setAsideError } from "./channel-keeping";
 import { forLead, UNASKED } from "./channel-routing";
 import { conversationAt, conversationEvents } from "./chat";
 import type { ChatDelivery, PostgresChat } from "./chat";
-import { historyLimit, sees, threadSummaryColumn, toMessage } from "./opening";
+import {
+  historyLimit,
+  KIND_COLUMNS,
+  sees,
+  threadSummaryColumn,
+  toMessage,
+} from "./opening";
 import type { MessageRow } from "./opening";
+import { forgetWordsAskedIn } from "./proposal-words";
 import { withReactions } from "./reaction-store";
 import { Refusal } from "./refusal";
 
@@ -237,8 +244,9 @@ async function rewrite(
 
 // Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
 // asked, or proposed and nobody decided, is closed. Those rows stay, since what an agent looks up still tells its answer
-// from one that asks or proposes nothing, but without what they said. What an agent kept from it goes too, and so does
-// why the AI chose the one that answered. Undefined when it was deleted before.
+// from one that asks or proposes nothing, but without what they said, as do the to-dos and the wiki pages refused or
+// expired before. What an agent kept from it goes too, and so does why the AI chose the one that answered. Undefined when
+// it was deleted before.
 async function erase(
   c: PoolClient,
   conversation: Conversation,
@@ -294,10 +302,17 @@ async function erase(
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
+  const refused = await forgetWordsAskedIn(c, message.id);
   const remembered = await forgetMemoriesFrom(c, message.id);
   return {
     answers: answers.rows.map(({ id }) => id),
-    ended: [...ended, ...asked.rows, ...proposed.rows, ...remembered],
+    ended: [
+      ...ended,
+      ...asked.rows,
+      ...proposed.rows,
+      ...refused,
+      ...remembered,
+    ],
     summary: await forgetPrivateSummary(c, conversation.id, message, true),
     unread: (unread.rowCount ?? 0) > 0,
   };
@@ -375,7 +390,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${KIND_COLUMNS}, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

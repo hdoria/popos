@@ -8,6 +8,8 @@ import { L, locale } from "../../../shared/lang";
 import type { ConfirmedEmail, MyEmail } from "../../../shared/sign-in-email";
 import { call } from "../rpc";
 import { navigate, toast, useStore } from "../store";
+import { useReadAgain } from "../use-read-again";
+import { LoadFailed } from "./AccessOrigins";
 import { message } from "./Invite";
 import { Icon } from "./ui";
 
@@ -20,29 +22,7 @@ const remember = (personId: string, seen: string): void => {
   localStorage.setItem(seenKey(personId), seen);
 };
 
-function useMyEmail(): [MyEmail | undefined, (mine: MyEmail) => void] {
-  const rev = useStore((s) => s.myEmailRev);
-  const [mine, setMine] = useState<MyEmail>();
-  useEffect(() => {
-    let live = true;
-    const read = async (): Promise<void> => {
-      try {
-        const now = await call("myEmail");
-        if (live) {
-          setMine(now);
-        }
-      } catch {
-        // The last answer stays. The next change reads it again.
-      }
-    };
-    void read();
-    return () => {
-      live = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the answer is old
-  }, [rev]);
-  return [mine, setMine];
-}
+const askMine = async (): Promise<MyEmail> => await call("myEmail");
 
 const minutesTo = (at: number): number =>
   Math.max(1, Math.ceil((at - Date.now()) / 60_000));
@@ -189,25 +169,31 @@ function AddressForm({
   );
 }
 
+// Without `mine`, nobody knows yet whether there is one.
 function Address({
   mine,
   onChange,
+  retry,
 }: {
-  mine: MyEmail;
-  onChange: (() => void) | undefined;
+  mine: MyEmail | undefined;
+  onChange?: (() => void) | undefined;
+  retry: (() => void) | undefined;
 }): ReactNode {
-  const { confirmedAt, email } = mine;
+  const { confirmedAt, email } = mine ?? {};
   const date = new Date(confirmedAt ?? 0).toLocaleDateString(locale());
   return (
     <div className="key-row">
       <Icon name="key" />
       <div className="grow">
         <strong>{L("ui.myEmail.title")}</strong>
-        <p className="muted small">
-          {email === undefined
-            ? L("ui.myEmail.none")
-            : L("ui.myEmail.have", { date, email })}
-        </p>
+        {mine !== undefined && (
+          <p className="muted small">
+            {email === undefined
+              ? L("ui.myEmail.none")
+              : L("ui.myEmail.have", { date, email })}
+          </p>
+        )}
+        {retry !== undefined && <LoadFailed retry={retry} />}
       </div>
       {onChange && (
         <button type="button" className="btn btn--sm" onClick={onChange}>
@@ -219,14 +205,24 @@ function Address({
 }
 
 export function MyEmailRow({ personId }: { personId: string }): ReactNode {
-  const [mine, setMine] = useMyEmail();
+  const rev = useStore((s) => s.myEmailRev);
+  const { found: mine, keep, retry, said } = useReadAgain(askMine, rev);
   const [writing, setWriting] = useState(false);
+  // The code that is over here, or left to type another address: a read that
+  // comes late may still have it.
+  const [left, setLeft] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const failed = said ? retry : undefined;
   if (!mine) {
-    return null;
+    return failed === undefined ? null : (
+      <div className="my-email" data-testid="my-email">
+        <Address mine={undefined} retry={failed} />
+      </div>
+    );
   }
-  const { pending, ...confirmed } = mine;
+  const { pending: waiting, ...confirmed } = mine;
+  const pending = waiting?.resendAt === left ? undefined : waiting;
   const during = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError("");
@@ -245,8 +241,11 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         setError(L("shared.signIn.limited", { minutes }));
       } else {
         // Read again, not kept from the answer: by now the message may have been
-        // refused.
-        setMine(await call("myEmail"));
+        // refused. Until it comes, the code left is still the one known here.
+        const now = await askMine();
+        // Asked for again at once, the code left is the one that counts.
+        setLeft(undefined);
+        keep(now);
         setWriting(false);
       }
     });
@@ -257,13 +256,14 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       if (done.status === "done") {
         const { confirmedAt, email } = done;
         remember(personId, mark(done));
-        setMine({ ...confirmed, confirmedAt, email });
+        keep({ ...confirmed, confirmedAt, email });
         toast(L("ui.myEmail.done", { email }));
         return;
       }
       setError(wrongWords(done));
       if (done.status !== "wrong" || done.left === 0) {
-        setMine(confirmed);
+        // The code is over. How the address stands, only a read says.
+        setLeft(waiting?.resendAt);
         setWriting(true);
       }
     });
@@ -274,6 +274,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
     <div className="my-email" data-testid="my-email">
       <Address
         mine={confirmed}
+        retry={failed}
         onChange={
           pending !== undefined || typesAddress
             ? undefined
@@ -294,7 +295,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
           }}
           onOther={() => {
             setError("");
-            setMine(confirmed);
+            setLeft(pending.resendAt);
             setWriting(true);
           }}
         />
@@ -324,7 +325,8 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
 // Over every page, until it is answered: my address changed somewhere else.
 export function MyEmailNotice(): ReactNode {
   const personId = useStore((s) => s.you);
-  const [mine] = useMyEmail();
+  const rev = useStore((s) => s.myEmailRev);
+  const { found: mine } = useReadAgain(askMine, rev);
   const [answered, setAnswered] = useState("");
   if (!mine || personId === "") {
     return null;

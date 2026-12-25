@@ -94,8 +94,8 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
     .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
 }
 
-// A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was: nobody
-// reads it any more.
+// A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was, or one
+// nobody took that lost its words (proposal-words.ts): nobody reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
@@ -148,6 +148,9 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   }
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
+
+// Ended by its time alone, and still with the words its card shows.
+const lapsed = ({ args, status }: Row): boolean => status === 'expired' && Object.keys(args).length > 0
 
 export const proposalOfRow = (r: Row, now: number): ToolProposalView => {
   const proposal = proposalIn(r)
@@ -306,7 +309,8 @@ export class ToolApprovals {
   }
 
   // Whoever asked approves or refuses their proposal `id`. Returns it as it ended. Someone else's, or one that isn't
-  // there: not found. One decided already: refused, changing nothing. One that expired: returned as it is.
+  // there: not found. One decided already: refused, changing nothing. One that expired: returned as it is, or refused
+  // when it lost its words.
   // `texts`: the words they approve in place of the agent's, as their card showed them. Any the server would keep
   // another way: refused, still waiting.
   async decide(actorId: string, id: string, decision: 'approved' | 'refused', now = Date.now(), texts?: unknown): Promise<ToolProposalView> {
@@ -321,7 +325,7 @@ export class ToolApprovals {
       }
       const [row] = await db.select().from(toolApprovals).where(eq(toolApprovals.id, id)).for('update')
       if (!row || row.requestedBy !== actorId) throw new Refusal(L('core.toolApprovals.notFound'))
-      if (row.status === 'expired') {
+      if (lapsed(row)) {
         return { row, events: [] }
       }
       if (row.status !== 'pending') throw new Refusal(L('core.toolApprovals.decided'))

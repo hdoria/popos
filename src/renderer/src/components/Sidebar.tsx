@@ -478,7 +478,7 @@ export function Sidebar(): ReactNode {
       <div
         key={a.id}
         className={`agent-row ${a.archived ? 'is-archived' : ''} ${a.deleted ? 'is-deleted' : ''}${list ? sortClass(agentSort, a.id) : ''}`}
-        {...(list ? agentSort.rowProps(a.id, list) : {})}
+        {...(list && serves('updateSettings') ? agentSort.rowProps(a.id, list) : {})}
         onContextMenu={(e) => open(e, agentMenu(a, dm))}
       >
         <AgentRow id={a.id} dm={dm?.id} unread={dm?.unread} owner={team && a.owner !== you ? personById({ people }, a.owner)?.name : undefined} />
@@ -684,7 +684,7 @@ export function Sidebar(): ReactNode {
           {groups ? (
             <>
               {groups.map((g) => (
-                <SectorGroup key={g.id} id={g.id} label={g.name} count={g.agents.length} unread={unreadIn(g.agents.map((a) => dmOf.get(a.id) ?? {}))} dms={g.agents.map((a) => dmOf.get(a.id)?.id ?? '').join(' ')} sort={sectorSort}>
+                <SectorGroup key={g.id} id={g.id} label={g.name} count={g.agents.length} unread={unreadIn(g.agents.map((a) => dmOf.get(a.id) ?? {}))} dms={g.agents.map((a) => dmOf.get(a.id)?.id ?? '').join(' ')} sort={serves('updateSettings') ? sectorSort : undefined}>
                   {g.agents.map((a) => agentRow(a, `sector:${g.id}`))}
                   <DropZone sort={agentSort} id={`end:${g.id}`} group={`sector:${g.id}`} className="agent-sector__drop" />
                 </SectorGroup>

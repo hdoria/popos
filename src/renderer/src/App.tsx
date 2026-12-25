@@ -15,6 +15,7 @@ import { SidebarResize } from './components/SidebarResize'
 import { ConversationView } from './components/Conversation'
 import { CallRings } from './components/CallRing'
 import { CallStage } from './components/CallStage'
+import { WaitingForServer } from './components/WaitingForServer'
 import { Lightbox } from './components/Lightbox'
 import { ImageMenu } from './components/ImageMenu'
 import { AgentPage, ApprovalsPage, ConnectorsPage, SettingsPage } from './components/Pages'
@@ -199,6 +200,7 @@ export function App(): ReactNode {
       <>
         <div className="setup-page">
           <CallStage />
+          <WaitingForServer />
           <FirstSetup />
         </div>
         <CallRings />
@@ -239,6 +241,7 @@ export function App(): ReactNode {
       <SidebarResize />
       <main className="main">
         <CallStage />
+        <WaitingForServer />
         {view.kind !== 'conversation' && <DesktopCornerControls />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}

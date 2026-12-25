@@ -652,7 +652,8 @@ export interface Question {
 // A question from someone else's DM comes without where it was asked (they see the question only).
 export interface Inbox {
   refreshInMs?: number // time until the next decision or join notice expires, measured on the server
-  toolProposals?: { conversationId: string; agentId: string; proposal: ToolProposalView }[]
+  // messageId: the agent's message that says what it proposes, once written.
+  toolProposals?: { conversationId: string; agentId: string; messageId?: string; proposal: ToolProposalView }[]
   approvals: Approval[]
   // With the decisions asked (ask_user's options) and what was answered on the card so far.
   questions: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[] })[]
@@ -764,6 +765,10 @@ export interface Message {
   // the AI said of its choice, if it can be shown.
   picked?: 'lead' | 'auto'
   pickedWhy?: string
+  // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
+  failed?: true
+  // PostgreSQL, on an agent's message: it is a question it asked, open or not.
+  asked?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }

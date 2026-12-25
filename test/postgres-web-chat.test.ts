@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import parity from './fixtures/tucano-rpc.json'
 import { hashSecret } from '../src/core/people-rules'
 import { PostgresAdministration } from '../src/core/postgres/administration'
@@ -276,8 +276,16 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     await ensureServer(fresh)
   }, 300_000)
 
+  // Also when a test fails half way: its server holds the installation's database, and the next one couldn't start.
+  afterEach(async () => {
+    await Promise.all(
+      running.splice(0).map(async (server) => {
+        await server.stop()
+      })
+    )
+  }, 60_000)
+
   afterAll(async () => {
-    for (const server of running) await server.stop()
     await Promise.all(pools.map((p) => p.end()))
     if (root && existsSync(join(root, 'proof.json'))) await cleanProof(root)
     if (root) discardRevocations(registries)

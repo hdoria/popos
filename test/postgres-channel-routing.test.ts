@@ -1911,6 +1911,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(said(id)).resolves.toMatchObject([{ picked: "lead" }]);
     });
 
+    it("tells the open pages of whoever reads the channel that its agent was deleted", async () => {
+      const boss = await pageOf(owner);
+      const other = await pageOf(member);
+      const [lead, stays] = [await make(boss), await make(boss)];
+      const led = await room(boss, [lead, stays]);
+      const chosen = await room(boss, [stays, lead], "auto");
+      const apart = await room(boss, [stays]);
+      const unread = await room(boss, [lead]);
+      // Enzo reads the first two, and never saw the agent that goes.
+      await narrowed([stays], [led, chosen]);
+      const enzo = await pageOf(narrow);
+      await putAside(boss, lead);
+      await settle();
+      const from = new Map(
+        [boss, other, enzo].map((page) => [page, page.events().length])
+      );
+      const since = (page: Page, id: string): Conversation[] =>
+        page
+          .events()
+          .slice(from.get(page))
+          .flatMap((e) =>
+            e.type === "conversation" && e.conversation.id === id
+              ? [e.conversation]
+              : []
+          );
+
+      await boss.call("deleteAgent", { id: lead.id });
+      for (const page of [boss, other]) {
+        await waitFor("the channels without the agent", () =>
+          [led, chosen, unread].every((id) => since(page, id).length > 0)
+        );
+        // As a page opened now reads them.
+        for (const id of [led, chosen]) {
+          expect(since(page, id)).toStrictEqual([await as(page, id)]);
+        }
+        expect(since(page, led)).toMatchObject([
+          { answers: "mention", members: [stays.id] },
+        ]);
+        expect(since(page, led)[0]).not.toHaveProperty("lead");
+        expect(since(page, chosen)).toMatchObject([
+          { answers: "auto", members: [stays.id] },
+        ]);
+        expect(since(page, apart)).toStrictEqual([]);
+      }
+      // Enzo hears that no agent leads there any more, and not that one they never saw left the other.
+      await waitFor("the channel without a lead", () =>
+        since(enzo, led).some((c) => c.answers === "mention")
+      );
+      await say(boss, chosen, "@bia chegou?");
+      await waitFor("a later message", () =>
+        enzo
+          .events()
+          .some(
+            (e) => e.type === "message" && e.message.text === "@bia chegou?"
+          )
+      );
+      expect(since(enzo, led)).toStrictEqual([await as(enzo, led)]);
+      const heard = enzo.events().slice(from.get(enzo));
+      const message = heard.findIndex((e) => e.type === "message");
+      expect(
+        heard
+          .slice(0, message)
+          .flatMap((e) => (e.type === "conversation" ? e.conversation.id : []))
+      ).toStrictEqual([led]);
+      expect(since(enzo, unread)).toStrictEqual([]);
+    });
+
     it("isn't called by an edit, nor lost to one", async () => {
       const boss = await pageOf(owner);
       const lead = await make(boss);

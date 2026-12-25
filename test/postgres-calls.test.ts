@@ -535,6 +535,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const { conversations } = await page.call<Snapshot>("snapshot");
         return conversations.find((c) => c.id === id)?.unread;
       };
+      // What the open page shows, without opening again.
+      const shown = (page: Page): number | undefined =>
+        page
+          .events()
+          .flatMap((e) =>
+            e.type === "conversation" && e.conversation.id === id
+              ? [e.conversation.unread]
+              : []
+          )
+          .at(-1);
       await start(boss, id);
       ahead = CALLS.ringMs - 1000;
       await s.calls.sweep();
@@ -550,6 +560,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(heard(other, id).at(-1)).toMatchObject({ why: "missed" });
       await expect(lines(id)).resolves.toStrictEqual([text]);
       await expect(unread(other)).resolves.toBe(1);
+      await waitFor("the count on the open page", () => shown(other) === 1);
       await expect(unread(boss)).resolves.toBe(0);
       await allGone();
 
@@ -560,6 +571,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return said.length === 2;
       });
       await expect(unread(other)).resolves.toBe(2);
+      await waitFor("the second count", () => shown(other) === 2);
       await allGone();
     }, 60_000);
 

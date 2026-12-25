@@ -16,6 +16,7 @@ import type { Browser, Locator, Page as Tab } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
+import type { EnteredCall } from "../src/shared/calls";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
@@ -28,6 +29,8 @@ declare global {
   interface Window {
     // How long a device takes to open, and each track one ever gave.
     devicesMs: number;
+    // Gives back the devices a test took away.
+    plug: () => void;
     tracks: MediaStreamTrack[];
   }
 }
@@ -192,6 +195,12 @@ const stage = ({ tab }: Someone): Locator =>
 const seat = (one: Someone, name: string): Locator =>
   stage(one).getByRole("listitem").filter({ hasText: name });
 
+const blamed = async (one: Someone, name: string): Promise<number> =>
+  await seat(one, name).getByText("Sem som").count();
+
+const widthOf = async (of: Locator): Promise<number> =>
+  await of.evaluate((one) => one.getBoundingClientRect().width);
+
 // The preview's own button, after the one that opened it.
 const go = async (one: Someone, name: string): Promise<void> => {
   await one.tab
@@ -199,6 +208,28 @@ const go = async (one: Someone, name: string): Promise<void> => {
     .getByRole("button", { exact: true, name })
     .click();
   await stage(one).waitFor();
+};
+
+// How much of it a finger would reach, with nothing else over it.
+const uncovered = async (part: Locator): Promise<number> =>
+  await part.evaluate((element) => {
+    const { height, left, top, width } = element.getBoundingClientRect();
+    // Along its middle, both ways: a round one has nothing in its corners.
+    const points = [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((step) => [
+      { x: step, y: 0.5 },
+      { x: 0.5, y: step },
+    ]);
+    const reached = points.filter(({ x, y }) =>
+      element.contains(
+        document.elementFromPoint(left + width * x, top + height * y)
+      )
+    );
+    return reached.length / points.length;
+  });
+
+// Once the page has settled: narrowed, its sidebar slides away over the menu.
+const reachable = async (part: Locator, message: string): Promise<void> => {
+  await expect.poll(async () => await uncovered(part), { message }).toBe(1);
 };
 
 const says = async (one: Someone, text: string): Promise<void> => {
@@ -385,6 +416,196 @@ describe.skipIf(!ready)("calls on the page", () => {
     );
   }, 90_000);
 
+  it("blames nobody for what this page's own line does", async () => {
+    const id = await channel("congelada");
+    await Promise.all([open(ana, id, "congelada"), open(bia, id, "congelada")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    await Promise.all([hears(ana), hears(bia)]);
+    livekit.freeze(true);
+    const since = Date.now();
+    try {
+      await waitFor(
+        "LiveKit's client to notice",
+        async () => {
+          const [ofBia, ofAna, noticed] = await Promise.all([
+            blamed(ana, "Bia"),
+            blamed(bia, "Ana Prado"),
+            stage(ana).getByText("Reconectando…").count(),
+          ]);
+          expect([ofBia, ofAna]).toStrictEqual([0, 0]);
+          return noticed === 1;
+        },
+        60_000
+      );
+      // Long enough for whoever is blamed after six seconds.
+      expect(Date.now() - since).toBeGreaterThan(8000);
+    } finally {
+      livekit.freeze(false);
+    }
+    await stage(ana).getByText("Reconectando…").waitFor({ state: "detached" });
+    await Promise.all([hears(ana), hears(bia)]);
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+      })
+    );
+  }, 150_000);
+
+  it("tells of a microphone that never sent a thing", async () => {
+    const id = await channel("muda");
+    await Promise.all([open(ana, id, "muda"), open(bia, id, "muda")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    // Nothing of hers either: LiveKit has nothing to report on.
+    await button(ana, "Desligar o microfone").click();
+    await bia.tab.evaluate(() => {
+      const { mediaDevices } = navigator;
+      const real = mediaDevices.getUserMedia.bind(mediaDevices);
+      const { stream } = new AudioContext().createMediaStreamDestination();
+      mediaDevices.getUserMedia = async () => await Promise.resolve(stream);
+      window.plug = () => {
+        mediaDevices.getUserMedia = real;
+      };
+    });
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    await button(bia, "Desligar o microfone").waitFor();
+    await seat(ana, "Bia").getByText("Sem som").waitFor();
+    // Muted isn't without sound.
+    await expect(blamed(bia, "Ana Prado")).resolves.toBe(0);
+    await bia.tab.evaluate(() => {
+      window.plug();
+    });
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+      })
+    );
+  }, 60_000);
+
+  it("fits the names on the narrowest phone", async () => {
+    const id = await channel("planejamento");
+    await open(bia, id, "planejamento");
+    const before = bia.tab.viewportSize();
+    await bia.tab.setViewportSize({ height: 640, width: 320 });
+    // Beside the call's button, enough of the channel's name to tell it by.
+    await button(bia, "Reunião").waitFor();
+    const name = bia.tab.locator(".topbar__name h1");
+    await expect(widthOf(name)).resolves.toBeGreaterThan(70);
+    const topic = "O que falta decidir até o fim do trimestre";
+    await ask(ana, "setTopic", { id, topic });
+    await bia.tab.getByText(topic).waitFor({ state: "attached" });
+    await shot(bia, "13-channel-narrow");
+    await expect(widthOf(name)).resolves.toBeGreaterThan(70);
+    // In the call, and never in its media.
+    const { entry, id: callId } = await ask<EnteredCall>(ana, "startCall", {
+      conversationId: id,
+    });
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    const waited = seat(bia, "Ana Prado");
+    await waited.getByText("Sem conexão").waitFor();
+    await shot(bia, "14-seats-narrow");
+    // The whole name, over what is wrong.
+    await expect(
+      waited
+        .locator(".call-seat__words")
+        .evaluate((one) => one.scrollWidth - one.clientWidth)
+    ).resolves.toBe(0);
+    await bia.tab.setViewportSize(before ?? { height: 800, width: 390 });
+    await button(bia, "Sair da reunião").click();
+    await ask(ana, "leaveCall", { callId, entry });
+  }, 60_000);
+
+  it("says why a microphone went off by itself, and turns it on again when asked", async () => {
+    const id = await channel("desligado");
+    await Promise.all([open(ana, id, "desligado"), open(bia, id, "desligado")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    await hears(ana);
+    // Unplugged, with no other to use in its place.
+    await bia.tab.evaluate(() => {
+      const { mediaDevices } = navigator;
+      const all = mediaDevices.enumerateDevices.bind(mediaDevices);
+      const real = mediaDevices.getUserMedia.bind(mediaDevices);
+      mediaDevices.enumerateDevices = async () => await Promise.resolve([]);
+      mediaDevices.getUserMedia = async () =>
+        await Promise.reject(new DOMException("", "NotFoundError"));
+      window.plug = () => {
+        mediaDevices.enumerateDevices = all;
+        mediaDevices.getUserMedia = real;
+      };
+      const microphone = window.tracks.findLast(
+        (track) => track.kind === "audio" && track.readyState === "live"
+      );
+      microphone?.stop();
+      microphone?.dispatchEvent(new Event("ended"));
+    });
+    await says(bia, "Nenhum microfone foi encontrado neste aparelho.");
+    await button(bia, "Ligar o microfone").waitFor();
+    await seat(ana, "Bia").getByText("Microfone desligado:").waitFor();
+    await shot(bia, "16-unplugged");
+    await bia.tab.evaluate(() => {
+      window.plug();
+    });
+    await button(bia, "Ligar o microfone").click();
+    await hears(ana);
+    await expect(
+      bia.tab.getByText("Nenhum microfone foi encontrado").count()
+    ).resolves.toBe(0);
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+      })
+    );
+  }, 90_000);
+
+  it("keeps the keyboard's place as a call comes and goes", async () => {
+    const id = await channel("teclado");
+    await open(ana, id, "teclado");
+    await button(ana, "Reunião").focus();
+    await ana.tab.keyboard.press("Enter");
+    await ana.tab
+      .getByRole("dialog")
+      .getByRole("button", { exact: true, name: "Iniciar" })
+      .focus();
+    await ana.tab.keyboard.press("Enter");
+    await button(ana, "Desligar o microfone").waitFor();
+    const place = async (): Promise<string> =>
+      await ana.tab.evaluate(() => {
+        const one = document.activeElement;
+        return one?.getAttribute("aria-label") ?? one?.className ?? "";
+      });
+    await waitFor(
+      "the call to have the keyboard",
+      async () => (await place()) === "A reunião em que você está"
+    );
+    await shot(ana, "15-keyboard");
+    await ana.tab.keyboard.press("Tab");
+    await expect(place()).resolves.toMatch(/call-stage__name/u);
+    // Taken over from another page, and back.
+    await ask(ana, "startCall", { conversationId: id });
+    await button(ana, "Entrar por aqui").focus();
+    await ana.tab.keyboard.press("Enter");
+    await button(ana, "Desligar o microfone").waitFor();
+    await expect(place()).resolves.toBe("A reunião em que você está");
+    await button(ana, "Sair da reunião").focus();
+    await ana.tab.keyboard.press("Enter");
+    await stage(ana).waitFor({ state: "detached" });
+    await expect(place()).resolves.toBe("main");
+    await button(ana, "Reunião").waitFor();
+    await ana.tab.keyboard.press("Tab");
+    await expect(place()).resolves.not.toBe("main");
+    await expect(
+      ana.tab.locator("main").getAttribute("tabindex")
+    ).resolves.toBeNull();
+  }, 60_000);
+
   it("keeps the call at hand, and rings, while the first setup is open", async () => {
     await server.admin.query("DELETE FROM activity WHERE id = 'not-new'");
     try {
@@ -459,6 +680,104 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(bia, "Sair da reunião").click();
     await stage(bia).waitFor({ state: "detached" });
   }, 60_000);
+
+  it("covers nothing a person presses while the server doesn't answer", async () => {
+    const id = await channel("espera");
+    // A page of its own: one that fails halfway leaves hers as it was.
+    const phone = {
+      ...bia,
+      errors: [] as string[],
+      tab: await bia.tab.context().newPage(),
+    };
+    phone.tab.on("pageerror", (error) => phone.errors.push(error.message));
+    const waiting = phone.tab.getByText("Esperando o servidor responder.");
+    const drops = async (): Promise<void> => {
+      await phone.tab.route("**/", async (route) => {
+        await (route.request().method() === "HEAD"
+          ? route.abort("internetdisconnected")
+          : route.fallback());
+      });
+      await phone.tab.evaluate(() => {
+        window.tucano.reload?.();
+      });
+      await waiting.waitFor();
+    };
+    const comesBack = async (): Promise<void> => {
+      const reopened = phone.tab.waitForEvent("load");
+      await phone.tab.unroute("**/");
+      await reopened;
+    };
+    const parts = {
+      camera: button(phone, "Ligar a câmera"),
+      field: phone.tab.locator(".composer__field textarea"),
+      leave: button(phone, "Sair da reunião"),
+      menu: button(phone, "Abrir o menu"),
+      microphone: button(phone, "Desligar o microfone"),
+      widen: button(phone, "Ampliar a reunião"),
+    };
+    const measure = async (
+      width: number,
+      names: (keyof typeof parts)[]
+    ): Promise<void> => {
+      await phone.tab.setViewportSize({ height: 667, width });
+      await Promise.all(
+        names.map(async (name) => {
+          await reachable(parts[name], `${name} at ${width}`);
+        })
+      );
+      await shot(phone, `13-no-answer-${names.length}-${width}`);
+    };
+
+    try {
+      await phone.tab.goto(server.url);
+      await open(phone, id, "espera");
+      await drops();
+      await measure(320, ["menu", "field"]);
+      await measure(375, ["menu", "field"]);
+      await measure(1280, ["field"]);
+      await comesBack();
+
+      await open(phone, id, "espera");
+      await button(phone, "Reunião").click();
+      await go(phone, "Iniciar");
+      await seat(phone, "Você").waitFor();
+      await drops();
+      const controls = ["microphone", "camera", "leave", "field"] as const;
+      await measure(320, ["menu", "widen", ...controls]);
+      await measure(375, ["menu", "widen", ...controls]);
+      await measure(768, [...controls]);
+      await measure(1280, [...controls]);
+      // It is still said with the call alone on the page.
+      await parts.widen.click();
+      await reachable(waiting, "what it waits for");
+      await reachable(parts.leave, "leave, with the call alone");
+      await comesBack();
+      await seat(phone, "Você").waitFor();
+      await parts.leave.click();
+      await stage(phone).waitFor({ state: "detached" });
+
+      await open(ana, pair, "Bia");
+      await button(ana, "Ligar").click();
+      await go(ana, "Ligar");
+      const ring = phone.tab.getByRole("alertdialog");
+      await ring.waitFor();
+      await phone.tab.setViewportSize({ height: 667, width: 375 });
+      await drops();
+      await Promise.all(
+        ["Atender", "Recusar"].map(async (name) => {
+          await reachable(ring.getByRole("button", { name }), name);
+        })
+      );
+      await shot(phone, "14-no-answer-ringing");
+      expect(phone.errors).toStrictEqual([]);
+    } finally {
+      await phone.tab.close();
+      if (await stage(ana).isVisible()) {
+        await button(ana, "Sair da reunião").click();
+        await stage(ana).waitFor({ state: "detached" });
+      }
+    }
+  }, 120_000);
 
   it("turns off every device of whoever loses access, in a call and before one", async () => {
     await server.admin.query(

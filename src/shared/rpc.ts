@@ -114,8 +114,9 @@ export interface Api {
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel
   // clientId: the page's own id for this send, up to 100 visible ASCII characters; asked again after a lost answer, the
   // same id writes nothing twice (src/core/postgres/message-receipts.ts). shareFiles: on PostgreSQL, send this
-  // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message
-  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
+  // message's pictures and PDFs to the AI service of the agents it calls (src/shared/agent-files.ts); off unless asked, each message.
+  // shareAnyFile, with it: every other file too, to the computer of each of them (docs/agent-computers.md)
+  sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
@@ -588,6 +589,8 @@ export interface Api {
   // Where agents run code (docs/agent-computers.md), PostgreSQL's. The owner's and administrators' alone. Pages read it
   // again on 'agent_computers'.
   agentComputers: () => ComputersView
+  // The ids of the agents that can use one for whoever asks, now. Read again on the same event.
+  agentsWithComputer: () => string[]
   // The key is given only here. The server keeps what recognizes it.
   addRunner: (p: { name: string }) => { id: string; key: string }
   // Opens a computer there, runs something and closes it. What went wrong is refused, in words.

@@ -77,7 +77,10 @@ export function readsOnly(tool: Tool, known: readonly string[] = []): boolean {
   const floor = floorOf({ _meta: tool._meta, name });
   if (
     (floor !== undefined && floor !== "read") ||
-    annotations?.destructiveHint === true
+    annotations?.destructiveHint === true ||
+    // Every object has it ("constructor"): never taken as reading, and kept so,
+    // or it would start to run without anyone's yes.
+    Object.hasOwn(Object.prototype, name)
   ) {
     return false;
   }

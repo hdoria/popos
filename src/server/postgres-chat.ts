@@ -43,6 +43,7 @@ import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat, PostgresChatOptions } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
+import type { PostgresComputers } from '../core/postgres/computers'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import { firstSetup } from '../core/postgres/first-setup'
@@ -79,6 +80,7 @@ import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { turns } from './opening-turns'
 import type { Turns } from './opening-turns'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
+import { refuseTooLarge } from './too-large'
 
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
@@ -148,7 +150,7 @@ interface Read {
 // Restoring a channel isn't one: only a closed channel is ever set aside, and no team gives those.
 const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'releaseAgent', 'createChannel', 'importAgentFile', 'setChannelPeople', 'deleteConversation'])
 
-// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing.
+// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing a page shows.
 const ADDS_TO_OWN: ReadonlySet<string> = new Set<Method>(['createChannel', 'importAgentFile'])
 
 // Whose own access a call changed, for their page says who sees each agent, themself among them: an import adds to the
@@ -237,7 +239,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; ceiling?: number } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; ceiling?: number } }
   ) {
     this.ceiling = o.openings?.ceiling ?? UNSENT_CEILING
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => this.unsent < this.ceiling && (this.unsentOf.get(who) ?? 0) < this.ceiling / UNSENT_SHARES)
@@ -255,6 +257,7 @@ export class PostgresChatPages {
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
+      ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {
         this.log('made-file', e)
@@ -686,9 +689,7 @@ export class PostgresChatPages {
         )
       },
       () => {
-        // Past the limit, the rest isn't read: the 413 goes out and the connection closes.
-        res.once('finish', () => req.destroy())
-        if (!res.headersSent) res.writeHead(413, { ...BASE_HEADERS, connection: 'close' }).end()
+        refuseTooLarge(req, res, BASE_HEADERS)
       }
     )
   }
@@ -723,8 +724,7 @@ export class PostgresChatPages {
         }
       },
       () => {
-        res.once('finish', () => req.destroy())
-        if (!res.headersSent) res.writeHead(413, { ...BASE_HEADERS, connection: 'close' }).end()
+        refuseTooLarge(req, res, BASE_HEADERS)
       }
     )
   }

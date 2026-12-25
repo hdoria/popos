@@ -55,13 +55,24 @@ export class LastRequests {
     return rest.length;
   }
 
-  // Unless another request came on the same connection and waits its turn.
+  // Unless another request came on the same connection and waits its turn. Only
+  // the last answer says that it closes, so that nothing more is sent there: any
+  // other that said so would take those after it along.
   private closeWith({ socket }: IncomingMessage, res: ServerResponse): void {
+    for (const before of this.waiting(socket)) {
+      before.shouldKeepAlive = before !== res;
+    }
     res.once("finish", () => {
       this.open.delete(res);
-      if (![...this.open.values()].some((req) => req.socket === socket)) {
+      if (this.waiting(socket).length === 0) {
         socket.end();
       }
     });
+  }
+
+  private waiting(socket: Socket): ServerResponse[] {
+    return [...this.open]
+      .filter(([, req]) => req.socket === socket)
+      .map(([res]) => res);
   }
 }

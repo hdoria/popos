@@ -10,6 +10,7 @@ import type { Answer, Decision } from '../../shared/questions'
 import type { AgentLook } from '../../shared/agents'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
 import { AGENT_EFFORTS } from '../../shared/effort'
+import { BROWSER_HANDS } from '../../shared/browser-sessions'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
@@ -480,6 +481,8 @@ export const agentReplies = pgTable(
     answerId: text('answer_id').references(() => messages.id, { onDelete: 'set null' }),
     // 0010: whether the calling message's pictures and PDFs go with it (src/shared/agent-files.ts).
     sharesFiles: boolean('shares_files').notNull().default(false),
+    // 0094: whether every file of it does, to the agent's computer (docs/agent-computers.md).
+    sharesAnyFile: boolean('shares_any_file').notNull().default(false),
     sharesPersonalDocs: boolean('shares_personal_docs').notNull().default(false),
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
@@ -505,6 +508,7 @@ export const agentReplies = pgTable(
     check('agent_replies_truncated_check', sql.raw(`((NOT truncated) OR (status = 'done'::text))`)),
     check('agent_replies_retry_note_check', sql.raw('((retry_note IS NULL) OR ((parent_reply_id IS NOT NULL) AND ((length(retry_note) >= 1) AND (length(retry_note) <= 1000))))')),
     check('agent_replies_sharing_check', sql.raw('((parent_reply_id IS NULL) OR ((NOT shares_files) AND (NOT shares_personal_docs)))')),
+    check('agent_replies_any_file_check', sql.raw('(shares_files OR (NOT shares_any_file))')),
     check('agent_replies_status_check', sql.raw(`(status = ANY (${textArray(REPLY_STATUSES)}))`)),
     check('agent_replies_reason_check', sql.raw(`(reason = ANY (${textArray(REPLY_REASONS)}))`)),
     check('agent_replies_check', sql.raw(`((status = ANY (ARRAY['failed'::text, 'refused'::text])) = (reason IS NOT NULL))`)),
@@ -514,7 +518,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -792,6 +796,66 @@ export const connectorAccess = pgTable(
   ]
 )
 
+// ---------- 0095: the browsers agents use (docs/adr/0017) ----------
+
+// Each belongs to one agent. heldBy, personId and until, all unset: nobody has it.
+export const browserSessions = pgTable(
+  'browser_sessions',
+  {
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    createdAt: int8('created_at').notNull(),
+    heldBy: text('held_by', { enum: BROWSER_HANDS }),
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    personId: text('person_id').references(() => people.id),
+    sites: text('sites').array().notNull(),
+    turn: int8('turn').notNull().default(0),
+    until: int8('until'),
+    updatedAt: int8('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('browser_sessions_by_name').on(t.agentId, sql.raw('lower(name)')),
+    check(
+      'browser_sessions_name_check',
+      sql.raw('((length(name) >= 1) AND (length(name) <= 60))')
+    ),
+    check(
+      'browser_sessions_sites_check',
+      sql.raw('((cardinality(sites) >= 1) AND (cardinality(sites) <= 20))')
+    ),
+    check('browser_sessions_turn_check', sql.raw('(turn >= 0)')),
+    check(
+      'browser_sessions_held_by_check',
+      sql.raw("(held_by = ANY (ARRAY['agent'::text, 'person'::text]))")
+    ),
+    check(
+      'browser_sessions_held_check',
+      sql.raw(
+        '(num_nulls(held_by, person_id, until) = ANY (ARRAY[0, 3]))'
+      )
+    ),
+  ]
+)
+
+// Who may use a session, with browserSessionTeams (teams-schema.ts). No row: nobody.
+export const browserSessionPeople = pgTable(
+  'browser_session_people',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => people.id),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => browserSessions.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.personId] }),
+    index('browser_session_people_by_person').on(t.personId),
+  ]
+)
+
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
@@ -999,5 +1063,5 @@ export const callPeople = pgTable(
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
-export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
+export { browserSessionTeams, inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

@@ -13,7 +13,15 @@ import { setTimeout as wait } from "node:timers/promises";
 import type * as LiveKitClient from "livekit-client";
 import { chromium } from "playwright";
 import type { Browser, Page as Tab } from "playwright";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
 import type { EnteredCall } from "../src/shared/calls";
@@ -323,18 +331,21 @@ describe.skipIf(!ready)("a call with real media", () => {
     server.command("owner", "Ana Prado");
     await server.start(settings());
     await withoutFirstSetup(server.admin);
-    const { rows } = await server.admin.query<{ id: string }>(
-      "SELECT id FROM people WHERE role = 'owner'"
-    );
     await server.admin.query(
       "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
     );
-    browser = await chromium.launch({
-      args: FAKE_DEVICES,
-    });
+  }, 400_000);
+
+  // A browser for each test. In CI, Chromium's fake camera has stopped giving any
+  // frame to every page from its second opening on, for as long as it ran.
+  beforeEach(async () => {
+    const { rows } = await server.admin.query<{ id: string }>(
+      "SELECT id FROM people WHERE role = 'owner'"
+    );
+    browser = await chromium.launch({ args: FAKE_DEVICES });
     ana = await person(rows[0]?.id ?? "");
     bia = await person("person-bia");
-  }, 400_000);
+  }, 60_000);
 
   afterEach(async () => {
     const left = entered;
@@ -342,12 +353,12 @@ describe.skipIf(!ready)("a call with real media", () => {
     await Promise.allSettled(
       left.map(async ({ call, one }) => await leave(one, call))
     );
-  });
-
-  afterAll(async () => {
     ana?.page.close();
     bia?.page.close();
     await browser?.close();
+  }, 60_000);
+
+  afterAll(async () => {
     await server?.clean();
     await voice?.stop();
     await livekit?.stop();

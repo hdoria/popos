@@ -33,6 +33,8 @@ export interface SignInDoor {
   // Unset on a server with no SMTP server: nobody signs in by email there.
   emails?: EmailSignIn | undefined;
   langOf: (req: IncomingMessage, picked: unknown) => Lang;
+  // Whoever is signed in on the browser that asks.
+  me: (req: IncomingMessage) => Promise<object | undefined>;
 }
 
 export interface Visit {
@@ -299,10 +301,24 @@ async function formIn(p: Posted, key: string): Promise<void> {
   ]);
 }
 
+// Already in, by an answer that came just before: the browser kept the key and let
+// go of its request, and the form went again before the page changed.
+async function alreadyIn(p: Posted): Promise<boolean> {
+  const asking = cookie(p.req, "signin") !== undefined;
+  if (asking || (await p.door.me(p.req)) === undefined) {
+    return false;
+  }
+  back(p.res, "./", []);
+  return true;
+}
+
 const browserLabel = (p: Posted): string =>
   deviceLabel(browserName(p.req.headers["user-agent"] ?? ""), "browser");
 
 async function formCode(p: Posted): Promise<void> {
+  if (await alreadyIn(p)) {
+    return;
+  }
   const secret = cookie(p.req, "signin");
   const flow = await p.emails.flow(secret);
   const used = await p.emails.use(secret, p.fields.code, browserLabel(p));
@@ -330,6 +346,9 @@ async function formCode(p: Posted): Promise<void> {
 }
 
 async function formJoin(p: Posted): Promise<void> {
+  if (await alreadyIn(p)) {
+    return;
+  }
   const secret = cookie(p.req, "signin");
   const flow = await p.emails.flow(secret);
   const { about, changed, name = "", shown } = p.fields;

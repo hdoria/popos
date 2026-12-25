@@ -226,25 +226,37 @@ export class TypedSecrets {
   // What is being typed now, and what the field shows of it.
   #run = "";
   #shown = "";
+  // The same with what went into the fields before it, one after the other.
+  #whole = "";
 
   typed(words: string): void {
     this.#run += words;
+    this.#whole += words;
   }
 
   erased(): void {
     this.#run = this.#run.replace(/.$/su, "");
+    this.#whole = this.#whole.replace(/.$/su, "");
   }
 
   shows(value: string): void {
     this.#shown = value;
   }
 
-  // They went on to something else.
-  done(): void {
+  // The page went on to another field by itself. That may be another password,
+  // or the next digit of the same code: each is hidden, and all so far too.
+  moved(): void {
     this.#keep(this.#run.trim());
     this.#keep(this.#shown.trim());
+    this.#keep(this.#whole.trim());
     this.#run = "";
     this.#shown = "";
+  }
+
+  // They went on to something else.
+  done(): void {
+    this.moved();
+    this.#whole = "";
   }
 
   // Looked for letter by letter, and never by a pattern: a page chooses the

@@ -5,11 +5,13 @@ import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { lockAdministration, PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
+import { freeHolds } from './browser-holds'
 import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
+import { forgetWordsOf } from './proposal-words'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, browserSessionPeople, browserSessionTeams, callPeople, calls, companyAccounts, companySignIn, computerAccess, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, runners, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -44,11 +46,13 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     if (missing.length) throw new Error(`The revocation registry ${log.path} lacks ${missing.length} revocation(s) the copy holds (${missing.slice(0, 3).join(', ')}); refusing it`)
     const done = new Set(held.map((row) => row.id))
     const reapplied: string[] = []
+    const retired: string[] = []
     for (const [i, r] of recorded.entries()) {
       if (done.has(r.id)) continue
       if ('agentId' in r) {
         // Even an agent created after this snapshot counts as reconciled. Never recreate it.
         await retireAgent(c, r.agentId, r.at)
+        retired.push(r.agentId)
         await c.query('INSERT INTO agent_revocations (id, agent_id, at) VALUES ($1, $2, $3)', [r.id, r.agentId, r.at])
         reapplied.push(r.id)
         continue
@@ -95,6 +99,11 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // The same for a connector and its sign-in. Which agents use it is given again, like the other grants above.
     await db.update(connectors).set({ status: 'review' })
     await db.delete(connectorAccess)
+    // A browser's sign-ins are never in a copy (docs/adr/0017), but this server may still have newer ones. Who may use
+    // them is given again.
+    await db.delete(browserSessionPeople)
+    await db.delete(browserSessionTeams)
+    await freeHolds(c)
     // A runner's key may have been taken away since the copy. Each one is connected again, with a new key.
     await db.delete(runners)
     await db.delete(computerAccess)
@@ -117,6 +126,8 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(toolApprovals)
       .set({ status: 'expired', decidedAt: now })
       .where(eq(toolApprovals.status, 'pending'))
+    // What an agent retired just now had waiting ended only here.
+    await forgetWordsOf(c, retired)
     // A call to a service that was running then has ended on the original server. Nothing here knows how.
     await db.update(toolApprovals).set({ status: 'unknown' }).where(eq(toolApprovals.status, 'running'))
     // A restored question may already have received an answer on the original server.

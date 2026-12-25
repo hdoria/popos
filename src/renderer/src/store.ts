@@ -215,6 +215,8 @@ export interface State {
   demoServer?: { command: string; args: string[] }
   toasts: Toast[] // short notes at the bottom: an action that didn't go through
   coreDown: boolean // the core's process ended; a banner offers to reopen
+  // The page starts over once the server answers, and it hasn't yet.
+  serverWait: boolean
 }
 
 export interface Toast {
@@ -327,7 +329,8 @@ let state: State = {
   dialog: null,
   tabs: {},
   toasts: [],
-  coreDown: false
+  coreDown: false,
+  serverWait: false
 }
 
 // ---------- store plumbing ----------
@@ -1388,6 +1391,10 @@ export async function start(): Promise<void> {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
   })
+  // A server that answers right away reloads the page before this shows.
+  window.addEventListener('tucano:reloading', () => {
+    setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
+  })
   let viewing: string | null = null
   subscribe(() => {
     const id = state.view?.kind === 'conversation' ? state.view.id : null
@@ -2217,10 +2224,10 @@ let openNext: { conversationId: string; until: number } | null = null
 // `clientId`: this send's own id. Asking again for the same send after its answer was lost (the composer's draft does,
 // when the person presses send again on what didn't go) passes the same id, and the server writes it once. Left out,
 // each call is a new send with an id of its own. Nothing here asks again by itself. `shareFiles`: on PostgreSQL, the
-// person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts).
-// `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
+// person chose to send this message's pictures and PDFs to the agents it calls (src/shared/agent-files.ts), or 'any'
+// file, when all of them have a computer. `sharePersonalDocs`: on PostgreSQL, the person let the DM's agent read the text of their personal Documents for this
 // request alone; apart from `shareFiles`, and left out when not given.
-export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles = false, sharePersonalDocs = false): Promise<boolean> => {
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, clientId: string = crypto.randomUUID(), shareFiles: boolean | 'any' = false, sharePersonalDocs = false): Promise<boolean> => {
   if (!(text.trim() || images.length || files.length)) return false
   const conv = state.conversations.find((c) => c.id === conversationId)
   // A stored solo choice survives a join. Don't open an empty thread for ordinary
@@ -2230,7 +2237,7 @@ export const sendMessage = async (conversationId: string, text: string, images: 
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
   const opening = openNext
   try {
-    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles ? { shareFiles } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}) })
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), clientId, ...(shareFiles === false ? {} : { shareFiles: true }), ...(shareFiles === 'any' ? { shareAnyFile: true } : {}), ...(sharePersonalDocs ? { sharePersonalDocs } : {}) })
     sentTyped(conversationId, threadId)
     return true
   } catch (e) {

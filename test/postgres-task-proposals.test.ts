@@ -21,6 +21,7 @@ import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
 import { TASK_LIMITS } from "../src/core/postgres/tasks";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { serveMessageEdits } from "../src/server/postgres-message-edits";
 import { serveTasks } from "../src/server/postgres-tasks";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
@@ -168,6 +169,18 @@ const decideWith = async (
 
 const heard = (page: Page, type: "routines_changed" | "tasks"): number =>
   page.events().filter((e) => e.type === type).length;
+// Whether, of all it has heard since then, the page was told that this request has no card.
+const withoutCard = (page: Page, since: number, requestId?: string): boolean =>
+  page
+    .events()
+    .slice(since)
+    .some(
+      (e) =>
+        e.type === "agent_replies" &&
+        e.replies.some(
+          (r) => r.requestId === requestId && r.proposal === undefined
+        )
+    );
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a to-do and a routine an agent proposes on PostgreSQL",
@@ -237,6 +250,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
+      serveMessageEdits(pages, pool);
       serveTasks(pages, pool);
       serveTeamHistory(pages, pool);
       await pages.start();
@@ -302,6 +316,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [id]
       );
       return rows[0]?.status;
+    };
+    const wordsOf = async (id: string): Promise<unknown> => {
+      const { rows } = await sql.query<{ args: object }>(
+        "SELECT args FROM tool_approvals WHERE id = $1",
+        [id]
+      );
+      return rows[0]?.args;
+    };
+    // The message that asked for it.
+    const requestOf = async (id: string): Promise<string | undefined> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT r.request_id AS id FROM agent_replies r JOIN tool_approvals t ON t.reply_id = r.id WHERE t.id = $1",
+        [id]
+      );
+      return rows[0]?.id;
     };
     const said = async (conversationId: string): Promise<string> => {
       const { rows } = await sql.query<{ text: string }>(
@@ -448,6 +477,59 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const none of ["agentId", "notes", "dueAt"]) {
         expect(kept[0]).not.toHaveProperty(none);
       }
+    }, 90_000);
+
+    it("loses its words once nobody took it, with the message that asked for it or with the agent", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const three = async () => {
+        const refused = proposed(await s.say(page, dm, "note a to-do")).id;
+        await decide(page, refused, "refused");
+        const late = proposed(await s.say(page, dm, "note a to-do")).id;
+        await sql.query(
+          "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
+          [late]
+        );
+        await decide(page, late);
+        const done = proposed(await s.say(page, dm, "note a to-do")).id;
+        await decide(page, done);
+        return { done, late, refused };
+      };
+      const { due, notes, title } = TASK;
+      const kept = { byAgent: true, due, notes, title };
+
+      const first = await three();
+      for (const id of [first.done, first.refused, first.late]) {
+        const requestId = await requestOf(id);
+        const since = page.events().length;
+        await page.call("deleteMessage", { messageId: requestId });
+        await expect(wordsOf(id)).resolves.toStrictEqual(
+          id === first.done ? kept : {}
+        );
+        if (id !== first.done) {
+          await waitFor("the news that takes its card away", () =>
+            withoutCard(page, since, requestId)
+          );
+        }
+      }
+      await expect(status(first.refused)).resolves.toBe("refused");
+      await expect(status(first.late)).resolves.toBe("expired");
+      // A page that still had the card open hears that it is over, not what it no longer says.
+      await expect(decide(page, first.late)).resolves.toBe(
+        L("core.toolApprovals.decided")
+      );
+
+      const next = await three();
+      await expect(wordsOf(next.refused)).resolves.toStrictEqual(kept);
+      await boss.call("archiveAgent", { archived: true, id: agent.id });
+      await expect(wordsOf(next.refused)).resolves.toStrictEqual(kept);
+      await boss.call("deleteAgent", { id: agent.id });
+      await expect(wordsOf(next.refused)).resolves.toStrictEqual({});
+      await expect(wordsOf(next.late)).resolves.toStrictEqual({});
+      await expect(wordsOf(next.done)).resolves.toStrictEqual(kept);
+      await expect(page.call("tasks")).resolves.toHaveLength(2);
     }, 90_000);
 
     it("keeps the words they changed on the card, tells the agent only that they changed, and nobody else what they say", async () => {

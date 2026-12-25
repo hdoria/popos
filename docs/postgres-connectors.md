@@ -42,7 +42,7 @@ Limits are in `CONNECTION_LIMITS` ([connections.ts](../src/shared/connections.ts
 
 Access is per agent and connector: none (the default), read, or read and write. Only the owner and administrators set it. `manage_agents` is not enough.
 
-A tool counts as reading when the service declares `readOnlyHint` and nothing against it, or when the catalog knows it only reads. Everything else counts as writing. A name never makes a tool a reading one, but it can take that back: `delete_issue`, `run_query` and `http_request` count as writing whatever the service declares.
+A tool counts as reading when the service declares `readOnlyHint` and nothing against it, or when the catalog knows it only reads. Everything else counts as writing. A name never makes a tool a reading one, but it can take that back: `delete_issue`, `run_query` and `http_request` count as writing whatever the service declares. So does a name that every JavaScript object has, such as `constructor`.
 
 ## In an answer
 
@@ -54,11 +54,11 @@ An agent with access gets three tools, the same for every service and every [AI 
 | `service_read` | Calls a tool that only reads, while the agent answers |
 | `service_propose` | Leaves a request to call a tool that changes something. Nothing runs yet |
 
-The code is in `src/shared/agent-service-tools.ts` and `src/core/postgres/connector-use.ts`. Limits are in `SERVICE_LIMITS`: 2,000 characters of arguments in a reading, 8,000 in a request, and 8,000 characters of each result for the model. Each reading has 20 seconds, within [the limits of the whole answer](postgres-agents.md#limits-of-an-answer-that-looks-things-up), and an answer can have [up to 3 at a time](postgres-agents.md#several-lookups-at-once). A request to change something always goes alone.
+The code is in `src/shared/agent-service-tools.ts` and `src/core/postgres/connector-use.ts`. Limits are in `SERVICE_LIMITS`: 2,000 characters of arguments in a reading, 8,000 in a request, and 8,000 characters of each result for the model. Each reading has 20 seconds, within [the limits of the whole answer](postgres-agents.md#limits-of-an-answer-that-looks-things-up), and an answer can have [up to 3 at a time](postgres-agents.md#several-lookups-at-once). A request to change something always goes alone. One the service can't take proposes nothing, and what the person reads then is in [When nothing is proposed](postgres-agents.md#when-nothing-is-proposed).
 
 A whole number too large to arrive as written is refused, and the model is told to send it as text. A tool whose arguments don't fit the limit is listed without them, and says so.
 
-An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Once it read something of the team's, it reads no service. This keeps a hostile text in one place from sending private data to another. A round that carries the person's notes or the conversation's summary doesn't offer `service_read`. Looking a tool up reads only this server's database, and takes both out of the rounds that follow. What the model wrote or reasoned before that stays with it. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
+An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Nor does it run code. Once it read something of the team's, or [ran code on its computer](agent-computers.md#in-an-answer), it reads no service. This keeps a hostile text in one place from sending private data to another. A round that carries the person's notes or the conversation's summary doesn't offer `service_read`. Looking a tool up reads only this server's database, and takes both out of the rounds that follow. What the model wrote or reasoned before that stays with it. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
 
 In a channel, services are available only while everyone who reads it sees the agent. [Routines](postgres-routines.md) and new attempts at an answer don't use them.
 

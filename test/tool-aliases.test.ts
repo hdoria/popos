@@ -52,6 +52,22 @@ describe('a call under an old name', () => {
     expect(upgradeCall('lembrar', { texto: 'old', text: 'new' }).args).toEqual({ text: 'new' })
   })
 
+  it('leaves alone a name that every object has, of a tool or of an argument', () => {
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      expect(upgradeCall(name, { a: 1 })).toStrictEqual({ name, args: { a: 1 } })
+      expect(toolName(name)).toBe(name)
+    }
+    const args = Object.fromEntries<unknown>([['constructor', 'x'], ['about', 'toString'], ['__proto__', { text: 'x' }]])
+    const upgraded = upgradeCall('lembrar', args).args
+    expect(upgraded).toStrictEqual({ constructor: 'x', about: 'toString' })
+    // Nor does one that would change the object itself leave anything in it.
+    expect(Object.getPrototypeOf(upgraded)).toBe(Object.prototype)
+    expect(upgraded.text).toBeUndefined()
+    // The value of an argument no table has, and those in a list, stay as they came.
+    expect(upgradeCall('lembrar', Object.fromEntries([['constructor', 'name']])).args).toStrictEqual({ constructor: 'name' })
+    expect(upgradeCall('agendar_rotina', { dias: ['seg', 'toString', 'constructor'] }).args).toStrictEqual({ days: ['mon', 'toString', 'constructor'] })
+  })
+
   it('leaves a call under today’s name alone, even with a word that looks Portuguese', () => {
     const args = { name: 'x', data: '2026-11-17', nome: 'kept' }
     expect(upgradeCall('schedule_routine', args)).toEqual({ name: 'schedule_routine', args })

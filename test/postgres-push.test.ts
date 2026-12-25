@@ -268,6 +268,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       return () => went;
     };
+    // Says no to what an agent asked there, from another screen: its message is
+    // still to be read.
+    const refuse = async (conversationId: string): Promise<void> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM tool_approvals WHERE conversation_id = $1",
+        [conversationId]
+      );
+      await boss.page.call("decideApproval", {
+        decision: "refused",
+        id: rows[0]?.id,
+      });
+    };
     let boss: Device;
 
     const APPROVE = "Something is waiting for your approval.";
@@ -744,15 +756,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await boss.subscribe("mine");
       respond = () => calls("create_channel", { name: `plan-${fresh()}` });
       const went = meanwhile(boss, async () => {
-        const { rows } = await sql.query<{ id: string }>(
-          "SELECT id FROM tool_approvals WHERE conversation_id = $1",
-          [dm.id]
-        );
-        // From another screen: the message itself is still to be read.
-        await boss.page.call("decideApproval", {
-          decision: "refused",
-          id: rows[0]?.id,
-        });
+        await refuse(dm.id);
       });
       await say(boss, dm.id, "open a channel");
       expect(went()).toBe("ok");
@@ -763,6 +767,52 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { body: DIRECT, tag: `direct:${dm.id}` },
       ]);
     });
+
+    it("waits with those like it once its approval is decided", async () => {
+      const name = `Bot${fresh()}`;
+      const bot = await agents.create(FIXTURE.owner, {
+        handle: name.toLowerCase(),
+        name,
+      });
+      const dm = await agents.openDm(FIXTURE.owner, bot.id);
+      await boss.subscribe("mine");
+      const at: number[] = [];
+      service = async (endpoint) => {
+        if (endpoint !== boss.endpoint) {
+          return new Response(null, { status: 201 });
+        }
+        at.push(performance.now());
+        if (at.length === 1) {
+          // Read, so that only the time asked for it is left.
+          await boss.page.call("markRead", { conversationId: dm.id });
+        } else if (at.length === 2) {
+          await refuse(dm.id);
+        }
+        // Three seconds for the first, which is a direct message; none for the
+        // approval.
+        return at.length > 2
+          ? new Response(null, { status: 201 })
+          : new Response(null, {
+              headers: { "retry-after": at.length === 1 ? "3" : "0" },
+              status: 503,
+            });
+      };
+      await say(boss, dm.id, "good morning");
+      respond = () => calls("create_channel", { name: `plan-${fresh()}` });
+      await say(boss, dm.id, "open a channel");
+      await vi.waitFor(() => {
+        expect(at).toHaveLength(3);
+      }, 10_000);
+      await settle();
+      const heard = got.filter(({ endpoint }) => endpoint === boss.endpoint);
+      expect(heard.map(({ note }) => note)).toMatchObject([
+        { tag: `direct:${dm.id}` },
+        { tag: `approval:${dm.id}` },
+        { tag: `direct:${dm.id}` },
+      ]);
+      const [first = 0, , last = 0] = at;
+      expect(last - first).toBeGreaterThanOrEqual(3000);
+    }, 30_000);
 
     it("tells no more of what waits for someone once they open it", async () => {
       const name = `Bot${fresh()}`;

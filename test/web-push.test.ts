@@ -279,6 +279,7 @@ describe("the sending", () => {
   });
 });
 
+const DAY_MS = 24 * 60 * 60_000;
 const SENT: Sent = { status: "sent" };
 const busy = (after: number) => says({ after, code: 429, status: "later" });
 const place = (key: string) => ({ key, service: "one" });
@@ -304,7 +305,8 @@ const endless: Attempt = async (signal) =>
 
 describe("the waiting line", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ now: 0 });
+    // Far from the time elapsed, so that neither passes for the other.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 24) });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -326,6 +328,22 @@ describe("the waiting line", () => {
     expect(gaveUp).toHaveBeenCalledExactlyOnceWith(503);
     await settle(600_000);
     expect(attempt).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["back", -30 * DAY_MS],
+    ["forward", 30 * DAY_MS],
+  ])("waits as long when the server's clock is set %s", async (_, by) => {
+    const line = new PushQueue();
+    const [old, newer] = [busy(60_000), says(SENT)];
+    line.add(place("a"), old);
+    await settle();
+    vi.setSystemTime(Date.now() + by);
+    line.add(place("a"), newer);
+    await settle(59_999);
+    expect(newer).not.toHaveBeenCalled();
+    await settle(1);
+    expect(newer).toHaveBeenCalledOnce();
   });
 
   it("does not insist on a refusal, and a crash is tried again", async () => {
@@ -426,6 +444,50 @@ describe("the waiting line", () => {
     // Its own still go, three at a time.
     await settle(10_000);
     expect(stuck).toHaveBeenCalledTimes(6);
+  });
+
+  it("gives back the place of one with nobody left to tell", async () => {
+    const line = new PushQueue();
+    const nobody = vi.fn<Attempt>(async (): Promise<undefined> => {
+      await Promise.resolve();
+      return undefined;
+    });
+    fill(line, "one", nobody);
+    const last = says(SENT);
+    line.add(place("last"), last);
+    await settle();
+    expect(nobody).toHaveBeenCalledTimes(100);
+    expect(last).toHaveBeenCalledOnce();
+  });
+
+  it("sends the first in line, whatever its service", async () => {
+    const line = new PushQueue();
+    const ends: (() => void)[] = [];
+    // All eight places taken, each by a service of its own.
+    for (let i = 0; i < 8; i += 1) {
+      line.add(
+        { key: `taken ${i}`, service: `${i}` },
+        async () =>
+          await new Promise((resolve) => {
+            ends.push(() => {
+              resolve(SENT);
+            });
+          })
+      );
+    }
+    const left: string[] = [];
+    const came = ["a 1", "b 1", "b 2", "a 2", "c 1", "a 3"];
+    for (const key of came) {
+      line.add({ key, service: key.slice(0, 1) }, async () => {
+        left.push(key);
+        return await Promise.resolve(SENT);
+      });
+    }
+    await settle();
+    expect(left).toStrictEqual([]);
+    ends[0]?.();
+    await settle();
+    expect(left).toStrictEqual(came);
   });
 
   describe("how many go to one service", () => {
@@ -688,6 +750,34 @@ describe("the waiting line", () => {
     await settle(600_000);
     expect(cut).toBeTruthy();
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it("tries nothing again once stopped, and gives nothing up for it", async () => {
+    const gaveUp = vi.fn<(code: number | undefined) => void>();
+    const line = new PushQueue({ gaveUp });
+    // On its last try when the line stops.
+    const cut = vi.fn<Attempt>(async (signal) => {
+      if (cut.mock.calls.length === 3) {
+        await endless(signal, "");
+      }
+      return { status: "later" };
+    });
+    line.add(place("cut"), cut);
+    await settle(35_000);
+    const first = vi.fn<Attempt>(async (signal) => {
+      await endless(signal, "");
+      return { status: "later" };
+    });
+    line.add(place("first"), first);
+    const waits = says({ status: "later" });
+    line.add(place("waits"), waits);
+    await settle();
+    await line.stop();
+    await settle(600_000);
+    expect(cut).toHaveBeenCalledTimes(3);
+    expect(first).toHaveBeenCalledOnce();
+    expect(waits).toHaveBeenCalledOnce();
+    expect(gaveUp).not.toHaveBeenCalled();
   });
 });
 

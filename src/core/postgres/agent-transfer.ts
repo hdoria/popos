@@ -162,9 +162,12 @@ async function planned(
   return { agents: entering, left: file.left, skills: recipes };
 }
 
-// As a channel's maker (channels.ts): someone who sees only the agents picked for
-// them has these too. effective_access shows them, still in test, only while the
-// person manages agents.
+// Someone who sees only the agents picked for them has these too. An
+// administrator's selection waits, with no effect, for the day they are a member
+// again (setBaseRole in administration.ts), so it gets them as well: the change
+// of role doesn't take from them what they brought in. effective_access shows
+// them, still in test, only while the person manages agents. A list that isn't
+// one counts as empty: nothing in it was ever given.
 async function grant(
   c: PoolClient,
   personId: string,
@@ -172,7 +175,7 @@ async function grant(
 ): Promise<void> {
   await c.query(
     `UPDATE people SET access = jsonb_set(access, '{agents}', (CASE WHEN jsonb_typeof(access->'agents') = 'array' THEN access->'agents' ELSE '[]'::jsonb END) || to_jsonb($2::text[]))
-      WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
+      WHERE id = $1 AND access->>'mode' = 'picked'`,
     [personId, agentIds]
   );
 }
@@ -231,7 +234,7 @@ export class AgentTransfer {
           tooMany();
         }
         const text = writeAgentFile(going, theirs);
-        const findings = findingsIn(
+        const { findings, more } = findingsIn(
           [
             ...going.map((agent) => ({
               text: `${agent.role ?? ""}\n${agent.instructions}`,
@@ -247,6 +250,7 @@ export class AgentTransfer {
         return {
           agents: going.map(({ name }) => name),
           findings,
+          more,
           skills: theirs.map(({ name }) => name),
           text,
         };

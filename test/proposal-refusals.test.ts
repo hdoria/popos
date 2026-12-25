@@ -69,7 +69,9 @@ describe("a proposal that wasn't made", () => {
       [channel],
       [call("ask_question")],
       [call("wiki_search"), call("docs_read")],
+      [call("wiki_search"), call("ask_question")],
       [call("make_file")],
+      [call("service_propose")],
     ]) {
       expect(why({ calls })).toBeUndefined();
     }
@@ -170,10 +172,22 @@ describe("a proposal that wasn't made", () => {
     expect(
       besidesFile({ called: ["make_file", "create_task"], why: "together" })
     ).toStrictEqual({ called: ["create_task"], why: "together" });
-    // Nor does it say that nothing was done next to it.
     expect(
-      besidesFile({ called: ["send_email", "make_file"], why: "together" })
+      besidesFile({ called: ["make_file"], why: "together" })
     ).toBeUndefined();
+    // Of a tool there is none of, it says that part wasn't done: the file was.
+    const left = besidesFile({
+      called: ["send_email", "make_file"],
+      why: "unavailable",
+    });
+    expect(left).toStrictEqual({ called: ["send_email"], why: "unavailable" });
+    expect(left && proposalRefusalNote(left, NOW, true)).toBe(
+      "Parte do que tentei fazer não foi feita. Não consigo fazer isso para você nesta conversa."
+    );
+    // What has words of its own keeps them.
+    expect(
+      proposalRefusalNote({ called: ["create_task"], why: "cut" }, NOW, true)
+    ).toMatch(/^Nenhuma tarefa foi criada\. /u);
   });
 
   it("knows when the words are about something its note doesn't tell of", () => {
@@ -197,9 +211,32 @@ describe("a proposal that wasn't made", () => {
       called: ["send_email"],
       why: "unavailable",
     });
-    // With no words nothing is called done, and next to a real tool that one says it.
+    // With no words nothing is called done.
     expect(why({ calls, text: " " })).toBeUndefined();
-    expect(why({ calls: [...calls, call("wiki_search")] })).toBeUndefined();
+    // Next to a lookup or a question it goes on, and what it says then may call it done.
+    for (const name of ["wiki_search", "ask_question"]) {
+      for (const looked of [false, true]) {
+        expect(
+          why({ calls: [...calls, call(name)], text: "" }, { looked })
+        ).toStrictEqual({ called: ["send_email"], why: "unavailable" });
+      }
+    }
+  });
+
+  it("was a file or an action in a service, which nobody gets next to another call", () => {
+    for (const name of ["make_file", "service_propose"]) {
+      for (const beside of [name, "wiki_search", "ask_question"]) {
+        expect(
+          why({ calls: [call(name), call(beside)], text: "" })
+        ).toStrictEqual({ called: [name], why: "together" });
+      }
+    }
+    expect(
+      why({ calls: [call("make_file"), call("service_propose")] })
+    ).toStrictEqual({
+      called: ["make_file", "service_propose"],
+      why: "together",
+    });
   });
 
   it("adds up over the rounds of an answer, with the last reason", () => {
@@ -211,6 +248,32 @@ describe("a proposal that wasn't made", () => {
       called: ["create_task", "create_channel"],
       why: "cut",
     });
+    // A memory goes without saying, and so does why it wasn't kept.
+    const memory = why({ dropped: ["remember"] });
+    expect(bothRefusals(first, memory)).toStrictEqual({
+      called: ["create_task", "create_channel", "remember"],
+      why: "together",
+    });
+    expect(bothRefusals(memory, first)).toMatchObject({ why: "together" });
+    expect(bothRefusals(memory, memory)).toStrictEqual({
+      called: ["remember"],
+      why: "cut",
+    });
+  });
+
+  it("isn't worth asking for again on its own when there is no such tool", () => {
+    // It came with a file that was made since, or with a memory, which goes without saying.
+    for (const called of [["send_email"], ["remember", "constructor"]]) {
+      expect(note({ called, why: "together" })).toBe(
+        "Nada foi feito. Não consigo fazer isso para você nesta conversa."
+      );
+    }
+    // What it came with is, while nobody got it either.
+    for (const real of ["make_file", "create_task", "service_propose"]) {
+      expect(note({ called: ["send_email", real], why: "together" })).toMatch(
+        /^Nada foi feito\. Só consigo /u
+      );
+    }
   });
 
   it("is told by what wasn't made, and why", () => {
@@ -235,6 +298,13 @@ describe("a proposal that wasn't made", () => {
     expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
       /^Nada foi mudado no serviço conectado\. A resposta /u
     );
+    // Why its service can't take an action, only that service's own check tells (connector-use.ts).
+    expect(note({ called: ["service_propose"], why: "blocked" })).toBe(
+      "Nada foi mudado no serviço conectado. Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos."
+    );
+    expect(note({ called: ["service_propose"], why: "reads" })).toMatch(
+      /^Nada foi mudado no serviço conectado\. Não consegui montar /u
+    );
     // Only the database tells these two of a page (wiki-proposals.ts).
     for (const reason of ["passage", "taken"] as const) {
       expect(note({ called: ["edit_wiki_page"], why: reason })).toBe(
@@ -250,11 +320,37 @@ describe("a proposal that wasn't made", () => {
     expect(
       note({ called: ["create_wiki_page", "edit_wiki_page"], why: "cut" })
     ).toMatch(/^Nada foi salvo na wiki\. A resposta /u);
+    // Asked again, a page too long is cut again: it says how to have it instead. A memory next to it changes nothing.
+    for (const called of [
+      ["create_wiki_page"],
+      ["edit_wiki_page"],
+      ["create_wiki_page", "edit_wiki_page", "remember"],
+    ]) {
+      expect(note({ called, why: "cut" })).toBe(
+        "Nada foi salvo na wiki. A resposta passou do limite de tamanho antes de eu terminar. Peça uma página menor, ou uma parte dela por vez."
+      );
+    }
+    // Next to something else, the page may not be what was too long.
+    expect(
+      note({ called: ["create_wiki_page", "create_task"], why: "cut" })
+    ).toBe(
+      "Nada foi salvo na wiki. Nenhuma tarefa foi criada. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+    );
     // Something with no words of its own says it for all.
     for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
       expect(note({ called, why: "cut" })).toMatch(
         /^Nada foi feito\. A resposta /u
       );
+    }
+    // Whatever it is called, as what every object has, or nothing that can be read.
+    for (const name of ["constructor", "toString", "__proto__", ""]) {
+      expect(note({ called: [name], why: "cut" })).toBe(
+        "Nada foi feito. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+      );
+      expect(why({ calls: [call(name)] })).toStrictEqual({
+        called: [name],
+        why: "unavailable",
+      });
     }
     // What a routine says of itself stays, but for a cut, which it never told.
     for (const reason of [

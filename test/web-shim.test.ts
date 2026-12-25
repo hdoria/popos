@@ -449,11 +449,11 @@ describe('the bridge script the server sends', () => {
 // reloaded while the network is still coming back, it would fail to load and leave a blank window.
 describe('starting the page again after a drop', () => {
   afterEach(() => vi.useRealTimers())
-  const browser = (answers: (() => Promise<{ ok: boolean; status: number }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
+  const browser = (answers: ((init?: { redirect?: string }) => Promise<{ ok: boolean; status: number; type?: string }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
     const asked: { url: string; method?: string }[] = []
     const heard: string[] = []
     let reloads = 0
-    const fetch = (url: string, init?: { method?: string }) => (asked.push({ url, method: init?.method }), (answers.shift() ?? (() => Promise.reject(new Error('offline'))))())
+    const fetch = (url: string, init?: { method?: string; redirect?: string }) => (asked.push({ url, method: init?.method }), (answers.shift() ?? (() => Promise.reject(new Error('offline'))))(init))
     const location = {
       reload: () => {
         heard.push('reload')
@@ -513,6 +513,29 @@ describe('starting the page again after a drop', () => {
     expect(idle.asked).toHaveLength(0)
   })
 
+  it('asked for many times, it has one request out at a time, and waits as if asked once', async () => {
+    vi.useFakeTimers()
+    const cut = new AbortController()
+    const slow = async (): Promise<never> => {
+      await new Promise((resolve) => { cut.signal.addEventListener('abort', resolve) })
+      throw new Error('offline')
+    }
+    const b = browser([down, down, down, slow, down, up()])
+    b.reloader.start()
+    await vi.advanceTimersByTimeAsync(7000)
+    // after 1, 2 and 4 s
+    expect(b.asked).toHaveLength(4)
+    for (let press = 0; press < 6; press += 1) { b.reloader.nudge() }
+    expect(b.asked).toHaveLength(4)
+    cut.abort()
+    await vi.advanceTimersByTimeAsync(1000)
+    // from the first wait again
+    expect(b.asked).toHaveLength(5)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(b.asked).toHaveLength(6)
+    expect(b.reloads()).toBe(1)
+  })
+
   it('a device signed out while the line was down: the app hears it before the page goes', async () => {
     const out = browser([up(401)])
     out.reloader.start()
@@ -524,6 +547,15 @@ describe('starting the page again after a drop', () => {
     expect(here.heard).toStrictEqual(['reload'])
   })
 
+  // The browser follows a redirect by itself, and one to another site fails like no network at all.
+  it('a sign-in in front of the server, which sends elsewhere, is an answer: the page loads to reach it', async () => {
+    vi.useFakeTimers()
+    const b = browser([async (init) => (init?.redirect === 'manual' ? { ok: false, status: 0, type: 'opaqueredirect' } : await down())])
+    b.reloader.start()
+    await flush()
+    expect(b.reloads()).toBe(1)
+  })
+
   it('the bridge starts it instead of reloading, and the network coming back nudges it', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const web = server.slice(server.indexOf('const WEB = `'))
@@ -532,5 +564,7 @@ describe('starting the page again after a drop', () => {
     expect(restart).toContain('reloader.start()')
     expect(restart).not.toContain('location.reload()')
     expect(web).toMatch(/addEventListener\('online', \(\) => \(reloader\.nudge\(\)/)
+    // Pressed again while it waits, "Reload" asks at once instead of doing nothing.
+    expect(web).toContain('reload: () => (restarting ? reloader.nudge() : restart())')
   })
 })

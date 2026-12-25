@@ -13,6 +13,7 @@ import type { IncomingMessage, Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { readBody } from "./fake-voice-service";
 import { waitFor } from "./postgres-page";
@@ -41,8 +42,13 @@ export const liveKitReady = process.platform === "linux" || installed();
 const part = (value: object): string =>
   Buffer.from(JSON.stringify(value)).toString("base64url");
 
+// The code it ended with, or the signal that ended it: one that a signal ends
+// has no code.
+const end = (child: ChildProcess): number | string | null =>
+  child.exitCode ?? child.signalCode;
+
 async function stopped(child: ChildProcess | undefined): Promise<void> {
-  if (child && child.exitCode === null && child.signalCode === null) {
+  if (child && end(child) === null) {
     const exit = once(child, "exit");
     child.kill("SIGTERM");
     await exit;
@@ -96,7 +102,7 @@ export class LiveKit {
       await freePort(),
       await freePort()
     );
-    one.running = installed()
+    const child = installed()
       ? spawn("livekit-server", ["--config", one.config], SPOKEN)
       : spawn(
           "docker",
@@ -111,7 +117,14 @@ export class LiveKit {
           ],
           SPOKEN
         );
-    for (const out of [one.running.stdout, one.running.stderr]) {
+    one.running = child;
+    // Ended, and all it wrote is read.
+    const gone = new Promise<void>((resolve) => {
+      child.once("close", () => {
+        resolve();
+      });
+    });
+    for (const out of [child.stdout, child.stderr]) {
       if (out) {
         createInterface({ input: out }).on("line", (line) => {
           one.wrote(line);
@@ -122,11 +135,14 @@ export class LiveKit {
       await waitFor(
         "LiveKit's start",
         async () => {
-          if (one.running?.exitCode !== null) {
-            throw new Error("It ended by itself");
+          const how = end(child);
+          if (how !== null) {
+            throw new Error(`It ended by itself (${how})`);
           }
           try {
-            const res = await fetch(one.url);
+            const res = await fetch(one.url, {
+              signal: AbortSignal.timeout(5000),
+            });
             return res.ok;
           } catch {
             return false;
@@ -135,6 +151,9 @@ export class LiveKit {
         120_000
       );
     } catch (error) {
+      // Nobody else would stop it, and its last words can come after its end.
+      child.kill("SIGTERM");
+      await Promise.race([gone, wait(5000, undefined, { ref: false })]);
       throw new Error(`LiveKit didn't start. ${String(error)}\n${one.log}`, {
         cause: error,
       });
@@ -158,6 +177,18 @@ export class LiveKit {
       await gone;
     } finally {
       clearInterval(again);
+    }
+  }
+
+  // Alive and answering nobody, as when the way to it is cut: it closes nothing.
+  freeze(still: boolean): void {
+    if (installed()) {
+      this.running?.kill(still ? "SIGSTOP" : "SIGCONT");
+    } else {
+      execFileSync("docker", [still ? "pause" : "unpause", this.name], {
+        stdio: "ignore",
+        timeout: 20_000,
+      });
     }
   }
 

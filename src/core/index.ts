@@ -4916,6 +4916,7 @@ const api: Handlers = {
   setConnectionAccess: postgresOnly,
   setDestinations: postgresOnly,
   agentComputers: postgresOnly,
+  agentsWithComputer: postgresOnly,
   addRunner: postgresOnly,
   checkRunner: postgresOnly,
   removeRunner: postgresOnly,

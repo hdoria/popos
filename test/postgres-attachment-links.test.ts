@@ -20,7 +20,7 @@ vi.mock('../src/renderer/src/rpc', () => ({
 }))
 
 it('forgets the lost channel attachments and invalidates links on a replacement snapshot', async () => {
-  vi.stubGlobal('window', { tucano: { onNavigate() {}, viewing() {} } })
+  vi.stubGlobal('window', { addEventListener() {}, tucano: { onNavigate() {}, viewing() {} } })
   const store = await import('../src/renderer/src/store')
   await store.start()
   for (const conversationId of ['a', 'b']) {

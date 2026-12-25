@@ -7,7 +7,7 @@ import { L } from './lang'
 import { delegating, type Agent, type Conversation, type Person, type PersonAccess } from './types'
 
 type Who = Pick<Person, 'role' | 'access'>
-type AgentNode = Pick<Agent, 'id' | 'reportsTo'> & Partial<Pick<Agent, 'archived' | 'kind' | 'entry'>>
+type AgentNode = Pick<Agent, 'id' | 'reportsTo'> & Partial<Pick<Agent, 'archived' | 'kind' | 'entry' | 'testing'>>
 
 export const EVERYTHING: PersonAccess = { mode: 'all', sectors: [], agents: [], channels: [] }
 
@@ -57,11 +57,12 @@ const selectedChannels = (p: Who): string[] => Array.isArray(p.access?.channels)
 // Whether this person sees a channel (a DM is decided by its owner and agent elsewhere).
 export const seesChannel = (p: Who | undefined, channelId: string): boolean => !restricted(p) || selectedChannels(p!).includes(channelId)
 
-// "Vê tudo" / "Vê 2 agentes · 1 canal", for the people list.
+// "Vê tudo" / "Vê 2 agentes · 1 canal", for the people list. An agent in test isn't counted, whoever imported it
+// included: the details this opens (effectiveAccess in teams.ts) leave it out too.
 export function accessSummary(p: Who | undefined, agents: AgentNode[], channels: Pick<Conversation, 'id'>[]): string {
   const seen = visibleAgentIds(p, agents)
   if (!seen) return L('shared.access.seesEverything')
-  const team = agents.filter((a) => !a.archived && a.kind !== 'tuca' && seen.has(a.id)).length
+  const team = agents.filter((a) => !a.archived && a.testing !== true && a.kind !== 'tuca' && seen.has(a.id)).length
   const rooms = channels.filter((c) => p!.access!.channels.includes(c.id)).length
   if (!team && !rooms) return L('shared.access.seesNoAgent')
   const parts = [

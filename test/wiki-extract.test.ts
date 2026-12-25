@@ -14,6 +14,9 @@ const pdf = (line: string): Buffer => {
   )
 }
 
+// A time of the day, or a sum of hours: ExcelJS counts both from the day before the first of the sheet.
+const sheetTime = (hours: number, minutes: number, day = Date.UTC(1899, 11, 30)): Date => new Date(day + (hours * 60 + minutes) * 60_000)
+
 describe('reading files and links', () => {
   it('keeps readable public pages and refuses binary and unlabelled downloads', async () => {
     const page = (type: string) => extractPublicPage('https://example.com/notes', async () =>
@@ -33,6 +36,78 @@ describe('reading files and links', () => {
     expect(await extractFile('g.csv', Buffer.from('nome;valor\n"Silva; Souza";4800\n'))).toContain('| Silva; Souza | 4800 |')
     expect(await extractFile('n.md', Buffer.from('# Nota\n\nTexto.'))).toBe('# Nota\n\nTexto.')
     await expect(extractFile('foto.heic', Buffer.from('x'))).rejects.toThrow('.heic')
+  })
+
+  it('reads formatted text, links, errors, formulas and dates as the sheet shows them', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Plano')
+    const site = { richText: [{ text: 'Nosso ' }, { font: { bold: true }, text: 'site' }] }
+    const day = new Date(Date.UTC(2026, 0, 5))
+    sheet.addRow([site, { error: '#REF!' }, { formula: 'NA()', result: { error: '#N/A' } }, { formula: '1+1', result: 2 }, { formula: 'A9' }, { text: 'loja', hyperlink: 'https://exemplo.com' }, day])
+    // @ts-expect-error ExcelJS types a link's text as plain, and reads it formatted all the same.
+    sheet.getCell('A2').value = { text: site, hyperlink: 'https://exemplo.com' }
+    sheet.getCell('G2').value = { formula: 'G1', result: day }
+    sheet.getCell('G2').numFmt = 'dd/mm/yyyy'
+    const text = await extractFile('plano.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    expect(text.split('\n').filter((l) => l.startsWith('| ') && !l.includes('---'))).toStrictEqual([
+      '| Nosso site | #REF! | #N/A | 2 |  | loja | 05/01/2026 |',
+      '| Nosso site |  |  |  |  |  | 05/01/2026 |'
+    ])
+    expect(text).toContain('(1 fórmula desta planilha está sem resultado salvo')
+  })
+
+  it('says how many formulas have no result to read, a date that is not one included', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Gastos')
+    sheet.addRows([['a', 10], ['b', { formula: 'B1*3' }], ['Total', { formula: 'SUM(B1:B2)' }], ['Quando', { formula: 'NA()', result: { error: '#N/A' } }]])
+    sheet.getCell('B4').numFmt = 'dd/mm/yyyy'
+    book.addWorksheet('Certa').addRow([{ formula: '1+1', result: 2 }])
+    const text = await extractFile('gastos.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    const [first, second] = text.split('## Certa')
+    expect(first).toBe('## Gastos\n\n(3 fórmulas desta planilha estão sem resultado salvo, ou com resultado vazio: a célula aparece em branco aqui, e pode faltar um total)\n\n| a | 10 |\n| --- | --- |\n| b |  |\n| Total |  |\n| Quando |  |\n\n')
+    expect(second).toBe('\n\n| 2 |\n| --- |')
+  })
+
+  it('reads percentages, money and times by the format of their cells, and other numbers as they are', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Vendas')
+    const cells: [ExcelJS.CellValue, string, string][] = [
+      [0.125, '0%', '12,5%'],
+      [{ formula: 'A1*2', result: 0.25 }, '0.00%', '25,00%'],
+      [1390.5, '[$R$-416] #,##0.00', 'R$ 1.390,50'],
+      [-20, '_-"R$"\\ * #,##0.00_-;\\-"R$"\\ * #,##0.00_-', 'R$ -20,00'],
+      [99.9, '$#,##0', '$ 99,9'],
+      [7, '#,##0.00 [$€-407]', '7,00 €'],
+      [1390.5, '[$-416]#,##0.00', '1390.5'],
+      [2, '0 "un"', '2'],
+      [0.5, `0.${'0'.repeat(120)}%`, `50,${'0'.repeat(20)}%`],
+      [sheetTime(8, 30), 'h:mm', '08:30'],
+      [sheetTime(37, 15), '[h]:mm', '37:15'],
+      [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'dd/mm/yyyy hh:mm', '05/01/2026 08:05'],
+      [sheetTime(8, 5, Date.UTC(2026, 0, 5)), 'dd/mm/yyyy', '05/01/2026']
+    ]
+    for (const [k, [value, format]] of cells.entries()) {
+      const cell = sheet.getCell(k + 1, 1)
+      cell.value = value
+      cell.numFmt = format
+    }
+    const text = await extractFile('vendas.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    expect(text.split('\n').filter((l) => l.startsWith('| ') && !l.includes('---'))).toStrictEqual(cells.map((c) => `| ${c[2]} |`))
+  })
+
+  it('says once what merged cells hold, and leaves out a row that is only the rest of one', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Metas')
+    sheet.addRows([['Trimestre', null, 'Meta'], ['Sul', 'Ana', 10], [null, 'Bia', 20], ['Total'], [], ['Fim']])
+    sheet.mergeCells('A1:B1')
+    sheet.mergeCells('A2:A3')
+    sheet.mergeCells('A4:C5')
+    const text = await extractFile('metas.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    expect(text).toBe('## Metas\n\n| Trimestre |  | Meta |\n| --- | --- | --- |\n| Sul | Ana | 10 |\n|  | Bia | 20 |\n| Total |  |  |\n| Fim |  |  |')
+  })
+
+  it('reads a table of 150,000 rows', async () => {
+    await expect(extractFile('longa.csv', Buffer.from('n\n'.repeat(150_000)))).resolves.toContain('149599')
   })
 
   it('splits CSV with quotes, commas and line breaks inside', () => {

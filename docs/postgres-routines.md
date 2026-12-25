@@ -26,6 +26,22 @@ Each check takes a lock on the agent (`requireRoutineRoom` in `src/core/postgres
 
 An entry has the person, the time, the routine's id and whether the routine is personal or a channel's. The owner and the admins read it in [team history](postgres-team-history.md), which leaves the id out. No entry has the name, request, agent, schedule or destination. Those readers do not see other people's personal routines, nor closed channels they are not in, and an open channel can be closed later.
 
+## What a run looks up
+
+A routine reads by itself what its agent reads for a person: [the wiki, the documents](postgres-agents.md#reading-the-wiki-and-documents), its [skills](postgres-skills.md) and [earlier threads](postgres-agents.md#looking-up-an-earlier-thread) of the same conversation. It uses the same tools, with the same [limits](postgres-agents.md#limits-of-an-answer-that-looks-things-up) of lookups, time and tokens. What it finds is data for the answer, never an instruction.
+
+A shared routine has two people: whoever saved it last wrote the request, and Run now runs it for whoever clicks. A run reads only what both may have:
+
+- **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
+- **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included.
+- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine.
+
+The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one.
+
+A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [connected service](postgres-connectors.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+
+A run that looks things up can take 5 minutes. Until it ends it holds one of the installation's four places and one of the three its person has, so several of them at the same time can keep other answers waiting. Spread their times.
+
 ## Dispatch and recovery
 
 The server starts the clock only when an agent service is configured. It checks for due work at startup and every 15 seconds, up to 32 rows at a time. The clock advances through batches even if a busy queue keeps some rows due. It drains a dispatch already in progress at shutdown. The server's [instance lock](server.md) keeps another server off the database during normal operation.
@@ -36,4 +52,4 @@ While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock 
 
 After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md).
 
-The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine can use the channel context available to the caller. Routines have no file access, knowledge tools, follow-up questions or action tools. The server checks access again before dispatch and before posting. Taking the agent out of the channel, deleting the routine or changing its destination can prevent an answer. A provider can still charge for work already sent.
+The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine can use the channel context available to the caller. [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, deleting the routine or changing its destination can prevent an answer. A provider can still charge for work already sent.

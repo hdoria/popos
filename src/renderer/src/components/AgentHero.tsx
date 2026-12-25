@@ -16,6 +16,7 @@ export function AgentHero({
   saying,
   action,
   onMore,
+  moreOpen = false,
   onType,
   onLeave,
   look
@@ -29,6 +30,7 @@ export function AgentHero({
   saying?: ReactNode // "Salvando…", or why it wasn't saved
   action?: ReactNode // what to do with it: talk, or create it
   onMore?: (button: HTMLElement) => void
+  moreOpen?: boolean
   onType: (field: 'name' | 'role' | 'handle', value: string) => void
   onLeave: () => void // left a field: what was typed is saved now
   look: ReactNode // its color, face and finish
@@ -49,7 +51,7 @@ export function AgentHero({
         <span className="grow" />
         {saying}
         {onMore && (
-          <button className="agent-hero__more" aria-label={L('ui.pages.moreActions')} aria-haspopup="menu" onClick={(e) => onMore(e.currentTarget)}>
+          <button className="agent-hero__more" aria-label={L('ui.pages.moreActions')} aria-haspopup="menu" aria-expanded={moreOpen} onClick={(e) => onMore(e.currentTarget)}>
             <Icon name="more" size={17} />
           </button>
         )}

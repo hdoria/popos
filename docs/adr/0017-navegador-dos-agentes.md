@@ -9,7 +9,7 @@ O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/popos/
 | Parte | Situação |
 | --- | --- |
 | Controle do Chrome, trava de envios e proteção da senha | Pronto neste módulo, provado num Chromium real |
-| Sessões, sites, quem pode usar e quem está no controle | Próximo PR, com as tabelas |
+| [Sessões, sites, quem pode usar e quem está no controle](../postgres-browser.md) | Pronto no banco, ainda sem tela |
 | Ligação com a caixa, tela de ver, assumir e devolver | Espera o canal contínuo, o perfil guardado e a rede do executor |
 | Ferramentas do agente, pedido de login e aprovação na conversa | Depois da ligação com a caixa |
 | Downloads | Por último. Até lá o navegador recusa todos |

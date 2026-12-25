@@ -627,11 +627,12 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                   </button>
                 )
           }
+          moreOpen={menu !== null}
           onMore={
             menuItems.length > 0
               ? (button) => {
                   const r = button.getBoundingClientRect()
-                  setMenu({ x: r.right - 230, y: r.bottom + 4, items: menuItems })
+                  setMenu({ x: r.right - 230, y: r.bottom + 4, items: menuItems, from: button })
                 }
               : undefined
           }
