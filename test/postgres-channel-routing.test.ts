@@ -1954,6 +1954,140 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(said(id)).resolves.toHaveLength(1);
     });
 
+    // Something in the database waits for what the test holds.
+    const stuck = async (): Promise<void> => {
+      await waitFor("something waiting", async () => {
+        const { rowCount } = await sql.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        );
+        return (rowCount ?? 0) > 0;
+      });
+    };
+    // With that change made and not yet committed, until something waits for it.
+    const during = async <T>(
+      change: string,
+      values: unknown[],
+      meanwhile: () => Promise<T>
+    ): Promise<T> => {
+      const hold = await sql.connect();
+      try {
+        await hold.query("BEGIN");
+        await hold.query(change, values);
+        const done = meanwhile();
+        await stuck();
+        await hold.query("COMMIT");
+        return await done;
+      } finally {
+        hold.release(true);
+      }
+    };
+
+    it("asks no agent again when another was chosen between reading the reply and holding it", async () => {
+      const boss = await pageOf(owner);
+      const [held, chosen] = [await make(boss), await make(boss)];
+      const id = await room(boss, [held, chosen], "auto");
+      await unchosen(boss, id);
+      const [last] = await views(boss, id);
+      const { calls } = line;
+      const told = await during(
+        "UPDATE agent_replies SET agent_id = $2, picked = 'auto' WHERE id = $1",
+        [last?.id, chosen.id],
+        async () =>
+          await refusal(boss.call("retryAgentReply", { id: last?.id }))
+      );
+      expect(told).toBe(L("server.postgresAgents.invalid"));
+      await settle();
+      expect(line.calls).toBe(calls);
+      await expect(replies(id)).resolves.toMatchObject([
+        { agent_id: chosen.id, picked: "auto", status: "failed" },
+      ]);
+    });
+
+    it("asks again, from the start, one of the agents left", async () => {
+      const boss = await pageOf(owner);
+      const [held, other, third] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const id = await room(boss, [held, other, third], "auto");
+      await unchosen(boss, id);
+      await putAside(boss, held);
+      // The only place is taken: the new attempt waits, as it was written.
+      Object.assign(line, { asked: "", choice: pick(third), slow: true });
+      const elsewhere = await room(boss, [third], null);
+      const caio = await pageOf(admin);
+      await caio.call("sendMessage", {
+        conversationId: elsewhere,
+        text: `@${third.handle} oi`,
+      });
+      await waitFor("the answer", () => line.asked !== "");
+      const [last] = await views(boss, id);
+      await boss.call("retryAgentReply", { id: last?.id });
+      await expect(replies(id)).resolves.toMatchObject([
+        { agent_id: held.id, status: "failed" },
+        { agent_id: other.id, picked: "choosing", status: "pending" },
+      ]);
+      line.slow = false;
+      await settle();
+      await expect(said(id)).resolves.toMatchObject(spokenBy(third));
+    });
+
+    it("tells nobody that the choice failed when the one chosen had nothing to add", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [chosen] = agents;
+      const id = await room(boss, agents, "auto");
+      await narrowed(agents, [id]);
+      Object.assign(line, {
+        asked: "",
+        choice: pick(chosen ?? null),
+        say: QUIET,
+        slow: true,
+      });
+      let page = await pageOf(narrow);
+      await page.call("sendMessage", { conversationId: id, text: "Bom dia" });
+      await waitFor("the answer", () => line.asked !== "");
+      // Whoever wrote doesn't see it any more, but it had ended well.
+      await narrowed(agents.slice(1), [id]);
+      line.slow = false;
+      await settle();
+      await expect(replies(id)).resolves.toMatchObject([
+        { agent_id: chosen?.id, picked: "auto", reason: null, status: "done" },
+      ]);
+      page = await pageOf(narrow);
+      await expect(views(page, id)).resolves.toStrictEqual([]);
+    });
+
+    it("waits for a change of the channel's agents under way before it gives one the message", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss), await make(boss)];
+      const [first, leaves, third] = agents;
+      const id = await room(boss, agents, "auto");
+      const { choices } = line;
+      Object.assign(line, {
+        choice: pick(leaves ?? null),
+        held: true,
+        next: pick(third ?? null),
+      });
+      await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the question", () => line.choices > choices);
+      await during(
+        "UPDATE conversations SET agent_ids = $2 WHERE id = $1",
+        [id, [first?.id, third?.id]],
+        async () => {
+          line.held = false;
+          await Promise.resolve();
+        }
+      );
+      await settle();
+      // The one named was gone by then: it chose again.
+      expect(line.choices).toBe(choices + 2);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: third?.id, picked: "auto" },
+      ]);
+    });
+
     it("leaves out an agent in test, and calls nobody when the AI names it", async () => {
       const boss = await pageOf(owner);
       const [first, second, testing] = [
