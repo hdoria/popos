@@ -40,6 +40,7 @@ import { COMPANY_CALLBACK, companySignIn, isCompanyPath } from './company-sign-i
 import type { CompanyVisit, Here } from './company-sign-in-http'
 import { serveCompanySignIn } from './postgres-company-sign-in'
 import { serveMyEmail } from './postgres-my-email'
+import { forgettingPage } from './forget-texts'
 import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
@@ -501,7 +502,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
         return
       }
       // Someone removed: their page says so (the bridge reads the 401), and nothing more.
-      if (r.status === 'removed') return htmlPage(res, noAccessPage(brand.page), 401)
+      if (r.status === 'removed') return forgettingPage(res, noAccessPage(brand.page), 401)
       if (url.pathname === CONNECTOR_CALLBACK) {
         nobodyHere(res, brand.page, pageLang(req, undefined), signInReturnLink(publicUrl, url.searchParams))
         return

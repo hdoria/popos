@@ -16,6 +16,7 @@ import type { Lang } from "../shared/lang";
 import { signInEmail } from "../shared/sign-in-email";
 import type { InviteInfo } from "../shared/types";
 import type { PageBrand } from "./brand";
+import { forgettingPage } from "./forget-texts";
 import { BASE_HEADERS, sameOrigin } from "./guard";
 import { browserName, deviceLabel } from "./pair-codes";
 import { cookieFor, htmlPage } from "./pair-http";
@@ -178,7 +179,7 @@ function show(
   v: Visit,
   lang: Lang,
   step: SignInStep,
-  o: { error?: string; removed?: boolean; status: number }
+  o: { error?: string; forgets?: boolean; removed?: boolean; status: number }
 ): void {
   const html = inLang(lang, () =>
     signInPage(
@@ -192,7 +193,7 @@ function show(
       step
     )
   );
-  htmlPage(v.res, html, o.status);
+  (o.forgets === true ? forgettingPage : htmlPage)(v.res, html, o.status);
 }
 
 // GET / with no one signed in, for a browser. It is refused all the same: what
@@ -206,7 +207,11 @@ export async function signInDoorPage(
   const flow = await v.door.emails?.flow(secret);
   const lang =
     flow && !isLang(picked) ? flow.lang : v.door.langOf(v.req, picked);
-  show(v, lang, await stepOf(v.door, secret, flow), { removed, status: 401 });
+  // Someone signed in gets this page too, when their address has wrong keys
+  // waiting and a link adds one more (guard.ts). What they wrote stays.
+  const forgets = (await v.door.me(v.req)) === undefined;
+  const step = await stepOf(v.door, secret, flow);
+  show(v, lang, step, { forgets, removed, status: 401 });
 }
 
 // ---------- what was posted ----------

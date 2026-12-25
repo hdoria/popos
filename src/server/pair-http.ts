@@ -47,8 +47,10 @@ export const cookieFor = (req: Pick<IncomingMessage, 'headers'>, key: string, ba
 // which /join and /pair (rightly) refuse as another site's.
 // `formTo`: another origin a form here may end up on. A form's redirect counts for form-action, so the
 // invite's form, which goes on to the Tucano account's sign-in, needs that origin allowed.
-export function htmlPage(res: ServerResponse, html: string, status = 200, formTo?: string): void {
-  const csp = formTo ? PAGE_CSP.replace("form-action 'self'", `form-action 'self' ${formTo}`) : PAGE_CSP
+// `script`: the one script a page may run, by its hash (forget-texts.ts). No other page runs any.
+export function htmlPage(res: ServerResponse, html: string, status = 200, formTo?: string, script?: string): void {
+  const page = formTo ? PAGE_CSP.replace("form-action 'self'", `form-action 'self' ${formTo}`) : PAGE_CSP
+  const csp = script === undefined ? page : `${page}; script-src ${script}`
   res.writeHead(status, { ...BASE_HEADERS, 'referrer-policy': 'same-origin', 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': csp, 'x-frame-options': 'DENY' }).end(html)
 }
 

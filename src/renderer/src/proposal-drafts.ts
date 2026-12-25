@@ -7,6 +7,7 @@
 // For that moment they are kept in this tab, as the message field's are
 // (composer-drafts.ts), and come back once, to the same account only.
 import type { ProposalTexts } from "../../shared/proposal-edits";
+import { TAB_TEXTS } from "../../shared/tab-texts";
 import { sessionScope } from "./session";
 import { getState } from "./store";
 
@@ -17,7 +18,7 @@ export interface ProposalDraft {
   words?: ProposalTexts | undefined;
 }
 
-const KEY = "tucano-proposal-drafts";
+const KEY = TAB_TEXTS.proposalDrafts;
 const NONE: ProposalDraft = {};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>

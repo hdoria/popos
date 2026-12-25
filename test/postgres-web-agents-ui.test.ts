@@ -275,6 +275,37 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.goto(`${url()}/${geral}`)
     await owner.locator(FIELD).waitFor()
 
+    // The owner's other computer comes back to what was being written there, as long as it is signed in. Signed out while
+    // it hears nothing, and reloaded before it hears, it keeps none of that (src/server/forget-texts.ts).
+    const asleep = await context(1280, 800)
+    await asleep.addInitScript(() => {
+      window.name = Object.keys(sessionStorage).join(' ')
+    })
+    const [link = ''] = /\?code=[\w-]+/u.exec(cli('pair')) ?? []
+    await asleep.goto(`${url()}/${link}`)
+    await Promise.all([asleep.waitForURL(`${url()}/`), asleep.locator('form[action="./pair"] button').click()])
+    await asleep.locator(FIELD).fill('Mensagem que ninguém mandou')
+    await asleep.reload()
+    await asleep.locator(FIELD).waitFor()
+    await expect.poll(async () => await asleep.locator(FIELD).inputValue()).toBe('Mensagem que ninguém mandou')
+    await asleep.locator('.agent-row', { hasText: 'Lia' }).hover()
+    await asleep.locator('.agent-row', { hasText: 'Lia' }).locator('.agent-row__gear').click()
+    await asleep.getByRole('tab', { name: 'Perfil' }).click()
+    await asleep.getByLabel('Nome', { exact: true }).fill('Lia Dormindo')
+    await asleep.getByText('Mudanças não salvas').waitFor()
+    await asleep.route('**/*', async (route) => { await (route.request().isNavigationRequest() ? route.fallback() : route.abort()) })
+    const cookies = await asleep.context().cookies()
+    const key = cookies.find(({ name }) => name === 'tucano')?.value ?? ''
+    const signedOut = await fetch(`${url()}/sign-out`, { method: 'POST', headers: { cookie: `tucano=${key}`, origin: url() } })
+    expect(signedOut.status).toBe(204)
+    await asleep.reload()
+    await asleep.getByRole('status').waitFor()
+    const opened = await asleep.evaluate(() => window.name)
+    expect(opened.split(' ')).toStrictEqual(expect.arrayContaining(['tucano-agent-edits', 'tucano-drafts']))
+    const left = await asleep.evaluate(() => Object.keys(sessionStorage).join(' '))
+    expect(left).not.toContain('tucano-')
+    await asleep.context().close()
+
     // The member, on a phone, hears of it live: no way to edit it, and never its instructions.
     const draft = 'Rascunho do canal @li'
     await member.locator(FIELD).fill(draft)
