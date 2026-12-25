@@ -223,6 +223,8 @@ interface Reading {
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
   looked: string[]
+  // One of them found something out, or it makes a file: a change its service couldn't take is neither.
+  found?: boolean
   // The rounds that came back from the service and the lookups made, a file it makes counted as one, over both tries when
   // it started over.
   rounds: number
@@ -1075,6 +1077,7 @@ export class AgentReplies implements ChatAgents {
     state.results = []
     state.exchanges = []
     state.looked = []
+    state.found = false
     state.uses = []
     state.file = undefined
     // Nor what it left on its computer.
@@ -1164,6 +1167,9 @@ export class AgentReplies implements ChatAgents {
           return
         }
         l.output = served.output
+        if (served.refused !== undefined) {
+          l.refused = served.refused
+        }
         if (served.use !== undefined) {
           uses.set(l.callId, served.use)
         }
@@ -1249,6 +1255,12 @@ export class AgentReplies implements ChatAgents {
       state.next = round
       state.made += madeIn(round).length
       state.uses.push(...served)
+      if (first.refused !== undefined) {
+        // The change it asked for, alone. What it says from here on may call it done.
+        state.refused = bothRefusals(state.refused, { called: ['service_propose'], why: first.refused })
+      } else if (madeIn(round).length > 0) {
+        state.found = true
+      }
       return true
     }
     return false
@@ -1485,7 +1497,7 @@ export class AgentReplies implements ChatAgents {
       // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || settled ? undefined : refused
-      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.looked.length > 0) : ''
+      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.found) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       // What a lead says before it is done is no answer of its own.
@@ -1510,6 +1522,7 @@ export class AgentReplies implements ChatAgents {
         state.file = file
         state.exchanges.push({ items: continuation.items, results: continuation.callIds.map(callId => ({ callId, output: FILE_CALLED })) })
         state.looked.push(JSON.stringify([file, FILE_CALLED]))
+        state.found = true
         state.made += 1
         if (this.steps.went(row.id, { kind: 'file' })) {
           this.tell(row.requested_by, row.conversation_id)
@@ -1589,7 +1602,7 @@ export class AgentReplies implements ChatAgents {
   // answer a memory goes along with.
   private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     const words = said?.text.trim() ?? ''
-    const found = state.looked.length > 0 || (state.refused !== undefined && onlyMemory(state.refused)) ? words : ''
+    const found = state.found === true || (state.refused !== undefined && onlyMemory(state.refused)) ? words : ''
     if (row.picked) {
       // Nobody called a channel's lead: a note never makes it speak, and only goes with what it found and says anyway.
       // Cut at something it was making, that may call it done. A call with no words isn't its silence.

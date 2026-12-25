@@ -10,6 +10,7 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
+import type { ProposalRefusal } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
@@ -25,6 +26,8 @@ export interface Lookup {
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
+  // An action its service can't take: why, for whoever asked. `output` tells the model.
+  refused?: ProposalRefusal["why"];
 }
 
 export interface Round {
