@@ -2,7 +2,7 @@
 // a team under it.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccessView, Permission, PersonAdmin } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { Method, Params } from '../src/shared/rpc'
@@ -794,4 +794,80 @@ it('hands over the new link once, and says the routines stay paused', async () =
   expect(dialogs()).toHaveLength(1)
   await click(L('ui.invite.done'), dialog())
   expect(dialogs()).toEqual([])
+})
+
+// ---------- a read the network lost: the event that asked for it can be the last one on this page ----------
+
+const seconds = async (n: number): Promise<void> => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(n * 1000) })
+}
+describe('a read the network lost', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('comes by itself, and closes the window of a team someone deleted', async () => {
+    await draw()
+    await manage()
+    teams.mockRejectedValueOnce(away())
+    await heard([])
+    expect(dialog()!.textContent).toContain(L('ui.teams.stale'))
+    await seconds(1)
+    expect(dialogs()).toStrictEqual([])
+    expect(toast).toHaveBeenCalledExactlyOnceWith(L('ui.teams.teamIsGone'))
+  })
+
+  it('comes by itself, with a new name and what waits for the list', async () => {
+    await draw()
+    personLists.mockRejectedValueOnce(away())
+    state.people = [reader, { ...noa, name: 'Noa Lopes' }, lia, eva]
+    await draw()
+    expect(document.querySelector('[data-person="Noa Lopes"]')).toBeNull()
+    expect(button(L('ui.people.editAccess'))).toBeUndefined()
+    await seconds(1)
+    expect(document.querySelector('[data-person="Noa Lopes"]')).not.toBeNull()
+    expect(button(L('ui.people.editAccess'))).toBeDefined()
+    expect(document.body.textContent).not.toContain(L('ui.peopleRoles.couldntLoad'))
+  })
+
+  it('comes by itself, with the invites', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockRejectedValueOnce(away())
+    change.mockResolvedValue([{ id: 'invite', role: 'member', name: 'Davi Fictício', createdBy: reader.id, createdAt: 0, expiresAt: Date.UTC(2100, 0, 1) }])
+    await draw(['openInvites'])
+    expect(document.body.textContent).not.toContain('Davi Fictício')
+    await seconds(1)
+    expect(document.body.textContent).toContain('Davi Fictício')
+  })
+
+  it('is asked for after 1, 3 and 9 seconds, and then left to the person', async () => {
+    const at: number[] = []
+    let now = 0
+    teams.mockImplementation(async () => {
+      at.push(now)
+      throw away()
+    })
+    await draw()
+    for (now = 1; now <= 60; now += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one second after the other
+      await seconds(1)
+    }
+    expect(at).toStrictEqual([0, 1, 4, 13])
+    teams.mockResolvedValue([sales])
+    await click(L('ui.peopleRoles.tryAgain'), card()!)
+    expect(teams).toHaveBeenCalledTimes(5)
+    expect(card()!.textContent).toContain('Vendas')
+  })
+
+  it('is not asked for again when the server refused, nor once the page is left', async () => {
+    teams.mockRejectedValueOnce(new Refused('no', 'not-allowed'))
+    await draw()
+    await seconds(60)
+    expect(teams).toHaveBeenCalledOnce()
+    teams.mockRejectedValueOnce(away())
+    await heard([sales])
+    expect(teams).toHaveBeenCalledTimes(2)
+    await act(async () => { root.render(null) })
+    await seconds(60)
+    expect(teams).toHaveBeenCalledTimes(2)
+  })
 })
