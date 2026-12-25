@@ -7,6 +7,7 @@ import { freeHolds } from './browser-holds'
 import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
+import { forgetWordsSavedAs } from './proposal-words'
 import {
   agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
@@ -84,6 +85,9 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))
 
+  // One of their files may be what an agent proposed to somebody else, before it came to them.
+  const own = await db.select({ id: documents.id }).from(documents).where(eq(documents.owner, id))
+  await forgetWordsSavedAs(c, own.map((d) => d.id))
   // Documents reference their folders. A file moved to the team can still have private history.
   await db.delete(documents).where(eq(documents.owner, id))
   await db.delete(documentFolders).where(eq(documentFolders.owner, id))

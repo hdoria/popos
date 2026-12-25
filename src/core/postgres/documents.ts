@@ -31,6 +31,7 @@ import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
 import { invites } from './schema'
 import { recordActivity } from './activity'
+import { forgetWordsSavedAs } from './proposal-words'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { attachmentData } from './attachment-store'
@@ -151,6 +152,8 @@ export interface DocumentsOptions {
   extract?: (name: string, data: Buffer) => Promise<string>
   // After a write commits: the people whose view of Documentos changed (the ids, never what changed).
   told?: (personIds: string[]) => void
+  // The same: whose card of a proposal went with its document, and where.
+  cardGone?: (personId: string, conversationId: string) => void
 }
 
 const noExtract = async (): Promise<string> => ''
@@ -204,6 +207,7 @@ export class PostgresDocuments {
   private readonly limits: Limits
   private readonly extract: (name: string, data: Buffer) => Promise<string>
   private readonly told: (personIds: string[]) => void
+  private readonly cardGone: DocumentsOptions['cardGone'] | undefined
 
   constructor(
     private readonly pool: Pool,
@@ -213,6 +217,7 @@ export class PostgresDocuments {
     this.limits = { ...DOC_LIMITS, ...o.limits }
     this.extract = o.extract ?? noExtract
     this.told = o.told ?? (() => undefined)
+    this.cardGone = o.cardGone
   }
 
   // What this person sees: their personal folders and the team's they may see (one whose parent they don't see stands
@@ -798,18 +803,22 @@ export class PostgresDocuments {
     })
   }
 
-  // Out of the trash for good, with its history. Only a file in the trash; the team's only by an owner or an admin,
-  // and the team's log keeps who deleted what, and from where.
+  // Out of the trash for good, with its history and the words of the proposal an agent made it by. Only a file in the
+  // trash; the team's only by an owner or an admin, and the team's log keeps who deleted what, and from where.
   async purge(actorId: string, docId: unknown, now = Date.now()): Promise<void> {
     const id = idOf(docId) ?? docGone()
-    await this.write(actorId, async ({ db, w, me }) => {
+    const { value: cards } = await this.write(actorId, async ({ c, db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt === null) return refuse(L('core.docs.sendTheFileToTheTrashBefore'))
       if (d.team && !isAdmin(w.actor)) return onlyAdmin()
+      const forgotten = await forgetWordsSavedAs(c, [d.id])
       await db.delete(documents).where(eq(documents.id, d.id))
       if (d.team) await recordActivity(db, me, now, { kind: 'document.deleted', target: d.id, detail: { name: d.name, folder: pathOf(w.folders, d.folderId) } })
-      return { value: undefined, touched: [d.folderId] }
+      return { value: forgotten, touched: [d.folderId] }
     })
+    for (const { conversationId, requestedBy } of cards) {
+      this.cardGone?.(requestedBy, conversationId)
+    }
   }
 
   // What the file says, for the viewer: text, Markdown and CSV as written, the text read from the rest. A picture, or

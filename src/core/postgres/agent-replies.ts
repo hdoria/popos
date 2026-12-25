@@ -427,6 +427,17 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
 const wordsOf = (q?: Question): string[] =>
   q ? [q.question, ...q.choices, ...(q.decisions ?? []).flatMap((d) => [d.question, ...(d.options ?? []).flatMap((o) => [o.label, o.description ?? ''])])] : []
 
+const textsIn = (value: unknown): string[] => {
+  if (typeof value === 'string') {
+    return [value]
+  }
+  return typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : []
+}
+// Of what is kept of a proposal, what only the server reads.
+const INNER = new Set(['connectorId', 'fingerprint', 'folder', 'hash', 'place', 'schedule'])
+// All its card says, which an approved memory or page then says to others.
+const cardWords = (p?: Proposal): string[] => Object.entries(p?.args ?? {}).flatMap(([key, value]) => (INNER.has(key) ? [] : textsIn(value)))
+
 // Whether what an answer was built from may still go to whoever will read it: what the agent remembers here, what it
 // looked up and the services and web pages it read. All of it, all but a wiki page edited meanwhile, or some of it is gone.
 async function sourcesNow(c: PoolClient, row: ReplyRow, a: Asked, from: { named?: readonly string[] | undefined; pages?: readonly string[] | undefined; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; words?: string }): Promise<'same' | 'edited' | 'gone'> {
@@ -1828,7 +1839,7 @@ export class AgentReplies implements ChatAgents {
   private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
-    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...wordsOf(question)].join('\n') }
+    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...attachments.map((file) => file.name), ...wordsOf(question), ...cardWords(proposal)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
