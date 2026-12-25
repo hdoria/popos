@@ -26,12 +26,20 @@ A migração `0050_wiki_links.sql` acrescenta o tipo `link` e o campo `url`. Tod
 
 O servidor confere se a pessoa ainda participa da equipe antes de iniciar a leitura e outra vez na gravação. O endereço de até 4.000 caracteres precisa usar HTTP ou HTTPS na porta padrão, sem usuário ou senha. O leitor usa [safeFetch](../src/core/safe-fetch.ts), que confere os endereços de rede a cada redirecionamento e recusa a rede interna. Também confere os [destinos permitidos](postgres-destinations.md) pela equipe, no endereço pedido e em cada redirecionamento: fora da lista, nada é lido e a recusa fica no histórico só com o domínio. A conexão com o banco fica livre durante a leitura.
 
-Cada processo pode ler dois links ao mesmo tempo, um por pessoa. O leitor tem até 20 segundos por pedido e aceita páginas de texto e PDFs de até 20 MiB. Falhas e páginas sem texto deixam a wiki como estava. A fonte mostra o texto simples, sem carregar as imagens da página. Consultar a cópia dispensa outro acesso ao site. O botão para pedir uma proposta à IA continua exclusivo do dono e de administradores.
+Cada processo pode ler dois links ao mesmo tempo, um por pessoa. O leitor tem até 20 segundos por pedido e aceita páginas HTML de até 5 MiB, e textos e PDFs de até 20 MiB. Falhas e páginas sem texto deixam a wiki como estava. A fonte mostra o texto simples, sem carregar as imagens da página. Consultar a cópia dispensa outro acesso ao site. O botão para pedir uma proposta à IA continua exclusivo do dono e de administradores.
+
+## O processo que lê
+
+Cada link ou arquivo é lido por um [processo só dele](../src/server/reader-process.ts), que começa e acaba com a leitura e não herda os segredos do servidor. Uma página ou um PDF pequeno pode ocupar gigabytes depois de aberto. O V8 limita só a parte dele, e quando ela acaba encerra o processo inteiro. Por isso a leitura não roda dentro do servidor:
+
+- O V8 do leitor tem até 192 MiB, e o processo todo, com o que fica fora do V8, até 512 MiB. Passou disso, a leitura acaba ali e a pessoa recebe a mesma mensagem de uma página que não abriu.
+- No Linux, se faltar memória no contêiner antes disso, o sistema encerra o leitor, e não o servidor.
+- O leitor de links só vai aos endereços que os [conectores](adr/0011-conectores-remotos.md) aceitam. Ficam de fora a rede interna, os metadados das nuvens, as faixas de documentação e os endereços IPv6 que carregam um IPv4 dentro, como os de NAT64.
 
 ## Arquivos e limites
 
 - A wiki aceita PDF, DOCX, XLSX, CSV, TXT, MD, MARKDOWN, JSON, LOG, YML e YAML de até 10 MiB por arquivo. Aplica as verificações de nome, base64, tamanho, formato e conteúdo de [Documentos](postgres-documents.md).
-- O leitor de PDF, Word e Excel é compartilhado com Documentos e roda fora da transação. Dois arquivos podem ser lidos ao mesmo tempo. O leitor tem até 20 segundos por arquivo. Se a leitura falhar ou o texto estiver vazio, nada é gravado.
+- O leitor de PDF, Word e Excel é compartilhado com Documentos e roda fora da transação. Dois arquivos podem ser lidos ao mesmo tempo. O leitor tem até 20 segundos por arquivo e o [limite de memória](#o-processo-que-lê) dos links. Se a leitura falhar ou o texto estiver vazio, nada é gravado.
 - A wiki guarda até 400.000 caracteres extraídos por arquivo e preserva todo o original. Cada nota e o texto das orientações podem ter até 1.000.000 de caracteres.
 - O conjunto de fontes da instalação pode ter até 10.000 itens e ocupar até 4 GiB, somando os textos, os endereços e os originais. Esse espaço é contabilizado separadamente de Documentos.
 

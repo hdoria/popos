@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { L } from '../src/shared/lang'
-import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
+import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_PAGE, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
 import { wordFile } from './helpers/word-file'
 
 // The smallest PDF with one line of text (pdf.js rebuilds the missing cross-reference table).
@@ -23,6 +23,15 @@ describe('reading files and links', () => {
       new Response('A plain text source', { headers: { 'content-type': type } }))
     expect((await page('text/plain; charset=utf-8')).text).toBe('A plain text source')
     for (const type of ['image/png', 'application/octet-stream', '']) await expect(page(type)).rejects.toThrow()
+  })
+
+  it('reads a public page up to a size, and a text of any the reader takes', async () => {
+    const words = 'word '.repeat(20).trim()
+    const page = async (type: string, length: number) => await extractPublicPage('https://example.com/notes', async () =>
+      await Promise.resolve(new Response(`<html><body><p>${words}</p></body></html>`.padEnd(length, '\n'), { headers: { 'content-type': type } })))
+    await expect(page('text/html', MAX_PAGE)).resolves.toMatchObject({ text: words })
+    await expect(page('text/html', MAX_PAGE + 1)).rejects.toThrow(/página/iu)
+    await expect(page('text/plain', MAX_PAGE + 1)).resolves.toHaveProperty('text')
   })
 
   it('reads a PDF, a Word file, a spreadsheet, a CSV and text', async () => {

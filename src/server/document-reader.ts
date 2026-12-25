@@ -1,11 +1,15 @@
-// Each worker reads one file or link outside the chat event loop. It inherits neither
-// the server's environment nor its startup arguments.
+// Each file or link is read in a process of its own (reader-process.ts), outside the chat event loop: what it holds may
+// take all the memory a reader has, and only the reader ends with that. It inherits neither the server's environment nor
+// its startup arguments.
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { join } from 'node:path'
-import { Worker } from 'node:worker_threads'
+import { fileURLToPath } from 'node:url'
 import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
+import { READER_LIMITS } from './reader-process'
 
 export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
 
@@ -38,7 +42,7 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
     try {
       return await readOnce(entry, request, timeout)
     } catch {
-      // Starting or stopping the worker can also fail. Keep those details inside the server.
+      // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
     } finally {
       active--
@@ -46,30 +50,43 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
   }
 }
 
-async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: number): Promise<unknown> {
-  const reader = new Worker(entry, {
-    workerData,
-    execArgv: [],
-    env: { TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt' },
-    resourceLimits: { maxOldGenerationSizeMb: 192 },
-    stdout: true,
-    stderr: true
+// Its language, and the certificates the operator told Node to trust: a thread had the server's.
+const HANDED = ['NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA']
+const readerEnv = (): NodeJS.ProcessEnv => ({
+  TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt',
+  ...Object.fromEntries(HANDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])))
+})
+
+async function readOnce(entry: string | URL, request: ReadRequest, timeout: number): Promise<unknown> {
+  const reader = spawn(process.execPath, [`--max-old-space-size=${READER_LIMITS.heapMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
+    env: readerEnv(),
+    serialization: 'advanced',
+    // Library warnings can contain document text or a private URL.
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    windowsHide: true
   })
+  const ended = once(reader, 'exit').catch(() => null)
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    // Library warnings can contain document text or a private URL.
-    reader.stdout.resume()
-    reader.stderr.resume()
     return await new Promise<unknown>((resolve) => {
       const failed = (): void => resolve(undefined)
       timer = setTimeout(failed, timeout)
-      reader.once('error', failed)
-      reader.once('messageerror', failed)
+      // Any time, also after the answer: one nobody listens to would end the server.
+      reader.on('error', failed)
       reader.once('exit', failed)
       reader.once('message', resolve)
+      reader.send(request, (error) => {
+        if (error) {
+          failed()
+        }
+      })
     })
   } finally {
     clearTimeout(timer)
-    await reader.terminate()
+    reader.kill('SIGKILL')
+    // One that never started has nothing to wait for.
+    if (reader.pid !== undefined) {
+      await ended
+    }
   }
 }

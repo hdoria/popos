@@ -1,12 +1,23 @@
-import { expect, it, test } from 'vitest'
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { expect, it, test, vi } from 'vitest'
 import { Refusal } from '../src/core/postgres/refusal'
 import { checkZip, extractFile } from '../src/core/wiki-extract'
 import { bodyOf, fileKind } from '../src/core/postgres/documents-rules'
 import { documentReader, linkReader } from '../src/server/document-reader'
 import { ANY_DESTINATION } from '../src/shared/destinations'
+import { testDir } from './helpers/temp'
 import { oversizedWordFile, wordArchive, wordFile } from './helpers/word-file'
 
-const worker = (code: string) => new URL('data:text/javascript,' + encodeURIComponent(code))
+// A reader of the test's own, in place of src/server/read-document.ts.
+const reader = (code: string): URL => {
+  const file = path.join(testDir('reader'), 'reader.mjs')
+  writeFileSync(file, code)
+  return pathToFileURL(file)
+}
+// One that answers with `said`, where `request` is what it was asked.
+const answering = (said: string): URL => reader(`process.once('message', (request) => process.send(${said}))`)
 const bytes = Buffer.from('example')
 
 it('extracts the words of a Word document for search and keeps no text from a damaged copy', async () => {
@@ -54,7 +65,7 @@ it('accepts a small ZIP and rejects an unknown unpacked size', async () => {
 })
 
 it('bounds concurrent readers, stops a stalled parser and admits more work afterwards', async () => {
-  const read = documentReader(worker('setInterval(() => {}, 1000)'), 100)
+  const read = documentReader(reader('setInterval(() => {}, 1000)'), 100)
   const upload = () => bodyOf('pdf', 'example.pdf', bytes, read)
   const pending = [upload(), upload()]
   await expect(upload()).rejects.toBeInstanceOf(Refusal)
@@ -63,33 +74,31 @@ it('bounds concurrent readers, stops a stalled parser and admits more work after
 })
 
 it('keeps the file without text if a parser fails and never forwards the server environment', async () => {
-  const failed = documentReader(worker("throw Error('unreadable')"))
+  const failed = documentReader(reader("throw Error('unreadable')"))
   expect(await bodyOf('pdf', 'example.pdf', bytes, failed)).toBeNull()
-  const inspect = documentReader(worker(`
-    import { parentPort, workerData } from 'node:worker_threads'
-    parentPort.postMessage(JSON.stringify([Object.keys(process.env), process.execArgv, Buffer.from(workerData.data).toString()]))
-  `))
-  expect(JSON.parse(await inspect('example.pdf', bytes))).toEqual([['TUCANO_LOCALE'], [], 'example'])
+  const authorities = path.join(testDir('authorities'), 'none.pem')
+  vi.stubEnv('TUCANO_LOCALE', 'en')
+  vi.stubEnv('POPOS_TEST_SECRET', 'private')
+  vi.stubEnv('NODE_EXTRA_CA_CERTS', authorities)
+  // The system adds names of its own to what a process starts with: where Windows is, or how macOS writes text.
+  const ours = "Object.entries(process.env).filter(([name]) => /^(?:NODE|POPOS|TUCANO)_/u.test(name)).toSorted()"
+  const inspect = documentReader(answering(`JSON.stringify([${ours}, process.execArgv, Buffer.from(request.data).toString()])`))
+  const told = await inspect('example.pdf', bytes)
+  vi.unstubAllEnvs()
+  expect(told).toBe(JSON.stringify([[['NODE_EXTRA_CA_CERTS', authorities], ['TUCANO_LOCALE', 'en']], ['--max-old-space-size=192'], 'example']))
 })
 
-it('gives the isolated worker only the URL and where it may go, and returns only the page title and text', async () => {
-  const read = linkReader(worker(`
-    import { parentPort, workerData } from 'node:worker_threads'
-    const text = JSON.stringify([workerData, Object.keys(process.env), process.execArgv])
-    parentPort.postMessage({ title: 'Example', text, details: 'internal' })
-  `))
+it('gives the isolated reader only the URL and where it may go, and returns only the page title and text', async () => {
+  const read = linkReader(answering("{ title: 'Example', text: JSON.stringify(request), details: 'internal' }"))
   const url = 'https://example.com/page?q=1'
-  expect(await read(url, ANY_DESTINATION)).toEqual({ title: 'Example', text: JSON.stringify([{ url, destinations: ANY_DESTINATION }, ['TUCANO_LOCALE'], []]) })
+  expect(await read(url, ANY_DESTINATION)).toEqual({ title: 'Example', text: JSON.stringify({ url, destinations: ANY_DESTINATION }) })
 })
 
-it('discards failed or malformed link results without forwarding worker errors', async () => {
+it('discards failed or malformed link results without forwarding reader errors', async () => {
   const url = 'https://example.com/'
-  const reply = (value: unknown) => worker(`
-    import { parentPort } from 'node:worker_threads'
-    parentPort.postMessage(${JSON.stringify(value)})
-  `)
+  const reply = (value: unknown) => answering(JSON.stringify(value))
   for (const entry of [
-    'invalid-worker-path', worker("throw Error('internal')"), worker('process.exit(1)'),
+    'invalid-reader-path', reader("throw Error('internal')"), reader('process.exit(1)'),
     reply('file text'), reply({ title: 'Example' }), reply({ title: 42, text: 'body' }), reply({ title: 'Example', text: 42 })
   ]) {
     expect(await linkReader(entry)(url, ANY_DESTINATION)).toBeUndefined()
@@ -97,10 +106,7 @@ it('discards failed or malformed link results without forwarding worker errors',
   expect(await documentReader(reply({ title: 'Example', text: 'body' }))('example.pdf', bytes)).toBe('')
 })
 
-const replying = (value: unknown) => linkReader(worker(`
-  import { parentPort } from 'node:worker_threads'
-  parentPort.postMessage(${JSON.stringify(value)})
-`))
+const replying = (value: unknown) => linkReader(answering(JSON.stringify(value)))
 
 test('says where the page reader was stopped, and nothing else of it', async () => {
   const url = 'https://example.com/'
@@ -109,12 +115,9 @@ test('says where the page reader was stopped, and nothing else of it', async () 
   await expect(replying({ blocked: 42 })(url, ANY_DESTINATION)).resolves.toBeUndefined()
 })
 
-it('limits each link reader to two workers and frees their slots after a timeout', async () => {
-  const stalled = linkReader(worker('setInterval(() => {}, 1000)'), 100)
-  const other = linkReader(worker(`
-    import { parentPort } from 'node:worker_threads'
-    parentPort.postMessage({ title: 'Example', text: 'Body' })
-  `))
+it('limits each link reader to two processes and frees their slots after a timeout', async () => {
+  const stalled = linkReader(reader('setInterval(() => {}, 1000)'), 100)
+  const other = linkReader(answering("{ title: 'Example', text: 'Body' }"))
   const url = 'https://example.com/'
   const pending = [stalled(url, ANY_DESTINATION), stalled(url, ANY_DESTINATION)]
   await expect(stalled(url, ANY_DESTINATION)).rejects.toBeInstanceOf(Refusal)

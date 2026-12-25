@@ -28787,23 +28787,8 @@
     }
   },
   "src/server/read-document.ts": {
-    "promise/prefer-catch": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 2
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 2
-    },
-    "typescript/no-unsafe-argument": {
-      "count": 1
-    },
     "typescript/return-await": {
       "count": 1
-    },
-    "unicorn/require-post-message-target-origin": {
-      "count": 2
     }
   },
   "src/server/reconcile.ts": {
@@ -47102,9 +47087,6 @@
     "no-await-in-loop": {
       "count": 1
     },
-    "prefer-template": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
       "count": 5
     },
@@ -47124,7 +47106,7 @@
       "count": 12
     },
     "vitest/prefer-strict-equal": {
-      "count": 5
+      "count": 4
     },
     "vitest/require-to-throw-message": {
       "count": 4
