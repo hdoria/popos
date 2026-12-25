@@ -22,6 +22,7 @@ const room: Room = {
   lineBytes: 60,
   lineCalls: 3,
   lineWaitMs: 30,
+  lineWaitingBytes: 100,
   readerWaitMs: 20,
   readersBelowBytes: 80,
   shares: 4,
@@ -59,6 +60,7 @@ describe(mayOpen, () => {
       lineBytes: 32 * MB,
       lineCalls: 16,
       lineWaitMs: 30_000,
+      lineWaitingBytes: 8 * MB,
       readerWaitMs: 20_000,
       readersBelowBytes: 64 * MB,
       shares: 8,
@@ -127,20 +129,24 @@ const lineWith = (bytes: number) => {
     },
     ended: false,
     less: [] as (() => void)[],
+    lessBytes: 0,
     muted: false,
     unsent: (): number => line.bytes,
   };
-  const call = (): void => {
+  // A call that came with this much, and whether it is one that never waits.
+  const call = (size = 1, atOnce = false): void => {
     whenLess(
       line,
       room,
       {
+        atOnce,
         go: () => {
           line.answered += 1;
         },
         late: () => {
           line.late += 1;
         },
+        size,
       },
       { now: () => line.clock }
     );
@@ -225,6 +231,54 @@ describe(whenLess, () => {
     line.muted = true;
     call();
     expect(line.answered).toBe(1);
+  });
+
+  it("lets calls wait as long as what they came with fits, and holds none of it once they went", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call(60);
+    call(40);
+    expect(line).toMatchObject({ ended: false, lessBytes: 100 });
+
+    line.bytes = 0;
+    letOn(line);
+    expect(line).toMatchObject({ answered: 2, lessBytes: 0 });
+  });
+
+  it("ends a line when one more call would take what waits over what a line may hold, with none answered", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call(60);
+    call(41);
+    expect(line.ended).toBeTruthy();
+
+    line.bytes = 0;
+    letOn(line);
+    expect(line).toMatchObject({ answered: 0, lessBytes: 0 });
+  });
+
+  it("runs at once a call that is larger than all that may wait, and keeps the line", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call(60);
+    call(room.lineWaitingBytes + 1);
+    expect(line).toMatchObject({ answered: 1, ended: false, lessBytes: 60 });
+  });
+
+  it("runs at once a call that never waits, on a line at its ceiling", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call(1, true);
+    expect(line).toMatchObject({ answered: 1, ended: false, lessBytes: 0 });
+  });
+
+  it("holds nothing more for a call it told to try again", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call(60);
+    line.clock = room.lineWaitMs;
+    letOn(line);
+    expect(line).toMatchObject({ late: 1, lessBytes: 0 });
+  });
+
+  it("lets 8 MB wait on a line, a quarter of its own ceiling", () => {
+    expect(OPENING_ROOM.lineWaitingBytes).toBe(8 * MB);
+    expect(OPENING_ROOM.lineWaitingBytes * 4).toBe(OPENING_ROOM.lineBytes);
   });
 
   it("ends a line at its ceiling at one call more than may wait, with none answered", () => {

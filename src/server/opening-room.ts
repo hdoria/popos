@@ -15,6 +15,9 @@ export interface Room {
   // A call that waited this long is not run when its line has room again: it
   // is told to try again.
   lineWaitMs: number;
+  // All the calls that wait on one line may hold, as the size their bodies
+  // had when they came. One that would take them over it ends the line.
+  lineWaitingBytes: number;
   // How long a page or file waits to be read before its person is told that
   // the readers are busy.
   readerWaitMs: number;
@@ -42,7 +45,8 @@ export const OPENING_ROOM: Room = {
   // the system's own buffers, which nothing here can count. 256 MB of unsent
   // bytes on top of the first leaves about 280 MB for the second, and nothing
   // for the processes that read pages and files (reader-process.ts, up to
-  // 384 MB each, two at once), which these numbers do not take into account.
+  // 384 MB each, one at a time on the server), which these numbers do not
+  // take into account: `readersBelowBytes` is what keeps the two apart.
   hardBytes: 256 * MB,
   // Twice the largest opening measured as it waits to be sent (15 MB, for a
   // person who reads every conversation), so a line with one opening on its
@@ -54,6 +58,9 @@ export const OPENING_ROOM: Room = {
   // Half of what a phone app waits for a call (60 s): what it gave up is not
   // done behind its back.
   lineWaitMs: 30_000,
+  // A call may come with a file, about 21 MB at most. Sixteen of them were
+  // more than the line's own ceiling; this is a quarter of it.
+  lineWaitingBytes: 8 * MB,
   // As long as a reading itself may take once it has started.
   readerWaitMs: 20_000,
   // After many openings the server keeps part of their memory for a while,
@@ -102,8 +109,9 @@ export const lineMayAnswer = (
 export interface FullLine {
   end: () => void;
   ended: boolean;
-  // Its calls that wait for some of its bytes to leave.
+  // Its calls that wait for some of its bytes to leave, and what they hold.
   less: (() => void)[];
+  lessBytes: number;
   // Whether its device was disconnected: it is told nothing more.
   muted: boolean;
   unsent: () => number;
@@ -111,16 +119,24 @@ export interface FullLine {
 
 // A call as that rule sees it: `go` runs it, `late` tells it to try again.
 export interface WaitingCall {
+  // Whether it runs whatever its line holds: what ends a session or a device
+  // must not wait behind bytes that may never leave.
+  atOnce?: boolean;
   go: () => void;
   late: () => void;
+  // The size its body had when it came.
+  size: number;
 }
 
 // Runs the call now, or when the line has little enough to send. Never, if
 // the line ends first, or is muted while the call waits. One that waited
 // `lineWaitMs` is not run any more and is told so: whoever made it may have
-// given it up. A line that keeps calling meanwhile is ended at `lineCalls` of
-// them, and its page starts over: what they came with is held for them and
-// counted nowhere. `at.since`: when the call began to wait.
+// given it up. What waits is held for it, so it is limited: a line is ended,
+// and its page starts over, at `lineCalls` calls waiting or when one more
+// would take what they hold over `lineWaitingBytes`. A call larger than that
+// by itself never waits and runs at once: held, it would be what the limit is
+// against, and ending the line for it would lose what its person sent.
+// `at.since`: when the call began to wait.
 export const whenLess = (
   line: FullLine,
   room: Room,
@@ -135,16 +151,25 @@ export const whenLess = (
     call.late();
     return;
   }
-  if (lineMayAnswer(line.unsent(), room)) {
+  if (
+    call.atOnce === true ||
+    call.size > room.lineWaitingBytes ||
+    lineMayAnswer(line.unsent(), room)
+  ) {
     call.go();
     return;
   }
-  if (line.less.length >= room.lineCalls) {
+  if (
+    line.less.length >= room.lineCalls ||
+    line.lessBytes + call.size > room.lineWaitingBytes
+  ) {
     line.end();
     return;
   }
   const since = at.since ?? now();
+  line.lessBytes += call.size;
   line.less.push(() => {
+    line.lessBytes -= call.size;
     whenLess(line, room, call, { now, since });
   });
 };

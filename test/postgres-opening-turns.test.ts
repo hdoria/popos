@@ -180,10 +180,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         line: string,
         who: Person,
         id = 1,
-        method = "snapshot"
+        method = "snapshot",
+        params: unknown = {}
       ): Promise<void> => {
         const taken = await fetch(`${base}/rpc?c=${encodeURIComponent(line)}`, {
-          body: JSON.stringify({ id, method, params: {} }),
+          body: JSON.stringify({ id, method, params }),
           headers: {
             "content-type": "application/json",
             origin: base,
@@ -258,8 +259,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await ask(id, who);
           return {
             // A call on this line: taken by the server, its answer not waited for.
-            call: async (method: string): Promise<void> => {
-              await ask(id, who, 2, method);
+            call: async (method: string, params?: unknown): Promise<void> => {
+              await ask(id, who, 2, method, params);
             },
             leave: (): void => {
               gone.abort();
@@ -581,6 +582,68 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // Closing lets go of everything the line held, all at once.
         asleep.leave();
         await wait(3000);
+        expect(
+          answered.mock.calls.filter(([, method]) =>
+            method.startsWith("asked-by")
+          )
+        ).toStrictEqual([]);
+      } finally {
+        answered.mockRestore();
+      }
+    }, 180_000);
+
+    it("runs the removal of a device at once on a line that holds much", async () => {
+      const answered = vi.spyOn(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+        PostgresChatPages.prototype as unknown as {
+          answer: (who: Person, method: string) => Promise<unknown>;
+        },
+        "answer"
+      );
+      try {
+        const s = await server({ atOnce: 1, room: { lineBytes: MB } });
+        const asleep = await s.sleeper(eva);
+        const other = await s.page(dora, true);
+        await other.call<Snapshot>("snapshot", {});
+        await asleep.call("asked-by-the-full-line");
+        await asleep.call("removeDevice");
+        await waitFor("the removal", () =>
+          answered.mock.calls.some(([, method]) => method === "removeDevice")
+        );
+        expect(
+          answered.mock.calls.filter(([, method]) =>
+            method.startsWith("asked-by")
+          )
+        ).toStrictEqual([]);
+      } finally {
+        answered.mockRestore();
+      }
+    }, 180_000);
+
+    it("ends a line whose waiting calls came with more than a line may hold for them", async () => {
+      const answered = vi.spyOn(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+        PostgresChatPages.prototype as unknown as {
+          answer: (who: Person, method: string) => Promise<unknown>;
+        },
+        "answer"
+      );
+      try {
+        const s = await server({
+          atOnce: 1,
+          room: { lineBytes: MB, lineWaitingBytes: 1024 },
+        });
+        const asleep = await s.sleeper(eva);
+        const other = await s.page(dora, true);
+        await other.call<Snapshot>("snapshot", {});
+        const held = "x".repeat(600);
+        await asleep.call("asked-by-the-full-line-first", { held });
+        await asleep.call("asked-by-the-full-line-second", { held });
+        const line = await Promise.race([
+          asleep.wake().then(() => "ended"),
+          wait(20_000).then(() => "still open"),
+        ]);
+        expect(line).toBe("ended");
         expect(
           answered.mock.calls.filter(([, method]) =>
             method.startsWith("asked-by")

@@ -124,6 +124,7 @@ interface Line {
   // The bytes it has ready and not yet sent, and its calls that wait for some of them to leave (LINE: lineBytes).
   unsent: () => number
   less: (() => void)[]
+  lessBytes: number
   // Whether a phone app reads it, not a page.
   phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
@@ -148,6 +149,9 @@ const turnAway = (line: Line, call: Asked): void => {
   }
   line.holding -= 1
 }
+
+// Calls that end a session or a device: they run whatever their line holds.
+const NEVER_WAITS = new Set(['leave', 'removeDevice'])
 
 // An opening, and the line's `access` when its read began.
 interface Read {
@@ -646,7 +650,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, less: [], phone: !isPage(req.headers['user-agent']), former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, unsent: stream.unsent, less: [], lessBytes: 0, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -694,7 +698,10 @@ export class PostgresChatPages {
         }
         // A line that already holds much to send has this call wait until some of it left: its answer would only
         // be more to hold. A line that ends first never gets it, as with any call its page did not see answered.
+        // What waits is counted as its body came, a character for a byte: a file comes as text of one byte each.
         whenLess(line, this.room, {
+          atOnce: NEVER_WAITS.has(method),
+          size: text.length,
           go: () => {
             void this.answer(person, method, call.params, line.device).then(
               (result) => {
