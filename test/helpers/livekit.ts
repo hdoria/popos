@@ -4,7 +4,7 @@
 // a stand-in here speaks the part of its HTTP contract this server uses, on
 // LiveKit's own API. AGENTES_VOICE_DIR=<checkout> runs the real one instead.
 import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -19,6 +19,8 @@ import { freePort } from "./postgres-proof";
 
 const IMAGE = "livekit/livekit-server:v1.14.1";
 const KEY = "proof";
+const LOG = 12_000;
+const SPOKEN: SpawnOptions = { stdio: ["ignore", "pipe", "pipe"] };
 
 const installed = (): boolean => {
   try {
@@ -49,6 +51,8 @@ export class LiveKit {
   private readonly config: string;
   private readonly name: string;
   private running: ChildProcess | undefined;
+  // The end of what it wrote, for a proof that fails to show.
+  log = "";
 
   private constructor(port: number, tcp: number, udp: number) {
     this.port = port;
@@ -63,10 +67,15 @@ export class LiveKit {
       JSON.stringify({
         bind_addresses: ["127.0.0.1"],
         keys: { [KEY]: this.secret },
-        logging: { level: "error" },
+        logging: { level: "info" },
         port,
         room: { auto_create: false },
+        // The browser is told to reach it at 127.0.0.1, where it doesn't listen by
+        // itself: a call would work only once LiveKit reached the browser, over
+        // whatever networks the machine has then, Docker's among them.
         rtc: {
+          enable_loopback_candidate: true,
+          ips: { includes: ["127.0.0.1/32"] },
           node_ip: "127.0.0.1",
           tcp_port: tcp,
           udp_port: udp,
@@ -83,7 +92,7 @@ export class LiveKit {
       await freePort()
     );
     one.running = installed()
-      ? spawn("livekit-server", ["--config", one.config], { stdio: "ignore" })
+      ? spawn("livekit-server", ["--config", one.config], SPOKEN)
       : spawn(
           "docker",
           [
@@ -95,8 +104,13 @@ export class LiveKit {
             IMAGE,
             "--config=/livekit.yaml",
           ],
-          { stdio: "ignore" }
+          SPOKEN
         );
+    for (const out of [one.running.stdout, one.running.stderr]) {
+      out?.setEncoding("utf-8").on("data", (text: string) => {
+        one.log = (one.log + text).slice(-LOG);
+      });
+    }
     await waitFor(
       "LiveKit's start",
       async () => {
@@ -112,8 +126,17 @@ export class LiveKit {
     return one;
   }
 
+  // Told once, it waits for everyone in a call to leave: twice, it goes.
   async stop(): Promise<void> {
-    await stopped(this.running);
+    const gone = stopped(this.running);
+    const again = setInterval(() => {
+      this.running?.kill("SIGTERM");
+    }, 1000);
+    try {
+      await gone;
+    } finally {
+      clearInterval(again);
+    }
   }
 
   // What the voice service needs to reach it.
