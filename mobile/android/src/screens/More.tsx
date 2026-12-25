@@ -17,6 +17,8 @@ import { GroupLabel, Icon, IconTile, Icons, type IconName } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { BarAction, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
+import { advancedSections } from './Advanced'
+import { offersConnectors } from './Connectors'
 import { ServerWebView, shareFiles } from './WebView'
 import { YouDropdownItem, YouMenuAnchor, youOpenOutside } from './YouForms'
 
@@ -49,9 +51,9 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   }, [])
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const pending = store.memories.filter((m) => m.state === 'pending').length
+  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').length : 0
   const approvals = store.pendingApprovals.length
-  const skillsPending = store.skills.filter((s) => s.state === 'pending').length
+  const skillsPending = store.serves('decideSkill') ? store.skills.filter((s) => s.state === 'pending').length : 0
 
   return (
     <>
@@ -83,12 +85,14 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           <View style={{ gap: 8 }}>
             <GroupLabel text={t('O Tucano')} style={{ paddingHorizontal: 6 }} />
             <Group>
-              <Link
-                title={t('Conectores')}
-                icon={Icons.Extension}
-                detail={`${store.connectors.filter((c) => c.status === 'connected').length}/${store.connectors.length}`}
-                onClick={() => nav.open(Route.Connectors)}
-              />
+              {offersConnectors(store) ? (
+                <Link
+                  title={t('Conectores')}
+                  icon={Icons.Extension}
+                  detail={`${store.connectors.filter((c) => c.status === 'connected').length}/${store.connectors.length}`}
+                  onClick={() => nav.open(Route.Connectors)}
+                />
+              ) : null}
               <Link
                 title={t('Skills')}
                 icon={Icons.AutoFixHigh}
@@ -97,8 +101,8 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
               />
               <Link title={t('Mudanças na wiki')} icon={Icons.Inbox} detail="" onClick={() => nav.open(Route.WikiChanges)} />
               <Link title={t('Uso')} icon={Icons.BarChart} detail="" onClick={() => nav.open(Route.Usage)} />
-              <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} />
-              <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} />
+              {store.serves('updateSettings') ? <Link title={t('Configurações')} icon={Icons.Settings} detail="" onClick={() => nav.open(Route.Settings)} /> : null}
+              {advancedSections(store).any ? <Link title={t('Contas e integrações')} icon={Icons.Key} detail="" onClick={() => nav.open(Route.Advanced)} /> : null}
             </Group>
           </View>
         ) : null}
@@ -106,7 +110,9 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
           <GroupLabel text={t('Este celular')} style={{ paddingHorizontal: 6 }} />
           <Group>
             <AppearanceRow />
-            <Line title={t('Notificações')} icon={Icons.Notifications} detail={store.pushReady ? t('Registrado') : t('Sem registro')} trailing={Icons.ChevronRight} onClick={() => setDiagnostics(true)} />
+            {store.serves('setPush') ? (
+              <Line title={t('Notificações')} icon={Icons.Notifications} detail={store.pushReady ? t('Registrado') : t('Sem registro')} trailing={Icons.ChevronRight} onClick={() => setDiagnostics(true)} />
+            ) : null}
             {/* English or Portuguese: Android 13+ keeps each app's language in the system's settings. */}
             <Line
               title={t('Idioma do app')}

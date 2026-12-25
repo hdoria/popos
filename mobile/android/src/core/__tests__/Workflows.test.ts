@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { resolveTarget } from '../Workflows'
 import { Agent, Conversation, Snapshot } from '../Models'
 import { RoutineClock } from '../RoutineClock'
+import { Offline } from '../../app/Offline'
 import { Store } from '../../app/Store'
 import type { Server } from '../../app/Servers'
 
@@ -198,4 +199,18 @@ test('one snapshot at a time: a line coming back takes the one on its way, a ref
   await joined
   expect(store.phase).toBe('live')
   expect(asked).toHaveLength(8)
+})
+
+test('what the server answers comes from the cache, and then from each snapshot', async () => {
+  const answering = (...methods: string[]) => Snapshot.decode({ postgres: { methods } })
+  vi.spyOn(Offline.prototype, 'recent').mockReturnValueOnce(answering('cached'))
+  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+  expect(store.serves('cached')).toBe(true)
+  expect(store.serves('fresh')).toBe(false)
+
+  call.mockReset()
+  call.mockImplementation(async (method: string) => (method === 'snapshot' ? answering('fresh') : null))
+  await store.reload()
+  expect(store.serves('fresh')).toBe(true)
+  expect(store.serves('cached')).toBe(false)
 })

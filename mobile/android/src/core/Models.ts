@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
 // a field the app doesn't know is skipped, one that's missing takes a default, so a newer server
@@ -321,6 +322,8 @@ export class Agent {
   readonly limit: number
   readonly used: number
   readonly archived: boolean
+  /** Deleted for good: always archived too, and it doesn't come back. */
+  readonly deleted: boolean
   readonly computer: boolean
   readonly computerKind: string | null
   readonly browser: boolean
@@ -350,6 +353,7 @@ export class Agent {
     this.limit = f.limit ?? 0
     this.used = f.used ?? 0
     this.archived = f.archived ?? false
+    this.deleted = f.deleted ?? false
     this.computer = f.computer ?? false
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
@@ -395,6 +399,7 @@ export class Agent {
       limit: c.dbl('limit', 0),
       used: c.dbl('used', 0),
       archived: c.bool('archived', false),
+      deleted: c.bool('deleted', false),
       computer: c.bool('computer', false),
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),
@@ -1589,6 +1594,8 @@ export class Snapshot {
   readonly asks: Ask[]
   /** This server knows who answers to whom: an older one sends no list at all. */
   readonly org: boolean
+  /** The methods it answers: an older server sends no list at all. */
+  readonly served: Served
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1612,6 +1619,7 @@ export class Snapshot {
     this.inbox = f.inbox ?? null
     this.asks = f.asks ?? []
     this.org = f.org ?? false
+    this.served = f.served ?? new Served()
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1647,6 +1655,7 @@ export class Snapshot {
       inbox: c.maybe('inbox', Inbox),
       asks: c.value('delegations', [], Ask.list),
       org: c.maybe('delegations', Ask.list) !== null,
+      served: c.maybe('postgres', Served) ?? new Served(),
     })
   }
 

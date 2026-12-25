@@ -11,6 +11,8 @@ import { Icon, Icons } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
+import { advancedSections } from './Advanced';
+import { offersConnectors } from './Connectors';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
 
@@ -106,7 +108,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
           const a = store.team[0];
           const c = a != null ? await store.dm(a) : null;
           if (c != null) store.go(Route.Chat(c));
-          else setMakingAgent(true);
+          else if (store.serves('saveAgent')) setMakingAgent(true);
         });
         return;
       // The invite maker lives in Pessoas (People.kt).
@@ -137,8 +139,24 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
     }
   };
 
-  // An older server has no one else to invite; a Tucano whose AI comes with it has nothing to connect.
-  const steps = allSteps.filter((it) => (it !== 'invite' || store.you != null) && (it !== 'ai' || needsAi));
+  // What this Tucano can do. An older server has no one else to invite; one whose AI comes with it has nothing to connect.
+  const offered = (s: FirstStep): boolean => {
+    switch (s) {
+      case 'ai':
+        return needsAi && advancedSections(store).ai;
+      case 'agent':
+        return store.serves('saveAgent');
+      case 'task':
+        return store.team.length > 0 || store.serves('saveAgent');
+      case 'invite':
+        return store.you != null;
+      case 'tool':
+        return offersConnectors(store);
+      case 'alerts':
+        return store.serves('setPush');
+    }
+  };
+  const steps = allSteps.filter(offered);
   const done = steps.filter(isDone).length;
   const next = steps.find((it) => !isDone(it)) ?? null;
 

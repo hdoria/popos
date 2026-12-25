@@ -41,6 +41,9 @@ function caseInsensitive(a: string, b: string): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+/** This Tucano takes connectors: without it, nothing leads to the screen. */
+export const offersConnectors = (store: Store): boolean => store.serves('connectorCatalog', 'addCatalogConnector', 'addConnector');
+
 /** The connectors: what each can reach, and whether it's on. (ConnectorScreens.swift) */
 export function ConnectorsScreen() {
   const store = useStore();
@@ -63,7 +66,7 @@ export function ConnectorsScreen() {
             items={[
               new YouMenuItem(t('Conectar um serviço'), Icons.Apps, false, () => setShopping(true)),
               new YouMenuItem(t('Pelo endereço'), Icons.Link, false, () => setAdding(true)),
-              new YouMenuItem(t('Trazer do Claude Code ou Codex'), Icons.Download, false, () => setImporting(true)),
+              ...(store.serves('harnessMcps', 'importHarnessMcp') ? [new YouMenuItem(t('Trazer do Claude Code ou Codex'), Icons.Download, false, () => setImporting(true))] : []),
             ]}
             onTap={() => setShopping(true)}
           />

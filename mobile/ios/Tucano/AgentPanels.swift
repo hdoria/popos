@@ -34,8 +34,8 @@ struct ComputerCard: View {
                                     store.page = store.reachable(url)
                                 }
                                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
-                                Button("Parar") { Task { await store.perform("stopService", ["agentId": .string(agent.id), "name": .string(s.name)], failed: String(localized: "Não consegui parar.")) } }
-                                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                                if store.serves("stopService") { Button("Parar") { Task { await store.perform("stopService", ["agentId": .string(agent.id), "name": .string(s.name)], failed: String(localized: "Não consegui parar.")) } }
+                                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small) }
                             }
                         }
                     }

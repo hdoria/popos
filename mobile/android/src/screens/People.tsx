@@ -95,7 +95,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 </View>
                 <Icon name={chevron} size={20} color={T.text3} />
               </Pressable>
-              <Pressable
+              {store.serves('setDelegation') ? <Pressable
                 onPress={() => setCovering(true)}
                 disabled={!canCover}
                 accessibilityRole="button"
@@ -106,11 +106,13 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{t('Quem me cobre')}</Text>
                 <Text numberOfLines={1} style={[body(14), { color: T.text3, flexShrink: 1 }]}>{coverLine(store, me)}</Text>
                 <Icon name={chevron} size={20} color={T.text3} />
-              </Pressable>
+              </Pressable> : null}
             </View>
-            <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
-              {t('Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.')}
-            </Text>
+            {store.serves('setDelegation') ? (
+              <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
+                {t('Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.')}
+              </Text>
+            ) : null}
           </>
         ) : null}
 

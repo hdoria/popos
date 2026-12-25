@@ -119,8 +119,10 @@ struct RoutineEditor: View {
                                 TextField("{\"label\": \"agente\"}", text: $args, axis: .vertical).font(.system(.callout, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled()
                                 if argsJSON == nil { Text("JSON inválido: use um objeto, ex.: {\"state\": \"Todo\"}").font(.caption).foregroundStyle(Theme.danger) }
                             }
-                            Button("Testar agora", systemImage: "magnifyingglass") { Task { await test() } }.disabled(trigger == nil)
-                            if let check { Text(check).font(.caption).foregroundStyle(Theme.text2) }
+                            if store.serves("checkTrigger") {
+                                Button("Testar agora", systemImage: "magnifyingglass") { Task { await test() } }.disabled(trigger == nil)
+                                if let check { Text(check).font(.caption).foregroundStyle(Theme.text2) }
+                            }
                         }
                     } header: { Text("Quando") } footer: {
                         if when == "poll" { Text("O Tucano olha o conector de tempos em tempos; cada item novo vira um pedido pro agente.") }
