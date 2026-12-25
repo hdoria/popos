@@ -297,8 +297,8 @@ private extension View {
     }
 }
 
-/// You: who you are on this Tucano, and the rest of it (people, routines, memory, approvals, the
-/// admins' connectors, skills and settings, this phone's look and language, help, the servers).
+/// You: who you are on this Tucano, and the rest of it (people, routines, memory, skills, approvals,
+/// the admins' connectors and settings, this phone's look and language, help, the servers).
 struct MoreScreen: View {
     @Environment(Store.self) private var store
     let switchServer: () -> Void
@@ -319,9 +319,10 @@ struct MoreScreen: View {
                 group {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
                     link(.memory, String(localized: "Memória"), "brain.head.profile", store.serves("decideMemory") && store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
+                    link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.skills.filter { $0.state == "active" }.count)")
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", store.pendingApprovals.isEmpty ? "" : String(localized: "\(store.pendingApprovals.count) esperando"))
                 }
-                // The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'.
+                // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.
                 if store.isAdmin {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
@@ -329,7 +330,6 @@ struct MoreScreen: View {
                             if ConnectorsScreen.offered(by: store) {
                                 link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
                             }
-                            link(.skills, String(localized: "Skills"), "wand.and.stars", store.serves("decideSkill") && store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
                             if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }

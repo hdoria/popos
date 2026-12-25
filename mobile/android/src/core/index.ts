@@ -3,6 +3,7 @@
 export * from './L'
 export * from './Models'
 export * from './Served'
+export * from './Skills'
 export * from './Questions'
 export * from './Wire'
 export * from './Markdown'

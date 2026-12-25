@@ -30,6 +30,7 @@ import {
   Routine,
   Settings,
   Skill,
+  SkillVersion,
   Snapshot,
   WikiChange,
   WikiHit,
@@ -44,6 +45,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { Served } from '../core/Served'
+import { InFlight, Reads, type SkillForm, skillParams } from '../core/Skills'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -508,6 +510,7 @@ export class Store {
   private async takeSnapshot(): Promise<void> {
     // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
     this.syncing = true
+    const skillsRead = this.skillReads.ask()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
@@ -519,7 +522,7 @@ export class Store {
       this.s.routines = snap.routines
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
-      this.s.skills = snap.skills
+      if (this.skillReads.keeps(skillsRead)) this.s.skills = snap.skills
       this.s.isolatedComputers = snap.isolatedComputers
       this.s.artifacts = snap.artifacts
       this.s.computers = Object.fromEntries(snap.computers.map((c) => [c.agentId, c]))
@@ -602,8 +605,7 @@ export class Store {
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
       case 'connectorRemoved': this.connectors = this.connectors.filter((c) => c.id !== e.id); break
-      case 'skill': this.skills = upsert(this.skills, e.skill, (x) => x.id); break
-      case 'skillRemoved': this.skills = this.skills.filter((s) => s.id !== e.id); break
+      case 'skillsChanged': void this.readSkills(); break
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
       case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
@@ -613,6 +615,7 @@ export class Store {
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
+        void this.readSkills() // the skills of the agents this person sees
         break
       case 'inbox': this.inbox = e.inbox; break
       case 'asks': this.asks = e.asks; break
@@ -1075,7 +1078,51 @@ export class Store {
   }
 
   // skills
-  async saveSkill(skill: Record<string, JSON>): Promise<void> { await this.request('saveSkill', { skill }) }
+  private skillReads = new Reads()
+  private skillsChanging = new InFlight()
+  /** The skills this person sees, as they are now. One that fails leaves what is here. */
+  async readSkills(): Promise<void> {
+    const read = this.skillReads.ask()
+    try {
+      const list = await this.request('listSkills', {}, Skill.list)
+      if (!this.closed && this.phase !== 'signedOut' && this.skillReads.keeps(read)) this.skills = list
+    } catch { /* The next change, or the next opening, reads it again. */ }
+  }
+  /** Throws the server's words, for the form. */
+  async saveSkill(form: SkillForm): Promise<void> {
+    try {
+      await this.request('saveSkill', form.params)
+    } finally {
+      void this.readSkills() // also refused: the one here may be from before
+    }
+  }
+  async skillVersions(id: string): Promise<SkillVersion[]> {
+    return [...(await this.request('skillVersions', { skillId: id }, SkillVersion.list))].sort((a, b) => b.at - a.at)
+  }
+  archiveSkill(s: Skill, archived: boolean): Promise<boolean> {
+    return this.changeSkill(s, t('Não consegui arquivar.'), () => this.request('archiveSkill', skillParams.archive(s, archived)))
+  }
+  removeSkill(s: Skill): Promise<boolean> {
+    return this.changeSkill(s, t('Não consegui apagar.'), () => this.request('removeSkill', skillParams.remove(s)))
+  }
+  restoreSkill(s: Skill, v: SkillVersion): Promise<boolean> {
+    return this.changeSkill(s, t('Não consegui voltar.'), () => this.request('restoreSkill', skillParams.restore(s, v)))
+  }
+  /**
+   * Whether it went through. The skill stays taken until the list is here again: until then the
+   * revision on screen is the one from before, and the server would refuse a second change over it.
+   */
+  private async changeSkill(s: Skill, failed: string, change: () => Promise<unknown>): Promise<boolean> {
+    if (!this.skillsChanging.begin(s.id)) return false
+    try {
+      const why = await change().then(() => null, (e: unknown) => (e instanceof Refusal && !e.offline ? `${failed} ${e.why}` : failed))
+      if (why !== null) this.problem = why
+      await this.readSkills()
+      return why === null
+    } finally {
+      this.skillsChanging.end(s.id)
+    }
+  }
 
   // settings
   updateSettings(patch: Record<string, JSON>): Promise<void> { return this.act('updateSettings', { patch }, t('Não consegui salvar a configuração.')) }

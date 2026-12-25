@@ -256,6 +256,7 @@ final class Store {
     private func takeSnapshot() async {
         // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
         syncing = true
+        let skillsRead = skillReads.ask()
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
@@ -267,7 +268,7 @@ final class Store {
             routines = snap.routines
             memories = snap.memories
             connectors = snap.connectors
-            skills = snap.skills
+            if skillReads.keeps(skillsRead) { skills = snap.skills }
             isolatedComputers = snap.isolatedComputers
             artifacts = snap.artifacts
             computers = Dictionary(snap.computers.map { ($0.agentId, $0) }, uniquingKeysWith: { $1 })
@@ -347,8 +348,7 @@ final class Store {
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
         case .connectorRemoved(let id): connectors.removeAll { $0.id == id }
-        case .skill(let k): upsert(&skills, k)
-        case .skillRemoved(let id): skills.removeAll { $0.id == id }
+        case .skillsChanged: Task { await readSkills() }
         case .artifact(let a): upsert(&artifacts, a)
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
@@ -358,6 +358,7 @@ final class Store {
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+            Task { await readSkills() } // the skills of the agents this person sees
         case .inbox(let i): inbox = i
         case .asks(let list): asks = list
         case .other: break
@@ -777,8 +778,45 @@ final class Store {
     func updateTool(_ connector: String, _ tool: String, _ patch: [String: JSON]) async { await act("updateTool", ["connectorId": .string(connector), "name": .string(tool), "patch": .object(patch)], failed: String(localized: "Não consegui mudar a ferramenta.")) }
 
     // skills
-    func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }
-    func skillVersions(_ id: String) async throws -> [SkillVersion] { try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self) }
+    @ObservationIgnored private var skillReads = Reads()
+    @ObservationIgnored private var skillsChanging = InFlight()
+    /// The skills this person sees, as they are now. One that fails leaves what is here: the next
+    /// change, or the next opening, reads it again.
+    func readSkills() async {
+        let read = skillReads.ask()
+        guard let list = try? await request("listSkills", as: [Skill].self) else { return }
+        if !stopped, phase != .signedOut, skillReads.keeps(read) { skills = list }
+    }
+    /// Throws the server's words, for the form.
+    func saveSkill(_ form: SkillForm) async throws {
+        defer { Task { await readSkills() } } // also refused: the one here may be from before
+        try await request("saveSkill", form.params)
+    }
+    func skillVersions(_ id: String) async throws -> [SkillVersion] {
+        try await request("skillVersions", ["skillId": .string(id)], as: [SkillVersion].self).sorted { $0.at > $1.at }
+    }
+    func archiveSkill(_ s: Skill, _ archived: Bool) async -> Bool {
+        await changeSkill(s, failed: String(localized: "Não consegui arquivar.")) { try await self.request("archiveSkill", s.archiving(archived)) }
+    }
+    func removeSkill(_ s: Skill) async -> Bool {
+        await changeSkill(s, failed: String(localized: "Não consegui apagar.")) { try await self.request("removeSkill", s.removing) }
+    }
+    func restoreSkill(_ s: Skill, _ v: SkillVersion) async -> Bool {
+        await changeSkill(s, failed: String(localized: "Não consegui voltar.")) { try await self.request("restoreSkill", s.restoring(v)) }
+    }
+    /// Whether it went through. The skill stays taken until the list is here again: until then the
+    /// revision on screen is the one from before, and the server would refuse a second change over it.
+    private func changeSkill(_ s: Skill, failed: String, _ change: () async throws -> JSON?) async -> Bool {
+        guard skillsChanging.begin(s.id) else { return false }
+        defer { skillsChanging.end(s.id) }
+        var went = true
+        do { _ = try await change() } catch {
+            went = false
+            if let no = error as? Refusal, !no.offline { problem = "\(failed) \(no.why)" } else { problem = failed }
+        }
+        await readSkills()
+        return went
+    }
 
     // settings
     func updateSettings(_ patch: [String: JSON]) async { await act("updateSettings", ["patch": .object(patch)], failed: String(localized: "Não consegui salvar a configuração.")) }

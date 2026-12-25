@@ -45,7 +45,7 @@ struct LiveManageTests {
         let skill = try await link.call("saveSkill", ["skill": .object(["name": .string("teste-ios-app"), "description": .string("teste"), "body": .string("# teste"), "agents": .array([])])], as: Skill.self)
         let versions = try await link.call("skillVersions", ["skillId": .string(skill.id)], as: [SkillVersion].self)
         print("skill versions: \(versions.count)")
-        try await link.call("removeSkill", ["id": .string(skill.id)])
+        try await link.call("removeSkill", ["id": .string(skill.id), "expectedAt": .number(skill.updatedAt)])
 
         // an agent saved as it is: the whole record goes back
         try await link.call("saveAgent", ["agent": .object(agent.raw), "channelIds": .array(snap.conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map { .string($0.id) })])

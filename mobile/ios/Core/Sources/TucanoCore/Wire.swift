@@ -66,11 +66,10 @@ public enum Event: Sendable {
     case memoryRemoved(String)
     case connector(Connector)
     case connectorRemoved(String)
-    case skill(Skill)
+    case skillsChanged // the library changed. It says no more: each person reads their own again (listSkills)
     case artifact(Artifact)
     case computer(ComputerInfo)
     case browser(BrowserView)
-    case skillRemoved(String)
     case settings(Settings)
     case wiki
     case people([Person], former: [Person]) // someone joined, left or changed their name
@@ -95,11 +94,10 @@ public enum Event: Sendable {
         case "memory_removed": return .memoryRemoved(o["id"]?.plain ?? "")
         case "connector": return field("connector", Connector.self).map(Event.connector)
         case "connector_removed": return .connectorRemoved(o["id"]?.plain ?? "")
-        case "skill": return field("skill", Skill.self).map(Event.skill)
+        case "skills_changed": return .skillsChanged
         case "artifact": return field("artifact", Artifact.self).map(Event.artifact)
         case "computer": return field("computer", ComputerInfo.self).map(Event.computer)
         case "browser": return field("view", BrowserView.self).map(Event.browser)
-        case "skill_removed": return .skillRemoved(o["id"]?.plain ?? "")
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "wiki": return .wiki
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])

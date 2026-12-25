@@ -19,7 +19,6 @@ const EXCEPTIONS: Record<string, string[]> = {
   '#486 invites': ['createInvite'],
   '#487 agents': ['createFromDraft', 'engineModels', 'ensureTuca', 'saveAgent', 'setDelegation', 'settleDraft'],
   '#488 memories': ['decideMemory'],
-  '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#490 connectors': [
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
     'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
@@ -50,7 +49,6 @@ const UNGATED: Record<string, string[]> = {
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
     decideMemory: ['MemoryUsage.swift', 'Root.swift'],
-    decideSkill: ['Root.swift', 'SkillScreens.swift'],
     ensureTuca: ['Screens.swift', 'Today.swift'],
     saveAgent: ['FirstSteps.swift', 'Onboarding.swift', 'OrgScreen.swift', 'Screens.swift'],
     setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
@@ -58,7 +56,6 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
   },
   Android: {
     decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
-    decideSkill: ['More.tsx', 'Skills.tsx'],
     ensureTuca: ['Team.tsx', 'Today.tsx'],
     saveAgent: ['Onboarding.tsx', 'OrgScreen.tsx', 'StartFirstSteps.tsx', 'Team.tsx'],
     setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
