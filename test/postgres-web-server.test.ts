@@ -531,6 +531,14 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       const info = await fetch(at(server, `/?invite=${member.code}`), { headers: { accept: 'application/json' } })
       expect(info.status).toBe(200)
       expect(await info.json()).toMatchObject({ owner: 'Owner of Alpha', by: 'Owner of Alpha', role: 'member' })
+      // An app that says its language reads what they join as, in the page's words. An older one reads what it knows.
+      const asks = async (query: string): Promise<unknown> => {
+        const answer = await fetch(at(server, `/?invite=${query}`), { headers: { accept: 'application/json' } })
+        return await answer.json()
+      }
+      await expect(asks(member.code)).resolves.not.toHaveProperty('joinsAs')
+      await expect(asks(`${member.code}&lang=en`)).resolves.toHaveProperty('joinsAs', expect.stringMatching(/^You join as a Member/u))
+      await expect(asks('nothing&lang=en')).resolves.toStrictEqual({ owner: 'Owner of Alpha' })
       const html = await fetch(at(server, `/?invite=${member.code}`))
       expect(html.status).toBe(200)
       expect(html.headers.get('x-frame-options')).toBe('DENY')
