@@ -443,6 +443,12 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     { field: 'type="tel" name="code"', typed: "551974" },
     { field: 'name="smsCode"', typed: "551975" },
     { field: 'id="codigo-verificacao"', typed: "551976" },
+    { field: 'name="passcode"', typed: "551977" },
+    { field: 'name="pincode"', typed: "551978" },
+    { field: 'name="smscode"', typed: "551979" },
+    { field: 'id="cvv"', typed: "9073" },
+    { field: 'autocomplete="cc-csc"', typed: "7318" },
+    { field: 'name="card_cvc"', typed: "8426" },
   ])("hides what is typed in $field", async ({ field, typed }) => {
     await open(`/field?attributes=${encodeURIComponent(field)}`);
     await take();
@@ -459,6 +465,11 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     { field: 'name="passenger"', typed: "maple81q" },
     { field: 'name="zip_code"', typed: "551981" },
     { field: 'type="tel" name="countryCode"', typed: "551982" },
+    { field: 'name="codigoCliente"', typed: "661983" },
+    { field: 'name="codigo_produto"', typed: "661984" },
+    { field: 'name="codigoPedido"', typed: "661985" },
+    { field: 'id="codigo-rastreio"', typed: "661986" },
+    { field: 'id="codigo-barras"', typed: "661987" },
   ])("tells the agent what is typed in $field", async ({ field, typed }) => {
     await open(`/field?attributes=${encodeURIComponent(field)}`);
     await take();
@@ -489,6 +500,29 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
       expect(page.title).toBe("Hi ••••");
     }
   );
+
+  it("hides one the page wrote before it filled many others", async () => {
+    await open("/many?password=Cedar93suggested");
+    await take();
+    await write("a");
+    await write("b");
+    await handBack();
+    const page = await open("/welcome?password=Cedar93suggested");
+    expect(page.title).toBe("Hi ••••");
+  });
+
+  it("hides one the page copies as it is typed, and none of its beginnings", async () => {
+    await open("/copy");
+    await take();
+    for (const letter of "contato7Zq") {
+      // oxlint-disable-next-line no-await-in-loop -- in the order they are typed
+      await write(letter);
+    }
+    await handBack();
+    const others = "o contrato do contador";
+    const page = await open(`/welcome?password=${others}, contato7Zq`);
+    expect(page.title).toBe(`Hi ${others}, ••••`);
+  });
 
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");

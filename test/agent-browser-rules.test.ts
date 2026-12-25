@@ -316,6 +316,61 @@ describe("what a person typed into a password field", () => {
     expect(secrets.mask("7391, other987later123")).toBe("••••, ••••");
   });
 
+  it.each([
+    { how: "they went on", written: [] },
+    { how: "the page took it away", written: [[]] },
+    { how: "the page wrote another", written: [["Birch82"]] },
+    { how: "the page wrote more in it", written: [["Cedar91 and more"]] },
+  ])("is hidden as the page wrote it elsewhere, once $how", ({ written }) => {
+    const secrets = new TypedSecrets();
+    secrets.others([" Cedar91 "]);
+    secrets.typed("cont");
+    for (const values of written) {
+      secrets.others(values);
+    }
+    secrets.done();
+    expect(secrets.mask("cedar91")).toBe("••••");
+  });
+
+  it("hides no beginning of it that the page copies elsewhere", () => {
+    const secrets = new TypedSecrets();
+    let typed = "";
+    for (const letter of "contador") {
+      typed += letter;
+      secrets.typed(letter);
+      secrets.others([typed]);
+    }
+    while (typed !== "conta") {
+      typed = typed.slice(0, -1);
+      secrets.erased();
+      secrets.others([typed]);
+    }
+    secrets.typed("to7Zq");
+    // The page went on to the field it copied to, and says no more of it.
+    secrets.others([]);
+    secrets.done();
+    expect(secrets.mask("conta contad contador contato7Zq")).toBe(
+      "conta contad contador ••••"
+    );
+  });
+
+  // A page writes as many as it wants.
+  it("is hidden however many the page writes after it", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("hunter2x");
+    secrets.moved();
+    secrets.typed("yz");
+    secrets.done();
+    for (let round = 0; round < 200; round += 1) {
+      secrets.others(["again1", `page-${round}-wrote`]);
+      secrets.done();
+    }
+    expect(
+      secrets.mask("hunter2xyz again1 page-199-wrote page-150-wrote")
+    ).toBe("•••• •••• •••• ••••");
+    expect(secrets.mask("page-9-wrote")).toBe("page-9-wrote");
+  });
+
   it("leaves the page readable when it is very short", () => {
     const secrets = new TypedSecrets();
     secrets.typed("a1");
