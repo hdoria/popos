@@ -36,6 +36,7 @@ const file = (name: string, data: Buffer) => ({ name, data: b64(data) })
 
 interface Body {
   instructions: string
+  tools?: { name: string }[]
   input: { role: string; content: string | { type: string; text?: string; image_url?: string; filename?: string; file_data?: string }[] }[]
 }
 
@@ -144,6 +145,8 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     const asked = await lastRequest(dm.id)
     expect(await replyOf(asked)).toEqual({ status: 'done', reason: null, shares_files: true })
     const body = fake.bodies[1]!
+    // What a file says is never offered to be kept in the agent's memory: only what a person wrote is.
+    expect(fake.bodies.map((b) => b.tools?.some((t) => t.name === 'remember'))).toStrictEqual([true, false])
     const turn = body.input.at(-1)!
     expect(turn.role).toBe('user')
     expect(turn.content).toEqual([

@@ -21,6 +21,7 @@ import {
   personScope
 } from '../store'
 import { onPostgres } from '../served'
+import { MemoriesOfAgents } from './AgentMemories'
 import { Sheet } from './Pages'
 import { ago, AgentAvatar, Icon } from './ui'
 
@@ -46,7 +47,7 @@ export function MemoryPage(): ReactNode {
     if (finding) find.current?.focus()
   }, [finding])
 
-  const hit = (m: Memory): boolean => !q.trim() || norm(m.text).includes(norm(q.trim()))
+  const hit = (m: Pick<Memory, 'text'>): boolean => !q.trim() || norm(m.text).includes(norm(q.trim()))
   const pending = memories.filter((m) => m.state === 'pending')
   const stale = memories.filter((m) => isStale(m))
   const forgotten = memories.filter((m) => m.state === 'forgotten')
@@ -219,7 +220,7 @@ export function MemoryPage(): ReactNode {
               </ReadGroup>
             )
           })}
-          {q.trim() && shown.every((g) => activeIn(g.scope).filter(hit).length === 0) && <p className="read-empty">{L('ui.memory.noMemoryWith')} “{q.trim()}”.</p>}
+          <MemoriesOfAgents found={shown.some((g) => activeIn(g.scope).some(hit))} hit={hit} shown={tab === 'all'} words={q.trim()} />
         </>
       )}
     </Sheet>

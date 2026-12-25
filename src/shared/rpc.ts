@@ -2,6 +2,7 @@
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
+import type { AgentMemoryList } from './agent-memories'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
@@ -176,6 +177,13 @@ export interface Api {
   retryAgentReply(p: { id: string; note?: string }): void
   continueAgentReply(p: { id: string }): void
   agentReplies(p: { conversationId: string }): AgentReplyView[]
+  // What agents keep of the conversations this person reads, or one agent, the newest first (src/shared/agent-memories.ts).
+  agentMemories: (p: { agentId?: string }) => AgentMemoryList
+  // Its new words, for whoever reads that conversation from now on. The person of the DM; in a channel, whoever manages
+  // agents or approved it.
+  editAgentMemory: (p: { id: string; text: string }) => void
+  // The same people. Gone for good.
+  removeAgentMemory: (p: { id: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
