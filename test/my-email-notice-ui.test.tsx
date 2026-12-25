@@ -18,20 +18,29 @@ const { document, window } = parseHTML(
 );
 const kept = new Map<string, string>();
 let full = false;
+const storage = {
+  getItem: (key: string) => kept.get(key) ?? null,
+  removeItem: (key: string) => kept.delete(key),
+  setItem: (key: string, value: string): void => {
+    if (full) {
+      throw new Error("full");
+    }
+    kept.set(key, value);
+  },
+};
 Object.assign(globalThis, {
   document,
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
-  localStorage: {
-    getItem: (key: string) => kept.get(key) ?? null,
-    removeItem: (key: string) => kept.delete(key),
-    setItem: (key: string, value: string): void => {
-      if (full) {
-        throw new Error("full");
-      }
-      kept.set(key, value);
-    },
-  },
+  // Its own keys are what it keeps, as a browser's are.
+  localStorage: new Proxy(storage, {
+    getOwnPropertyDescriptor: (_storage, key) => ({
+      configurable: true,
+      enumerable: true,
+      value: kept.get(String(key)),
+    }),
+    ownKeys: () => [...kept.keys()],
+  }),
   Node: window.Node,
   window,
 });
@@ -78,9 +87,10 @@ Object.assign(window, {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { MyEmailNotice, MyEmailRow } =
+let { MyEmailNotice, MyEmailRow } =
   await import("../src/renderer/src/components/MyEmail");
-const { connect } = await import("../src/renderer/src/rpc");
+let { connect } = await import("../src/renderer/src/rpc");
+let { closeWithAccess } = await import("../src/renderer/src/signed-out");
 
 const LOST = { transport: 0 };
 const SEEN = "popos.myEmail.ana";
@@ -118,6 +128,30 @@ const close = async (where: "here" | "tab"): Promise<void> => {
     await Promise.resolve();
   });
   roots = { ...roots, [where]: undefined };
+};
+// This device is signed out, whatever is on the page: how many times it closed.
+const signsOut = async (): Promise<number> => {
+  const unmount = vi.fn<() => void>(() => {
+    roots.here?.unmount();
+    roots.tab?.unmount();
+  });
+  closeWithAccess({ unmount });
+  await act(async () => {
+    window.dispatchEvent(new window.Event("tucano:signed-out"));
+    await Promise.resolve();
+  });
+  roots = {};
+  return unmount.mock.calls.length;
+};
+// Signing in again opens another page: only what the browser kept is left.
+const nextPage = async (): Promise<void> => {
+  vi.resetModules();
+  ({ MyEmailNotice, MyEmailRow } =
+    await import("../src/renderer/src/components/MyEmail"));
+  ({ connect } = await import("../src/renderer/src/rpc"));
+  ({ closeWithAccess } = await import("../src/renderer/src/signed-out"));
+  held = [];
+  await connect(vi.fn<() => void>());
 };
 const notice = (): string =>
   [...document.querySelectorAll(".email-banner")]
@@ -379,8 +413,8 @@ describe("a change made on another device", () => {
   );
 });
 
-// Signing out leaves what the browser kept: `signedInAt` is all that says it is
-// another sign-in (docs/adr/0013: who signed in after the change is not told).
+// Signing out leaves the marks the browser kept: `signedInAt` is all that says it
+// is another sign-in (docs/adr/0013: who signed in after the change is not told).
 describe("a browser that signed in again", () => {
   it("is told nothing of a change made before it, and of any made after", async () => {
     await opens(OLD, 5);
@@ -493,6 +527,104 @@ describe("a browser that signed in again", () => {
     expect(notice()).toBe("");
     await reads(MINE, 15);
     expect(notice()).toBe("");
+  });
+});
+
+describe("a browser signed out before the code counted", () => {
+  const LOOKED = `${SEEN}.signedIn`;
+  const ASKED = `${SEEN}.asked`;
+  // The one that heard it keeps nothing more.
+  afterEach(nextPage);
+
+  it("keeps the address of no one, and the marks", async () => {
+    const marks = { [LOOKED]: "5", [SEEN]: "10", "popos.myEmail.bia": "7" };
+    kept.set(LOOKED, "5");
+    kept.set("popos.myEmail.bia", "7");
+    kept.set("popos.myEmail.bia.asked", "0 bia@exemplo.com");
+    await waitingForCode();
+    expect(kept.get(ASKED)).toBe(`0 ${MINE.email}`);
+    await signsOut();
+    expect(Object.fromEntries(kept)).toStrictEqual(marks);
+  });
+
+  it("keeps none from an answer that comes after it", async () => {
+    await here();
+    await answers("myEmail", { result: OLD });
+    await click(L("ui.myEmail.change"));
+    await submit(MINE.email);
+    await signsOut();
+    await answers("askMyEmail", { result: CODE });
+    expect(Object.fromEntries(kept)).toStrictEqual({ [SEEN]: "10" });
+  });
+
+  it("nor from the answer to a code", async () => {
+    await waitingForCode();
+    await typeCode();
+    expect(kept.get(ASKED)).toBe(`25 ${MINE.email}`);
+    await signsOut();
+    await answers("confirmMyEmail", wrong);
+    expect(Object.fromEntries(kept)).toStrictEqual({ [SEEN]: "10" });
+  });
+
+  it("closes the page too where the storage is off", async () => {
+    const { localStorage } = globalThis;
+    await here();
+    const off = {
+      configurable: true,
+      get: (): never => {
+        throw new Error("off");
+      },
+    };
+    Object.defineProperty(globalThis, "localStorage", off);
+    try {
+      await expect(signsOut()).resolves.toBe(1);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: localStorage,
+        writable: true,
+      });
+    }
+  });
+
+  // The address was all that said the change was made here.
+  const signsInAgain = async (): Promise<void> => {
+    await waitingForCode();
+    await typeCode();
+    await answers("confirmMyEmail", LOST);
+    await signsOut();
+    await nextPage();
+    await opens(MINE, 22);
+  };
+
+  it("is told nothing when the network lost the answer, and of the next one elsewhere", async () => {
+    kept.set(LOOKED, "5");
+    await signsInAgain();
+    expect(notice()).toBe("");
+    await reads(THEIRS, 22);
+    expect(notice()).toContain(opensWith(THEIRS.email));
+  });
+
+  it("is told once of its own when its mark doesn't say of which sign-in it is", async () => {
+    // Kept by the version before.
+    await signsInAgain();
+    expect(notice()).toContain(opensWith(MINE.email));
+    await click(L("ui.myEmail.itWasMe"));
+    await opens(MINE, 22);
+    expect(notice()).toBe("");
+    await reads(THEIRS, 22);
+    expect(notice()).toContain(opensWith(THEIRS.email));
+  });
+
+  it("is still told of the change it was being told of", async () => {
+    await waitingForCode();
+    await news();
+    await answers("myEmail", { result: { ...PENDING, ...THEIRS } });
+    expect(notice()).toContain(opensWith(THEIRS.email));
+    await signsOut();
+    await nextPage();
+    await opens(THEIRS, 35);
+    expect(notice()).toContain(opensWith(THEIRS.email));
   });
 });
 

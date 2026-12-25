@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import { ASKED_EMAIL } from "../../../shared/asked-email";
 import { L, locale } from "../../../shared/lang";
 import type { ConfirmedEmail, MyEmail } from "../../../shared/sign-in-email";
+import { askedHere, dropAsked, keepAsked } from "../asked-email";
 import { call } from "../rpc";
 import { navigate, toast, useStore } from "../store";
 import { useReadAgain } from "../use-read-again";
@@ -15,7 +17,7 @@ import { Icon } from "./ui";
 
 // What this browser last saw of my address, so a change made elsewhere is told
 // even if this one was closed at the time.
-const seenKey = (personId: string): string => `popos.myEmail.${personId}`;
+const seenKey = (personId: string): string => `${ASKED_EMAIL.start}${personId}`;
 const mark = (mine: Pick<MyEmail, "confirmedAt">): string =>
   String(mine.confirmedAt ?? 0);
 const remember = (personId: string, seen: string): void => {
@@ -62,31 +64,12 @@ const lookedSinceSignIn = (
     : Number(last) >= signedInAt;
 };
 
-// The address asked for in this browser, and until when a code typed here for it
-// may have counted: 0 while none was. The network can lose the answer to one
-// that did, and then only this tells the change was made here. Every tab of this
-// browser reads it.
-const askedKey = (personId: string): string => `${seenKey(personId)}.asked`;
-const askedHere = (
-  personId: string
-): { email: string | undefined; until: number } => {
-  const kept = localStorage.getItem(askedKey(personId)) ?? "";
-  const [until, email] = kept.split(" ");
-  return { email, until: Number(until) };
-};
-const keepAsked = (personId: string, email: string, until: number): void => {
-  try {
-    localStorage.setItem(askedKey(personId), `${until} ${email}`);
-  } catch {
-    // A full storage only costs a notice too many.
-  }
-};
 // The change made here, in the mark: only then is what was asked for forgotten,
 // for a tab that draws between the two, or a storage too full for the mark.
 const rememberOwn = (personId: string, seen: string): void => {
   remember(personId, seen);
   if (seenHere(personId) === seen) {
-    localStorage.removeItem(askedKey(personId));
+    dropAsked(personId);
   }
 };
 // The form may show an address asked for with this device's key somewhere else: a
