@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 import { cleanRoutine } from "../src/core/postgres/routine-rules";
 import { AGENT_MEMORY_LIMITS } from "../src/shared/agent-memories";
 import { AGENT_LIMITS } from "../src/shared/agents";
-import type { ProposalStatus } from "../src/shared/tool-approvals";
+import {
+  routineRefusal,
+  routineRefusalNote,
+} from "../src/shared/routine-refusals";
+import type { RoutineRefusal } from "../src/shared/routine-refusals";
+import type {
+  ProposalStatus,
+  ToolCall,
+  ToolName,
+} from "../src/shared/tool-approvals";
 import {
   answerWithNote,
   memoryText,
@@ -312,28 +321,23 @@ describe("the to-do an agent proposes", () => {
 const NOW = new Date(2026, 11, 24, 11, 5).getTime();
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 // A routine asked for as a service writes it, on Mondays at nine but for what is given.
+const routineCall = (given: Record<string, unknown>): ToolCall => ({
+  arguments: JSON.stringify({
+    date: null,
+    month_day: null,
+    name: "Prices",
+    request: "Compare the prices",
+    times: ["09:00"],
+    weekdays: [1],
+    ...given,
+  }),
+  name: "create_routine",
+});
 const readRoutine = (
   given: Record<string, unknown>,
   now = NOW
 ): ReturnType<typeof proposalOf> =>
-  proposalOf(
-    [
-      {
-        arguments: JSON.stringify({
-          date: null,
-          month_day: null,
-          name: "Prices",
-          request: "Compare the prices",
-          times: ["09:00"],
-          weekdays: [1],
-          ...given,
-        }),
-        name: "create_routine",
-      },
-    ],
-    ["create_task", "create_routine"],
-    now
-  );
+  proposalOf([routineCall(given)], ["create_task", "create_routine"], now);
 const scheduleIn = (given: Record<string, unknown>): unknown => {
   const proposal = readRoutine(given);
   return proposal?.tool === "create_routine"
@@ -372,6 +376,28 @@ describe("the routine an agent proposes", () => {
     const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
     expect(spec?.description).toContain(
       `Today is Thursday, 2026-12-24, and it is 11:05 in ${timeZone}, where the times count.`
+    );
+  });
+
+  it("asks whoever may live by another clock which one they mean, more so where nobody chose the server's", () => {
+    // Ten at night in São Paulo is already Friday by the server's clock.
+    const late = Date.parse("2026-12-25T01:05:00Z");
+    const described = (zone: string): string | undefined =>
+      toolSpecs(["create_routine"], late, zone)[0]?.description;
+    expect(described("UTC")).toContain(
+      "Friday, 2026-12-25, and it is 01:05 in UTC, where the times count. That is only the server's clock. Unless they said which time zone they mean, or this conversation shows it, ask them with ask_question before you propose."
+    );
+    expect(described("America/Sao_Paulo")).toContain(
+      "Thursday, 2026-12-24, and it is 22:05 in America/Sao_Paulo, where the times count. They may be in another time zone: when anything suggests it, ask them"
+    );
+    for (const zone of ["UTC", "America/Sao_Paulo"]) {
+      expect(described(zone)).toMatch(
+        /Send the times, .+ as the server's clock reads them\.$/u
+      );
+    }
+    // A to-do has a day and no time.
+    expect(toolSpecs(["create_task"], late, "UTC")[0]?.description).toMatch(
+      /Today is Friday, 2026-12-25\.$/u
     );
   });
 
@@ -489,6 +515,54 @@ describe("the routine an agent proposes", () => {
     });
     const call = { arguments: "{}", name: "create_routine" };
     expect(proposalOf([call], ["create_routine"])).toBeUndefined();
+  });
+
+  it("says why it isn't one, and never that there was nothing to say", () => {
+    const why = (
+      given: Record<string, unknown>,
+      {
+        beside = [],
+        dm = true,
+        offered = ["create_task", "create_routine"],
+      }: { beside?: ToolCall[]; dm?: boolean; offered?: ToolName[] } = {}
+    ): RoutineRefusal | undefined =>
+      routineRefusal([routineCall(given), ...beside], { dm, offered }, NOW);
+    const once = { times: ["11:04"], weekdays: null };
+    expect(why({ ...once, date: "2026-12-24" })).toBe("past");
+    expect(why({ ...once, date: "2020-01-15" })).toBe("past");
+    // It is still to come, or it makes no sense whatever the day.
+    expect(
+      why({ ...once, date: "2026-12-24", times: ["11:06"] })
+    ).toBeUndefined();
+    expect(why({ ...once, date: "2020-01-15", name: "" })).toBe("unclear");
+    expect(why({ ...once, date: "2020-02-30" })).toBe("unclear");
+    expect(why({ times: ["9h"] })).toBe("unclear");
+    expect(why({ month_day: [1, 15], weekdays: null })).toBe("unclear");
+    expect(why({}, { beside: [routineCall({ weekdays: [2] })] })).toBe(
+      "together"
+    );
+    // In a channel, and in their own conversation once it looked something up.
+    expect(why({}, { dm: false, offered: ["create_task"] })).toBe("elsewhere");
+    expect(why({}, { offered: [] })).toBe("together");
+    // Nobody asked for a routine.
+    const task = { arguments: "{}", name: "create_task" };
+    for (const calls of [[], [task, task]]) {
+      expect(
+        routineRefusal(calls, { dm: true, offered: ["create_routine"] }, NOW)
+      ).toBeUndefined();
+    }
+
+    const notes = (["elsewhere", "past", "together", "unclear"] as const).map(
+      (reason) => routineRefusalNote(reason, NOW)
+    );
+    expect(new Set(notes).size).toBe(4);
+    for (const note of notes) {
+      expect(note).toMatch(/^Nenhuma rotina foi criada: /u);
+    }
+    expect(notes[1]).toContain("11:05");
+    expect(notes[1]).toContain(
+      Intl.DateTimeFormat().resolvedOptions().timeZone
+    );
   });
 
   it("shows whole on the card, and tells the agent how it ended", () => {

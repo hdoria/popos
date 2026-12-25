@@ -28,7 +28,11 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { momentOf } from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
-import { MAX_AGENT_ROUTINES, MAX_TASK_TITLE } from "../src/shared/types";
+import {
+  MAX_AGENT_ROUTINES,
+  MAX_TASK_TITLE,
+  MAX_TIMES,
+} from "../src/shared/types";
 import type {
   ActivityEntry,
   Agent,
@@ -89,6 +93,10 @@ const proposing = (
   status: "completed",
   type: "function_call",
 });
+const inWords = (text: string): Record<string, unknown> => ({
+  content: [{ text, type: "output_text" }],
+  type: "message",
+});
 const TASK = {
   agent_does_it: true,
   due: "2027-01-15",
@@ -102,6 +110,13 @@ const ROUTINE = {
   request: "Compare the supplier's prices",
   times: ["17:30", "09:00"],
   weekdays: [5, 1],
+};
+
+// Another one in the same answer.
+const SECOND = {
+  ...proposing(ROUTINE, "create_routine"),
+  call_id: "call_2",
+  id: "fc_2",
 };
 
 async function refusal(p: Promise<unknown>): Promise<string> {
@@ -173,10 +188,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       one.http.close();
     };
 
-    // A server whose AI service proposes `args` to whoever asks for it, and says something to anyone else.
+    // A server whose AI service proposes `args` to whoever asks for it, with `beside` in the same answer, and answers
+    // `after` to anything else.
     const server = async (
       args: unknown = TASK,
-      tool: "create_routine" | "create_task" = "create_task"
+      tool: "create_routine" | "create_task" = "create_task",
+      {
+        after = [inWords("Noted")],
+        beside = [],
+      }: { after?: unknown[]; beside?: unknown[] } = {}
     ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
@@ -188,15 +208,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const wants = /a (?:to-do|routine)/u.test(
           JSON.stringify(request.input.at(-1))
         );
-        const output = wants
-          ? proposing(args, tool)
-          : {
-              content: [{ text: "Noted", type: "output_text" }],
-              type: "message",
-            };
+        const output = wants ? [...beside, proposing(args, tool)] : after;
         return {
           json: async () =>
-            await Promise.resolve({ output: [output], status: "completed" }),
+            await Promise.resolve({ output, status: "completed" }),
           status: 200,
         };
       };
@@ -725,6 +740,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         s.say(page, general, `@${agent.handle} make me a routine`)
       ).resolves.toBeUndefined();
+      await expect(said(general)).resolves.toBe(
+        L("shared.toolApprovals.routineElsewhere")
+      );
       expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
         "create_channel",
         "create_task",
@@ -736,6 +754,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [general]
       );
       expect(rows).toStrictEqual([]);
+    }, 90_000);
+
+    it("says that no routine was made, and why, in place of an answer that calls it done", async () => {
+      const done = "Done, every day at nine.";
+      const late = {
+        ...ROUTINE,
+        date: "2026-01-15",
+        times: ["09:00"],
+        weekdays: null,
+      };
+      const told: unknown[] = [];
+      for (const [args, beside] of [
+        [late, []],
+        [late, [inWords(done)]],
+        [{ ...ROUTINE, times: ["9h"] }, [inWords(done)]],
+        // Told once that an answer takes one, it answers in words.
+        [ROUTINE, [SECOND]],
+      ] as const) {
+        const s = await server(args, "create_routine", {
+          after: [inWords(done)],
+          beside: [...beside],
+        });
+        const boss = await s.page(owner);
+        const page = await s.page(member);
+        const { dm } = await desk(boss, page);
+        await expect(
+          s.say(page, dm, "make me a routine")
+        ).resolves.toBeUndefined();
+        told.push(await said(dm));
+        for (const one of running.splice(0)) {
+          await stop(one);
+        }
+      }
+      const past: unknown = expect.stringMatching(
+        /^Nenhuma rotina foi criada: esse horário já passou\./u
+      );
+      expect(told).toStrictEqual([
+        past,
+        past,
+        L("shared.toolApprovals.routineUnclear", { max: MAX_TIMES }),
+        L("shared.toolApprovals.routineTogether"),
+      ]);
+    }, 90_000);
+
+    it("proposes the one it sends alone once it heard that two are none", async () => {
+      const s = await server(ROUTINE, "create_routine", {
+        after: [proposing(ROUTINE, "create_routine")],
+        beside: [SECOND],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      const card = proposedRoutine(await s.say(page, dm, "make me a routine"));
+      expect(card).toMatchObject({ name: ROUTINE.name, status: "pending" });
+      expect(s.asked).toHaveLength(2);
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.routineProposed", { name: ROUTINE.name })
+      );
     }, 90_000);
 
     it("follows the editor's limit and its times when they approve, and none refused is kept", async () => {
