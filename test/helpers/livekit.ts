@@ -112,8 +112,17 @@ export class LiveKit {
     return one;
   }
 
+  // Told once, it waits for everyone in a call to leave: twice, it goes.
   async stop(): Promise<void> {
-    await stopped(this.running);
+    const gone = stopped(this.running);
+    const again = setInterval(() => {
+      this.running?.kill("SIGTERM");
+    }, 1000);
+    try {
+      await gone;
+    } finally {
+      clearInterval(again);
+    }
   }
 
   // What the voice service needs to reach it.

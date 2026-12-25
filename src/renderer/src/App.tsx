@@ -12,6 +12,8 @@ import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './compo
 import { Sidebar } from './components/Sidebar'
 import { SidebarResize } from './components/SidebarResize'
 import { ConversationView } from './components/Conversation'
+import { CallRings } from './components/CallRing'
+import { CallStage } from './components/CallStage'
 import { Lightbox } from './components/Lightbox'
 import { ImageMenu } from './components/ImageMenu'
 import { AgentPage, ApprovalsPage, ConnectorsPage, SettingsPage } from './components/Pages'
@@ -225,6 +227,7 @@ export function App(): ReactNode {
       <Sidebar />
       <SidebarResize />
       <main className="main">
+        <CallStage />
         {view.kind !== 'conversation' && <DesktopCornerControls />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
@@ -260,6 +263,7 @@ export function App(): ReactNode {
         </Suspense>
         {onPostgres() && <JoinedNotice />}
       </main>
+      <CallRings />
       <CoachLayer />
       <AgentCardLayer />
       <Snowfall />
