@@ -116,8 +116,12 @@ describe("the addresses in a message", () => {
     ],
     ["many addresses", "https://é.example/é.!) ".repeat(170)],
     ["many in one", "https://é.example/[".repeat(210)],
+    // As long as one between people may be, when it is edited.
+    [
+      "them, far past what an agent takes",
+      "https://é.example/é.!) ".repeat(45_000),
+    ],
   ])("reads a message full of %s without going slow", (_, text) => {
-    expect(text.length).toBeLessThanOrEqual(4000);
     const started = performance.now();
     addressesIn(text);
     expect(performance.now() - started).toBeLessThan(500);

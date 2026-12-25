@@ -203,6 +203,31 @@ async function refuseTooLong(c: PoolClient, message: Own): Promise<void> {
   }
 }
 
+// The address of a page an answer opened is these words too: one an edit took out of them goes from under the answers to
+// this message. Those that changed.
+async function keepPages(
+  c: PoolClient,
+  messageId: string,
+  text: string
+): Promise<string[]> {
+  const { rowCount } = await c.query(
+    "SELECT 1 FROM agent_replies r JOIN messages m ON m.id = r.answer_id WHERE r.request_id = $1 AND m.web_pages IS NOT NULL LIMIT 1",
+    [messageId]
+  );
+  if ((rowCount ?? 0) === 0) {
+    return [];
+  }
+  const { rows } = await c.query<{ id: string }>(
+    `UPDATE messages m
+        SET web_pages = NULLIF(ARRAY(SELECT p FROM unnest(m.web_pages) WITH ORDINALITY AS w(p, n) WHERE p = ANY($2::text[]) ORDER BY n), '{}'::text[])
+       FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND NOT m.web_pages <@ $2::text[]
+      RETURNING m.id`,
+    [messageId, addressesIn(text).flat()]
+  );
+  return rows.map(({ id }) => id);
+}
+
 // Its new words. Undefined when they are the ones it has: nothing changed, and nobody hears of it.
 async function rewrite(
   c: PoolClient,
@@ -230,17 +255,8 @@ async function rewrite(
       ? await uncall(c, message, text, now)
       : [];
   await refuseTooLong(c, message);
-  // The address of a page an answer opened is these words too: one no longer in them goes from under the answer.
-  const answers = await c.query<{ id: string }>(
-    `UPDATE messages m
-        SET web_pages = NULLIF(ARRAY(SELECT p FROM unnest(m.web_pages) WITH ORDINALITY AS w(p, n) WHERE p = ANY($2::text[]) ORDER BY n), '{}'::text[])
-       FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND NOT m.web_pages <@ $2::text[]
-      RETURNING m.id`,
-    [message.id, addressesIn(text).flat()]
-  );
   return {
-    answers: answers.rows.map(({ id }) => id),
+    answers: await keepPages(c, message.id, text),
     ended,
     summary: await forgetPrivateSummary(c, conversation.id, message, false),
   };

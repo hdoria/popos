@@ -1187,14 +1187,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.agents.update(owner, d.agent.id, { web: true });
       const opens = calling("web_read", { url: page });
       // After the page, no service: not to read, nor to ask for a change.
-      await d.ask([opens, read(), say("Ten")], `Read ${page}`);
+      await d.ask([opens, read()], `Read ${page}`);
       expect(opened).toStrictEqual([page]);
       expect(s.sent[1]).toContain('"web_read"');
       expect(offered(s.sent[1])).toStrictEqual([]);
       expect(fake.calls).toStrictEqual([]);
       // After the service, no page.
       s.sent.length = 0;
-      await d.ask([read(), opens, say("None")], `Read ${page}`);
+      await d.ask([read(), opens], `Read ${page}`);
       expect(fake.calls).toHaveLength(1);
       expect(offered(s.sent[1])).toContain("service_read");
       expect(s.sent[0]).toContain(JSON.stringify(WEB_SPEC.description));

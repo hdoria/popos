@@ -21,7 +21,8 @@ export const WEB_SPEC: FunctionTool = {
     additionalProperties: false,
     properties: {
       url: {
-        description: "The address, exactly as the person wrote it.",
+        description:
+          "The address, exactly as the person wrote it, without what the sentence puts after it.",
         type: "string",
       },
     },

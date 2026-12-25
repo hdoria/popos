@@ -91,11 +91,13 @@ function endingsOf(written: string): string[] {
 }
 
 // The addresses in what a person wrote, each place that has one with all it may be, as it is asked for: one that ends a
-// sentence is there with and without what comes after it.
+// sentence is there with and without what comes after it. No further than a message to an agent goes: one between people
+// may be much longer, and everyone would wait.
 export function addressesIn(text: string): string[][] {
   const places = new Map<number, Set<string>>();
+  const read = text.slice(0, WEB_LIMITS.address);
   for (const pattern of WRITTEN) {
-    for (const { 0: written, index } of text.matchAll(pattern)) {
+    for (const { 0: written, index } of read.matchAll(pattern)) {
       const found = places.get(index) ?? new Set();
       for (const ending of endingsOf(written)) {
         const href = hrefOf(ending);
