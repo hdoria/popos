@@ -203,26 +203,30 @@ describe("what the browser keeps", () => {
     expect(inFolder.status).toBe(302);
     expect(inFolder.headers.get("location")).toBe("/os/");
     expect(inFolder.headers.get("set-cookie")).toMatch(
-      /^tucano=key-1; HttpOnly; SameSite=Lax; Path=\/os\/; Max-Age=\d+; Secure$/u
+      /^tucano-folder=key-1; HttpOnly; SameSite=Lax; Path=\/os\/; Max-Age=\d+; Secure$/u
     );
     const atRoot = await paired("/");
     expect(atRoot.status).toBe(302);
     expect(atRoot.headers.get("location")).toBe("/");
-    expect(atRoot.headers.get("set-cookie")).toContain("; Path=/; ");
+    expect(atRoot.headers.get("set-cookie")).toMatch(
+      /^tucano=key-1; HttpOnly; SameSite=Lax; Path=\/; /u
+    );
     expect(cookieFor({ headers: {} }, "k", "/")).toContain("; Path=/; ");
   });
 
-  it.each(["/", "/os/"])(
-    "so is the cookie of a sign-in by email, in %s",
-    async (base) => {
-      const answer = await signedIn(base);
-      expect(answer.status).toBe(303);
-      expect(answer.headers.get("location")).toBe("./");
-      const [key] = answer.headers.getSetCookie();
-      expect(key).toMatch(/^tucano=key-2; HttpOnly; SameSite=Lax; /u);
-      expect(key).toContain(`; Path=${base}; `);
-    }
-  );
+  it.each([
+    ["/", "tucano"],
+    ["/os/", "tucano-folder"],
+  ])("so is the cookie of a sign-in by email, in %s", async (base, name) => {
+    const answer = await signedIn(base);
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("location")).toBe("./");
+    const [key] = answer.headers.getSetCookie();
+    expect(
+      key?.startsWith(`${name}=key-2; HttpOnly; SameSite=Lax; `)
+    ).toBeTruthy();
+    expect(key).toContain(`; Path=${base}; `);
+  });
 
   it("the web app opens and stays in the folder", () => {
     const manifest: unknown = JSON.parse(

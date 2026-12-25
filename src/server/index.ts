@@ -18,6 +18,10 @@ import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KE
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { changeFolderKey, folderSecret } from './folder-key'
+import type { FolderKeys } from './folder-key'
+import { heldKey } from './key-cookie'
+import { renewKey } from '../core/postgres/device-keys'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -235,6 +239,8 @@ let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
 let emails: Emails | undefined
 let signOut: SignOut | undefined
+// Only in a folder of an address: a key from before this server moved there is changed as its browser opens the page.
+let folderKeys: FolderKeys | undefined
 let company: PostgresCompanySignIn | undefined
 // The server's questions about people go to the database (answerServer). One it doesn't answer gets none, and a
 // failure of the database rejects, so the request says so (503) rather than guessing.
@@ -269,7 +275,7 @@ const TYPES: Record<string, string> = {
   '.csv': 'text/csv; charset=utf-8'
 }
 
-const cookieKey = (req: IncomingMessage): string | undefined => /(?:^|;\s*)tucano=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
+const cookieKey = (req: IncomingMessage): string | undefined => heldKey(req, brand.base)
 
 // Everyone's name by id, and the owner's: whose Tucano a page names, and whom a pairing link signs in as. Read
 // from the database when a page shows them (seePeople).
@@ -444,6 +450,9 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   const lookup = (key: string) => ask<Person | { removed: true }>({ type: 'auth', key }).then((found) => (found && 'removed' in found ? { removed: true } : found ? { person: found } : undefined))
   void signIn({ cookie: cookieKey(req), offered: url.searchParams.get('token') ?? undefined, ip, doors, lookup })
     .then(async (r) => {
+      if (r.status === 'person' && folderKeys !== undefined) {
+        await changeFolderKey(folderKeys, req, res, url.pathname)
+      }
       if (r.status === 'person') return answerPerson(req, res, url, r.person)
       // A browser opening the page gets the way in instead of a bare refusal, also from an address whose wrong keys wait.
       if (opensPage(req, url)) {
@@ -564,8 +573,10 @@ function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, perso
 function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
   // The page and its bridge go together, so no copy is kept: with none said, a proxy in front (Cloudflare) had browsers
   // keep it for a day, and a new page ran on an old bridge.
-  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']!, 'cache-control': 'private, no-cache' }).end(WEB)
-  if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': 'no-cache' }).end(index())
+  // Nor may anything on the way keep one that carries a key (changeFolderKey).
+  const withKey = res.hasHeader('set-cookie') ? 'no-store' : undefined
+  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']!, 'cache-control': withKey ?? 'private, no-cache' }).end(WEB)
+  if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': withKey ?? 'no-cache' }).end(index())
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
@@ -922,7 +933,28 @@ try {
   serveMessageEdits(postgresChat, pool)
   serveTyping(postgresChat, pool)
   servePush(postgresChat, push)
-  signOut = new SignOut(new PostgresDevices(pool), postgresChat)
+  const pages = postgresChat
+  const devices = new PostgresDevices(pool)
+  signOut = new SignOut(devices, pages)
+  if (brand.base !== '/') {
+    folderKeys = {
+      base: brand.base,
+      closeDevice: (personId, device) => {
+        pages.closeDevice(personId, device)
+      },
+      devices,
+      failed: (error) => {
+        // oxlint-disable-next-line no-console -- the server's log is its output
+        console.error('[server] could not change a key from before this folder:', error instanceof Error ? error.name : '')
+      },
+      renew: async (old, next) => await renewKey(pool, old, next),
+      secret: folderSecret(key, database.installation.id),
+      whose: async (old) => {
+        const found = await ask<Person | { removed: true }>({ type: 'auth', key: old })
+        return found && 'removed' in found ? 'ended' : found
+      }
+    }
+  }
   if (mail) {
     emails = startEmails(pool, {
       brand: product,

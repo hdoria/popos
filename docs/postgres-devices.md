@@ -52,6 +52,21 @@ desktop app calls it when its person [forgets the server](desktop-client.md#reco
   may still work.
 - The browser that signed in by email with this key stops being a known one, since the app clears all it kept.
 
+## A device whose key is changed
+
+A server that [moves into a folder](server.md#reaching-it) of its address changes the key of each browser that signed in
+at the root, as that browser opens the page (`src/server/folder-key.ts`). In a folder the key's cookie is
+`tucano-folder`, and at the root it is `tucano` (`src/server/key-cookie.ts`), which is how the server tells one from the
+other.
+
+1. The page goes out with a new key. `renewKey` (`src/core/postgres/device-keys.ts`) writes it with the label and the
+   date of the old one, and what the device is told of and the browser it is go with it. The new key is made from the old one and the server's
+   own, so two tabs get the same.
+2. The next request brings both keys. The old one is disconnected as above, and its cookie goes.
+
+Both keys work between the two steps, so an answer lost on the way signs nobody out. A new key that was disconnected
+is not brought back by the old one.
+
 ## Integration contract
 
 - Sign-in: `PostgresChatPages.handle(req, res, url, person, device?)` takes the device id from the request's key:
@@ -77,6 +92,9 @@ desktop app calls it when its person [forgets the server](desktop-client.md#reco
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
 - `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
 - `test/postgres-devices-ui.test.tsx`: the card on the people page.
+- `test/folder-key.test.ts`: the change of key, with a browser's cookies and without a database.
+  `test/postgres-folder-key.test.ts` checks the database's side on PostgreSQL, and `test/postgres-web-server.test.ts`
+  moves a whole server.
 - `test/server-sign-out.test.ts`, `test/sign-out.test.ts`, `test/servers-forget.test.ts` and
   `test/servers-given-key.test.ts`: `POST /sign-out` and the desktop app's side of it, without a database.
   `test/postgres-web-server.test.ts` runs both together on PostgreSQL.
