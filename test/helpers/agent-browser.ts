@@ -48,7 +48,10 @@ export async function openBrowser(
   if (!(toChrome instanceof Writable) || !(fromChrome instanceof Readable)) {
     throw new TypeError("Chrome was started without its pipes");
   }
-  const browser = await Browser.open(toChrome, fromChrome, { sites });
+  const browser = await Browser.open(toChrome, fromChrome, {
+    sites,
+    turn: 0,
+  });
   return {
     browser,
     close: async () => {

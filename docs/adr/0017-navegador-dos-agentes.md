@@ -16,11 +16,13 @@ O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/popos/
 
 ## Quem está no controle
 
-O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o número do **turno**. Um pedido de um turno que já passou é recusado, mesmo que esteja no meio.
+O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o número do **turno**. Um pedido de um turno que já passou é recusado, mesmo que esteja no meio. O turno também sobe sem troca de mãos, quando o agente começa outra resposta ou outra pessoa assume. O servidor é quem conta os turnos e diz em qual o navegador abre.
 
 - **Ao assumir**, o que o agente fazia para na hora, mesmo numa página travada, e o que esperava aprovação é cancelado. Até a pessoa clicar, digitar ou rolar, a página onde o agente mexeu continua sem enviar nada. Muitas páginas tentam de novo quando um envio falha, e quem assume para impedir uma compra não pode causá-la.
 - **Com a pessoa no controle**, o agente não lê nem age, e nada do que ela envia é retido.
 - **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela, talvez já na página vazia. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
+- **Quando o agente começa outra resposta**, a anterior para e o que ela tinha retido é cancelado. A página fica onde estava.
+- **Se quem estava com o navegador saiu sem devolver**, a próxima pessoa ou o agente recebe a página aberta de novo, como na devolução. Até lá ninguém a vê.
 
 ## Como o servidor reconhece um envio
 
@@ -35,6 +37,8 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 | Envio para site fora da lista, ou aviso que ninguém espera (_beacon_, `ping`) | Descartado |
 
 **O que espera é o próprio pedido, parado dentro do Chrome.** Com o sim, o navegador solta aquele, uma vez só, sem clicar de novo. Se a página desistiu dele, mudou ou passaram 10 minutos, não há o que enviar, e o agente precisa refazer. Enquanto algo espera, o agente só lê.
+
+**Às vezes não dá para saber se foi.** Se o Chrome recebeu a ordem de soltar o pedido e não confirmou, por travar ou fechar, a resposta separa esse caso (`unsure`) do que não foi enviado. O agente não pode repetir por conta própria: pede à pessoa que confira no site.
 
 A pessoa vê o site, o método, os nomes dos campos e a tela. Os valores dos campos não saem do navegador.
 
@@ -73,6 +77,9 @@ Medimos com atraso simulado de 80 ms e 8 Mbit/s: a imagem chegou com cerca de 0,
 
 Este módulo não consegue garantir sozinho:
 
+- **O processo do Chrome é de quem o iniciou, que também o encerra.** Isso vale quando `closed` se resolve, porque a linha com o Chrome pode acabar com ele ainda vivo, e quando `Browser.open` falha.
+- O acesso é conferido de novo na hora de soltar um envio aprovado, não só quando o agente o pediu.
+- Um envio em `unsure` chega à pessoa como "não se sabe", nunca como "não foi".
 - Só vê a imagem quem tem acesso à conversa e à sessão, conferido a cada imagem. Com uma pessoa no controle, só ela vê.
 - O texto da página é conteúdo de fora. Depois de ler uma página, o agente não usa conhecimento, conectores nem memória naquela resposta, e nada do que leu vira memória.
 - A lista de sites da sessão fica dentro dos destinos permitidos da instalação.
