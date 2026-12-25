@@ -28,7 +28,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { momentOf } from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
-import { MAX_AGENT_ROUTINES } from "../src/shared/types";
+import { MAX_AGENT_ROUTINES, MAX_TIMES } from "../src/shared/types";
 import type {
   ActivityEntry,
   Agent,
@@ -88,6 +88,10 @@ const proposing = (
   name,
   status: "completed",
   type: "function_call",
+});
+const inWords = (text: string): Record<string, unknown> => ({
+  content: [{ text, type: "output_text" }],
+  type: "message",
 });
 const TASK = {
   agent_does_it: true,
@@ -164,10 +168,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       one.http.close();
     };
 
-    // A server whose AI service proposes `args` to whoever asks for it, and says something to anyone else.
+    // A server whose AI service proposes `args` to whoever asks for it, with `beside` in the same answer, and says
+    // `words` to anyone else.
     const server = async (
       args: unknown = TASK,
-      tool: "create_routine" | "create_task" = "create_task"
+      tool: "create_routine" | "create_task" = "create_task",
+      {
+        beside = [],
+        words = "Noted",
+      }: { beside?: unknown[]; words?: string } = {}
     ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
@@ -180,14 +189,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           JSON.stringify(request.input.at(-1))
         );
         const output = wants
-          ? proposing(args, tool)
-          : {
-              content: [{ text: "Noted", type: "output_text" }],
-              type: "message",
-            };
+          ? [...beside, proposing(args, tool)]
+          : [inWords(words)];
         return {
           json: async () =>
-            await Promise.resolve({ output: [output], status: "completed" }),
+            await Promise.resolve({ output, status: "completed" }),
           status: 200,
         };
       };
@@ -586,6 +592,53 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [general]
       );
       expect(rows).toStrictEqual([]);
+    }, 90_000);
+
+    it("says that no routine was made, and why, in place of an answer that calls it done", async () => {
+      const done = "Done, every day at nine.";
+      const late = {
+        ...ROUTINE,
+        date: "2026-01-15",
+        times: ["09:00"],
+        weekdays: null,
+      };
+      const second = {
+        ...proposing(ROUTINE, "create_routine"),
+        call_id: "call_2",
+        id: "fc_2",
+      };
+      const told: unknown[] = [];
+      for (const [args, beside] of [
+        [late, []],
+        [late, [inWords(done)]],
+        [{ ...ROUTINE, times: ["9h"] }, [inWords(done)]],
+        // Told once that an answer takes one, it answers in words.
+        [ROUTINE, [second]],
+      ] as const) {
+        const s = await server(args, "create_routine", {
+          beside: [...beside],
+          words: done,
+        });
+        const boss = await s.page(owner);
+        const page = await s.page(member);
+        const { dm } = await desk(boss, page);
+        await expect(
+          s.say(page, dm, "make me a routine")
+        ).resolves.toBeUndefined();
+        told.push(await said(dm));
+        for (const one of running.splice(0)) {
+          await stop(one);
+        }
+      }
+      const past: unknown = expect.stringMatching(
+        /^Nada foi criado: esse horário já passou\./u
+      );
+      expect(told).toStrictEqual([
+        past,
+        past,
+        L("shared.toolApprovals.routineUnclear", { max: MAX_TIMES }),
+        L("shared.toolApprovals.routineSeveral"),
+      ]);
     }, 90_000);
 
     it("follows the editor's limit and its times when they approve, and none refused is kept", async () => {
