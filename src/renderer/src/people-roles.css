@@ -471,6 +471,15 @@
   flex: none;
   max-width: 60%;
 }
+/* Where agents run code (components/AgentComputers.tsx). */
+.computers__access {
+  margin: 16px 0 0;
+}
+.computers__key {
+  width: 100%;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
 .connection__tools {
   display: grid;
   gap: 8px;
