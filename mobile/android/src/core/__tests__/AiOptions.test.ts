@@ -1,6 +1,4 @@
-import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { AI_CATALOG, isAiProvider, modelsOf } from '../../../../../src/shared/ai-providers'
 import catalog from '../../generated/ai-catalog.json'
 import { AiOptions, choiceKey, modelName, sameChoice } from '../AiOptions'
 import { parseJSON } from '../Models'
@@ -10,20 +8,6 @@ const options = AiOptions.decode(parseJSON(`{
   "accounts": [{"id": "c1", "name": "ChatGPT do time", "provider": "openai", "answers": "everyone", "mine": false, "state": "ready"}, {"name": "sem id"}],
   "default": {"provider": "anthropic", "model": "claude-sonnet-5-6"}
 }`))
-
-// The iPhone's bundle carries the file and `npm run strings` brings it here. After a change to the
-// server's list: `npx vitest run src/core/__tests__/AiOptions.test.ts -u && npm run strings`.
-test('the models are the ones the server takes', async () => {
-  const models = (provider: keyof typeof AI_CATALOG, account?: string) =>
-    modelsOf(account === undefined ? { provider } : { provider, account }).map(({ id, name, efforts }) => ({ id, name, efforts }))
-  const server = Object.fromEntries(
-    Object.entries(AI_CATALOG).flatMap(([provider, { name }]) =>
-      isAiProvider(provider) ? [[provider, { name, key: models(provider), account: models(provider, 'any') }]] : [],
-    ),
-  )
-  await expect(`${JSON.stringify(server, null, 1)}\n`).toMatchFileSnapshot(join(__dirname, '../../../../ios/Tucano/Resources/ai-catalog.json'))
-  expect(catalog).toEqual(server)
-})
 
 test('offers what is connected here, the subscriptions first', () => {
   const entries = options.entries(catalog, null)

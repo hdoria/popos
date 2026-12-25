@@ -3,7 +3,7 @@ import Testing
 @testable import TucanoCore
 
 struct AiOptionsTests {
-    /// The file the app carries. The Android tests hold it to the server's list.
+    /// The file the app carries. test/mobile-ai-catalog.test.ts, at the root, holds it to the server's list.
     private static let catalog: AiCatalog = {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Tucano/Resources/ai-catalog.json").standardizedFileURL
         return (try? AiCatalog(Data(contentsOf: file))) ?? AiCatalog()

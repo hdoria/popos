@@ -1,17 +1,16 @@
 # The phone apps in mobile/, on any change to them: the iPhone's Core (the part with no
 # screen, `swift test` on a Mac) and the Android app's tests, types and generated texts. Also on
-# a change to the lists of what the server answers and of its AI models, which tests compare with
-# what the apps call and offer.
+# a change to the list of what the server answers, which a test compares with what the apps call.
 # None of them talks to a real server here: those tests only run with TUCANO_TEST_LINK
 # set, on a developer's machine.
 name: Mobile
 
 on:
   pull_request:
-    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'src/shared/ai-providers.ts', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', '.github/workflows/mobile.yml']
   push:
     branches: [main]
-    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', 'src/shared/ai-providers.ts', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'test/fixtures/tucano-rpc.json', '.github/workflows/mobile.yml']
 
 permissions:
   contents: read
