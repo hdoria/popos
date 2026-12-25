@@ -10,7 +10,8 @@ import type {
 } from "../../shared/agent-service-tools";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
-import type { ReceiptCall, ReplyReceipt } from "./schema";
+import type { ReplyReceipt } from "./reply-receipts";
+import type { ReceiptCall } from "./schema";
 
 export interface Lookup {
   callId: string;
