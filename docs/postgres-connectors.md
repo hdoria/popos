@@ -22,7 +22,7 @@ What the agents do there is done as the account that signed in, for everyone her
 
 Whoever signs people in for a service must identify itself by the address it was found at. One that names someone else is refused before anything is sent to it. The company's own app is kept for connecting again, and asked for again when the service starts signing people in elsewhere.
 
-A sign-in at the service's page works once, for the person who started it, within 10 minutes. It ends where that person is signed in to this server. The desktop app opens the link in the system's browser, which may not be: the page it comes back to then has **Open in the app**, and [the app finishes the sign-in](desktop-client.md#connecting-a-service). A server in a folder of an address has no such button, because the app reaches none. Nor has the page in a browser signed in as someone else: sign out there first, or start in that browser.
+A sign-in at the service's page works once, for the person who started it, within 10 minutes. It ends where that person is signed in to this server. The desktop app opens the link in the system's browser, which may not be: the page it comes back to then has **Open in the app**, and [the app finishes the sign-in](desktop-client.md#connecting-a-service). The phone apps work the same way, with the phone's browser. A server in a folder of an address has no such button, because the app reaches none. Nor has the page in a browser signed in as someone else: sign out there first, or start in that browser.
 
 ## What a connector shows
 
