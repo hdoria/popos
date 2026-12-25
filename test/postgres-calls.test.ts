@@ -343,6 +343,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return rowCount === many;
       });
     };
+    // A whole look at the rooms, from here on: a sweep doesn't wait for them. The
+    // second one starts only once the first is over, and asks only about a call
+    // that is still open.
+    const looked = async ({ id }: Call): Promise<void> => {
+      const rounds = () => rooms.asked.filter((one) => one === id).length;
+      const before = rounds();
+      await waitFor("a second look at this open call", async () => {
+        await s.calls.sweep();
+        return rounds() > before + 1;
+      });
+    };
     // Whatever was on its way to these pages arrived: a message said after it did.
     const after = async (from: Page, ...to: Page[]): Promise<void> => {
       const text = `after ${(serial += 1)}`;
@@ -754,6 +765,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("keeps track of a room still being made in a channel that is deleted", async () => {
+      // The rooms are asked about only for a call that is open, as this one is.
+      const going = await start(boss, await room());
       const id = await room();
       let slow = true;
       rooms.meanwhile = async () => {
@@ -762,17 +775,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const starting = refusal(start(boss, id));
       await waitFor("the call to be made", async () => {
         const rows = await left();
-        return rows.length === 1;
+        return rows.length === 2;
       });
       await boss.call("deleteConversation", { id });
-      await s.calls.sweep();
-      await expect(left()).resolves.toMatchObject([{ state: "ending" }]);
+      await looked(going);
+      const kept = await left();
+      expect(kept.filter((one) => one.id !== going.id)).toMatchObject([
+        { state: "ending" },
+      ]);
       slow = false;
       await expect(starting).resolves.toBe(
         L("core.people.thatConversationNoLonger")
       );
+      await leave(boss, going);
       await allGone();
-      expect(rooms.made).toHaveLength(1);
+      expect(rooms.made).toHaveLength(2);
     }, 60_000);
 
     it("holds up no message while a room is being made", async () => {
@@ -1119,14 +1136,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("ends a call whose room is gone, and none because the media server doesn't answer", async () => {
       const { call, id } = await busy();
       rooms.down = true;
-      await s.calls.sweep();
+      await looked(call);
       await expect(now(id)).resolves.toHaveLength(3);
       rooms.down = false;
       rooms.there.delete(call.id);
-      await s.calls.sweep();
-      await waitFor("the end", () =>
-        heard(other, id).some((e) => e.type === "call_ended")
-      );
+      // The look under way may have asked before that.
+      await waitFor("the end", async () => {
+        await s.calls.sweep();
+        return heard(other, id).some((e) => e.type === "call_ended");
+      });
       await allGone();
     }, 60_000);
 
