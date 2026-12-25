@@ -53,7 +53,7 @@ export class ComputerAttachments {
     }
     const file = attachable(path.posix.basename(from), data);
     if (file === undefined) {
-      return "Only a picture (png, jpg, gif, webp), a PDF, a text (txt, md, csv, tsv, json, yaml, log) or an office file with no macros (docx, xlsx, pptx) can be attached, with the extension of what it is.";
+      return "Only a picture (png, jpg, gif, webp), a PDF, a text (txt, md, csv, tsv, json, yaml, log) or an office file (docx, xlsx, pptx) with no macros, controls, embedded objects or attached template can be attached, with the extension of what it is.";
     }
     if (this.others(from).some(({ name }) => name === file.name)) {
       return "Another file of this answer has this name.";
