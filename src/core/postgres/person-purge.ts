@@ -7,6 +7,7 @@ import { freeHolds } from './browser-holds'
 import { forgetCompanyAccount } from './company-accounts'
 import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
+import { forgetWordsSavedAs } from './proposal-words'
 import {
   agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
   documentArrivals, emailOutbox, messageNotices, messageReceipts, people, personalMemories, personKeys, pushDevices, readState, routines, routineWatchers, tasks, teamCardComments, teamCards, toolApprovals, unread
@@ -73,17 +74,20 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
   // In channels the private direction for a retry goes, and what they were asked to approve in a service, for their
-  // board, for the wiki or for an agent to remember, whose words only they could read. A page they approved stays in the
-  // wiki, as any they wrote. Published answers stay, and so does what an
+  // board, for the wiki, for a folder or for an agent to remember, whose words only they could read. A page they approved
+  // stays in the wiki and a document in its team folder, as any they saved. Published answers stay, and so does what an
   // agent keeps there, which is the channel's.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', 'edit_wiki_page', 'remember'])))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))
 
+  // One of their files may be what an agent proposed to somebody else, before it came to them.
+  const own = await db.select({ id: documents.id }).from(documents).where(eq(documents.owner, id))
+  await forgetWordsSavedAs(c, own.map((d) => d.id))
   // Documents reference their folders. A file moved to the team can still have private history.
   await db.delete(documents).where(eq(documents.owner, id))
   await db.delete(documentFolders).where(eq(documentFolders.owner, id))

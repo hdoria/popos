@@ -21,8 +21,8 @@ import type { PostgresComputers } from './computers'
 import type { PostgresConnectors } from './connectors'
 import { ToolApprovals } from './tool-approvals'
 
-export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; computers?: PostgresComputers; actionFailed?: (error: unknown) => void; wikiChanged?: () => void }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
-  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, readPage, connectors, computers, actionFailed, wikiChanged, ...chatOptions } = options
+export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; computers?: PostgresComputers; actionFailed?: (error: unknown) => void; wikiChanged?: () => void; documentsChanged?: (personIds: string[]) => void }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
+  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, readPage, connectors, computers, actionFailed, wikiChanged, documentsChanged, ...chatOptions } = options
   const services = connectors ? { services: new ConnectorUse(pool, connectors) } : {}
   if (connectors && changed) {
     connectors.requestEnded = changed
@@ -31,6 +31,6 @@ export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.
-  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), ...services, ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
+  const tools = new ToolApprovals(pool, { announce: (out, id) => chat.announce(out, id), ...services, ...(actionFailed ? { failed: actionFailed } : {}), ...(changed ? { changed } : {}), ...(wikiChanged ? { wikiChanged } : {}), ...(documentsChanged ? { documentsChanged } : {}), ...(toolLimits ? { limits: toolLimits } : {}) })
   return { chat, agents: new PostgresAgents(pool, chat, replies, aiServices(service)), replies, tools }
 }

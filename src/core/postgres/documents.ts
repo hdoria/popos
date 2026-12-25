@@ -31,6 +31,7 @@ import { addWikiFile, lockWiki, publishedSource } from './wiki-sources'
 import { NAME_LOCK } from './person-names'
 import { invites } from './schema'
 import { recordActivity } from './activity'
+import { forgetWordsSavedAs } from './proposal-words'
 import { shareAdministration } from './administration'
 import { presentPerson } from './agents'
 import { attachmentData } from './attachment-store'
@@ -53,9 +54,18 @@ import { transaction } from './transaction'
 // Documentos says with no write between (an agent's reply checking its grants again) takes it shared: it waits for the
 // write under way, and the next one waits for it.
 export const DOCS_LOCK = 731_804_318
-const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
+export const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
 export const shareDocsLock = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock_shared($1, 0)', [DOCS_LOCK]))
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+
+// The top folder of somebody's personal ones, made the first time anything needs it. The caller holds the shared
+// administration lock and knows that they are here.
+export const keepPersonalRoot = async (db: Tx, owner: string, now: number, rule: number = DOC_LIMITS.rule): Promise<void> => {
+  await db
+    .insert(documentFolders)
+    .values({ id: randomUUID(), owner, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), rule), createdAt: now, createdBy: owner })
+    .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
+}
 
 // A file's row without its bytes or its text: what every list and every write reads.
 const META = {
@@ -142,6 +152,8 @@ export interface DocumentsOptions {
   extract?: (name: string, data: Buffer) => Promise<string>
   // After a write commits: the people whose view of Documentos changed (the ids, never what changed).
   told?: (personIds: string[]) => void
+  // The same: whose card of a proposal went with its document, and where.
+  cardGone?: (personId: string, conversationId: string) => void
 }
 
 const noExtract = async (): Promise<string> => ''
@@ -180,6 +192,8 @@ interface Upload {
   summary?: string
   source?: AttachmentSource & { audience?: string }
 }
+// What an upload is and says, read before anything is locked.
+type UploadRead = Pick<typeof documents.$inferSelect, 'body' | 'hash' | 'kind' | 'mime' | 'summary'>
 
 function checkUpload(w: World, folderId: string, copy?: { audience?: string }): void {
   if (!w.rows.has(folderId) || !may(w, folderId, 'view')) folderGone()
@@ -193,6 +207,7 @@ export class PostgresDocuments {
   private readonly limits: Limits
   private readonly extract: (name: string, data: Buffer) => Promise<string>
   private readonly told: (personIds: string[]) => void
+  private readonly cardGone: DocumentsOptions['cardGone'] | undefined
 
   constructor(
     private readonly pool: Pool,
@@ -202,6 +217,7 @@ export class PostgresDocuments {
     this.limits = { ...DOC_LIMITS, ...o.limits }
     this.extract = o.extract ?? noExtract
     this.told = o.told ?? (() => undefined)
+    this.cardGone = o.cardGone
   }
 
   // What this person sees: their personal folders and the team's they may see (one whose parent they don't see stands
@@ -241,10 +257,7 @@ export class PostgresDocuments {
     await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
-      await drizzleOn(c)
-        .insert(documentFolders)
-        .values({ id: randomUUID(), owner: actor.id, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), this.limits.rule), createdAt: now, createdBy: actor.id })
-        .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
+      await keepPersonalRoot(drizzleOn(c), actor.id, now, this.limits.rule)
     })
   }
 
@@ -514,37 +527,50 @@ export class PostgresDocuments {
 
   private async addFile(actorId: string, folderId: string, upload: Upload, now: number): Promise<Doc> {
     const askedAt = Date.now()
-    const { name, data, source } = upload
+    const content = await this.readUpload(upload)
+    return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, askedAt)).value
+  }
+
+  protected async readUpload(upload: Upload): Promise<UploadRead> {
+    const { name, data } = upload
     if (data.length > this.limits.bytes) refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
     const { kind, mime } = fileKind(name, data)
     const body = await bodyOf(kind, name, data, this.extract)
     const hash = sha256(data)
     const summary = cleanText(upload.summary ?? '', this.limits.summary) || summaryOf(body ?? '')
-    return (await this.write(actorId, async ({ c, db, w, me }) => {
-      checkUpload(w, folderId, source)
-      if (source) {
-        await attachmentSource(c, db, me, source.id, { ...source, hash })
-        const kept = await this.keptDocument(db, w, source.id, folderId)
-        if (kept) return same(kept)
-      }
-      const team = isTeam(w, folderId)
-      await this.roomForFiles(db, team ? null : me, 1, data.length)
-      const id = randomUUID()
-      const status = statusOnSave(w, folderId, me, 1, now)
-      const [row] = await db
-        .insert(documents)
-        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash, data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
-        .returning(META)
-      if (upload.arrival) {
-        if (team || folderId !== personalRoot(w)) return invalid()
-        await db.insert(documentArrivals).values({
-          documentId: id, personId: me, version: 1, arrivedAt: now, note: L('core.documentCatalogue.kept')
-        })
-      }
-      if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
-      await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
-      return { value: docFromRow(row!), touched: [folderId] }
-    }, source, askedAt)).value
+    return { body, hash, kind, mime, summary }
+  }
+
+  // Under the lock of every document write, with the world as it is then.
+  protected async keepFile({ c, db, w, me }: Ctx, folderId: string, { arrival, data, name, source }: Upload, content: UploadRead, now: number): Promise<Out<Doc>> {
+    checkUpload(w, folderId, source)
+    if (source) {
+      await attachmentSource(c, db, me, source.id, { ...source, hash: content.hash })
+      const kept = await this.keptDocument(db, w, source.id, folderId)
+      if (kept) return same(kept)
+    }
+    const team = isTeam(w, folderId)
+    await this.roomForFiles(db, team ? null : me, 1, data.length)
+    const id = randomUUID()
+    const status = statusOnSave(w, folderId, me, 1, now)
+    const [row] = await db
+      .insert(documents)
+      .values({ id, owner: team ? null : me, team, folderId, name: await this.freeName(db, folderId, name), ...content, size: data.length, data, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
+      .returning(META)
+    if (arrival) {
+      if (team || folderId !== personalRoot(w)) return invalid()
+      await db.insert(documentArrivals).values({
+        documentId: id, personId: me, version: 1, arrivedAt: now, note: L('core.documentCatalogue.kept')
+      })
+    }
+    if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
+    await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
+    return { value: docFromRow(row!), touched: [folderId] }
+  }
+
+  // The name a new file gets in a folder: its own, or the next free one.
+  protected async freeName(db: Tx, folderId: string, name: string): Promise<string> {
+    return await uniqueName(name, this.nameTaken(db, folderId))
   }
 
   async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {
@@ -777,18 +803,22 @@ export class PostgresDocuments {
     })
   }
 
-  // Out of the trash for good, with its history. Only a file in the trash; the team's only by an owner or an admin,
-  // and the team's log keeps who deleted what, and from where.
+  // Out of the trash for good, with its history and the words of the proposal an agent made it by. Only a file in the
+  // trash; the team's only by an owner or an admin, and the team's log keeps who deleted what, and from where.
   async purge(actorId: string, docId: unknown, now = Date.now()): Promise<void> {
     const id = idOf(docId) ?? docGone()
-    await this.write(actorId, async ({ db, w, me }) => {
+    const { value: cards } = await this.write(actorId, async ({ c, db, w, me }) => {
       const d = await this.doc(db, w, id, 'edit')
       if (d.trashedAt === null) return refuse(L('core.docs.sendTheFileToTheTrashBefore'))
       if (d.team && !isAdmin(w.actor)) return onlyAdmin()
+      const forgotten = await forgetWordsSavedAs(c, [d.id])
       await db.delete(documents).where(eq(documents.id, d.id))
       if (d.team) await recordActivity(db, me, now, { kind: 'document.deleted', target: d.id, detail: { name: d.name, folder: pathOf(w.folders, d.folderId) } })
-      return { value: undefined, touched: [d.folderId] }
+      return { value: forgotten, touched: [d.folderId] }
     })
+    for (const { conversationId, requestedBy } of cards) {
+      this.cardGone?.(requestedBy, conversationId)
+    }
   }
 
   // What the file says, for the viewer: text, Markdown and CSV as written, the text read from the rest. A picture, or

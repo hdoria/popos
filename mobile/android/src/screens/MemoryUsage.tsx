@@ -24,7 +24,8 @@ import { L10n, t, tp } from '../ui/L10n';
 import { Confirm, Empty, Screen } from '../ui/Scaffolds';
 import { body, display, Theme, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
-import { Models } from './AgentEditor';
+import { modelName } from '../core/AiOptions';
+import aiCatalog from '../generated/ai-catalog.json';
 import { AgentMemories, useMemoryShelf } from './AgentMemories';
 import { usageTokens } from './Team';
 import { FormColumn, FormError, FormField, FormSection, FormSheet, Refreshable, rememberHaptics } from './TeamKit';
@@ -369,7 +370,7 @@ export function UsageScreen() {
             <Text style={[body(17, 'semibold'), { color: T.text }]}>{t('Por modelo')}</Text>
             {r.models.map((m, k) => (
               <View key={`${k}:${m.model}`} style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={[body(15), { color: T.text, flex: 1 }]}>{Models.label(m.model)}</Text>
+                <Text style={[body(15), { color: T.text, flex: 1 }]}>{m.model.length === 0 ? t('padrão') : modelName(aiCatalog, m.model)}</Text>
                 <Text style={[body(12), { color: T.text2 }]}>{usageTokens(m.tokens)}</Text>
               </View>
             ))}

@@ -232,8 +232,8 @@ struct RepliesTests {
         if case .event(.inbox(let inbox))? = Incoming.parse(event: "message", data: #"{"event":{"type":"inbox"}}"#) {
             #expect(inbox == nil)
         } else { Issue.record("inbox") }
-        if case .event(.agentAccess(let available))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
-            #expect(!available)
+        if case .event(.agentAccess(let access))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
+            #expect(!access.answers)
         } else { Issue.record("agent_access") }
         if case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) {
             #expect(paused)
@@ -353,6 +353,37 @@ struct RepliesTests {
         let went15 = try b.answered(message("Já vi"))
         #expect(went15)
         #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+    }
+
+    @Test("the words that became a message are not shown again, even if their reply is still at work")
+    func wordsGone() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom dia")
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        // It answered someone else: this one goes on.
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia""#)])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("the message ends a reply still said to be waiting")
+    func answeredWaiting() throws {
+        var b = book(try reply("r1", "pending"))
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("words of a conversation this person left are not kept for when they come back")
+    func wordsLeft() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "De antes")
+        b.forget("c")
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"De agora""#)])
+        #expect(b.words("c", "r1") == "De agora")
     }
 
     @Test("who is at work, wherever it is: from the opening, then from the news")

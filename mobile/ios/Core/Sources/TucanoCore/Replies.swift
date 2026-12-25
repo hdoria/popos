@@ -7,12 +7,6 @@ public struct ReplyAccess: Equatable, Sendable {
     public init(available: Bool, paused: Bool) { self.available = available; self.paused = paused }
 }
 
-/// What the server says of its agents (src/shared/agents.ts AgentAccess).
-struct AgentAccess: Decodable {
-    let service: String
-    var available: Bool { service == "available" }
-}
-
 /// An agent at work on something this person asked, wherever it is, as a header or a list says it.
 public struct AtWork: Hashable, Sendable {
     public var agentId: String

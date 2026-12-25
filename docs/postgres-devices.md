@@ -27,6 +27,9 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
 - On the people page, a second click on a device that is on its way out asks the server nothing more. Its button works
   again when the person doesn't confirm, and when the removal fails or the network loses it. The other devices' buttons
   keep working.
+- When a device is disconnected here, the page says which one, unless it is the device the page is on. When a row that
+  has the focus leaves the list, the focus goes to the next device's row, or the one before, or the text above the list.
+  None of them is a button, so an Enter pressed again disconnects nothing. The Leve does the same (`use-row-focus.ts`).
 
 ## What disconnecting does
 
@@ -99,9 +102,9 @@ folder isn't changed: it gets the cookie's new name, and goes on in every browse
   The prefetch header check also runs without Docker.
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
 - `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
-- `test/postgres-devices-ui.test.tsx`: the card on the people page.
+- `test/postgres-devices-ui.test.tsx`: the card on the people page, and where the focus goes when a device leaves.
 - `test/people-cards-retry-ui.test.tsx` and `test/leve-devices-retry-ui.test.tsx`: the list when an answer is lost, on the
-  people page and in the Leve.
+  people page and in the Leve. The second also covers the focus in the Leve.
 - `test/folder-key.test.ts`: the change of key, with a browser's cookies and without a database.
   `test/postgres-folder-key.test.ts` checks the database's side on PostgreSQL, and `test/postgres-web-server.test.ts`
   moves a whole server.

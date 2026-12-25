@@ -1,6 +1,7 @@
 // The page keeps what was written over a proposal, and in the message field,
 // while it reloads, and forgets both, and what was changed on an agent's page,
 // once this device is signed out (src/renderer/src/App.tsx and signed-out.ts).
+// So does the browser with the address someone asked to sign in with.
 // What is kept, and for whom, is test/proposal-drafts.test.ts,
 // test/message-retry-identity.test.ts and test/agent-edits.test.ts.
 import { parseHTML } from "linkedom";
@@ -19,6 +20,16 @@ const KEY = "tucano-proposal-drafts";
 const MESSAGES = "tucano-drafts";
 const EDITS = "tucano-agent-edits";
 const tab = new Map<string, string>();
+const EMAIL = "popos.myEmail.";
+// What the browser keeps for every tab: its own keys are what is in it.
+const browser: Record<string, string> = {};
+Object.setPrototypeOf(browser, {
+  getItem: (key: string) => browser[key] ?? null,
+  removeItem: (key: string) => Reflect.deleteProperty(browser, key),
+  setItem: (key: string, value: string) => {
+    browser[key] = value;
+  },
+});
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
 Object.assign(globalThis, {
@@ -31,7 +42,7 @@ Object.assign(globalThis, {
   },
   document,
   getComputedStyle: () => ({ getPropertyValue: () => "" }),
-  localStorage: { getItem: () => null, removeItem() {}, setItem() {} },
+  localStorage: browser,
   matchMedia: () => ({
     addEventListener() {},
     matches: false,
@@ -107,6 +118,11 @@ const settle = async (what: () => void): Promise<void> => {
 const hear = (name: string): void => {
   window.dispatchEvent(new window.Event(name));
 };
+const emails = (): string[] =>
+  Object.keys(browser)
+    .filter((key) => key.startsWith(EMAIL))
+    .map((key) => key.slice(EMAIL.length))
+    .toSorted();
 const holder = document.querySelector("#root");
 if (holder === null) {
   throw new Error("no place for the page");
@@ -131,10 +147,18 @@ const agent = toAgent(
 
 beforeEach(async () => {
   tab.set(KEY, JSON.stringify({ account: "someone else", drafts: {} }));
-  await store.start();
+  Object.assign(browser, {
+    [`${EMAIL}bia`]: "7",
+    [`${EMAIL}bia.asked`]: "0 bia@example.com",
+    [`${EMAIL}me`]: "10",
+    [`${EMAIL}me.asked`]: "0 ana@example.com",
+    theme: "dark",
+  });
+  // Drawn before it knows who it is, as the page is (main.tsx).
   await settle(() => {
     root.render(<App />);
   });
+  await act(store.start);
 });
 afterEach(async () => {
   await settle(() => {
@@ -145,6 +169,8 @@ afterEach(async () => {
 test("keeps them for a reload, and drops them when this device is signed out", async () => {
   // Read, and out of the tab, as soon as the page knows who it is.
   expect(tab.get(KEY)).toBeUndefined();
+  // Someone signed in with a link, after her: hers is not left for them to find.
+  expect(emails()).toStrictEqual(["bia", "me", "me.asked"]);
   keepProposalDraft("p1", { words: { title: "Call Ana" } });
   await settle(() => {
     setComposerDraft("general", "On my way");
@@ -161,6 +187,9 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   await settle(() => {
     hear("tucano:signed-out");
   });
+  // This server sends no email, and the page has nothing of it on screen.
+  expect(emails()).toStrictEqual(["bia", "me"]);
+  expect(browser.theme).toBe("dark");
   expect(proposalDraft("p1")).toStrictEqual({});
   expect(composerDraft("general")).toBe("");
   expect(editsOf("a1")).toStrictEqual({});

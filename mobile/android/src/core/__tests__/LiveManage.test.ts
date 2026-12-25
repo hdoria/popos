@@ -46,11 +46,8 @@ describe.skipIf(!env('TUCANO_TEST_LINK') || !env('TUCANO_TEST_MANAGE'))('LiveMan
     console.log(`skill versions: ${versions.length}`)
     await link.call('removeSkill', { id: skill.id })
 
-    // an agent saved as it is: the whole record goes back
-    await link.call('saveAgent', {
-      agent: agent.raw,
-      channelIds: snap.conversations.filter((x) => x.isChannel && x.members.includes(agent.id)).map((x) => x.id),
-    })
+    // an agent whose role is set to what it already is
+    if (snap.agentAccess.manage) await link.call('updateAgent', { id: agent.id, role: agent.role })
 
     // a setting set to what it already is
     const ttl = at(snap.settings.raw, 'approvalTtlHours')

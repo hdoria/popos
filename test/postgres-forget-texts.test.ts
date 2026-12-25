@@ -1,4 +1,5 @@
-// A browser nobody is signed in on keeps nothing its app left in the tab unsent
+// A browser nobody is signed in on keeps nothing its app left in the tab unsent,
+// nor the address someone asked to sign in with
 // (src/server/forget-texts.ts). Only a real one says whether the page's own
 // protection lets that script run, and no other. No database: it has this name
 // to run where Chromium is installed (.github/workflows/postgres-proof.yml).
@@ -35,6 +36,17 @@ import { TAB_TEXTS } from "../src/shared/tab-texts";
 const TEXTS = Object.values(TAB_TEXTS);
 const WRITTEN = Object.fromEntries(TEXTS.map((key) => [key, `Ana's ${key}`]));
 const CALL = "tucano.inCall";
+// What it keeps for every tab: the addresses asked for, and what stays.
+const ASKED = {
+  "popos.myEmail.ana.asked": "0 ana@example.com",
+  "popos.myEmail.bia.asked": "25 bia@example.com",
+};
+const STAYS = {
+  "popos.myEmail.ana": "10",
+  "popos.myEmail.ana.signedIn": "5",
+  "someone.asked": "yes",
+  theme: "dark",
+};
 
 const pool = new Pool();
 const emails = new EmailSignIn(pool, {
@@ -49,8 +61,9 @@ vi.spyOn(emails, "flow").mockResolvedValue(undefined);
 // What the app's page does here: it writes as it goes (App.tsx), after the next
 // page was asked for.
 const APP = `<!doctype html><title>App</title><script>
-localStorage.setItem("theme", "dark");
+Object.assign(localStorage, ${JSON.stringify(STAYS)});
 onpagehide = () => {
+  Object.assign(localStorage, ${JSON.stringify(ASKED)});
   sessionStorage.setItem("${CALL}", "c1");
   for (const [key, text] of Object.entries(${JSON.stringify(WRITTEN)})) sessionStorage.setItem(key, text);
 };
@@ -118,6 +131,8 @@ const scriptsOf = (html: string): string[] =>
   html.match(/(?<=<script[^>]*>).*?(?=<\/script>)/gsu) ?? [];
 const kept = async (page: Page): Promise<Record<string, string>> =>
   await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
+const shared = async (page: Page): Promise<Record<string, string>> =>
+  await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
 
 describe("the script of a page nobody is signed in on", () => {
   it.each(["/", "/removed"])("is let in by its hash alone: %s", async (at) => {
@@ -220,7 +235,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       { company: true, email: false, removed: false },
       { company: false, email: false, removed: false },
       { company: false, email: true, removed: true },
-    ])("leaves none of the texts after a reload: %o", async (offered) => {
+    ])("leaves no text or address after a reload: %o", async (offered) => {
       ways = offered;
       const page = await reloadedSignedOut();
       await page.locator("h1").waitFor();
@@ -228,9 +243,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         offered.email ? 1 : 0
       );
       await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
-      await expect(
-        page.evaluate(() => localStorage.getItem("theme"))
-      ).resolves.toBe("dark");
+      await expect(shared(page)).resolves.toStrictEqual(STAYS);
       expect(wrong).toStrictEqual([]);
       await page.context().close();
     });
@@ -239,6 +252,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       const page = await reloadedSignedOut("/removed");
       await page.getByText("This device has been signed out").waitFor();
       await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
+      await expect(shared(page)).resolves.toStrictEqual(STAYS);
       await page.context().close();
     });
 
@@ -252,6 +266,10 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         await expect(kept(page)).resolves.toStrictEqual({
           ...WRITTEN,
           [CALL]: "c1",
+        });
+        await expect(shared(page)).resolves.toStrictEqual({
+          ...ASKED,
+          ...STAYS,
         });
         await page.context().close();
       }
@@ -267,11 +285,13 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     it("opens as before where nothing is kept, or no script runs", async () => {
       const closed = await opened();
       await closed.addInitScript(() => {
-        Object.defineProperty(window, "sessionStorage", {
-          get: () => {
-            throw new DOMException("Access is denied", "SecurityError");
-          },
-        });
+        for (const name of ["sessionStorage", "localStorage"]) {
+          Object.defineProperty(window, name, {
+            get: () => {
+              throw new DOMException("Access is denied", "SecurityError");
+            },
+          });
+        }
       });
       await closed.goto(origin);
       const still = await opened({ javaScriptEnabled: false });

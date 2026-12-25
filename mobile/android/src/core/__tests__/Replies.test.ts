@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { AgentAccess } from '../AgentAccess'
 import { Conversation, type JSON, Message, Snapshot, decodeWith } from '../Models'
 import { AgentReply, ReplyBook } from '../Replies'
 import { Incoming } from '../Wire'
@@ -185,7 +186,7 @@ describe('RepliesTests', () => {
     expect(news.conversationId).toBe('c')
     expect(news.replies[0]).toMatchObject({ id: 'r', agentId: 'a', requestId: 'm', threadId: 't', status: 'running' })
     expect(event({ type: 'inbox' })).toEqual({ kind: 'inbox', inbox: null })
-    expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', available: false })
+    expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', access: new AgentAccess(false, false) })
     expect(event({ type: 'agents_paused', paused: true })).toEqual({ kind: 'agentsPaused', paused: true })
   })
 
@@ -280,6 +281,30 @@ describe('RepliesTests', () => {
     expect(ids(b.going('c', null))).toEqual(['r1', 'r2'])
     expect(b.answered(agentMessage('Já vi'))).toBe(true)
     expect(ids(b.going('c', null))).toEqual(['r1'])
+  })
+
+  test('the words that became a message are not shown again, even if their reply is still at work', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom dia')
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    // It answered someone else: this one goes on.
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'Bom dia' })])
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+    expect(b.words('c', 'r1')).toBe('')
+  })
+
+  test('the message ends a reply still said to be waiting', () => {
+    const b = book(reply('r1', 'pending'))
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    expect(b.going('c', null)).toEqual([])
+  })
+
+  test('words of a conversation this person left are not kept for when they come back', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'De antes')
+    b.forget('c')
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'De agora' })])
+    expect(b.words('c', 'r1')).toBe('De agora')
   })
 
   test('who is at work, wherever it is: from the opening, then from the news', () => {

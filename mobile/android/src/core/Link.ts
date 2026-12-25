@@ -28,6 +28,11 @@ export class Link {
   static readonly OPENING = 15_000
   /** How long a call waits for its answer, in milliseconds, while nothing says it is on its way. */
   static readonly ANSWER = 60_000
+  /**
+   * The same for a call that takes the server longer. A draft may wait for its turn behind every
+   * other answer of a subscription (waitLimit in src/core/ai/call-time.ts), then for its own time.
+   */
+  private static readonly LONGER: Readonly<Record<string, number>> = { draftAgent: 600_000 }
 
   /**
    * Coming back to the app: whether the line it had is taken for dead without asking. Away for
@@ -386,10 +391,11 @@ export class Link {
       }
     })()
     const asked = now()
+    const patience = Link.LONGER[method] ?? this.patience
     const giveUp = () => {
       if (!this.waiting.has(id)) return // answered, or its line ended
       const last = Math.max(asked, this.movedAt, method === 'snapshot' ? this.waitedAt : asked)
-      const left = last + this.patience - now()
+      const left = last + patience - now()
       if (left > 0) {
         unref(setTimeout(giveUp, left))
         return
@@ -398,7 +404,7 @@ export class Link {
       this.snapshots.delete(id)
       this.answer(id, new Link.Failure.Timeout())
     }
-    unref(setTimeout(giveUp, this.patience))
+    unref(setTimeout(giveUp, patience))
     return answer.promise
   }
 

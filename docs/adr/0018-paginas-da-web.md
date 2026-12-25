@@ -57,8 +57,8 @@ A web conta como **uma fonte**, ao lado das que já existem ([conectores](0011-c
 
 - Depois de ler uma página, a resposta só lê outras páginas da mesma mensagem. Serviços, wiki, documentos, receitas, notas, conversas antigas e o [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) ficam fora. Assim o texto de uma página não escolhe o que roda.
 - Depois de usar qualquer um desses, a resposta não abre página.
-- As anotações do agente e o resumo da conversa ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
-- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas.
+- As anotações do agente, o resumo da conversa e os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
+- Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki, documento ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas.
 
 A wiki e os documentos ficam fora porque uma página poderia pedir ao agente que os procurasse e repetisse na conversa, onde alguém os levaria adiante. Comparar uma página com a wiki pede duas mensagens. Se o uso mostrar que isso pesa, abre-se só para a wiki, com esta tabela na mão.
 
