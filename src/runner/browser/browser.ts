@@ -786,8 +786,11 @@ export class Browser {
 
   #shown(after: Focused): void {
     this.#follow(after);
-    const { others, secret, value } = after;
-    this.#secrets.others(others);
+    const { others, place, secret, value } = after;
+    // One that didn't answer says nothing of them.
+    if (place !== "") {
+      this.#secrets.others(others);
+    }
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }

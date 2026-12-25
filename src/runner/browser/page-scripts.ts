@@ -11,7 +11,7 @@ export const PAGE_LIMITS = {
 } as const;
 
 const { elements } = PAGE_LIMITS;
-const MOST_OTHERS = 10;
+const MOST_OTHERS = 50;
 
 // What can be clicked or filled, numbered, and the text a person reads, inside
 // shadow roots too. What a password field holds never leaves it.

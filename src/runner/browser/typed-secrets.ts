@@ -243,6 +243,10 @@ function keep(kept: Kept, secret: string): void {
   );
 }
 
+// The same words with more of them, or without the last letter.
+const goesOn = (old: string, now: string): boolean =>
+  now.includes(old) || now === old.replace(/.$/su, "");
+
 interface Typing {
   // In the field they are in.
   run: string;
@@ -286,10 +290,13 @@ export class TypedSecrets {
     this.#shown = value;
   }
 
-  // What other password fields of the page hold, whoever wrote it there. Only
-  // the last of it is kept: a page may copy there what is being typed, and each
-  // beginning of it would hide other words.
+  // What other password fields of the page hold now, whoever wrote it there.
+  // What is gone from them is kept, but for what is still being written: a page
+  // may copy there what is typed, and each beginning would hide other words.
   others(values: readonly string[]): void {
+    this.#keepOthers(
+      this.#others.filter((old) => !values.some((now) => goesOn(old, now)))
+    );
     this.#others = values;
   }
 
@@ -301,16 +308,6 @@ export class TypedSecrets {
       keep(this.#typed, run.trim());
       keep(this.#typed, whole.trim());
     }
-    for (const value of this.#others) {
-      keep(this.#byPage, value.trim());
-    }
-    for (const value of this.#byPage.keys()) {
-      if (this.#byPage.size <= MOST_WRITTEN_BY_PAGE) {
-        break;
-      }
-      this.#byPage.delete(value);
-    }
-    this.#others = [];
     this.#ways = this.#ways.map(({ whole }) => ({ run: "", whole }));
     this.#shown = "";
   }
@@ -318,6 +315,8 @@ export class TypedSecrets {
   // They went on to something else.
   done(): void {
     this.moved();
+    this.#keepOthers(this.#others);
+    this.#others = [];
     this.#ways = [NOTHING];
   }
 
@@ -331,6 +330,18 @@ export class TypedSecrets {
       at = to;
     }
     return masked + words.slice(at);
+  }
+
+  #keepOthers(values: readonly string[]): void {
+    for (const value of values) {
+      keep(this.#byPage, value.trim());
+    }
+    for (const value of this.#byPage.keys()) {
+      if (this.#byPage.size <= MOST_WRITTEN_BY_PAGE) {
+        break;
+      }
+      this.#byPage.delete(value);
+    }
   }
 
   #each(change: (so: string) => string, unsure: boolean): void {

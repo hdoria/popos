@@ -316,18 +316,25 @@ describe("what a person typed into a password field", () => {
     expect(secrets.mask("7391, other987later123")).toBe("••••, ••••");
   });
 
-  it.each(["done", "moved"] as const)(
-    "is hidden as the page last wrote it elsewhere, once %s",
-    (left) => {
+  it.each([
+    { how: "they went on", written: [] },
+    { how: "the page took it away", written: [[]] },
+    { how: "the page wrote another", written: [["Birch82", "1"]] },
+  ])(
+    "is hidden as the page last wrote it elsewhere, once $how",
+    ({ written }) => {
       const secrets = new TypedSecrets();
-      for (const written of ["cont", "contato", "contato7Zq"]) {
-        secrets.others([written, " Cedar91 "]);
+      for (const beginning of ["cont", "contato", "contato7", "contato"]) {
+        secrets.others([beginning, " Cedar91 "]);
+        secrets.moved();
       }
-      secrets[left]();
-      secrets.others([]);
+      secrets.others(["contato7Zq", " Cedar91 "]);
+      for (const values of written) {
+        secrets.others(values);
+      }
       secrets.done();
-      expect(secrets.mask("conta contato contato7Zq cedar91")).toBe(
-        "conta contato •••• ••••"
+      expect(secrets.mask("conta contato7 contato7Zq cedar91")).toBe(
+        "conta contato7 •••• ••••"
       );
     }
   );
@@ -786,6 +793,26 @@ describe("the turns of a browser", () => {
 });
 
 describe("what a person types while the page moves on", () => {
+  it("hides no beginning of what the page copies when it once didn't answer", async () => {
+    const copied = ["cont", "conta", "", "contato", "contato7Zq"];
+    let now = "";
+    const { browser } = await pageThat({
+      focused: () =>
+        now === ""
+          ? {}
+          : { others: [now], place: "first", secret: false, value: "" },
+      title: () => "conta contador contato7Zq",
+    });
+    await browser.take(1);
+    for (const value of copied) {
+      now = value;
+      // oxlint-disable-next-line no-await-in-loop -- in the order they are typed
+      await browser.input(1, [{ kind: "text", text: "x" }]);
+    }
+    const view = await browser.handBack(2);
+    expect(view.title).toBe("conta contador ••••");
+  }, 30_000);
+
   it.each([
     { kind: "click", x: 0.5, y: 0.5 },
     { key: "enter", kind: "key" },

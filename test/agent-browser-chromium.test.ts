@@ -501,6 +501,16 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     }
   );
 
+  it("hides one the page wrote before it filled many others", async () => {
+    await open("/many?password=Cedar93suggested");
+    await take();
+    await write("a");
+    await write("b");
+    await handBack();
+    const page = await open("/welcome?password=Cedar93suggested");
+    expect(page.title).toBe("Hi ••••");
+  });
+
   it("hides one the page copies as it is typed, and none of its beginnings", async () => {
     await open("/copy");
     await take();
