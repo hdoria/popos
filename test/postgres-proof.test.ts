@@ -6,9 +6,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkS
 import { homedir, tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openInstallation } from '../src/core/postgres/installation'
 import { loadMigrations } from '../src/core/postgres/migrations'
+import type { Migration } from '../src/core/postgres/migrations'
+import { claimRevocations, personHere, startPostgres } from '../src/server/postgres-mode'
+import type { PostgresDatabase } from '../src/server/postgres-mode'
+import { reconcileRestored } from '../src/server/reconcile'
 import {
   cleanProof,
   connection,
@@ -22,12 +26,14 @@ import {
   prepareProof,
   proofInstallation,
   restartProof,
+  scratchDatabase,
   SECRETS_FILE,
   startInstallation,
   startServer,
   stopServer,
   verifyProof
 } from './helpers/postgres-proof'
+import type { ProofInstallation } from './helpers/postgres-proof'
 
 // A directory that someone already uses: a file of theirs and a .gitignore of their own.
 function occupied(): string {
@@ -41,6 +47,42 @@ function untouched(dir: string): void {
   expect(readdirSync(dir).sort()).toEqual(['.gitignore', 'sentinel.txt'])
   expect(readFileSync(join(dir, 'sentinel.txt'), 'utf8')).toBe('mine')
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('their-rules\n')
+}
+
+// An installation of the proof as the server's settings name it.
+const databaseOf = (installation: ProofInstallation): PostgresDatabase => ({
+  connection: connection(installation, 'app'),
+  installation: { id: installation.identity.id, name: installation.name },
+  migrationConnection: connection(installation, 'admin')
+})
+const keyOf = (installation: ProofInstallation): Uint8Array => Buffer.from(installation.secrets.serverKey, 'base64')
+
+async function failureOf(step: Promise<unknown>): Promise<unknown> {
+  try {
+    await step
+    return 'it did not fail'
+  } catch (error) {
+    return error
+  }
+}
+
+// What nobody catches while `run` goes, kept for it to look at instead of failing the run. The runner's own listeners
+// come back whatever happens.
+async function withoutTheRunner(run: (uncaught: Error[]) => Promise<void>): Promise<void> {
+  const uncaught: Error[] = []
+  const others = process.listeners('uncaughtException')
+  process.removeAllListeners('uncaughtException')
+  process.on('uncaughtException', (error) => {
+    uncaught.push(error)
+  })
+  try {
+    await run(uncaught)
+  } finally {
+    process.removeAllListeners('uncaughtException')
+    for (const other of others) {
+      process.on('uncaughtException', other)
+    }
+  }
 }
 
 // Creating a symbolic link on Windows needs a privilege CI's runners may not have.
@@ -197,38 +239,106 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('two disposable PostgreSQ
     const [alpha] = loadProof(root)
     const pool = await startInstallation(alpha!)
     const admin = new Pool(connection(alpha!, 'admin'))
-    // Without a listener on the connection in use, its error event is an uncaught exception: the server ends.
-    const uncaught: Error[] = []
-    const others = process.listeners('uncaughtException')
-    process.removeAllListeners('uncaughtException')
-    process.on('uncaughtException', (e) => {
-      uncaught.push(e)
-    })
-    const client = await pool.connect()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      await client.query('BEGIN')
-      const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
-      const told = new Promise<void>((resolve) => {
-        client.once('end', resolve)
-        process.once('uncaughtException', () => {
-          resolve()
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+        let ended = false
+        client.once('end', () => {
+          ended = true
         })
-      })
-      await admin.query('SELECT pg_terminate_backend($1)', [rows[0]!.pid])
-      await told
-      expect(uncaught.map(String)).toStrictEqual([])
-      await expect(client.query('SELECT 1')).rejects.toThrow(/terminat|not queryable/u)
-    } finally {
-      client.release(true)
-      process.removeAllListeners('uncaughtException')
-      for (const other of others) {
-        process.on('uncaughtException', other)
+        await withoutTheRunner(async (uncaught) => {
+          await admin.query('SELECT pg_terminate_backend($1)', [rows[0]!.pid])
+          await expect.poll(() => ended || uncaught.length > 0).toBeTruthy()
+          expect(uncaught.map(String)).toStrictEqual([])
+        })
+        await expect(client.query('SELECT 1')).rejects.toThrow(/not queryable/u)
+      } finally {
+        client.release(true)
       }
+      // Its session ends right after, as another error of the same connection: one line, with the reason.
+      expect(log.mock.calls).toStrictEqual([['[server] lost a connection to PostgreSQL:', '57P01']])
+      const next = await pool.query('SELECT 1 AS n')
+      expect(next.rows).toStrictEqual([{ n: 1 }])
+    } finally {
+      log.mockRestore()
+      await pool.end()
       await admin.end()
     }
-    const next = await pool.query('SELECT 1 AS n')
-    await pool.end()
-    expect(next.rows).toStrictEqual([{ n: 1 }])
+  }, 60_000)
+
+  it('refuses to start, and says why, when its connection is lost while migrating', async () => {
+    const [alpha] = loadProof(root)
+    const admin = new Pool(connection(alpha!, 'admin'))
+    const { pool: scratch, drop } = await scratchDatabase(alpha!, admin)
+    try {
+      const { rows } = await scratch.query<{ name: string }>('SELECT current_database() AS name')
+      const { name } = rows[0]!
+      const migrations = loadMigrations()
+      const start = async (known: Migration[]): Promise<Pool> => {
+        const database = { ...connection(alpha!, 'admin'), database: name }
+        return await startPostgres(
+          { connection: database, installation: { id: 'cut-short', name: 'Cut short' }, migrationConnection: database },
+          { dataDir: root, key: Buffer.alloc(32, 1), migrations: known }
+        )
+      }
+      const slow = { checksum: 'slow', name: 'slow', sql: 'CREATE TABLE half_way (id text); SELECT pg_sleep(60)', version: migrations.length + 1 }
+      const failed = failureOf(start([...migrations, slow]))
+      await expect.poll(async () => {
+        const cut = await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND query = $2', [name, slow.sql])
+        return cut.rowCount
+      }).toBe(1)
+      await expect(failed).resolves.toMatchObject({ message: `The connection to PostgreSQL at 127.0.0.1:${alpha!.port} failed (57P01) while migrating it`, reason: 'connection' })
+
+      // All in one transaction, so nothing of it stayed, and the next start migrates from the beginning.
+      const left = await scratch.query(`SELECT to_regclass('meta.schema_migrations') AS applied, to_regclass('people') AS people`)
+      expect(left.rows).toStrictEqual([{ applied: null, people: null }])
+      const pool = await start(migrations)
+      const applied = await pool.query('SELECT count(*)::int AS n FROM meta.schema_migrations')
+      await pool.end()
+      expect(applied.rows).toStrictEqual([{ n: migrations.length }])
+    } finally {
+      await drop()
+      await admin.end()
+    }
+  }, 60_000)
+
+  // Each step reads a table that someone else holds here, so it's sure to be waiting for it when its session ends.
+  it.each<[doing: string, table: string, step: (alpha: ProofInstallation) => Promise<unknown>]>([
+    ['checking the installation', 'meta.schema_migrations', startInstallation],
+    [
+      'claiming the revocation registry', 'meta.revocation_registry',
+      async (alpha) => await claimRevocations(databaseOf(alpha), keyOf(alpha), defaultRevocations(root))
+    ],
+    ['looking up who the link is for. No link was made', 'people', async (alpha) => await personHere(databaseOf(alpha), '')],
+    [
+      'reconciling the restored installation', 'meta.installation',
+      async (alpha) => await reconcileRestored(databaseOf(alpha), {
+        input: { registry: 'unread', state: { installation: null, migrations: [], tables: {} } },
+        key: keyOf(alpha),
+        migrations: loadMigrations(),
+        revocations: defaultRevocations(root)
+      })
+    ]
+  ])('says why when its connection is lost while %s', async (doing, table, step) => {
+    const [alpha] = loadProof(root)
+    const admin = new Pool(connection(alpha!, 'admin'))
+    const holder = await admin.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`)
+      const failed = failureOf(step(alpha!))
+      await expect.poll(async () => {
+        const cut = await holder.query('SELECT pg_terminate_backend(pid) FROM pg_locks WHERE relation = $1::regclass AND NOT granted', [table])
+        return cut.rowCount
+      }).toBe(1)
+      await expect(failed).resolves.toMatchObject({ message: `The connection to PostgreSQL at 127.0.0.1:${alpha!.port} failed (57P01) while ${doing}`, reason: 'connection' })
+    } finally {
+      holder.release(true)
+      await admin.end()
+    }
   }, 60_000)
 
   it('fails closed while its server is down, without touching the other installation', async () => {

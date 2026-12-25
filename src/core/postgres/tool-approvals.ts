@@ -109,7 +109,7 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
 }
 
 // A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was, or one
-// never made that lost its words (proposal-words.ts): nobody reads it any more.
+// never made, or whose document is gone for good, that lost its words (proposal-words.ts): nobody reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
@@ -230,7 +230,7 @@ async function stillMay(c: PoolClient, row: Row, revision: number): Promise<Aske
 
 interface Made {
   channelId?: string
-  // Who sees the document it saved, and what is kept of the proposal: the name the file has.
+  // Who sees the document it saved, and what is kept of the proposal: the name the file has and which one it is.
   documents?: string[]
   args?: Proposal['args']
   events: ChatDelivery[]
@@ -267,9 +267,9 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
     return { events: [], wiki: changed }
   }
   if (proposal.tool === 'create_document') {
-    const { name, tell } = await by.documents.keep(c, by.asked, by.personal, proposal.args, now)
+    const { document, name, tell } = await by.documents.keep(c, by.asked, by.personal, proposal.args, now)
     await said()
-    return { args: { ...proposal.args, name }, documents: tell, events: [] }
+    return { args: { ...proposal.args, document, name }, documents: tell, events: [] }
   }
   if (proposal.tool === 'create_routine') {
     // The team's history gets the routine's own entry, which leaves the agent out as for any other.

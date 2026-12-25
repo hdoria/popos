@@ -129,7 +129,7 @@ A team folder can ask for approval, as on SQLite. The rules are in `src/core/pos
 
 - `docTrash` sets `trashedAt`. The file stays in its folder and its name is free again there. Trashing it again changes nothing.
 - `docRestore` brings it back, under the next free name if its own was taken meanwhile.
-- `docPurge` deletes a trashed file and its history for good: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
+- `docPurge` deletes a trashed file and its history for good, with the words of [the proposal](postgres-agents.md#a-document) when an agent proposed it: in a personal folder by its person, in a team folder only by an owner or an admin. A file not in the trash gets "Send the file to the trash before deleting it for good.".
 - A trashed file can't be renamed or moved ("This document is in the trash. Restore it before changing it."). It can still be read and downloaded.
 - Trashing and restoring a team file needs a change of its folder.
 - `docHistory` lists `created`, `renamed` (the new name), `moved` (the folder's name), `trashed` and `restored` (the new name, when it changed), `version`, `reverted`, `approved`, `changes-asked` and `made-official`, each with who did it. What happened while a file was someone's personal one stays theirs to read after it goes to the team (`private_to`). A move names the folder only to whoever sees that folder now; anyone else gets an empty detail, so a history never names a folder its reader can't see.
