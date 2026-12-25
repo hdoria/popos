@@ -411,6 +411,39 @@ test("drops what kept the lead from answering once the channel chooses another w
   setAgentAccess(undefined);
 });
 
+test("asks again whether a choice may be tried again when the channel's agents change", async () => {
+  setServed({
+    postgres: { methods: [...METHODS, "agentReplies", "retryAgentReply"] },
+  });
+  setAgentAccess({ manage: false, service: "available" });
+  const failed = {
+    agentId: "leo",
+    conversationId: "ch",
+    createdAt: 1,
+    id: "r1",
+    picked: "choosing",
+    reason: "empty",
+    requestId: "m1",
+    status: "failed",
+  };
+  let left: unknown[] = [failed];
+  rpc.mockImplementation(
+    async (method) =>
+      await Promise.resolve(method === "agentReplies" ? left : undefined)
+  );
+  conversation({ answers: "auto" });
+  await chat();
+  expect(page().innerHTML).toContain("Tentar de novo");
+  left = [{ ...failed, attemptUnavailable: true }];
+  await act(async () => {
+    conversation({ answers: "auto", members: [] });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).not.toContain("Tentar de novo");
+  expect(page().innerHTML).toContain("Marque um agente com @.");
+  setAgentAccess(undefined);
+});
+
 test("says over the field who answers a message without an @", async () => {
   conversation({ answers: "lead", lead: "leo" });
   await expect(chat()).resolves.toContain(
