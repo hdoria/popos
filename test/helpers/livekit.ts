@@ -122,6 +122,9 @@ export class LiveKit {
       await waitFor(
         "LiveKit's start",
         async () => {
+          if (one.running?.exitCode !== null) {
+            throw new Error("It ended by itself");
+          }
           try {
             const res = await fetch(one.url);
             return res.ok;
@@ -132,7 +135,7 @@ export class LiveKit {
         120_000
       );
     } catch (error) {
-      throw new Error(`LiveKit didn't start: ${one.log}`, {
+      throw new Error(`LiveKit didn't start. ${String(error)}\n${one.log}`, {
         cause: error,
       });
     }
