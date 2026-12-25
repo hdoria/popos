@@ -1,0 +1,402 @@
+import { useEffect, useState, type ReactElement } from 'react'
+import { Pressable, ScrollView, Share, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import QRCodeSvg from 'react-native-qrcode-svg'
+import { Refusal, type Store, useStore } from '../app/Store'
+import { INVITE_LIMITS, InviteDraft, type InviteMail, InviteRights, type InviteRole, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../core/Invites'
+import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
+import { L10n, t } from '../ui/L10n'
+import { Confirm, Sheet } from '../ui/Scaffolds'
+import { alpha, body, display, useTheme } from '../ui/Theme'
+import { FormColumn, FormError, FormField, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit'
+import { youCopy } from './YouForms'
+
+// Inviting someone, and the invites no one used yet, as the page does it
+// (src/renderer/src/components/PeopleRoles.tsx). The rules are in core/Invites.ts. (Invites.swift)
+
+/** An invite just made, for the sheet that shows it. Its link lives only there. */
+interface ReadyInvite {
+  readonly link: string
+  readonly name: string
+  readonly email: string
+  readonly mail: InviteMail | null
+}
+
+/** What this person may do about invites, as the server last said it; null until it comes, or while their role changes. */
+export function useInviteRights(): InviteRights | null {
+  const store = useStore()
+  const { people, invitesRevision, me } = store
+  const [rights, setRights] = useState<InviteRights | null>(null)
+  useEffect(() => {
+    let active = true
+    void store.request('myAccess', {}, InviteRights).then(
+      (r) => {
+        if (active) setRights(r)
+      },
+      () => {}, // without an answer, what it said last
+    )
+    return () => {
+      active = false
+    }
+  }, [store, people, invitesRevision])
+  return rights !== null && me !== null && rights.role === me.role ? rights.within(me.limited) : null
+}
+
+/** The new invite's code as a link, or the server's no (Refusal). */
+async function readyInvite(store: Store, method: 'invitePerson' | 'renewInvite', params: Parameters<Store['request']>[1], to: { name: string; email: string }): Promise<ReadyInvite> {
+  const made = await store.request(method, params ?? {}, NewInvite)
+  const link = inviteLink(store.server.origin, made.code)
+  if (link === null) throw new Refusal(t('O servidor não devolveu o convite.'))
+  return { link, mail: made.mail, ...to }
+}
+
+const words = (e: unknown): string => (e instanceof Refusal ? e.why : t('O servidor não devolveu o convite.'))
+
+const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Membro'))
+
+/** Whom an invite is for, what they do and see; made, its link to send. (InviteMaker) */
+export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
+  const store = useStore()
+  const haptics = rememberHaptics()
+  // As it opened: a change of role meanwhile never turns a limited draft into an open invite, the server refuses it.
+  const [rights] = useState(() => new InviteRights({ role: store.me?.role ?? 'member' }))
+  const [draft, setDraft] = useState(() => new InviteDraft())
+  const [emails, setEmails] = useState(false)
+  const [teams, setTeams] = useState<readonly InviteTeam[]>([])
+  const [teamsLost, setTeamsLost] = useState(false)
+  const [tries, setTries] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [ready, setReady] = useState<ReadyInvite | null>(null)
+  const edit = (p: Parameters<InviteDraft['copy']>[0]) => setDraft((d) => d.copy(p))
+
+  // Only a server that sends email answers this: without it the address would go nowhere.
+  useEffect(() => {
+    let active = true
+    void store.request('myEmail').then(
+      () => {
+        if (active) setEmails(true)
+      },
+      () => {},
+    )
+    return () => {
+      active = false
+    }
+  }, [store])
+  useEffect(() => {
+    let active = true
+    setTeamsLost(false)
+    void store.request('teams', {}, InviteTeam.list).then(
+      (list) => {
+        if (active) setTeams(InviteTeam.offered(list))
+      },
+      (e) => {
+        if (active) setTeamsLost(e instanceof Refusal && e.offline)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [store, tries])
+
+  if (ready !== null) return <InviteReady ready={ready} onDismiss={onDismiss} />
+
+  const member = draft.role === 'member'
+  const scoped = member && rights.scopes
+  const here = pickable(store.agents, store.conversations)
+  const stale = scoped && draft.stale(here)
+  const teamGives = teams.some((x) => x.gives && draft.teams.includes(x.id))
+  const nothing = !draft.seesAll && draft.agents.length + draft.channels.length === 0 && !teamGives
+
+  const make = () => {
+    if (busy || stale) return
+    setBusy(true)
+    void readyInvite(store, 'invitePerson', draft.params(rights.scopes), { name: draft.name.trim(), email: draft.email.trim() }).then(
+      (r) => {
+        haptics.success()
+        setReady(r)
+      },
+      (e) => {
+        store.problem = words(e)
+        setBusy(false)
+      },
+    )
+  }
+
+  return (
+    <FormSheet onDismiss={onDismiss} title={t('Convidar alguém')} dirty={draft.dirty} busy={busy} confirm={t('Criar')} confirmEnabled={!stale} onConfirm={make}>
+      <FormColumn>
+        <View style={{ paddingHorizontal: 16, gap: 8 }}>
+          <GroupLabel text={t('Entra como')} style={{ paddingLeft: 4 }} />
+          {rights.roles.map((r) => (
+            <RoleCard
+              key={r}
+              title={roleName(r)}
+              detail={r === 'admin' ? t('Gerencia membros e papéis. Só o dono pode convidar administradores.') : t('Conversa e pede')}
+              on={draft.role === r}
+              pick={() => {
+                haptics.selection()
+                edit({ role: r })
+              }}
+            />
+          ))}
+        </View>
+        <FormSection footer={t('A pessoa confirma o nome ao entrar.')}>
+          <FormField value={draft.name} onValueChange={(v) => edit({ name: v.slice(0, INVITE_LIMITS.name) })} placeholder={t('Nome')} capitalization="words" enabled={!busy} />
+          <FormField value={draft.about} onValueChange={(v) => edit({ about: v.slice(0, INVITE_LIMITS.about) })} placeholder={t('O que a pessoa faz')} enabled={!busy} />
+        </FormSection>
+        {emails ? (
+          <FormSection footer={t('Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.')}>
+            <FormField
+              value={draft.email}
+              onValueChange={(v) => edit({ email: v.slice(0, INVITE_LIMITS.email) })}
+              placeholder={t('E-mail (opcional)')}
+              capitalization="none"
+              autoCorrect={false}
+              keyboardType="email"
+              enabled={!busy}
+            />
+          </FormSection>
+        ) : null}
+        {scoped ? (
+          <>
+            <FormSection
+              header={t('O que a pessoa vê')}
+              footer={[t('Os canais fechados continuam restritos aos participantes.'), nothing ? t('Sem seleção, o membro fica sem acesso a agentes e canais abertos.') : null].filter(Boolean).join(' ')}
+            >
+              <FormToggle title={t('Todos os agentes e canais abertos')} checked={draft.seesAll} onChange={(on) => edit({ seesAll: on })} enabled={!busy} />
+            </FormSection>
+            {stale ? <FormError text={t('A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.')} /> : null}
+            {!draft.seesAll && here.channels.length > 0 ? (
+              <FormSection header={t('Canais')}>
+                {here.channels.map((c) => (
+                  <FormToggle key={c.id} title={`#${c.name}`} checked={draft.channels.includes(c.id)} onChange={() => setDraft((d) => d.flip('channels', c.id))} enabled={!busy} />
+                ))}
+              </FormSection>
+            ) : null}
+            {!draft.seesAll && here.agents.length > 0 ? (
+              <FormSection header={t('Agentes')}>
+                {here.agents.map((a) => (
+                  <FormToggle key={a.id} title={a.name} checked={draft.agents.includes(a.id)} onChange={() => setDraft((d) => d.flip('agents', a.id))} enabled={!busy} />
+                ))}
+              </FormSection>
+            ) : null}
+          </>
+        ) : null}
+        {member && teams.length > 0 ? (
+          <FormSection
+            header={t('Equipes')}
+            footer={!scoped || draft.seesAll ? t('A pessoa já entra nessas equipes. Como vai ver tudo, elas não mudam o que ela vê.') : t('A pessoa já entra nessas equipes e vê também o que elas dão.')}
+          >
+            {teams.map((x) => (
+              <FormToggle key={x.id} title={x.name} checked={draft.teams.includes(x.id)} onChange={() => setDraft((d) => d.flip('teams', x.id))} enabled={!busy} />
+            ))}
+          </FormSection>
+        ) : null}
+        {member && teamsLost ? <LoadFailed retry={() => setTries((n) => n + 1)} /> : null}
+      </FormColumn>
+    </FormSheet>
+  )
+}
+
+function LoadFailed({ retry }: { retry: () => void }) {
+  const T = useTheme()
+  return (
+    <View style={{ paddingHorizontal: 4, gap: 2 }}>
+      <Text style={[body(13), { color: T.danger, textAlign: 'center' }]}>{t('Não deu pra carregar agora.')}</Text>
+      <QuietButton title={t('Tentar de novo')} color={T.actionText} onClick={retry} />
+    </View>
+  )
+}
+
+function RoleCard({ title, detail, on, pick }: { title: string; detail: string; on: boolean; pick: () => void }) {
+  const T = useTheme()
+  return (
+    <Pressable
+      onPress={() => {
+        if (!on) pick()
+      }}
+      accessible
+      accessibilityRole="radio"
+      accessibilityState={{ selected: on, checked: on }}
+      style={{ minHeight: 56, borderRadius: 20, overflow: 'hidden', backgroundColor: on ? T.ink : T.sunk, paddingHorizontal: 14, paddingVertical: 12, gap: 2 }}
+    >
+      <Text style={[body(15, 'bold'), { color: on ? T.onInk : T.text }]}>{title}</Text>
+      <Text style={[body(12), { color: on ? alpha(T.onInk, 0.75) : T.text2 }]}>{detail}</Text>
+    </Pressable>
+  )
+}
+
+/** An invite ready to send: its link, good once, for a week, or a QR code for someone right there. (InviteReady) */
+function InviteReady({ ready, onDismiss }: { ready: ReadyInvite; onDismiss: () => void }) {
+  const T = useTheme()
+  const insets = useSafeAreaInsets()
+  const haptics = rememberHaptics()
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  return (
+    <Sheet onDismiss={onDismiss} cancel={null} confirm={t('Fechar')} onConfirm={onDismiss}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 4, paddingBottom: 16 }}>
+        <Text style={[display(30, 'black'), { color: T.text }]}>{ready.name.length > 0 ? t('Convite pra %@ pronto', ready.name) : t('Convite pronto')}</Text>
+        {ready.mail !== null ? (
+          <Text accessibilityLiveRegion="polite" style={[body(15), { color: ready.mail === 'failed' ? T.danger : T.text2, paddingTop: 8 }]}>
+            {ready.mail === 'failed'
+              ? t('Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para %@. Mande você o link.', ready.email)
+              : t('O convite também vai por e-mail para %@. Se não puder ser enviado, a lista de convites avisa.', ready.email)}
+          </Text>
+        ) : null}
+        <View style={[card(T), { marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 16 }]}>
+          <View accessible accessibilityRole="image" accessibilityLabel={t('QR code do convite')} style={{ width: 112, height: 112, borderRadius: 12, overflow: 'hidden' }}>
+            {QRCode.image(ready.link)}
+          </View>
+          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{t('Do lado? Peça pra pessoa apontar a câmera do celular aqui.')}</Text>
+        </View>
+        <Text style={[body(13), { color: T.text3, paddingTop: 12 }]}>{t('O link só aparece agora. Se perder, gere outro em Pessoas.')}</Text>
+      </ScrollView>
+      <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 22, paddingTop: 8, paddingBottom: 6 + insets.bottom, alignItems: 'center', gap: 4 }}>
+        <BigButton
+          title={t('Mandar o convite')}
+          icon={Icons.IosShare}
+          onClick={() => void Share.share({ message: t('Entre no nosso Tucano por este link (vale uma vez, por 7 dias)') + '\n' + ready.link }).catch(() => {})}
+        />
+        <QuietButton
+          title={copied ? t('Link copiado') : t('Copiar o link')}
+          color={T.text}
+          onClick={() => {
+            youCopy(ready.link)
+            haptics.success()
+            setCopied(true)
+          }}
+        />
+        <Text style={[body(13), { color: T.text3 }]}>{t('Vale por 7 dias, pra uma pessoa.')}</Text>
+      </View>
+    </Sheet>
+  )
+}
+
+/** The invites no one used yet: another link for one, or taking it back. Never their codes. (InvitesCard) */
+export function InvitesCard({ rights }: { rights: InviteRights }) {
+  const store = useStore()
+  const T = useTheme()
+  const { invitesRevision } = store
+  const [list, setList] = useState<readonly OpenInvite[] | null>(null)
+  const [lost, setLost] = useState(false)
+  const [tries, setTries] = useState(0)
+  // Held until the list catches up: another link gives the invite another id, and the old one would cancel nothing.
+  const [held, setHeld] = useState<string | null>(null)
+  const [canceling, setCanceling] = useState<OpenInvite | null>(null)
+  const [ready, setReady] = useState<ReadyInvite | null>(null)
+
+  useEffect(() => {
+    let active = true
+    void store.request('openInvites', {}, OpenInvite.list).then(
+      (l) => {
+        if (!active) return
+        setList(l)
+        setLost(false)
+        setHeld((id) => (l.some((i) => i.id === id) ? id : null))
+      },
+      (e) => {
+        if (!active) return
+        if (!(e instanceof Refusal && e.offline)) setList(null)
+        setLost(true)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [store, invitesRevision, tries])
+
+  const change = (i: OpenInvite, work: () => Promise<void>) => {
+    setHeld(i.id)
+    void work().then(
+      () => setTries((n) => n + 1),
+      (e) => {
+        store.problem = words(e)
+        setHeld(null)
+      },
+    )
+  }
+  const day = (ms: number) => new Date(ms).toLocaleDateString(L10n.locale, { day: 'numeric', month: 'short' })
+  const line = (i: OpenInvite): string => {
+    const by = store.people.find((p) => p.id === i.createdBy)?.name
+    return [
+      roleName(i.role),
+      i.email,
+      t('criado em %@', day(i.createdAt)),
+      i.expired ? null : t('vale até %@', day(i.expiresAt)),
+      by !== undefined ? t('por %@', by) : null,
+      i.teams.length > 0 ? t('Equipes: %@', i.teams.join(', ')) : null,
+      i.expired || i.mail === null || i.mail === 'failed' ? null : i.mail === 'sent' ? t('E-mail enviado') : t('Enviando o e-mail'),
+    ].filter(Boolean).join(' · ')
+  }
+
+  return (
+    <>
+      <GroupLabel text={t('Convites')} style={{ paddingTop: 14 }} />
+      <View style={[card(T), { gap: 14 }]}>
+        {list === null && !lost ? <Text style={[body(15), { color: T.text3 }]}>{t('Carregando…')}</Text> : null}
+        {list?.length === 0 ? <Text style={[body(15), { color: T.text3 }]}>{t('Nenhum convite pendente.')}</Text> : null}
+        {list?.map((i) => (
+          <View key={i.id} style={{ gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{[title(i), i.about.trim()].filter(Boolean).join(' · ')}</Text>
+              {i.expired ? <Pill text={t('Vencido')} color={T.warn} /> : i.mail === 'failed' ? <Pill text={t('O e-mail não foi enviado')} color={T.warn} /> : null}
+            </View>
+            <Text style={[body(13), { color: T.text3 }]}>{line(i)}</Text>
+            {rights.handles(i) ? (
+              <View style={{ gap: 8 }}>
+                {rights.renews(i) ? (
+                  <SoftButton
+                    title={t('Gerar outro link')}
+                    enabled={held !== i.id}
+                    onClick={() => change(i, async () => setReady(await readyInvite(store, 'renewInvite', { id: i.id }, { name: i.name?.trim() ?? '', email: i.email ?? '' })))}
+                  />
+                ) : null}
+                <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={held !== i.id} onClick={() => setCanceling(i)} />
+              </View>
+            ) : null}
+          </View>
+        ))}
+        {lost ? <LoadFailed retry={() => setTries((n) => n + 1)} /> : null}
+      </View>
+      {canceling !== null ? (
+        <Confirm
+          title={named(canceling) !== null ? t('Cancelar o convite pra %@?', named(canceling)) : t('Cancelar este convite?')}
+          message={t('O link para de funcionar. Dá pra convidar de novo quando quiser.')}
+          action={t('Cancelar convite')}
+          cancel={t('Voltar')}
+          destructive
+          onDismiss={() => setCanceling(null)}
+          onConfirm={() => {
+            const i = canceling
+            change(i, async () => {
+              await store.request('revokeInvite', { id: i.id })
+            })
+          }}
+        />
+      ) : null}
+      {ready !== null ? <InviteReady ready={ready} onDismiss={() => setReady(null)} /> : null}
+    </>
+  )
+}
+
+const named = (i: OpenInvite): string | null => i.name?.trim() || i.about.trim() || null
+
+const title = (i: OpenInvite): string => i.name?.trim() || (i.role === 'admin' ? t('Convite de admin') : t('Convite de membro'))
+
+/** A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too. (QRCode) */
+const QRCode = {
+  INK: '#1d1a16',
+  PAPER: '#fffdf9',
+
+  /** The code of this text, `size` across (one module of margin), or null when it can't be made. */
+  image(text: string, size = 112): ReactElement | null {
+    if (text.length === 0) return null
+    return <QRCodeSvg value={text} size={size} color={QRCode.INK} backgroundColor={QRCode.PAPER} ecl="M" quietZone={Math.max(1, Math.round(size / 35))} />
+  },
+}
