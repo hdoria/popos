@@ -593,6 +593,11 @@ describe("what to look at before sharing", () => {
           "Token do painel: a1b2c3",
           "Veritabanı şifresi: mavi kuş",
           "SENHA_DO_BANCO=tucano",
+          "**Senha do cofre**: tucano",
+          "The password for the Wi-Fi is: blue bird",
+          "Şifreniz: mavi kuş",
+          "Client secret: blue bird",
+          '"senha": "tucano azul"',
         ].join("\n")
       )
     ).toStrictEqual([
@@ -602,6 +607,11 @@ describe("what to look at before sharing", () => {
       ["secret", "Token do painel: ••••"],
       ["secret", "Veritabanı şifresi: ••••"],
       ["secret", "SENHA_DO_BANCO=••••"],
+      ["secret", "**Senha do cofre**: ••••"],
+      ["secret", "The password for the Wi-Fi is: ••••"],
+      ["secret", "Şifreniz: ••••"],
+      ["secret", "Client secret: ••••"],
+      ["secret", '"senha": ••••'],
     ]);
   });
 
@@ -623,6 +633,92 @@ describe("what to look at before sharing", () => {
       ["secret", "Senha do banco: ••••"],
       ["secret", "**Password:** ••••"],
       ["secret", "Senha do Wi-Fi: ••••"],
+    ]);
+  });
+
+  it.each(["\r\n", "\r", "\u2028", "\u2029"])(
+    "shows none of a password when a line ends in %j",
+    (end) => {
+      const found = [["secret", "senha: ••••"]];
+      const people = ["Caio Lima"];
+      for (const password of ["912345678", "Caio", "vendas@example.com"]) {
+        expect(kinds(`senha: ${password}${end}fim`, people)).toStrictEqual(
+          found
+        );
+        expect(kinds(`senha:${end}${password}${end}fim`, people)).toStrictEqual(
+          found
+        );
+      }
+    }
+  );
+
+  it.each([
+    "Senha:\n```\nCaio 912345678\n```",
+    "Senha:\n```text\nCaio 912345678\n```",
+    "Senha:\n\n---\n\n- Caio 912345678",
+    "Senha: Caio! 912345678",
+  ])("shows none of the password of %j", (text) => {
+    expect(kinds(text, ["Caio Lima"])).toStrictEqual([
+      ["secret", "Senha: ••••"],
+    ]);
+  });
+
+  it("never shows a password that the sentence says before the sign", () => {
+    expect(
+      kinds(
+        [
+          "A senha do Wi-Fi é tucano123 (rede: Loja)",
+          "The password is tucano123, network: Shop",
+          "La clave es tucano azul, usuario: ana",
+          "Şifre tucano123, kullanıcı: ana",
+        ].join("\n")
+      )
+    ).toStrictEqual([]);
+  });
+
+  it("still finds an address that a sentence about a password gives", () => {
+    expect(
+      kinds(
+        [
+          "Para trocar a senha: escreva a suporte@example.com ou veja https://example.com/senha",
+          "Troca de senha no app: https://example.com/app",
+          "When someone forgets their password:",
+          "- Send them to https://example.com/reset",
+          "See https://example.com/?access_token=abc and write to help@example.com",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Para trocar a senha: ••••"],
+      ["secret", "Troca de senha no app: ••••"],
+      [
+        "secret",
+        "See https://example.com/?access_token=•••• and write to help@example.com",
+      ],
+      ["email", "suporte@example.com"],
+      ["email", "help@example.com"],
+      ["link", "https://example.com/senha"],
+      ["link", "https://example.com/app"],
+      ["link", "https://example.com/reset"],
+      ["link", "https://example.com/?access_token=••••"],
+    ]);
+  });
+
+  it("doesn't take the title of a list, nor a count, for a password", () => {
+    expect(
+      kinds(
+        [
+          "**Pontos-chave:**",
+          "- Atender Caio em https://example.com",
+          "Palavras-chave: vendas, entrega",
+          "Puntos clave: ventas",
+          "Token budget: keep it short",
+          "Tokens per answer: 400",
+        ].join("\n"),
+        ["Caio Lima"]
+      )
+    ).toStrictEqual([
+      ["link", "https://example.com"],
+      ["person", "Caio"],
     ]);
   });
 
@@ -711,6 +807,13 @@ describe("what to look at before sharing", () => {
       "senha: a. ",
       "senha:\n",
       "https://hooks.slack.com/",
+      "senha do ",
+      "senha_",
+      "token of ",
+      "senha (a ",
+      "senha:\n- ",
+      "senha:**",
+      "a-",
     ]) {
       findingsIn(
         [
