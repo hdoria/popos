@@ -70,8 +70,9 @@ export class LiveKit {
         logging: { level: "info" },
         port,
         room: { auto_create: false },
-        // Over loopback alone: a machine's other networks come and go, with the
-        // containers of other tests among them.
+        // The browser is told to reach it at 127.0.0.1, where it doesn't listen by
+        // itself: a call would work only once LiveKit reached the browser, over
+        // whatever networks the machine has then, Docker's among them.
         rtc: {
           enable_loopback_candidate: true,
           ips: { includes: ["127.0.0.1/32"] },
