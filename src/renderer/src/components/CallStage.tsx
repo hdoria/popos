@@ -58,10 +58,27 @@ const Picture = ({
   );
 };
 
+// In the call, and not in its media: coming in, until it takes too long.
+const COMING_MS = 10_000;
+const Missing = (): ReactNode => {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLate(true);
+    }, COMING_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return late ? L("ui.calls.noLine") : L("ui.calls.connecting");
+};
+
 const Person = ({
+  line,
   person,
   seat,
 }: {
+  line: Mine["line"];
   person: CallPerson;
   seat: Seat | undefined;
 }): ReactNode => {
@@ -73,6 +90,8 @@ const Person = ({
     label = L("ui.calls.ringing", { name });
   }
   const muted = seat?.muted === true;
+  // While this page has no line of its own, it knows nothing of theirs.
+  const missing = line === "on" && "joinedAt" in person && seat === undefined;
   return (
     <li className={`call-seat ${seat?.speaking === true ? "is-speaking" : ""}`}>
       {seat?.picture ? (
@@ -86,6 +105,11 @@ const Person = ({
         {muted && <Icon name="micOff" size={13} />}
         {muted && <span className="sr-only">{L("ui.calls.muted")}</span>}
         <span className="call-seat__words">{label}</span>
+        {(missing || seat?.unheard === true) && (
+          <span className="call-seat__state">
+            {missing ? <Missing /> : L("ui.calls.unheard")}
+          </span>
+        )}
       </span>
     </li>
   );
@@ -273,6 +297,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
           {people.map((person) => (
             <Person
               key={person.id}
+              line={line}
               person={person}
               seat={seats.get(person.id)}
             />

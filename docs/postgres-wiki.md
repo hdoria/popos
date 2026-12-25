@@ -14,7 +14,7 @@ On an installation whose data lives in PostgreSQL, the wiki is one set of linked
 | `wikiHistory({ title })` | The last 100 versions of a page, newest first, including renames and deletion. |
 | `wikiRestore({ id, expectedHash? })` | Puts an earlier version's text back as a new edit. |
 
-See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033 and 0050. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. The permission grants no access to source files. Anyone on the team can import the text of a public HTTP or HTTPS page as a source. The server leaves held pages, directory selection, Obsidian import and Git out of its method list.
+See [sources](postgres-wiki-sources.md), [change proposals](postgres-wiki-changes.md) and [review](postgres-wiki-review.md) for migrations 0030 through 0033 and 0050. A manager can enable [wiki reading](postgres-agents.md#reading-the-wiki-and-documents) for an agent. Agents with this permission can read pages, including approved edits based on a document. They can also [propose a page](postgres-agents.md#a-page-of-the-wiki), new or changed, which is saved only when the person who asked approves it. The permission grants no access to source files. Anyone on the team can import the text of a public HTTP or HTTPS page as a source. The server leaves held pages, directory selection, Obsidian import and Git out of its method list.
 
 ## An edit suggested from a source
 

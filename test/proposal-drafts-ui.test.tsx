@@ -1,6 +1,7 @@
-// The page keeps what was written over a proposal while it reloads, and forgets
-// it once this device is signed out (src/renderer/src/App.tsx and
-// signed-out.ts). What is kept, and for whom, is test/proposal-drafts.test.ts.
+// The page keeps what was written over a proposal, and in the message field,
+// while it reloads, and forgets both once this device is signed out
+// (src/renderer/src/App.tsx and signed-out.ts). What is kept, and for whom, is
+// test/proposal-drafts.test.ts and test/message-retry-identity.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -13,6 +14,7 @@ const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
 const KEY = "tucano-proposal-drafts";
+const MESSAGES = "tucano-drafts";
 const tab = new Map<string, string>();
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
@@ -83,6 +85,8 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("../src/renderer/src/App");
+const { composerDraft, setComposerDraft } =
+  await import("../src/renderer/src/composer-drafts");
 const { keepProposalDraft, proposalDraft } =
   await import("../src/renderer/src/proposal-drafts");
 const { closeWithAccess } = await import("../src/renderer/src/signed-out");
@@ -123,8 +127,12 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   // Read, and out of the tab, as soon as the page knows who it is.
   expect(tab.get(KEY)).toBeUndefined();
   keepProposalDraft("p1", { words: { title: "Call Ana" } });
+  await settle(() => {
+    setComposerDraft("general", "On my way");
+  });
   hear("tucano:reloading");
   expect(tab.get(KEY)).toContain("Call Ana");
+  expect(tab.get(MESSAGES)).toContain("On my way");
   // Written after the line dropped, before the page went.
   keepProposalDraft("p1", { words: { title: "Call Bia" } });
   hear("pagehide");
@@ -133,7 +141,13 @@ test("keeps them for a reload, and drops them when this device is signed out", a
     hear("tucano:signed-out");
   });
   expect(proposalDraft("p1")).toStrictEqual({});
-  // The page still goes, and leaves nothing.
+  expect(composerDraft("general")).toBe("");
+  // The page still goes, and leaves nothing, also of what was typed meanwhile.
+  keepProposalDraft("p1", { typed: { title: "Call Caio" } });
+  await settle(() => {
+    setComposerDraft("general", "Almost there");
+  });
   hear("pagehide");
   expect(tab.get(KEY)).toBeUndefined();
+  expect(tab.get(MESSAGES)).toBeUndefined();
 });

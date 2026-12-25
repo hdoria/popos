@@ -178,6 +178,31 @@ describe('the drafts of each account', () => {
     expect(ids[1]).toBe(ids[0])
   })
 
+  it('leaves nothing in the tab once this device is signed out, and keeps again after they sign in', async () => {
+    you = 'fabio'
+    vi.resetModules()
+    const out = await import('../src/renderer/src/composer-drafts')
+    out.setComposerDraft('room', 'antes de sair')
+    out.keepForReload()
+    out.forgetComposerDrafts()
+    expect(out.composerDraft('room')).toBe('')
+    expect(sessionStorage.getItem('tucano-drafts')).toBeNull()
+    // Typed before the page went.
+    out.setComposerDraft('room', 'depois de sair')
+    out.keepForReload()
+    expect(sessionStorage.getItem('tucano-drafts')).toBeNull()
+
+    // Another page of the same tab.
+    vi.resetModules()
+    const back = await import('../src/renderer/src/composer-drafts')
+    expect(back.composerDraft('room')).toBe('')
+    back.setComposerDraft('room', 'de volta')
+    back.keepForReload()
+    vi.resetModules()
+    const next = await import('../src/renderer/src/composer-drafts')
+    expect(next.composerDraft('room')).toBe('de volta')
+  })
+
   // The server refuses the same id without the leave the first send carried, and the draft would keep asking with it.
   it('after a reload, gives a new id to a send that no longer carries the leave to read personal documents', async () => {
     you = 'elisa'

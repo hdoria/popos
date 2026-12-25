@@ -123,7 +123,7 @@ class Link {
     }));
     const res = await this.call(
       "runner/next",
-      JSON.stringify({ boxes }),
+      JSON.stringify({ boxes, hold: [...this.hold] }),
       WIRE.waitMs + 10_000
     );
     const next = res.ok ? nextOf(await res.json()) : undefined;

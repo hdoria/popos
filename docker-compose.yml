@@ -5,6 +5,8 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    # The server takes up to 20 seconds to drain and release its database lock.
+    stop_grace_period: 30s
     ports:
       - '127.0.0.1:7337:7337'
     volumes:
