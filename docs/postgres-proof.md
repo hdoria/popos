@@ -19,6 +19,8 @@ To move to another version, change `POSTGRES_VERSION` and `POSTGRES_IMAGE` in `t
 - Node.js 24 and `npm ci` at the repository root.
 - A running Docker engine. The proof uses the engine selected by your Docker environment, such as `DOCKER_CONTEXT` or `DOCKER_HOST`.
 
+Preparing fails with "Docker isn't forwarding the port" when PostgreSQL runs in its container but `127.0.0.1` refuses connections. On a Mac, that is Docker's virtual machine, not the proof. Restart that machine, or select another engine. A remote engine fails the same way, because its ports are open on the other host.
+
 The proof installs nothing on the machine. It needs no credentials from outside: it generates its own and keeps them in its directory.
 
 ## Commands

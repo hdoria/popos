@@ -37949,10 +37949,10 @@
       "count": 1
     },
     "no-promise-executor-return": {
-      "count": 4
+      "count": 3
     },
     "no-shadow": {
-      "count": 4
+      "count": 3
     },
     "no-unused-vars": {
       "count": 1
@@ -37997,7 +37997,7 @@
       "count": 4
     },
     "typescript/strict-void-return": {
-      "count": 5
+      "count": 4
     },
     "unicorn/import-style": {
       "count": 1
