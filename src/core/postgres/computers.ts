@@ -30,6 +30,7 @@ import { agentsPaused } from "./agent-pause";
 import { activeAgent, presentPerson } from "./agents";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { OneEachError } from "./one-each-error";
 import { CODE, Computer } from "./open-computer";
 import type { Permit } from "./open-computer";
 import { SaidRefusal } from "./said-refusal";
@@ -129,6 +130,9 @@ const newRunnerKey = (): string =>
 export class PostgresComputers {
   private readonly o: ComputersOptions;
   private readonly pool: Pool;
+  // What each person has open, until it is closed. It may have ended on its
+  // runner before that.
+  private readonly theirs = new Map<string, Computer | "opening">();
 
   constructor(pool: Pool, o: ComputersOptions) {
     this.pool = pool;
@@ -338,11 +342,49 @@ export class PostgresComputers {
       : [];
   }
 
-  // On whichever runner has room. Whoever opens it closes it, and signal does
-  // too. permit: what else has to hold at each step.
+  // One at a time for each person, so that no one takes them all with a few
+  // answers. Whoever opens it closes it, and signal does too. permit: what else
+  // has to hold at each step.
   async open(
     who: ComputerUser,
     o: { permit?: Permit; signal?: AbortSignal } = {}
+  ): Promise<Computer> {
+    const theirs = this.theirs.get(who.personId);
+    if (theirs === "opening" || theirs?.isOpen === true) {
+      throw new OneEachError();
+    }
+    this.theirs.set(who.personId, "opening");
+    try {
+      const computer = await this.openAnywhere(who, {
+        ...o,
+        closed: (ended) => {
+          // Another may be open by now, if this one ended on its runner first.
+          if (this.theirs.get(who.personId) === ended) {
+            this.theirs.delete(who.personId);
+          }
+        },
+      });
+      // Closed meanwhile, there is nothing to hold.
+      if (computer.isOpen) {
+        this.theirs.set(who.personId, computer);
+      } else {
+        this.theirs.delete(who.personId);
+      }
+      return computer;
+    } catch (error) {
+      this.theirs.delete(who.personId);
+      throw error;
+    }
+  }
+
+  // On whichever runner has room.
+  private async openAnywhere(
+    who: ComputerUser,
+    o: {
+      closed: (computer: Computer) => void;
+      permit?: Permit;
+      signal?: AbortSignal;
+    }
   ): Promise<Computer> {
     const { runners } = this.o;
     let last = new JobError(runners.without(CODE));
@@ -352,7 +394,7 @@ export class PostgresComputers {
         line,
         async (c) =>
           (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
-        o.signal
+        o
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
@@ -375,10 +417,17 @@ export class PostgresComputers {
     runner: string,
     line: RunnerLine,
     permit: Permit,
-    signal?: AbortSignal
+    o: { closed?: (computer: Computer) => void; signal?: AbortSignal } = {}
   ): Computer {
-    const env = randomUUID();
-    return new Computer({ env, line, permit, pool: this.pool, runner, signal });
+    return new Computer({
+      closed: o.closed,
+      env: randomUUID(),
+      line,
+      permit,
+      pool: this.pool,
+      runner,
+      signal: o.signal,
+    });
   }
 
   private async used(

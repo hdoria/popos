@@ -126,6 +126,12 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(serviceCard()?.textContent).toContain('create_issue')
     expect(serviceCard()?.textContent).toContain('Tracker')
     expect(serviceCard()?.querySelectorAll('button')).toHaveLength(2)
+    const afterCode = L('ui.toolApprovals.serviceAfterCode')
+    expect(serviceCard()?.textContent).not.toContain(afterCode)
+    act(() => {
+      agentNews({ conversationId: 'dm', replies: [reply({ ...call, ranCode: true })], type: 'agent_replies' })
+    })
+    expect(serviceCard()?.textContent).toContain(afterCode)
     // Read out by a screen reader only if it was there, empty, before the words came.
     const region = serviceCard()?.querySelector('[role="status"]')
     expect(region?.textContent).toBe('')

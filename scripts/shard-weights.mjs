@@ -4,7 +4,7 @@
 // machine of a pull request takes much longer than the others (a new heavy test file, or tests that moved).
 //
 //   node scripts/shard-weights.mjs            the last runs that passed on main
-//   node scripts/shard-weights.mjs 45520079143   that run, of either workflow; the other's times stay
+//   node scripts/shard-weights.mjs 45520079143   that run, of any of the workflows; the others' times stay
 //
 // Needs the GitHub CLI (gh), signed in, new enough to know --allow-escape-sequences.
 import { execFileSync } from 'node:child_process'
@@ -26,7 +26,7 @@ const LISTS = [
 const LEAST_SECONDS = 1
 
 const lastOf = (workflow) => gh('run', 'list', `--workflow=${workflow}`, '--branch=main', '--status=success', '--limit=1', '--json=databaseId', '--jq=.[].databaseId').trim()
-const runs = (process.argv.length > 2 ? process.argv.slice(2) : [lastOf('ci.yml'), lastOf('postgres-proof.yml')]).filter((run) => run !== '')
+const runs = (process.argv.length > 2 ? process.argv.slice(2) : [lastOf('ci.yml'), lastOf('postgres-proof.yml'), lastOf('confined.yml')]).filter((run) => run !== '')
 if (runs.length === 0) {
   throw new Error('no run to read')
 }
