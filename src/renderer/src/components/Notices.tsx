@@ -7,7 +7,7 @@ import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
 import { dayLabel, midnight } from '../approval-history'
 import { plainText } from '../plain'
-import { serves } from '../served'
+import { onPostgres, serves } from '../served'
 import { readSession, writeSession } from '../session'
 import { agentById, amAdmin, canSaveArtifact, conversationTitle, navigate, openPanel, openThread, saveArtifact, saveLabel, useStore, type State } from '../store'
 import { used } from '../usage'
@@ -75,14 +75,15 @@ export function waitingRows(s: State): Waiting[] {
   ].sort((a, b) => b.at - a.at)
 }
 
-// On PostgreSQL a message carries no run: it is only written once the answer is ready, so it is done.
+// On PostgreSQL a message carries no run: it is only written once the answer is ready, so it is done. On the SQLite
+// core one without a run is no reply: the Tuca's greeting.
 const statusOf = (m: Message): RunStatus => m.run?.status ?? 'done'
 const stateOf = (m: Message): News['state'] => (statusOf(m) === 'working' ? 'working' : FAILED.includes(statusOf(m)) ? 'failed' : 'done')
 const timeOf = (m: Message): number => (statusOf(m) === 'working' ? m.at : (m.run?.endedAt ?? m.at))
 // Written first, without being asked (src/core/reach.ts), to whoever is looking: not a reply.
 const forMe = (s: State, m: Message): boolean => !!m.run?.reach && (!m.run.by || m.run.by === s.you)
 // A question still open is over the list, with what waits.
-const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !s.inbox.questions.some((q) => q.id === m.id)
+const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && (m.run !== undefined || onPostgres()) && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !s.inbox.questions.some((q) => q.id === m.id)
 // `seen`: when the list was last open. New is what came after it in a conversation still unread, so a reply
 // read as it arrived isn't announced again.
 const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && statusOf(m) !== 'working' && timeOf(m) > seen

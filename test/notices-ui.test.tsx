@@ -30,6 +30,7 @@ vi.mock('../src/renderer/src/store', async (original) => {
 })
 const { getState, navigate, openPanel, openThread, saveArtifact } = await import('../src/renderer/src/store')
 const { scopeSession, readSession } = await import('../src/renderer/src/session')
+const { setServed } = await import('../src/renderer/src/served')
 const { createRoot } = await import('react-dom/client')
 const { hasNews, newsRows, NoticesButton, waitingRows } = await import('../src/renderer/src/components/Notices')
 
@@ -80,6 +81,7 @@ beforeEach(() => {
   kept.clear()
   scopeSession('loja', 'ana')
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  setServed({})
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -120,6 +122,9 @@ describe('what the agents did', () => {
       artifacts: [],
       inbox: { approvals: [], questions: [{ id: 'pergunta', conversationId: 'nina-dm', agentId: 'nina', text: 'Qual?', askedTo: 'ana', requestedBy: 'ana', state: 'open', createdAt: NOW - H, deadlineAt: NOW + H }] }
     })
+    // On the SQLite core it is the Tuca's greeting, not a reply.
+    expect([newsRows(s, 0, 30).rows, hasNews(s, 0)]).toStrictEqual([[], false])
+    setServed({ postgres: { methods: ['snapshot'] } })
     expect(newsRows(s, 0, 30).rows).toMatchObject([{ key: 'pronta', what: 'respondeu', text: 'pronta pronto', at: NOW - H, state: 'done', fresh: true }])
     expect([hasNews(s, NOW - 2 * H), hasNews(s, NOW)]).toStrictEqual([true, false])
   })
