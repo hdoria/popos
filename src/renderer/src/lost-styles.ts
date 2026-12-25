@@ -14,12 +14,17 @@ const askAgain = (lost: HTMLLinkElement): void => {
   }, AGAIN_MS);
 };
 
-// The browser refuses to read the rules of one that didn't come.
-const arrived = ({ sheet }: HTMLLinkElement): boolean => {
-  try {
-    return sheet !== null && sheet.cssRules.length > 0;
-  } catch {
+// One still on its way has no sheet yet: Safari runs the app before it comes,
+// and the listener below hears if it is lost. One that was lost has a sheet
+// with no rules, which some browsers refuse to read.
+const wasLost = ({ sheet }: HTMLLinkElement): boolean => {
+  if (sheet === null) {
     return false;
+  }
+  try {
+    return sheet.cssRules.length === 0;
+  } catch {
+    return true;
   }
 };
 
@@ -28,7 +33,7 @@ export const askLostStylesAgain = (): void => {
   for (const link of document.querySelectorAll<HTMLLinkElement>(
     'link[rel="stylesheet"]'
   )) {
-    if (!arrived(link)) {
+    if (wasLost(link)) {
       askAgain(link);
     }
   }
