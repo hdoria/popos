@@ -1838,6 +1838,122 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("ends at once what an agent taken out of the channel was answering there, and nothing else", async () => {
+      const busy = await serve(6);
+      try {
+        const boss = await pageOf(owner, busy.at);
+        const caio = await pageOf(admin, busy.at);
+        const [gone, stays] = [await make(boss), await make(boss)];
+        const id = await room(boss, [stays, gone], "auto");
+        const other = await room(boss, [gone], "auto");
+        const before = line.calls;
+        Object.assign(line, { asked: "", choice: pick(gone), slow: true });
+        await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+        await waitFor("the answer", () => line.asked !== "");
+        // An @ calls an agent from outside the channel too.
+        for (const [conversationId, text] of [
+          [id, `@${gone.handle} e o frete?`],
+          [id, `@${stays.handle} e o troco?`],
+          [other, `@${gone.handle} e ali?`],
+        ]) {
+          await caio.call("sendMessage", { conversationId, text });
+        }
+        await waitFor("what was asked", () => line.calls === before + 5);
+        const members = async (...agents: Agent[]): Promise<void> => {
+          await boss.call("setChannelMembers", {
+            agentIds: agents.map((a) => a.id),
+            id,
+          });
+        };
+        const heard = boss.events().length;
+        await members(stays);
+        // Before the AI says anything, and nobody waits for what it says.
+        await waitFor("the end of its call", () => line.cut);
+        const [first, ...rest] = await replies(id);
+        expect(first).toMatchObject({
+          picked: "choosing",
+          picked_why: null,
+          reason: "interrupted",
+          status: "failed",
+        });
+        for (const reply of [...rest, ...(await replies(other))]) {
+          expect(reply).toMatchObject({ picked: null, status: "running" });
+        }
+        await waitFor("the news", () =>
+          boss
+            .events()
+            .slice(heard)
+            .some((e) => e.type === "agent_replies")
+        );
+        const [last] = await views(boss, id);
+        expect(last).toMatchObject({ picked: "choosing", status: "failed" });
+        expect(last).not.toHaveProperty("attemptUnavailable");
+        // Back in the channel, it doesn't pick up what was ended.
+        await members(stays, gone);
+        line.slow = false;
+        await busy.served.replies.idle();
+        const spoke = await said(id);
+        expect(spoke.map((m) => m.picked)).toStrictEqual([null, null]);
+        expect(spoke.map((m) => m.author_id).toSorted()).toStrictEqual(
+          [gone.id, stays.id].toSorted()
+        );
+        await expect(said(other)).resolves.toMatchObject([
+          { author_id: gone.id, picked: null },
+        ]);
+        await boss.call("retryAgentReply", { id: last?.id });
+        await busy.served.replies.idle();
+        await expect(said(id)).resolves.toHaveLength(3);
+      } finally {
+        line.slow = false;
+        await busy.served.stop();
+        busy.server.closeAllConnections();
+        busy.server.close();
+      }
+    });
+
+    it("ends without a word a lead's reading, or the rest of an answer, once that agent is out of the channel", async () => {
+      const boss = await pageOf(owner);
+      const [begun, lead] = [await make(boss), await make(boss)];
+      const revoked = { reason: "revoked", status: "refused" };
+      const out = async (id: string): Promise<void> => {
+        await boss.call("setChannelMembers", { agentIds: [], id });
+        await waitFor("the end of its call", () => line.cut);
+      };
+
+      // What it is reading, and what waits for it to read.
+      let id = await room(boss, [lead]);
+      Object.assign(line, { asked: "", slow: true });
+      for (const text of ["com o serviço", "na fila"]) {
+        await boss.call("sendMessage", { conversationId: id, text });
+      }
+      await waitFor("the lead", () => line.asked !== "");
+      await out(id);
+      await expect(replies(id)).resolves.toMatchObject([revoked, revoked]);
+      await expect(views(boss, id)).resolves.toStrictEqual([]);
+      line.slow = false;
+      await settle();
+
+      // Part of its answer is in the channel: no other agent goes on from there.
+      id = await room(boss, [begun], "auto");
+      await say(boss, id, "Conta tudo?");
+      await sql.query(
+        "UPDATE agent_replies SET truncated = true WHERE conversation_id = $1",
+        [id]
+      );
+      const [cut] = await views(boss, id);
+      Object.assign(line, { asked: "", slow: true });
+      await boss.call("continueAgentReply", { id: cut?.id });
+      await waitFor("the rest", () => line.asked !== "");
+      await out(id);
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "auto", status: "done" },
+        { ...revoked, picked: "auto" },
+      ]);
+      line.slow = false;
+      await settle();
+      await expect(said(id)).resolves.toHaveLength(1);
+    });
+
     it("leaves out an agent in test, and calls nobody when the AI names it", async () => {
       const boss = await pageOf(owner);
       const [first, second, testing] = [
