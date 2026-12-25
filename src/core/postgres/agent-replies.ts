@@ -120,7 +120,7 @@ import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
-import { asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
+import { askedIn, asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { readStep, ReplySteps, serviceStep } from './reply-steps'
 import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -182,7 +182,7 @@ interface Reading {
   outcomes?: Map<string, string>
   // The last round's calls, with what became of each but the team's own knowledge, read with the round that follows.
   next?: Round
-  // It asked for several things that go alone and was told so, once.
+  // It asked only for what goes alone or makes no sense, and was told so, once.
   turned?: true
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
@@ -850,7 +850,7 @@ export class AgentReplies implements ChatAgents {
       // and nobody waits for a routine's.
       const draft = untouched && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
-      return { response, draft, offered, asks, dm, reads, services: services.tools, connected: services.names, files }
+      return { response, draft, tools, offered, asks, dm, reads, services: services.tools, connected: services.names, files }
     })
   }
 
@@ -1029,7 +1029,7 @@ export class AgentReplies implements ChatAgents {
   private async look(row: ReplyRow, call: AbortController, state: Reading, round: Round, { connected, dm }: { connected: readonly string[]; dm: boolean }): Promise<boolean> {
     const [first] = madeIn(round)
     if (first?.ask === undefined) {
-      // All of it goes alone, and it was told so before, or nobody is left to hear it.
+      // All of it goes alone or makes no sense, and it was told so before, or nobody is left to hear it.
       if (state.turned || state.last) {
         await this.fail(row, 'incomplete')
         return false
@@ -1106,13 +1106,16 @@ export class AgentReplies implements ChatAgents {
         ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.looked.length, services: dispatched.services })
         : undefined
       if (receipt) {
-        // Valid arguments, whether or not the answer can go on with them.
-        const asked = round ? madeIn(round).length > 0
-          : calls !== undefined && (readCall(calls, dispatched.reads) ?? serviceCall(calls, dispatched.services)) !== undefined
-        const invalid = receipt.tool && !asked && !proposal && !question && !file
+        // Valid arguments, each on its own, whether or not the answer can go on with them.
+        const { asks, files, offered, reads, services, tools } = dispatched
+        const asked = askedIn(calls ?? [], round, {
+          offered: tools,
+          valid: t => (readCall([t], reads) ?? serviceCall([t], services) ?? proposalOf([t], offered)
+            ?? (asks ? questionOf([t], this.questionLimits) : undefined) ?? (files ? fileCall([t]) : undefined)) !== undefined
+        })
         try {
           await recordReplyReceipt(this.pool, {
-            replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
+            replyId: row.id, round: state.exchanges.length + 1, ...receipt, ...asked
           })
         } catch (error) {
           // A missing measurement must not discard or retry an answer.
@@ -1196,9 +1199,7 @@ export class AgentReplies implements ChatAgents {
       const ms = Math.round(performance.now() - started)
       // As for the month's limit: the most it may have used without a count, and nothing if it never went.
       state.tokens += usedBy(outcome, roomFor(asked, service.asks))
-      const [name, other] = new Set(outcome.ok ? outcome.calls?.map(t => t.name) : [])
-      const tool = other === undefined ? request.tools?.find(t => t.name === name)?.name : undefined
-      return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, tool, status: outcome.ok ? 'ok' : 'failed' } }
+      return { outcome, receipt: { provider: service.provider, account: service.account, model: service.model, tokens: outcome.tokens, ms, status: outcome.ok ? 'ok' : 'failed' } }
     } catch {
       return { outcome: { ok: false, reason: 'unavailable' } }
     } finally {

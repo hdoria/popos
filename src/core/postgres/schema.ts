@@ -507,6 +507,11 @@ export const agentReplies = pgTable(
 
 // 0040: the service calls of each reply attempt, without their content.
 const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file'] as const
+// One tool a round asked for, by its name alone, and whether its arguments made sense.
+export interface ReceiptCall {
+  tool: (typeof RECEIPT_TOOLS)[number]
+  status: 'ok' | 'failed'
+}
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -520,7 +525,9 @@ export const replyReceipts = pgTable(
     // 0055
     provider: text('provider', { enum: AI_PROVIDERS }),
     // 0068: an ai_accounts id, or the one an account since removed had
-    account: text('account')
+    account: text('account'),
+    // 0087: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
+    calls: jsonb('calls').$type<ReceiptCall[]>()
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
@@ -530,7 +537,8 @@ export const replyReceipts = pgTable(
     check('reply_receipts_tokens_check', sql.raw('(tokens >= 0)')),
     check('reply_receipts_ms_check', sql.raw('(ms >= 0)')),
     check('reply_receipts_tool_check', sql.raw(`(tool = ANY (${textArray(RECEIPT_TOOLS)}))`)),
-    check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`))
+    check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`)),
+    check('reply_receipts_calls_check', sql.raw(`((calls IS NULL) OR ((jsonb_typeof(calls) = 'array'::text) AND (tool IS NULL)))`))
   ]
 )
 

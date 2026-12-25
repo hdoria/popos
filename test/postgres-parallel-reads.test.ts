@@ -92,6 +92,7 @@ const propose = (title: string): Call =>
 const all =
   (...calls: Call[]): Step =>
   () => ({ calls });
+const three = (): Step => all(...["1", "2", "3"].map(find));
 const words =
   (said: string): Step =>
   () => ({ text: said });
@@ -280,6 +281,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         return rows[0]?.text;
       };
       return {
+        agent,
         ask,
         grant,
         last,
@@ -419,6 +421,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.tracker.calls.map((c) => c.name)).toStrictEqual([FIND.name]);
     }, 60_000);
 
+    it("hears why a proposal next to a tool that doesn't exist wasn't taken, and sends it alone", async () => {
+      const d = await setup();
+      const task = call("create_task", {
+        agent_does_it: false,
+        due: null,
+        notes: null,
+        title: "Water the pear tree",
+      });
+      const nowhere = call("plant_everything", {});
+      const asked = await d.ask(
+        () => ({ calls: [task, nowhere], text: "It is on your list" }),
+        all(call("create_task", task.args))
+      );
+      expect(resultsIn(d.sent[1])).toStrictEqual([
+        [task.id, expect.stringContaining("Nothing was proposed")],
+        [nowhere.id, expect.stringContaining("Nothing was proposed")],
+      ]);
+      expect(asked?.proposal).toMatchObject({ status: "pending" });
+      await expect(d.last()).resolves.not.toContain("It is on your list");
+    }, 60_000);
+
     it("asks a service three at a time, once for the same thing, and hears each answer", async () => {
       const d = await setup();
       let most = 0;
@@ -453,6 +476,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect.stringContaining("Found 7"),
         expect.stringContaining("Found 1"),
       ]);
+    }, 60_000);
+
+    it("holds no connection to the database while twelve readings of four answers wait for the service", async () => {
+      const d = await setup({ limits: { pendingPerPerson: 4 } });
+      let open = 0;
+      d.tracker.answers[FIND.name] = async ({ q }) => {
+        open += 1;
+        await until(
+          () =>
+            open === 12 &&
+            pool.waitingCount === 0 &&
+            pool.idleCount === pool.totalCount
+        );
+        return text(`Found ${String(q)}`);
+      };
+      d.steps.push(three(), three(), three(), three());
+      // More than the pool holds, so some wait for one a moment.
+      expect(pool.options.max).toBeLessThan(12);
+      for (const said of ["one", "two", "three", "four"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each message after the one before
+        await d.say(`Please look up ${said}`);
+      }
+      await d.settle();
+      expect(d.tracker.calls).toHaveLength(12);
+      const { rows } = await pool.query<{ status: string }>(
+        "SELECT status FROM agent_replies WHERE agent_id = $1",
+        [d.agent.id]
+      );
+      expect(rows.map((r) => r.status)).toStrictEqual(
+        Array.from({ length: 4 }, () => "done")
+      );
+      const found = d.sent.flatMap((sent) => resultsIn(sent));
+      expect(found.filter(([, said]) => said.includes("Found "))).toHaveLength(
+        12
+      );
     }, 60_000);
 
     it("publishes nothing and asks no more once access goes, or the person stops it", async () => {

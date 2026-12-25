@@ -9476,7 +9476,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 29
+      "count": 28
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -49201,7 +49201,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 18
+      "count": 16
     },
     "vitest/prefer-strict-equal": {
       "count": 4
