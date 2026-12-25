@@ -68,6 +68,7 @@ export function startCalls(
     {
       admit: async (who, at) => await calls.admit(who, at),
       failed,
+      mayEnter: async (who, at) => await calls.mayEnter(who, at),
       who: o.who,
     }
   );

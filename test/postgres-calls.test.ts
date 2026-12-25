@@ -1147,6 +1147,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(now(id)).resolves.toHaveLength(2);
     }, 60_000);
 
+    it("takes out for being away a page that only asks whether it may come in", async () => {
+      const { id, mine, who } = await busy();
+      const device = deviceIdFromHash(`${who.id}-laptop`);
+      const may = async (entered: EnteredCall): Promise<boolean> =>
+        await s.calls.mayEnter({ device, personId: who.id }, at(entered));
+      rooms.away.add(who.id);
+      await s.calls.sweep();
+      ahead = 19_000;
+      await expect(may(mine)).resolves.toBeTruthy();
+      ahead = 21_000;
+      await s.calls.sweep();
+      await expect(now(id)).resolves.toHaveLength(2);
+      await expect(may(mine)).resolves.toBeFalsy();
+    }, 60_000);
+
     it("gives whoever comes in again the whole time to connect", async () => {
       const { id, page, mine, who } = await busy();
       rooms.away.add(who.id);

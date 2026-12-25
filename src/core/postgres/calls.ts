@@ -213,32 +213,22 @@ export class PostgresCalls {
   // this is the last time they came in. Asked on every connection to its room.
   async admit(
     who: Caller,
-    { callId, entry }: { callId: string; entry: string }
+    at: { callId: string; entry: string }
   ): Promise<string | undefined> {
-    return await transaction(this.pool, async (c) => {
-      await shareAdministration(c);
-      const { rows } = await c.query<{ conversation_id: string }>(
-        "SELECT conversation_id FROM calls WHERE id = $1 AND state = 'open'",
-        [callId]
-      );
-      const conversationId = rows[0]?.conversation_id ?? "";
-      const at = await place(c, who.personId, conversationId, "FOR SHARE");
-      const seats = await seatsIn(c, callId);
-      const theirs = seats.get(who.personId);
-      const may =
-        theirs?.entry === entry &&
-        theirs.device === (who.device ?? null) &&
-        at.conversation
-          ? await mayStay(c, at, at.conversation, seats)
-          : undefined;
-      const name =
-        may?.has(who.personId) === true ? at.person?.name : undefined;
-      if (name !== undefined) {
-        // Whoever would take them out for being away waits for this to commit.
-        this.away.delete(entry);
-      }
-      return name;
+    return await this.nameIn(who, at, () => {
+      // Whoever would take them out for being away waits for this to commit.
+      this.away.delete(at.entry);
     });
+  }
+
+  // The same question from a page that isn't coming in: it stays as away as it
+  // was.
+  async mayEnter(
+    who: Caller,
+    at: { callId: string; entry: string }
+  ): Promise<boolean> {
+    const name = await this.nameIn(who, at);
+    return name !== undefined;
   }
 
   // Someone's access changed, or a conversation is gone, already committed: who
@@ -291,6 +281,36 @@ export class PostgresCalls {
       this.sweeping = undefined;
     });
     await this.sweeping;
+  }
+
+  private async nameIn(
+    who: Caller,
+    { callId, entry }: { callId: string; entry: string },
+    coming?: () => void
+  ): Promise<string | undefined> {
+    return await transaction(this.pool, async (c) => {
+      await shareAdministration(c);
+      const { rows } = await c.query<{ conversation_id: string }>(
+        "SELECT conversation_id FROM calls WHERE id = $1 AND state = 'open'",
+        [callId]
+      );
+      const conversationId = rows[0]?.conversation_id ?? "";
+      const at = await place(c, who.personId, conversationId, "FOR SHARE");
+      const seats = await seatsIn(c, callId);
+      const theirs = seats.get(who.personId);
+      const may =
+        theirs?.entry === entry &&
+        theirs.device === (who.device ?? null) &&
+        at.conversation
+          ? await mayStay(c, at, at.conversation, seats)
+          : undefined;
+      const name =
+        may?.has(who.personId) === true ? at.person?.name : undefined;
+      if (name !== undefined) {
+        coming?.();
+      }
+      return name;
+    });
   }
 
   private now(): number {

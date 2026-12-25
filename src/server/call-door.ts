@@ -58,6 +58,11 @@ export interface Doorkeeper {
     at: { callId: string; entry: string }
   ) => Promise<string | undefined>;
   failed: (error: unknown) => void;
+  // Whether they may, for a page that only asks.
+  mayEnter: (
+    who: Caller,
+    at: { callId: string; entry: string }
+  ) => Promise<boolean>;
   // Whose key the request carries.
   who: (req: IncomingMessage) => Promise<Caller | undefined>;
 }
@@ -172,8 +177,8 @@ export class CallDoor implements CallRooms {
       const at = callAt(req);
       const who =
         at && sameOrigin(req) ? await this.keeper.who(req) : undefined;
-      const name = at && who ? await this.keeper.admit(who, at) : undefined;
-      status = name === undefined ? 403 : 200;
+      const may = at && who ? await this.keeper.mayEnter(who, at) : false;
+      status = may ? 200 : 403;
     } catch (error) {
       this.keeper.failed(error);
     }

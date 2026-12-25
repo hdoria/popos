@@ -53,6 +53,7 @@ describe("the door to a call", () => {
   let livekitSays: "in" | "no" | "nothing";
   let admit: ReturnType<typeof vi.fn<Doorkeeper["admit"]>>;
   let failed: ReturnType<typeof vi.fn<Doorkeeper["failed"]>>;
+  let mayEnter: ReturnType<typeof vi.fn<Doorkeeper["mayEnter"]>>;
   let who: ReturnType<typeof vi.fn<Doorkeeper["who"]>>;
   // The connections of pages this server still holds.
   let held: Set<Duplex>;
@@ -92,6 +93,9 @@ describe("the door to a call", () => {
       async () => await Promise.resolve("Ana")
     );
     failed = vi.fn<Doorkeeper["failed"]>();
+    mayEnter = vi.fn<Doorkeeper["mayEnter"]>(
+      async () => await Promise.resolve(true)
+    );
     who = vi.fn<Doorkeeper["who"]>(async (req) => {
       await Promise.resolve();
       const { personId, device } =
@@ -110,6 +114,7 @@ describe("the door to a call", () => {
       {
         admit,
         failed,
+        mayEnter,
         who,
       }
     );
@@ -264,11 +269,15 @@ describe("the door to a call", () => {
 
   it("refuses whoever may not be in the call, on every connection, and says so when asked", async () => {
     await expect(why()).resolves.toBe(200);
+    // Asking is no coming in.
+    expect(admit).not.toHaveBeenCalled();
     await expect(answered(connect())).resolves.toBe(101);
     admit.mockResolvedValue(undefined);
+    mayEnter.mockResolvedValue(false);
     await expect(answered(connect())).resolves.toBe(403);
     await expect(why()).resolves.toBe(403);
     admit.mockRejectedValue(new Error("database"));
+    mayEnter.mockRejectedValue(new Error("database"));
     await expect(answered(connect())).resolves.toBe(503);
     await expect(why()).resolves.toBe(503);
     expect(reached).toHaveLength(1);
@@ -276,11 +285,11 @@ describe("the door to a call", () => {
 
   it("tells another site's page nothing", async () => {
     await expect(why({ origin: site.origin })).resolves.toBe(200);
-    admit.mockClear();
+    mayEnter.mockClear();
     await expect(why({ origin: "https://elsewhere.example" })).resolves.toBe(
       403
     );
-    expect(admit).not.toHaveBeenCalled();
+    expect(mayEnter).not.toHaveBeenCalled();
   });
 
   it("cuts whoever is put out, and lets them back only once they are out", async () => {
