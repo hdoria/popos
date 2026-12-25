@@ -382,14 +382,22 @@ main[tabindex="-1"]:focus {
   }
 }
 @media (width <= 480px) {
-  /* A few letters of it, in the room the name needs. During a call there is no
-     button to start one, and no more room. */
-  .topbar:has(:is(.topbar__call, .topbar__who))
+  /* A few letters of it, in the room the name needs: beside the button that
+     starts a call, and during one, when there is no more room than that. */
+  :is(
+      .topbar:has(.topbar__call),
+      .conversation:has(> .call-card) .topbar,
+      .main > .call-stage ~ .split .topbar
+    )
     .topbar__title
     > :is(.topbar__topic, button.tag) {
     display: none;
   }
-  .topbar:has(:is(.topbar__call, .topbar__who))
+  :is(
+      .topbar:has(.topbar__call),
+      .conversation:has(> .call-card) .topbar,
+      .main > .call-stage ~ .split .topbar
+    )
     .topbar__title:not(:has(> span.tag))
     > .topbar__name {
     flex-shrink: 1;
