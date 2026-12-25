@@ -1144,9 +1144,6 @@
     "curly": {
       "count": 61
     },
-    "import/no-named-as-default": {
-      "count": 1
-    },
     "no-inline-comments": {
       "count": 2
     },
@@ -2080,9 +2077,6 @@
     }
   },
   "scripts/whatsapp-session.ts": {
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "prefer-destructuring": {
       "count": 1
     },
