@@ -25,7 +25,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | [Avisos em "Pra você"](postgres-notices.md#quando-a-mensagem-muda) | Ficam, com o trecho do texto novo. Acrescentar ou tirar um `@nome` não cria nem desfaz aviso | Saem do banco e das páginas abertas |
 | Páginas abertas de quem lê | Mudam, na ordem em que as coisas aconteceram na conversa | Igual |
 | Chamada de agente | Nenhum agente é chamado de novo, nem se o texto novo citar um | A resposta que estava na fila ou em andamento é cancelada |
-| Ação já aprovada ou recusada | Não muda | Não muda. A aprovada que ainda não saiu para o serviço é retirada |
+| Ação já decidida ou vencida | Não muda | A aprovada fica como está, e a que ainda não saiu para o serviço é retirada. A tarefa e a página da wiki recusadas ou vencidas somem da conversa, e o texto delas sai do banco |
 | Ação à espera de aprovação | Continua, mesmo que o texto novo não cite mais o agente | É retirada: some da caixa de entrada e da conversa e não pode mais ser aprovada. O que ela faria sai do banco |
 | O que um agente [guardou](postgres-agent-memories.md) a partir dela | Fica como foi aprovado | Sai do banco, também se alguém tiver mudado o texto depois |
 | Pergunta aberta do agente | Continua | Fecha, e o texto e as opções saem do cartão no banco |
@@ -77,8 +77,8 @@ Quem quiser pede um resumo novo, que já nasce sem o texto antigo.
 - A resposta de um agente ou de uma pessoa que repete o texto. Cada um apaga só o que escreveu.
 - O motivo que a IA deu ao escolher quem respondia a outra mensagem. Ela lê também as anteriores, e o motivo sai com a pergunta que ele acompanha.
 - A mensagem em que o agente perguntou ou propôs algo. Ela pode repetir o texto da pergunta e, na conversa privada, o nome do canal proposto.
-- A ação que já tinha sido aprovada, recusada ou vencida, com os dados dela, e a pergunta que já tinha sido fechada. São o registro do que foi decidido, e só quem pediu os lê. Vale também para a ação aprovada que a remoção impediu de sair para o serviço.
-- Da ação retirada, da pergunta fechada e das respostas do agente, as linhas sem o texto: quando foram feitas, por qual agente e como terminaram. A busca em conversas laterais depende delas.
+- A ação que já tinha sido decidida, com os dados dela, e a pergunta que já tinha sido fechada. São o registro do que foi decidido, e só quem pediu os lê. Vale também para a ação aprovada que a remoção impediu de sair para o serviço. A exceção é a tarefa ou a página da wiki que o agente propôs e ninguém aceitou, recusada ou vencida: o texto dela só existia ali, e sai.
+- Da ação retirada, da tarefa e da página que ninguém aceitou, da pergunta fechada e das respostas do agente, as linhas sem o texto: quando foram feitas, por qual agente e como terminaram. A busca em conversas laterais depende delas.
 - As cópias de segurança. A mensagem volta se uma cópia feita antes da remoção for restaurada.
 
 A lista de citações de uma resposta de agente aponta para a mensagem. Quem abre a citação vê a mensagem como está agora.
