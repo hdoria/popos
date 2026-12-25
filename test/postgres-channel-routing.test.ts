@@ -368,10 +368,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { rows } = await sql.query<{
         agent_id: string;
         picked: string | null;
+        picked_why: string | null;
         reason: string | null;
         status: string;
       }>(
-        "SELECT agent_id, picked, reason, status FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at, id",
+        "SELECT agent_id, picked, picked_why, reason, status FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at, id",
         [id]
       );
       return rows;
@@ -1325,6 +1326,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(during(edit("@bia pode?"))).resolves.toMatchObject(
         none("cancelled", null)
       );
+      // The reason comes after the question went, and is kept nowhere.
+      await expect(
+        during(
+          async (id) =>
+            await boss.call("deleteMessage", {
+              messageId: await messageOf(id, "Pode?"),
+            })
+        )
+      ).resolves.toMatchObject([
+        [{ picked_why: null, reason: null, status: "cancelled" }],
+        [],
+      ]);
       await expect(
         during(
           async (id) =>
@@ -1456,6 +1469,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { picked: "choosing", reason: "interrupted", status: "failed" },
       ]);
       await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
+    });
+
+    it("tells whoever sees them only by a team too, from the question to its end", async () => {
+      const boss = await pageOf(owner);
+      const [first, second] = [await make(boss), await make(boss)];
+      const id = await room(boss, [first, second], "auto");
+      await narrowed([], [id]);
+      const team = [
+        "INSERT INTO teams (id, name, created_at, updated_at) VALUES ('desk', 'Balcão', 1, 1)",
+        `INSERT INTO team_people (team_id, person_id, added_at) VALUES ('desk', '${narrow.id}', 1)`,
+        `INSERT INTO team_agents (team_id, agent_id, granted_at) VALUES ('desk', '${first.id}', 1), ('desk', '${second.id}', 1)`,
+      ];
+      await sql.query(team.join(";"));
+      const other = await pageOf(narrow);
+      Object.assign(line, { choice: pick(second), held: true });
+      const before = line.choices;
+      await other.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the question", () => line.choices > before);
+      // A team gives no archived agent: they no longer see the one it holds, and still follow the choice.
+      await boss.call("archiveAgent", { archived: true, id: first.id });
+      await expect(views(other, id)).resolves.toMatchObject([
+        { agentId: "", picked: "choosing", status: "running" },
+      ]);
+      await boss.call("archiveAgent", { archived: true, id: second.id });
+      line.held = false;
+      await settle();
+      await expect(views(other, id)).resolves.toMatchObject([
+        {
+          agentId: "",
+          attemptUnavailable: true,
+          picked: "choosing",
+          reason: "interrupted",
+          status: "failed",
+        },
+      ]);
+      await sql.query("DELETE FROM teams WHERE id = 'desk'");
     });
 
     it("leaves out an agent in test, and calls nobody when the AI names it", async () => {

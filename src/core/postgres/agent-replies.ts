@@ -315,6 +315,15 @@ const toView = (r: ReplyRow): AgentReplyView => ({
   createdAt: Number(r.created_at)
 })
 
+// What its person reads of it. Undefined: they don't see that agent. The one a choice holds says nothing, so the reply
+// is theirs to follow without it, also when it was archived meanwhile and only a team had given it to them.
+const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefined => {
+  if (seesAgent(person, [], r.agent_id)) {
+    return toView(r)
+  }
+  return r.picked === 'choosing' ? { ...toView(r), agentId: '' } : undefined
+}
+
 // Whether what an answer was built from may still go to whoever will read it: what the agent remembers here, what it
 // looked up and the services it read. All of it, all but a wiki page edited meanwhile, or some of it is gone.
 async function sourcesNow(c: PoolClient, row: ReplyRow, a: Asked, from: { reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[] }): Promise<'same' | 'edited' | 'gone'> {
@@ -609,10 +618,10 @@ export class AgentReplies implements ChatAgents {
         const questions = await questionsOn(c, person.id, conversationId, now)
         const result: AgentReplyView[] = []
         for (const r of rows) {
-          if (!seesAgent(person, [], r.agent_id)) continue
+          const view = viewFor(person, r)
+          if (!view) continue
           const proposal = proposals.get(r.id)
           const question = questions.get(r.id)
-          const view = toView(r)
           const step = r.status === 'running' ? this.steps.get(r.id) : undefined
           // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and only for a reply being written
           const written = await this.written(c, r)
