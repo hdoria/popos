@@ -10,9 +10,9 @@ class Track {
   isMuted = false;
   stopped = false;
   sender: { transport: { state: string } } | undefined;
-  restarted: (() => void) | undefined;
-  on(_event: string, listener: () => void): void {
-    this.restarted = listener;
+  readonly told = new Map<string, () => void>();
+  on(event: string, listener: () => void): void {
+    this.told.set(event, listener);
   }
   readonly mediaStreamTrack = {
     stop: (): void => {
@@ -23,6 +23,7 @@ class Track {
     await Promise.resolve();
     this.isMuted = true;
     this.stopped = true;
+    this.told.get("Muted")?.();
   }
   async unmute(): Promise<void> {
     await unmuting;
@@ -146,6 +147,7 @@ const { openMedia } = await import("../src/renderer/src/call-media");
 const WANTS = { camera: true, microphone: true };
 let news: MediaNews | undefined;
 let dropped: string[] = [];
+let troubles: string[] = [];
 const come = async () =>
   await openMedia(
     "https://popos.test/calls/a/b",
@@ -153,8 +155,9 @@ const come = async () =>
     (now) => {
       news = now;
     },
-    (kind) => {
+    (kind, trouble) => {
       dropped.push(kind);
+      troubles.push(trouble);
     }
   );
 const mine = () => news?.seats.get("me");
@@ -164,6 +167,7 @@ describe("the devices of a call", () => {
     made.length = 0;
     sent = [];
     dropped = [];
+    troubles = [];
     heard.clear();
     opening = Promise.resolve();
     unmuting = Promise.resolve();
@@ -205,6 +209,7 @@ describe("the devices of a call", () => {
     await vi.waitFor(() => {
       expect(dropped).toStrictEqual(["microphone"]);
     });
+    expect(troubles).toStrictEqual(["unsent"]);
     expect(mine()).toMatchObject({ muted: true, picture: camera });
     expect(microphone?.stopped).toBeTruthy();
     await media.turn("microphone", true);
@@ -241,7 +246,7 @@ describe("the devices of a call", () => {
     const [camera] = made;
     if (camera) {
       camera.stopped = false;
-      camera.restarted?.();
+      camera.told.get("Restarted")?.();
     }
     await vi.waitFor(() => {
       expect(camera?.stopped).toBeTruthy();
@@ -319,6 +324,38 @@ describe("the devices of a call", () => {
     held.open();
     await asked;
     expect(made[0]?.stopped).toBeTruthy();
+  });
+
+  it.each([
+    ["blocked", [{ kind: "audioinput", label: "" }]],
+    ["missing", [{ kind: "videoinput", label: "Camera" }]],
+    ["busy", [{ kind: "audioinput", label: "Headset" }]],
+  ])("says why a microphone went off by itself (%s)", async (why, devices) => {
+    vi.stubGlobal("window", { isSecureContext: true });
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: async () => await Promise.resolve(devices),
+      },
+    });
+    try {
+      const media = await come();
+      await media.turn("microphone", true);
+      await media.turn("microphone", false);
+      await media.turn("microphone", true);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+      // Whoever turned it off knows why.
+      expect(troubles).toStrictEqual([]);
+      // As LiveKit does with one that ended, with no other to use.
+      await made[0]?.mute();
+      await vi.waitFor(() => {
+        expect(troubles).toStrictEqual([why]);
+      });
+      expect(dropped).toStrictEqual(["microphone"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says that a device worked and didn't reach the call, and lets go of it", async () => {

@@ -109,20 +109,13 @@ async function lost(entry: string): Promise<void> {
   }
 }
 
-// What went wrong with a device stays on screen, in the call it went wrong in.
-async function turnIn(
+// How a device is now, and what went wrong with it, which stays on screen.
+function turned(
   entry: string,
-  line: Media,
   kind: DeviceKind,
-  on: boolean
-): Promise<void> {
-  let trouble: Trouble | undefined;
-  try {
-    await line.turn(kind, on);
-  } catch (error) {
-    // Off, it hears and sees nothing, whatever LiveKit made of being told.
-    trouble = on ? troubleOf(error) : undefined;
-  }
+  on: boolean,
+  trouble: Trouble | undefined
+): void {
   const now = mine.get();
   if (now?.entry !== entry) {
     return;
@@ -136,6 +129,22 @@ async function turnIn(
       [kind]: on && (trouble === undefined || trouble === "unsent"),
     },
   });
+}
+
+async function turnIn(
+  entry: string,
+  line: Media,
+  kind: DeviceKind,
+  on: boolean
+): Promise<void> {
+  let trouble: Trouble | undefined;
+  try {
+    await line.turn(kind, on);
+  } catch (error) {
+    // Off, it hears and sees nothing, whatever LiveKit made of being told.
+    trouble = on ? troubleOf(error) : undefined;
+  }
+  turned(entry, kind, on, trouble);
 }
 
 // The camera or the microphone, on or off.
@@ -165,9 +174,8 @@ async function connect({ callId, entry, wants }: Mine): Promise<void> {
           change(entry, news);
         }
       },
-      (kind) => {
-        const trouble = mine.get()?.trouble;
-        change(entry, { trouble: { ...trouble, [kind]: "unsent" } });
+      (kind, trouble) => {
+        turned(entry, kind, true, trouble);
       }
     );
   } catch {

@@ -16,7 +16,8 @@ import type {
   RemoteTrack,
 } from "livekit-client";
 
-import type { DeviceKind, Wants } from "./call-devices";
+import { whyOff } from "./call-devices";
+import type { DeviceKind, Trouble, Wants } from "./call-devices";
 
 // What puts a camera in a <video> of the page, and takes it out.
 export interface Picture {
@@ -126,8 +127,8 @@ export async function openMedia(
   address: string,
   wants: Wants,
   hear: (news: MediaNews) => void,
-  // A device that was on stopped reaching the call, and was turned off.
-  dropped: (kind: DeviceKind) => void
+  // A device that was on was turned off, and not by the person.
+  dropped: (kind: DeviceKind, trouble: Trouble) => void
 ): Promise<Media> {
   setLogLevel(LogLevel.error);
   const room = new Room({
@@ -295,7 +296,7 @@ export async function openMedia(
         track.stop();
         tell();
         if (!track.isMuted) {
-          dropped(kind);
+          dropped(kind, "unsent");
         }
       } else if (kind === "camera" && track.isMuted) {
         // Turned off while LiveKit opened it: it did, light and all.
@@ -316,6 +317,26 @@ export async function openMedia(
       void me.unpublishTrack(track, true);
     }
   });
+  // LiveKit mutes a device that ended, unplugged or no longer allowed, once it
+  // finds no other to use, and doesn't say why.
+  const muting = new Set<DeviceKind>();
+  const ended = async (kind: DeviceKind): Promise<void> => {
+    if (muting.has(kind)) {
+      return;
+    }
+    const trouble = await whyOff(kind);
+    if (!left && own.get(kind)?.isMuted === true) {
+      dropped(kind, trouble);
+    }
+  };
+  const turnOff = async (kind: DeviceKind): Promise<void> => {
+    muting.add(kind);
+    try {
+      await own.get(kind)?.mute();
+    } finally {
+      muting.delete(kind);
+    }
+  };
   const publish = async (
     kind: DeviceKind,
     track: LocalTrack
@@ -325,6 +346,9 @@ export async function openMedia(
     // among them.
     track.on(TrackEvent.Restarted, () => {
       void check(kind);
+    });
+    track.on(TrackEvent.Muted, () => {
+      void ended(kind);
     });
     if (left) {
       track.stop();
@@ -370,7 +394,7 @@ export async function openMedia(
     },
     turn: async (kind, on) => {
       await inTurn(kind, async () => {
-        await (on ? turnOn(kind) : own.get(kind)?.mute());
+        await (on ? turnOn(kind) : turnOff(kind));
       });
       tell();
     },
