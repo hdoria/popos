@@ -1,13 +1,14 @@
 // The people of a Tucano with a team: the first access's name, Settings › Pessoas and
 // Settings › Atividade, and the "Só um admin…" note where an action is the admins'.
 import qrcode from 'qrcode-generator'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { productName } from '../brand'
 import { PRODUCT } from '../../../shared/product'
 import { folderOf } from '../../../shared/base-path'
 import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
+import { isRepeat } from '../repeat-click'
 import { useMyDevices } from '../use-my-devices'
 import {
   accountEnabled,
@@ -445,15 +446,36 @@ export function PhoneCard(): ReactNode {
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {
   const { devices: list, retry, disconnect: signOut } = useMyDevices(refresh ?? count)
-  const disconnect = (d: Device): void => {
-    const go = (): void => void signOut(d.id).catch((e: unknown) => toast(message(e)))
-    if (!d.current) return go()
-    void confirmDialog({
+  // One try at a time for each device: a second click asks nothing more, until the person says no or the try fails. One
+  // that is out never comes back under the same id. The others stay free: whoever lost two is in a hurry for both.
+  const leavingRef = useRef(new Set<string>())
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
+  const disconnect = async (d: Device): Promise<void> => {
+    if (leavingRef.current.has(d.id)) {
+      return
+    }
+    const free = (): void => {
+      leavingRef.current.delete(d.id)
+      setLeaving(new Set(leavingRef.current))
+    }
+    const sure = {
       title: L('ui.people.disconnectThisBrowser'),
       body: L('ui.people.itSignsOutOfYourAccountNow'),
       confirm: L('ui.people.disconnect'),
       danger: true
-    }).then((ok) => ok && go())
+    }
+    leavingRef.current.add(d.id)
+    setLeaving(new Set(leavingRef.current))
+    if (d.current && !(await confirmDialog(sure))) {
+      free()
+      return
+    }
+    try {
+      await signOut(d.id)
+    } catch (error) {
+      toast(message(error))
+      free()
+    }
   }
   return (
     <>
@@ -473,7 +495,17 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
                   {[L('ui.people.addedAgo', { ago: ago(d.createdAt) }), d.seenAt ? L('ui.people.seenAgo', { ago: ago(d.seenAt) }) : L('ui.people.neverUsed')].join(' · ')}
                 </span>
               </div>
-              <button className="btn btn--ghost btn--sm" onClick={() => disconnect(d)}>
+              {/* Still focusable while it waits, or the keyboard would lose its place. The second click of a double click
+                  may land on the device that took the place of the one that just left. */}
+              <button
+                className="btn btn--ghost btn--sm"
+                aria-disabled={leaving.has(d.id)}
+                onClick={(e) => {
+                  if (!isRepeat(e)) {
+                    void disconnect(d)
+                  }
+                }}
+              >
                 {L('ui.people.disconnect')}
               </button>
             </div>
