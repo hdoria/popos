@@ -297,7 +297,11 @@ export class PostgresChatPages {
     serveAgentTransfer(this, pool, built.agents)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
-    this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
+    this.documents = serveDocuments(this, pool, {
+      cardGone: (personId, conversationId) => agentPages?.changed(personId, conversationId),
+      extract: this.extractDocument,
+      service: o.agents?.service
+    })
     this.replies = built.replies
     this.tools = built.tools
     this.agentPages = agentPages = new PostgresAgentPages(pool, { ...built, reopen: (id) => this.reopenPerson(id), manages: (id) => { this.reopenPerson(id, true) }, tell: (event) => { this.tell(event) }, log: (what, error) => this.log(what, error) })

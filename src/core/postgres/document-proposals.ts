@@ -63,9 +63,32 @@ const inSight = (path: string): string =>
   withoutHidden(path).replaceAll(BLANKS, "");
 // The marks that emoji and some scripts need, which nobody sees elsewhere.
 const JOINERS = /\u200C|\u200D|\uFE0E|\uFE0F/gu;
+// The letters of the Cyrillic and Greek alphabets drawn as one of the Latin, and that one. Only those: a name in either
+// alphabet, or in both, stays one of its own unless every letter of it looks like another's.
+const TWINS = new Map(
+  [
+    ["АВЕЅІЈКМНОРԚСТУҮХԜӀҺԀԌ", "ABESIJKMHOPQCTYYXWIHDG"],
+    ["аеѕіјорԛсуүхԝӏһԁ", "aesijopqcyyxwlhd"],
+    ["ΑΒΕΖΗΙͿΚΜΝΟΡϹΤΥΧ", "ABEZHIJKMNOPCTYX"],
+    ["αγιϳνορϲυ", "ayijvopcu"],
+  ].flatMap(([theirs = "", latin = ""]) =>
+    Array.from(theirs, (letter, i) => [letter, latin[i] ?? letter] as const)
+  )
+);
+const twinned = (text: string): string =>
+  text
+    .normalize("NFD")
+    .replaceAll(
+      /[\p{Script=Cyrillic}\p{Script=Greek}]/gu,
+      (letter) => TWINS.get(letter) ?? letter
+    )
+    .normalize("NFC");
 // A path as somebody sees it: two that look alike are one here.
 const drawn = (path: string): string =>
-  displayKey(inSight(path).replaceAll(JOINERS, "")).replaceAll(/\s+/gu, " ");
+  twinned(displayKey(inSight(path).replaceAll(JOINERS, ""))).replaceAll(
+    /\s+/gu,
+    " "
+  );
 
 // The path of a folder on the card of whoever sees these ones.
 function cardPath(w: World, id: string, sees: ReadonlySet<string>): string {
@@ -131,7 +154,30 @@ export async function placesFor(
 
 const namesIn = (paths: Iterable<string>): string[] =>
   [...paths].flatMap((one) => one.split("/"));
-const spoken = (words: string): string => displayKey(words).toLowerCase();
+// Words as somebody reads them, however they were written: with no regard to capitals, to letters that look alike, to
+// what nobody sees and to the marks of Markdown, and with spaces, underscores and dashes as one space.
+const read = (words: string): string =>
+  twinned(
+    inSight(words.replaceAll(/[^\S\uFEFF]+/gu, " "))
+      .replaceAll(JOINERS, "")
+      .normalize("NFKC")
+      .toUpperCase()
+  )
+    .replaceAll(/[\\*`~]/gu, "")
+    .replaceAll(/[\s_\p{Pd}]+/gu, " ")
+    .trim();
+const apart = (words: string): string =>
+  ` ${words.replaceAll(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
+
+// Whether words, as `read` has them, say this name. One of up to three letters is in many a word that isn't it, so it
+// has to be a word there. Not in a script that has no capitals, such as Chinese or Arabic: those may join it to others.
+function says(words: string, name: string): boolean {
+  const own = read(name);
+  if (own.length <= 3 && /[\p{L}\p{N}]/u.test(own) && !/\p{Lo}/u.test(own)) {
+    return apart(words).includes(apart(own));
+  }
+  return own !== "" && words.includes(own);
+}
 
 // Whether these words have the name of a folder the agent was told of and that it would no longer be told of there:
 // somebody who came in, or whoever asked, may not see it now.
@@ -142,8 +188,8 @@ export async function namesLost(
   told: Iterable<string>,
   words: string
 ): Promise<boolean> {
-  const all = spoken(words);
-  const named = namesIn(told).filter((name) => all.includes(spoken(name)));
+  const all = read(words);
+  const named = namesIn(told).filter((name) => says(all, name));
   if (named.length === 0) {
     return false;
   }
@@ -166,9 +212,10 @@ function placeOf(w: World, id: string): string {
 }
 
 // The name Documentos would keep: Markdown when it has no ending of a file, and nothing when it has one of another kind.
+// A .json, .log, .yml or .yaml is text there, but not one an agent proposes.
 function fileName(name: string): string | undefined {
   const kind = docKind(name);
-  if (kind !== null && kind !== "markdown" && kind !== "text") {
+  if (kind !== null && !/\.(?:markdown|md|txt)$/iu.test(name)) {
     return undefined;
   }
   const kept = cleanFileName(kind === null ? `${name}.md` : name);
@@ -252,15 +299,15 @@ export class DocumentProposals extends PostgresDocuments {
     }
   }
 
-  // In the decision's transaction, which holds the shared administration lock, as the person who approves. The name it
-  // was saved under, and who sees that folder: they are told once it commits.
+  // In the decision's transaction, which holds the shared administration lock, as the person who approves. Which file it
+  // is, the name it was saved under, and who sees that folder: they are told once it commits.
   async keep(
     c: PoolClient,
     a: Asked,
     personal: boolean,
     { content, folder, name, place }: DocumentProposal["args"],
     now: number
-  ): Promise<{ name: string; tell: string[] }> {
+  ): Promise<{ document: string; name: string; tell: string[] }> {
     // Joining an open channel changes who reads it. In the order of every reading of folders for an agent.
     if (a.conversation.kind === "channel" && !a.conversation.people) {
       await c.query("SELECT pg_advisory_xact_lock_shared($1)", [NAME_LOCK]);
@@ -284,6 +331,10 @@ export class DocumentProposals extends PostgresDocuments {
       await this.readUpload(upload),
       now
     );
-    return { name: value.name, tell: [...viewersOf(open.world, [folder])] };
+    return {
+      document: value.id,
+      name: value.name,
+      tell: [...viewersOf(open.world, [folder])],
+    };
   }
 }
