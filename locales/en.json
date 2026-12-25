@@ -3213,6 +3213,7 @@
   "server.connectors.back": "Back to {app}",
   "server.companySignIn.again": "This sign-in took too long, was already used or started in another browser. Start again from the sign-in page or from your invite's link.",
   "server.companySignIn.againTitle": "Start again",
+  "server.companySignIn.changed": "The invite changed while this page was open. Check it and confirm again.",
   "server.companySignIn.confirm": "The company's sign-in page says you are {account}. From now on, whoever signs in there with that account opens the account of {person} here.",
   "server.companySignIn.confirmTitle": "Link this account?",
   "server.companySignIn.confirmUnnamed": "The company's sign-in page confirmed who you are, without saying the name of the account. From now on, whoever signs in there with it opens the account of {person} here.",
