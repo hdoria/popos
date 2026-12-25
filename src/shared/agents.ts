@@ -29,8 +29,11 @@ export const AGENT_LIMITS = {
   mentions: 3, // agents one message may call
   answer: 8000, // characters of an answer kept; the rest is cut
   outputTokens: 1024, // max_output_tokens asked of the AI service
-  pendingPerPerson: 3, // replies a person may have waiting or running at once
+  pendingPerPerson: 3, // replies a person may have waiting or running at once, and as many runs of their routines
   running: 4, // replies an installation runs at once
+  // How many of those may be runs of routines: one is left for what a channel's lead takes up by itself, and one for
+  // what people ask.
+  routines: 2,
   // How often the words of an answer being written show.
   draftMs: 1000,
   // Files read on arrival an installation runs at once. The same for wiki updates.
@@ -156,6 +159,26 @@ export const failureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: nu
   reason === 'plan-limit' && until !== undefined
     ? L(PLAN_LIMIT_UNTIL, { when: new Date(until).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) })
     : L(FAILURE_NOTES[reason])
+
+// After a routine's run nobody is there to ask again: those that would tell them to say what happened, and how the
+// routine runs once more. The others already speak to whoever reads them.
+const RUNS_AGAIN = 'core.agentNotes.routineRunsAgain'
+const ROUTINE_NOTES: Partial<Record<ReplyFailure, readonly string[]>> = {
+  timeout: ['core.agentNotes.routineTimeout', RUNS_AGAIN],
+  'rate-limited': ['core.agentNotes.routineRateLimited', RUNS_AGAIN],
+  unavailable: [FAILURE_NOTES.unavailable, RUNS_AGAIN],
+  incomplete: ['core.agentNotes.routineIncomplete', RUNS_AGAIN],
+  empty: ['core.agentNotes.routineEmpty', RUNS_AGAIN],
+  network: ['core.agentNotes.routineNetwork', RUNS_AGAIN],
+  interrupted: ['core.agentNotes.routineInterrupted', RUNS_AGAIN],
+  'page-edited': ['core.agentNotes.routinePageEdited', RUNS_AGAIN],
+  'plan-limit': ['core.agentNotes.routinePlanLimit'],
+  'account-private': ['core.agentNotes.routineAccountPrivate']
+}
+export const routineFailureNote = (reason: Exclude<ReplyFailure, 'revoked'>, until?: number): string => {
+  const own = reason === 'plan-limit' && until !== undefined ? undefined : ROUTINE_NOTES[reason]
+  return own?.map((key) => L(key)).join(' ') ?? failureNote(reason, until)
+}
 
 // The board uses only the progress of requests the person can already read in the chat.
 // Approval details stay in the conversation.
