@@ -431,6 +431,7 @@ describe("a change, tied to the page the agent read", () => {
         [sign, `At 9: ${sign}`],
         [`${sign} on Monday ${sign}`, `${sign} on Friday ${sign}`],
         [`${sign}\nplays\n${sign}`, `${sign}\nplays\nat 9\n${sign}`],
+        [`plays\n\n${sign}\nb`, `plays\n\n${sign}\nb at 9`],
       ] as const) {
         const at = { ...BUYING, body: `- ${old}\nb\n` };
         const p = tied(change({ new: next, old }), at);
@@ -438,6 +439,18 @@ describe("a change, tied to the page the agent read", () => {
         expect(p.args).toMatchObject(lines);
         expect(view(p)).toMatchObject(lines);
         expect(saved(p, at)).toBe(`- ${next}\nb\n`);
+      }
+    }
+    // In a table, whose spaces hang.
+    for (const sign of [FLAG, VARIANT, "\u2764\uFE0F"]) {
+      const row = `| ${sign}${" ".repeat(79)}| plays |`;
+      const at = { ...BUYING, body: `${row}\n` };
+      for (const old of [row, "plays"]) {
+        const next = old.replace("plays", "plays at 9");
+        expect(tied(change({ new: next, old }), at).args).toMatchObject({
+          after: row.replace("plays", "plays at 9"),
+          before: row,
+        });
       }
     }
     // All the agent leaves of the line is a sign somebody sees.
@@ -482,6 +495,17 @@ describe("a change, tied to the page the agent read", () => {
       ["one two", "one\ntwo", "one\ntwo"],
       ["one\ntwo", "one\u2029and\u2028two", "one\nand\ntwo"],
       ["one\ntwo", "one  two", "one  two"],
+      // Lines the page has, which would push the words down the card.
+      [
+        "one\n\u0001\n\u0085\ntwo",
+        "one\n\u0001\n\u0085\ntwo three",
+        "one\n\ntwo three",
+      ],
+      [
+        "one\u2028\u2028\u2028two",
+        "one\u2028\u2028\u2028two three",
+        "one\n\ntwo three",
+      ],
       // Neither side is a gap that wraps, but both together are.
       [
         `one${"\u2800".repeat(50)}`,
