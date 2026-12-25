@@ -10,13 +10,15 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
+import { WEB_TOOL, webCall } from "../../shared/agent-web-tools";
+import type { WebCall } from "../../shared/agent-web-tools";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
 import type { ReceiptCall } from "./schema";
 
 // A script to run is one of them: it goes back with what it wrote.
-export type Ask = ReadCall | RunCall | ServiceCall;
+export type Ask = ReadCall | RunCall | ServiceCall | WebCall;
 
 export interface Lookup {
   callId: string;
@@ -64,11 +66,11 @@ const NOT_MADE = {
   ),
   source: refusal(
     "one_source_per_answer",
-    "An answer reads one connected service, or the team's own knowledge."
+    "An answer reads one connected service, the team's own knowledge, or web pages."
   ),
   sourceOrRun: refusal(
     "one_source_per_answer",
-    "An answer reads one connected service, or the team's own knowledge and your computer."
+    "An answer reads one connected service, the team's own knowledge and your computer, or web pages."
   ),
   time: refusal(
     "time_limit",
@@ -80,8 +82,11 @@ export const asksService = (ask: Ask | undefined): ask is ServiceCall =>
   ask !== undefined && Object.hasOwn(SERVICE_TOOLS, ask.name);
 export const asksRun = (ask: Ask | undefined): ask is RunCall =>
   ask?.name === RUN_TOOL;
+export const asksWeb = (ask: Ask | undefined): ask is WebCall =>
+  ask?.name === WEB_TOOL;
 const looksUp = (name: string): boolean =>
   name === RUN_TOOL ||
+  name === WEB_TOOL ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
 const isRead = (ask: Ask | undefined): ask is ReadCall =>
@@ -93,6 +98,9 @@ const isRead = (ask: Ask | undefined): ask is ReadCall =>
 function sourceOf(ask: Ask): string | undefined {
   if (isRead(ask) || asksRun(ask)) {
     return "team";
+  }
+  if (asksWeb(ask)) {
+    return "web";
   }
   return ask.name === "service_read"
     ? `service ${ask.service.toLowerCase()}`
@@ -116,13 +124,16 @@ export function roundOf(
     services: readonly ServiceTool[];
     // All it was offered, by name.
     tools: readonly FunctionTool[];
+    // Whether it may open a web page.
+    web: boolean;
   }
 ): Round | undefined {
   const asks = calls.map(
     (call) =>
       readCall([call], offered.reads) ??
       serviceCall([call], offered.services) ??
-      (offered.runs ? runCall([call]) : undefined)
+      (offered.runs ? runCall([call]) : undefined) ??
+      (offered.web ? webCall([call]) : undefined)
   );
   if (calls.length === 1) {
     const [ask] = asks;

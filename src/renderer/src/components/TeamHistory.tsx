@@ -256,6 +256,10 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       const [agent, destination] = [text('agent'), text('destination')]
       return destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.destinationRefused', { agent: agent ?? '', by: agent === undefined ? 'person' : 'agent', destination, hasService: name !== undefined, service: name ?? '' })
     }
+    case 'web.read': {
+      const [agent, destination] = [text('agent'), text('destination')]
+      return agent === undefined || destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.webRead', { agent, destination })
+    }
     default:
       return L('ui.teamHistory.updated')
   }

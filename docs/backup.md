@@ -148,7 +148,7 @@ Then make one for each person, here good for a day. The minutes come first, and 
 docker exec popos-acme-server-1 node out/main/server.js pair 1440 "Their Name"
 ```
 
-The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki and folders, skills are archived, routines are paused, AI providers wait for an administrator to check their keys, connectors wait for a check and no agent has access to them, no [agents' computer](agent-computers.md) is connected, and pending approvals expire. 
+The [rules of the restore](postgres-restore.md) apply: revocations from the registry are repeated, agents lose their access to the wiki, folders and web pages, skills are archived, routines are paused, AI providers wait for an administrator to check their keys, connectors wait for a check and no agent has access to them, no [agents' computer](agent-computers.md) is connected, and pending approvals expire. 
 What the list of who may do what no longer has is taken away:
 
 - people removed or purged since the backup are removed or purged again, and admins made members are members;

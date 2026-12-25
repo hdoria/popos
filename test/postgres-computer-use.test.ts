@@ -37,6 +37,7 @@ import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_SPEC } from "../src/shared/agent-computer-tools";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
+import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
@@ -158,6 +159,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         connectors,
         deliver: () => {},
         limits: { timeoutMs: 5000, ...o.limits },
+        readPage: async (url) =>
+          await Promise.resolve({
+            text: `Ten a month at ${url}`,
+            title: "Plans",
+          }),
         revocations: revocationsOf(alpha),
         service,
       });
@@ -740,6 +746,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(remote.calls).toHaveLength(1);
       expect(s.sent[1]).toContain("one_source_per_answer");
       expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "ls"]);
+    }, 90_000);
+
+    it("never runs code and opens a web page in one answer", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const url = "https://example.com/plans";
+      const asks = { ...withSheet, text: `Compare the sales with ${url}` };
+      const read = calling("web_read", { url });
+      await d.ask([runs("cat /work/sales.csv"), say("Added up")], asks);
+      const [before, after] = s.sent;
+      expect(offers(before, WEB_SPEC)).toBeTruthy();
+      expect(offers(before, RUN_SPEC)).toBeTruthy();
+      expect(offers(after, WEB_SPEC)).toBeFalsy();
+      expect(offers(after, RUN_SPEC)).toBeTruthy();
+      await ended(box);
+
+      // What a page says never chooses what runs.
+      s.sent.length = 0;
+      await d.ask([read, runs("ls")], asks);
+      expect(s.sent[1]).toContain("Ten a month");
+      expect(offers(s.sent[1], WEB_SPEC)).toBeTruthy();
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv"]);
     }, 90_000);
 
     it("runs nothing for a message that called no one", async () => {

@@ -126,6 +126,7 @@ export interface MessageRow {
   deleted_at?: string | null
   picked?: Message['picked'] | null
   picked_why?: string | null
+  web_pages?: string[] | null
 }
 
 // PostgreSQL compiles a statement it expects to be expensive (JIT), and on a large installation it compiled the
@@ -350,10 +351,10 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        UNION SELECT id, conversation_id FROM answers WHERE id IS NOT NULL
      ),
      picked AS (
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn('$6', '$5')} FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.id, m.conversation_id) IN (SELECT id, conversation_id FROM roots UNION SELECT id, conversation_id FROM work)
        UNION
-       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn('$6', '$5')} FROM messages m
+       SELECT m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.seq, m.routine_run, m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, ${threadSummaryColumn('$6', '$5')} FROM messages m
         WHERE (m.thread_id, m.conversation_id) IN (SELECT id, conversation_id FROM roots)
      ),
      marked AS (SELECT p.*, (p.conversation_id = ANY($4) AND p.at < $5) AS hidden FROM picked p)
@@ -369,7 +370,8 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
             CASE WHEN hidden THEN NULL ELSE edited_at END AS edited_at,
             CASE WHEN hidden THEN NULL ELSE deleted_at END AS deleted_at,
             CASE WHEN hidden THEN NULL ELSE picked END AS picked,
-            CASE WHEN hidden THEN NULL ELSE picked_why END AS picked_why
+            CASE WHEN hidden THEN NULL ELSE picked_why END AS picked_why,
+            CASE WHEN hidden THEN NULL ELSE web_pages END AS web_pages
        FROM marked ORDER BY marked.at, marked.seq`,
     [pages.map((p) => p.id), pages.map((p) => p.edge), page, limited, limit, personId, Date.now()]
   )
@@ -449,5 +451,5 @@ export function toConversation(r: ConversationRow): Conversation {
 
 export function toMessage(r: MessageRow): Message {
   const author: Message['author'] = r.author_kind === 'system' ? { kind: 'system' } : { kind: r.author_kind, id: r.author_id ?? '' }
-  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}) }
+  return { id: r.id, conversationId: r.conversation_id, author, text: r.text, at: Number(r.at), ...(r.thread_id ? { threadId: r.thread_id } : {}), ...(r.routine_run ? { routine: r.routine_run } : {}), ...(r.thread_summary ? { threadSummary: r.thread_summary } : {}), ...(typeof r.edited_at === 'string' ? { editedAt: Number(r.edited_at) } : {}), ...(typeof r.deleted_at === 'string' ? { deletedAt: Number(r.deleted_at) } : {}), ...(typeof r.picked === 'string' ? { picked: r.picked } : {}), ...(typeof r.picked_why === 'string' ? { pickedWhy: r.picked_why } : {}), ...(Array.isArray(r.web_pages) ? { webPages: r.web_pages } : {}) }
 }

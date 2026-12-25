@@ -173,11 +173,11 @@ export interface BoardReplyProgress {
   threadId?: string | null
 }
 
-// What a reply is doing now, past waiting for its text: the kind of thing it went to read, the connected service
+// What a reply is doing now, past waiting for its text: the kind of thing it went to read, the web included, the connected service
 // it is using, by the name the team gave it, code it is running, or a file it is writing. Never what it looked for,
 // found, ran or wrote.
 export type ReplyStep =
-  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' }
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' | 'computer' | 'web' }
   | { kind: 'service'; name: string }
 
 // A reply as whoever asked may follow it.
@@ -237,6 +237,8 @@ export interface AgentRecord {
   effort?: AgentEffort
   instructions: string
   wiki: AgentWiki
+  // It may open web pages its person points to; unset, it doesn't (docs/adr/0018-paginas-da-web.md).
+  web?: true
   // Unset: the installation's default.
   ai?: AiChoice
   archived?: boolean
@@ -276,7 +278,7 @@ export function toAgent(r: AgentRecord, withInstructions: boolean): Agent {
     memory: 'read',
     wiki: r.deleted ? 'none' : r.wiki,
     computer: false,
-    web: false,
+    web: r.deleted !== true && r.web === true,
     browser: false,
     proactive: false,
     archived: !!(r.archived || r.deleted),

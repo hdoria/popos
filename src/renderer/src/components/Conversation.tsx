@@ -181,6 +181,7 @@ import { onPostgres, serves } from '../served'
 import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
 import { ReplyRows } from './ReplyRows'
+import { WebPages } from './WebPages'
 import { useAgentsOff } from '../agents-off'
 import { useAgentsWithComputer } from '../agents-with-computer'
 import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
@@ -1328,6 +1329,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </ReadingText>
           ) : null}
         </MessageWords>
+        {message.webPages !== undefined && <WebPages pages={message.webPages} />}
         {message.run?.reach && <ReachNote message={message} />}
         {!resending && <Edited message={message} />}
         {message.run?.result && <ResultCard message={message} />}

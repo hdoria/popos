@@ -231,28 +231,36 @@ export class PostgresAgents {
 
   // An agent's new name, handle, role, look (`look`: null, the one made from its id), effort, instructions, wiki reading or AI
   // (`ai`: null, the installation's default), by whoever
-  // may manage agents. Everyone who sees it hears of it. A call that says `wiki` or `ai` holds the administration lock alone: a reply being dispatched (which shares
+  // may manage agents. `web`, whether it opens web pages, only by the owner or an administrator, who decide what else
+  // leaves the server. Everyone who sees it hears of it. A call that says `wiki`, `web` or `ai` holds the administration lock alone: a reply being dispatched (which shares
   // it) ends before, and the next reads the new value. Who may manage agents is read under that same lock.
-  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; wiki?: unknown; ai?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
+  async update(actorId: string, agentId: string, p: { name?: unknown; handle?: unknown; wiki?: unknown; web?: unknown; ai?: unknown } & AskedIdentity, now = Date.now()): Promise<Agent> {
     agentWiki(p.wiki, 'none') // refused before any lock
+    if (p.web !== undefined && typeof p.web !== 'boolean') {
+      refuseAgent('invalid')
+    }
     agentAi(p.ai, undefined)
     const { record, out } = await transaction(this.pool, async (c) => {
-      if (p.wiki === undefined && p.ai === undefined) await shareAdministration(c)
+      if (p.wiki === undefined && p.web === undefined && p.ai === undefined) await shareAdministration(c)
       else await lockAdministration(c)
-      await this.manager(c, actorId, agentId)
+      const actor = await this.manager(c, actorId, agentId)
+      if (p.web !== undefined && !isAdmin(actor)) {
+        refuseAgent('not-allowed')
+      }
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
       const old = toRecord((await c.query<AgentRow>(`SELECT ${AGENT_COLUMNS} FROM agents WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, [agentId])).rows[0] ?? refuseAgent('not-found'))
       const name = p.name === undefined ? old.name : agentName(p.name)
       const handle = p.handle === undefined ? old.handle : agentHandle(p.handle, name)
       const next = identityOf(p, old)
       const wiki = agentWiki(p.wiki, old.wiki)
+      const web = p.web ?? old.web === true
       const ai = agentAi(p.ai, old.ai)
       const newAi = await this.mayUse(c, ai, old.ai)
       if (name !== old.name || handle !== old.handle) await checkIdentity(c, name, handle, 'edit', agentId)
       const row = (
-        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8, ai_account = $9, role = $10, look = $11, effort = $12 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, next.instructions, wiki, now, ...aiValues(ai), next.role, next.look, next.effort])
+        await c.query<AgentRow>(`UPDATE agents SET name = $2, handle = $3, instructions = $4, wiki = $5, updated_at = $6, ai_provider = $7, ai_model = $8, ai_account = $9, role = $10, look = $11, effort = $12, web = $13 WHERE id = $1 RETURNING ${AGENT_COLUMNS}`, [agentId, name, handle, next.instructions, wiki, now, ...aiValues(ai), next.role, next.look, next.effort, web])
       ).rows[0]!
-      const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', ...identityChanges(next, old), wiki !== old.wiki && 'wiki', newAi && 'ai'].filter((f): f is string => !!f)
+      const fields = [name !== old.name && 'name', handle !== old.handle && 'handle', ...identityChanges(next, old), wiki !== old.wiki && 'wiki', web !== (old.web === true) && 'web', newAi && 'ai'].filter((f): f is string => !!f)
       const record = toRecord(row)
       await this.audit(c, actorId, 'agent.updated', record.id, now, fields)
       return { record, out: await this.agentEvents(c, record) }
@@ -371,10 +379,11 @@ export class PostgresAgents {
   }
 
   // Whoever acts, while they may manage agents.
-  private async manager(c: PoolClient, actorId: string, agentId?: string): Promise<void> {
+  private async manager(c: PoolClient, actorId: string, agentId?: string): Promise<Person> {
     const actor = await presentPerson(c, actorId)
-    if (!actor || !(await permissionsIn(c, actor.id)).includes('manage_agents')) refuseAgent('not-allowed')
+    if (!actor || !(await permissionsIn(c, actor.id)).includes('manage_agents')) return refuseAgent('not-allowed')
     if (agentId !== undefined && !seesAgent(actor, [], agentId)) refuseAgent('not-found')
+    return actor
   }
 
   // The agent for each person here who sees it, with its instructions only for those who manage agents.

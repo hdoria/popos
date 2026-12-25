@@ -123,7 +123,7 @@ The top has the look, the name, the role, the `@handle` and the button to messag
 
 - **Profile**: the instructions, the model and the reasoning effort.
 - **Channels and skills**: its channels, skills and routines. Each row opens the screen where that is set.
-- **Tools and documents**: its connectors, WhatsApp numbers and folders, and the switch that lets it read the wiki.
+- **Tools and documents**: its connectors, WhatsApp numbers and folders, the switch that lets it read the wiki and, for the owner and administrators, the one that lets it [read web pages](#reading-a-web-page).
 - **People**: who can call it, for the owner and administrators.
 
 Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, or when someone else signs in there. A save the server refuses keeps what was typed and says why.
@@ -166,7 +166,7 @@ The worker reads context from the original request's thread, independently of th
 
 ## What leaves the server
 
-A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
+A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [read a web page](#reading-a-web-page), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
 The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. An edited wiki page makes the answer [start over](#a-page-edited-meanwhile) instead. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
 
@@ -536,12 +536,26 @@ Whoever asked reads the words as the agent writes them, about once a second, as 
 - With a key, an answer that stops coming before the provider says how it ended is a failure (`unavailable`), whatever words had shown. Its use stays unknown, as with any call that breaks on the way. A provider that says it is overloaded, or that there were too many requests, before anything of the answer came counts as if it had said so without starting.
 - When a provider turns away a request only because it asks for the answer in parts, the server asks once more for the whole answer. No other request with a key is sent twice, and the first one never ran.
 
+## Reading a web page
+
+With its web on, an agent opens a public page or PDF and answers with its text. The [decision](adr/0018-paginas-da-web.md) says why it works this way.
+
+- **Off by default.** Only the owner and administrators turn it on, on the agent's page (`updateAgent` with `web`). A new, imported or restored agent has it off.
+- **Only an address the person wrote** in the message that called the agent. `web_read` takes an address, and the server opens it only if it is there, in the message as it is now. One the model made or changed, one from another message, from somebody else, from an agent or from a page is refused with `address_not_written`. So is one in a to-do sent from the board or in an answer given on a question's card.
+- **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md). Two pages at a time for all the agents, in a reader of their own. The rest wait in order.
+- **A source of its own.** Once a page was read, the answer opens only other pages of that message, runs no code, carries no personal notes and proposes nothing. Once it read anything else or ran code, it opens no page.
+- **Up to 12,000 characters** of each page go to the model, marked as untrusted. Each page counts as a lookup.
+- **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted.
+- **Not in a routine**, in another attempt, or in an answer nobody asked for.
+
+Access, the switch and the pause are checked before each page, before each call to the model and before the answer is published. With the web turned off meanwhile, an answer that read a page ends as `revoked`. The [team history](postgres-team-history.md) gets `web.read` with who asked, the agent and the domain, and the receipt only the tool's name.
+
 ## Several lookups at once
 
 A model may ask for several lookups in one answer, with every [provider](#ai-providers). The server decides which it makes, and the next request carries one result for each call, tied to it by its id. A call that isn't made gets the reason as its result, and the others go on. The rules are in `src/core/postgres/reply-lookups.ts`.
 
 - **What can't be made** (a tool that isn't offered, arguments that make no sense, a service that fails) loses only itself. When nothing else is left to make, it goes back all the same: a lookup whose arguments make no sense, even alone, and a proposal or a question next to a tool that doesn't exist. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
-- **One source.** The first lookup says whether the answer reads the team's own or one connected service, even if it then finds nothing. The calls to any other in the same round aren't made. [Running code](agent-computers.md#in-an-answer) counts as the team's own.
+- **One source.** The first lookup says whether the answer reads the team's own, one connected service or [web pages](#reading-a-web-page), even if it then finds nothing. The calls to any other in the same round aren't made. [Running code](agent-computers.md#in-an-answer) counts as the team's own.
 - **Scripts** run one after another, in the order asked.
 - **Notes and earlier threads** keep going alone: next to another lookup, whichever came first is made.
 - **The same call twice** in a round is made and counted once, and both calls get its result.
@@ -563,7 +577,7 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `createAgent({ name, handle?, role?, look?, instructions?, wiki?, ai?, testing? })` | Makes an agent, [in test](#testing-before-the-team-sees-it) with `testing: true` | `manage_agents` |
 | `releaseAgent({ id })` | Releases an agent in test to the team. On a released one it changes nothing | `manage_agents` |
 | `draftAgent({ job, ai? })` | Writes instructions, a role and suggested accesses from a description, and saves nothing | `manage_agents` |
-| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents` |
+| `updateAgent({ id, name?, handle?, role?, look?, instructions?, wiki?, web?, ai? })` | Changes what the call names. `look: null` goes back to the color from its ID | `manage_agents`; `web`, the owner or an administrator |
 | `archiveAgent({ id, archived })` | Archives a visible agent with `true`, restores it with `false` | `manage_agents` |
 | `deleteAgent({ id })` | Permanently deletes an archived agent, keeping its authorship | Owner or administrator |
 | `agentReplies({ conversationId })` | Lists the replies this person asked for in a conversation they read, each with the tool its answer proposed and the question it asked | anyone who reads it |
@@ -578,11 +592,18 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, a connected service by the name the team gave it, or that it runs code. It never carries what was searched or run, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, a web page, a connected service by the name the team gave it, or that it runs code. It never carries what was searched or run, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
 ## Tests
+
+The web, without a database and with one. No test opens a real page.
+
+```sh
+npx vitest run test/agent-web.test.ts test/web-pages-ui.test.tsx test/renderer-loads.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-web.test.ts
+```
 
 The transport in these tests is local. The integration tests inspect what the provider would receive, including changes to access while a call is in flight.
 

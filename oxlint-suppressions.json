@@ -11670,7 +11670,7 @@
   },
   "src/core/postgres/wiki-sources.ts": {
     "curly": {
-      "count": 22
+      "count": 21
     },
     "no-control-regex": {
       "count": 2

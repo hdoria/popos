@@ -9,7 +9,7 @@ The server identifies the reader from the session. For each request, including e
 `activity` returns up to 50 entries, newest first. It accepts two optional filters.
 
 - `personId` selects the person who performed the action. To find actions by a former member, use that person’s ID.
-- `kind` matches one action such as `person.removed` or a family such as `person`, `invite`, `role`, `members`, `agent`, `document`, `routine`, `connector`, `destination` or `team`. An unknown kind returns an empty page.
+- `kind` matches one action such as `person.removed` or a family such as `person`, `invite`, `role`, `members`, `agent`, `document`, `routine`, `connector`, `destination`, `web` or `team`. An unknown kind returns an empty page.
 
 For the next page, keep the filters and send the last entry’s `at` as `before` and its `id` as `beforeId`. The server orders both fields descending. This lets a page end midway through a millisecond without losing the remaining entries. Sending only `before` requests entries strictly earlier than that millisecond.
 

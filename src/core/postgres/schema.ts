@@ -265,12 +265,15 @@ export const messages = pgTable(
     sentWithHandles: boolean('sent_with_handles'),
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
-    pickedWhy: text('picked_why')
+    pickedWhy: text('picked_why'),
+    // 0095: the web pages an agent read for its answer.
+    webPages: text('web_pages').array()
   },
   (t) => [
     check('messages_deleted', sql.raw(`((deleted_at IS NULL) OR ((text = ''::text) AND (edited_at IS NULL)))`)),
     check('messages_picked_check', sql.raw(`((picked IS NULL) OR ((author_kind = 'agent'::text) AND (picked = ANY (ARRAY['lead'::text, 'auto'::text]))))`)),
     check('messages_picked_why_check', PICKED_WHY_CHECK),
+    check('messages_web_pages_check', sql.raw(`((web_pages IS NULL) OR ((author_kind = 'agent'::text) AND (cardinality(web_pages) >= 1) AND (cardinality(web_pages) <= 12)))`)),
     check('messages_thread_summary', sql.raw('(((thread_summary IS NULL) AND (thread_summary_at IS NULL) AND (thread_summary_until IS NULL)) OR ((thread_id IS NULL) AND (thread_summary IS NOT NULL) AND (thread_summary_at IS NOT NULL) AND (thread_summary_until IS NOT NULL) AND (length(thread_summary) <= 20000)))')),
     index('messages_by_conversation').on(t.conversationId, t.at),
     // 0003: what a chat's opening reads.
@@ -442,7 +445,9 @@ export const agents = pgTable(
     aiModel: text('ai_model'),
     aiAccount: text('ai_account'),
     // 0075: made and not released to the team yet; only whoever manages agents sees it.
-    testing: boolean('testing').notNull().default(false)
+    testing: boolean('testing').notNull().default(false),
+    // 0095: whether it opens web pages; not unless the owner or an administrator turns it on.
+    web: boolean('web').notNull().default(false)
   },
   (t) => [
     check('agents_ai_provider_check', oneOfProviders('ai_provider')),
@@ -517,7 +522,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]

@@ -26,7 +26,7 @@ A migração `0050_wiki_links.sql` acrescenta o tipo `link` e o campo `url`. Tod
 
 O servidor confere se a pessoa ainda participa da equipe antes de iniciar a leitura e outra vez na gravação. O endereço de até 4.000 caracteres precisa usar HTTP ou HTTPS na porta padrão, sem usuário ou senha. O leitor usa [safeFetch](../src/core/safe-fetch.ts), que confere os endereços de rede a cada redirecionamento e recusa a rede interna. Também confere os [destinos permitidos](postgres-destinations.md) pela equipe, no endereço pedido e em cada redirecionamento: fora da lista, nada é lido e a recusa fica no histórico só com o domínio. A conexão com o banco fica livre durante a leitura.
 
-Cada processo pode ler dois links ao mesmo tempo, um por pessoa. O leitor tem até 20 segundos por pedido e aceita páginas de texto e PDFs de até 20 MiB. Falhas e páginas sem texto deixam a wiki como estava. A fonte mostra o texto simples, sem carregar as imagens da página. Consultar a cópia dispensa outro acesso ao site. O botão para pedir uma proposta à IA continua exclusivo do dono e de administradores.
+Cada processo pode ler dois links ao mesmo tempo, um por pessoa. As [páginas que os agentes abrem](adr/0018-paginas-da-web.md) têm um leitor separado, então um lado cheio não faz o outro esperar. O leitor tem até 20 segundos por pedido e aceita páginas de texto e PDFs de até 20 MiB. Falhas e páginas sem texto deixam a wiki como estava. A fonte mostra o texto simples, sem carregar as imagens da página. Consultar a cópia dispensa outro acesso ao site. O botão para pedir uma proposta à IA continua exclusivo do dono e de administradores.
 
 ## Arquivos e limites
 

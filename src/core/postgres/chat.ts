@@ -159,7 +159,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string; webPages?: string[] })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -414,12 +414,12 @@ export class PostgresChat {
   // isn't of this conversation starts no thread. `gate` decides in the transaction whether it may still go there;
   // nothing is written, and no one hears of it, otherwise. Never shown to `agents`. `picked`: why it was this agent, when
   // no one had mentioned it, and `pickedWhy` what the AI that chose it said. Returns the message written.
-  agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; threadId?: string; picked?: Message['picked']; pickedWhy?: string }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
+  agentMessage(p: { conversationId: string; agentId: string; text: string; attachments?: NewAttachment[]; threadId?: string; picked?: Message['picked']; pickedWhy?: string; webPages?: string[] }, gate: AgentGate, now = Date.now()): Promise<Message | undefined> {
     return this.write(p.conversationId, '', now, async (c, at): Promise<Writing | undefined> => {
       const conversation = at.conversation
       if (!p.text.trim() || !conversation || conversation.archived || !(await gate.allowed(c, conversation, at.ownerId))) return undefined
       const threadId = p.threadId === undefined ? undefined : threadIn(conversation, p.threadId, await storedMessage(c, p.threadId))
-      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }) }
+      return { by: 'agent', agentId: p.agentId, attachments: p.attachments ?? [], gate, conversation, text: p.text, ...(threadId === undefined ? {} : { threadId }), ...(p.picked ? { picked: p.picked } : {}), ...(p.pickedWhy === undefined ? {} : { pickedWhy: p.pickedWhy }), ...(p.webPages === undefined ? {} : { webPages: p.webPages }) }
     })
   }
 
@@ -628,6 +628,9 @@ export class PostgresChat {
           if (w.pickedWhy !== undefined) {
             message.pickedWhy = w.pickedWhy
           }
+        }
+        if (w.by === 'agent' && w.webPages !== undefined) {
+          message.webPages = w.webPages
         }
         if (w.by === 'agent' && w.gate.notify) to.unread = to.unread.filter(id => w.gate.notify!.has(id))
         await insertMessage(c, message, to.unread)

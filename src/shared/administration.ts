@@ -206,6 +206,7 @@ export const AUDIT_KINDS = [
   'connector.action',
   'destination.changed',
   'destination.refused',
+  'web.read',
   'computer.connected',
   'computer.removed',
   'computer.access',

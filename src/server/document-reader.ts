@@ -19,8 +19,8 @@ export function documentReader(entry?: string | URL, timeout?: number) {
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations })
+  return async (url: string, destinations: DestinationRules, signal?: AbortSignal): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations }, signal)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }
@@ -32,11 +32,11 @@ export function linkReader(entry?: string | URL, timeout?: number) {
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
   let active = 0
-  return async (request: ReadRequest): Promise<unknown> => {
+  return async (request: ReadRequest, signal?: AbortSignal): Promise<unknown> => {
     if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
-      return await readOnce(entry, request, timeout)
+      return await readOnce(entry, request, timeout, signal)
     } catch {
       // Starting or stopping the worker can also fail. Keep those details inside the server.
       return undefined
@@ -46,7 +46,11 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
   }
 }
 
-async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: number): Promise<unknown> {
+// `signal`: nobody waits for it any more, so its worker stops there.
+async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: number, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted === true) {
+    return undefined
+  }
   const reader = new Worker(entry, {
     workerData,
     execArgv: [],
@@ -56,6 +60,7 @@ async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: n
     stderr: true
   })
   let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
   try {
     // Library warnings can contain document text or a private URL.
     reader.stdout.resume()
@@ -63,6 +68,8 @@ async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: n
     return await new Promise<unknown>((resolve) => {
       const failed = (): void => resolve(undefined)
       timer = setTimeout(failed, timeout)
+      stop = failed
+      signal?.addEventListener('abort', failed, { once: true })
       reader.once('error', failed)
       reader.once('messageerror', failed)
       reader.once('exit', failed)
@@ -70,6 +77,9 @@ async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: n
     })
   } finally {
     clearTimeout(timer)
+    if (stop) {
+      signal?.removeEventListener('abort', stop)
+    }
     await reader.terminate()
   }
 }

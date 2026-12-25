@@ -9,7 +9,7 @@ import { WhatsAppStore } from './whatsapp-store'
 export async function retireAgent(c: PoolClient, id: string, now: number) {
   const db = drizzleOn(c)
   const [changed] = await db.update(agents)
-    .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, role: '', instructions: '', wiki: 'none', aiProvider: null, aiModel: null, aiAccount: null, updatedAt: now })
+    .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, role: '', instructions: '', wiki: 'none', web: false, aiProvider: null, aiModel: null, aiAccount: null, updatedAt: now })
     .where(and(eq(agents.id, id), isNull(agents.deletedAt)))
     .returning({ id: agents.id })
   if (!changed) return

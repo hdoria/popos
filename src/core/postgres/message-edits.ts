@@ -275,10 +275,11 @@ async function erase(
       WHERE request_id = $1 AND (retry_note IS NOT NULL OR picked_why IS NOT NULL)`,
     [message.id]
   );
-  // The AI that chose who answers wrote why from these words, for everyone there to read.
+  // The AI that chose who answers wrote why from these words, for everyone there to read, and the addresses of the pages an
+  // answer opened are these words.
   const answers = await c.query<{ id: string }>(
-    `UPDATE messages m SET picked_why = NULL FROM agent_replies r
-      WHERE r.request_id = $1 AND r.answer_id = m.id AND m.picked_why IS NOT NULL
+    `UPDATE messages m SET picked_why = NULL, web_pages = NULL FROM agent_replies r
+      WHERE r.request_id = $1 AND r.answer_id = m.id AND (m.picked_why IS NOT NULL OR m.web_pages IS NOT NULL)
       RETURNING m.id`,
     [message.id]
   );
@@ -375,7 +376,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, m.picked_why, m.web_pages, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

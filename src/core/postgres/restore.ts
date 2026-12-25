@@ -85,6 +85,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // The registry omits changes to read grants. Any agent's access may have been revoked
     // since the copy, including grants held by archived agents or on nested folders.
     await db.update(agents).set({ wiki: 'none' }).where(eq(agents.wiki, 'read'))
+    await db.update(agents).set({ web: false }).where(eq(agents.web, true))
     await db.delete(documentFolderAgentAccess)
     await db.update(documentFolders).set({ allAgents: null }).where(isNotNull(documentFolders.allAgents))
     // A key may have been replaced or removed since the copy. It answers again once an administrator checks it.

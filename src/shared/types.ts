@@ -764,6 +764,8 @@ export interface Message {
   // the AI said of its choice, if it can be shown.
   picked?: 'lead' | 'auto'
   pickedWhy?: string
+  // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
+  webPages?: string[]
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }

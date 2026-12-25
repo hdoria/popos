@@ -109,6 +109,17 @@ test('says where the page reader was stopped, and nothing else of it', async () 
   await expect(replying({ blocked: 42 })(url, ANY_DESTINATION)).resolves.toBeUndefined()
 })
 
+test('stops reading a page nobody waits for any more, and makes room for the next', async () => {
+  const stalled = linkReader(worker('setInterval(() => {}, 1000)'), 60_000)
+  const url = 'https://example.com/'
+  const ended = new AbortController()
+  const pending = [stalled(url, ANY_DESTINATION, ended.signal), stalled(url, ANY_DESTINATION, ended.signal)]
+  await expect(stalled(url, ANY_DESTINATION)).rejects.toBeInstanceOf(Refusal)
+  ended.abort()
+  await expect(Promise.all(pending)).resolves.toStrictEqual([undefined, undefined])
+  await expect(stalled(url, ANY_DESTINATION, ended.signal)).resolves.toBeUndefined()
+})
+
 it('limits each link reader to two workers and frees their slots after a timeout', async () => {
   const stalled = linkReader(worker('setInterval(() => {}, 1000)'), 100)
   const other = linkReader(worker(`
