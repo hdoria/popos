@@ -317,6 +317,38 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
   }, 120_000);
 
+  it("reaches everyone in a call that fills a small phone", async () => {
+    const id = await channel("cheia");
+    await open(bia, id, "cheia");
+    await button(bia, "Reunião").click();
+    await go(bia, "Iniciar");
+    await seat(bia, "Você").waitFor();
+    const before = bia.tab.viewportSize();
+    await bia.tab.setViewportSize({ height: 553, width: 375 });
+    await button(bia, "Ampliar a reunião").click();
+    // As many seats as fifteen people have.
+    const shown = await stage(bia)
+      .getByRole("list")
+      .evaluate((list) => {
+        const more = Array.from({ length: 14 }, () => {
+          const one = document.createElement("li");
+          one.className = "call-seat";
+          return one;
+        });
+        list.append(...more);
+        list.scrollTop = list.scrollHeight;
+        const last = list.lastElementChild?.getBoundingClientRect();
+        for (const one of more) {
+          one.remove();
+        }
+        return last?.bottom;
+      });
+    expect(shown).toBeLessThanOrEqual(553);
+    await bia.tab.setViewportSize(before ?? { height: 800, width: 390 });
+    await button(bia, "Sair da reunião").click();
+    await stage(bia).waitFor({ state: "detached" });
+  }, 60_000);
+
   it("turns off every device of whoever loses access, in a call and before one", async () => {
     await server.admin.query(
       "INSERT INTO people (id, name, role, created_at) VALUES ('person-caio', 'Caio', 'member', 1)"

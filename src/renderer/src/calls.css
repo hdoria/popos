@@ -278,6 +278,7 @@
 /* The call alone on the page, until it is shrunk or the person goes elsewhere. */
 .call-stage.is-wide {
   flex: 1;
+  min-height: 0;
   max-height: none;
 }
 .main:has(> .call-stage.is-wide) > :not(.call-stage) {
