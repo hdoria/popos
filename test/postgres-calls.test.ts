@@ -331,6 +331,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { calls } = await boss.call<Snapshot>("snapshot");
       return inside(calls?.find((call) => call.conversationId === id));
     };
+    // This many connections of the installation wait for a lock.
+    const waiting = async (many: number): Promise<void> => {
+      await waitFor(`${many} to wait`, async () => {
+        const { rowCount } = await sql.query(
+          "SELECT DISTINCT pid FROM pg_locks WHERE NOT granted"
+        );
+        return rowCount === many;
+      });
+    };
     // Whatever was on its way to these pages arrived: a message said after it did.
     const after = async (from: Page, ...to: Page[]): Promise<void> => {
       const text = `after ${(serial += 1)}`;
@@ -1123,14 +1132,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       rooms.away.add(who.id);
       await s.calls.sweep();
       ahead = 21_000;
-      // The door lets them in right after the sweep looked, and has yet to say
-      // that they have a line.
+      // Right after the sweep looked, the door is letting them in: it has the
+      // conversation, and waits for their devices. Taking them out has to wait
+      // for it, and nobody has said yet that they have a line.
       const device = deviceIdFromHash(`${who.id}-laptop`);
       const takeOut = s.calls.leaveCall.bind(s.calls);
       let back: string | undefined;
       vi.spyOn(s.calls, "leaveCall").mockImplementationOnce(async (...args) => {
-        back = await s.calls.admit({ device, personId: who.id }, at(mine));
-        await takeOut(...args);
+        const c = await sql.connect();
+        try {
+          await c.query("BEGIN");
+          await c.query("LOCK TABLE person_keys IN ACCESS EXCLUSIVE MODE");
+          const admitted = s.calls.admit(
+            { device, personId: who.id },
+            at(mine)
+          );
+          await waiting(1);
+          const out = takeOut(...args);
+          await waiting(2);
+          await c.query("COMMIT");
+          [back] = await Promise.all([admitted, out]);
+        } finally {
+          c.release(true);
+        }
       });
       await s.calls.sweep();
       expect(back).toBe(who.name);
