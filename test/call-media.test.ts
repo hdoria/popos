@@ -399,6 +399,43 @@ describe("the sound of the others in a call", () => {
     expect(news?.seats.get("bia")?.unheard).toBeFalsy();
   });
 
+  it("takes back what it said the moment it can't know, or they mute", async () => {
+    const ana = other("ana", () => 90);
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+    says("Reconnecting");
+    expect(unheard()).toBeFalsy();
+    says("Reconnected");
+    expect(unheard()).toBeFalsy();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+    // Off and on again between two looks.
+    ana.isMicrophoneEnabled = false;
+    says("TrackMuted");
+    ana.isMicrophoneEnabled = true;
+    says("TrackUnmuted");
+    expect(unheard()).toBeFalsy();
+    await looks(4);
+    others.clear();
+    says("ParticipantDisconnected");
+    others.set("ana", ana);
+    says("ParticipantConnected");
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("says so of a microphone that never got here at all", async () => {
+    others.set("ana", {
+      getTrackPublication: vi.fn<() => undefined>(),
+      identity: "u:ana",
+      isMicrophoneEnabled: true,
+      isSpeaking: false,
+    });
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
   it("asks nothing more once the call is left", async () => {
     saysItLeft = false;
     const bytes = vi.fn<() => number>(() => 0);

@@ -9,7 +9,12 @@ import {
   Track,
   TrackEvent,
 } from "livekit-client";
-import type { LocalTrack, Participant, RemoteTrack } from "livekit-client";
+import type {
+  LocalTrack,
+  Participant,
+  RemoteParticipant,
+  RemoteTrack,
+} from "livekit-client";
 
 import type { DeviceKind, Wants } from "./call-devices";
 
@@ -136,11 +141,27 @@ export async function openMedia(
   const sound = new Map<string, { bytes: number; still: number }>();
   const unheard = (identity: string): boolean =>
     (sound.get(identity)?.still ?? 0) >= LOOKS;
+  // Whoever has the microphone on, while this page has a line to hear them by.
+  const speakers = (): RemoteParticipant[] =>
+    line === "on"
+      ? [...room.remoteParticipants.values()].filter(
+          (one) => one.isMicrophoneEnabled
+        )
+      : [];
   const tell = (): void => {
+    // Muted, gone or out of reach: it starts over when they are back.
+    const now = new Set(speakers().map((one) => one.identity));
+    for (const identity of sound.keys()) {
+      if (!now.has(identity)) {
+        sound.delete(identity);
+      }
+    }
     const others = [...room.remoteParticipants.values()].map((one) => {
-      const seat = seatOf(one);
-      const silent = !seat.muted && unheard(one.identity);
-      return [one.identity, { ...seat, unheard: silent }] as const;
+      const { identity } = one;
+      return [
+        identity,
+        { ...seatOf(one), unheard: unheard(identity) },
+      ] as const;
     });
     const seats = new Map(
       [[me.identity, mySeat()] as const, ...others]
@@ -173,22 +194,19 @@ export async function openMedia(
   let left = false;
   const look = async (): Promise<void> => {
     const looked = await Promise.all(
-      [...room.remoteParticipants.values()]
-        .filter((one) => line === "on" && one.isMicrophoneEnabled)
-        .map(async (one) => {
-          const heard = one.getTrackPublication(Track.Source.Microphone);
-          return [one.identity, await bytesOf(heard?.track)] as const;
-        })
+      speakers().map(async (one) => {
+        const heard = one.getTrackPublication(Track.Source.Microphone);
+        return [one.identity, await bytesOf(heard?.track)] as const;
+      })
     );
     if (left) {
       return;
     }
-    const before = new Map(sound);
-    // Muted, or gone: it starts over when they are back.
-    sound.clear();
     for (const [identity, bytes] of looked) {
-      if (bytes !== undefined) {
-        const last = before.get(identity);
+      const last = sound.get(identity);
+      if (bytes === undefined) {
+        sound.delete(identity);
+      } else {
         const still = last?.bytes === bytes ? last.still + 1 : 0;
         sound.set(identity, { bytes, still });
       }
