@@ -341,6 +341,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
 | `GET /sign-in` and `POST /sign-in` | [Signing in by email](#signing-in-by-email): the page's forms, from this origin only, and the same in JSON for the desktop app. |
 | `GET /connectors/callback` without a key | `401`, with a page that says to sign in to this server in the same browser. |
+| `POST /runner/next`, `/runner/file` and `/runner/answer` | The [agents' computer](agent-computers.md) asking what to do, with its own key: `401` without one that was made here. |
 | Everything else | `503`: it needs the original local core (`/mcp`, a routine's or WhatsApp's address). |
 
 | Signed in | |
