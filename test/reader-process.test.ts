@@ -2,13 +2,14 @@
 // with the reader on a thread of it, the page below ended the run. The readers are the real ones, built as the server's.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
 
+import ExcelJS from "exceljs";
 import { build } from "vite";
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
 
 import { documentReader, linkReader } from "../src/server/document-reader";
 import { READER_LIMITS } from "../src/server/reader-process";
@@ -27,6 +28,7 @@ beforeAll(async () => {
       outDir: dir,
       rolldownOptions: {
         input: {
+          alone: path.join(ROOT, "test/helpers/reader-left-alone.ts"),
           files: path.join(ROOT, "src/server/read-document.ts"),
           full: path.join(ROOT, "test/helpers/reader-out-of-files.ts"),
           pages: path.join(ROOT, "test/helpers/reader-of-pages.ts"),
@@ -135,6 +137,68 @@ test(
     );
   },
   2 * MINUTE
+);
+
+// As many as a company's own sheets have, with days, money and percentages, which each took memory outside V8.
+test(
+  "reads a sheet of 40 thousand rows",
+  async () => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("Sales");
+    sheet.columns = [
+      {},
+      { style: { numFmt: "yyyy-mm-dd" } },
+      { style: { numFmt: '"R$" #,##0.00' } },
+      { style: { numFmt: "0.0%" } },
+    ];
+    const first = Date.UTC(2026, 0, 1);
+    for (let n = 1; n <= 40_000; n += 1) {
+      const day = new Date(first + (n % 365) * 86_400_000);
+      sheet.addRow([n, day, n * 1.5, 0.125, `Client ${n}`, "Paid", n % 7, n]);
+    }
+    const data = Buffer.from(await book.xlsx.writeBuffer());
+    const read = documentReader(path.join(dir, "files.mjs"), MINUTE);
+    await expect(read("sales.xlsx", data)).resolves.toMatch(
+      /^## Sales\n\n\| 1 \| 02\/01\/2026 \| R\$ 1,50 \| 12,5% \| Client 1 \|/u
+    );
+  },
+  2 * MINUTE
+);
+
+const isAlive = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+test.each([
+  ["one that waits, at once", "waits"],
+  ["one with its thread taken, when its time is up", "read.busy"],
+])(
+  "leaves no reader behind when the server is ended: %s",
+  async (_, name) => {
+    const said = path.join(mkdtempSync(path.join(tmpdir(), "left-")), name);
+    const server = spawn(process.execPath, [`${dir}/alone.mjs`, said], {
+      stdio: "ignore",
+    });
+    await vi.waitUntil(
+      () => existsSync(said) && readFileSync(said, "utf-8") !== "",
+      { timeout: 20_000 }
+    );
+    const reader = Number(readFileSync(said, "utf-8"));
+    try {
+      expect(isAlive(reader)).toBeTruthy();
+      server.kill("SIGKILL");
+      await vi.waitUntil(() => !isAlive(reader), { timeout: 15_000 });
+    } finally {
+      if (isAlive(reader)) {
+        process.kill(reader, "SIGKILL");
+      }
+    }
+  },
+  MINUTE
 );
 
 // Windows has no such limit, nor groups of processes a signal goes to.

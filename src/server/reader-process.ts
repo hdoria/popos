@@ -9,6 +9,9 @@ import { Worker } from "node:worker_threads";
 export const READER_LIMITS = {
   // What V8 may hold.
   heapMb: 192,
+  // Each half of where it puts what is new. Left to V8 it grows with the reading, and a sheet of 40 thousand lines took
+  // some 70 MB more for nothing.
+  youngMb: 4,
   // All the process may hold, with what is outside V8. Two read at once (document-reader.ts), and together they leave the
   // server a quarter of what its container has (deploy/compose.yaml).
   memoryMb: 384,
@@ -28,7 +31,8 @@ setInterval(() => {
 `;
 
 export async function readOne(
-  read: (request: unknown) => Promise<unknown>
+  read: (request: unknown) => Promise<unknown>,
+  ms: number = READER_LIMITS.ms
 ): Promise<void> {
   // oxlint-disable-next-line promise/avoid-new -- what the server asks comes as an event
   const asked = new Promise<unknown>((resolve) => {
@@ -41,7 +45,7 @@ export async function readOne(
   const watch = new Worker(WATCH, {
     eval: true,
     workerData: {
-      ms: READER_LIMITS.ms,
+      ms,
       most: READER_LIMITS.memoryMb * 1024 * 1024,
     },
   });
