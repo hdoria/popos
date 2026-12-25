@@ -27767,9 +27767,6 @@
     "no-void": {
       "count": 17
     },
-    "prefer-named-capture-group": {
-      "count": 1
-    },
     "promise/always-return": {
       "count": 1
     },
@@ -27780,7 +27777,7 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 4
+      "count": 3
     },
     "typescript/dot-notation": {
       "count": 9
