@@ -743,20 +743,21 @@ extension UIImage {
 
 
 /// Takes the view along while the reply being written grows, only when the person is at the end:
-/// someone reading further up isn't pulled down. Only this redraws as the words arrive.
+/// someone reading further up isn't pulled down. Only this redraws as the words arrive. iOS 17 can't
+/// tell where the person is reading, so there the view stays where it is.
 private struct FollowTail: View {
     let live: LiveText
     let atBottom: Bool
     let proxy: ScrollViewProxy
     var body: some View {
         Color.clear
-            .onChange(of: live.text) { if atBottom { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: live.text) { if #available(iOS 18.0, *), atBottom { proxy.scrollTo("end", anchor: .bottom) } }
     }
 }
 
 /// Whether the end of the conversation is on screen, from where the scroll is (iOS 18), and the
 /// view kept there while what's below grows (a reply, a picture that loads). iOS 17 can't read the
-/// scroll: there the view follows the end always.
+/// scroll: there only a new message takes the view to the end.
 private struct FollowsEnd: ViewModifier {
     @Binding var atBottom: Bool
     let proxy: ScrollViewProxy
