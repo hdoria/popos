@@ -74,7 +74,8 @@ ignored.
 A pairing link is either `popos://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
 A `tucano://connect` link, from an older server or a phone's QR code, still works when pasted. The system hands those to
 the Tucano app, never to this one.
-`parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
+`parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only, and no address with a folder: the app
+keeps the host alone, and the root there may be another system. The person pastes the link on the
 connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
 
 An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://connect?url=<origin>&invite=<code>`, which

@@ -84,11 +84,16 @@ export function serveConnectors(
     await connectors.setAccess(actorId, p);
     pages.connectionsChanged();
   });
+  on("setDestinations", async (actorId, p) => {
+    const saved = await connectors.setDestinations(actorId, p);
+    pages.connectionsChanged();
+    return saved;
+  });
 }
 
 const page = (title: string, text: string, brand: PageBrand): string =>
   shell(
-    `<h2>${esc(title)}</h2><p>${esc(text)}</p><a class="go" href="/">${esc(L("server.connectors.back", { app: brand.name }))}</a>`,
+    `<h2>${esc(title)}</h2><p>${esc(text)}</p><a class="go" href="../">${esc(L("server.connectors.back", { app: brand.name }))}</a>`,
     brand
   );
 

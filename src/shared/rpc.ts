@@ -8,6 +8,7 @@ import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
 import type { Call, CallEnd } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { DestinationRules } from './destinations'
 import type { PushLevel } from './push'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
@@ -253,7 +254,7 @@ export interface Api {
   importHarnessMcp(p: { key: string }): Promise<string> // adds one as a connector; its secrets never pass through the screen
   updateTool(p: { connectorId: string; name: string; patch: Partial<Pick<ConnectorTool, 'cls' | 'enabled' | 'highRisk'>> }): void
   shareComputer(p: { connectorId: string; agentIds: string[] }): void // a computer lent to this server: exactly these agents may use it (its person or an admin)
-  decideApproval(p: { id: string; decision: 'approved' | 'refused'; reason?: string; always?: boolean; askEach?: boolean }): void // always: the agent may use that tool without asking again; askEach: an access given asking before each use
+  decideApproval(p: { id: string; decision: 'approved' | 'refused'; reason?: string; always?: boolean; askEach?: boolean; texts?: Record<string, string> }): void // always: the agent may use that tool without asking again; askEach: an access given asking before each use; texts: on PostgreSQL, words approved in place of the agent's (proposal-edits.ts)
   miniAppCall(p: { appId: string; name: string; args: Record<string, unknown>; confirmed?: boolean }): Promise<MiniAppCallResult> // a mini-app's call; one that writes only once confirmed in the window
   miniAppData(p: { appId: string; op: MiniAppDataOp }): Promise<MiniAppCallResult> // what a mini-app keeps of its own: its records and its summary line
   pinMiniApp(p: { id: string; pinned: boolean }): void // in my sidebar, or out of it
@@ -567,6 +568,8 @@ export interface Api {
   removeConnection: (p: { id: string }) => void
   connectionTools: (p: { id: string }) => ConnectionTool[]
   setConnectionAccess: (p: { id: string; agentId: string; level: ConnectionLevel }) => void
+  // Where agents may reach (docs/postgres-destinations.md). Answers what was kept; revision: the one the person changed.
+  setDestinations: (p: { restricted: boolean; domains: string[]; revision: number }) => DestinationRules
   setMyTheme(p: { theme: Theme }): void // my own, kept with my other preferences
   setMySkin: (p: { skin: Skin }) => void // my own look: its colors and the place over the sidebar (shared/skins.ts)
   setMyLanguage(p: { language: string }): void // the interface on my devices

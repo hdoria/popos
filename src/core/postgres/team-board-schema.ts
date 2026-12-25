@@ -1,4 +1,4 @@
-// The tables in 0078_team_board.sql and 0083_team_card_comments.sql
+// The tables in 0078_team_board.sql and 0084_team_card_comments.sql
 // (team-board.ts). As in schema.ts, checks use PostgreSQL's spelling so the
 // catalog test compares them exactly.
 import { sql } from "drizzle-orm";
@@ -106,5 +106,6 @@ export const teamCardComments = pgTable(
       sql.raw("((length(text) >= 1) AND (length(text) <= 2000))")
     ),
     index("team_card_comments_by_card").on(t.cardId, t.createdAt, t.id),
+    index("team_card_comments_by_person").on(t.personId),
   ]
 );

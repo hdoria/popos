@@ -21,9 +21,15 @@ export interface Draft {
 
 export class ReplyDrafts {
   private readonly texts = new Map<string, string>();
+  private readonly writing = new Map<string, Draft>();
 
   get(replyId: string): string | undefined {
     return this.texts.get(replyId);
+  }
+
+  // Its call is over, however it ended.
+  end(replyId: string): void {
+    this.writing.get(replyId)?.close();
   }
 
   open(replyId: string, o: DraftOptions): Draft {
@@ -34,6 +40,7 @@ export class ReplyDrafts {
     const close = (): boolean => {
       closed = true;
       clearTimeout(timer);
+      this.writing.delete(replyId);
       return this.texts.delete(replyId);
     };
     const show = async (): Promise<void> => {
@@ -68,12 +75,14 @@ export class ReplyDrafts {
         void show();
       }, o.every);
     };
-    return {
+    const draft: Draft = {
       close,
       wrote: (text) => {
         latest = text.trimStart().slice(0, o.limit);
         later();
       },
     };
+    this.writing.set(replyId, draft);
+    return draft;
   }
 }

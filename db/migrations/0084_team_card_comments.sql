@@ -11,3 +11,5 @@ CREATE TABLE team_card_comments (
   edited_at bigint
 );
 CREATE INDEX team_card_comments_by_card ON team_card_comments (card_id, created_at, id);
+-- For the names of who left, looked up by person (src/core/postgres/former-names.ts).
+CREATE INDEX team_card_comments_by_person ON team_card_comments (person_id);

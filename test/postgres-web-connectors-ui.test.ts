@@ -464,6 +464,33 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await row(owner, "Aberto").waitFor({ state: "detached" });
     service.auth = "oauth";
 
+    // Where agents may reach: with only another domain in the list, the service
+    // is stopped and says so. With the list off, it is as it was.
+    const reaching = owner.locator("form.destinations");
+    const reach = reaching.getByLabel("Os agentes podem chegar a");
+    const domains = reaching.getByLabel("Domínios, um por linha");
+    const keep = reaching.getByRole("button", { name: "Salvar destinos" });
+    await expect(reach.inputValue()).resolves.toBe("any");
+    await reach.selectOption("listed");
+    await domains.fill("example.com\n*.com");
+    await reaching.getByRole("alert").waitFor();
+    await expect(keep.isDisabled()).resolves.toBeTruthy();
+    await domains.fill("example.com\n*.example.com");
+    await keep.click();
+    await row(owner, "Projetos da equipe").getByText("Bloqueado").waitFor();
+    for (const width of [1280, 390]) {
+      await owner.setViewportSize({ height: 860, width });
+      await reaching.scrollIntoViewIfNeeded();
+      await expect(fits(owner)).resolves.toBeTruthy();
+      await shot(owner, `destinations-${width}`);
+      await card(owner).scrollIntoViewIfNeeded();
+      await shot(owner, `destinations-blocked-${width}`);
+    }
+    await owner.setViewportSize({ height: 860, width: 1280 });
+    await reach.selectOption("any");
+    await keep.click();
+    await row(owner, "Projetos da equipe").getByText("Conectado").waitFor();
+
     // A member sees no connector, and an administrator loses them with the
     // role, along with the token being typed.
     const people = new PostgresPeople(admin);

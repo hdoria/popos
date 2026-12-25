@@ -8,7 +8,7 @@ import { AGENT_COLORS } from "../../../shared/agents";
 import { FACE } from "../../../shared/felt";
 import { L } from "../../../shared/lang";
 import type { Agent, AgentColor, AvatarFinish } from "../../../shared/types";
-import { squarePicture } from "../picture-file";
+import { PictureWontFitError, squarePicture } from "../picture-file";
 import { AgentAvatar, AVATARS, Icon } from "./ui";
 
 type Patch = (change: Partial<Agent>) => void;
@@ -115,15 +115,19 @@ function PictureInput({
   input,
 }: {
   input?: RefObject<HTMLInputElement | null>;
-  onError: () => void;
+  onError: (words: string) => void;
   onPicture: (picture: string) => void;
 }): ReactNode {
   // What squarePicture takes: any size, cut to a square from the middle.
   const read = async (file: File): Promise<void> => {
     try {
       onPicture(await squarePicture(file));
-    } catch {
-      onError();
+    } catch (error) {
+      onError(
+        error instanceof PictureWontFitError
+          ? error.message
+          : L("ui.pages.thatImageDidntOpenTryAnother")
+      );
     }
   };
   return (
@@ -173,9 +177,7 @@ export function LookPicker({
   const upload = (
     <PictureInput
       input={fileInput}
-      onError={() => {
-        setError(L("ui.pages.thatImageDidntOpenTryAnother"));
-      }}
+      onError={setError}
       onPicture={(taken) => {
         setError("");
         patch({ avatar: undefined, picture: taken });

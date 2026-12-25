@@ -1,6 +1,6 @@
 # A team's board on PostgreSQL
 
-On an installation whose data lives in PostgreSQL, every [team](postgres-teams.md) has a board: columns of its own and cards that say what is to be done, who is on it, by when, and what people say about it. `PostgresTeamBoards` in `src/core/postgres/team-board.ts` holds the rules, `serveTeamBoards` in `src/server/postgres-team-board.ts` registers the methods, and `src/shared/team-board.ts` has the types and limits. Migration `0078_team_board.sql` creates `team_columns` and `team_cards` and gives the teams that already exist the three columns a new one starts with. Migration `0083_team_card_comments.sql` adds `team_card_comments`.
+On an installation whose data lives in PostgreSQL, every [team](postgres-teams.md) has a board: columns of its own and cards that say what is to be done, who is on it, by when, and what people say about it. `PostgresTeamBoards` in `src/core/postgres/team-board.ts` holds the rules, `serveTeamBoards` in `src/server/postgres-team-board.ts` registers the methods, and `src/shared/team-board.ts` has the types and limits. Migration `0078_team_board.sql` creates `team_columns` and `team_cards` and gives the teams that already exist the three columns a new one starts with. Migration `0084_team_card_comments.sql` adds `team_card_comments`.
 
 It is apart from [each person's own to-dos](postgres-tasks.md). Those stay in `tasks`, private to their person, and no method here reads them.
 

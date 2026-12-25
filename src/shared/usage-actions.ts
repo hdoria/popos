@@ -408,6 +408,7 @@ export const COUNTED: Record<Method, boolean> = {
   removeConnection: false,
   connectionTools: false,
   setConnectionAccess: false,
+  setDestinations: false,
   effectiveAccess: false,
   setMyTheme: false,
   setMySkin: false,
