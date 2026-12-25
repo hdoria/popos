@@ -158,6 +158,8 @@ export type Event =
   | { readonly kind: 'wiki' }
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
+  /** An invite was made, taken back, renewed or used. */
+  | { readonly kind: 'invites' }
   /** What waits on this person changed. */
   /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
@@ -257,6 +259,8 @@ export const Event = {
       }
       case 'wiki':
         return { kind: 'wiki' }
+      case 'invites':
+        return { kind: 'invites' }
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'inbox':

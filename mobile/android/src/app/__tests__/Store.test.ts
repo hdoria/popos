@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { InviteDesk } from '../../core/InviteDesk'
+import { InviteDraft, InviteRights } from '../../core/Invites'
 import { type DecodableLike, type JSON as Json, decodeWith } from '../../core/Models'
 import { Incoming } from '../../core/Wire'
 import type { Server } from '../Servers'
 import { Store } from '../Store'
 
 /**
- * The replies and the inbox between the Store and the server: what goes up (each call and its
+ * The replies, the inbox and the invites between the Store and the server: what goes up (each call and its
  * parameters) and what the news that comes down changes. The Link is the only thing invented.
  */
 const { line, Refused } = vi.hoisted(() => ({
@@ -18,7 +20,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
 vi.mock('../Offline', () => ({
-  eraseOffline() {},
+  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -279,5 +281,41 @@ describe('the inbox', () => {
     await news({ type: 'inbox' })
     await settled()
     expect(waiting()).toEqual(['q2'])
+  })
+})
+
+describe('the invites', () => {
+  test('and the rights to them are read again when the server says so, and only live', async () => {
+    const { invitesRevision, people } = store
+    expect(store.loaded).toBe(true)
+    await news({ type: 'invites' })
+    expect(store.invitesRevision).toBe(invitesRevision + 1)
+    // The same people again: a permission changed, by a role.
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    expect(store.people).not.toBe(people)
+    await store.reload()
+    expect(store.invitesRevision).toBe(invitesRevision + 2)
+    await line.hear({ kind: 'notify', body: 'signed-out' })
+    expect(store.loaded).toBe(false)
+  })
+
+  test("the server's no is a no, and an answer that never came is a doubt, looked up in the list", async () => {
+    const others = line.call
+    const rights = new InviteRights({ role: 'owner', permissions: ['invite_members'] })
+    const desk = new InviteDesk(store, 'https://ana.example.com')
+    const make = () => desk.make(new InviteDraft(), rights, rights, { agents: [], channels: [] })
+    let failure: unknown = new Refused('not you')
+    line.call = (method, params) => {
+      others(method, params)
+      if (method === 'openInvites') return []
+      throw failure
+    }
+    await expect(make()).rejects.toThrow('not you')
+    expect([desk.unsure, asked('openInvites')]).toEqual([false, []])
+    failure = new Error('the line went')
+    expect(await make()).toBeNull()
+    expect([desk.unsure, asked('openInvites')]).toEqual([true, [{}]])
+    const sent = { role: 'member', access: { mode: 'picked', sectors: [], agents: [], channels: [] } }
+    expect(asked('invitePerson')).toEqual([sent, sent])
   })
 })
