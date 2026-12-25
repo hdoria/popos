@@ -21,8 +21,19 @@ const WAIT_MS = [5000, 30_000];
 // Past this, the ones waiting longest are let go.
 const MOST_WAITING = 10_000;
 
-// Tries to send it; undefined when there is no longer anyone to tell.
-export type Attempt = (signal: AbortSignal) => Promise<Sent | undefined>;
+// Nothing was sent: it goes under another key now, and is asked again once its
+// turn comes there.
+interface Moved {
+  key: string;
+  status: "moved";
+}
+
+// Tries to send it under that key; undefined when there is no longer anyone to
+// tell.
+export type Attempt = (
+  signal: AbortSignal,
+  key: string
+) => Promise<Moved | Sent | undefined>;
 
 // Where a message goes.
 export interface Place {
@@ -33,6 +44,8 @@ export interface Place {
 }
 
 interface Message {
+  // Which came first, whatever happened to them since.
+  age: number;
   attempt: Attempt;
   service: string;
   tries: number;
@@ -62,6 +75,8 @@ const NOTHING = async (): Promise<undefined> => {
   await Promise.resolve();
   return undefined;
 };
+// Older than any other, so that none gives way to it.
+const NOTHING_AGE = 0;
 
 interface Options {
   // A message was given up: the service's answer, never where it was going.
@@ -75,9 +90,10 @@ export class PushQueue {
   readonly #stopping = new AbortController();
   // All that wait, whatever for.
   readonly #waiting = new Map<string, Waiting>();
-  readonly #sending = new Map<string, Promise<void>>();
+  readonly #sending = new Map<string, { age: number; end: Promise<void> }>();
   // As many as there are push services: a handful.
   readonly #services = new Map<string, Service>();
+  #ages = NOTHING_AGE;
   #turns = 0;
 
   constructor({ gaveUp, now = Date.now }: Options = {}) {
@@ -90,7 +106,8 @@ export class PushQueue {
     if (this.#stopping.signal.aborted) {
       return;
     }
-    this.#replace(key, { attempt, service, tries: 0 });
+    this.#ages += 1;
+    this.#replace(key, { age: this.#ages, attempt, service, tries: 0 });
     const [oldest] = this.#waiting.keys();
     if (this.#waiting.size > MOST_WAITING && oldest !== undefined) {
       this.#take(oldest);
@@ -102,7 +119,7 @@ export class PushQueue {
   async idle(): Promise<void> {
     while (this.#sending.size > 0) {
       // oxlint-disable-next-line no-await-in-loop -- the end of one starts the next
-      await Promise.all(this.#sending.values());
+      await this.#ends();
     }
   }
 
@@ -112,7 +129,14 @@ export class PushQueue {
     for (const key of this.#waiting.keys()) {
       this.#take(key);
     }
-    await Promise.all(this.#sending.values());
+    await this.#ends();
+  }
+
+  async #ends(): Promise<void> {
+    const ends = Array.from(this.#sending.values(), async ({ end }) => {
+      await end;
+    });
+    await Promise.all(ends);
   }
 
   #service(name: string): Service {
@@ -172,7 +196,7 @@ export class PushQueue {
         return;
       }
       this.#service(one.service).busy += 1;
-      this.#sending.set(key, this.#send(key, one));
+      this.#sending.set(key, { age: one.age, end: this.#send(key, one) });
     }
   }
 
@@ -196,9 +220,9 @@ export class PushQueue {
 
   async #send(key: string, one: Waiting): Promise<void> {
     const start = this.#now();
-    let went: Sent | undefined;
+    let went: Moved | Sent | undefined;
     try {
-      went = await one.attempt(this.#stopping.signal);
+      went = await one.attempt(this.#stopping.signal, key);
     } catch {
       went = { status: "later" };
     }
@@ -208,7 +232,7 @@ export class PushQueue {
     if (this.#stopping.signal.aborted) {
       return;
     }
-    if (went !== undefined) {
+    if (went !== undefined && went.status !== "moved") {
       const soon = this.#now() - start <= SOON_MS;
       service.well = soon && went.status !== "later";
     }
@@ -218,6 +242,8 @@ export class PushQueue {
       this.#later(key, one, went);
     } else if (went?.status === "refused") {
       this.#gaveUp?.(went.code);
+    } else if (went?.status === "moved") {
+      this.#move(went.key, one);
     }
     if (newer !== undefined) {
       this.#wait(key, newer);
@@ -225,9 +251,17 @@ export class PushQueue {
     this.#next();
   }
 
+  // Where a newer one waits or is on its way, that one already tells the same.
+  #move(key: string, { age, attempt, service, tries }: Waiting): void {
+    const there = this.#waiting.get(key) ?? this.#sending.get(key);
+    if (there === undefined || there.age < age) {
+      this.#replace(key, { age, attempt, service, tries });
+    }
+  }
+
   #later(
     key: string,
-    { attempt, service, tries: before }: Waiting,
+    { age, attempt, service, tries: before }: Waiting,
     { after, code }: Extract<Sent, { status: "later" }>
   ): void {
     const now = this.#now();
@@ -243,10 +277,11 @@ export class PushQueue {
       newer.due = Math.max(newer.due, held);
     } else if (tries < MOST_TRIES) {
       const due = after === undefined ? now + (WAIT_MS[before] ?? 0) : held;
-      this.#wait(key, { attempt, due, held, service, tries });
+      this.#wait(key, { age, attempt, due, held, service, tries });
     } else if (held > now) {
       // Given up, but what comes next with that key still has to wait.
       this.#wait(key, {
+        age: NOTHING_AGE,
         attempt: NOTHING,
         due: held,
         held,
