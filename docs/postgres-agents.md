@@ -109,9 +109,9 @@ While it is in test:
 - It doesn't read a folder or a skill that is open to every agent, since [it may have come from a file](agent-transfer.md#importing) nobody here wrote. Those reach it at the release. To test with such a folder, give the agent access to it by name. A skill is either open to every agent or given to some, so one that is open waits for the release. **Selected agents** starts from the released ones.
 - Someone who loses `manage_agents` stops seeing it, and an answer still being written for them isn't published. Their conversation with it comes back with the permission, or after the release.
 
-Releasing it gives it to everyone who sees every agent, and gives it the folders and skills open to every agent. A person who picks agents, or a team, gets it when someone adds it. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
+Releasing it gives it to everyone who sees every agent, and gives it the folders and skills open to every agent. A person who sees only some agents, or a team, gets it when someone adds it. Whoever imported it has it already. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
 
-`createAgent` without `testing` makes an agent the team sees at once. Migration `0075_agent_testing.sql` adds the column, and every agent from before it is released. The same migration makes [`effective_access`](postgres-member-access.md) name the agents in test someone doesn't see, so every reader of a person's access follows the rule. Since `0091_imported_agents.sql` it also leaves out the ones in the selection of someone who no longer manages agents.
+`createAgent` without `testing` makes an agent the team sees at once. Migration `0075_agent_testing.sql` adds the column, and every agent from before it is released. The same migration makes [`effective_access`](postgres-member-access.md) name the agents in test someone doesn't see, so every reader of a person's access follows the rule. Since `0092_imported_agents.sql` it also leaves out the ones in the selection of someone who no longer manages agents.
 
 ## An agent's page
 

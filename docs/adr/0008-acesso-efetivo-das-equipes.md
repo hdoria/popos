@@ -28,7 +28,7 @@ A migração `0075_agent_testing.sql` usa a mesma função para esconder um [age
 
 Quem gerencia agentes e tem uma seleção pode [importar agentes de um arquivo](../agent-transfer.md). Eles chegam em teste e, até aqui, ficavam fora da seleção: a pessoa não via, não abria nem liberava o que tinha acabado de trazer.
 
-A importação passa a acrescentar os agentes à seleção de quem importou, na mesma transação, como já acontece com quem cria um canal. Assim, uma seleção pode guardar um agente em teste. Por isso a migração `0091_imported_agents.sql` troca `effective_access`: para quem tem uma seleção e não gerencia agentes, a resposta sai sem os agentes em teste. A seleção guardada não muda. O agente volta a aparecer com a permissão ou com a liberação.
+A importação passa a acrescentar os agentes à seleção de quem importou, na mesma transação, como já acontece com quem cria um canal. Assim, uma seleção pode guardar um agente em teste. Por isso a migração `0092_imported_agents.sql` troca `effective_access`: para quem tem uma seleção e não gerencia agentes, a resposta sai sem os agentes em teste. A seleção guardada não muda. O agente volta a aparecer com a permissão ou com a liberação.
 
 Foi descartado apagar a concessão quando a pessoa perde `manage_agents`. A permissão pode sair por vários caminhos (papel retirado, papel editado, padrão dos membros), e cada um teria de lembrar disso. Ela também não voltaria com a permissão.
 
