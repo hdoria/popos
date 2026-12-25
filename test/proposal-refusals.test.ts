@@ -1,0 +1,215 @@
+// What the person reads of a proposal the server didn't take, or that the
+// answer was cut at (src/shared/proposal-refusals.ts).
+import { describe, expect, it } from "vitest";
+
+import {
+  besidesFile,
+  bothRefusals,
+  onlyMemory,
+  proposalRefusal,
+  proposalRefusalNote,
+  untold,
+} from "../src/shared/proposal-refusals";
+import type { ProposalRefusal } from "../src/shared/proposal-refusals";
+import { routineRefusalNote } from "../src/shared/routine-refusals";
+import { TOOL_NAMES } from "../src/shared/tool-approvals";
+import type { ToolCall, ToolName } from "../src/shared/tool-approvals";
+
+const NOW = new Date(2026, 11, 24, 11, 5).getTime();
+const call = (name: string, args: unknown = {}): ToolCall => ({
+  arguments: JSON.stringify(args),
+  name,
+});
+const task = (due: string | null = null): ToolCall =>
+  call("create_task", {
+    agent_does_it: false,
+    due,
+    notes: null,
+    title: "Call the supplier",
+  });
+const channel = call("create_channel", { name: "supplier", topic: null });
+const routine = call("create_routine", { times: ["9h"] });
+
+const why = (
+  answer: { calls?: ToolCall[]; dropped?: string[]; text?: string },
+  {
+    dm = true,
+    looked = false,
+    offered = TOOL_NAMES,
+  }: { dm?: boolean; looked?: boolean; offered?: readonly ToolName[] } = {}
+): ProposalRefusal | undefined =>
+  proposalRefusal({ text: "Done", ...answer }, { dm, looked, offered }, NOW);
+
+const note = (refusal: ProposalRefusal): string =>
+  proposalRefusalNote(refusal, NOW);
+
+describe("a proposal that wasn't made", () => {
+  it("is told apart from an answer that proposes, looks something up, asks or only talks", () => {
+    for (const calls of [
+      [],
+      [task("2027-01-15")],
+      [channel],
+      [call("ask_question")],
+      [call("wiki_search"), call("docs_read")],
+      [call("make_file")],
+    ]) {
+      expect(why({ calls })).toBeUndefined();
+    }
+    expect(why({ dropped: ["wiki_search", "ask_question"] })).toBeUndefined();
+    expect(why({})).toBeUndefined();
+  });
+
+  it("was cut with the answer, whatever it called for", () => {
+    for (const name of [
+      ...TOOL_NAMES,
+      "make_file",
+      "service_propose",
+      "send_email",
+    ]) {
+      expect(why({ dropped: ["wiki_search", name, name] })).toStrictEqual({
+        called: [name],
+        why: "cut",
+      });
+    }
+  });
+
+  it("makes no sense, came with something else or isn't theirs to have", () => {
+    expect(why({ calls: [task("2026-02-30")] })).toStrictEqual({
+      called: ["create_task"],
+      why: "unclear",
+    });
+    for (const beside of [task(), channel, routine, call("wiki_search")]) {
+      expect(why({ calls: [task(), beside] })).toMatchObject({
+        why: "together",
+      });
+    }
+    const offered: ToolName[] = ["create_task"];
+    expect(why({ calls: [channel] }, { offered })).toStrictEqual({
+      called: ["create_channel"],
+      why: "unavailable",
+    });
+    // Once it looked something up, what it could propose before is offered no more.
+    expect(
+      why({ calls: [channel] }, { looked: true, offered: [] })
+    ).toMatchObject({ why: "together" });
+    // A routine keeps reasons of its own.
+    expect(why({ calls: [routine] }, { dm: false, offered })).toMatchObject({
+      why: "elsewhere",
+    });
+    expect(why({ calls: [routine] })).toMatchObject({ why: "unclear" });
+  });
+
+  it("counts the file, the action or the unknown tool it came with, and not a lookup or a question", () => {
+    const memory = call("remember", { text: "Prefers PDF" });
+    for (const name of ["make_file", "service_propose", "send_email"]) {
+      const refusal = why({ calls: [memory, call(name)] });
+      expect(refusal).toStrictEqual({
+        called: ["remember", name],
+        why: "together",
+      });
+      // The words next to it are about more than the memory.
+      expect(refusal && onlyMemory(refusal)).toBeFalsy();
+    }
+    for (const name of ["wiki_search", "ask_question"]) {
+      expect(why({ calls: [memory, call(name)] })).toStrictEqual({
+        called: ["remember"],
+        why: "together",
+      });
+    }
+    // Alone, the file could be made there, whatever else couldn't.
+    expect(
+      why({ calls: [channel, call("make_file")] }, { offered: [] })
+    ).toMatchObject({ why: "together" });
+  });
+
+  it("no longer misses the file once the answer makes it", () => {
+    expect(
+      besidesFile({ called: ["make_file", "create_task"], why: "together" })
+    ).toStrictEqual({ called: ["create_task"], why: "together" });
+    // Nor does it say that nothing was done next to it.
+    expect(
+      besidesFile({ called: ["send_email", "make_file"], why: "together" })
+    ).toBeUndefined();
+  });
+
+  it("knows when the words are about something its note doesn't tell of", () => {
+    const listed: ProposalRefusal = {
+      called: ["create_task"],
+      why: "together",
+    };
+    const memory: ProposalRefusal = { called: ["remember"], why: "together" };
+    expect(untold(listed)).toBeFalsy();
+    expect(untold(listed, [task(), call("wiki_search")])).toBeFalsy();
+    expect(untold(listed, [call("make_file")])).toBeTruthy();
+    expect(untold(memory, [call("remember")])).toBeFalsy();
+    expect(
+      untold(memory, [call("remember"), call("wiki_search")])
+    ).toBeTruthy();
+  });
+
+  it("was no proposal at all, and its words may still call it done", () => {
+    const calls = [call("send_email", { to: "Caio" })];
+    expect(why({ calls })).toStrictEqual({
+      called: ["send_email"],
+      why: "unavailable",
+    });
+    // With no words nothing is called done, and next to a real tool that one says it.
+    expect(why({ calls, text: " " })).toBeUndefined();
+    expect(why({ calls: [...calls, call("wiki_search")] })).toBeUndefined();
+  });
+
+  it("adds up over the rounds of an answer, with the last reason", () => {
+    const first = why({ calls: [task(), channel] });
+    const then = why({ dropped: ["create_task"] });
+    expect(bothRefusals(first, undefined)).toBe(first);
+    expect(bothRefusals(undefined, then)).toBe(then);
+    expect(bothRefusals(first, then)).toStrictEqual({
+      called: ["create_task", "create_channel"],
+      why: "cut",
+    });
+  });
+
+  it("is told by what wasn't made, and why", () => {
+    expect(note({ called: ["create_task"], why: "cut" })).toBe(
+      "Nenhuma tarefa foi criada. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+    );
+    // A memory next to it goes without saying.
+    expect(
+      note({
+        called: ["create_routine", "remember", "create_channel"],
+        why: "together",
+      })
+    ).toMatch(
+      /^Nenhuma rotina foi criada\. Nenhum canal foi criado\. Só consigo /u
+    );
+    expect(note({ called: ["remember"], why: "cut" })).toMatch(
+      /^Nada foi guardado na minha memória\./u
+    );
+    expect(
+      note({ called: ["remember", "make_file"], why: "together" })
+    ).toMatch(/^Nenhum arquivo foi feito\. Só consigo /u);
+    expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
+      /^Nada foi mudado no serviço conectado\. A resposta /u
+    );
+    // Something with no words of its own says it for all.
+    for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
+      expect(note({ called, why: "cut" })).toMatch(
+        /^Nada foi feito\. A resposta /u
+      );
+    }
+    // What a routine says of itself stays, but for a cut, which it never told.
+    for (const reason of [
+      "elsewhere",
+      "past",
+      "together",
+      "unclear",
+    ] as const) {
+      expect(note({ called: ["create_routine"], why: reason })).toBe(
+        routineRefusalNote(reason, NOW)
+      );
+    }
+    expect(note({ called: ["create_routine"], why: "cut" })).toMatch(
+      /^Nenhuma rotina foi criada\. A resposta /u
+    );
+  });
+});

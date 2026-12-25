@@ -19,6 +19,7 @@ import type { PageBrand } from "./brand";
 import { BASE_HEADERS, body, sameOrigin } from "./guard";
 import { browserName, deviceLabel } from "./pair-codes";
 import { cookieFor, htmlPage } from "./pair-http";
+import { roleLine } from "./people";
 import { askedFrom } from "./sign-in-email";
 import { signInPage } from "./sign-in-page";
 import type { SignInStep } from "./sign-in-page";
@@ -44,6 +45,7 @@ export interface Visit {
 type Fields = Partial<
   Record<
     | "about"
+    | "changed"
     | "code"
     | "do"
     | "email"
@@ -51,12 +53,14 @@ type Fields = Partial<
     | "lang"
     | "name"
     | "person"
-    | "platform",
+    | "platform"
+    | "shown",
     string
   >
 >;
 const FIELDS = [
   "about",
+  "changed",
   "code",
   "do",
   "email",
@@ -65,6 +69,7 @@ const FIELDS = [
   "name",
   "person",
   "platform",
+  "shown",
 ] as const;
 
 const MAX_BODY = 8 * 1024;
@@ -162,7 +167,7 @@ async function stepOf(
     return { step: "email" };
   }
   return flow.proven
-    ? { info: await door.emails.invite(secret), step: "join" }
+    ? { ...(await door.emails.invite(secret)), step: "join" }
     : { email: flow.email, resendIn: seconds(flow.resendAt), step: "code" };
 }
 
@@ -327,14 +332,21 @@ async function formCode(p: Posted): Promise<void> {
 async function formJoin(p: Posted): Promise<void> {
   const secret = cookie(p.req, "signin");
   const flow = await p.emails.flow(secret);
-  const { about, name = "" } = p.fields;
+  const { about, changed, name = "", shown } = p.fields;
   const joined = await p.emails.join(secret, name, {
     about,
     label: browserLabel(p),
     lang: p.lang,
+    shown,
   });
   if ("key" in joined) {
     await formIn(p, joined.key);
+    return;
+  }
+  const typed = { name, ...(about === undefined ? {} : { about }) };
+  if ("changed" in joined) {
+    const step = { ...joined.changed, ...typed, changed: true };
+    show(p, p.lang, { ...step, step: "join" }, { status: 400 });
     return;
   }
   const step = await stepOf(p.door, secret, flow);
@@ -342,7 +354,12 @@ async function formJoin(p: Posted): Promise<void> {
     p,
     p.lang,
     step.step === "join"
-      ? { ...step, name, ...(about === undefined ? {} : { about }) }
+      ? {
+          ...step,
+          ...typed,
+          // Still, or only now, since the name was refused.
+          changed: changed !== undefined || step.shown !== shown,
+        }
       : step,
     { error: joined.error, status: 400 }
   );
@@ -378,11 +395,24 @@ const FORMS = new Map<string | undefined, (p: Posted) => Promise<void>>([
 // ---------- the desktop app's JSON ----------
 
 // What the app shows of an invite before the name: never who else is there.
-const inviteWords = ({ about, by, name, role }: InviteInfo) => ({
-  ...(about === undefined ? {} : { about }),
-  ...(by === undefined ? {} : { by }),
-  ...(name === undefined ? {} : { name }),
-  role,
+const inviteWords = (p: Posted, info: InviteInfo) => {
+  const { about, by, name, role } = info;
+  return {
+    ...(about === undefined ? {} : { about }),
+    ...(by === undefined ? {} : { by }),
+    joinsAs: inLang(p.lang, () => roleLine(info, p.door.brand.name)),
+    ...(name === undefined ? {} : { name }),
+    role,
+  };
+};
+
+// Once the address is proved, an app's `flow` is the request's secret with the
+// invite it was told of right after. Every app gives it back as it came, so the
+// server knows what each one showed, the ones already installed too.
+const SECRET_LENGTH = 43;
+const heldBy = ({ flow = "" }: Fields) => ({
+  secret: flow.slice(0, SECRET_LENGTH),
+  shown: flow.slice(SECRET_LENGTH),
 });
 
 async function jsonAsk(p: Posted): Promise<void> {
@@ -398,7 +428,7 @@ async function jsonAsk(p: Posted): Promise<void> {
       ip: p.ip,
       lang: p.lang,
     },
-    p.fields.flow
+    heldBy(p.fields).secret
   );
   if (asked.status === "limited") {
     json(p.res, 429, { error: "limited", retryIn: seconds(asked.retryAt) });
@@ -413,16 +443,18 @@ async function jsonAsk(p: Posted): Promise<void> {
 }
 
 async function jsonCode(p: Posted): Promise<void> {
-  const { code, flow, name, platform } = p.fields;
-  const used = await p.emails.use(flow, code, deviceLabel(name, platform));
+  const { code, name, platform } = p.fields;
+  const { secret } = heldBy(p.fields);
+  const used = await p.emails.use(secret, code, deviceLabel(name, platform));
   if (used.status === "in") {
     json(p.res, 200, { key: used.key });
   } else if (used.status === "join") {
-    const info = await p.emails.invite(used.flow ?? flow);
-    if (info.role === undefined) {
+    const proved = used.flow ?? secret;
+    const { info, shown } = await p.emails.invite(proved);
+    if (shown === undefined) {
       json(p.res, 410, { error: "gone" });
     } else {
-      json(p.res, 200, { flow: used.flow, join: inviteWords(info) });
+      json(p.res, 200, { flow: proved + shown, join: inviteWords(p, info) });
     }
   } else if (used.status === "wrong") {
     json(p.res, 400, { error: "code", left: used.left });
@@ -432,12 +464,26 @@ async function jsonCode(p: Posted): Promise<void> {
 }
 
 async function jsonJoin(p: Posted): Promise<void> {
-  const { about, flow, name, person, platform } = p.fields;
+  const { about, name, person, platform } = p.fields;
+  const { secret, shown } = heldBy(p.fields);
   const label = deviceLabel(name, platform);
-  const more = { about, label, lang: p.lang };
-  const joined = await p.emails.join(flow, person, more);
+  const more = { about, label, lang: p.lang, shown };
+  const joined = await p.emails.join(secret, person, more);
   if ("key" in joined) {
     json(p.res, 200, { key: joined.key });
+  } else if ("changed" in joined) {
+    // An app from before this shows only `message` and keeps the `flow` it had,
+    // still for the invite it showed. A new code is how it gets to the other.
+    json(p.res, 400, {
+      error: "changed",
+      flow: secret + joined.changed.shown,
+      join: inviteWords(p, joined.changed.info),
+      message: inLang(p.lang, () =>
+        L("server.signIn.changedInApp", {
+          button: L("shared.signIn.changeEmail"),
+        })
+      ),
+    });
   } else {
     json(p.res, 400, { error: "join", message: joined.error });
   }
