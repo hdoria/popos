@@ -380,7 +380,14 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         "require('node:net').createServer((s) => s.end()).listen(5432, '0.0.0.0')",
       ])
     );
-    must(docker(["network", "create", "--subnet", "11.186.0.0/24", INTERNET]));
+    // Internal, or the link that joins it would get its way out to the server
+    // moved there.
+    must(
+      docker([
+        ..."network create --internal --subnet 11.186.0.0/24".split(" "),
+        INTERNET,
+      ])
+    );
     must(
       docker([
         ..."run --detach --rm --user root --name".split(" "),
@@ -915,7 +922,7 @@ EOF`;
       const o = { ms: 60_000 };
       const request = {
         env: "net",
-        lifeMs: 60_000,
+        lifeMs: 120_000,
         network: true,
         op: "open",
       } as const;
