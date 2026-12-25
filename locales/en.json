@@ -9589,6 +9589,7 @@
   "ui.toolApprovals.openPage": "Open the page",
   "ui.toolApprovals.runInService": "Run in {service}",
   "ui.toolApprovals.serviceExactly": "This is exactly what goes to the service, once, and only if you approve.",
+  "ui.toolApprovals.serviceAfterCode": "Before asking for this, the agent ran code and may have read files you sent. Something written in a file can change what it asks for, so check the details below.",
   "ui.toolApprovals.serviceArguments": "What will be sent",
   "ui.toolApprovals.serviceRunning": "Running in the service now.",
   "ui.toolApprovals.serviceDone": "The service confirmed it.",

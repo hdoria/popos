@@ -220,6 +220,9 @@ export interface ServiceAction {
   arguments: ServiceArguments;
   // Whoever asked changed its words before approving.
   edited?: true;
+  // The answer that asked for it ran code, which may have read the message's
+  // files: what is in one may have shaped the arguments.
+  ranCode?: true;
 }
 
 const HIDDEN =

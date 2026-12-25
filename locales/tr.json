@@ -8558,6 +8558,7 @@
   "ui.toast.tucanoStoppedWorkingYour": "{product} çalışmayı durdurdu. Ajanların ve konuşmaların kaydedildi.",
   "ui.toolApprovals.runInService": "{service} içinde çalıştır",
   "ui.toolApprovals.serviceExactly": "Hizmete tam olarak bu, bir kez ve yalnızca sen onaylarsan gider.",
+  "ui.toolApprovals.serviceAfterCode": "Bunu istemeden önce ajan kod çalıştırdı ve gönderdiğin dosyaları okumuş olabilir. Bir dosyada yazan şey isteği değiştirebilir, bu yüzden aşağıdaki ayrıntıları kontrol et.",
   "ui.toolApprovals.serviceArguments": "Gönderilecekler",
   "ui.toolApprovals.serviceRunning": "Şu anda hizmette çalışıyor.",
   "ui.toolApprovals.serviceDone": "Hizmet onayladı.",
