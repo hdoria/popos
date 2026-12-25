@@ -47,6 +47,8 @@ final class Store {
                 openDrafts.removeAll()
                 index = MessageIndex()
                 replyBook = ReplyBook()
+                ownWords = [:]
+                visit += 1
                 lives.removeAll()
                 replyNews += 1
                 conversations = []
@@ -308,6 +310,7 @@ final class Store {
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
             org = snap.org
+            serverZone = snap.serverZone
             replyBook.open(snap.replies, snap.atWork)
             lives.removeAll()
             replyNews += 1
@@ -498,7 +501,7 @@ final class Store {
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposedMemories().count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposals().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -651,28 +654,62 @@ final class Store {
         }
     }
 
-    /// The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere.
-    func proposedMemories(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+    /// The time zone a proposed routine's times are in.
+    private(set) var serverZone: String?
+
+    private var showsProposals: Bool { phase == .live && serves("decideApproval") }
+
+    /// What agents propose, waiting for this person: in a conversation, in a thread, or everywhere.
+    func proposals(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
         _ = replyNews
-        return phase == .live ? replyBook.proposed(conversationId, thread: thread) : []
+        return showsProposals ? replyBook.proposed(conversationId, thread: thread) : []
     }
 
+    /// The latest one in a conversation that ended while this phone had it waiting, until it is closed.
+    func endedProposal(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return showsProposals ? replyBook.ended(conversationId, thread: thread) : nil
+    }
+
+    func closeProposal(_ id: String) {
+        replyBook.close(id)
+        replyNews += 1
+    }
+
+    /// How the ones of the conversations read so far ended, the newest first.
+    var endedProposals: [AgentReply] {
+        _ = replyNews
+        return showsProposals ? replyBook.allEnded : []
+    }
+
+    /// What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
+    var ownWords: [String: [String: String]] = [:]
+
+    @ObservationIgnored private var visit = 0 // goes up when this phone is signed out
     func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
 
-    /// Approves or refuses what an agent proposed. Returns the status it ended with, "unconfirmed" when the server
-    /// took it but this phone couldn't read how it ended, or nil when it was already deciding it. Throws what the server
-    /// refused.
-    func decide(_ reply: AgentReply, approve: Bool) async throws -> String? {
-        guard let id = reply.proposal?.id else { return nil }
-        return try await deciding.run(id) {
+    enum Decided { case ended(ToolProposal), unconfirmed }
+
+    /// Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
+    /// showed them. Returns the proposal as it ended, unconfirmed when the server took it but this phone couldn't read
+    /// how it ended, or nil when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+    /// what the server refused.
+    func decide(_ reply: AgentReply, approve: Bool, texts: [String: String] = [:]) async throws -> Decided? {
+        guard let p = reply.proposal, let decision = p.decision(approve: approve, texts: texts) else { return nil }
+        let visit = visit
+        let ended = try await deciding.run(p.id) { () async throws -> Decided? in
             var refused: Error?
-            do { try await request("decideApproval", ["id": .string(id), "decision": .string(approve ? "approved" : "refused")]) } catch { refused = error }
+            do { try await request("decideApproval", decision) } catch { refused = error }
+            guard visit == self.visit else { return nil }
+            if refused == nil { ownWords[p.id] = nil }
             replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
             repliesChanged(reply.conversationId)
             await loadReplies(reply.conversationId)
+            guard visit == self.visit else { return nil }
             if let refused { throw refused }
-            return replyBook.proposal(reply.conversationId, id)?.status ?? "unconfirmed"
+            return replyBook.proposal(reply.conversationId, p.id).map(Decided.ended) ?? .unconfirmed
         }
+        return ended ?? nil
     }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.

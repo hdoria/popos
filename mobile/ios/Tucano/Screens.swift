@@ -822,13 +822,13 @@ struct RoutinesScreen: View {
     }
 }
 
-/// The memories waiting for a yes, then every approval, decided or not.
+/// What agents propose and waits for a yes, how the others ended, then every approval, decided or not.
 struct ApprovalsScreen: View {
     @Environment(Store.self) private var store
     var body: some View {
         List {
-            ForEach(store.proposedMemories()) { r in
-                Section { MemoryProposal(reply: r).padding(.vertical, 6).listRowBackground(Theme.panel) }
+            ForEach(store.proposals() + store.endedProposals) { r in
+                Section { ProposalView(reply: r).padding(.vertical, 6).listRowBackground(Theme.panel) }
             }
             ForEach(store.approvals.sorted { $0.createdAt > $1.createdAt }) { a in
                 HStack(spacing: 12) {

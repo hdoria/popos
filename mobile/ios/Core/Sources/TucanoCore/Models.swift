@@ -556,6 +556,7 @@ public struct Snapshot: Decodable, Sendable {
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
+    public var serverZone: String? // the time zone the server's clock is in, which routines run by
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
     private struct Postgres: Decodable { let agents: AgentAccess }
@@ -589,6 +590,7 @@ public struct Snapshot: Decodable, Sendable {
         served = answered.map { Served($0) } ?? Served()
         atWork = atWorkAtOpening(answered, conversations)
         proposedIn = proposedAtOpening(answered)
+        if case .object(let o)? = answered { serverZone = o["timeZone"]?.string }
     }
 }
 

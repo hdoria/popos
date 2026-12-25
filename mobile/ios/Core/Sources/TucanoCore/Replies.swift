@@ -126,6 +126,7 @@ public struct ReplyBook: Sendable {
     private var atOpening: [AtWork] = []
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
+    private var watched: Set<String> = [] // the proposals seen waiting, until their end was read
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -154,6 +155,7 @@ public struct ReplyBook: Sendable {
 
     private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
         let heard = heardWords[conversationId] ?? [:]
+        watched.formUnion(list.compactMap(\.proposal).filter(\.waits).map(\.id))
         lists[conversationId] = list.map { r in
             // One without words may be from after this person lost them: it is taken as it came.
             guard r.draft != nil, let words = heard[r.id] else { return r }
@@ -230,13 +232,27 @@ public struct ReplyBook: Sendable {
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
     }
 
-    /// The memories agents propose to keep, the oldest first: of a conversation, of a thread, or everywhere. Agents paused
-    /// or not, each can still be refused.
+    /// What agents propose and this person hasn't decided, the oldest first: of a conversation, of a thread, or everywhere.
+    /// Agents paused or not, each can still be refused.
     public func proposed(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
         let all = conversationId.map { lists[$0] ?? [] } ?? lists.sorted { $0.key < $1.key }.flatMap(\.value)
-        return all.filter { $0.proposal?.remembers == true && (thread == nil || $0.threadId == thread) }
+        return all.filter { $0.proposal?.waits == true && (thread == nil || $0.threadId == thread) }
             .reversed()
             .sorted { ($0.proposal?.createdAt ?? 0) < ($1.proposal?.createdAt ?? 0) }
+    }
+
+    /// The latest one here that ended after this phone saw it wait, until it is closed: decided here or anywhere else, or out of time.
+    public func ended(_ conversationId: String, thread: String? = nil) -> AgentReply? {
+        guard let last = lists[conversationId]?.first(where: { $0.proposal != nil && (thread == nil || $0.threadId == thread) }), let p = last.proposal else { return nil }
+        return !p.waits && watched.contains(p.id) ? last : nil
+    }
+
+    public mutating func close(_ proposalId: String) { watched.remove(proposalId) }
+
+    /// Every one that ended, of the conversations read so far, the newest first.
+    public var allEnded: [AgentReply] {
+        lists.sorted { $0.key < $1.key }.flatMap(\.value).filter { $0.proposal?.waits == false }
+            .sorted { ($0.proposal?.createdAt ?? 0) > ($1.proposal?.createdAt ?? 0) }
     }
 
     /// The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it.
