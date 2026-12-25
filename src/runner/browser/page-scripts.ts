@@ -99,10 +99,10 @@ export const PICK = (ref: number, words: string): string => `(() => {
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
   const word = (words) => new RegExp('(^|[^a-z])(' + words + ')([^a-z]|$)')
-  const code = word('code|codigo|código'), notSecret = /zip|post|cep|country|area|promo|coupon|cupom|discount|voucher|product|item|sku|bar|qr|state|city|currency|language/
+  const code = word('code|codigo|código'), notSecret = /zip|post|cep|country|area|promo|coupon|cupom|discount|voucher|product|item|sku|bar|qr|state|city|currency|language|produto|cliente|pedido|rastre/
   const named = (el) => {
     const says = [el.autocomplete, el.name, el.id].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
-    return /passw|pwd|senha|secret|one-time|otp|token/.test(says) || word('pass|pin|2fa|mfa').test(says) || (code.test(says) && !notSecret.test(says))
+    return /passw|pwd|senha|secret|one-time|otp|token|cvv|cvc|(pass|pin|sms)code/.test(says) || word('pass|pin|2fa|mfa|csc').test(says) || (code.test(says) && !notSecret.test(says))
   }
   const isSecret = (el) => {
     if (el.type === 'password' || (typeof el.value === 'string' && /^(input|textarea)$/i.test(el.tagName) && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file', 'hidden'].includes(el.type) && (named(el) || !['', 'none', undefined].includes(getComputedStyle(el).webkitTextSecurity)))) known.add(el)

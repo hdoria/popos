@@ -443,6 +443,12 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     { field: 'type="tel" name="code"', typed: "551974" },
     { field: 'name="smsCode"', typed: "551975" },
     { field: 'id="codigo-verificacao"', typed: "551976" },
+    { field: 'name="passcode"', typed: "551977" },
+    { field: 'name="pincode"', typed: "551978" },
+    { field: 'name="smscode"', typed: "551979" },
+    { field: 'id="cvv"', typed: "9073" },
+    { field: 'autocomplete="cc-csc"', typed: "7318" },
+    { field: 'name="card_cvc"', typed: "8426" },
   ])("hides what is typed in $field", async ({ field, typed }) => {
     await open(`/field?attributes=${encodeURIComponent(field)}`);
     await take();
@@ -459,6 +465,11 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     { field: 'name="passenger"', typed: "maple81q" },
     { field: 'name="zip_code"', typed: "551981" },
     { field: 'type="tel" name="countryCode"', typed: "551982" },
+    { field: 'name="codigoCliente"', typed: "661983" },
+    { field: 'name="codigo_produto"', typed: "661984" },
+    { field: 'name="codigoPedido"', typed: "661985" },
+    { field: 'id="codigo-rastreio"', typed: "661986" },
+    { field: 'id="codigo-barras"', typed: "661987" },
   ])("tells the agent what is typed in $field", async ({ field, typed }) => {
     await open(`/field?attributes=${encodeURIComponent(field)}`);
     await take();
