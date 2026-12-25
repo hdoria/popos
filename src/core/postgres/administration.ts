@@ -10,7 +10,7 @@
 // after the commit; one that throws wrote nothing.
 //
 // No role opens a conversation. A new keeper must already be a reader.
-import { ensureKeeper, keeperLine } from './channel-keeper'
+import { ensureKeeper, systemLine } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
@@ -835,7 +835,7 @@ export class PostgresAdministration {
       const next = await ensureKeeper(c, id, now)
       if (next) {
         const text = L('core.index.personnamedLooksAfterThis', { personNamed: next.name })
-        keeperMessages[id] = (await keeperLine(c, id, text, now)).id
+        keeperMessages[id] = (await systemLine(c, id, text, now)).id
       }
     }
     // Only the address they confirmed is known here. An invite for another one of theirs stays (docs/adr/0013).

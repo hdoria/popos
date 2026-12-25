@@ -9,7 +9,7 @@ import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
 import type { RevocationLog } from './revocations'
-import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, companyAccounts, companySignIn, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, skills, toolApprovals, whatsappNumbers } from './schema'
+import { agentQuestions, agentReplies, agents, aiAccounts, aiConnections, callPeople, calls, companyAccounts, companySignIn, connectorAccess, connectors, documentFolderAgentAccess, documentFolders, emailCodes, emailLimits, knownBrowsers, emailOutbox, personEmails, routines, skills, toolApprovals, whatsappNumbers } from './schema'
 import { type AccessList, checkAccessList, folderLevels, lesser, permissionsOf, readAccessList, seenBy } from './standing'
 import { transaction } from './transaction'
 
@@ -107,6 +107,9 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     await db.update(agentReplies)
       .set({ status: 'failed', reason: 'interrupted', finishedAt: now })
       .where(inArray(agentReplies.status, ['pending', 'running']))
+    // Nobody is in the calls the copy held. A room that is still there gets closed when the server starts.
+    await db.delete(callPeople)
+    await db.update(calls).set({ state: 'ending' })
     // A decision made after the snapshot must not become available for a second approval.
     await db.update(toolApprovals)
       .set({ status: 'expired', decidedAt: now })

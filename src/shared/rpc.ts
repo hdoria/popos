@@ -7,6 +7,7 @@ import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-provider
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { Call, CallEnd } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { PushLevel } from './push'
 import type { Answer } from './questions'
@@ -48,6 +49,8 @@ export interface Snapshot {
   agents: Agent[]
   conversations: Conversation[]
   messages: Message[] // each conversation's latest, with their threads; older ones come with olderMessages
+  // PostgreSQL: the calls in progress in what this person reads.
+  calls?: Call[]
   since?: Record<string, number> // per conversation with older messages left: from when `messages` has it whole
   connectors: Connector[]
   approvals: Approval[]
@@ -112,6 +115,13 @@ export interface Api {
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
+  // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
+  startCall: (p: { conversationId: string }) => Call
+  // Only this call: when it is over, no other starts.
+  joinCall: (p: { callId: string }) => Call
+  leaveCall: (p: { callId: string }) => void
+  // The other person of a conversation between two is calling me.
+  declineCall: (p: { callId: string }) => void
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
@@ -625,6 +635,9 @@ export type CoreEvent =
   | { type: 'message'; message: Message; attemptStart?: true }
   // PostgreSQL: every reaction on a message this person reads, as they are now.
   | { type: 'message_reactions'; conversationId: string; messageId: string; reactions: NonNullable<Message['reactions']> }
+  // PostgreSQL: the call in a conversation this person reads, as it is now, and when it is over.
+  | { type: 'call'; conversationId: string; call: Call }
+  | { type: 'call_ended'; conversationId: string; callId: string; why: CallEnd }
   // PostgreSQL: a message this person reads was edited or deleted, or lost its thread's summary. As it is now, whole.
   | { type: 'message_changed'; message: Message }
   // PostgreSQL: someone else is writing there, at `at` by the server's clock, which dates the messages too.
@@ -685,7 +698,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true
