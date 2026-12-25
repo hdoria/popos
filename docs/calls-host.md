@@ -85,7 +85,7 @@ Some company networks let nothing out but TLS through port 443. For them, LiveKi
 npm run calls-host -- acme --turn-domain turn.example.com
 ```
 
-Before it touches anything, it checks that no other program on the host answers on port 443, and that the name leads to this host, because Let's Encrypt stops answering a host that fails too often. It looks the name up again only when the name or the public address changes. Then it starts the calls, gives PopOS its `popos.env`, and only after that opens port 443: it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port.
+Before it touches anything, it checks that no other program on the host answers on port 443, and that the name leads to this host, because Let's Encrypt stops answering a host that fails too often. It looks the name up again when the name or the public address changes, or when port 443 isn't up. If the DNS doesn't answer then, it only warns. Then it starts the calls, gives PopOS its `popos.env`, and only after that opens port 443: it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port.
 
 If port 443 fails there, the calls work for whoever connects by the other ports. But LiveKit goes on offering it, and keeps a browser that once failed by the other ports on it for at least 5 minutes, even if those would work by then. Until it is fixed, close it, which also ends the calls in progress:
 
@@ -105,7 +105,7 @@ What keeps this from being a way around PopOS:
 - **Where it leads.** To the media port of this host's public address and nowhere else: no private address, no other public one, no other port of the host.
 - **What listens.** Traefik takes the TLS off and passes that one name to LiveKit. It renews the certificate without ending calls, runs with no rights, and has no dashboard. Port 80 stays closed.
 - **What that could reach.** Traefik shares a network with LiveKit alone, so the voice service's 7890 is out of its reach. LiveKit's 7880 isn't, because LiveKit listens on it in every network it is on. Whoever took Traefik over could talk to 7880, and would still need a credential there.
-- **How much it takes.** Anybody can connect before showing a credential. One address holds up to 300 connections, enough for some 150 people in calls behind one office's address, and a connection that says nothing ends in 10 seconds. That doesn't stop an attack from many addresses: each connection takes about 100 KB of the 1 GB Traefik has. When that is over, Traefik starts again, which drops whoever came in through 443 and nobody else.
+- **How much it takes.** Anybody can connect before showing a credential. A connection that doesn't start TLS ends in 10 seconds. From there on, one address holds up to 300, enough for some 150 people in calls behind one office's address, and one that finishes the TLS and then says nothing stays open as one of those. That doesn't stop an attack from many addresses: each connection takes about 100 KB of the 1 GB Traefik has. When that is over, Traefik starts again, which drops whoever came in through 443 and nobody else.
 
 This was proved between browsers that could use nothing else, on one Linux machine. A real network that blocks everything else wasn't tried yet.
 

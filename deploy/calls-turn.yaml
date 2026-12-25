@@ -15,6 +15,7 @@ x-turn: &turn
 services:
   livekit:
     networks:
+      # Docker publishes LiveKit's ports through the first of these by name, which has to go on being this one.
       calls: {}
       # Docker gives the two in any order, and LiveKit's media answers only on the first it takes. By this name, it
       # leaves this one out.
@@ -49,7 +50,7 @@ services:
       [sh, -c, 'printf %s "$$ROUTES" > /tmp/routes.yaml && exec traefik']
     environment:
       TRAEFIK_ENTRYPOINTS_TURN_ADDRESS: ":443"
-      # For whoever connects and says nothing, whom the limit below doesn't count yet.
+      # For whoever connects and starts no TLS, whom the limit below doesn't count yet.
       TRAEFIK_ENTRYPOINTS_TURN_TRANSPORT_RESPONDINGTIMEOUTS_READTIMEOUT: 10s
       TRAEFIK_PROVIDERS_FILE_FILENAME: /tmp/routes.yaml
       TRAEFIK_PROVIDERS_FILE_WATCH: "false"

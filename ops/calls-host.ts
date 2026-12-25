@@ -624,13 +624,25 @@ async function checkMade(
   }
 }
 
+const CLOSE =
+  "or close it with --turn-domain none, which ends the calls in progress";
+
 // Before anything is touched: LiveKit starts again with the name, which ends the
-// calls in progress.
-async function checkFree(
+// calls in progress. While port 443 is this one's already, only what changed is
+// asked, so a DNS that is down doesn't keep the calls from being mended.
+async function checkTurn(
   slug: string,
-  addresses: string[],
-  { docker: run, taken = portTaken }: Deps
+  { domain, publicIp }: { domain: string; publicIp: string },
+  settings: Env,
+  deps: Deps
 ): Promise<void> {
+  const {
+    addresses = addressesHere,
+    docker: run,
+    names = lookUp,
+    say,
+    taken = portTaken,
+  } = deps;
   const own = await run([
     "ps",
     "--filter",
@@ -640,10 +652,33 @@ async function checkFree(
     "--format",
     "{{.Names}}",
   ]);
-  if (own === "" && (await taken(addresses))) {
+  if (own === "" && (await taken(addresses()))) {
     throw new Error(
-      "Another program on this host answers on port 443, which --turn-domain needs for itself. Stop it, or run this with --turn-domain none"
+      `Another program on this host answers on port 443, which --turn-domain needs for itself. Stop it, ${CLOSE}`
     );
+  }
+  const changed =
+    domain !== settings.POPOS_CALLS_TURN_DOMAIN ||
+    publicIp !== settings.POPOS_CALLS_PUBLIC_IP;
+  if (own !== "" && !changed) {
+    return;
+  }
+  let found: Names;
+  try {
+    found = await names(domain);
+  } catch (error) {
+    if (changed) {
+      throw error;
+    }
+    say(
+      `WARNING: ${message(error)}, so whether ${domain} still leads here was not checked. If it doesn't, port 443 gets no certificate`
+    );
+    return;
+  }
+  try {
+    checkNames(domain, publicIp, found);
+  } catch (error) {
+    throw new Error(`${message(error)}. Mend it, ${CLOSE}`, { cause: error });
   }
 }
 
@@ -653,7 +688,7 @@ async function planOf(
   files: Files,
   deps: Deps
 ): Promise<Plan> {
-  const { addresses = addressesHere, docker: run, names = lookUp } = deps;
+  const { addresses = addressesHere, docker: run } = deps;
   const settings = readNamed(files.settings, SETTINGS);
   const privateIp = options.privateIp ?? settings.POPOS_CALLS_PRIVATE_IP;
   const publicIp = options.publicIp ?? settings.POPOS_CALLS_PUBLIC_IP;
@@ -682,15 +717,12 @@ async function planOf(
         `--turn-domain needs a --public-ip that the internet reaches, and ${publicIp} is of a private network. Without it: --turn-domain none`
       );
     }
-    // Only what changed, so a DNS that is down doesn't keep the calls from
-    // being mended.
-    if (
-      turnDomain !== settings.POPOS_CALLS_TURN_DOMAIN ||
-      publicIp !== settings.POPOS_CALLS_PUBLIC_IP
-    ) {
-      checkNames(turnDomain, publicIp, await names(turnDomain));
-    }
-    await checkFree(options.slug, addresses(), deps);
+    await checkTurn(
+      options.slug,
+      { domain: turnDomain, publicIp },
+      settings,
+      deps
+    );
   }
   const image = await voiceImage(run, ref, options.dryRun);
   // After what takes long: whoever else starts these is seen as late as it can be.
