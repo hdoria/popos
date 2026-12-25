@@ -1,12 +1,13 @@
-// The connections to PostgreSQL (src/core/postgres/pool.ts) when they are lost, against a server that only takes and
-// ends them. The same on a real one, at each step of the server's start, is in test/postgres-proof.test.ts.
+// The connections to PostgreSQL when they are lost (openPool, in src/core/postgres/installation.ts), against a server
+// that only takes and ends them. The same on a real one, at each step of the server's start, is in
+// test/postgres-proof.test.ts.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import type { Pool, PoolClient } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { openPool, whyLost } from "../src/core/postgres/pool";
+import { openPool, whyLost } from "../src/core/postgres/installation";
 import { fakePostgres } from "./helpers/fake-postgres";
 import type { FakePostgres } from "./helpers/fake-postgres";
 
@@ -169,7 +170,7 @@ describe("where connections to PostgreSQL are made", () => {
   const DRIVER =
     /(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?["']pg(?:-pool)?["']|(?:import|require)\(\s*["']pg(?:-pool)?["']\s*\)/u;
 
-  it("is pool.ts alone, and instance-lock.ts for the lock's own", () => {
+  it("is installation.ts alone, and instance-lock.ts for the lock's own", () => {
     const files = readdirSync(SRC, { recursive: true, encoding: "utf-8" })
       .filter((file) => /\.[cm]?[jt]sx?$/u.test(file))
       .map((file) => path.join(SRC, file));
@@ -180,7 +181,10 @@ describe("where connections to PostgreSQL are made", () => {
       using
         .map((file) => path.relative(SRC, file).split(path.sep).join("/"))
         .toSorted()
-    ).toStrictEqual(["core/postgres/pool.ts", "server/instance-lock.ts"]);
+    ).toStrictEqual([
+      "core/postgres/installation.ts",
+      "server/instance-lock.ts",
+    ]);
     expect(
       readFileSync(path.join(SRC, "server", "instance-lock.ts"), "utf-8")
     ).not.toMatch(/new (?:pg\.)?Pool\b/u);

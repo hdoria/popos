@@ -2,9 +2,8 @@
 // it once, in a container of its own, on a database just restored that no server has used. Standard input says what
 // the copy holds and, when the registry copy brought it, who could do what later.
 import { type DatabaseState, databaseState, stateDifference } from '../core/postgres/database-state'
-import { connectionRefusal, keyFingerprint } from '../core/postgres/installation'
+import { connectionRefusal, keyFingerprint, openPool } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
-import { openPool } from '../core/postgres/pool'
 import { applyStanding, type Lowered, reconcile } from '../core/postgres/restore'
 import { RevocationLog } from '../core/postgres/revocations'
 import type { AccessList } from '../core/postgres/standing'
