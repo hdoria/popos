@@ -58,10 +58,11 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     public var draft: String? // its words so far, only while it is written
     public var searching: Bool // looking on the web right now
+    public internal(set) var proposal: ToolProposal? // what its answer proposed, for this person to decide
     var truncated: Bool
     var unavailable: Bool
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, proposal, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -76,6 +77,7 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         leadOut = c.value(.leadOut, false)
         draft = c.maybe(.draft)
         if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
+        proposal = c.maybe(.proposal)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
     }
@@ -193,6 +195,27 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// The memories agents propose to keep, the oldest first: of a conversation, of a thread, or everywhere. Agents paused
+    /// or not, each can still be refused.
+    public func proposed(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+        let all = conversationId.map { lists[$0] ?? [] } ?? lists.sorted { $0.key < $1.key }.flatMap(\.value)
+        return all.filter { $0.proposal?.remembers == true && (thread == nil || $0.threadId == thread) }
+            .reversed()
+            .sorted { ($0.proposal?.createdAt ?? 0) < ($1.proposal?.createdAt ?? 0) }
+    }
+
+    /// The server took a decision, on this reply's proposal when it is given: a read already on its way is from before it.
+    public mutating func decided(_ conversationId: String, reply: String?) {
+        clock += 1
+        news[conversationId] = clock
+        if let i = lists[conversationId]?.firstIndex(where: { $0.id == reply }) { lists[conversationId]?[i].proposal = nil }
+    }
+
+    /// How a proposal is now, when it is here.
+    public func proposal(_ conversationId: String, _ id: String) -> ToolProposal? {
+        lists[conversationId]?.first { $0.proposal?.id == id }?.proposal
     }
 
     /// Who is at work, everywhere. Not one still choosing who answers, or whether it does.

@@ -544,6 +544,7 @@ public struct Snapshot: Decodable, Sendable {
     public var served: Served // the methods it answers: an older one sends no list at all
     public var replies: ReplyAccess
     public var atWork: [AtWork]
+    public var proposedIn: [String] // the conversations with a proposal waiting for this person
 
     enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations", postgres }
     private struct Postgres: Decodable { let agents: AgentAccess }
@@ -574,6 +575,7 @@ public struct Snapshot: Decodable, Sendable {
         let postgres: Postgres? = c.maybe(.postgres)
         replies = ReplyAccess(available: postgres?.agents.available ?? false, paused: settings.raw["paused"] == .bool(true))
         atWork = atWorkAtOpening(c.maybe(.postgres), conversations)
+        proposedIn = proposedAtOpening(c.maybe(.postgres))
         let answered: JSON? = c.maybe(.postgres)
         served = answered.map { Served($0) } ?? Served()
     }
