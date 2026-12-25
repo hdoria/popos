@@ -4,8 +4,6 @@
 // door are the real ones, and the boxes only objects. Real PostgreSQL in
 // Docker: only with POSTGRES_PROOF=1.
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
-import { createServer } from "node:http";
-import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -30,9 +28,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { Runners } from "../src/core/runners/runners.ts";
-import { serve } from "../src/runner/serve.ts";
 import { JobError } from "../src/runner/wire.ts";
-import { answerRunner } from "../src/server/runner-door.ts";
 import { AdministrationRefusal } from "../src/shared/administration";
 import { COMPUTER_LIMITS } from "../src/shared/computers";
 import { L } from "../src/shared/lang";
@@ -50,6 +46,8 @@ import {
   startInstallation,
 } from "./helpers/postgres-proof";
 import type { ProofInstallation } from "./helpers/postgres-proof";
+import { runnerDoor } from "./helpers/runner-door";
+import type { RunnerDoor } from "./helpers/runner-door";
 
 const SERVER = "https://popos.example";
 const { member, owner } = FIXTURE;
@@ -67,7 +65,6 @@ async function outcome(p: Promise<unknown>): Promise<string> {
   return "ok";
 }
 
-const say = (): void => {};
 const run = (command: string) => ({ command, output: 1000, timeoutMs: 60_000 });
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
@@ -82,25 +79,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let replies: ReturnType<typeof agentChat>["replies"];
     let computers: PostgresComputers;
     let runners: Runners;
-    let door: Server;
-    let doorUrl: URL;
+    let door: RunnerDoor;
     let joined = 0;
-    const links: { done: Promise<void>; stop: AbortController }[] = [];
 
-    // The program on the other machine, with this key.
-    const link = (key: string, boxes: FakeBox[]): void => {
-      const stop = new AbortController();
-      const { signal } = stop;
-      const done = serve({ boxes, key, say, signal, url: doorUrl });
-      links.push({ done, stop });
-    };
     // A computer added here, whose link came in.
     const connected = async (
       name: string,
       boxes = [new FakeBox("1")]
     ): Promise<{ boxes: FakeBox[]; id: string; key: string }> => {
       const { id, key } = await computers.add(owner, name);
-      link(key, boxes);
+      door.link(key, boxes);
       await vi.waitFor(() => {
         expect(runners.line(id).free("code")).toBe(boxes.length);
       });
@@ -166,36 +154,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           programs: noPrograms(),
         }),
       }));
-      const at = {
-        runnerOf: async (key: string) => await computers.runnerOf(key),
-        runners,
-      };
-      door = createServer((req, res) => {
-        void answerRunner(at, req, res, new URL(req.url ?? "/", "http://x"));
-      });
-      // oxlint-disable-next-line promise/avoid-new -- listen has no promise
-      await new Promise<void>((resolve) => {
-        door.listen(0, "127.0.0.1", resolve);
-      });
-      const address = door.address();
-      if (address === null || typeof address === "string") {
-        throw new Error("The door has no port");
-      }
-      doorUrl = new URL(`http://127.0.0.1:${address.port}/`);
+      door = await runnerDoor(computers, runners);
     });
 
     afterEach(async () => {
-      for (const { stop } of links) {
-        stop.abort();
-      }
-      await Promise.all(
-        links.splice(0).map(async ({ done }) => {
-          await done;
-        })
-      );
-      runners.stop();
-      door.closeAllConnections();
-      door.close();
+      await door.close();
       await sql.query("DELETE FROM runners");
       await sql.query("DELETE FROM computer_access");
       await sql.query("DELETE FROM agent_pause");
