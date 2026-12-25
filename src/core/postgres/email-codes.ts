@@ -9,6 +9,7 @@ import { isLang } from "../../shared/lang";
 import type { Lang } from "../../shared/lang";
 import { CODE_DIGITS, typedCode } from "../../shared/sign-in-email";
 import type { PendingEmail } from "../../shared/sign-in-email";
+import { SECOND_CLICK_MS } from "./device-keys";
 import { sameText } from "./email-secrets";
 import type { EmailSecrets } from "./email-secrets";
 
@@ -56,6 +57,25 @@ export const codeMatches = (
 export async function deleteCode(c: PoolClient, id: string): Promise<void> {
   await c.query("DELETE FROM email_codes WHERE id = $1", [id]);
 }
+
+// A request that let someone in stays for as long as a second click on it may
+// come, with nothing left of its code: neither the hash nor the message, if it
+// hadn't gone. `proven_at` is when that was. The clock may have been set back
+// since the code was asked for.
+export async function spendCode(
+  c: PoolClient,
+  id: string,
+  now: number
+): Promise<void> {
+  await c.query("DELETE FROM email_outbox WHERE code_id = $1", [id]);
+  await c.query(
+    `UPDATE email_codes SET code_hash = '', proven_at = $2,
+       expires_at = greatest($3, created_at + 1) WHERE id = $1`,
+    [id, now, now + SECOND_CLICK_MS]
+  );
+}
+
+export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
 
 // One try less. The last one takes the code with it.
 export async function missedCode(c: PoolClient, row: CodeRow): Promise<Wrong> {

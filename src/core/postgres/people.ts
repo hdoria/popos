@@ -241,12 +241,13 @@ export class PostgresPeople {
 
   // What `join` does, for an invite found by its code or by the email it was made for. `found` runs under the
   // administration lock and holds the invite until the end; with an email, the person signs in with it from now on.
-  // `came`: what else the person comes in with, written in the same transaction.
-  async accept(found: (c: PoolClient) => Promise<{ invite: InviteRow; email?: string; came?: (personId: string) => Promise<void> } | null>, name: unknown, now: number, more: { about?: unknown; lang?: unknown; label: string }): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
+  // `came`: what else the person comes in with, written in the same transaction. `key`: the one that opens for them,
+  // when the caller must be able to tell it again; otherwise a new one.
+  async accept(found: (c: PoolClient) => Promise<{ invite: InviteRow; email?: string; came?: (personId: string) => Promise<void> } | null>, name: unknown, now: number, more: { about?: unknown; key?: string; lang?: unknown; label: string }): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
     const lang: Lang | undefined = isLang(more.lang) ? more.lang : undefined
     const refuse = (why: Refusal): { error: string } => ({ error: lang ? inLang(lang, REFUSALS[why]) : REFUSALS[why]() })
     const clean = typeof name === 'string' ? cleanName(name) : ''
-    const key = newKey()
+    const key = more.key ?? newKey()
     const out = await transaction<{ person: Person; invite: Invite } | Refusal>(this.pool, async (c) => {
       // Same order as administration: the permission lock before the invite row and names.
       await lockAdministration(c)
