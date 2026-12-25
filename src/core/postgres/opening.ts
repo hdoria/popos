@@ -128,9 +128,16 @@ export interface MessageRow {
   picked_why?: string | null
 }
 
+// PostgreSQL compiles a statement it expects to be expensive (JIT), and on a large installation it compiled the
+// page of messages on every opening, for longer than the statement then ran (docs/postgres-opening.md has the
+// measurement). SET LOCAL lasts as long as the transaction, so the connection goes back to the pool as it was.
+// It travels with BEGIN in one round trip, and unlike a connection option it also passes through a connection
+// pooler.
+const SNAPSHOT = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL jit = off'
+
 // The opening of the person with this id. Someone removed, or never here, gets an error and nothing else.
 export function openingFor(pool: Pool, who: Pick<Person, 'id'>, page = OPENING_PAGE): Promise<Opening> {
-  return transaction(pool, (c) => read(c, who.id, page), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+  return transaction(pool, (c) => read(c, who.id, page), SNAPSHOT)
 }
 
 // The roster in an opening and in a people event. Only pair labels need the names of those without access.

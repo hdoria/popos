@@ -35,14 +35,21 @@ x-code: &code
   logging: *logging
 
 services:
+  # The only one with a network. It asks the server what to do, so nothing has to reach this machine.
   link:
     image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
+    command: ["node", "link.ts", "serve"]
+    environment:
+      POPOS_RUNNER_KEY: ${POPOS_RUNNER_KEY:-}
+      POPOS_SERVER_URL: ${POPOS_SERVER_URL:-}
     init: true
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     cpus: 0.5
-    mem_limit: 256m
+    # Two copies of the largest file for each box, and the garbage of those before.
+    mem_limit: 512m
     pids_limit: 64
     depends_on: [code-1, code-2]
     volumes:

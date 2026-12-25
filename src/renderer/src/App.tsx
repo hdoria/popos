@@ -43,6 +43,7 @@ import { productName } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { keepForReload } from './composer-drafts'
+import { forgetProposalDrafts, restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -82,15 +83,22 @@ export function App(): ReactNode {
   useEffect(() => { layout.hide() }, [view])
   // Save once per tab, even if the person moved to another screen before the reload.
   useEffect(() => {
-    window.addEventListener('tucano:reloading', keepForReload)
-    window.addEventListener('pagehide', keepForReload)
+    const keep = (): void => {
+      keepForReload()
+      stashProposalDrafts()
+    }
+    window.addEventListener('tucano:reloading', keep)
+    window.addEventListener('pagehide', keep)
+    window.addEventListener('tucano:signed-out', forgetProposalDrafts)
     return () => {
-      window.removeEventListener('tucano:reloading', keepForReload)
-      window.removeEventListener('pagehide', keepForReload)
+      window.removeEventListener('tucano:reloading', keep)
+      window.removeEventListener('pagehide', keep)
+      window.removeEventListener('tucano:signed-out', forgetProposalDrafts)
     }
   }, [])
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
+  useEffect(restoreProposalDrafts, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {

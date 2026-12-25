@@ -68,6 +68,9 @@ export interface SignInRequest {
   scope?: string;
   // Parameters a provider's page takes beyond the standard ones.
   extra?: Record<string, string>;
+  // Refuses the address the code is traded and the sign-in renewed at. Asked
+  // before this server registers there: a refusal leaves no app behind.
+  mayTrade?: (url: string) => Promise<void>;
 }
 
 export interface OAuthOptions {
@@ -376,6 +379,7 @@ export async function beginSignIn(
   const metadata = authorityOf(found);
   const resource = resourceOf(r.url, found.resourceMetadata?.resource);
   const scope = scopeOf(r.scope ?? asked.scope, found);
+  await r.mayTrade?.(metadata.token_endpoint);
   const client = await clientOf(r, found, scope, o);
   if (client === undefined) {
     return "no-registration";

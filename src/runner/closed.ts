@@ -5,8 +5,9 @@ import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "./box-error.ts";
-import type { Box } from "./boxes.ts";
+import type { AnyBox } from "./boxes.ts";
 import { isRecord } from "./protocol.ts";
+import type { BoxStanding } from "./wire.ts";
 
 const NONE: ReadonlySet<unknown> = new Set(["", "0", "max", undefined]);
 
@@ -116,17 +117,21 @@ export type Opened = { appArmor: boolean; env: string } | { open: string[] };
 
 // Opens an environment in a box, once it is known to be closed.
 export async function openClosed(
-  box: Box,
+  box: AnyBox,
   lifeMs: number,
   env: string = randomUUID()
 ): Promise<Opened> {
   await box.open(env, lifeMs);
   let open: string[] = [];
   try {
-    const { stdout } = await box.run(env, {
+    const { stdout, timedOut } = await box.run(env, {
       command: PROBE,
       timeoutMs: PROBE_MS,
     });
+    // A busy machine, not a door.
+    if (timedOut) {
+      throw new BoxError("timeout");
+    }
     const found = foundIn(stdout);
     open = openDoors(found);
     if (open.length === 0) {
@@ -148,7 +153,7 @@ export async function openClosed(
 // A box that has just ended takes some seconds to come back.
 const BACK_MS = 15_000;
 
-async function openWhenBack(box: Box): Promise<Opened> {
+async function openWhenBack(box: AnyBox): Promise<Opened> {
   const until = Date.now() + BACK_MS;
   for (;;) {
     try {
@@ -165,29 +170,35 @@ async function openWhenBack(box: Box): Promise<Opened> {
   }
 }
 
+export interface Checked {
+  says: string;
+  // Undefined: someone else is using it, so this check found nothing out.
+  standing: BoxStanding | undefined;
+}
+
 // What a check of a box found, in words, and whether it may be used.
-export async function checked(
-  box: Box
-): Promise<{ ok: boolean; says: string }> {
+export async function checked(box: AnyBox): Promise<Checked> {
   try {
     const opened = await openWhenBack(box);
     if ("open" in opened) {
-      return { ok: false, says: `it reaches: ${opened.open.join(", ")}` };
+      return {
+        says: `it reaches: ${opened.open.join(", ")}`,
+        standing: "open",
+      };
     }
     await box.close(opened.env);
     return {
-      ok: true,
       says: opened.appArmor
         ? "closed"
         : "closed, but this machine has no AppArmor to help keep it so",
+      standing: "closed",
     };
   } catch (error) {
     if (!(error instanceof BoxError)) {
-      return { ok: false, says: "The check failed" };
+      return { says: "The check failed", standing: "silent" };
     }
-    // It was checked when it was opened.
     return error.code === "taken"
-      ? { ok: true, says: "in use" }
-      : { ok: false, says: error.message };
+      ? { says: "in use", standing: undefined }
+      : { says: error.message, standing: "silent" };
   }
 }

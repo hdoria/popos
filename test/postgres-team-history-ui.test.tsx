@@ -195,8 +195,8 @@ it('requests only the sections the server offers, with an empty state for each',
 })
 
 it('keeps ids and arbitrary details out of the text, even for unknown events or missing names', async () => {
-  // The name of a connector or a subscription is what its entries are about: they have a test of their own.
-  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|ai\.account)/u.test(kind))
+  // The name of a connector, a computer or a subscription is what its entries are about: they have a test of their own.
+  const kinds = AUDIT_KINDS.filter((kind) => !/^(?:connector|computer|ai\.account)/u.test(kind))
   activity.mockResolvedValueOnce([...kinds, 'hidden.kind'].map((kind, i) => ({
     kind, id: String(i), at: 1, personId: 'hidden.actor', target: 'hidden.target', detail: { name: 'hidden.name', role: 'admin', to: 'member' }
   })))
@@ -233,7 +233,7 @@ it('says what happened to team documents and routines and offers their filters',
   }
 })
 
-test('says what happened to connectors and subscriptions, by the names they had', async () => {
+test('says what happened to connectors, computers and subscriptions, by the names they had', async () => {
   const about = [
     ['connector.connected', { name: 'Linear' }, L('ui.teamHistory.connectedService', { name: 'Linear' })],
     ['connector.reconnected', { name: 'Linear' }, L('ui.teamHistory.reconnectedService', { name: 'Linear' })],
@@ -247,6 +247,11 @@ test('says what happened to connectors and subscriptions, by the names they had'
     ['destination.changed', { mode: 'any', removed: 'example.com' }, L('ui.teamHistory.destinations', { mode: 'any', hasAdded: false, added: '', hasRemoved: true, removed: 'example.com' })],
     ['destination.refused', { agent: 'Clio', destination: 'mcp.linear.app', name: 'Linear' }, L('ui.teamHistory.destinationRefused', { by: 'agent', agent: 'Clio', destination: 'mcp.linear.app', hasService: true, service: 'Linear' })],
     ['destination.refused', { destination: 'other.example' }, L('ui.teamHistory.destinationRefused', { by: 'person', agent: '', destination: 'other.example', hasService: false, service: '' })],
+    ['computer.connected', { name: 'Main' }, L('ui.teamHistory.connectedComputer', { name: 'Main' })],
+    ['computer.removed', { name: 'Main' }, L('ui.teamHistory.removedComputer', { name: 'Main' })],
+    ['computer.access', { agent: 'Clio', level: 'on' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'on' })],
+    ['computer.access', { agent: 'Clio', level: 'off' }, L('ui.teamHistory.computerAccess', { agent: 'Clio', level: 'off' })],
+    ['computer.used', { agent: 'Clio', name: 'Main' }, L('ui.teamHistory.usedComputer', { agent: 'Clio', name: 'Main' })],
     ['ai.account_connected', { name: 'Claude Ira' }, L('ui.teamHistory.connectedAiAccount', { name: 'Claude Ira' })],
     ['ai.account_signed_in', { name: 'Claude Ira' }, L('ui.teamHistory.signedInAiAccount', { name: 'Claude Ira' })],
     ['ai.account_sign_in_undone', { name: 'Claude Ira' }, L('ui.teamHistory.undoneAiAccount', { name: 'Claude Ira' })],

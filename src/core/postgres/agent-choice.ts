@@ -10,8 +10,10 @@ import type { Conversation, Person } from "../../shared/types";
 import { isRecord } from "../ai/service";
 import type { ReplyRequest, ReplyTurn } from "../ai/service";
 import { opensAndEnds } from "../message-ends";
+import { shareAdministration } from "./administration";
 import type { Asked } from "./agent-access";
 import { audienceOf } from "./agent-knowledge";
+import { presentPerson } from "./agents";
 import { conversationAt } from "./chat";
 import { drizzleOn } from "./drizzle";
 import { agents } from "./schema";
@@ -91,6 +93,29 @@ export async function candidatesIn(
       : []
   );
   return fit.toSorted((a, b) => members.indexOf(a.id) - members.indexOf(b.id));
+}
+
+// Those left to choose among for a reply, whatever became meanwhile of the agent it holds. The list stands until the
+// transaction ends. Undefined: whoever wrote it, or where, is gone.
+export async function candidatesFor(
+  c: PoolClient,
+  reply: { conversation_id: string; request_id: string; requested_by: string }
+): Promise<Candidate[] | undefined> {
+  await shareAdministration(c);
+  const person = await presentPerson(c, reply.requested_by);
+  const conversation = await conversationAt(
+    c,
+    reply.conversation_id,
+    "FOR SHARE"
+  );
+  const { rows } = await c.query<{ thread_id: string | null }>(
+    "SELECT thread_id FROM messages WHERE id = $1",
+    [reply.request_id]
+  );
+  const [asked] = rows;
+  return person && conversation && asked
+    ? await candidatesIn(c, conversation, person, asked.thread_id)
+    : undefined;
 }
 
 // Whether everyone who reads the channel by now sees all of those. The reason comes from what the AI read about each of

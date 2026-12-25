@@ -50,6 +50,7 @@ A person has one base role (owner, admin or member) and, if they are a member, a
 | `talk_to_agents` | Call agents in a channel | no |
 | `dm_agents` | Write to an agent in a DM | no |
 | `create_channels` | Create channels | no |
+| `use_computers` | Have an agent run code on the [agents' computer](agent-computers.md) | no |
 | `invite_members` | Make, list, take back and renew member invites | no |
 | `manage_agents` | Create, change and remove agents | no |
 | `manage_members` | Rename and remove members, read the audit | yes |

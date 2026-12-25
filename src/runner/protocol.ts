@@ -5,6 +5,15 @@ import { once } from "node:events";
 import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 
+// Each kind has boxes of its own: code never runs where a browser keeps
+// somebody's sign-ins. The link knows a box's kind by where its socket is
+// mounted, never by what the box says.
+export const BOX_KINDS = ["code"] as const;
+export type BoxKind = (typeof BOX_KINDS)[number];
+
+export const isBoxKind = (v: unknown): v is BoxKind =>
+  BOX_KINDS.some((kind) => kind === v);
+
 export const BOX_LIMITS = {
   command: 64_000,
   // Linux takes no longer argument than 128 KB.
