@@ -22,6 +22,7 @@ import { answerRpc } from '../src/core/postgres/server-messages'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { AgentLimits } from '../src/shared/agents'
+import { waitFor } from './helpers/postgres-page'
 import { cleanProof, connection, defaultRevocations, discardRevocations, FIXTURE, loadProof, prepareProof, type ProofInstallation, revocationsOf, startInstallation } from './helpers/postgres-proof'
 
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
@@ -425,6 +426,48 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     await runner.settle()
     expect(await replyOf(second)).toEqual({ status: 'refused', reason: 'revoked', shares_files: true })
     expect(fake.bodies).toHaveLength(0)
+  }, 60_000)
+
+  it('answers a message sent while the file of the one before was still being read', async () => {
+    const turns: (() => void)[] = []
+    const sent: string[] = []
+    // As with a subscription: what waited for its turn is checked again before it goes.
+    const service: ReturnType<typeof fakeService>['service'] = {
+      model: 'fake',
+      reply: async (request) => {
+        await new Promise<void>((resolve) => {
+          turns.push(resolve)
+        })
+        if (request.still && !(await request.still())) {
+          return { ok: false, reason: 'unavailable' }
+        }
+        sent.push(JSON.stringify(request.input))
+        return { cut: false, ok: true, text: 'Read' }
+      }
+    }
+    const s = await server(alpha, { service, limits: { running: 2 } })
+    const ana = await newcomer(s)
+    const agent = await s.agents.create(FIXTURE.owner, { name: 'Both', handle: 'both' })
+    const dm = await s.agents.openDm(ana, agent.id)
+    await send(s, ana, { conversationId: dm.id, text: 'read this', files: [file('invoice.pdf', PDF)], shareFiles: true })
+    const first = await lastRequest(dm.id)
+    await waitFor('the first call', () => turns.length === 1)
+    await send(s, ana, { conversationId: dm.id, text: 'and tell me the day' })
+    const second = await lastRequest(dm.id)
+    await waitFor('the second call', () => turns.length === 2)
+
+    // The file went with its answer by now, but the second one was told that it can't open it, and goes on as told.
+    turns[0]?.()
+    await waitFor('the first answer', async () => {
+      const reply = await replyOf(first)
+      return reply?.status === 'done'
+    })
+    turns[1]?.()
+    await s.settle()
+    await expect(replyOf(second)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: false })
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toContain("can't open: 1 PDF")
+    expect(sent[1]).not.toContain(b64(PDF))
   }, 60_000)
 
   it('defaults to no sharing and can run migrations again', async () => {

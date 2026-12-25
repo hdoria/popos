@@ -1459,6 +1459,149 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await s.settle();
       }, 60_000);
 
+      it("goes on when a deleted message had files, and says nothing more of them", async () => {
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be brief.",
+          description: "How to write",
+          name: `style-${(serial += 1)}`,
+        });
+        const { dm } = await desk();
+        const plan = await send(boss, dm, "Read the plan", {
+          files: [{ data: base64("a plan"), name: "plan.txt" }],
+        });
+        const first = await called(1);
+        first.answer(text("What does it say?"));
+        await s.settle();
+        // This one went with its own call: nothing is said of it later.
+        const invoice = base64("%PDF-1.4 made-up invoice");
+        const sent = await send(boss, dm, "Read the invoice", {
+          files: [{ data: invoice, name: "invoice.pdf" }],
+          shareFiles: true,
+        });
+        const second = await called(2);
+        expect(second.sent).toContain(invoice);
+        second.answer(text("Read"));
+        await s.settle();
+
+        const request = await send(boss, dm, "Write the notice");
+        const round = await called(3);
+        expect(round.sent).toMatch(
+          /Read the plan[^"]*can't open: 1 text file/u
+        );
+        expect(round.sent).toContain("Read the invoice");
+        await remove(boss, plan);
+        await remove(boss, sent);
+        expect(round.aborted()).toBeFalsy();
+        round.answer(tool("list_skills", { query: "" }));
+        await waitFor("the next round, or the end", async () => {
+          const reply = await replyTo(request);
+          return s.calls.length > 3 || reply?.status !== "running";
+        });
+        await expect(replyTo(request)).resolves.toMatchObject({
+          reason: null,
+          status: "running",
+        });
+        const rest = await called(4);
+        expect(rest.sent).toContain("Write the notice");
+        expect(rest.sent).not.toMatch(
+          /Read the (?:plan|invoice)|can't open:|text file|plan\.txt|invoice\.pdf/u
+        );
+        expect(rest.sent).not.toContain(invoice);
+        rest.answer(text("Here is the notice"));
+        await s.settle();
+        await expect(replyTo(request)).resolves.toMatchObject({
+          status: "done",
+        });
+      }, 60_000);
+
+      it("still ends when its person may no longer have what it read, also as a message with a file is deleted", async () => {
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be brief.",
+          description: "How to write",
+          name: `style-${(serial += 1)}`,
+        });
+        const { agent } = await desk();
+        const losing = async (lose: (channel: string) => Promise<unknown>) => {
+          const id = await room();
+          const plan = await send(other, id, "Read the plan", {
+            files: [{ data: base64("a plan"), name: "plan.txt" }],
+          });
+          const before = s.calls.length;
+          const request = await send(
+            other,
+            id,
+            `@${agent.handle} write the notice`
+          );
+          const round = await called(before + 1);
+          expect(round.sent).toContain("can't open: 1 text file");
+          await remove(other, plan);
+          await lose(id);
+          round.answer(tool("list_skills", { query: "" }));
+          await waitFor("the next round, or the end", async () => {
+            const reply = await replyTo(request);
+            return s.calls.length > before + 1 || reply?.status !== "running";
+          });
+          await expect(replyTo(request)).resolves.toMatchObject({
+            reason: "revoked",
+            status: "refused",
+          });
+          expect(s.calls).toHaveLength(before + 1);
+        };
+        // Taken out of the channel.
+        await losing(async (id) => {
+          await s.pages.chat.setChannelPeople(owner, {
+            id,
+            people: [owner.id],
+          });
+        });
+        // Still there, but what it read is now from before the history a member reads, which starts at the first invite.
+        try {
+          await losing(async () => {
+            await new PostgresAdministration(s.pool).createInvite(owner.id, {
+              role: "member",
+            });
+          });
+        } finally {
+          await sql.query("DELETE FROM invites");
+        }
+      }, 60_000);
+
+      it("ends when the file it was sent is gone, and never sends it again", async () => {
+        const skills = new PostgresSkills(s.pool);
+        await skills.save(owner.id, {
+          agents: [],
+          body: "Be brief.",
+          description: "How to write",
+          name: `style-${(serial += 1)}`,
+        });
+        const { dm } = await desk();
+        const invoice = base64("%PDF-1.4 made-up invoice");
+        const request = await send(boss, dm, "Read the invoice", {
+          files: [{ data: invoice, name: "invoice.pdf" }],
+          shareFiles: true,
+        });
+        const round = await called(1);
+        expect(round.sent).toContain(invoice);
+        await sql.query(
+          "DELETE FROM message_attachments WHERE message_id = $1",
+          [request]
+        );
+        round.answer(tool("list_skills", { query: "" }));
+        await waitFor("the next round, or the end", async () => {
+          const reply = await replyTo(request);
+          return s.calls.length > 1 || reply?.status !== "running";
+        });
+        await expect(replyTo(request)).resolves.toMatchObject({
+          reason: "revoked",
+          status: "refused",
+        });
+        expect(s.calls).toHaveLength(1);
+      }, 60_000);
+
       it("makes up again a call that waited for its turn while a message was deleted", async () => {
         const turns: (() => void)[] = [];
         const asked: string[] = [];
@@ -1485,17 +1628,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await waitFor(`turn ${times}`, () => turns.length >= times);
           return turns[times - 1];
         };
-        const secret = await send(page, dm, "The code is 7741");
+        const secret = await send(page, dm, "The code is 7741", {
+          files: [{ data: base64("a plan"), name: "plan.txt" }],
+        });
         (await turn(1))?.();
         await w.settle();
         const request = await send(page, dm, "Write the notice");
         const go = await turn(2);
-        expect(asked[1]).toContain("7741");
+        expect(asked[1]).toMatch(/7741[^"]*can't open: 1 text file/u);
         await remove(page, secret);
         go?.();
         const again = await turn(3);
         expect(asked[2]).toContain("Write the notice");
-        expect(asked[2]).not.toContain("7741");
+        expect(asked[2]).not.toMatch(/7741|text file/u);
         again?.();
         await w.settle();
         await expect(replyTo(request)).resolves.toMatchObject({
