@@ -29,7 +29,7 @@ npm run calls-host -- acme --private-ip 100.64.0.9 --public-ip 203.0.113.7 --voi
 npm run calls-host -- acme --private-ip 100.64.0.9 --public-ip 203.0.113.7 --voice-image agentes-voice:<commit>
 ```
 
-The dry run writes nothing and starts nothing. It checks everything but whether the ports are free. The real one waits for both programs, then makes a room through the voice service, looks into it and closes it. It ends with an error if any of that fails.
+The dry run writes nothing and starts nothing. It checks everything but whether the ports are free, and whether an image that isn't here yet can be fetched. The real one waits for both programs, then makes a room through the voice service, looks into it and closes it. It ends with an error if any of that fails.
 
 Then give PopOS its side. The command writes three lines to `~/.config/popos/calls/acme/popos.env`. Add them to the installation's `server.env` and [run `new-client` there again](new-client.md#change-it-later). They include the voice service's token: move the file by a private way, such as `scp` over the private network, never in a message, and delete the copies.
 

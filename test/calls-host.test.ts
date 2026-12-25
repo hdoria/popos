@@ -179,6 +179,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   const secrets = () => parseEnv(readFileSync(files().secrets, "utf-8"));
   const settings = () => parseEnv(readFileSync(files().settings, "utf-8"));
   const started = () => calls.filter((args) => args.includes("up"));
+  const pulled = () => calls.filter(([what]) => what === "pull");
 
   beforeEach(() => {
     root = path.join(mkdtempSync(path.join(tmpdir(), "calls-host-")), "calls");
@@ -271,10 +272,12 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       run(...FIRST.slice(0, -1), "registry.example/voice:latest")
     ).rejects.toThrow(/is not on this host/u);
     expect(existsSync(files().dir)).toBeFalsy();
-    await run(
-      ...FIRST.slice(0, -1),
-      `registry.example/voice@sha256:${"c".repeat(64)}`
-    );
+    const pinned = `registry.example/voice@sha256:${"c".repeat(64)}`;
+    await run(...FIRST.slice(0, -1), pinned, "--dry-run");
+    expect(said).toContain(`  voice       ${pinned}, still to be fetched`);
+    expect(pulled()).toStrictEqual([]);
+    await run(...FIRST.slice(0, -1), pinned);
+    expect(pulled()).toHaveLength(1);
     expect(settings().POPOS_CALLS_VOICE_IMAGE).toBe(`sha256:${"c".repeat(64)}`);
   });
 

@@ -357,8 +357,13 @@ const answered = async (
   }
 };
 
-// The image by its content. One given with its digest can come from a registry.
-async function voiceImage(run: Docker, ref: string): Promise<string> {
+// The image by its content. One given with its digest can come from a registry,
+// but not on a dry run, which leaves nothing on the host.
+async function voiceImage(
+  run: Docker,
+  ref: string,
+  dryRun: boolean
+): Promise<string> {
   const inspect = async (): Promise<string> =>
     await run(["image", "inspect", "--format", "{{.Id}}", ref]);
   try {
@@ -370,6 +375,9 @@ async function voiceImage(run: Docker, ref: string): Promise<string> {
         { cause: error }
       );
     }
+  }
+  if (dryRun) {
+    return `${ref}, still to be fetched`;
   }
   await run(["pull", "--quiet", ref]);
   return await inspect();
@@ -440,7 +448,7 @@ async function planOf(
   await checkMade(options.slug, files, run);
   return {
     files,
-    image: await voiceImage(run, ref),
+    image: await voiceImage(run, ref, options.dryRun),
     ports,
     privateIp,
     publicIp,
