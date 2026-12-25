@@ -63,7 +63,7 @@
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, isNull, not, sql } from 'drizzle-orm'
+import { and, eq, isNull, not, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
@@ -104,7 +104,7 @@ import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { roomFor, usedBy } from './ai-limit'
 import { knowledgeFor, onlyEdited, WIKI, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
-import { candidatesFor, choiceFrom, choiceRequest, seenByReaders } from './agent-choice'
+import { candidatesFor, choiceFrom, choiceRequest, heldNow, seenByReaders } from './agent-choice'
 import type { Candidate } from './agent-choice'
 import { recall, recalledText } from './agent-memories'
 import type { Recalled } from './agent-memories'
@@ -118,7 +118,7 @@ import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { drizzleOn } from './drizzle'
 import { everyReaderSees } from './message-readers'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
-import { agents } from './schema'
+import { agentReplies, agents } from './schema'
 import { keptHere, severalAtOnce } from '../ai/service'
 import type { AgentService, ReadExchange, ReplyFile, ReplyOutcome, ReplyRequest, ReplyTurn } from './openai-responses'
 import { historyLimit, sees } from './opening'
@@ -134,6 +134,7 @@ import { readStep, ReplySteps, serviceStep } from './reply-steps'
 import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
+import { endUnfinished } from './unfinished-choice'
 
 // The round after an answer reached one of its limits (AgentReplies.closing).
 const LAST_ROUND = '\nYou can look nothing more up for this answer. Answer now with what you already found, and say what you could not check.'
@@ -494,11 +495,16 @@ export class AgentReplies implements ChatAgents {
       await shareAdministration(c)
       const person = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
       const row = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 AND requested_by = $2`, [id, person.id])).rows[0]
-      if (!row || !(await stillAsked(c, row, 'attempt'))) return refuseAgent('not-found')
+      const held = row && await heldNow(c, row)
+      if (!held || !(await stillAsked(c, held, 'attempt'))) return refuseAgent('not-found')
       // Only terminal states qualify. Lock the parent after its conversation so a second tab waits
       // for the first commit, then reads the child before it tries to reserve another slot.
       const parent = (await c.query<ReplyRow>(`SELECT ${COLUMNS} FROM agent_replies WHERE id = $1 FOR UPDATE`, [id])).rows[0]
       if (!parent) return refuseAgent('not-found')
+      // The AI chose after the first read: what was checked isn't the agent it has now.
+      if (parent.picked !== held.picked) {
+        refuseAgent('invalid')
+      }
       const canContinue = parent.status === 'done' && parent.truncated && parent.answer_id
       const canRetry = parent.status === 'failed' || parent.status === 'cancelled'
       if (!(mode === 'retry' ? canRetry : canContinue)) refuseAgent('invalid')
@@ -518,7 +524,7 @@ export class AgentReplies implements ChatAgents {
       await c.query(
         `INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, thread_id, parent_reply_id, retry_note, picked, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [randomUUID(), parent.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
+        [randomUUID(), held.agent_id, parent.conversation_id, parent.request_id, actorId, parent.thread_id, parent.id, direction, parent.picked, now]
       )
       return { conversationId: parent.conversation_id }
     })
@@ -635,7 +641,9 @@ export class AgentReplies implements ChatAgents {
           // reading isn't the latest: the page keeps what came before it (ReplyLines).
           const latest = result.find((v) => v.reading === undefined)?.requestId ?? r.request_id
           if (r.request_id === latest && mayGoOn(r)) {
-            if (!(await stillAsked(c, r, 'offer'))) view.attemptUnavailable = true
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and only for the latest request
+            const held = await heldNow(c, r, 'offer')
+            if (!held || !(await stillAsked(c, held, 'offer'))) view.attemptUnavailable = true
           }
           result.push({ ...view, ...(step ? { step } : {}), ...written, ...(proposal ? { proposal } : {}), ...(question ? { question } : {}) })
         }
@@ -1543,8 +1551,16 @@ export class AgentReplies implements ChatAgents {
     else this.tell(row.requested_by, row.conversation_id)
   }
 
-  // Ends a reply that is still running, without a message.
+  // Ends a reply that is still running, without a message. When what went is the agent the AI chose, whoever wrote is told.
   private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
+    if (status === 'refused' && row.picked === 'auto') {
+      await transaction(this.pool, async (c) => {
+        const left = await candidatesFor(c, row)
+        if (left?.some((a) => a.id === row.agent_id) === false) {
+          await endUnfinished(drizzleOn(c), eq(agentReplies.id, row.id), now)
+        }
+      })
+    }
     await this.pool.query(`UPDATE agent_replies SET status = $2, reason = $3, finished_at = $4 WHERE id = $1 AND status = 'running'`, [row.id, status, reason ?? null, now])
     this.tell(row.requested_by, row.conversation_id)
   }

@@ -9463,9 +9463,6 @@
     "unicorn/no-await-expression-member": {
       "count": 13
     },
-    "unicorn/no-lonely-if": {
-      "count": 1
-    },
     "unicorn/no-negated-condition": {
       "count": 1
     },

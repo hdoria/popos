@@ -11948,6 +11948,7 @@
   "ui.channelAnswers.autoAi": "The installation's default AI does the choosing, even when the channel's agents use another account.",
   "ui.channelAnswers.choosing": "Choosing who answers.",
   "ui.channelAnswers.chooser": "The AI that chooses who answers",
+  "ui.channelAnswers.mentionOne": "Couldn't tell which agent should answer. Mention one with @.",
   "ui.channelAnswers.notChosen": "Couldn't tell which agent should answer. Mention one with @, or try again.",
   "ui.channelAnswers.retryNote": "Directions for whoever answers (optional)",
   "ui.channelAnswers.stopped": "You stopped the choice of who answers.",

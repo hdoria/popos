@@ -7049,6 +7049,7 @@
   "ui.channelAnswers.autoAi": "Seçimi kurulumun varsayılan yapay zekâsı yapar, kanalın ajanları başka bir hesap kullansa bile.",
   "ui.channelAnswers.choosing": "Kimin yanıt vereceği seçiliyor.",
   "ui.channelAnswers.chooser": "Kimin yanıtlayacağını seçen yapay zekâ",
+  "ui.channelAnswers.mentionOne": "Kimin yanıtlayacağı seçilemedi. Bir ajandan @ ile bahset.",
   "ui.channelAnswers.notChosen": "Kimin yanıtlayacağı seçilemedi. Bir ajandan @ ile bahset ya da yeniden dene.",
   "ui.channelAnswers.retryNote": "Yanıtlayacak ajana yönlendirme (isteğe bağlı)",
   "ui.channelAnswers.stopped": "Kimin yanıtlayacağı seçimini durdurdun.",

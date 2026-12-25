@@ -11948,6 +11948,7 @@
   "ui.channelAnswers.autoAi": "Quem escolhe é a IA padrão da instalação, mesmo quando os agentes do canal usam outra conta.",
   "ui.channelAnswers.choosing": "Escolhendo quem responde.",
   "ui.channelAnswers.chooser": "A IA que escolhe quem responde",
+  "ui.channelAnswers.mentionOne": "Não deu para escolher quem responde. Marque um agente com @.",
   "ui.channelAnswers.notChosen": "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.",
   "ui.channelAnswers.retryNote": "Orientação para quem responder (opcional)",
   "ui.channelAnswers.stopped": "Você interrompeu a escolha de quem responde.",
