@@ -82,7 +82,7 @@ interface Arrived {
 
 // `undefined`: the browser didn't say, which is no reason to doubt the sound.
 const arrivedOf = async (
-  track: RemoteTrack | undefined
+  track: LocalTrack | RemoteTrack | undefined
 ): Promise<Arrived | undefined> => {
   if (track === undefined) {
     return { line: undefined, sound: 0 };
@@ -160,19 +160,19 @@ export async function openMedia(
     };
   };
   // What had arrived of each one's sound, and for how many looks it is the same.
-  const sound = new Map<string, Arrived & { still: number }>();
+  const sound = new Map<string, { sound: number; still: number }>();
   const unheard = (identity: string): boolean =>
     (sound.get(identity)?.still ?? 0) >= LOOKS;
   // Whoever has the microphone on, while this page has a line to hear them by.
-  const speakers = (): RemoteParticipant[] =>
-    line === "on"
-      ? [...room.remoteParticipants.values()].filter(
-          (one) => one.isMicrophoneEnabled
-        )
-      : [];
+  const speaks = (one: RemoteParticipant): boolean =>
+    line === "on" && one.isMicrophoneEnabled;
   const tell = (): void => {
     // Muted, gone or out of reach: it starts over when they are back.
-    const now = new Set(speakers().map((one) => one.identity));
+    const now = new Set(
+      [...room.remoteParticipants.values()]
+        .filter(speaks)
+        .map((one) => one.identity)
+    );
     for (const identity of sound.keys()) {
       if (!now.has(identity)) {
         sound.delete(identity);
@@ -214,6 +214,26 @@ export async function openMedia(
   room.on(RoomEvent.Reconnecting, now("retrying"));
   room.on(RoomEvent.Reconnected, now("on"));
   let left = false;
+  // The signs of life at the last look, by whose track says them, this page's
+  // own among them.
+  let signs = new Map<string, number>();
+  // Whose signs were known, and whether there are more now. A count that falls is
+  // of another connection, and goes on from there.
+  const lived = (
+    looked: (readonly [string, Arrived | undefined])[]
+  ): Map<string, boolean> => {
+    const before = signs;
+    const counts = looked.flatMap(([whose, arrived]) =>
+      arrived?.line === undefined ? [] : [[whose, arrived.line] as const]
+    );
+    signs = new Map(counts);
+    return new Map(
+      counts.flatMap(([whose, count]) => {
+        const last = before.get(whose);
+        return last === undefined ? [] : [[whose, count > last] as const];
+      })
+    );
+  };
   // One look at a time: many answered together would count as many.
   let busy = false;
   const look = async (): Promise<void> => {
@@ -221,27 +241,38 @@ export async function openMedia(
       return;
     }
     busy = true;
-    const looked = await Promise.all(
-      speakers().map(async (one) => {
-        const heard = one.getTrackPublication(Track.Source.Microphone);
-        return [one.identity, await arrivedOf(heard?.track)] as const;
-      })
-    );
+    const people = [...room.remoteParticipants.values()];
+    const [mine, looked] = await Promise.all([
+      arrivedOf(own.get("microphone") ?? own.get("camera")),
+      Promise.all(
+        people.map(async (one) => {
+          const heard = one.getTrackPublication(Track.Source.Microphone);
+          return [one.identity, await arrivedOf(heard?.track)] as const;
+        })
+      ),
+    ]);
     busy = false;
     if (left) {
       return;
     }
+    // Nothing at all came in: it is this page's own line, long before LiveKit
+    // says so, and it tells nothing of anyone. What this page sends by may be
+    // another connection, so it counts only when nobody else's says.
+    const more = lived([[me.identity, mine], ...looked]);
+    const theirs = [...more].filter(([whose]) => whose !== me.identity);
+    const known = theirs.length > 0 ? theirs : [...more];
+    const dead = known.length > 0 && !known.some(([, lives]) => lives);
     for (const [identity, arrived] of looked) {
       const last = sound.get(identity);
       if (arrived === undefined) {
         sound.delete(identity);
       } else if (last?.sound !== arrived.sound) {
-        sound.set(identity, { ...arrived, still: 0 });
-      } else if (arrived.line === undefined || last.line !== arrived.line) {
-        sound.set(identity, { ...arrived, still: last.still + 1 });
+        sound.set(identity, { sound: arrived.sound, still: 0 });
+      } else if (
+        arrived.line === undefined ? !dead : more.get(identity) === true
+      ) {
+        last.still += 1;
       }
-      // Nothing at all came in: it is this page's own line, long before LiveKit
-      // says so, and it tells nothing of them.
     }
     tell();
   };
