@@ -65,8 +65,6 @@ on:
       - 'deploy/**'
       - 'ops/**'
       - 'test/claude-*.test.ts'
-      - 'test/new-client*.test.ts'
-      - 'test/backup*.test.ts'
       - 'config/product.json'
       - 'package.json'
       - 'package-lock.json'
@@ -144,50 +142,6 @@ jobs:
       - name: Remove the proof
         if: always()
         run: $PROOF clean
-
-  # The command that makes a company's installation (docs/new-client.md) and the one that brings it back
-  # (docs/backup.md), with the real image, PostgreSQL and proxy. Beside the proof and each other, so none
-  # waits. No certificate is asked for outside the runner.
-  # Moving to another version takes about two minutes, so it has a machine too, with only the tests
-  # that make what it updates and read its output. The first leaves it out by name: under another name, it runs there.
-  new-client:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Two companies from one command
-            tests: test/new-client.test.ts test/new-client-docker.test.ts
-            only: '^(?!.*moves to another version, and goes back)'
-          - name: A company moved to another version and back
-            tests: test/new-client-docker.test.ts
-            only: 'on a dry run|finishes what runs killed|installs a second company|signs each owner in|removes an installation|moves to another version, and goes back|secret'
-          - name: A backup restored on a clean root
-            tests: test/backup.test.ts test/backup-docker.test.ts
-            only: '.'
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      # Before the packages: docs/new-client.md promises that a host doesn't need them.
-      - name: Open each command in a clone without packages
-        run: |
-          for command in new-client installations backup restore; do
-            npm run "$command" -- --help
-          done
-      - run: npm ci
-      # Install both, interrupt, repeat, change and restart them; or back one up while it runs, lose it and restore it.
-      - name: Try it from beginning to end
-        run: npx vitest run ${{ matrix.tests }} --testNamePattern="$ONLY" --maxWorkers=1
-        env:
-          NEW_CLIENT_PROOF: '1'
-          ONLY: ${{ matrix.only }}
 
   # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
   # kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.

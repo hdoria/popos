@@ -1,0 +1,98 @@
+# The command that makes a company's installation (docs/new-client.md) and the one that brings it back (docs/backup.md),
+# with the real image, PostgreSQL and proxy. No certificate is asked for outside the runner.
+# A pull request runs it when it touches the commands, what they load, the image, the schema or the server's own files.
+# Any other change to the code starts the built server in the PostgreSQL proof, and runs here once it is on main.
+# Moving to another version takes about two minutes, so it has a machine too, with only the tests that make what it
+# updates and read its output. The first leaves it out by name: under another name, it runs there.
+name: Installation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - ".github/workflows/installation.yml"
+      - "Dockerfile"
+      - "config/**"
+      - "db/migrations/**"
+      - "deploy/**"
+      - "docker-compose.yml"
+      - "electron.vite.config.ts"
+      - "ops/**"
+      - "package-lock.json"
+      - "package.json"
+      - "scripts/check-runtime.mjs"
+      - "src/core/postgres/database-state.ts"
+      - "src/core/postgres/drizzle.ts"
+      - "src/core/postgres/installation.ts"
+      - "src/core/postgres/migrations.ts"
+      - "src/core/postgres/registry-claim.ts"
+      - "src/core/postgres/revocations.ts"
+      - "src/core/postgres/standing.ts"
+      - "src/core/postgres/transaction.ts"
+      - "src/server/**"
+      - "src/shared/administration.ts"
+      - "src/shared/brand.ts"
+      - "src/shared/product.ts"
+      - "src/shared/server-address.ts"
+      - "src/shared/sign-in-email.ts"
+      - "src/shared/skins.ts"
+      - "test/backup*.test.ts"
+      - "test/helpers/ops-output.ts"
+      - "test/helpers/postgres-forwarding.ts"
+      - "test/helpers/postgres-leftovers.ts"
+      - "test/helpers/postgres-page.ts"
+      - "test/helpers/postgres-proof.ts"
+      - "test/new-client*.test.ts"
+      - "vendor/**"
+      - "vitest.config.ts"
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "docs/**", "mobile/**", "**/*.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  new-client:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Two companies from one command
+            tests: test/new-client.test.ts test/new-client-docker.test.ts
+            only: "^(?!.*moves to another version, and goes back)"
+          - name: A company moved to another version and back
+            tests: test/new-client-docker.test.ts
+            only: "on a dry run|finishes what runs killed|installs a second company|signs each owner in|removes an installation|moves to another version, and goes back|secret"
+          - name: A backup restored on a clean root
+            tests: test/backup.test.ts test/backup-docker.test.ts
+            only: "."
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # Before the packages: docs/new-client.md promises that a host doesn't need them.
+      - name: Open each command in a clone without packages
+        run: |
+          for command in new-client installations backup restore; do
+            npm run "$command" -- --help
+          done
+      - run: npm ci
+      # Install both, interrupt, repeat, change and restart them; or back one up while it runs, lose it and restore it.
+      - name: Try it from beginning to end
+        run: npx vitest run ${{ matrix.tests }} --testNamePattern="$ONLY" --maxWorkers=1
+        env:
+          NEW_CLIENT_PROOF: "1"
+          ONLY: ${{ matrix.only }}
