@@ -7044,6 +7044,7 @@
   "ui.channelAnswers.archived": "{name} (arşivlendi)",
   "ui.channelAnswers.auto": "Otomatik seçim",
   "ui.channelAnswers.autoAbout": "Yapay zekâ @ olmadan yazılanları okur ve kanaldaki hangi ajanın yardımcı olabileceğini seçer. İnsanlar kendi aralarında konuşurken kimse yanıt vermez.",
+  "ui.channelAnswers.autoAi": "Seçimi kurulumun varsayılan yapay zekâsı yapar, kanalın ajanları başka bir hesap kullansa bile.",
   "ui.channelAnswers.choosing": "Kimin yanıt vereceği seçiliyor.",
   "ui.channelAnswers.chooser": "Kimin yanıtlayacağını seçen yapay zekâ",
   "ui.channelAnswers.notChosen": "Kimin yanıtlayacağı seçilemedi. Bir ajandan @ ile bahset ya da yeniden dene.",

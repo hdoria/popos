@@ -11889,6 +11889,7 @@
   "ui.channelAnswers.archived": "{name} (arquivado)",
   "ui.channelAnswers.auto": "Escolha automática",
   "ui.channelAnswers.autoAbout": "A IA lê o que for escrito sem @ e escolhe qual agente do canal pode ajudar. Ninguém responde quando a conversa é entre pessoas.",
+  "ui.channelAnswers.autoAi": "Quem escolhe é a IA padrão da instalação, mesmo quando os agentes do canal usam outra conta.",
   "ui.channelAnswers.choosing": "Escolhendo quem responde.",
   "ui.channelAnswers.chooser": "A IA que escolhe quem responde",
   "ui.channelAnswers.notChosen": "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.",
