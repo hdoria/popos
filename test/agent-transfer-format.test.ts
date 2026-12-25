@@ -1057,6 +1057,51 @@ describe("what to look at before sharing", () => {
   });
 
   it.each([
+    ["Senha:", "| 11987654321 | x |", "| •••• | x |"],
+    ["**Senha:**", "| tucano@example.com | x |", "| •••• | x |"],
+    ["Usuário/Senha:", "| bia | 11987654321 |", "| •••• | •••• |"],
+  ])("reads the title %s of a column, with its sign", (title, row, shown) => {
+    const last = title.includes("/") ? "" : "Loja";
+    expect(
+      kinds(`| ${title} | ${last} |\n| --- | --- |\n${row}`)
+    ).toStrictEqual([
+      ["secret", expect.stringContaining("Senha:")],
+      ["secret", shown],
+    ]);
+  });
+
+  it("takes no label with its password beside it for a title", () => {
+    expect(
+      kinds("| Senha: | tucano9 |\n| --- | --- |\n| Loja 2 | 11987654321 |")
+    ).toStrictEqual([
+      ["secret", "| Senha: ••••"],
+      ["number", "11987654321"],
+    ]);
+  });
+
+  it.each([
+    ['senha: "ab tucano@example.com', "senha: ••••"],
+    ["Senha do cofre = 'ab, tucano@example.com", "Senha do cofre = ••••"],
+    ["A senha é “ab. Tucano 11987654321", "A senha é ••••"],
+    ["Senha - ‘ab9 tucano@example.com", "Senha - ••••"],
+    ["Senha: 👉 «ab tucano@example.com", "Senha: ••••"],
+    ["password: `ab, tucano@example.com", "password: ••••"],
+    ["password: “ab, tucano@example.com”", "password: ••••"],
+    ['Senha:\n- "ab tucano@example.com', "Senha: ••••"],
+  ])("takes all of the line for the password in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    'senha: "tucano9" ou fale com vendas@example.com',
+    'senha: “tucano9" ou fale com vendas@example.com',
+    "senha: d'água, fale com vendas@example.com",
+    "Abra '/entrar?senha=' e fale com vendas@example.com",
+  ])("still finds the address after the quotes in %j", (text) => {
+    expect(kinds(text)).toContainEqual(["email", "vendas@example.com"]);
+  });
+
+  it.each([
     ["senha: |\n  11912345678", "senha: ••••"],
     ["senha: >\n  tucano@example.com", "senha: ••••"],
     ["senha: |\n11912345678", "senha: ••••"],
@@ -1109,6 +1154,43 @@ describe("what to look at before sharing", () => {
     ["Senhas:\na) Wi-Fi: x9\nb) Portão: 11912345678", "Senhas: ••••"],
   ])("shows none of the passwords in the list %j", (text, shown) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["Senha:\n- 11987654321\n- tucano@example.com", "Senha: ••••"],
+    ["Credenciais:\n- bia\n\n- 11 91234-5678", "Credenciais: ••••"],
+    [
+      "> A senha do cofre (loja 2):\n> 1. ipê\n> 2. tucano@example.com",
+      "> A senha do cofre (loja 2): ••••",
+    ],
+  ])(
+    "shows none of the values in the list under one name: %j",
+    (text, shown) => {
+      expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it.each([
+    "Senha:\n- tucano9\n- Dúvidas: vendas@example.com",
+    "Senha:\n- tucano9\n- Fale com a loja\n- vendas@example.com",
+    "Senha:\n- mínimo 8 letras\n- vendas@example.com",
+    "Senha:\n- obrigatória\n- vendas@example.com",
+    "Credenciais:\n- tucano9\n- Contato\n- vendas@example.com",
+    "Credenciais:\n- tucano9\nvendas@example.com",
+  ])("still finds the address in the list under one name %j", (text) => {
+    expect(kinds(text)).toStrictEqual([
+      ["secret", expect.stringMatching(/^(?:Senha|Credenciais): ••••$/u)],
+      ["email", "vendas@example.com"],
+    ]);
+  });
+
+  it("still finds the links in the list under one name", () => {
+    expect(
+      kinds("Senha:\n- tucano9\n- https://example.com/ajuda")
+    ).toStrictEqual([
+      ["secret", "Senha: ••••"],
+      ["link", "https://example.com/ajuda"],
+    ]);
   });
 
   it("keeps the label of an item, and goes on to the next ones", () => {
