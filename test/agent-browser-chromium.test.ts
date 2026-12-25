@@ -433,6 +433,63 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     }
   });
 
+  it.each([
+    { field: 'id="user_pwd"', typed: "larch71q" },
+    { field: 'name="userPass"', typed: "birch72q" },
+    {
+      field: 'name="other" style="-webkit-text-security:disc"',
+      typed: "ash73qq",
+    },
+    { field: 'type="tel" name="code"', typed: "551974" },
+    { field: 'name="smsCode"', typed: "551975" },
+    { field: 'id="codigo-verificacao"', typed: "551976" },
+  ])("hides what is typed in $field", async ({ field, typed }) => {
+    await open(`/field?attributes=${encodeURIComponent(field)}`);
+    await take();
+    await write(typed);
+    await press("enter");
+    await vi.waitFor(async () => {
+      expect(site.arrived).toContain("welcome");
+    }, SOON);
+    const view = await handBack();
+    expect(view.title).toBe("Hi ••••");
+  });
+
+  it.each([
+    { field: 'name="passenger"', typed: "maple81q" },
+    { field: 'name="zip_code"', typed: "551981" },
+    { field: 'type="tel" name="countryCode"', typed: "551982" },
+  ])("tells the agent what is typed in $field", async ({ field, typed }) => {
+    await open(`/field?attributes=${encodeURIComponent(field)}`);
+    await take();
+    await write(typed);
+    await press("enter");
+    await vi.waitFor(async () => {
+      expect(site.arrived).toContain("welcome");
+    }, SOON);
+    const view = await handBack();
+    expect(view.title).toBe(`Hi ${typed}`);
+  });
+
+  it.each([
+    { next: "goes on", written: "Cedar91suggested" },
+    { next: "gives it back", written: "Cedar92suggested" },
+  ])(
+    "hides one the page itself wrote, when the person $next",
+    async ({ next, written }) => {
+      await open(`/suggest?password=${written}`);
+      await take();
+      await point(100, 80);
+      if (next === "goes on") {
+        await point(100, 140);
+        await wait(1000);
+      }
+      await handBack();
+      const page = await open(`/welcome?password=${written}`);
+      expect(page.title).toBe("Hi ••••");
+    }
+  );
+
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");
     await take();

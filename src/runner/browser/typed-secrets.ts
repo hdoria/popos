@@ -259,6 +259,13 @@ export class TypedSecrets {
     this.#shown = value;
   }
 
+  // What other password fields of the page hold, whoever wrote it there.
+  others(values: readonly string[]): void {
+    for (const value of values) {
+      this.#keep(value.trim());
+    }
+  }
+
   // The page went on to another field by itself. That may be another password,
   // or the next digit of the same code: each is hidden, and all so far too.
   moved(): void {

@@ -753,6 +753,45 @@ describe("the turns of a browser", () => {
 });
 
 describe("what a person types while the page moves on", () => {
+  it.each([
+    { kind: "click", x: 0.5, y: 0.5 },
+    { key: "enter", kind: "key" },
+    { key: "tab", kind: "key" },
+  ] as const)(
+    "is hidden as a key that failed left it, before $kind $key",
+    async (then) => {
+      let value = "";
+      let gone = false;
+      const { browser } = await pageThat({
+        answers: ({ method, params }) => {
+          const fails = params.key === "Delete";
+          if (method === "Input.insertText") {
+            value += text(params.text);
+          } else if (fails) {
+            value = "hunter2yzz";
+          } else if (method.startsWith("Input.")) {
+            gone = true;
+          }
+          return fails ? { error: {} } : undefined;
+        },
+        focused: () =>
+          gone
+            ? { place: "next", secret: false, value: "" }
+            : { place: "first", secret: true, value },
+        title: () => "Hi hunter2yzz",
+      });
+      await browser.take(1);
+      await browser.input(1, [{ kind: "text", text: "hunter2xyzz" }]);
+      await expect(
+        browser.input(1, [{ key: "delete", kind: "key" }])
+      ).rejects.toMatchObject({ code: "failed" });
+      await browser.input(1, [then]);
+      const view = await browser.handBack(2);
+      expect(view.title).toBe("Hi ••••");
+    },
+    30_000
+  );
+
   const plain = { place: "other", secret: false, value: "" };
   const password = { place: "first", secret: true, value: "" };
   const next = { ...password, place: "next" };

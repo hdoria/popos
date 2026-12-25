@@ -217,6 +217,8 @@ async function read(tab: Tab): Promise<Record<string, unknown>> {
 }
 
 interface Focused {
+  // What the other password fields of the page hold.
+  others: string[];
   // Empty: the page didn't say, and it may be another by now.
   place: string;
   secret: boolean;
@@ -227,14 +229,17 @@ interface Focused {
 // counts as one.
 async function focused(tab: Tab): Promise<Focused> {
   try {
-    const { place, secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
+    const { others, place, secret, value } = record(
+      await tab.run(FOCUSED, FOCUS_MS)
+    );
     return {
+      others: list(others).map(text),
       place: text(place),
       secret: secret !== false,
       value: text(value),
     };
   } catch {
-    return { place: "", secret: true, value: "" };
+    return { others: [], place: "", secret: true, value: "" };
   }
 }
 
@@ -700,7 +705,8 @@ export class Browser {
 
   async #input(tab: Tab, input: PersonInput): Promise<void> {
     const before = await focused(tab);
-    this.#follow(before);
+    // What came before may have changed it with nobody left to look.
+    this.#shown(before);
     if (input.kind === "text") {
       this.#knowable();
       let after: Focused | undefined;
@@ -780,7 +786,8 @@ export class Browser {
 
   #shown(after: Focused): void {
     this.#follow(after);
-    const { secret, value } = after;
+    const { others, secret, value } = after;
+    this.#secrets.others(others);
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }
