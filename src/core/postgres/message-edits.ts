@@ -33,7 +33,13 @@ import { setAsideError } from "./channel-keeping";
 import { forLead, UNASKED } from "./channel-routing";
 import { conversationAt, conversationEvents } from "./chat";
 import type { ChatDelivery, PostgresChat } from "./chat";
-import { historyLimit, sees, threadSummaryColumn, toMessage } from "./opening";
+import {
+  FAILED_COLUMN,
+  historyLimit,
+  sees,
+  threadSummaryColumn,
+  toMessage,
+} from "./opening";
 import type { MessageRow } from "./opening";
 import { withReactions } from "./reaction-store";
 import { Refusal } from "./refusal";
@@ -375,7 +381,7 @@ async function asRead(
 ): Promise<ChatDelivery[]> {
   const { rows } = await c.query<MessageRow & { reader: string }>(
     `SELECT viewer.id AS reader, m.id, m.conversation_id, m.author_kind, m.author_id, m.text, m.at, m.thread_id, m.routine_run,
-            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${threadSummaryColumn("viewer.id", "$4")}
+            m.edited_at, m.deleted_at, m.picked, m.picked_why, ${FAILED_COLUMN}, ${threadSummaryColumn("viewer.id", "$4")}
        FROM messages m CROSS JOIN unnest($3::text[]) viewer(id)
       WHERE m.id = ANY($1) AND m.conversation_id = $2 ORDER BY m.id <> $5`,
     [ids, conversation.id, audience.map((q) => q.id), limit, ids[0]]

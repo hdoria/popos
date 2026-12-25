@@ -5,6 +5,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from '../src/shared/lang'
+import type { ToolProposalView } from '../src/shared/tool-approvals'
 import type { Agent, Approval, Artifact, Conversation, Message, Person } from '../src/shared/types'
 import type { State } from '../src/renderer/src/store'
 
@@ -29,6 +30,7 @@ vi.mock('../src/renderer/src/store', async (original) => {
 })
 const { getState, navigate, openPanel, openThread, saveArtifact } = await import('../src/renderer/src/store')
 const { scopeSession, readSession } = await import('../src/renderer/src/session')
+const { setServed } = await import('../src/renderer/src/served')
 const { createRoot } = await import('react-dom/client')
 const { hasNews, newsRows, NoticesButton, waitingRows } = await import('../src/renderer/src/components/Notices')
 
@@ -79,6 +81,7 @@ beforeEach(() => {
   kept.clear()
   scopeSession('loja', 'ana')
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  setServed({})
   root = createRoot(document.getElementById('root')!)
 })
 afterEach(async () => {
@@ -108,6 +111,22 @@ describe('what the agents did', () => {
     }
     expect(wrote('ana')).toBe('escreveu para você')
     expect(wrote('bia')).toBe('respondeu')
+  })
+
+  // PostgreSQL sends an agent's message without a run, once its answer is ready.
+  it('has the replies of a server that sends no run, without a question still open or a message taken back', () => {
+    const said = (id: string, p: Partial<Message> = {}): Message => ({ ...reply(id, 'nina-dm', 'nina', NOW - H, p), run: undefined })
+    const s = state({
+      conversations: [room('nina-dm', { kind: 'dm', name: 'nina', unread: 1 })],
+      messages: { 'nina-dm': [said('pronta'), said('pergunta'), said('falha', { at: NOW - 2 * H, failed: true, text: 'Não consegui responder.' }), said('apagada', { text: '', deletedAt: NOW })] },
+      artifacts: [],
+      inbox: { approvals: [], questions: [{ id: 'pergunta', conversationId: 'nina-dm', agentId: 'nina', text: 'Qual?', askedTo: 'ana', requestedBy: 'ana', state: 'open', createdAt: NOW - H, deadlineAt: NOW + H }] }
+    })
+    // On the SQLite core it is the Tuca's greeting, not a reply.
+    expect([newsRows(s, 0, 30).rows, hasNews(s, 0)]).toStrictEqual([[], false])
+    setServed({ postgres: { methods: ['snapshot'] } })
+    expect(newsRows(s, 0, 30).rows).toMatchObject([{ key: 'pronta', what: 'respondeu', text: 'pronta pronto', at: NOW - H, state: 'done', fresh: true }, { key: 'falha', what: 'não conseguiu terminar', text: 'Não consegui responder.', state: 'failed' }])
+    expect([hasNews(s, NOW - 2 * H), hasNews(s, NOW)]).toStrictEqual([true, false])
   })
 
   it('is new only after the last look, and only where something is unread', () => {
@@ -145,6 +164,27 @@ describe('the bell', () => {
     await click(document.querySelector('.notices__all'))
     expect(document.querySelectorAll('.notices__waits .notice')).toHaveLength(4)
     expect(document.querySelector('.notices__all')).toBeNull()
+  })
+
+  it('has what an agent asks to do on PostgreSQL, in its own words, and goes to its conversation', async () => {
+    const asks = (id: string, at: number) => ({ id, status: 'pending' as const, state: 'pending' as const, createdAt: at, expiresAt: NOW + H })
+    const proposals: ToolProposalView[] = [
+      { ...asks('p1', NOW - H), tool: 'create_channel', channelName: 'vendas' },
+      { ...asks('p2', NOW - 2 * H), tool: 'create_task', title: 'Ligar para a Silva' },
+      { ...asks('p3', NOW - 3 * H), tool: 'service_propose', service: 'Linear', call: 'save_issue', arguments: '{}' },
+      { ...asks('p4', NOW - 4 * H), tool: 'remember', text: 'Prefere de manhã' },
+      { ...asks('p5', NOW - 5 * H), tool: 'create_routine', name: 'Resumo', prompt: 'Resuma', schedule: { days: [1], time: '09:00' } }
+    ]
+    const toolProposals = proposals.map((proposal) => ({ agentId: 'nina', conversationId: 'checkout', proposal }))
+    const s = state({ conversations: [room('checkout')], inbox: { approvals: [], questions: [], toolProposals } })
+    expect(waitingRows(s).map((r) => [r.text, r.at])).toStrictEqual([['#vendas', NOW - H], ['Ligar para a Silva', NOW - 2 * H], ['save_issue (Linear)', NOW - 3 * H], ['Prefere de manhã', NOW - 4 * H], ['Resumo', NOW - 5 * H]])
+    await draw(s)
+    expect(bell().querySelector('i')).not.toBeNull()
+    expect(bell().querySelector('.rail__label')!.textContent).toBe('Notificações, 5 esperando você')
+    await click(bell())
+    expect(document.querySelector('.notices__waits .notice__title')!.textContent).toBe('Nina espera a sua aprovação')
+    await click(document.querySelector('.notices__waits .notice button'))
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'conversation', id: 'checkout', message: undefined })
   })
 
   it("sends what waits in a conversation that isn't the person's to the page that decides it", () => {
