@@ -67,11 +67,11 @@ describe('InvitesTests', () => {
   test('a choice that is gone holds the invite instead of being dropped', () => {
     const d = new InviteDraft().flip('agents', 'a1').flip('channels', 'c1')
     expect(d.agents.length === 1 && d.flip('agents', 'a1').agents.length === 0).toBe(true)
-    const here = { agents: [new Agent({ id: 'a1', name: 'Ana' })], channels: [new Conversation({ id: 'c1' })] }
+    const here = { agents: [new Agent({ id: 'a1', name: 'Ana' })], channels: [new Conversation({ id: 'c1' })], teams: [] }
     expect(d.stale(here)).toBe(false)
     expect(d.stale({ ...here, channels: [] })).toBe(true)
-    expect(d.copy({ seesAll: true }).stale({ agents: [], channels: [] })).toBe(false)
-    expect(d.copy({ role: 'admin' }).stale({ agents: [], channels: [] })).toBe(false)
+    expect(d.copy({ seesAll: true }).stale({ agents: [], channels: [], teams: [] })).toBe(false)
+    expect(d.copy({ role: 'admin' }).stale({ agents: [], channels: [], teams: [] })).toBe(false)
   })
 
   test('only released agents and open channels can be given', () => {
@@ -83,7 +83,7 @@ describe('InvitesTests', () => {
       { id: 'c4', kind: 'channel', archived: true },
       { id: 'c5', kind: 'dm' },
     ])
-    const p = pickable(agents, channels)
+    const p = pickable(agents, channels, [])
     expect(p.agents.map((a) => a.id)).toEqual(['a1'])
     expect(p.channels.map((c) => c.id)).toEqual(['c1'])
   })
@@ -104,6 +104,15 @@ describe('InvitesTests', () => {
     expect(invite({ ...all, name: ' ' }).whom).toBe('financeiro')
     expect(invite({ email: 'j@example.com' }).whom).toBe('j@example.com')
     expect(invite().whom).toBeNull()
+  })
+
+  test("the summary says the access that was asked, and only a member's teams", () => {
+    const teams = InviteTeam.list([{ id: 't1', name: 'Vendas', right: 'edit' }, { id: 't2', name: 'Suporte', right: 'edit' }])
+    const d = new InviteDraft({ about: ' financeiro ', teams: ['t2'] })
+    expect(d.summary(scoping, teams)).toEqual({ role: 'member', about: 'financeiro', sees: 'picked', teams: ['Suporte'] })
+    expect(d.copy({ seesAll: true }).summary(scoping, teams).sees).toBe('all')
+    expect(d.summary(open, teams).sees).toBeNull()
+    expect(d.copy({ role: 'admin' }).summary(scoping, teams)).toEqual({ role: 'admin', about: 'financeiro', sees: null, teams: [] })
   })
 
   test("the link is the page's, and opens the join", () => {
