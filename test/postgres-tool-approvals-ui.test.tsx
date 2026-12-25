@@ -492,6 +492,27 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(cards()).toStrictEqual([])
   })
 
+  it.each(gone)('leaves behind what ended with a newer one waiting, also when that one %s', async (_how, without) => {
+    await opened()
+    const newest = asked('p2', 'pending', 2)
+    hear('dm', newest, asked('p1', 'pending', 1))
+    expect(cards()).toStrictEqual(['p1', 'p2'])
+    hear('dm', newest, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p2'])
+    hear('dm', ...without(newest), asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual([])
+  })
+
+  it('goes on saying how the last one ended while they talk of something else', async () => {
+    await opened()
+    const talk = { ...reply(), createdAt: 2, id: 'r-talk', requestId: 'm-talk' }
+    hear('dm', asked('p1', 'refused', 1))
+    hear('dm', talk, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+    hear('dm', talk, asked('p1', 'refused', 1))
+    expect(cards()).toStrictEqual(['p1'])
+  })
+
   it.each(gone)('still says how one ended that was not over when the newest one %s', async (_how, without) => {
     await opened()
     const newest = asked('p3', 'refused', 3)

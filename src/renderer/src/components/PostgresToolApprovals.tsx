@@ -457,8 +457,8 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
 }
 
 // The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
-// that had ended when a newer one came. That one may leave the list, with the message that asked for it or with its
-// file, and the one before is the first again.
+// that had ended, before or after, with a newer one on the list. That one may leave it, with the message that asked for
+// it or with its file, and the one before is the first again.
 const pastCards = new Map<string, ReadonlySet<string>>()
 
 const isPast = ({ conversationId, proposal }: AgentReplyView): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
