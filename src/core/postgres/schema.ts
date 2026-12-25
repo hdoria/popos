@@ -458,7 +458,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -526,7 +526,7 @@ export const replyReceipts = pgTable(
     provider: text('provider', { enum: AI_PROVIDERS }),
     // 0068: an ai_accounts id, or the one an account since removed had
     account: text('account'),
-    // 0087: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
+    // 0089: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
     calls: jsonb('calls').$type<ReceiptCall[]>()
   },
   (t) => [
@@ -967,6 +967,7 @@ export const callPeople = pgTable(
   {
     callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
     device: text('device'),
+    entry: text('entry'),
     joinedAt: int8('joined_at'),
     personId: text('person_id').notNull().references(() => people.id),
     ringsUntil: int8('rings_until'),
@@ -975,6 +976,7 @@ export const callPeople = pgTable(
     primaryKey({ columns: [t.callId, t.personId] }),
     check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+    check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
 )
 

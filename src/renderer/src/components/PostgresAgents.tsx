@@ -44,7 +44,8 @@ const FAILURE_KEYS: Record<Exclude<ReplyFailure, 'revoked'>, string> = {
   'program-missing': 'ui.postgresAgents.failProgram',
   'account-managed': 'ui.postgresAgents.failManaged',
   'account-private': 'ui.postgresAgents.failPrivate',
-  'spending-limit': 'ui.postgresAgents.failSpendingLimit'
+  'spending-limit': 'ui.postgresAgents.failSpendingLimit',
+  'page-edited': 'ui.postgresAgents.failPageEdited'
 }
 
 // What the line over the field says of a reply that ended without an answer.

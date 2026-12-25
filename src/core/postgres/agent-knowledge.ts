@@ -341,3 +341,12 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
   }
   return { offered, results }
 }
+
+// Whether all that keeps these reads from standing (knowledgeFor) is a wiki page edited since: each page is still there,
+// and everything else holds for the same people. Asked in the transaction that found they don't, under its locks.
+export async function onlyEdited(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next: readonly ReadCall[] = []): Promise<boolean> {
+  const pages = reads.flatMap(r => r.pages ?? [])
+  const now = await pageVersions(drizzleOn(c), pages.map(p => p.key))
+  return pages.length > 0 && pages.every(p => now.some(n => n.key === p.key))
+    && await knowledgeFor(c, a, personal, reads.map(r => ({ ...r, pages: [] })), next) !== undefined
+}

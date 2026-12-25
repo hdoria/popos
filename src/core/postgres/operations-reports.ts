@@ -72,7 +72,7 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
       )`
 }
 
-// Every tool each round asked for: its one, or each of several at once (0087).
+// Every tool each round asked for: its one, or each of several at once (0089).
 // Those came in the one call to the service that `ms` is of.
 const asked = sql`
   SELECT x.reply_id, x.round, x.ms, t.n::int AS n, t.tool, t.status

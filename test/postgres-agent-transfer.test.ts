@@ -196,14 +196,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const other = await pageOf(member);
       const text = file(["Lia"]);
       const before = await kept();
-      for (const call of [
-        other.call("exportAgents", { agentIds: [agent.id] }),
-        other.call("previewAgentFile", { text }),
-        other.call("importAgentFile", { text }),
+      for (const [method, input] of [
+        ["exportAgents", { agentIds: [agent.id] }],
+        ["previewAgentFile", { text }],
+        ["importAgentFile", { text }],
         // A file that isn't one says nothing else to who may not.
-        other.call("importAgentFile", { text: "{" }),
-      ]) {
-        await expect(refusal(call)).resolves.toBe(
+        ["importAgentFile", { text: "{" }],
+      ] as const) {
+        await expect(refusal(other.call(method, input))).resolves.toBe(
           L("server.postgresAgents.notAllowed")
         );
       }
