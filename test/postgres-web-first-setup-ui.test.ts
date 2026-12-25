@@ -73,6 +73,9 @@ const lose = async (
 };
 const lost = (page: Page): Locator =>
   page.getByRole("alert").filter({ hasText: "Não deu pra abrir esta tela." });
+const APP_PART = /\/Leve-[^/]*\.js$/u;
+// Where src/renderer/public/lost-app.js counts.
+const OPENING_TRIES = "tucano:opening-tries";
 const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
@@ -82,7 +85,7 @@ const fits = async (page: Page): Promise<void> => {
     page.evaluate(() =>
       [
         ...document.querySelectorAll(
-          ".first-setup .btn, .agent-first .btn, .arrival-card .btn"
+          ".first-setup .btn, .agent-first .btn, .arrival-card .btn, [role=alert] .btn"
         ),
       ]
         .map((b) => b.getBoundingClientRect())
@@ -581,6 +584,52 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       )
       .toBe("flex");
     expect(asked).toHaveLength(4);
+    expect(errors).toStrictEqual([]);
+  }, 120_000);
+
+  it("opens again on its own when the network loses a file of the app", async () => {
+    const page = await signIn(DESKTOP);
+    await page.locator(".sidebar").waitFor();
+    let opened = 0;
+    page.on("request", (r) => {
+      opened += r.isNavigationRequest() ? 1 : 0;
+    });
+    // One that the app's script imports: without it, none of the app runs.
+    await lose(page, APP_PART);
+    await page.reload();
+    await expect.poll(() => opened).toBeGreaterThanOrEqual(3);
+    await expect(page.locator(".sidebar").count()).resolves.toBe(0);
+    await page.unroute(APP_PART);
+    await page.locator(".sidebar").waitFor();
+    await expect(
+      page.evaluate((key) => sessionStorage.getItem(key), OPENING_TRIES)
+    ).resolves.toBeNull();
+    expect(errors).toStrictEqual([]);
+  }, 120_000);
+
+  it("says that it didn't open when a file of the app never comes", async () => {
+    const page = await signIn(DESKTOP);
+    await page.locator(".sidebar").waitFor();
+    await lose(page, APP_PART);
+    // It has already tried as many times as it does.
+    await page.evaluate((key) => {
+      sessionStorage.setItem(key, "5");
+    }, OPENING_TRIES);
+    await page.reload();
+    const message = page
+      .getByRole("alert")
+      .filter({ hasText: "Não deu pra abrir a página." });
+    await message.waitFor();
+    await shots(page, "15-lost-app");
+    await page.unroute(APP_PART);
+    await page.keyboard.press("Tab");
+    await expect(
+      message
+        .getByRole("button", { name: "Recarregar" })
+        .evaluate((e) => e === document.activeElement)
+    ).resolves.toBeTruthy();
+    await page.keyboard.press("Enter");
+    await page.locator(".sidebar").waitFor();
     expect(errors).toStrictEqual([]);
   }, 120_000);
 

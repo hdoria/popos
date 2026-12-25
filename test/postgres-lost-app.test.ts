@@ -1,0 +1,280 @@
+// What the page does when the network loses a file the app needs to open
+// (src/renderer/public/lost-app.js), in Chromium: only a real browser says how
+// it tells of the loss, and what the page's own protection lets run. The page
+// is the app's own, with a small app in place of the built one. No database: it
+// has this name to run where Chromium is installed
+// (.github/workflows/postgres-proof.yml). With the app itself, on the built
+// server, it is in test/postgres-web-first-setup-ui.test.ts.
+import { existsSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+
+import { chromium } from "playwright";
+import type { Browser, BrowserContextOptions, Page } from "playwright";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+const RENDERER = path.join(import.meta.dirname, "../src/renderer");
+const TRIES = "tucano:opening-tries";
+const INDEX = readFileSync(path.join(RENDERER, "index.html"), "utf-8");
+
+// The version of the app the server is in, and the one its page still names.
+let version = "a";
+let pageVersion = "a";
+// What the network loses, and how many times each address was asked for.
+let lost = (_path: string): boolean => false;
+let asked = new Map<string, number>();
+const timesOf = (at: string): number => asked.get(at) ?? 0;
+
+const fileAt = (at: string): [string, string] | undefined => {
+  if (at === "/") {
+    // As the build leaves it: the app's script, and the files it imports named
+    // ahead. The bridge goes where src/server/index.ts puts it.
+    const app = `<script type="module" crossorigin src="./assets/index-${pageVersion}.js"></script><link rel="modulepreload" crossorigin href="./assets/part-${pageVersion}.js">`;
+    return [
+      "text/html; charset=utf-8",
+      INDEX.replace(
+        '<script type="module" src="/src/main.tsx"></script>',
+        ""
+      ).replace(
+        "<title>",
+        `<script src="./tucano-web.js?v=1"></script>${app}<title>`
+      ),
+    ];
+  }
+  if (at === "/lost-app.js") {
+    const file = path.join(RENDERER, "public", "lost-app.js");
+    return existsSync(file)
+      ? ["text/javascript", readFileSync(file, "utf-8")]
+      : undefined;
+  }
+  const code = {
+    "/tucano-web.js": "window.bridge = true;",
+    [`/assets/deep-${version}.js`]: `export const words = "The app, ${version}";`,
+    [`/assets/index-${version}.js`]: `import { words } from "./part-${version}.js"; if (!window.bridge) throw new Error("No bridge"); document.querySelector("#root").textContent = words;`,
+    [`/assets/part-${version}.js`]: `export { words } from "./deep-${version}.js";`,
+  }[at];
+  return code === undefined ? undefined : ["text/javascript", code];
+};
+
+const server = createServer((req, res) => {
+  const { pathname } = new URL(req.url ?? "/", "http://site");
+  if (req.method === "GET") {
+    asked.set(pathname, timesOf(pathname) + 1);
+  }
+  if (lost(pathname)) {
+    // The line drops with nothing answered.
+    res.destroy();
+    return;
+  }
+  const file = fileAt(pathname);
+  res
+    .writeHead(file === undefined ? 404 : 200, {
+      "cache-control": pathname.startsWith("/assets/")
+        ? "private, max-age=31536000, immutable"
+        : "no-cache",
+      "content-type": file?.[0] ?? "text/plain",
+    })
+    .end(req.method === "HEAD" ? undefined : (file?.[1] ?? "not found"));
+});
+let origin = "";
+let browser: Browser;
+
+beforeAll(async () => {
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const at = server.address();
+  origin =
+    at === null || typeof at === "string" ? "" : `http://127.0.0.1:${at.port}`;
+});
+
+beforeEach(() => {
+  version = "a";
+  pageVersion = "a";
+  lost = () => false;
+  asked = new Map();
+});
+
+afterAll(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
+});
+
+const root = (page: Page) => page.locator("#root");
+const message = (page: Page) => page.getByRole("alert");
+const triesOf = async (page: Page): Promise<string | null> =>
+  await page.evaluate((key) => sessionStorage.getItem(key), TRIES);
+
+const open = async (options?: BrowserContextOptions): Promise<Page> => {
+  const context = await browser.newContext({ locale: "en-US", ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20_000);
+  return page;
+};
+
+// Opening a browser can take longer than vitest's 5 s, and all the tries take 31.
+const LATE = { timeout: 90_000 };
+
+describe.skipIf(!existsSync(chromium.executablePath()))(
+  "a file the app needs to open, lost by the network",
+  LATE,
+  () => {
+    beforeAll(async () => {
+      browser = await chromium.launch({ headless: true });
+    }, 60_000);
+
+    afterEach(async () => {
+      await Promise.all(
+        browser.contexts().map(async (context) => {
+          await context.close();
+        })
+      );
+    });
+
+    afterAll(async () => {
+      await browser.close();
+    });
+
+    // Why the page is loaded again instead of the file asked for once more.
+    it("fails on the app's own script, and for as long as the page is there", async () => {
+      lost = (at) => at === "/lost-app.js" || at.startsWith("/assets/deep-");
+      const page = await open();
+      await page.addInitScript(() => {
+        document.addEventListener(
+          "error",
+          ({ target }) => {
+            if (target instanceof HTMLScriptElement) {
+              document.documentElement.dataset.lost = `${document.documentElement.dataset.lost ?? ""}${new URL(target.src).pathname} `;
+            }
+          },
+          true
+        );
+      });
+      await page.goto(origin);
+      const told = page.locator("html[data-lost]");
+      await expect
+        .poll(async () => await told.getAttribute("data-lost"))
+        .toContain("/assets/index-a.js");
+      lost = () => false;
+      const again = await page.evaluate(async () => {
+        const script = document.createElement("script");
+        script.type = "module";
+        script.crossOrigin = "anonymous";
+        script.src = "./assets/index-a.js";
+        const how = new Promise((resolve) => {
+          script.addEventListener("load", () => {
+            resolve("it came");
+          });
+          script.addEventListener("error", () => {
+            resolve("it failed again");
+          });
+        });
+        document.head.append(script);
+        return await how;
+      });
+      expect(again).toBe("it failed again");
+    });
+
+    it("opens as always when nothing is lost", async () => {
+      const page = await open();
+      await page.goto(origin);
+      await root(page).getByText("The app, a").waitFor();
+      expect(timesOf("/")).toBe(1);
+      await expect(triesOf(page)).resolves.toBeNull();
+    });
+
+    it.each([
+      ["the app's script", "/assets/index-a.js"],
+      ["a file it imports", "/assets/part-a.js"],
+      ["one that file imports", "/assets/deep-a.js"],
+      ["the page's bridge", "/tucano-web.js"],
+    ])("opens on its own once %s comes", async (_name, file) => {
+      lost = (at) => at === file && timesOf("/") < 3;
+      const page = await open();
+      await page.goto(origin);
+      await root(page).getByText("The app, a").waitFor();
+      expect(timesOf("/")).toBe(3);
+      await expect(message(page).count()).resolves.toBe(0);
+      await expect(triesOf(page)).resolves.toBeNull();
+    });
+
+    it("opens the version the server moved to, whose files have other names", async () => {
+      version = "b";
+      const page = await open();
+      await page.goto(origin);
+      pageVersion = "b";
+      await root(page).getByText("The app, b").waitFor();
+      expect(timesOf("/")).toBe(2);
+    });
+
+    it("stops after five more loads, says so, and opens when asked", async () => {
+      lost = (at) => at === "/assets/part-a.js";
+      const page = await open();
+      await page.goto(origin);
+      await message(page).waitFor({ timeout: 60_000 });
+      expect(timesOf("/")).toBe(6);
+      await expect(message(page).textContent()).resolves.toContain(
+        "Part of it didn't arrive."
+      );
+      // Another tab counts on its own.
+      const other = await page.context().newPage();
+      await other.goto(origin);
+      await expect.poll(async () => await triesOf(other)).toBe("1");
+      await expect(message(other).count()).resolves.toBe(0);
+      await other.close();
+      // The first thing the keyboard gets to.
+      await page.keyboard.press("Tab");
+      const button = message(page).getByRole("button", { name: "Reload" });
+      await expect(
+        button.evaluate((e) => e === document.activeElement)
+      ).resolves.toBeTruthy();
+      lost = () => false;
+      await page.keyboard.press("Enter");
+      await root(page).getByText("The app, a").waitFor();
+      await expect(triesOf(page)).resolves.toBeNull();
+    });
+
+    it("never loads by itself in a browser that keeps nothing", async () => {
+      lost = (at) => at === "/assets/part-a.js";
+      const page = await open({ locale: "tr-TR" });
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "sessionStorage", {
+          get: () => {
+            throw new DOMException("", "SecurityError");
+          },
+        });
+      });
+      await page.goto(origin);
+      await message(page)
+        .getByRole("heading", { name: "Sayfa açılmadı." })
+        .waitFor();
+      await message(page).getByRole("button", { name: "Yenile" }).waitFor();
+      expect(timesOf("/")).toBe(1);
+    });
+
+    it("waits for a network that is gone, and opens as soon as it is back", async () => {
+      lost = (at) => at === "/assets/part-a.js" && timesOf("/") < 2;
+      const page = await open({ locale: "pt-BR" });
+      await page.goto(origin);
+      await page.context().setOffline(true);
+      await message(page)
+        .getByText("Esperando o servidor responder.")
+        .waitFor();
+      expect(timesOf("/")).toBe(1);
+      await expect(triesOf(page)).resolves.toBe("1");
+      await page.context().setOffline(false);
+      await root(page).getByText("The app, a").waitFor({ timeout: 5000 });
+      expect(timesOf("/")).toBe(2);
+    });
+  }
+);
