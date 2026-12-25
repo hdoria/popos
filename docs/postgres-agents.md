@@ -126,7 +126,7 @@ The top has the look, the name, the role, the `@handle` and the button to messag
 - **Tools and documents**: its connectors, WhatsApp numbers and folders, the switch that lets it read the wiki and, for the owner and administrators, the one that lets it [read web pages](#reading-a-web-page).
 - **People**: who can call it, for the owner and administrators.
 
-Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, or when someone else signs in there. A save the server refuses keeps what was typed and says why.
+Nothing changes on the server before **Save**, which is there on every tab while something is not saved. It sends `updateAgent` only the fields that changed, so another manager's change to a different field stays. What is not saved lasts when the person goes to another screen and through a reload of the same tab, for the account that typed it. It goes away with **Discard**, when the tab closes, when someone else signs in there, or when the page learns that the device was signed out. A save the server refuses keeps what was typed and says why.
 
 The address of an archived agent shows it as it is, with the button to reactivate it.
 
