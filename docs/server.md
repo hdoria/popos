@@ -125,7 +125,7 @@ The first start (or `owner`) on a database that names no registry starts one the
 
 ## Who signs in
 
-Everyone signs in with a key of their own, kept in the browser's `tucano` cookie. The owner is a person of the installation with the owner's role. There is no server token: the server makes no `server-token`, refuses to start with `TUCANO_TOKEN`, `link` refuses to run, and a `?token=` link signs no one in (it counts as a wrong guess). A key opens the server only while its person is active. The server asks the database about the key on every request, so a removed person's key stops at once (their browser gets the page that says they no longer have access), and a changed role counts from the next request.
+Everyone signs in with a key of their own, kept in the browser's `tucano` cookie (`tucano-folder` in a [folder of an address](#reaching-it)). The owner is a person of the installation with the owner's role. There is no server token: the server makes no `server-token`, refuses to start with `TUCANO_TOKEN`, `link` refuses to run, and a `?token=` link signs no one in (it counts as a wrong guess). A key opens the server only while its person is active. The server asks the database about the key on every request, so a removed person's key stops at once (their browser gets the page that says they no longer have access), and a changed role counts from the next request.
 
 Twenty wrong keys or codes from one address in ten minutes lock that address out for ten minutes. A valid key still opens from a locked address. Once a browser has the cookie, the server answers only its own page: a page of another site (a sibling subdomain included) can't call it, and no site can show it inside a frame.
 
