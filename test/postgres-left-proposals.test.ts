@@ -427,6 +427,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await suspended([admin.id, member.id], true);
       id = await room(boss, [gone], null);
       const alone = await proposed(boss, id, "Abre um canal?");
+      // Nobody leaves when another comes, and who answers from then on is still to be chosen.
+      await members(boss, id, gone, stays);
+      await expect(stored(alone)).resolves.toStrictEqual(PENDING);
+      await members(boss, id, gone);
       await members(boss, id);
       await expect(stored(alone)).resolves.toStrictEqual(REVOKED);
     });
