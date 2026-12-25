@@ -1,3 +1,4 @@
+/// <reference types="node" />
 // Writes test/shard-weights.json: how long each test file took on each system in one CI run, which is
 // what test/helpers/shards.ts splits the tests by. Run it again when one machine of a pull request
 // takes much longer than the others (a new heavy test file, or tests that moved).
@@ -10,6 +11,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+// By the runner's name in the job's: "ubuntu-latest (1/2)", "test-macos (macos-latest, 1/4)".
 const SYSTEMS = { ubuntu: 'linux', macos: 'darwin', windows: 'win32' }
 // Files quicker than this are left out, and count as quick ones (UNKNOWN in shards.ts).
 const LEAST_SECONDS = 1
@@ -20,9 +22,10 @@ if (!run) throw new Error('no CI run to read')
 const { jobs } = JSON.parse(gh('api', `repos/{owner}/{repo}/actions/runs/${run}/jobs?per_page=100`))
 const weights = {}
 for (const job of jobs) {
-  const system = SYSTEMS[job.name.split('-')[0]]
+  const system = SYSTEMS[/(?<runner>ubuntu|macos|windows)-latest/u.exec(String(job.name))?.groups.runner]
   if (!system) continue
-  const log = gh('api', `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`).replace(/\x1b\[[0-9;]*m/g, '')
+  // The log has colours in it, which newer versions of gh print only when told to.
+  const log = gh('api', '--allow-escape-sequences', `repos/{owner}/{repo}/actions/jobs/${job.id}/logs`).replace(/\x1b\[[0-9;]*m/g, '')
   // " ✓ test/threads.test.ts (24 tests | 2 skipped) 76927ms"
   for (const [, file, ms] of log.matchAll(/^\S+\s+\S\s+(test\/\S+)\s+\(\d+ tests?[^)]*\)\s+(\d+)\s*ms/gm)) {
     const seconds = Math.round(Number(ms) / 1000)
