@@ -58,6 +58,8 @@ describe('what an approval carries, in lines', () => {
   it('keeps short text values and leaves ids and objects out', () => {
     const lines = argLines({ to: 'escola@colegio.br', subject: 'Passeio do Theo', id: '0b8f6c2e-5a1d-4c33-9f3e-1a2b3c4d5e6f', body: { html: true }, count: 2 })
     expect(lines.map((l) => l.value)).toEqual(['escola@colegio.br', 'Passeio do Theo', '2'])
+    // An argument named as something every object has goes by its own name.
+    expect(argLines({ constructor: 'x', toString: 'y' }).map((l) => l.key)).toStrictEqual(['constructor', 'to string'])
   })
 })
 
