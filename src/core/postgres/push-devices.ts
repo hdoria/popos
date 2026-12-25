@@ -180,28 +180,30 @@ export class PostgresPushDevices {
     return await targetsOf(this.#pool, messageId, null);
   }
 
-  // Whether it is still to be told of that, asked right before each notice
-  // leaves. While it waited, the device may have ended or the message been
-  // read or deleted, and its person may no longer read that conversation:
-  // losing it leaves what they had unread there.
-  async awaits(
+  // The same device as it is to be told of that now, if it still is, asked
+  // right before each notice leaves. While it waited, the device may have ended
+  // or the message been read or deleted, and its person may no longer read that
+  // conversation: losing it leaves what they had unread there. Why may be
+  // another too: once an approval is decided, its message is one like the rest.
+  async still(
     { conversationId, id }: Pick<NewMessage, "conversationId" | "id">,
-    { keyHash, personId, to, why }: PushTarget
-  ): Promise<boolean> {
+    { keyHash, personId, to }: PushTarget
+  ): Promise<PushTarget | undefined> {
     return await transaction(
       this.#pool,
-      async (c) => {
-        const now = await targetsOf(c, id, keyHash);
-        if (!now.some((o) => o.to.endpoint === to.endpoint && o.why === why)) {
-          return false;
+      async (c): Promise<PushTarget | undefined> => {
+        const targets = await targetsOf(c, id, keyHash);
+        const now = targets.find((o) => o.to.endpoint === to.endpoint);
+        if (now === undefined) {
+          return undefined;
         }
         const person = await presentPerson(c, personId);
         const conversation = await conversationAt(c, conversationId);
-        return (
-          person !== undefined &&
+        return person !== undefined &&
           conversation !== undefined &&
           sees(person, conversation, await ownerIdIn(c))
-        );
+          ? now
+          : undefined;
       },
       READ
     );
