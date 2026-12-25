@@ -713,7 +713,6 @@ export class PostgresCalls {
       return events;
     });
     if (over) {
-      this.options.ended?.(callId);
       void this.close(callId);
     }
   }
@@ -789,6 +788,7 @@ export class PostgresCalls {
   }
 
   private async closeRoom(id: string): Promise<void> {
+    this.options.ended?.(id);
     await this.attempt(async () => {
       await this.rooms.close(id);
       await this.pool.query(

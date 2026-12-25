@@ -39,6 +39,8 @@ const RECENT = 20;
 // Of what the agent says of a piece of work: the rest is in the conversation.
 const SAID = 600;
 const LONGEST = 4000;
+// How long after a call its last words may still come.
+const LAST_WORDS_MS = 60_000;
 
 export interface SpokenLine {
   // `u:` a person, `a:` an agent.
@@ -404,7 +406,9 @@ export class AgentVoice {
   // The call is over: nobody waits for its answer.
   ended(callId: string): void {
     this.answering.get(callId)?.abort();
-    this.told.delete(callId);
+    setTimeout(() => {
+      this.told.delete(callId);
+    }, LAST_WORDS_MS).unref();
   }
 
   // Once more if it fails: until it hears back, the agent looks busy.
@@ -463,8 +467,10 @@ export class AgentVoice {
     if (!byAgent && line.startMs !== null) {
       // The line that lineFor wrote first, told of only now.
       const { rowCount: known } = await c.query(
-        `UPDATE spoken_lines s SET start_ms = $2 FROM messages m
-          WHERE m.id = s.message_id AND s.call_id = $1 AND NOT s.by_agent AND s.start_ms IS NULL AND m.text = $3`,
+        `UPDATE spoken_lines SET start_ms = $2 WHERE message_id = (
+           SELECT m.id FROM spoken_lines s JOIN messages m ON m.id = s.message_id
+            WHERE s.call_id = $1 AND NOT s.by_agent AND s.start_ms IS NULL AND m.text = $3
+            ORDER BY m.seq LIMIT 1)`,
         [callId, line.startMs, text]
       );
       if (known !== 0) {
@@ -520,7 +526,7 @@ export class AgentVoice {
   }
 
   // The message with these words, which the service tells of first. Written now
-  // if that never came.
+  // if that never came, or if the work it asked for is over: they ask again.
   private async lineFor(
     c: PoolClient,
     on: OnCall,
@@ -530,7 +536,8 @@ export class AgentVoice {
     const { rows } = await c.query<{ at: string; id: string }>(
       `SELECT m.id, m.at FROM spoken_lines s JOIN messages m ON m.id = s.message_id
         WHERE s.call_id = $1 AND NOT s.by_agent AND m.text = $2 AND m.deleted_at IS NULL
-        ORDER BY s.start_ms DESC NULLS FIRST LIMIT 1`,
+          AND NOT EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = m.id AND r.status NOT IN ('pending', 'running'))
+        ORDER BY m.seq DESC LIMIT 1`,
       [on.callId, words]
     );
     const [found] = rows;
