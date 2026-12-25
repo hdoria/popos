@@ -22,6 +22,8 @@ export interface FakeCodexCall {
 
 export interface FakeCodexAnswer {
   text?: string;
+  // Writes this much, then `answer` gives the rest.
+  goesOn?: boolean;
   commentary?: string;
   calls?: { name: string; arguments: unknown }[];
   // The tools it says the model has, when not the ones it was given.
@@ -160,13 +162,25 @@ const turn = async (input) => {
     return;
   }
   item({ type: "reasoning", summary: [] });
+  const starts = (id, phase) => tell("item/started", { item: { type: "agentMessage", id, text: "", phase } });
+  if (answer.commentary) {
+    starts("c", "commentary");
+    tell("item/agentMessage/delta", { itemId: "c", delta: answer.commentary });
+  }
   if (answer.commentary) item({ type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: answer.commentary }] });
   if (answer.broken) {
     item({ type: "message", role: "assistant", content: [{ type: "output_text", text: answer.broken }] });
     breaks();
   }
   if (answer.own) item({ type: answer.own, call_id: "own", status: "completed" });
-  if (answer.text) item({ type: "message", role: "assistant", content: [{ type: "output_text", text: answer.text }] });
+  let written = "";
+  if (answer.goesOn) starts("a", "final_answer");
+  while (answer.goesOn) {
+    tell("item/agentMessage/delta", { itemId: "a", delta: answer.text });
+    written += answer.text;
+    answer = await model();
+  }
+  if (answer.text) item({ type: "message", role: "assistant", content: [{ type: "output_text", text: written + answer.text }] });
   for (const [i, call] of (answer.calls ?? []).entries()) item({ type: "function_call", call_id: "call_" + process.pid + "_" + i, name: call.name, arguments: JSON.stringify(call.arguments) });
   tell("rawResponse/completed", { responseId: "r", usage: { inputTokens: 11, outputTokens: 5, totalTokens: 16 } });
   if (answer.calls) {

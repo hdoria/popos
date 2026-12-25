@@ -26,6 +26,7 @@ const { createRoot } = await import('react-dom/client')
 const { setServed } = await import('../src/renderer/src/served')
 const { agentNews, setAgentAccess } = await import('../src/renderer/src/postgres-agents')
 const { AgentReplyStatus } = await import('../src/renderer/src/components/PostgresAgents')
+const { ReplyRows } = await import('../src/renderer/src/components/ReplyRows')
 
 const reply = (id: string, status: AgentReplyView['status'], more: Partial<AgentReplyView> = {}): AgentReplyView =>
   ({ id, status, requestId: 'm1', agentId: 'a1', conversationId: 'dm', createdAt: 1, ...more })
@@ -46,7 +47,7 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
   const open = async (replies: AgentReplyView[], methods: Method[] = ['retryAgentReply', 'continueAgentReply']) => {
     stored = replies
     setServed({ postgres: { methods: ['agentReplies', ...methods] } })
-    await act(async () => root.render(<AgentReplyStatus conversationId="dm" />))
+    await act(async () => root.render(<><ReplyRows conversationId="dm" /><AgentReplyStatus conversationId="dm" /></>))
   }
   beforeEach(() => {
     attempt.mockReset().mockResolvedValue(undefined)
@@ -112,7 +113,7 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     // Nor does a lead's reading that ends without a word bring it back.
     const reading = reply('l1', 'running', { requestId: 'm2', picked: 'lead', reading: true, createdAt: 2 })
     await news(reading, reply('r1', 'cancelled'))
-    expect(document.querySelector('.agent-status')).not.toBeNull()
+    expect(document.querySelector('.reply-rows .msg')).not.toBeNull()
     await news(reply('r1', 'cancelled'))
     expect(retry()).toBeUndefined()
     // Nor does asking that lead again, after it failed.

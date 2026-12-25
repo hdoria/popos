@@ -113,12 +113,17 @@ const openAgent = async (page: Page): Promise<void> => {
   await lia.hover();
   await lia.locator(".agent-row__gear").click();
 };
+// The save goes away once the server has what was changed.
+const saveAgent = async (page: Page): Promise<void> => {
+  const save = page.locator(".agent-page__save");
+  await save.getByRole("button", { name: "Salvar" }).click();
+  await save.waitFor({ state: "detached" });
+};
 const pickModel = async (page: Page, value: string): Promise<void> => {
   await openAgent(page);
-  const editor = page.locator(".agent-editor");
-  await editor.getByLabel("Modelo de IA").selectOption(value);
-  await editor.getByRole("button", { name: "Salvar" }).click();
-  await editor.waitFor({ state: "detached" });
+  await page.getByLabel("Modelo de IA").selectOption(value);
+  await saveAgent(page);
+  await openPeople(page);
 };
 const ask = async (page: Page, text: string): Promise<void> => {
   await page.locator(FIELD).fill(`@lia ${text}`);
@@ -295,7 +300,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
         );
       },
     });
-    const editor = owner.locator(".agent-editor");
+    const profile = owner.locator(".agent-page");
     await openPeople(owner);
     const card = providers(owner);
     await card.getByText("Nenhuma conta de IA está conectada ainda").waitFor();
@@ -376,12 +381,11 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
 
     // And how much it thinks, right under the model.
     await openAgent(owner);
-    const effort = editor.getByLabel("Esforço de raciocínio");
+    const effort = profile.getByLabel("Esforço de raciocínio");
     await expect(effort.inputValue()).resolves.toBe("low");
     await effort.selectOption({ label: "Alto" });
-    await editor.getByRole("button", { name: "Salvar" }).click();
-    await editor.waitFor({ state: "detached" });
-    await openAgent(owner);
+    await saveAgent(owner);
+    await owner.reload();
     await expect(effort.inputValue()).resolves.toBe("high");
     for (const width of [1280, 390]) {
       await owner.setViewportSize({ height: 860, width });
@@ -390,8 +394,7 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
       await shot(owner, `ai-agent-effort-${width}`);
     }
     await owner.setViewportSize({ height: 860, width: 1280 });
-    await owner.keyboard.press("Escape");
-    await editor.waitFor({ state: "detached" });
+    await openPeople(owner);
 
     // A key is replaced and checked where it is.
     await claude.getByRole("button", { name: "Trocar chave" }).click();
@@ -448,10 +451,8 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
     await expect(fits(member)).resolves.toBeTruthy();
     await shot(member, "ai-stopped-390");
     await openAgent(owner);
-    await editor.getByText("O provedor deste agente não está").waitFor();
+    await profile.getByText("O provedor deste agente não está").waitFor();
     await shot(owner, "ai-agent-gone-1280");
-    await owner.keyboard.press("Escape");
-    await editor.waitFor({ state: "detached" });
 
     // Back to the installation's default, also after the server restarts.
     await pickModel(owner, "");

@@ -81,7 +81,7 @@ export const agentPause = pgTable(
   () => [check('agent_pause_singleton_check', sql.raw('singleton'))]
 )
 
-// 0082: the addresses agents may reach. No row: any.
+// 0083: the addresses agents may reach. No row: any.
 export const allowedDestinations = pgTable(
   'allowed_destinations',
   {
@@ -910,6 +910,38 @@ export const companyAccounts = pgTable(
       'company_accounts_subject_check',
       sql.raw('((length(subject) >= 1) AND (length(subject) <= 255))')
     ),
+  ]
+)
+
+// 0082: the calls in progress and who is in them (calls.ts).
+export const calls = pgTable(
+  'calls',
+  {
+    conversationId: text('conversation_id').unique().references(() => conversations.id, { onDelete: 'set null' }),
+    id: text('id').primaryKey(),
+    startedAt: int8('started_at').notNull(),
+    startedBy: text('started_by').notNull().references(() => people.id),
+    state: text('state', { enum: ['opening', 'open', 'ending'] }).notNull(),
+  },
+  () => [
+    check('calls_state_check', sql.raw("(state = ANY (ARRAY['opening'::text, 'open'::text, 'ending'::text]))")),
+    check('calls_somewhere', sql.raw("((conversation_id IS NOT NULL) OR (state = 'ending'::text))")),
+  ]
+)
+
+export const callPeople = pgTable(
+  'call_people',
+  {
+    callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
+    device: text('device'),
+    joinedAt: int8('joined_at'),
+    personId: text('person_id').notNull().references(() => people.id),
+    ringsUntil: int8('rings_until'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.callId, t.personId] }),
+    check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
+    check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
   ]
 )
 

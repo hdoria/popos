@@ -143,5 +143,12 @@ describe.skipIf(proof !== "1" || grok === "")(
         renewed: 1,
       });
     }, 180_000);
+
+    it("tells the words of an answer as the published program writes it", () => {
+      expect(inside("words")).toStrictEqual({
+        said: "Good morning",
+        told: ["Good ", "Good morning"],
+      });
+    }, 180_000);
   }
 );

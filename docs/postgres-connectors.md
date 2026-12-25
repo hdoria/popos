@@ -54,7 +54,7 @@ An agent with access gets three tools, the same for every service and every [AI 
 | `service_read` | Calls a tool that only reads, while the agent answers |
 | `service_propose` | Leaves a request to call a tool that changes something. Nothing runs yet |
 
-The code is in `src/shared/agent-service-tools.ts` and `src/core/postgres/connector-use.ts`. Limits are in `SERVICE_LIMITS`: 2,000 characters of arguments in a reading, 8,000 in a request, and 8,000 characters of each result for the model. Each reading has 20 seconds, within [the limits of the whole answer](postgres-agents.md#limits-of-an-answer-that-looks-things-up).
+The code is in `src/shared/agent-service-tools.ts` and `src/core/postgres/connector-use.ts`. Limits are in `SERVICE_LIMITS`: 2,000 characters of arguments in a reading, 8,000 in a request, and 8,000 characters of each result for the model. Each reading has 20 seconds, within [the limits of the whole answer](postgres-agents.md#limits-of-an-answer-that-looks-things-up), and an answer can have [up to 3 at a time](postgres-agents.md#several-lookups-at-once). A request to change something always goes alone.
 
 A whole number too large to arrive as written is refused, and the model is told to send it as text. A tool whose arguments don't fit the limit is listed without them, and says so.
 

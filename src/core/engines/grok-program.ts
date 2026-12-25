@@ -142,6 +142,8 @@ async function ask(
       const line: IteratorResult<string, unknown> = await lines.next();
       return line.done === true ? output.ended() : output.line(line.value);
     },
+    said: () => output.said,
+    wrote: round.wrote,
   });
 }
 

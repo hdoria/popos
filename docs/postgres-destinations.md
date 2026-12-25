@@ -2,7 +2,7 @@
 
 The owner and administrators decide which addresses outside the server agents may reach. The server checks the list itself, before each request leaves. A model can't change the list, skip it or approve anything past it.
 
-The screen is **People and roles**, in **Allowed destinations**, under the connectors. The rule is in `src/shared/destinations.ts`, and what the server does with it in `src/core/postgres/destinations.ts`. Migration `0082_allowed_destinations.sql` creates the table.
+The screen is **People and roles**, in **Allowed destinations**, under the connectors. The rule is in `src/shared/destinations.ts`, and what the server does with it in `src/core/postgres/destinations.ts`. Migration `0083_allowed_destinations.sql` creates the table.
 
 ## The list
 
