@@ -38,6 +38,7 @@ import { When } from '../ui/When';
 import { ChannelSettings } from './Channels';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
+import { ChatProposal } from './Proposals';
 import { GoingReplies, ReplyAttempts } from './Replies';
 import { ArtifactStrip, CitedFiles } from './Artifacts';
 import { SummarySheet } from './AgentPanels';
@@ -308,6 +309,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
+      <ChatProposal conversationId={conversationId} threadRootId={threadRootId} />
       <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
       <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}

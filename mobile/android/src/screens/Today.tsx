@@ -32,6 +32,7 @@ import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
 import { Agent, Approval, Question, Routine, WaitingDocument } from '../core/Models'
+import type { AgentReply } from '../core/Replies'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons, Pill } from '../ui/Design'
@@ -42,6 +43,7 @@ import { When } from '../ui/When'
 import { ApprovalCard, ApprovalSheet } from './Approvals'
 import { AnswerSheet, AskedRow } from './Asked'
 import { StoreAskCard } from './Decisions'
+import { MemoryProposal } from './Proposals'
 import { FirstSteps } from './StartFirstSteps'
 import { rememberDictation, type Dictation } from './TalkDictation'
 
@@ -54,6 +56,7 @@ type Need =
   | { readonly kind: 'ask'; readonly q: Question }
   | { readonly kind: 'approve'; readonly a: Approval }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
+  | { readonly kind: 'remember'; readonly r: AgentReply }
 
 function needId(n: Need): string {
   switch (n.kind) {
@@ -63,6 +66,8 @@ function needId(n: Need): string {
       return 'k' + n.q.id
     case 'document':
       return 'd' + n.d.id
+    case 'remember':
+      return 'm' + n.r.id
   }
 }
 
@@ -93,6 +98,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const needs: Need[] = [
     ...store.asked.map((q): Need => ({ kind: 'ask', q })),
     ...store.pendingApprovals.map((a): Need => ({ kind: 'approve', a })),
+    ...store.proposedMemories().map((r): Need => ({ kind: 'remember', r })),
     ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
   ]
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
@@ -501,6 +507,13 @@ function NeedsYou({
                 <QuestionCard q={n.q} openConversation={openConversation} answer={answer} />
               ) : n.kind === 'document' ? (
                 <DocumentReview document={n.d} big />
+              ) : n.kind === 'remember' ? (
+                <>
+                  <MemoryProposal reply={n.r} />
+                  <View style={{ paddingTop: 8 }}>
+                    <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(n.r.conversationId)} />
+                  </View>
+                </>
               ) : (
                 <ApprovalNeedCard a={n.a} decide={decide} />
               )}
@@ -927,6 +940,11 @@ export function InboxScreen() {
         ))}
         {store.pendingApprovals.map((a) => (
           <ApprovalCard key={'a' + a.id} approval={a} />
+        ))}
+        {store.proposedMemories().map((r) => (
+          <View key={'m' + r.id} style={[{ alignSelf: 'stretch' }, card(T)]}>
+            <MemoryProposal reply={r} />
+          </View>
         ))}
         {store.waitingDocuments.map((d) => (
           <View key={'d' + d.id} style={[{ alignSelf: 'stretch' }, card(T)]}>

@@ -17,7 +17,6 @@ import { describe, expect, it } from 'vitest'
 const EXCEPTIONS: Record<string, string[]> = {
   '#486 invites': ['createInvite'],
   '#487 agents': ['engineModels', 'ensureTuca', 'saveAgent', 'setDelegation'],
-  '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#490 connectors': [
     'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
@@ -48,7 +47,6 @@ const UNGATED: Record<string, string[]> = {
 /** The exceptions with a way in from more than one file: each of these files has to ask. */
 const WAYS_IN: Record<string, Record<string, string[]>> = {
   iPhone: {
-    decideMemory: ['MemoryUsage.swift', 'Root.swift'],
     decideSkill: ['Root.swift', 'SkillScreens.swift'],
     ensureTuca: ['Screens.swift', 'Today.swift'],
     saveAgent: ['FirstSteps.swift', 'Onboarding.swift', 'OrgScreen.swift', 'Screens.swift'],
@@ -56,7 +54,6 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
     updateSettings: ['Onboarding.swift', 'Root.swift'],
   },
   Android: {
-    decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
     decideSkill: ['More.tsx', 'Skills.tsx'],
     ensureTuca: ['Team.tsx', 'Today.tsx'],
     saveAgent: ['Onboarding.tsx', 'OrgScreen.tsx', 'StartFirstSteps.tsx', 'Team.tsx'],

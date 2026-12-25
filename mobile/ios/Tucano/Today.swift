@@ -148,12 +148,12 @@ struct TodayScreen: View {
     // MARK: what needs you, one card at a time
 
     private enum Need: Identifiable {
-        case approval(Approval), ask(Question), document(WaitingDocument)
-        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id } }
+        case approval(Approval), ask(Question), document(WaitingDocument), memory(AgentReply)
+        var id: String { switch self { case .document(let d): "d" + d.id; case .approval(let a): "a" + a.id; case .ask(let q): "k" + q.id; case .memory(let r): "m" + r.id } }
     }
 
     // Questions first: an agent is paused until someone answers.
-    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.waitingDocuments.map(Need.document) }
+    private var needs: [Need] { store.asked.map(Need.ask) + store.pendingApprovals.map(Need.approval) + store.proposedMemories().map(Need.memory) + store.waitingDocuments.map(Need.document) }
 
     private var index: Int { needs.firstIndex { $0.id == current } ?? 0 }
 
@@ -202,6 +202,11 @@ struct TodayScreen: View {
         case .document(let d): shell { DocumentReview(item: d) }
         case .ask(let q): questionCard(q)
         case .approval(let a): approvalCard(a)
+        case .memory(let r):
+            shell {
+                MemoryProposal(reply: r)
+                softButton(String(localized: "Abrir a conversa")) { openConversation = r.conversationId }.padding(.top, 8)
+            }
         }
     }
 
@@ -490,6 +495,7 @@ struct InboxScreen: View {
                 }
                 ForEach(store.waitingDocuments) { DocumentReview(item: $0).card() }
                 ForEach(store.pendingApprovals) { ApprovalCard(approval: $0) }
+                ForEach(store.proposedMemories()) { MemoryProposal(reply: $0).card() }
             }
             .padding(20)
             .animation(.spring(duration: 0.35), value: store.approvals)

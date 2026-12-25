@@ -26,6 +26,7 @@ import { Confirm, Empty, Screen, TopBar } from '../ui/Scaffolds';
 import { alpha, body, display, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { AgentEditor, Models } from './AgentEditor';
+import { AgentMemoriesOf } from './AgentMemories';
 import { BrowserCard, ComputerCard } from './AgentPanels';
 import { Autonomy, AutonomyScreen } from './Autonomy';
 import { OrgEntry } from './OrgScreen';
@@ -292,6 +293,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           <AgentTools store={store} a={a} give={() => setEditing(true)} />
           {a.kind !== 'tuca' && store.serves('saveAgent') ? <AgentAutonomy store={store} a={a} open={() => setAutonomy(true)} /> : null}
           <AgentRoutines store={store} a={a} edit={(r) => { if (store.canEdit(r)) setRoutine(r); }} />
+          <AgentMemoriesOf key={a.id} agent={a} />
           {computer || browser ? (
             <View style={{ gap: 10 }}>
               <GroupLabel text={t('Computador e navegador')} />

@@ -81,6 +81,7 @@ final class Store {
     // through `replyNews`: the words of one being written change its own LiveText (live(_:)), and nothing else redraws.
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
+    private let deciding = Turns() // proposals with a decision on its way
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
@@ -311,7 +312,7 @@ final class Store {
             revision += 1
             loaded = true
             phase = .live
-            loadOpenReplies()
+            loadOpenReplies(snap.proposedIn)
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -489,7 +490,7 @@ final class Store {
 
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count + proposedMemories().count }
 
     /// Who is at work on what this person asked. Without the line, nobody knows.
     var working: [AtWork] {
@@ -598,8 +599,8 @@ final class Store {
         repliesChanged(conversationId)
     }
 
-    private func loadOpenReplies() {
-        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    private func loadOpenReplies(_ others: [String] = []) {
+        for id in Set(onScreen + others) { Task { await loadReplies(id) } }
     }
 
     func stop(_ reply: AgentReply) async {
@@ -618,6 +619,30 @@ final class Store {
             if !note.isEmpty { p["note"] = .string(note) }
             try await request("retryAgentReply", p)
         }
+    }
+
+    /// The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere.
+    func proposedMemories(_ conversationId: String? = nil, thread: String? = nil) -> [AgentReply] {
+        _ = replyNews
+        return phase == .live ? replyBook.proposed(conversationId, thread: thread) : []
+    }
+
+    func isDeciding(_ reply: AgentReply) -> Bool { deciding.has(reply.proposal?.id ?? "") }
+
+    /// Approves or refuses what an agent proposed. Returns how it ended, or nil when this phone wasn't told, or was already
+    /// deciding it. Throws what the server refused.
+    func decide(_ reply: AgentReply, approve: Bool) async throws -> ToolProposal? {
+        guard let id = reply.proposal?.id else { return nil }
+        let ended = try await deciding.run(id) { () async throws -> ToolProposal? in
+            var refused: Error?
+            do { try await request("decideApproval", ["id": .string(id), "decision": .string(approve ? "approved" : "refused")]) } catch { refused = error }
+            replyBook.decided(reply.conversationId, reply: refused == nil ? reply.id : nil)
+            repliesChanged(reply.conversationId)
+            await loadReplies(reply.conversationId)
+            if let refused { throw refused }
+            return replyBook.proposal(reply.conversationId, id)
+        }
+        return ended ?? nil
     }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
