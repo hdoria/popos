@@ -65,13 +65,30 @@ const givenBack = async (turn: Promise<Give>): Promise<void> => {
   give(true)
 }
 
+// Whether whoever asked for a reading left. Asked again after each wait.
+const leftBy = (signal?: AbortSignal): boolean => signal?.aborted === true
+
 // A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
-async function turnBy(asked: ReaderLeave, end: number): Promise<Give | undefined> {
+async function turnBy(asked: ReaderLeave, end: number, signal?: AbortSignal): Promise<Give | undefined> {
   const turn = asked.turn()
   const late = Symbol('late')
-  const first = await Promise.race([turn, pause(Math.max(0, end - Date.now())).then(() => late)])
-  if (typeof first === 'function') {
-    return first
+  let left: (() => void) | undefined
+  // oxlint-disable-next-line promise/avoid-new -- settled by an event: whoever asked for the reading left
+  const gone = new Promise<symbol>((resolve) => {
+    left = () => {
+      resolve(late)
+    }
+    signal?.addEventListener('abort', left, { once: true })
+  })
+  try {
+    const first = await Promise.race([turn, gone, pause(Math.max(0, end - Date.now())).then(() => late)])
+    if (typeof first === 'function') {
+      return first
+    }
+  } finally {
+    if (left) {
+      signal?.removeEventListener('abort', left)
+    }
   }
   void givenBack(turn)
   return undefined
@@ -92,8 +109,12 @@ async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal):
     }
     if (asked.room()) {
       // oxlint-disable-next-line no-await-in-loop -- one try after another, until there is room when its turn comes
-      const give = await turnBy(asked, end)
+      const give = await turnBy(asked, end, signal)
       if (give === undefined) {
+        // Whoever left is told nothing: busy is for someone who still waits.
+        if (leftBy(signal)) {
+          return undefined
+        }
         throw busy()
       }
       // Its turn may have come after the room went.

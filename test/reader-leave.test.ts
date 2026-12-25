@@ -161,6 +161,31 @@ describe("what a reading waits on", () => {
   );
 
   it(
+    "lets go of a reading whose asker left while it waited for its turn, and gives the turn back when it comes",
+    async () => {
+      const turns = serverWith({
+        room: () => true,
+        turnAfterMs: 2000,
+        waitMs: LONG,
+      });
+      const asker = new AbortController();
+      const reading = linkReader(entry)(
+        "https://example.com/",
+        ANY_DESTINATION,
+        asker.signal
+      );
+      await wait(100);
+      asker.abort();
+      await expect(
+        Promise.race([reading, wait(1000).then(() => "still waiting")])
+      ).resolves.toBeUndefined();
+      await wait(2200);
+      expect(turns).toStrictEqual({ given: 1, taken: 1 });
+    },
+    LONG
+  );
+
+  it(
     "waits only on the other readers when no server says otherwise",
     async () => {
       serverWith({ room: () => false, waitMs: LONG });
