@@ -78,7 +78,8 @@ export function readsOnly(tool: Tool, known: readonly string[] = []): boolean {
   if (
     (floor !== undefined && floor !== "read") ||
     annotations?.destructiveHint === true ||
-    // Named as something every object has ("constructor"), it always asked first.
+    // Every object has it ("constructor"): never taken as reading, and kept so,
+    // or it would start to run without anyone's yes.
     Object.hasOwn(Object.prototype, name)
   ) {
     return false;

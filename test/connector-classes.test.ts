@@ -78,7 +78,7 @@ describe('a tool named as something every object has', () => {
     const connectors = new ConnectorManager({ db, secrets: new Secrets(db, plainCipher), emit: () => {}, openUrl: () => {}, oauthCallbackUrl: () => 'http://127.0.0.1:1/oauth/callback' })
     try {
       const id = await connectors.add({ name: 'Tasks', kind: 'remote', url: service.url })
-      await expect.poll(() => connectors.get(id)?.status, { timeout: 10_000 }).toBe('connected')
+      await expect.poll(() => connectors.get(id)?.status, { timeout: 4000 }).toBe('connected')
       expect(db.tools(id).map((t) => `${t.name}: ${t.cls}`).toSorted()).toStrictEqual(['__proto__: write', 'constructor: write', 'list_tasks: read', 'toString: write', 'valueOf: write'])
     } finally {
       await connectors.closeAll()

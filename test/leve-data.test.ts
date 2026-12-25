@@ -212,6 +212,7 @@ describe('plainTool', () => {
     const { plainTool } = await import('../src/renderer/src/components/leve/leve-data')
     expect(plainTool('constructor', 'pt')).toBeUndefined()
     expect(plainTool('delete_constructor', 'pt')).toBe('Apagar')
+    expect(plainTool('constructor_delete', 'pt')).toBe('Apagar')
     expect(plainTool('constructor_delete_task', 'pt')).toBe('Apagar a tarefa')
     const composio = { connectorName: 'Composio', args: { tool_slug: 'CONSTRUCTOR_SEND_EMAIL', arguments: {} } }
     expect(leveApp(approval('a', { ...composio, tool: 'COMPOSIO_EXECUTE_TOOL' }))).toBe('Google')

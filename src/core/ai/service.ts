@@ -11,6 +11,7 @@ import type { ReplyFailure } from "../../shared/agents";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
 import { EFFORT_NEEDS } from "../../shared/effort";
 import type { AgentEffort } from "../../shared/effort";
+import { ownValue } from "../../shared/own-value";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import { eventsOf } from "./event-stream";
 import type { Parts } from "./event-stream";
@@ -222,8 +223,7 @@ export const isRecord = (v: unknown): v is Record<string, unknown> =>
 export const wordIn = <T>(
   table: Readonly<Record<string, T>>,
   word: unknown
-): T | undefined =>
-  Object.hasOwn(table, String(word)) ? table[String(word)] : undefined;
+): T | undefined => ownValue(table, String(word));
 
 export const records = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter(isRecord) : [];
