@@ -1,7 +1,14 @@
 // The audio and video of a call, by LiveKit's own browser client. Only
 // call-room.ts imports it, once someone enters a call: it is a large part of
 // the page that most openings don't need.
-import { LogLevel, Room, RoomEvent, setLogLevel, Track } from "livekit-client";
+import {
+  LogLevel,
+  Room,
+  RoomEvent,
+  setLogLevel,
+  Track,
+  TrackEvent,
+} from "livekit-client";
 import type { LocalTrack, Participant } from "livekit-client";
 
 import type { DeviceKind, Wants } from "./call-devices";
@@ -143,44 +150,6 @@ export async function openMedia(
     stopAll();
     now("lost")();
   });
-  const publish = async (
-    kind: DeviceKind,
-    track: LocalTrack
-  ): Promise<void> => {
-    opened.add(track);
-    if (left) {
-      track.stop();
-      return;
-    }
-    try {
-      await me.publishTrack(track);
-      own.set(kind, track);
-    } catch {
-      track.stop();
-      opened.delete(track);
-      if (!left) {
-        throw new DOMException("", "NetworkError");
-      }
-    }
-  };
-  const turnOn = async (kind: DeviceKind): Promise<void> => {
-    const track = own.get(kind);
-    if (track === undefined) {
-      const tracks = await me.createTracks(
-        kind === "camera" ? { video: true } : { audio: true }
-      );
-      await Promise.all(
-        tracks.map(async (one) => {
-          await publish(kind, one);
-        })
-      );
-      return;
-    }
-    await track.unmute();
-    if (left) {
-      track.stop();
-    }
-  };
   // One at a time for each device, so what was asked last is how it stays.
   const turning: Record<DeviceKind, Promise<void>> = {
     camera: Promise.resolve(),
@@ -201,8 +170,10 @@ export async function openMedia(
     await done;
   };
   // LiveKit opens each device again when it reconnects, and says nothing when
-  // one doesn't open: it would look on here, and no one would hear it.
+  // one doesn't open: it would look on here, and no one would hear it. Cut off
+  // again meanwhile, it may keep one on the connection it had before.
   const reaches = (track: LocalTrack): boolean =>
+    track.sender?.transport?.state !== "closed" &&
     me.getTrackPublications().some((one) => one.track === track);
   const lost = new Set<LocalTrack>();
   const check = async (kind: DeviceKind): Promise<void> => {
@@ -238,6 +209,49 @@ export async function openMedia(
       void me.unpublishTrack(track, true);
     }
   });
+  const publish = async (
+    kind: DeviceKind,
+    track: LocalTrack
+  ): Promise<void> => {
+    opened.add(track);
+    // LiveKit opens a lost device again by itself, a camera turned off meanwhile
+    // among them.
+    track.on(TrackEvent.Restarted, () => {
+      void check(kind);
+    });
+    if (left) {
+      track.stop();
+      return;
+    }
+    try {
+      await me.publishTrack(track);
+      own.set(kind, track);
+    } catch {
+      track.stop();
+      opened.delete(track);
+      if (!left) {
+        throw new DOMException("", "NetworkError");
+      }
+    }
+  };
+  const turnOn = async (kind: DeviceKind): Promise<void> => {
+    const track = own.get(kind);
+    if (track === undefined) {
+      const tracks = await me.createTracks(
+        kind === "camera" ? { video: true } : { audio: true }
+      );
+      await Promise.all(
+        tracks.map(async (one) => {
+          await publish(kind, one);
+        })
+      );
+      return;
+    }
+    await track.unmute();
+    if (left) {
+      track.stop();
+    }
+  };
   tell();
   return {
     leave: () => {

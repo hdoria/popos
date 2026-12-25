@@ -9,6 +9,11 @@ import { latch } from "./helpers/latch";
 class Track {
   isMuted = false;
   stopped = false;
+  sender: { transport: { state: string } } | undefined;
+  restarted: (() => void) | undefined;
+  on(_event: string, listener: () => void): void {
+    this.restarted = listener;
+  }
   readonly mediaStreamTrack = {
     stop: (): void => {
       this.stopped = true;
@@ -86,6 +91,7 @@ vi.mock("livekit-client", () => {
     }),
     RoomEvent: new Proxy({}, names),
     Track: { Kind: { Audio: "audio" }, Source: {} },
+    TrackEvent: new Proxy({}, names),
     setLogLevel: () => {},
   };
 });
@@ -163,6 +169,34 @@ describe("the devices of a call", () => {
     }
     await vi.waitFor(() => {
       expect(sent).toStrictEqual([camera, made[2]]);
+    });
+  });
+
+  it("turns off a device that LiveKit still has on a closed connection", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    const [microphone] = made;
+    if (microphone) {
+      microphone.sender = { transport: { state: "closed" } };
+    }
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(dropped).toStrictEqual(["microphone"]);
+    });
+    expect(mine()?.muted).toBeTruthy();
+  });
+
+  it("stops a camera that opened again by itself after it was turned off", async () => {
+    const media = await come();
+    await media.turn("camera", true);
+    await media.turn("camera", false);
+    const [camera] = made;
+    if (camera) {
+      camera.stopped = false;
+      camera.restarted?.();
+    }
+    await vi.waitFor(() => {
+      expect(camera?.stopped).toBeTruthy();
     });
   });
 

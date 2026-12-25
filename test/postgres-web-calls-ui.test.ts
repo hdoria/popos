@@ -291,6 +291,13 @@ describe.skipIf(!ready)("calls on the page", () => {
     await seen(ana, "Bia");
     await shot(ana, "3-in-the-call");
     await shot(bia, "4-in-the-call-phone");
+    // Off, it is let go; on again, it is seen again.
+    await button(bia, "Desligar a câmera").click();
+    await seat(ana, "Bia").locator("video").waitFor({ state: "detached" });
+    await expect(devicesOn(bia)).resolves.toStrictEqual(["audio"]);
+    await button(bia, "Ligar a câmera").click();
+    await seen(ana, "Bia");
+    await expect(devicesOn(bia)).resolves.toHaveLength(2);
 
     await button(ana, "Desligar o microfone").click();
     await seat(bia, "Ana Prado").getByText("Microfone desligado:").waitFor();
