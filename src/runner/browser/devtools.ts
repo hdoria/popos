@@ -29,6 +29,8 @@ interface Waiting {
 }
 
 export class Devtools {
+  // Settles when this line ends: with Chrome, or because it said something that
+  // can't be read. Chrome may still be running then.
   readonly closed: Promise<void>;
   readonly #toChrome: Writable;
   readonly #listeners = new Map<string, Listener>();
@@ -55,6 +57,10 @@ export class Devtools {
     fromChrome.on("end", end);
     fromChrome.on("error", end);
     toChrome.on("error", end);
+  }
+
+  get ended(): boolean {
+    return this.#ended;
   }
 
   on(method: string, listener: Listener): void {
