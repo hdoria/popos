@@ -124,6 +124,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       return id;
     };
+    // Its own list of addresses, or any address when there is none.
+    const allow = async (domains?: string[]): Promise<void> => {
+      await sql.query("DELETE FROM allowed_destinations");
+      if (domains !== undefined) {
+        await sql.query(
+          "INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, $1, 1)",
+          [JSON.stringify(domains)]
+        );
+      }
+    };
+    const refusals = async (): Promise<unknown[]> => {
+      const { rows } = await sql.query<{ detail: string }>(
+        "SELECT detail::text AS detail FROM activity WHERE kind = 'destination.refused' ORDER BY at, detail"
+      );
+      return rows.map(({ detail }): unknown => JSON.parse(detail));
+    };
+    const opened = async (o?: { network: boolean }) => {
+      const { boxes } = await connected("Main");
+      const agentId = await agent(true);
+      const { person, role } = await holder();
+      const open = await computers.open({ agentId, personId: person }, o);
+      const box = boxes.find(({ env }) => env !== undefined);
+      if (box === undefined) {
+        throw new Error("No box is open");
+      }
+      return { agentId, box, open, person, role };
+    };
 
     beforeAll(async () => {
       process.env.TUCANO_LOCALE = "en";
@@ -560,6 +587,88 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       expect(JSON.stringify(page)).not.toContain("secret sums");
     }, 60_000);
+
+    describe("with a network", () => {
+      // 403: refused. 502: it was let through, and the name leads nowhere.
+      const NOWHERE = "nobody.invalid";
+
+      afterEach(async () => {
+        await allow();
+        await sql.query("DELETE FROM activity WHERE kind LIKE 'destination.%'");
+      });
+
+      it("has none unless it is asked for", async () => {
+        const { box, open } = await opened();
+        expect(box.network).toBeFalsy();
+        await expect(outcome(open.run(run("hello")))).resolves.toBe("ok");
+        open.close();
+      }, 60_000);
+
+      it("goes to any place of the web, and to no other port", async () => {
+        const { box, open } = await opened({ network: true });
+        await expect(box.wants(`${NOWHERE}:443`)).resolves.toBe("502");
+        await expect(box.wants(`${NOWHERE}:80`)).resolves.toBe("502");
+        await expect(box.wants(`${NOWHERE}:22`)).resolves.toBe("403");
+        await expect(box.wants("10.0.0.7:443")).resolves.toBe("403");
+        const { refused } = await open.run(run("hello"));
+        expect(refused).toStrictEqual([
+          { place: `${NOWHERE}:22`, why: "port" },
+          { place: "10.0.0.7", why: "inside" },
+        ]);
+        // The history is told of the installation's own rule, and only of it.
+        await expect(refusals()).resolves.toStrictEqual([]);
+        open.close();
+      }, 60_000);
+
+      it("goes only where the list says, and the history has each place once", async () => {
+        await allow(["one.invalid", "two.invalid:22"]);
+        const { box, open } = await opened({ network: true });
+        await expect(box.wants("one.invalid:443")).resolves.toBe("502");
+        await expect(box.wants("two.invalid:22")).resolves.toBe("502");
+        await expect(box.wants("one.invalid:22")).resolves.toBe("403");
+        await expect(box.wants("other.invalid:443")).resolves.toBe("403");
+        await expect(box.wants("other.invalid:443")).resolves.toBe("403");
+        const { refused } = await open.run(run("hello"));
+        expect(refused).toStrictEqual([
+          { place: "one.invalid:22", why: "list" },
+          { place: "other.invalid", why: "list" },
+        ]);
+        const told = await refusals();
+        expect(told).toHaveLength(2);
+        expect(told).toStrictEqual([
+          expect.objectContaining({ destination: "one.invalid:22" }),
+          expect.objectContaining({ destination: "other.invalid" }),
+        ]);
+        // What is in the list now, not when it was opened.
+        await allow([]);
+        await expect(box.wants("one.invalid:443")).resolves.toBe("403");
+        open.close();
+      }, 60_000);
+
+      it("fills no history, however many places a script tries", async () => {
+        await allow([]);
+        const { box, open } = await opened({ network: true });
+        for (let n = 0; n < 15; n += 1) {
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await expect(box.wants(`n${n}.invalid:443`)).resolves.toBe("403");
+        }
+        await expect(refusals()).resolves.toHaveLength(10);
+        open.close();
+      }, 60_000);
+
+      it("ends when who asked may no longer have an agent run code", async () => {
+        const { box, open, person, role } = await opened({ network: true });
+        const change = { add: [], remove: [role] };
+        await admin.changePersonRoles(owner, person, change);
+        // Whichever comes first, the answer or the end of the environment.
+        const got = await box.wants(`${NOWHERE}:443`);
+        expect(["", "502"]).toContain(got);
+        expect(open.isOpen).toBeFalsy();
+        await vi.waitFor(() => {
+          expect(box.env).toBeUndefined();
+        });
+      }, 60_000);
+    });
 
     it("goes with the agent, and comes back empty from a copy", async () => {
       const agentId = await agent(true);

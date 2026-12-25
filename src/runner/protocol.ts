@@ -33,7 +33,10 @@ export const BOX_LIMITS = {
 export type BoxRequest =
   | { op: "close"; env: string }
   | { op: "get"; env: string; path: string; most: number }
-  | { op: "open"; env: string; lifeMs: number }
+  // network: what runs in it may be let out, one address at a time (way-out.ts).
+  | { op: "open"; env: string; lifeMs: number; network?: true }
+  // Answered once the code calls out, and from then on the two are one line.
+  | { op: "out"; env: string }
   | { op: "put"; env: string; path: string; size: number }
   | {
       op: "run";
@@ -86,6 +89,10 @@ export interface Ran {
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+// Where what runs in a box with a network finds its way out: this address of
+// its own, and no other.
+export const WAY_OUT = { host: "127.0.0.1", port: 3128 } as const;
+
 const text = (v: unknown, most: number): v is string =>
   typeof v === "string" && v !== "" && v.length <= most && !v.includes("\0");
 
@@ -99,15 +106,16 @@ export function boxRequest(v: unknown): BoxRequest | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const { command, env, lifeMs, most, op, output, path, size, timeoutMs } = v;
+  const { command, env, lifeMs, most, network, op } = v;
+  const { output, path, size, timeoutMs } = v;
   if (typeof env !== "string" || !ENVIRONMENT.test(env)) {
     return undefined;
   }
-  if (op === "close") {
+  if (op === "close" || op === "out") {
     return { env, op };
   }
   if (op === "open" && whole(lifeMs, 1, BOX_LIMITS.lifeMs)) {
-    return { env, lifeMs, op };
+    return { env, lifeMs, op, ...(network === true ? { network } : {}) };
   }
   if (
     op === "run" &&

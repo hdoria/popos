@@ -10,12 +10,18 @@ import { BOX_LIMITS, isRecord } from "../runner/protocol.ts";
 import {
   isJobProblem,
   isWireId,
+  placeUrl,
   questionOf,
   RUNNER_KEY,
   WIRE,
 } from "../runner/wire.ts";
 
-const PATHS = new Set(["/runner/answer", "/runner/file", "/runner/next"]);
+const PATHS = new Set([
+  "/runner/answer",
+  "/runner/file",
+  "/runner/next",
+  "/runner/reach",
+]);
 const HEADERS = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
@@ -24,6 +30,7 @@ const BYTES = "application/octet-stream";
 const BODY_MS = 60_000;
 // What a link says when it asks.
 const STATE = 64_000;
+const PLACE = 2000;
 
 export interface RunnerDoor {
   // The runner this key was made for, if it still is one.
@@ -144,13 +151,40 @@ async function took(
   } else {
     const value = read(body);
     if (isRecord(value) && value.ok === true) {
-      line.answered(id, { ran: value.ran });
+      line.answered(id, { ran: value.ran, refused: value.refused });
     } else {
       const code = isRecord(value) ? value.error : undefined;
       line.failed(id, isJobProblem(code) ? code : "broken");
     }
   }
   end(res, 204);
+}
+
+// Whether the code of an environment may go to a place. An environment with no
+// network, or that isn't this link's, has nowhere to go.
+async function reach(
+  { line, link, ms, req, res }: Asking,
+  env: string
+): Promise<void> {
+  const may = line.reachOf(link, env);
+  if (may === undefined) {
+    end(res, 404);
+    return;
+  }
+  const body = await sent(req, PLACE, ms);
+  const said = typeof body === "string" ? undefined : read(body);
+  const place = isRecord(said) ? said : {};
+  const url =
+    typeof place.host === "string" && Number.isSafeInteger(place.port)
+      ? placeUrl(place.host, Number(place.port))
+      : undefined;
+  if (url === undefined) {
+    end(res, 400);
+    return;
+  }
+  const verdict = await may(url);
+  res.writeHead(200, { ...HEADERS, "content-type": "application/json" });
+  res.end(JSON.stringify({ may: verdict }));
 }
 
 // The caller answers with 503 if the key can't be looked up.
@@ -199,6 +233,10 @@ export async function answerRunner(
   const asking: Asking = { line, link, ms, req, res };
   if (url.pathname === "/runner/next") {
     await ask(asking);
+    return;
+  }
+  if (url.pathname === "/runner/reach") {
+    await reach(asking, url.searchParams.get("env") ?? "");
     return;
   }
   const id = url.searchParams.get("job") ?? "";

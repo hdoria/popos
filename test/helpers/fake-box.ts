@@ -1,5 +1,9 @@
 // A box of the runner's that is only an object: what its probe finds when it is
 // closed, and files and commands that go nowhere.
+import { once } from "node:events";
+import { connect, createServer } from "node:net";
+import type { Socket } from "node:net";
+import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "../../src/runner/box-error.ts";
@@ -75,11 +79,19 @@ export class FakeBox implements AnyBox {
     this.name = name;
   }
 
-  async open(env: string): Promise<void> {
+  // Whether the environment it was last opened for has a network.
+  network = false;
+  // How many times the link asked for a call of the code's.
+  outs = 0;
+  // The link's calls that wait for the code to say something.
+  private readonly lines: ((call: Socket) => void)[] = [];
+
+  async open(env: string, _lifeMs = 0, network = false): Promise<void> {
     if (this.env !== undefined) {
       throw new BoxError("taken");
     }
     this.env = env;
+    this.network = network;
     this.opened.push(env);
     await setTimeout(0);
   }
@@ -136,6 +148,57 @@ export class FakeBox implements AnyBox {
       throw new BoxError("too-big");
     }
     return Buffer.from(file);
+  }
+
+  async out(env: string, signal: AbortSignal): Promise<Socket> {
+    this.outs += 1;
+    this.mine(env);
+    // oxlint-disable-next-line promise/avoid-new -- taken by calls
+    return await new Promise((resolve, reject) => {
+      this.lines.push(resolve);
+      signal.addEventListener("abort", () => {
+        reject(new BoxError("away"));
+      });
+    });
+  }
+
+  // A call of the code's: what it says reaches the link as from a real box.
+  async calls(): Promise<Socket> {
+    let line: Socket | undefined;
+    const server = createServer(
+      { allowHalfOpen: true, pauseOnConnect: true },
+      (one) => {
+        line = one;
+      }
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const at = server.address();
+    if (at === null || typeof at === "string") {
+      throw new Error("No port");
+    }
+    const code = connect({ allowHalfOpen: true, port: at.port });
+    await once(server, "connection");
+    server.close();
+    let taken = this.lines.shift();
+    while (taken === undefined) {
+      // oxlint-disable-next-line no-await-in-loop -- until the link asks again
+      await setTimeout(20);
+      taken = this.lines.shift();
+    }
+    if (line === undefined) {
+      throw new Error("Nobody called");
+    }
+    taken(line);
+    return code;
+  }
+
+  // What its code gets for wanting a line to a place: 200, 403 or 502.
+  async wants(place: string): Promise<string> {
+    const code = await this.calls();
+    code.end(`CONNECT ${place} HTTP/1.1\r\nHost: ${place}\r\n\r\n`);
+    const answer = await text(code);
+    return answer.split(" ", 2)[1] ?? "";
   }
 
   async close(env: string): Promise<void> {

@@ -119,9 +119,10 @@ export type Opened = { appArmor: boolean; env: string } | { open: string[] };
 export async function openClosed(
   box: AnyBox,
   lifeMs: number,
-  env: string = randomUUID()
+  env: string = randomUUID(),
+  network = false
 ): Promise<Opened> {
-  await box.open(env, lifeMs);
+  await box.open(env, lifeMs, network);
   let open: string[] = [];
   try {
     const { stdout, timedOut } = await box.run(env, {

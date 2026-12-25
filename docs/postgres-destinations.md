@@ -27,6 +27,7 @@ Two people who change the list at the same time don't undo each other: the secon
 | A connector's sign-in: finding it, trading the code, renewing it | Every request. It is often at another domain, which has to be in the list too |
 | A page imported into the [wiki](postgres-wiki-sources.md) | The address asked for and every redirect |
 | A page an [agent opens](postgres-agents.md#reading-a-web-page) for an answer | The address the person wrote and every redirect |
+| What an agent runs in [its computer](agent-computers.md#the-network), when the computer has a network. None has one yet | Every connection. Without a list, only on ports 80 and 443 |
 
 Agents on this server have no other way out: none searches the web or opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
 
@@ -38,7 +39,7 @@ The list says which names may be asked for. It doesn't replace [the check of the
 
 Every request asks before its name is looked up. Connecting a service also asks about the address that trades and renews its sign-in before the server registers there, so a refusal leaves no unused app at the service. A call to a service's tool asks again in the transaction that hands it to the open connection. A change to the list waits for that transaction and the next one waits for the change. Once a change is saved, no call it leaves out is handed over, even one approved before. A call handed over just before may still be on its way.
 
-Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki or for an answer follows the list of when it started, for up to 20 seconds.
+Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki or for an answer follows the list of when it started, for up to 20 seconds. A connection that code in an agent's computer already has open goes on until its script ends, for up to 2 minutes.
 
 If the list can't be read, nothing goes out.
 
@@ -53,7 +54,7 @@ If the list can't be read, nothing goes out.
 
 A refusal in the middle of renewing a sign-in doesn't end the sign-in. With the domain back in the list, the connector works again.
 
-The [team history](postgres-team-history.md) records `destination.changed`, with who changed the list, whether it is on, and up to 20 of the domains put in and taken out. It records `destination.refused` with who asked, the agent, the connector and the domain. Neither keeps the path of an address, what would have been sent or the conversation.
+The [team history](postgres-team-history.md) records `destination.changed`, with who changed the list, whether it is on, and up to 20 of the domains put in and taken out. It records `destination.refused` with who asked, the agent, the connector and the domain. For code in an agent's computer it has each place once, and up to 10 for each computer opened. Neither keeps the path of an address, what would have been sent or the conversation.
 
 A [restored copy](backup.md) comes back with the list it had. Check it before you check the connectors.
 

@@ -15,6 +15,7 @@ import type { BoxStanding, JobProblem } from "../../runner/wire.ts";
 import { seesAgent } from "../../shared/access";
 import { COMPUTER_LIMITS } from "../../shared/computers";
 import type { ComputersView, RunnerView } from "../../shared/computers";
+import { mayReach, placeOf } from "../../shared/destinations";
 import { L } from "../../shared/lang";
 import { cleanName, hashSecret } from "../people-rules";
 import { isAdmin } from "../policy-people";
@@ -28,11 +29,12 @@ import {
 } from "./administration";
 import { agentsPaused } from "./agent-pause";
 import { activeAgent, presentPerson } from "./agents";
+import { destinationRules, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { OneEachError } from "./one-each-error";
 import { CODE, Computer } from "./open-computer";
-import type { Permit } from "./open-computer";
+import type { Network, Permit } from "./open-computer";
 import { SaidRefusal } from "./said-refusal";
 import { agents, computerAccess, runners as runnersTable } from "./schema";
 import { transaction } from "./transaction";
@@ -42,6 +44,9 @@ const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const LIFE_MS = 30 * 60_000;
 const CHECK_LIFE_MS = 60_000;
 const CHECK_MS = 10_000;
+// Of the places a computer was kept from by the installation's list, how many
+// the history tells: a script may try as many as it likes.
+const BLOCKED_TOLD = 10;
 
 export interface ComputersOptions {
   runners: Runners;
@@ -89,6 +94,34 @@ const mayCompute = async (
   const theirs = await agentsFor(c, personId);
   return theirs.includes(agentId);
 };
+
+// Where what one computer runs may go: anywhere on the web, or only where the
+// installation's list says (docs/postgres-destinations.md). Which addresses are
+// of the internet is the runner's to see, where the name is looked up.
+function networkFor({ agentId, personId }: ComputerUser): Network {
+  const told = new Set<string>();
+  return async (c, url) => {
+    const db = drizzleOn(c);
+    const rules = await destinationRules(db);
+    if (!mayReach(rules, url)) {
+      const place = placeOf(url);
+      if (!told.has(place) && told.size < BLOCKED_TOLD) {
+        told.add(place);
+        const agent = await activeAgent(c, agentId);
+        await tellBlocked(db, {
+          actor: personId,
+          agent: agent?.name ?? "",
+          at: Date.now(),
+          place,
+          target: agentId,
+        });
+      }
+      return "list";
+    }
+    // Any other port is another program's, which only a list can name.
+    return rules.restricted || url.port === "" ? undefined : "port";
+  };
+}
 
 async function administrator(c: PoolClient, id: string): Promise<boolean> {
   const here = await presentPerson(c, id);
@@ -344,10 +377,10 @@ export class PostgresComputers {
 
   // One at a time for each person, so that no one takes them all with a few
   // answers. Whoever opens it closes it, and signal does too. permit: what else
-  // has to hold at each step.
+  // has to hold at each step. network: whether what runs there may go out.
   async open(
     who: ComputerUser,
-    o: { permit?: Permit; signal?: AbortSignal } = {}
+    o: { network?: boolean; permit?: Permit; signal?: AbortSignal } = {}
   ): Promise<Computer> {
     const theirs = this.theirs.get(who.personId);
     if (theirs === "opening" || theirs?.isOpen === true) {
@@ -382,6 +415,7 @@ export class PostgresComputers {
     who: ComputerUser,
     o: {
       closed: (computer: Computer) => void;
+      network?: boolean;
       permit?: Permit;
       signal?: AbortSignal;
     }
@@ -394,7 +428,7 @@ export class PostgresComputers {
         line,
         async (c) =>
           (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
-        o
+        { ...o, network: o.network === true ? networkFor(who) : undefined }
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
@@ -417,12 +451,17 @@ export class PostgresComputers {
     runner: string,
     line: RunnerLine,
     permit: Permit,
-    o: { closed?: (computer: Computer) => void; signal?: AbortSignal } = {}
+    o: {
+      closed?: (computer: Computer) => void;
+      network?: Network | undefined;
+      signal?: AbortSignal;
+    } = {}
   ): Computer {
     return new Computer({
       closed: o.closed,
       env: randomUUID(),
       line,
+      network: o.network,
       permit,
       pool: this.pool,
       runner,

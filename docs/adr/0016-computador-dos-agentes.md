@@ -57,6 +57,20 @@ O computador abre no primeiro script e termina com a resposta. Rotina, nova tent
 
 O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dali para a resposta, ou para os argumentos de um pedido a um serviço, fica guardado com eles.
 
+## A rede
+
+**Decisão de 25/12/2026.** A caixa continua sem rede. O ambiente que recebe uma saída ganha um endereço dentro da própria caixa, e o que o código manda para lá segue pelo socket até o elo. É o elo que abre a conexão, ou não. Quem dominar a caixa continua sem rota para lugar algum.
+
+**Vale qualquer destino público.** A ideia de início era abrir só para destinos permitidos. Uma lista obrigatória faria cada empresa descobrir, site a site, de onde vem um pacote do Python ou um dado público. Quem quer a lista já a tem: a dos [destinos permitidos](../postgres-destinations.md), que vale para tudo o que sai por um agente. Com ela ligada, a caixa a obedece.
+
+**O servidor decide em cada conexão**, na mesma transação que confere de novo a pessoa e o agente. Sem lista, só saem as portas 80 e 443. As outras são de outros programas, como banco e SSH, e só uma lista as nomeia.
+
+**O elo recusa a rede de dentro, qualquer que seja a lista.** Ele é quem procura o nome, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O endereço que o elo usa para o servidor também é recusado. Se for um nome interno, o endereço público do servidor fica como o de qualquer site: o código chega ao que a internet inteira já alcança.
+
+**Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido do agente e o cartão ainda não existem, e até lá nenhum ambiente recebe a saída.
+
+**O que a aprovação não cobre.** Com rede, o script pode mandar para qualquer site o que está na caixa, e o elo não lê o que vai por HTTPS. A lista diminui isso, mas um site da lista pode hospedar coisas de outros.
+
 ## Dentro da caixa
 
 O programa que segura a caixa é root, com três capacidades: trocar de usuário, trocar de grupo e encerrar processos. O código roda como outro usuário, sem nenhuma. O sistema de arquivos é só de leitura, menos `/work`, `/tmp`, `/dev/shm` e as filas de mensagem do kernel (`/dev/mqueue`), que terminam com a caixa. Valem os perfis padrão do Docker de seccomp e AppArmor.
@@ -77,7 +91,7 @@ A sonda pega erro de configuração, não uma falha nova do kernel.
 
 ## O que fica de risco
 
-Um contêiner divide o kernel com a máquina. Uma falha do kernel que o seccomp do Docker não barre pode deixar o código sair. O que diminui o risco: nenhuma rede, nenhuma capacidade, nenhum namespace novo e o kernel em dia. Quem não aceita esse risco põe o executor numa máquina só dele.
+Um contêiner divide o kernel com a máquina. Uma falha do kernel que o seccomp do Docker não barre pode deixar o código sair. O que diminui o risco: nenhuma rede própria, nenhuma capacidade, nenhum namespace novo e o kernel em dia. Quem não aceita esse risco põe o executor numa máquina só dele.
 
 Quem repete muito o ataque à memória faz o Docker demorar até um minuto para religar a caixa, porque ela morre sem esperar os 10 segundos. As caixas usam o mesmo usuário, então dividem alguns limites que o kernel conta por usuário, como os avisos de mudança em arquivo (inotify). As duas coisas atrasam ou atrapalham outros ambientes, mas não abrem nada.
 
@@ -87,9 +101,10 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 
 - **Rodar o código no servidor, como outro usuário.** É o que o confinamento das [assinaturas](0012-assinaturas.md) faz com programas conhecidos. Código escrito por um modelo é outro caso, e ao lado estariam o banco e as chaves.
 - **Criar um contêiner por ambiente.** Pede o socket do Docker.
+- **Dar uma rede à caixa e barrar por firewall.** A regra pode faltar depois de um reinício, e o Docker escreve as suas por cima. Também não vê o nome do site, só o endereço.
 - **gVisor ou máquina virtual.** Isolam melhor, mas pedem instalação na máquina ou virtualização, que muitas VPS não têm. Podem entrar depois sem mudar o protocolo.
 
 ## O que ainda falta
 
 - Guardar a pasta de trabalho entre uma conversa e outra.
-- A rede para destinos permitidos. Até lá não existe jeito de ligar a rede de uma caixa.
+- O pedido de rede do agente e o cartão que o aprova. Até lá nenhum ambiente recebe a saída.
