@@ -127,6 +127,32 @@ export class NewInvite {
   }
 }
 
+/** The invites with something on its way (another link, or taking them back): each held on its own, so nothing is asked twice. */
+export class InviteHolds {
+  private readonly ids = new Set<string>()
+
+  has(id: string): boolean {
+    return this.ids.has(id)
+  }
+
+  /** False when it is held already: whoever asked waits. */
+  take(id: string): boolean {
+    if (this.ids.has(id)) return false
+    this.ids.add(id)
+    return true
+  }
+
+  /** What was asked didn't go through. */
+  release(id: string): void {
+    this.ids.delete(id)
+  }
+
+  /** The list was read again: one no longer there was taken back, or has another id now. */
+  settle(open: readonly OpenInvite[]): void {
+    for (const id of [...this.ids]) if (!open.some((i) => i.id === id)) this.ids.delete(id)
+  }
+}
+
 /** A team an invite can put someone in (src/shared/teams.ts TeamView). */
 export class InviteTeam {
   private constructor(

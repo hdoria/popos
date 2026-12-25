@@ -143,4 +143,17 @@ struct InvitesTests {
         #expect(!(try decode(#"{"id":"p","role":"admin",\#(access)}"#, as: Person.self).limited))
         #expect(!(try decode(#"{"id":"p","role":"member"}"#, as: Person.self).limited))
     }
+
+    @Test("holds each invite on its own while something is done to it") func holds() throws {
+        func open(_ id: String) throws -> OpenInvite { try decode(#"{"id":"\#(id)","role":"member"}"#, as: OpenInvite.self) }
+        var holds = InviteHolds()
+        let taken = [holds.take("h1"), holds.take("h1"), holds.take("h2")]
+        #expect(taken == [true, false, true])
+        holds.release("h2") // what was asked of h2 failed: h1 is still on its way
+        #expect(holds.has("h1") && !holds.has("h2"))
+        holds.settle([try open("h1")])
+        #expect(holds.has("h1")) // a list from before the answer
+        holds.settle([try open("h3")])
+        #expect(!holds.has("h1"))
+    }
 }

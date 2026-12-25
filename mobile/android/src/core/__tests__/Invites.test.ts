@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { InviteDraft, InviteRights, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../Invites'
+import { InviteDraft, InviteHolds, InviteRights, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../Invites'
 import { Agent, Conversation, Person, type JSON } from '../Models'
 import { Pairing } from '../Pairing'
 import { Incoming } from '../Wire'
@@ -120,5 +120,16 @@ describe('InvitesTests', () => {
     expect(Person.decode({ id: 'p', role: 'member', access }).limited).toBe(true)
     expect(Person.decode({ id: 'p', role: 'admin', access }).limited).toBe(false)
     expect(Person.decode({ id: 'p', role: 'member' }).limited).toBe(false)
+  })
+
+  test('holds each invite on its own while something is done to it', () => {
+    const holds = new InviteHolds()
+    expect([holds.take('h1'), holds.take('h1'), holds.take('h2')]).toEqual([true, false, true])
+    holds.release('h2') // what was asked of h2 failed: h1 is still on its way
+    expect([holds.has('h1'), holds.has('h2')]).toEqual([true, false])
+    holds.settle([invite({ id: 'h1' })])
+    expect(holds.has('h1')).toBe(true) // a list from before the answer
+    holds.settle([invite({ id: 'h3' })])
+    expect(holds.has('h1')).toBe(false)
   })
 })

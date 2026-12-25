@@ -291,7 +291,7 @@ struct InvitesCard: View {
     @State private var lost = false
     @State private var tries = 0
     // Held until the list catches up: another link gives the invite another id, and the old one would cancel nothing.
-    @State private var held: String?
+    @State private var held = InviteHolds()
     @State private var canceling: OpenInvite?
     @State private var ready: ReadyInvite?
 
@@ -345,7 +345,7 @@ struct InvitesCard: View {
                     }
                     Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger))
                 }
-                .disabled(held == i.id).opacity(held == i.id ? 0.5 : 1)
+                .disabled(held.has(i.id)).opacity(held.has(i.id) ? 0.5 : 1)
             }
         }
     }
@@ -384,7 +384,7 @@ struct InvitesCard: View {
             guard !Task.isCancelled else { return }
             list = l
             lost = false
-            if !l.contains(where: { $0.id == held }) { held = nil }
+            held.settle(l)
         } catch {
             guard !Task.isCancelled else { return }
             if (error as? Refusal)?.offline != true { list = nil }
@@ -393,14 +393,14 @@ struct InvitesCard: View {
     }
 
     private func change(_ i: OpenInvite, _ work: @escaping () async throws -> Void) {
-        held = i.id
+        guard held.take(i.id) else { return }
         Task {
             do {
                 try await work()
                 tries += 1
             } catch {
                 store.problem = error.localizedDescription
-                held = nil
+                held.release(i.id)
             }
         }
     }

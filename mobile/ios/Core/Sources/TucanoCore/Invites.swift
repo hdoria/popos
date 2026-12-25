@@ -104,6 +104,21 @@ public struct NewInvite: Decodable, Sendable, CustomStringConvertible, CustomDeb
     public var customMirror: Mirror { Mirror(self, children: ["mail": mail as Any]) }
 }
 
+/// The invites with something on its way (another link, or taking them back): each held on its own, so nothing is asked twice.
+public struct InviteHolds: Sendable {
+    private var ids: Set<String> = []
+
+    public init() {}
+
+    public func has(_ id: String) -> Bool { ids.contains(id) }
+    /// False when it is held already: whoever asked waits.
+    public mutating func take(_ id: String) -> Bool { ids.insert(id).inserted }
+    /// What was asked didn't go through.
+    public mutating func release(_ id: String) { ids.remove(id) }
+    /// The list was read again: one no longer there was taken back, or has another id now.
+    public mutating func settle(_ open: [OpenInvite]) { ids.formIntersection(open.map(\.id)) }
+}
+
 /// A team an invite can put someone in (src/shared/teams.ts TeamView).
 public struct InviteTeam: Decodable, Identifiable, Equatable, Sendable {
     public let id: String

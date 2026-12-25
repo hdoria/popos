@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
 import { Refusal, type Store, useStore } from '../app/Store'
-import { INVITE_LIMITS, InviteDraft, type InviteMail, InviteRights, type InviteRole, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../core/Invites'
+import { INVITE_LIMITS, InviteDraft, InviteHolds, type InviteMail, InviteRights, type InviteRole, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../core/Invites'
 import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
@@ -66,6 +66,7 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
   const [teamsLost, setTeamsLost] = useState(false)
   const [tries, setTries] = useState(0)
   const [busy, setBusy] = useState(false)
+  const busyNow = useRef(false) // the same, at once (two taps in one frame)
   const [ready, setReady] = useState<ReadyInvite | null>(null)
   const edit = (p: Parameters<InviteDraft['copy']>[0]) => setDraft((d) => d.copy(p))
 
@@ -108,7 +109,8 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
   const nothing = !draft.seesAll && draft.agents.length + draft.channels.length === 0 && !teamGives
 
   const make = () => {
-    if (busy || stale) return
+    if (busyNow.current || stale) return
+    busyNow.current = true
     setBusy(true)
     void readyInvite(store, 'invitePerson', draft.params(rights.scopes), { name: draft.name.trim(), email: draft.email.trim() }).then(
       (r) => {
@@ -117,6 +119,7 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
       },
       (e) => {
         store.problem = words(e)
+        busyNow.current = false
         setBusy(false)
       },
     )
@@ -287,7 +290,8 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   const [lost, setLost] = useState(false)
   const [tries, setTries] = useState(0)
   // Held until the list catches up: another link gives the invite another id, and the old one would cancel nothing.
-  const [held, setHeld] = useState<string | null>(null)
+  const [held] = useState(() => new InviteHolds())
+  const [, redraw] = useState(0)
   const [canceling, setCanceling] = useState<OpenInvite | null>(null)
   const [ready, setReady] = useState<ReadyInvite | null>(null)
 
@@ -298,7 +302,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
         if (!active) return
         setList(l)
         setLost(false)
-        setHeld((id) => (l.some((i) => i.id === id) ? id : null))
+        held.settle(l)
       },
       (e) => {
         if (!active) return
@@ -309,15 +313,17 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
     return () => {
       active = false
     }
-  }, [store, invitesRevision, tries])
+  }, [store, held, invitesRevision, tries])
 
   const change = (i: OpenInvite, work: () => Promise<void>) => {
-    setHeld(i.id)
+    if (!held.take(i.id)) return
+    redraw((n) => n + 1)
     void work().then(
       () => setTries((n) => n + 1),
       (e) => {
         store.problem = words(e)
-        setHeld(null)
+        held.release(i.id)
+        redraw((n) => n + 1)
       },
     )
   }
@@ -353,11 +359,11 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
                 {rights.renews(i) ? (
                   <SoftButton
                     title={t('Gerar outro link')}
-                    enabled={held !== i.id}
+                    enabled={!held.has(i.id)}
                     onClick={() => change(i, async () => setReady(await readyInvite(store, 'renewInvite', { id: i.id }, { name: i.name?.trim() ?? '', email: i.email ?? '' })))}
                   />
                 ) : null}
-                <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={held !== i.id} onClick={() => setCanceling(i)} />
+                <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={!held.has(i.id)} onClick={() => setCanceling(i)} />
               </View>
             ) : null}
           </View>
