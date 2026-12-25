@@ -8,6 +8,7 @@ import { L, LANGS, langName } from '../../../../shared/lang'
 import { REACH_PER_DAY } from '../../../../shared/types'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
+import { useMyDevices } from '../../use-my-devices'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { UsageToggle } from '../UsageSetting'
@@ -20,7 +21,7 @@ import { useUpdate } from '../Update'
 import { Calm, PersonFace } from './team/bits'
 import { useMyPicture, useWorkspacePicture } from '../PersonPicture'
 import { WorkspaceMark } from '../Workspaces'
-import { SharedDevicesSheet, deviceName, useDevices } from './team/SharedDevices'
+import { SharedDevicesSheet, deviceName } from './team/SharedDevices'
 
 function Row({ icon, color, title, sub, right, onClick }: { icon: IconName; color: string; title: string; sub?: string; right?: ReactNode; onClick?: () => void }): ReactNode {
   const body = (
@@ -424,7 +425,7 @@ function TeamSettings(): ReactNode {
   const services = useStore((s) => s.connectors.filter((c) => isPersonal(c) || c.status === 'connected').length)
   const [ask, setAsk] = useState(false)
   const [showDevices, setShowDevices] = useState(false)
-  const { devices, retry, taken } = useDevices()
+  const { devices, retry, disconnect } = useMyDevices(null)
   // The logins kept: mine (each person's own) and the company's (no one's in particular). Names, never passwords.
   const [logins, setLogins] = useState<{ mine: number; company: number } | null>(null)
   useEffect(() => {
@@ -522,7 +523,7 @@ function TeamSettings(): ReactNode {
       </div>
 
       {ask && <FullSheet onClose={() => setAsk(false)} />}
-      {showDevices && <SharedDevicesSheet devices={devices} retry={retry} taken={taken} onClose={() => setShowDevices(false)} />}
+      {showDevices && <SharedDevicesSheet devices={devices} retry={retry} disconnect={disconnect} onClose={() => setShowDevices(false)} />}
     </div>
   )
 }

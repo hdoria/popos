@@ -19876,7 +19876,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 9
+      "count": 8
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -27571,19 +27571,13 @@
       "count": 2
     },
     "no-empty-function": {
-      "count": 2
-    },
-    "no-void": {
-      "count": 3
+      "count": 1
     },
     "require-unicode-regexp": {
       "count": 1
     },
     "typescript/consistent-type-definitions": {
       "count": 1
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 3
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -28191,7 +28185,7 @@
       "count": 11
     },
     "no-void": {
-      "count": 14
+      "count": 13
     },
     "prefer-destructuring": {
       "count": 5
@@ -28221,7 +28215,7 @@
       "count": 6
     },
     "typescript/no-confusing-void-expression": {
-      "count": 18
+      "count": 17
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
