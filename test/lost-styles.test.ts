@@ -109,4 +109,19 @@ describe("styles the network lost", () => {
     await vi.runAllTimersAsync();
     expect(page).toHaveLength(2);
   });
+
+  it("starts over for one whose last request was still out when the network came back", async () => {
+    page = [linkWith(null)];
+    await start();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      lose(page.at(-1));
+      // oxlint-disable-next-line no-await-in-loop -- one wait after the other
+      await vi.runAllTimersAsync();
+    }
+    const last = page.at(-1);
+    networkBack();
+    lose(last);
+    await vi.runAllTimersAsync();
+    expect(page.at(-1)).not.toBe(last);
+  });
 });

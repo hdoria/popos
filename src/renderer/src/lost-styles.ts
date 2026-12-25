@@ -8,7 +8,7 @@ const WAITS_MS = [1000, 2000, 4000, 8000, 16_000];
 
 // The ones still missing, and which attempt each link was.
 const missing = new Set<HTMLLinkElement>();
-const attempts = new WeakMap<HTMLLinkElement, number>();
+let attempts = new WeakMap<HTMLLinkElement, number>();
 
 const askAgain = (lost: HTMLLinkElement, attempt: number): void => {
   // The network came back during the wait, and it was asked for then.
@@ -76,6 +76,9 @@ export const askLostStylesAgain = (): void => {
     true
   );
   window.addEventListener("online", () => {
+    // From the first wait again, for one already asked for too: it may still be
+    // lost to the drop that just ended.
+    attempts = new WeakMap();
     for (const link of missing) {
       askAgain(link, 0);
     }
