@@ -106,6 +106,10 @@ Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.str
 const quoted = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
+// How many processes the first box may have, from now on.
+const limit = (most: string): string =>
+  must(docker(["update", "--pids-limit", most, `${PROJECT}-code-1-1`]));
+
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   beforeAll(() => {
     for (const target of ["link", "code"]) {
@@ -345,6 +349,85 @@ time.sleep(20)`;
       await box.put("rc", "file", Buffer.from("x"));
       return [String(await box.get("rc", "file")), await problem(box.get("rc", "ran"))];`);
     expect(said).toStrictEqual(["x", "missing"]);
+  }, 60_000);
+
+  it("come back when who opened them is gone or gave up", () => {
+    // One link opens an environment and dies with it open.
+    const orphan = docker([
+      "exec",
+      LINK,
+      "node",
+      "--input-type=module",
+      "-e",
+      `import { boxesAt } from "/opt/runner/boxes.ts";
+const [box] = boxesAt("/boxes");
+for (let n = 0; n < 60; n += 1) {
+  try { await box.open("orphan", 1_800_000); process.kill(process.pid, "SIGKILL"); }
+  catch { await new Promise((r) => setTimeout(r, 300)); }
+}`,
+    ]);
+    expect(orphan.code).toBe(137);
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "after");
+      await box.close("after");
+      while (await problem(box.run("x", { command: "true", timeoutMs: 1000 })) !== "not-open") await new Promise((r) => setTimeout(r, 200));
+      // Asks and hangs up before the answer.
+      const call = connect("/boxes/code/1/box.sock");
+      call.end(JSON.stringify({ env: "late", lifeMs: 1_800_000, op: "open" }) + "\\n");
+      await new Promise((r) => setTimeout(r, 500));
+      await opened(box, "next");
+      return "came back";`);
+    expect(said).toBe("came back");
+  }, 90_000);
+
+  it("say they are in use when a check finds them so", () => {
+    const said =
+      inLink(`const { checked } = await import("/opt/runner/closed.ts");
+      const { boxesAt: again } = await import("/opt/runner/boxes.ts");
+      await opened(box, "mine");
+      const found = await checked(again("/boxes")[0]);
+      return { found, still: (await sh("mine", "echo here")).stdout };`);
+    expect(said).toStrictEqual({
+      found: { ok: true, says: "in use" },
+      still: "here\n",
+    });
+  }, 60_000);
+
+  it("keep the old file when a new one doesn't all come or fit", () => {
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "swap");
+      await box.put("swap", "kept", Buffer.from("old"));
+      const call = connect("/boxes/code/1/box.sock");
+      call.write(JSON.stringify({ env: "swap", op: "put", path: "kept", size: 1000 }) + "\\nsome");
+      await new Promise((r) => setTimeout(r, 300));
+      call.destroy();
+      while (await problem(sh("swap", "true")) === "busy") await new Promise((r) => setTimeout(r, 50));
+      const cut = String(await box.get("swap", "kept"));
+      await sh("swap", "head -c 2G /dev/zero > filler; true");
+      const full = await problem(box.put("swap", "kept", Buffer.alloc(5_000_000)));
+      return { cut, full, kept: String(await box.get("swap", "kept")), left: (await sh("swap", "ls -A")).stdout };`);
+    expect(said).toStrictEqual({
+      cut: "old",
+      full: "no-room",
+      kept: "old",
+      left: "filler\nkept\n",
+    });
+  }, 60_000);
+
+  it("refuse, and go on, when nothing more can be started in them", () => {
+    inLink(
+      `while (await problem(sh("nobody", "true")) !== "not-open") await new Promise((r) => setTimeout(r, 200)); return "";`
+    );
+    limit("1");
+    const said = inLink(`await opened(box, "crowded");
+      return [
+        await problem(sh("crowded", "true")),
+        await problem(box.put("crowded", "file", Buffer.alloc(5_000_000))),
+        await problem(box.get("crowded", "file")),
+        await problem(sh("crowded", "true")),
+      ];`);
+    limit("256");
+    expect(said).toStrictEqual(["crowded", "crowded", "crowded", "crowded"]);
   }, 60_000);
 
   it("can be made again, as an update does, while the link is up", () => {

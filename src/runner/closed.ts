@@ -52,6 +52,12 @@ const known = (mount: unknown): boolean => {
         ENGINE.some(([where, types]) => where.test(at) && types.includes(type));
 };
 
+// The machine may have none. That is no door, but whoever runs it is told.
+const withoutAppArmor = (found: unknown): boolean =>
+  isRecord(found) &&
+  typeof found.apparmor === "string" &&
+  found.apparmor !== "Y";
+
 const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   "a namespace of its own": (f) => f.namespaces === false,
   "another program's memory or folder": (f) => empty(f.reads),
@@ -65,10 +71,12 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   "a folder that isn't the box's own": (f) =>
     Array.isArray(f.mounts) && f.mounts.length > 0 && f.mounts.every(known),
   "every system call": (f) => f.filtered === true,
-  // A machine with no AppArmor says nothing.
   "files AppArmor would keep from it": (f) =>
+    typeof f.apparmor === "string" &&
     typeof f.profile === "string" &&
-    !/^unconfined|\(complain\)$|:spc_t:/u.test(f.profile),
+    (withoutAppArmor(f) ||
+      (f.profile !== "" && !/^unconfined|\(complain\)$/u.test(f.profile))) &&
+    !f.profile.includes(":spc_t:"),
   "more privileges": (f) => f.privileges === false,
   "network interfaces": (f) =>
     Array.isArray(f.interfaces) && f.interfaces.every((name) => name === "lo"),
@@ -103,12 +111,14 @@ const foundIn = (stdout: string): unknown => {
   }
 };
 
+export type Opened = { appArmor: boolean; env: string } | { open: string[] };
+
 // Opens an environment in a box, once it is known to be closed.
 export async function openClosed(
   box: Box,
   lifeMs: number,
   env: string = randomUUID()
-): Promise<{ env: string } | { open: string[] }> {
+): Promise<Opened> {
   await box.open(env, lifeMs);
   let open: string[] = [];
   try {
@@ -116,9 +126,10 @@ export async function openClosed(
       command: PROBE,
       timeoutMs: PROBE_MS,
     });
-    open = openDoors(foundIn(stdout));
+    const found = foundIn(stdout);
+    open = openDoors(found);
     if (open.length === 0) {
-      return { env };
+      return { appArmor: !withoutAppArmor(found), env };
     }
   } catch (error) {
     // It ends by itself later if this fails too.
@@ -136,9 +147,7 @@ export async function openClosed(
 // A box that has just ended takes some seconds to come back.
 const BACK_MS = 15_000;
 
-async function openWhenBack(
-  box: Box
-): Promise<{ env: string } | { open: string[] }> {
+async function openWhenBack(box: Box): Promise<Opened> {
   const until = Date.now() + BACK_MS;
   for (;;) {
     try {
@@ -155,16 +164,29 @@ async function openWhenBack(
   }
 }
 
-// What is wrong with a box, or nothing.
-export async function problemOf(box: Box): Promise<string | undefined> {
+// What a check of a box found, in words, and whether it may be used.
+export async function checked(
+  box: Box
+): Promise<{ ok: boolean; says: string }> {
   try {
     const opened = await openWhenBack(box);
     if ("open" in opened) {
-      return `it reaches: ${opened.open.join(", ")}`;
+      return { ok: false, says: `it reaches: ${opened.open.join(", ")}` };
     }
     await box.close(opened.env);
-    return undefined;
+    return {
+      ok: true,
+      says: opened.appArmor
+        ? "closed"
+        : "closed, but this machine has no AppArmor to help keep it so",
+    };
   } catch (error) {
-    return error instanceof BoxError ? error.message : "The check failed";
+    if (!(error instanceof BoxError)) {
+      return { ok: false, says: "The check failed" };
+    }
+    // It was checked when it was opened.
+    return error.code === "taken"
+      ? { ok: true, says: "in use" }
+      : { ok: false, says: error.message };
   }
 }
