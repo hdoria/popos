@@ -9785,7 +9785,7 @@
       "count": 22
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 21
@@ -27840,7 +27840,7 @@
       "count": 10
     },
     "typescript/strict-void-return": {
-      "count": 3
+      "count": 2
     },
     "unicorn/catch-error-name": {
       "count": 2

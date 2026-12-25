@@ -6,7 +6,7 @@ import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-provider
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
-import type { Call, CallEnd } from './calls'
+import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { PushLevel } from './push'
 import type { Answer } from './questions'
@@ -115,10 +115,10 @@ export interface Api {
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
-  startCall: (p: { conversationId: string }) => Call
+  startCall: (p: { conversationId: string }) => EnteredCall
   // Only this call: when it is over, no other starts.
-  joinCall: (p: { callId: string }) => Call
-  leaveCall: (p: { callId: string }) => void
+  joinCall: (p: { callId: string }) => EnteredCall
+  leaveCall: (p: { callId: string; entry: string }) => void
   // The other person of a conversation between two is calling me.
   declineCall: (p: { callId: string }) => void
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
