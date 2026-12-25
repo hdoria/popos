@@ -150,11 +150,11 @@ export async function signedInAtService(
       )
     );
   } catch (error) {
-    const said = inWords(error);
-    if (!(said instanceof Refusal)) {
-      throw error;
-    }
     inLang(o.lang, () => {
+      const said = inWords(error);
+      if (!(said instanceof Refusal)) {
+        throw error;
+      }
       const why = said instanceof SaidRefusal ? said.say() : said.message;
       if (o.inApp) {
         json(res, 400, { error: why });
