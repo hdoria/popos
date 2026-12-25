@@ -19876,7 +19876,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 9
+      "count": 8
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
