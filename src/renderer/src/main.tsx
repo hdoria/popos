@@ -6,6 +6,7 @@ import { ServerBar } from './components/Servers'
 import { start, useStore } from './store'
 import { paintOmarchyEarly } from './omarchy'
 import { paintBrandEarly } from './brand'
+import { askLostStylesAgain } from './lost-styles'
 import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/nunito/wght.css' // the first run's headings
 import '@fontsource-variable/bricolage-grotesque/opsz.css' // the Loja's cover titles
@@ -23,6 +24,7 @@ import './leve-team-shared.css'
 import './store.css'
 import './completo.css'
 
+askLostStylesAgain()
 paintBrandEarly()
 paintOmarchyEarly()
 void start()
@@ -38,7 +40,8 @@ function Root(): ReactNode {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
+// A screen that failed gives way to a message (ScreenGuard.tsx) and is still an error of the page.
+createRoot(document.getElementById('root')!, { onCaughtError: (error) => { reportError(error) } }).render(
   <StrictMode>
     <Root />
   </StrictMode>

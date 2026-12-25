@@ -8,9 +8,9 @@
 import type { Role } from './types'
 
 // In the order screens list them.
-// Chat first: writing in conversations, calling agents in a channel, writing to an agent in a DM, creating channels;
-// then administration.
-export const PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
+// Chat first: writing in conversations, calling agents in a channel, writing to an agent in a DM, creating channels,
+// having agents run code on a computer (docs/agent-computers.md); then administration.
+export const PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'use_computers', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
 export type Permission = (typeof PERMISSIONS)[number]
 
 // Acting on people or on what others may do: only the owner gives or takes these, and only the owner acts on someone
@@ -206,6 +206,10 @@ export const AUDIT_KINDS = [
   'connector.action',
   'destination.changed',
   'destination.refused',
+  'computer.connected',
+  'computer.removed',
+  'computer.access',
+  'computer.used',
   'company.connected',
   'company.disconnected'
 ] as const

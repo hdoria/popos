@@ -15,42 +15,7 @@ import {
   firstLine,
   ranOf,
 } from "../src/runner/protocol.ts";
-
-const mount = (at: string): Record<string, unknown> => ({
-  at,
-  bounded: true,
-  source: "tmpfs",
-  type: "tmpfs",
-  writable: true,
-});
-
-const CLOSED = {
-  apparmor: "Y",
-  capabilities: "0000000000000000",
-  ceiling: "00000000000000e0",
-  crashes: "core",
-  filtered: true,
-  interfaces: ["lo"],
-  leaves: false,
-  limits: { cpu: "100000", memory: "1073741824", processes: "256", swap: "0" },
-  mounts: [
-    { at: "/", bounded: false, type: "overlay", writable: false },
-    mount("/work"),
-    mount("/tmp"),
-    mount("/link"),
-    { ...mount("/dev/shm"), source: "shm" },
-    { at: "/etc/hosts", bounded: false, type: "ext4", writable: false },
-    { at: "/proc/kcore", bounded: true, type: "tmpfs", writable: true },
-  ],
-  namespaces: false,
-  privileges: false,
-  profile: "docker-default (enforce)",
-  reads: [],
-  signals: false,
-  sockets: [],
-  user: 10_002,
-  writes: [],
-};
+import { CLOSED, mount } from "./helpers/fake-box";
 
 const pieces = (...texts: string[]): Readable =>
   Readable.from(
