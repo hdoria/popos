@@ -833,8 +833,34 @@ describe("the screens of a call", () => {
       store.dismissToast(id);
     }
     await settle();
+    // Drawn again, as when the line is lost and back, it is the same call.
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    await click("Join again");
+    await settle(() => {
+      hear({ seats: new Map([["me", seat]]) });
+    });
     await click("Mute the microphone");
     expect(words()).not.toContain(said);
+  });
+
+  it("says nothing of the microphone to whoever left as they muted it", async () => {
+    await show(PAIR);
+    answers.joinCall = answersPair;
+    await under(callIn(PAIR, [joined("ana"), rung("me")]));
+    await click("Answer");
+    await under(callIn(PAIR, [joined("ana"), joined("me")]));
+    await settle(() => {
+      const seat = { muted: false, speaking: false, unheard: false };
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    const held = latch();
+    allowing = held.opened;
+    await click("Mute the microphone");
+    await click("Leave the call");
+    await settle(held.open);
+    expect(words()).not.toContain("microphone in use");
   });
 
   it("keeps the screen on while in the call, and never after", async () => {

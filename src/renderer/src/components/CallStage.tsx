@@ -9,7 +9,14 @@ import { L } from "../../../shared/lang";
 import { cameraOffered } from "../call-devices";
 import type { DeviceKind } from "../call-devices";
 import type { Seat } from "../call-media";
-import { enterCall, leaveCall, playSound, turn, useMine } from "../call-room";
+import {
+  enterCall,
+  leaveCall,
+  mineNow,
+  playSound,
+  turn,
+  useMine,
+} from "../call-room";
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
 import { stayAwake } from "../stay-awake";
@@ -201,21 +208,28 @@ const run = async (work: () => Promise<void>): Promise<void> => {
   }
 };
 
+// The device goes on showing it in use: letting go of it would cost the first
+// words of each turn, and make a wireless headset change its sound every time.
+// Said once in each call.
+let toldIn: string | undefined;
+const tellStillOpen = (callId: string): void => {
+  if (toldIn !== callId && mineNow()?.callId === callId) {
+    toldIn = callId;
+    toast(L("ui.calls.stillOpen"));
+  }
+};
+
 const Controls = ({ mine }: { mine: Mine }): ReactNode => {
-  const { line, seats, silent } = mine;
+  const { callId, line, seats, silent } = mine;
   const you = useStore((s) => s.you);
   const own = seats.get(you);
   // Each by itself: a camera slow to open doesn't keep anyone from muting.
   const [turning, setTurning] = useState<ReadonlySet<DeviceKind>>(new Set());
-  // The device goes on showing it in use: letting go of it would cost the first
-  // words of each turn, and make a wireless headset change its sound every time.
-  const toldOpen = useRef(false);
   const flip = async (kind: DeviceKind, on: boolean): Promise<void> => {
     setTurning((now) => new Set(now).add(kind));
     await turn(kind, on);
-    if (kind === "microphone" && !on && !toldOpen.current) {
-      toldOpen.current = true;
-      toast(L("ui.calls.stillOpen"));
+    if (kind === "microphone" && !on) {
+      tellStillOpen(callId);
     }
     setTurning((now) => new Set([...now].filter((one) => one !== kind)));
   };
@@ -256,21 +270,25 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
 
 // The window or the button that led into the call goes as the call comes, and the
 // call's own buttons go with it: whoever uses the keyboard goes on from what took
-// their place, not from the top of the page.
+// their place, not from the top of the page. `out`: the line is lost, and other
+// buttons took the place of the call's.
 const nowhere = (): boolean =>
   document.activeElement === null || document.activeElement === document.body;
-const useKeyboardPlace = (inside: boolean): RefObject<HTMLElement | null> => {
+const useKeyboardPlace = (
+  inside: boolean,
+  out: boolean
+): RefObject<HTMLElement | null> => {
   const stage = useRef<HTMLElement>(null);
   const asked = useStore((s) => s.dialog !== null);
-  const came = useRef(false);
+  const placed = useRef<boolean>(undefined);
   useEffect(() => {
-    if (inside && !asked && !came.current) {
-      came.current = true;
+    if (inside && !asked && placed.current !== out) {
+      placed.current = out;
       if (nowhere()) {
         stage.current?.focus({ preventScroll: true });
       }
     }
-  }, [inside, asked]);
+  }, [inside, asked, out]);
   useLayoutEffect(() => {
     const here = stage.current;
     return () => {
@@ -327,7 +345,10 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const out = line === "lost" || line === "elsewhere";
   useEffect(() => (out ? undefined : stayAwake()), [out]);
   const you = useStore((s) => s.you);
-  const stage = useKeyboardPlace(people.some(({ id }) => id === you));
+  const stage = useKeyboardPlace(
+    people.some(({ id }) => id === you),
+    out
+  );
   // In it from another page, there is nothing to leave here.
   const away = line === "elsewhere" ? L("ui.modal.close") : L("ui.calls.leave");
   const comeBack = async (): Promise<void> => {

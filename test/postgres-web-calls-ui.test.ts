@@ -432,6 +432,38 @@ describe.skipIf(!ready)("calls on the page", () => {
     );
   }, 150_000);
 
+  it("tells of a microphone that never sent a thing", async () => {
+    const id = await channel("muda");
+    await Promise.all([open(ana, id, "muda"), open(bia, id, "muda")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    // Nothing of hers either: LiveKit has nothing to report on.
+    await button(ana, "Desligar o microfone").click();
+    await bia.tab.evaluate(() => {
+      const { mediaDevices } = navigator;
+      const real = mediaDevices.getUserMedia.bind(mediaDevices);
+      const { stream } = new AudioContext().createMediaStreamDestination();
+      mediaDevices.getUserMedia = async () => await Promise.resolve(stream);
+      window.plug = () => {
+        mediaDevices.getUserMedia = real;
+      };
+    });
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    await button(bia, "Desligar o microfone").waitFor();
+    await seat(ana, "Bia").getByText("Sem som").waitFor();
+    // Muted isn't without sound.
+    await expect(blamed(bia, "Ana Prado")).resolves.toBe(0);
+    await bia.tab.evaluate(() => {
+      window.plug();
+    });
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+      })
+    );
+  }, 60_000);
+
   it("fits the names on the narrowest phone", async () => {
     const id = await channel("planejamento");
     await open(bia, id, "planejamento");
@@ -439,10 +471,13 @@ describe.skipIf(!ready)("calls on the page", () => {
     await bia.tab.setViewportSize({ height: 640, width: 320 });
     // Beside the call's button, enough of the channel's name to tell it by.
     await button(bia, "Reunião").waitFor();
+    const name = bia.tab.locator(".topbar__name h1");
+    await expect(widthOf(name)).resolves.toBeGreaterThan(70);
+    const topic = "O que falta decidir até o fim do trimestre";
+    await ask(ana, "setTopic", { id, topic });
+    await bia.tab.getByText(topic).waitFor({ state: "attached" });
     await shot(bia, "13-channel-narrow");
-    await expect(
-      widthOf(bia.tab.locator(".topbar__name h1"))
-    ).resolves.toBeGreaterThan(70);
+    await expect(widthOf(name)).resolves.toBeGreaterThan(70);
     // In the call, and never in its media.
     const { entry, id: callId } = await ask<EnteredCall>(ana, "startCall", {
       conversationId: id,
@@ -531,6 +566,12 @@ describe.skipIf(!ready)("calls on the page", () => {
     await shot(ana, "15-keyboard");
     await ana.tab.keyboard.press("Tab");
     await expect(place()).resolves.toMatch(/call-stage__name/u);
+    // Taken over from another page, and back.
+    await ask(ana, "startCall", { conversationId: id });
+    await button(ana, "Entrar por aqui").focus();
+    await ana.tab.keyboard.press("Enter");
+    await button(ana, "Desligar o microfone").waitFor();
+    await expect(place()).resolves.toBe("A reunião em que você está");
     await button(ana, "Sair da reunião").focus();
     await ana.tab.keyboard.press("Enter");
     await stage(ana).waitFor({ state: "detached" });

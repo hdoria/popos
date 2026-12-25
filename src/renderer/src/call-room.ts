@@ -33,6 +33,7 @@ const ASK_MS = 5000;
 
 const mine = watched<Mine | undefined>(undefined);
 export const useMine = mine.use;
+export const mineNow = mine.get;
 
 // The call this page was in is over for it, and why: `out` when only for this
 // person. `because`: the server's own words for not letting it back in.
