@@ -9419,7 +9419,7 @@
       "count": 4
     },
     "curly": {
-      "count": 76
+      "count": 74
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9479,7 +9479,7 @@
       "count": 9
     },
     "typescript/strict-boolean-expressions": {
-      "count": 30
+      "count": 29
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -11709,7 +11709,7 @@
       "count": 1
     },
     "require-await": {
-      "count": 4
+      "count": 3
     },
     "require-unicode-regexp": {
       "count": 5
@@ -11740,9 +11740,6 @@
     },
     "unicorn/escape-case": {
       "count": 3
-    },
-    "unicorn/no-useless-undefined": {
-      "count": 1
     },
     "unicorn/prefer-string-replace-all": {
       "count": 2
@@ -28853,13 +28850,7 @@
     }
   },
   "src/server/read-document.ts": {
-    "curly": {
-      "count": 1
-    },
     "promise/prefer-catch": {
-      "count": 1
-    },
-    "require-await": {
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
@@ -28872,7 +28863,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "unicorn/require-post-message-target-origin": {
       "count": 2

@@ -83,6 +83,31 @@ describe('a guarded fetch', () => {
     expect(await ok.text()).toContain('tudo certo')
   })
 
+  it('goes only where the destinations allow, at every redirect, before looking a name up', async () => {
+    const seen: string[] = []
+    const domains = [`site.test:${port}`]
+    const f = safeFetch({
+      resolve: async (host) => {
+        seen.push(host)
+        return await resolve(host)
+      },
+      blocked: asPublic,
+      destinations: { restricted: true, domains, revision: 1 }
+    })
+    await expect(f(`http://site.test:${port}/to-ok`)).resolves.toMatchObject({ status: 200 })
+    seen.length = 0
+    const before = hits.length
+    await expect(f(`http://other.test:${port}/ok?token=1`)).rejects.toMatchObject({ place: `other.test:${port}` })
+    expect(seen).toStrictEqual([])
+    expect(hits).toHaveLength(before)
+    // The redirect is told as what it was, never as the inside it points to.
+    await expect(f(`http://site.test:${port}/to-private-name`)).rejects.toMatchObject({ place: 'intranet.test' })
+    expect(seen).toStrictEqual(['site.test'])
+    // An allowed name that leads inside is still refused.
+    const inside = safeFetch({ resolve, blocked: asPublic, destinations: { restricted: true, domains: ['intranet.test'], revision: 1 } })
+    await expect(inside('http://intranet.test/')).rejects.toThrow(/rede interna/u)
+  })
+
   it('resolves a name once and connects to the address it checked (no rebinding)', async () => {
     let asked = 0
     // The first answer is the checked one; any later lookup would hand out the inside.

@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { and, count, desc, eq, or, sql } from 'drizzle-orm'
 import type { Pool } from 'pg'
+import type { DestinationRules } from '../../shared/destinations'
 import { L } from '../../shared/lang'
 import { blockedAddress } from '../../shared/net'
 import type { Params, Result } from '../../shared/rpc'
 import type { Person, WikiSource } from '../../shared/types'
 import { adminError, isAdmin } from '../policy-people'
+import { blockedRefusal, destinationRules, tellBlocked } from './destinations'
 import { bodyOf, cleanFileName, decodeUpload, DOC_LIMITS, fileKind } from './documents-rules'
 import type { Tx } from './drizzle'
 import { Refusal } from './refusal'
@@ -20,9 +22,11 @@ import { cleanTitle, clip, invalid, refuse, WIKI_LIMITS } from './wiki-rules'
 import { wikiInstructions, wikiSources as sources } from './wiki-sources-schema'
 
 type Extract = (name: string, data: Buffer) => Promise<string>
+// blocked: where the team's list stopped it, the address asked for or one it redirected to.
+export type LinkRead = { title: string; text: string } | { blocked: string }
 export interface WikiSourcesOptions {
   extract?: Extract
-  readLink?: (url: string) => Promise<{ title: string; text: string } | undefined>
+  readLink?: (url: string, destinations: DestinationRules) => Promise<LinkRead | undefined>
 }
 type Revision = { documentId: string; documentVersion: number }
 type Contribution = Pick<typeof sources.$inferSelect, 'kind' | 'title' | 'body' | 'data'> & { url?: string }
@@ -49,7 +53,7 @@ export function wikiNote(input: Params<'wikiAddNote'>): Contribution {
   return { title, body, kind: 'note', data: null }
 }
 
-// The worker also checks DNS answers and every redirect through safeFetch. Only the
+// The worker also checks DNS answers, the allowed destinations and every redirect through safeFetch. Only the
 // address used for the request belongs in the team copy. Fragments can contain private state.
 function publicLink(value: unknown): URL {
   const raw = textOf(value, 4000).trim()
@@ -197,18 +201,23 @@ export class PostgresWikiSources extends PostgresWiki {
     const askedAt = Date.now()
     const url = publicLink(input?.url)
     // Release the connection before starting the worker. write() checks membership again.
-    await this.read(actorId, async () => undefined)
+    const destinations = await this.read(actorId, destinationRules)
     const unreadable = (): never => refuse(L('core.postgresWiki.pageUnreadable'))
     if (this.readingLinks.has(actorId)) return refuse(L('core.postgresWiki.linksBusy'))
     this.readingLinks.add(actorId)
     let page
     try {
-      page = await this.options.readLink?.(url.href)
+      page = await this.options.readLink?.(url.href, destinations)
     } catch (error) {
       if (error instanceof Refusal) throw error
       return unreadable()
     } finally {
       this.readingLinks.delete(actorId)
+    }
+    if (page && 'blocked' in page) {
+      const { blocked } = page
+      await this.write(actorId, async (db) => { await tellBlocked(db, { actor: actorId, at: now, place: blocked, target: 'wiki' }) }, askedAt)
+      throw blockedRefusal(blocked)
     }
     if (!page?.text.trim()) return unreadable()
     const title = clip(cleanTitle(page.title), 200, 800) || clip(url.hostname, 200, 800)

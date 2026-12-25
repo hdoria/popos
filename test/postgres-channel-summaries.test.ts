@@ -123,7 +123,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('channel summaries on Pos
       ('fail', 'agent', $1, 'robot', $2, 'failed', 'timeout', 'error', 1),
       ('tool', 'agent', $1, 'early', $2, 'done', null, 'proposal', 1)`, [id, owner])
     await pool.query(`INSERT INTO tool_approvals (id, reply_id, agent_id, conversation_id, requested_by, tool, args, created_at, expires_at)
-      VALUES ('approve', 'tool', 'agent', $1, $2, 'create_channel', '{}', 1, 2)`, [id, owner])
+      VALUES ('approve', 'tool', 'agent', $1, $2, 'create_channel', '{}', 1, 2),
+        ('keep', 'ok', 'agent', $1, $2, 'remember', '{"text": "Only on the card"}', 1, 2)`, [id, owner])
     await pool.query(`INSERT INTO message_attachments (id, message_id, ordinal, kind, name, mime, size, data, created_at)
       VALUES ('file', 'start', 0, 'text', 'private.txt', 'text/plain', 4, 'file', 1)`)
     const { service, calls } = fake()

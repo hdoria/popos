@@ -52,6 +52,9 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('dispatching routines on 
       VALUES ('dm', 'dm', 'scribe', $1, 1, 'Private recap', 2)`, [member])
     await pool.query(`INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at)
       VALUES ('previous', 'dm', 'person', $1, 'Private discussion', 3)`, [member])
+    // What each agent keeps there, which a scheduled message is not told.
+    await pool.query(`INSERT INTO agent_memories (id, agent_id, conversation_id, message_id, body, read_at, read_seq, kept_by, kept_at)
+      SELECT 'kept-' || id, 'scribe', conversation_id, id, 'Private memory', at, seq, $1, 4 FROM messages WHERE id IN ('previous', $2)`, [member, FIXTURE.welcome])
     await new PersonalMemories(pool, () => {}).save(member, { op: 'add', scope: 'me', text: 'Private note' }, Date.now())
   }, 300_000)
 
@@ -78,7 +81,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('dispatching routines on 
       { role: 'user', text: start.text }
     ])
     expect(calls[0]!.tools ?? []).toEqual([])
-    expect(JSON.stringify(calls[0])).not.toMatch(/Private (note|recap|discussion)/)
+    expect(JSON.stringify(calls[0])).not.toMatch(/Private (note|recap|discussion|memory)/)
     const thread = await site.chat.threadMessages({ id: notified }, { rootId: start.id })
     expect(thread).toMatchObject([start, { author: { kind: 'agent', id: 'scribe' }, threadId: start.id, text: 'Digest ready' }])
     expect(await unread(start.id)).toEqual([])
