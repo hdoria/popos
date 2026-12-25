@@ -191,7 +191,12 @@ export function body(req: IncomingMessage, max = 64 * 1024 * 1024, more?: (start
     let size = 0
     let start = ''
     let most = max
+    let over = false
     req.on('data', (c: Buffer) => {
+      // The rest may still be read (too-large.ts): it costs nothing here, however small its pieces.
+      if (over) {
+        return
+      }
       size += c.length
       if (more && start.length < 200) {
         start += c.toString('latin1', 0, 200)
@@ -199,7 +204,11 @@ export function body(req: IncomingMessage, max = 64 * 1024 * 1024, more?: (start
       if (size > most && more && most === max) {
         most = more(start)
       }
-      if (size > most) return reject(new Error('too large'))
+      if (size > most) {
+        over = true
+        chunks.length = 0
+        return reject(new Error('too large'))
+      }
       chunks.push(c)
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))

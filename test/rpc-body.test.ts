@@ -100,6 +100,21 @@ describe("a call's size", () => {
     await expect(reads(tooMany)).resolves.toBe("too large");
   });
 
+  it("is looked at no more once it is past the limit, in however many pieces the rest comes", async () => {
+    const req = new IncomingMessage(new Socket());
+    let looked = 0;
+    const read = body(req, 4, () => {
+      looked += 1;
+      return 4;
+    });
+    for (let i = 0; i < 1000; i += 1) {
+      req.push("x");
+    }
+    req.push(null);
+    await expect(read).rejects.toThrow("too large");
+    expect(looked).toBe(1);
+  });
+
   it("is told by how it starts, even when that comes in pieces or all at once", async () => {
     const size = RPC_TEXT_BODY + 1;
     const halfway = pieces(call("sendMessage", size), 12);
