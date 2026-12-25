@@ -213,7 +213,7 @@ With `POSTGRES_PROOF=1`, `test/postgres-restore-revocation.test.ts` checks that 
 
 ## Continuous integration
 
-The **PostgreSQL proof** workflow runs `npx vitest run test/postgres-*.test.ts --maxWorkers=2` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script, its helper, the migrations or `src/core/postgres/` change, as well as on the paths the proof already watches.
+The **PostgreSQL proof** workflow runs `test/postgres-*.test.ts` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script, its helper, the migrations or `src/core/postgres/` change, as well as on the paths the proof already watches.
 
 To run only the restore tests:
 
