@@ -12,6 +12,7 @@ import type {
 } from "../../shared/agent-service-tools";
 import { WEB_TOOL, webCall } from "../../shared/agent-web-tools";
 import type { WebCall } from "../../shared/agent-web-tools";
+import type { ProposalRefusal } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
@@ -27,6 +28,8 @@ export interface Lookup {
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
+  // An action its service can't take: why, for whoever asked. `output` tells the model.
+  refused?: ProposalRefusal["why"];
 }
 
 export interface Round {
@@ -206,6 +209,20 @@ export function roundOf(
 
 export const madeIn = ({ lookups }: Round): Lookup[] =>
   lookups.filter((l) => l.ask !== undefined);
+
+// Whether a round calls the tool that `earlier`, alone, asked for a change with: to read, or for a change again.
+export function callsAgain(round: Round, earlier: Round): boolean {
+  const [action] = madeIn(earlier).map((l) => l.ask);
+  return (
+    action?.name === "service_propose" &&
+    madeIn(round).some(
+      ({ ask }) =>
+        (ask?.name === "service_read" || ask?.name === "service_propose") &&
+        ask.tool === action.tool &&
+        ask.service.toLowerCase() === action.service.toLowerCase()
+    )
+  );
+}
 
 // The ones read under the locks of the round that follows, in their order.
 export const readsIn = ({ lookups }: Round): ReadCall[] =>

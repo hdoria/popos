@@ -28,6 +28,8 @@ export const AGENT_FILE_FINDINGS = [
   "link",
   "person",
 ] as const;
+// How many the list holds.
+export const AGENT_FILE_FINDINGS_MOST = 50;
 export interface AgentFileFinding {
   kind: (typeof AGENT_FILE_FINDINGS)[number];
   // A few of its characters when it looks like a secret, all of it otherwise.
@@ -39,6 +41,8 @@ export interface AgentFileFinding {
 export interface AgentFileExport {
   agents: string[];
   findings: AgentFileFinding[];
+  // The list may not hold all there is.
+  more: boolean;
   skills: string[];
   text: string;
 }

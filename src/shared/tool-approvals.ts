@@ -36,6 +36,8 @@ export const TOOL_LIMITS = {
   // And of what a page would say, or of a passage of one and of what takes its place. A longer one proposes nothing,
   // since half a page isn't one.
   pageText: 4000,
+  // Of the lines a change falls in, which its card shows whole.
+  pageLines: 8000,
   // What the agent and the person are told of that: about what one call has room for, both sides of a change together.
   pageCall: 2500,
   // How long an approved call to a service has, from the server's first word to it.
@@ -241,6 +243,10 @@ const SEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)\S/u
 // A text without what nobody sees in it.
 export const withoutHidden = (text: string): string => text.replaceAll(UNSEEN, '').replaceAll(JOINERS, '$<kept>')
 export const hasWords = (text: string): boolean => SEEN.test(text)
+// What is drawn in a text the agent didn't write: all but spaces and what nobody sees, a few of which are signs, such as
+// the end of a verse.
+const DRAWN = /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]|(?![\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800])\S/u
+export const isDrawn = (text: string): boolean => DRAWN.test(text)
 
 // A text as the agent sent it, tidied into the shape it will have, cut to its limit and with nothing hidden in it: the
 // person approves what they read. Empty when there is nothing to read, undefined when it isn't text.
@@ -259,14 +265,16 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
 }
 
 // What leaves a place empty: every space, the place of an object that isn't there, a sign drawn as nothing, what Unicode
-// gives to no character or to private use, and the joiners and marks above. As in core/postgres/agent-transfer-format.ts.
-const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\uFFFC\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`
+// gives to no character or to private use, and what nobody sees. The agent's words have only the joiners and marks of the
+// last, but a page may have them all, and some take up room. As in core/postgres/agent-transfer-format.ts.
+const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}])`
 const EMPTY_LINES = new RegExp(String.raw`\n(?:${EMPTY}*\n){2,}`, 'gu')
 const FIRST_LINES = new RegExp(String.raw`^(?:${EMPTY}*\n)+`, 'u')
 const GAP = new RegExp(`${EMPTY}{80,}`, 'gu')
+const ALL_EMPTY = new RegExp(String.raw`^(?:${EMPTY}|\n)*$`, 'u')
 // One line that looks empty at most between two others, and no gap that wraps into many: a page of them would leave what
 // comes after out of sight on the card. Spaces and tabs hang where their line ends, so a gap of them alone stays.
-const inSight = (text: string): string => text.replaceAll(GAP, (gap) => (/^[ \t]+$/u.test(gap) ? gap : ' ')).replaceAll(EMPTY_LINES, '\n\n')
+export const inSight = (text: string): string => text.replaceAll(GAP, (gap) => (/^[ \t]+$/u.test(gap) ? gap : ' ')).replaceAll(EMPTY_LINES, '\n\n')
 
 const oneLine = (text: string): string => text.replaceAll(/[\p{Cc}\s]+/gu, ' ')
 const manyLines = (text: string): string => inSight(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' '))
@@ -327,7 +335,8 @@ function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknow
   return title !== '' && hasWords(body) && fits ? { args: { body, title }, tool: 'create_wiki_page' } : undefined
 }
 
-// The passage as the page has it, hidden characters and all, or it would not be found there. Not tied to any page yet.
+// The passage as the page has it, hidden characters and all, or it would not be found there. With nothing to see in what
+// takes its place, only its spaces stay. Not tied to any page yet.
 function pageEditOf({ new: after, old: before, page: what, ...more }: { new?: unknown; old?: unknown; page?: unknown }): PageEditProposal | undefined {
   if (Object.keys(more).length > 0 || typeof what !== 'string' || typeof before !== 'string' || typeof after !== 'string') {
     return undefined
@@ -335,7 +344,9 @@ function pageEditOf({ new: after, old: before, page: what, ...more }: { new?: un
   const page = textOf(what, what.length + 1, oneLine) ?? ''
   const passage = before.replaceAll(/\r\n?/gu, '\n').normalize('NFC')
   const fits = passage.length <= TOOL_LIMITS.pageText && after.length <= TOOL_LIMITS.pageText
-  return page !== '' && passage.trim() !== '' && fits ? { args: { after: pageText(after), before: passage, hash: '', page }, tool: 'edit_wiki_page' } : undefined
+  const words = pageText(after)
+  const args = { after: ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }
+  return page !== '' && passage.trim() !== '' && fits ? { args, tool: 'edit_wiki_page' } : undefined
 }
 
 const none = (v: unknown): boolean => v === undefined || v === null || v === '' || v === 'null'
@@ -477,7 +488,7 @@ function proposed(r: ProposalRow, done: boolean) {
     return { tool: r.tool, ...r.args }
   }
   if (r.tool === 'edit_wiki_page') {
-    return { after: r.args.after, before: withoutHidden(r.args.before), title: r.args.page, tool: r.tool }
+    return { after: r.args.after, before: r.args.before, title: r.args.page, tool: r.tool }
   }
   return r.tool === 'create_routine'
     ? { tool: r.tool, ...r.args }

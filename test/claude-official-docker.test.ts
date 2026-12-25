@@ -85,7 +85,7 @@ describe.skipIf(proof !== "1" || claude === "")(
           ],
         },
         // Signing out at its usual address sends the credential there.
-        leaving: { strangers: [PROXY], through: true },
+        leaving: { settings: 1, strangers: [PROXY], through: true },
       });
     }, 180_000);
 

@@ -163,6 +163,11 @@ describe.skipIf(!PROOF)('one server per installation on PostgreSQL', () => {
       await until('the lock to be let go', async () => (await holders()).length === 0)
       const replacement = await hold(alpha)
       await replacement.release()
+      // The next test's server finds the lock free.
+      await until('the lock to be let go', async () => {
+        const left = await holders()
+        return left.length === 0
+      })
     }, 90_000)
 
     it('stops serving, with code 1, when its own lock is lost', async () => {

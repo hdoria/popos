@@ -46,7 +46,7 @@ If the list can't be read, nothing goes out.
 
 | Who | What they see |
 | --- | --- |
-| The agent | `destination_not_allowed`, where it would have gone (not where a web page led it, which is the site's word), and whether anything was sent: a service may get a reading, ask for a new sign-in and only then be stopped. It can answer the person with that |
+| The agent | `destination_not_allowed`, where it would have gone (not where a web page led it, which is the site's word), and whether anything was sent: a service may get a reading, ask for a new sign-in and only then be stopped. It can answer the person with that. When it asked for a change and only words follow, the person [reads who can allow it](postgres-agents.md#when-nothing-is-proposed) |
 | Who approved a request | The card says that nothing was sent and who can change it. The request ends as `blocked` and is not sent later |
 | Who connects a service or imports a page | The address that was refused, and where the list is |
 | The owner and administrators | **Blocked** beside a connector the list stops, with the missing domains. **Renewal blocked** when the only one missing renews its sign-in: agents use it until then |

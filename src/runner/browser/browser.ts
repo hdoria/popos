@@ -188,14 +188,25 @@ async function read(tab: Tab): Promise<Record<string, unknown>> {
   }
 }
 
+interface Focused {
+  // Empty: the page didn't say, and it may be another by now.
+  place: string;
+  secret: boolean;
+  value: string;
+}
+
 // Whether what is typed goes into a password field. One that can't be seen into
 // counts as one.
-async function focused(tab: Tab): Promise<{ secret: boolean; value: string }> {
+async function focused(tab: Tab): Promise<Focused> {
   try {
-    const { secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
-    return { secret: secret !== false, value: text(value) };
+    const { place, secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
+    return {
+      place: text(place),
+      secret: secret !== false,
+      value: text(value),
+    };
   } catch {
-    return { secret: true, value: "" };
+    return { place: "", secret: true, value: "" };
   }
 }
 
@@ -222,6 +233,8 @@ export class Browser {
   readonly #gate: WriteGate;
   readonly #screen = new Screen(SCREEN);
   readonly #secrets = new TypedSecrets();
+  // The field last seen with the focus.
+  #place = "";
   readonly #sites: readonly string[];
   readonly #tabs = new Map<string, Tab>();
   #agentName: Record<string, unknown> = {};
@@ -616,12 +629,15 @@ export class Browser {
   }
 
   async #input(tab: Tab, input: PersonInput): Promise<void> {
-    const { secret } = await focused(tab);
+    const before = await focused(tab);
+    this.#follow(before);
     if (input.kind === "text") {
       await write(tab, input.text);
-      if (secret) {
+      // The page may have moved to a password field in between.
+      const after = await focused(tab);
+      if (before.secret || after.secret) {
         this.#secrets.typed(input.text);
-        await this.#shown(tab);
+        this.#shown(after);
       }
     } else if (input.kind === "scroll") {
       await scroll(tab, input, input.down);
@@ -634,12 +650,13 @@ export class Browser {
         this.#secrets.done();
       }
       await press(tab, input.key);
+      const after = await focused(tab);
       if (input.key === "backspace") {
         this.#secrets.erased();
-      } else if (input.key === "space" && secret) {
+      } else if (input.key === "space" && (before.secret || after.secret)) {
         this.#secrets.typed(" ");
       }
-      await this.#shown(tab);
+      this.#shown(after);
     }
   }
 
@@ -655,8 +672,17 @@ export class Browser {
     await Promise.race([noted(), wait(FOCUS_MS)]);
   }
 
-  async #shown(tab: Tab): Promise<void> {
-    const { secret, value } = await focused(tab);
+  // The page may leave a password by itself.
+  #follow({ place }: Focused): void {
+    if (place === "" || place !== this.#place) {
+      this.#secrets.moved();
+    }
+    this.#place = place || this.#place;
+  }
+
+  #shown(after: Focused): void {
+    this.#follow(after);
+    const { secret, value } = after;
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }

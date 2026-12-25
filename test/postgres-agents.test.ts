@@ -928,6 +928,15 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
       expect((await messagesIn(FIXTURE.general)).at(-1), text).toEqual({ author_kind: 'agent', author_id: agent.id, text: failureNote(reason), thread_id: asked!.id })
     }
     expect(fake.calls.at(-1)!.aborted()).toBe(true)
+    // Each note says it is one, as it comes, in an opening, in older messages and in its thread. A person's doesn't.
+    const reader = { id: FIXTURE.member }
+    const notes = agentMessages(s.heard, FIXTURE.member, FIXTURE.general)
+    expect(notes.map((m) => m.failed)).toStrictEqual([true, true, true])
+    const opening = await s.chat.snapshot(reader)
+    const older = await s.chat.olderMessages(reader, { before: Date.now() + 1000, conversationId: FIXTURE.general })
+    const thread = await s.chat.threadMessages(reader, { rootId: notes[0]?.threadId ?? '' })
+    const ids = notes.map((m) => m.id)
+    expect([opening.messages, older.messages, thread].map((list) => list.filter((m) => m.failed === true).map((m) => m.id))).toStrictEqual([ids, ids, ids.slice(0, 1)])
     const everything = JSON.stringify([(await sql.query('SELECT * FROM messages')).rows, (await sql.query('SELECT * FROM agent_replies')).rows, (await sql.query('SELECT * FROM activity')).rows, [...s.heard.values()]])
     for (const leak of [KEY, 'SECRET-ERROR-TEXT', 'Incorrect API key']) expect(everything).not.toContain(leak)
     // Never asked again, even after a start.

@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { L, locale } from '../../../shared/lang'
-import type { Agent, Artifact, Conversation, Message } from '../../../shared/types'
+import type { ToolProposalView } from '../../../shared/tool-approvals'
+import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
 import { dayLabel, midnight } from '../approval-history'
 import { plainText } from '../plain'
-import { serves } from '../served'
-import { readSession, writeSession } from '../session'
+import { onPostgres, serves } from '../served'
+import { noticesKey, readNoticesSeen, writeNoticesSeen } from '../session'
 import { agentById, amAdmin, canSaveArtifact, conversationTitle, navigate, openPanel, openThread, saveArtifact, saveLabel, useStore, type State } from '../store'
 import { used } from '../usage'
 import { RailButton } from './RailButton'
@@ -28,6 +29,20 @@ function goTo(s: State, id: string | undefined, message?: string, thread?: strin
   if (thread) openThread(thread, message)
 }
 
+// What an agent asks to do on PostgreSQL, in its own words: the channel, the to-do, the page, or the service's call.
+const proposed = (p: ToolProposalView): string => {
+  if (p.tool === 'create_channel') {
+    return `#${p.channelName}`
+  }
+  if (p.tool === 'service_propose') {
+    return `${p.call} (${p.service})`
+  }
+  if (p.tool === 'remember') {
+    return p.text
+  }
+  return p.tool === 'create_routine' ? p.name : p.title
+}
+
 export function waitingRows(s: State): Waiting[] {
   const threadOf = (c: string, m: string): string | undefined => s.messages[c]?.find((x) => x.id === m)?.threadId
   return [
@@ -38,6 +53,16 @@ export function waitingRows(s: State): Waiting[] {
       what: L('ui.notices.waitsForYourApproval'),
       text: `${(a.why || a.tool).replace(/\.$/, '')} (${a.connectorName})`,
       open: () => goTo(s, a.conversationId, a.messageId, threadOf(a.conversationId, a.messageId))
+    })),
+    ...(s.inbox.toolProposals ?? []).map(({ proposal, agentId, conversationId, messageId }) => ({
+      key: `p-${proposal.id}`,
+      at: proposal.createdAt,
+      agent: agentById(s, agentId),
+      what: L('ui.notices.waitsForYourApproval'),
+      text: proposed(proposal),
+      open: () => {
+        goTo(s, conversationId, messageId, messageId === undefined ? undefined : threadOf(conversationId, messageId))
+      }
     })),
     ...s.inbox.questions.map((q) => ({
       key: `q-${q.id}`,
@@ -50,22 +75,27 @@ export function waitingRows(s: State): Waiting[] {
   ].sort((a, b) => b.at - a.at)
 }
 
-const stateOf = (m: Message): News['state'] => (m.run!.status === 'working' ? 'working' : FAILED.includes(m.run!.status) ? 'failed' : 'done')
-const timeOf = (m: Message): number => (m.run!.status === 'working' ? m.at : (m.run!.endedAt ?? m.at))
+// On PostgreSQL a message carries no run: it is only written once the answer is ready, so it is done. On the SQLite
+// core one without a run is no reply: the Tuca's greeting.
+const statusOf = (m: Message): RunStatus => m.run?.status ?? (m.failed === true ? 'failed' : 'done')
+const stateOf = (m: Message): News['state'] => (statusOf(m) === 'working' ? 'working' : FAILED.includes(statusOf(m)) ? 'failed' : 'done')
+const timeOf = (m: Message): number => (statusOf(m) === 'working' ? m.at : (m.run?.endedAt ?? m.at))
 // Written first, without being asked (src/core/reach.ts), to whoever is looking: not a reply.
 const forMe = (s: State, m: Message): boolean => !!m.run?.reach && (!m.run.by || m.run.by === s.you)
-const didSomething = (m: Message): boolean => m.author.kind === 'agent' && !!m.run && !WAITS.includes(m.run.status)
+// On PostgreSQL what waits says nothing of it in the message: a question still open, or what the agent proposed.
+const waitsOver = (s: State, m: Message): boolean => s.inbox.questions.some((q) => q.id === m.id) || (s.inbox.toolProposals ?? []).some((p) => p.messageId === m.id)
+const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && (m.run !== undefined || onPostgres()) && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !waitsOver(s, m)
 // `seen`: when the list was last open. New is what came after it in a conversation still unread, so a reply
 // read as it arrived isn't announced again.
-const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && m.run!.status !== 'working' && timeOf(m) > seen
+const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && statusOf(m) !== 'working' && timeOf(m) > seen
 // Asked at every change of the store, a reply being typed included: only the unread conversations are looked at.
-export const hasNews = (s: State, seen: number): boolean => s.conversations.some((c) => !c.archived && !!c.unread && !!s.messages[c.id]?.some((m) => didSomething(m) && isFresh(c, m, seen)))
+export const hasNews = (s: State, seen: number): boolean => s.conversations.some((c) => !c.archived && !!c.unread && !!s.messages[c.id]?.some((m) => didSomething(s, m) && isFresh(c, m, seen)))
 
 // What the agents did in the conversations at hand, the newest `limit` of it, and whether there is more.
 export function newsRows(s: State, seen: number, limit: number): { rows: News[]; more: boolean } {
   const all: { c: Conversation; m: Message }[] = []
-  for (const c of s.conversations) if (!c.archived) for (const m of s.messages[c.id] ?? []) if (didSomething(m)) all.push({ c, m })
-  const working = (m: Message): number => Number(m.run!.status === 'working')
+  for (const c of s.conversations) if (!c.archived) for (const m of s.messages[c.id] ?? []) if (didSomething(s, m)) all.push({ c, m })
+  const working = (m: Message): number => Number(statusOf(m) === 'working')
   all.sort((a, b) => working(b.m) - working(a.m) || timeOf(b.m) - timeOf(a.m))
   const files = new Map<string, Artifact[]>()
   for (const a of s.artifacts) files.set(a.messageId, [...(files.get(a.messageId) ?? []), a])
@@ -74,6 +104,7 @@ export function newsRows(s: State, seen: number, limit: number): { rows: News[];
     const say = (there: (where: string) => string, alone: () => string): string => (where ? there(where) : alone())
     const made = files.get(m.id) ?? []
     const state = stateOf(m)
+    // An agent asks only in a DM: a question names no place.
     const what =
       state === 'working'
         ? say((w) => L('ui.notices.isWorkingIn', { where: w }), () => L('ui.notices.isWorking'))
@@ -83,15 +114,15 @@ export function newsRows(s: State, seen: number, limit: number): { rows: News[];
             ? say((w) => L('ui.notices.deliveredFilesIn', { n: made.length, where: w }), () => L('ui.notices.deliveredFiles', { n: made.length }))
             : forMe(s, m)
               ? say((w) => L('ui.notices.wroteToYouIn', { where: w }), () => L('ui.notices.wroteToYou'))
-              : say((w) => L('ui.notices.repliedIn', { where: w }), () => L('ui.notices.replied'))
+              : say((w) => L('ui.notices.repliedIn', { where: w }), () => L(m.asked === true ? 'ui.notices.asked' : 'ui.notices.replied'))
     return { key: m.id, at: timeOf(m), agent: m.author.kind === 'agent' ? agentById(s, m.author.id) : undefined, what, text: textOf(m, state), files: made, state, fresh: isFresh(c, m, seen), open: () => goTo(s, c.id, m.id, m.threadId) }
   })
   return { rows, more: all.length > limit }
 }
 
 const textOf = (m: Message, state: News['state']): string => {
-  const step = m.run!.steps.at(-1)
-  const said = state === 'working' ? step?.what || step?.label || m.text : state === 'failed' ? m.run!.error || m.text : m.text || step?.label
+  const step = m.run?.steps.at(-1)
+  const said = state === 'working' ? step?.what || step?.label || m.text : state === 'failed' ? m.run?.error || m.text : m.text || step?.label
   return plainText((said ?? '').replace(/^\|.*$/gm, '')).slice(0, 200)
 }
 
@@ -196,12 +227,17 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
 }
 
 // The number of what waits is beside "Pra você"; here a dot says there is something to look at.
-export function NoticesButton(): ReactNode {
+function Bell({ seenKey }: { seenKey: string }): ReactNode {
   const [open, setOpen] = useState(false)
   useEffect(() => void (open && used('notices_open')), [open])
-  // Never opened: what was said before now is no news.
-  const [seen, setSeen] = useState(() => Number(readSession('notices')) || Date.now())
-  const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length)
+  // Never opened: what was said before the bell was first here is no news.
+  const [seen, setSeen] = useState(() => readNoticesSeen(seenKey) ?? Date.now())
+  useEffect(() => {
+    if (readNoticesSeen(seenKey) === undefined) {
+      writeNoticesSeen(seenKey, seen)
+    }
+  }, [seenKey, seen])
+  const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0))
   const fresh = useStore((s) => hasNews(s, seen))
   useEffect(() => {
     const show = (): void => setOpen(true)
@@ -212,7 +248,7 @@ export function NoticesButton(): ReactNode {
     const now = Date.now()
     setOpen(false)
     setSeen(now)
-    writeSession('notices', String(now))
+    writeNoticesSeen(seenKey, now)
   }
   const label = waiting ? L('ui.notices.notificationsNWaiting', { n: waiting }) : L('ui.notices.notifications')
   return (
@@ -224,4 +260,10 @@ export function NoticesButton(): ReactNode {
       {open && <Notices seen={seen} onClose={close} />}
     </>
   )
+}
+
+// Another person, or another workspace, on the same page has a bell of their own.
+export function NoticesButton(): ReactNode {
+  const seenKey = useStore((s) => noticesKey(s.you))
+  return <Bell key={seenKey} seenKey={seenKey} />
 }

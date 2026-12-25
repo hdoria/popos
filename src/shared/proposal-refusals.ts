@@ -39,9 +39,15 @@ export interface ProposalRefusal {
   // What it called for and nobody got, by name, each once: a file next to a proposal too.
   called: readonly string[];
   // cut: the answer stopped at its limit, with calls that may not be whole. together: it came with another call, or in an
-  // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. The
-  // others are a routine's or a wiki page's.
-  why: "cut" | "unavailable" | RoutineRefusal | WikiRefusal;
+  // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. blocked:
+  // the team leaves its service out. reads: its tool changes nothing. The others are a routine's or a wiki page's.
+  why:
+    | "blocked"
+    | "cut"
+    | "reads"
+    | "unavailable"
+    | RoutineRefusal
+    | WikiRefusal;
 }
 
 // Only a memory, which goes along with what the answer says.
@@ -125,14 +131,17 @@ export function proposalRefusal(
   return refusal;
 }
 
-// Of two rounds of the same answer: all that either called for, and the last reason.
+// Of two rounds of the same answer: all that either called for, and the last reason. A memory goes without saying, and
+// so does why it wasn't kept.
 export function bothRefusals(
   before: ProposalRefusal | undefined,
   now: ProposalRefusal | undefined
 ): ProposalRefusal | undefined {
-  return before && now
-    ? { called: [...new Set([...before.called, ...now.called])], why: now.why }
-    : (now ?? before);
+  if (!before || !now) {
+    return now ?? before;
+  }
+  const { why } = onlyMemory(now) ? before : now;
+  return { called: [...new Set([...before.called, ...now.called])], why };
 }
 
 // What is still missed of it once the answer makes its file.
@@ -167,10 +176,13 @@ const NOTHING: Readonly<Record<string, string>> = {
 };
 const WHY: Record<ProposalRefusal["why"], string> = {
   access: "shared.toolApprovals.notMadeHere",
+  blocked: "shared.toolApprovals.notMadeBlocked",
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
+  long: "shared.toolApprovals.notMadeUnclear",
   passage: "shared.toolApprovals.notMadeUnclear",
   past: "shared.toolApprovals.notMadeUnclear",
+  reads: "shared.toolApprovals.notMadeUnclear",
   taken: "shared.toolApprovals.notMadeUnclear",
   together: "shared.toolApprovals.notMadeTogether",
   unavailable: "shared.toolApprovals.notMadeHere",
@@ -186,7 +198,12 @@ export function proposalRefusalNote(
   // The answer looked something up or makes a file: something was done, whatever else wasn't.
   some = false
 ): string {
-  const { called, why } = refusal;
+  const told = refusal.called.filter((name) => name !== "remember");
+  // Asking on its own for a tool there is none of brings nothing either.
+  const why =
+    refusal.why === "together" && !told.some(exists)
+      ? "unavailable"
+      : refusal.why;
   if (onlyMemory(refusal)) {
     return L("shared.toolApprovals.noMemory");
   }
@@ -200,13 +217,15 @@ export function proposalRefusalNote(
     ? "shared.toolApprovals.partNotDone"
     : "shared.toolApprovals.nothingDone";
   // By its own words only: the model may call for a name that every object has.
-  const missed = called
-    .filter((name) => name !== "remember")
-    .map(
-      (name) =>
-        (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
-    );
+  const missed = told.map(
+    (name) => (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
+  );
   const said = missed.includes(rest) ? [rest] : missed;
+  // Asked again as it was, a page too long is only cut again.
+  const reason =
+    why === "cut" && onlyPage(refusal)
+      ? "shared.toolApprovals.notMadeCutPage"
+      : WHY[why];
   // A page it would create and one it would change are told of once.
-  return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");
+  return [...new Set([...said, reason])].map((key) => L(key)).join(" ");
 }

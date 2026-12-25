@@ -60,7 +60,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     const cp = conversationPeople
     const r = agentReplies
     const rows = await db.select({
-      replyId: r.id, agentId: r.agentId, threadId: r.threadId, conversationId: r.conversationId,
+      replyId: r.id, agentId: r.agentId, threadId: r.threadId, answerId: r.answerId, conversationId: r.conversationId,
       kind: conversations.kind, name: conversations.name, owner: conversations.owner,
       closed: conversations.closed, joined: cp.joinedAt
     }).from(r)
@@ -88,7 +88,7 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
     for (const p of proposals) {
       const row = visible.get(p.replyId)
       if (!row || row.conversationId !== p.conversationId || row.agentId !== p.agentId) continue
-      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, proposal: proposalOfRow(p, now) })
+      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(row.answerId === null ? {} : { messageId: row.answerId }), proposal: proposalOfRow(p, now) })
     }
     return { inbox, admin }
   }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
