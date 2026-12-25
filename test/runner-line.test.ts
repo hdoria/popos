@@ -641,6 +641,19 @@ describe("a runner connected to a server", () => {
       });
     });
 
+    it("knows nothing of a runner removed while its key was looked up", async () => {
+      const keyhole = new EventTarget();
+      gate = once(keyhole, "found");
+      const asked = statusOf("runner/next", JSON.stringify({ boxes: state }));
+      await soon(() => {
+        expect(looked).toBe(1);
+      });
+      runners.drop("runner");
+      keyhole.dispatchEvent(new Event("found"));
+      await expect(asked).resolves.toBe(401);
+      expect(runners.withRoom("code")).toStrictEqual([]);
+    });
+
     it("has only so many requests under way", async () => {
       await question();
       const line = runners.line("runner");
@@ -735,6 +748,22 @@ describe("the server's side of a line", () => {
     await expect(asked).resolves.toBe("not-open");
     const after = await line.next("me", [...state], never);
     expect(after).toStrictEqual({ hold: [], jobs: [] });
+  });
+
+  it("says again what to let go of when that did not arrive", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: 1000 }));
+    await line.next("me", [...state], never);
+    line.close("one");
+    const lost = await line.next("me", [...state], never);
+    expect(lost).toStrictEqual({ hold: [], jobs: [] });
+    line.undelivered(lost?.jobs ?? []);
+    const heard = vi.fn<(next: unknown) => void>();
+    void (async () => {
+      heard(await line.next("me", [...state], never));
+    })();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalledWith({ hold: [], jobs: [] });
   });
 
   it("keeps the jobs for the question that is still being asked", async () => {

@@ -3,11 +3,15 @@
 // should. The link is the real one, and its box only an object
 // (helpers/fake-box.ts). Needs `npm run build` and Docker: runs only with
 // POSTGRES_PROOF=1.
+import { request } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { Runners } from "../src/core/runners/runners.ts";
 import { serve } from "../src/runner/serve.ts";
+import { WIRE } from "../src/runner/wire.ts";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeBox } from "./helpers/fake-box";
@@ -15,6 +19,7 @@ import { FakeBox } from "./helpers/fake-box";
 let server: BuiltServer;
 const stop = new AbortController();
 let link: Promise<void> | undefined;
+let key = "";
 
 describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
   beforeAll(async () => {
@@ -37,7 +42,7 @@ describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
       runners: new Runners(),
       server: server.url,
     });
-    const { key } = await made.add(rows[0]?.id ?? "", "Main");
+    ({ key } = await made.add(rows[0]?.id ?? "", "Main"));
     const said: string[] = [];
     link = serve({
       boxes: [new FakeBox("1")],
@@ -58,5 +63,29 @@ describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
     // 1 is what it says when it gives up on closing, after 20 seconds.
     await expect(server.stop()).resolves.toBe(0);
     expect(Date.now() - from).toBeLessThan(15_000);
+  }, 60_000);
+
+  it("stops by itself with requests that never end", async () => {
+    await server.start({});
+    const begun = ["/runner/next", "/sign-in"].map((path) => {
+      const req = request(new URL(path, server.url), {
+        headers: {
+          authorization: `Bearer ${key}`,
+          "content-type": "application/json",
+          origin: server.url,
+          [WIRE.who]: "mine",
+        },
+        method: "POST",
+      });
+      req.on("error", () => {});
+      req.write("{");
+      return req;
+    });
+    // Nothing says that a body is being waited for.
+    await sleep(1000);
+    await expect(server.stop()).resolves.toBe(0);
+    for (const req of begun) {
+      req.destroy();
+    }
   }, 60_000);
 });
