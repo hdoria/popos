@@ -27,14 +27,22 @@ export const AGENT_MS = 12 * 60_000;
 export const PERSON_MS = 2 * 60_000;
 
 const KEEP_STEP_MS = 5000;
+// What is asked at the same moment may come in another order.
+const CLOCK_SLACK_MS = 60_000;
 
 const lasts: Record<BrowserHands, number> = {
   agent: AGENT_MS,
   person: PERSON_MS,
 };
 
+// One that ends later than any given now could was given while the clock was
+// ahead. It is nobody's, or it would stay for as long as the clock was wrong.
 export const holdNow = ({ hold }: Control, now: number): Hold | undefined =>
-  hold && hold.until > now ? hold : undefined;
+  hold &&
+  hold.until > now &&
+  hold.until <= now + lasts[hold.by] + CLOCK_SLACK_MS
+    ? hold
+    : undefined;
 
 const given = (
   { turn }: Control,

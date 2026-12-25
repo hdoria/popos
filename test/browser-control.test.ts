@@ -55,6 +55,22 @@ describe("who has an agent's browser", () => {
     });
   });
 
+  it("isn't had by the time of a clock that was ahead", () => {
+    const ahead = NOW + 60 * 60_000;
+    for (const [hold, lasts] of [
+      [given(begin(FREE, "ana", ahead)), AGENT_MS],
+      [given(take(FREE, "ana", ahead)), PERSON_MS],
+    ] as const) {
+      expect(holdNow(hold, NOW)).toBeUndefined();
+      expect(given(take(hold, "bia", NOW))).toMatchObject({
+        hold: { personId: "bia", until: NOW + PERSON_MS },
+        turn: 6,
+      });
+      // Asked a moment before, it is still had.
+      expect(holdNow(hold, ahead - 1000)?.until).toBe(ahead + lasts);
+    }
+  });
+
   it("isn't the agent's while the person has it", () => {
     const person = given(take(FREE, "ana", NOW));
     expect(begin(person, "ana", NOW)).toBe("person");
