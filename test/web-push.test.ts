@@ -279,6 +279,7 @@ describe("the sending", () => {
   });
 });
 
+const DAY_MS = 24 * 60 * 60_000;
 const SENT: Sent = { status: "sent" };
 const busy = (after: number) => says({ after, code: 429, status: "later" });
 const place = (key: string) => ({ key, service: "one" });
@@ -326,6 +327,22 @@ describe("the waiting line", () => {
     expect(gaveUp).toHaveBeenCalledExactlyOnceWith(503);
     await settle(600_000);
     expect(attempt).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["back", -30 * DAY_MS],
+    ["forward", 30 * DAY_MS],
+  ])("waits as long when the server's clock is set %s", async (_, by) => {
+    const line = new PushQueue();
+    const [old, newer] = [busy(60_000), says(SENT)];
+    line.add(place("a"), old);
+    await settle();
+    vi.setSystemTime(by);
+    line.add(place("a"), newer);
+    await settle(59_999);
+    expect(newer).not.toHaveBeenCalled();
+    await settle(1);
+    expect(newer).toHaveBeenCalledOnce();
   });
 
   it("does not insist on a refusal, and a crash is tried again", async () => {
