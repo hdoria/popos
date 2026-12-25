@@ -1,0 +1,110 @@
+// What the runner's link and a PopOS server say to each other
+// (docs/adr/0016). The link always asks, over HTTPS, and holds each question
+// open until there is something to do, so nothing has to reach the machine it
+// runs on. The server uses this file too, and checks what a link says as it
+// would anyone's.
+//   POST /runner/next           what it has; answered with what to do
+//   POST /runner/file?job=…     the bytes to put in a box
+//   POST /runner/answer?job=…   how a job went: JSON, or a file's bytes
+import type { BoxProblem } from "./box-error.ts";
+import { boxRequest, isBoxKind, isBoxRefusal, isRecord } from "./protocol.ts";
+import type { BoxKind, BoxRequest } from "./protocol.ts";
+
+export const WIRE = {
+  boxes: 64,
+  // Without a word for this long, each side takes the other for gone, and
+  // every environment between them ends.
+  lostMs: 60_000,
+  name: 64,
+  // Which link is asking. A key opens one at a time.
+  who: "x-popos-link",
+  // How long the server holds a question with nothing to answer.
+  waitMs: 25_000,
+} as const;
+
+// closed: it passed its last check, so it may be used.
+export interface BoxState {
+  closed: boolean;
+  kind: BoxKind;
+  name: string;
+}
+
+export type JobRequest = Exclude<BoxRequest, { op: "close" }>;
+export type Job = JobRequest & { id: string; kind: BoxKind };
+
+// hold: every environment that should still be open. The link ends any other,
+// so an order that got lost is made good by the next one.
+export interface Next {
+  hold: string[];
+  jobs: Job[];
+}
+
+// unsafe: every box it could use reaches something it shouldn't.
+export type JobProblem = BoxProblem | "unsafe";
+
+export class JobError extends Error {
+  override name = "JobError";
+  readonly code: JobProblem;
+
+  constructor(code: JobProblem) {
+    super(`The computer answered: ${code}`);
+    this.code = code;
+  }
+}
+
+export const isJobProblem = (v: unknown): v is JobProblem =>
+  isBoxRefusal(v) || v === "away" || v === "broken" || v === "unsafe";
+
+const ID = /^[\w-]{1,64}$/u;
+
+export const isWireId = (v: unknown): v is string =>
+  typeof v === "string" && ID.test(v);
+
+const listOf = <T>(
+  v: unknown,
+  one: (item: unknown) => T | undefined
+): T[] | undefined => {
+  if (!Array.isArray(v)) {
+    return undefined;
+  }
+  const found = v.map(one);
+  return found.every((item) => item !== undefined) ? found : undefined;
+};
+
+const stateOf = (v: unknown): BoxState | undefined =>
+  isRecord(v) &&
+  typeof v.closed === "boolean" &&
+  isBoxKind(v.kind) &&
+  typeof v.name === "string" &&
+  v.name.length <= WIRE.name
+    ? { closed: v.closed, kind: v.kind, name: v.name }
+    : undefined;
+
+// Undefined: not what a link says of its boxes.
+export function boxStates(v: unknown): BoxState[] | undefined {
+  const states = isRecord(v) ? listOf(v.boxes, stateOf) : undefined;
+  return states !== undefined && states.length <= WIRE.boxes
+    ? states
+    : undefined;
+}
+
+const jobOf = (v: unknown): Job | undefined => {
+  const request = boxRequest(v);
+  return isRecord(v) &&
+    isWireId(v.id) &&
+    isBoxKind(v.kind) &&
+    request !== undefined &&
+    request.op !== "close"
+    ? { ...request, id: v.id, kind: v.kind }
+    : undefined;
+};
+
+// Undefined: not an answer of a server this link knows how to talk to.
+export function nextOf(v: unknown): Next | undefined {
+  if (!isRecord(v)) {
+    return undefined;
+  }
+  const hold = listOf(v.hold, (env) => (isWireId(env) ? env : undefined));
+  const jobs = listOf(v.jobs, jobOf);
+  return hold !== undefined && jobs !== undefined ? { hold, jobs } : undefined;
+}

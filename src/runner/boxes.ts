@@ -16,6 +16,7 @@ import { pipeline } from "node:stream/promises";
 
 import { BoxError } from "./box-error.ts";
 import {
+  BOX_KINDS,
   BOX_LIMITS,
   Counted,
   isBoxRefusal,
@@ -24,13 +25,7 @@ import {
   ranOf,
   readLine,
 } from "./protocol.ts";
-import type { BoxRequest, Ran } from "./protocol.ts";
-
-// Each kind has boxes of its own: code never runs where a browser keeps
-// somebody's sign-ins. The link knows a box's kind by where its socket is
-// mounted, never by what the box says.
-export const BOX_KINDS = ["code"] as const;
-export type BoxKind = (typeof BOX_KINDS)[number];
+import type { BoxKind, BoxRequest, Ran } from "./protocol.ts";
 
 // What a call may take past the time the box itself gives it.
 const GRACE_MS = 10_000;
@@ -219,6 +214,12 @@ export class Box {
     }
   }
 }
+
+// What the rest of the link uses of a box.
+export type AnyBox = Pick<
+  Box,
+  "close" | "get" | "kind" | "name" | "open" | "put" | "run"
+>;
 
 // The boxes mounted under `root`, each at <kind>/<name>/box.sock.
 export function boxesAt(root: string): Box[] {

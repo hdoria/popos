@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 
 import { BoxError } from "./box-error.ts";
-import type { Box } from "./boxes.ts";
+import type { AnyBox } from "./boxes.ts";
 import { isRecord } from "./protocol.ts";
 
 const NONE: ReadonlySet<unknown> = new Set(["", "0", "max", undefined]);
@@ -116,7 +116,7 @@ export type Opened = { appArmor: boolean; env: string } | { open: string[] };
 
 // Opens an environment in a box, once it is known to be closed.
 export async function openClosed(
-  box: Box,
+  box: AnyBox,
   lifeMs: number,
   env: string = randomUUID()
 ): Promise<Opened> {
@@ -148,7 +148,7 @@ export async function openClosed(
 // A box that has just ended takes some seconds to come back.
 const BACK_MS = 15_000;
 
-async function openWhenBack(box: Box): Promise<Opened> {
+async function openWhenBack(box: AnyBox): Promise<Opened> {
   const until = Date.now() + BACK_MS;
   for (;;) {
     try {
@@ -167,7 +167,7 @@ async function openWhenBack(box: Box): Promise<Opened> {
 
 // What a check of a box found, in words, and whether it may be used.
 export async function checked(
-  box: Box
+  box: AnyBox
 ): Promise<{ ok: boolean; says: string }> {
   try {
     const opened = await openWhenBack(box);

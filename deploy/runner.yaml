@@ -35,9 +35,15 @@ x-code: &code
   logging: *logging
 
 services:
+  # The only one with a network. It asks the server what to do, so nothing has to reach this machine.
   link:
     image: ${POPOS_RUNNER_LINK_IMAGE:-popos-runner-link}
+    command: ["node", "link.ts", "serve"]
+    environment:
+      POPOS_RUNNER_KEY: ${POPOS_RUNNER_KEY:-}
+      POPOS_SERVER_URL: ${POPOS_SERVER_URL:-}
     init: true
+    restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
