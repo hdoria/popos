@@ -96,8 +96,7 @@ export const SET_ASIDE = [
 ];
 export const IS_ASIDE = `SELECT count(*) FROM pg_database WHERE datname = '${BEFORE}';`;
 // Both names change at once, so a run that is killed finds it aside or already
-// back, and never halfway. The one that failed goes only then, and before the
-// version from before starts, which may need the room.
+// back, and never halfway.
 export const PUT_BACK = [
   ...KEEP_OUT,
   "BEGIN;",
@@ -105,10 +104,9 @@ export const PUT_BACK = [
   `ALTER DATABASE ${BEFORE} RENAME TO ${DATABASE};`,
   "COMMIT;",
   LET_IN,
-  drop(FAILED),
 ];
 // For when the database in use is the one from before.
-export const LEAVE = [LET_IN, ...FORGET];
+export const LEAVE = [LET_IN];
 
 export interface Deps {
   // `signal` ends what it runs. Going back is not ended by what ended the change.
@@ -249,8 +247,11 @@ function keepImage({ layout }: One, image: string): void {
   );
 }
 
+// On the disk before what comes next: one that the power took back would let
+// people into a version that may not stay.
 async function serve(one: One, text: string): Promise<void> {
   writeFile(one.layout.site, text, 0o644);
+  syncDirectory(path.dirname(one.layout.site));
   await one.proxy([
     "exec",
     "-T",
@@ -393,6 +394,18 @@ async function keepLog(one: One, id: string, d: Deps): Promise<boolean> {
   }
 }
 
+// Only once the database in use is the one from before, which may need the room
+// as it starts. It is tried again after the site opens, so nothing waits for it.
+async function freeRoom(one: One, d: Deps): Promise<void> {
+  try {
+    await one.psql(FORGET);
+  } catch (error) {
+    d.say(
+      `${one.slug}: WARNING: the database of the version that failed could not be removed yet: ${saying(error)}`
+    );
+  }
+}
+
 // The version and the database from before. What stopped the change doesn't
 // stop this.
 async function goBack(
@@ -427,6 +440,7 @@ async function goBack(
     await one.client([...UP, "database"]);
     const aside = under.step === "trying" && (await one.psql(IS_ASIDE)) === "1";
     await one.psql(aside ? PUT_BACK : LEAVE);
+    await freeRoom(one, d);
     await one.psql(rolesSql(readIdentity(one.layout.identity)));
     await startServer(one, under.from, d);
     await finish(one);

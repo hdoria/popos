@@ -213,7 +213,7 @@ npm run update -- acme
 4. It stops the server, copies the database beside itself and starts the new version, which applies its migrations.
 5. The new version has to be healthy, stay up for 10 seconds and answer through the proxy with the company's brand. Only then does the site open and the copy go.
 
-If anything fails before the site opens, the database and the version from before come back, and so does the site. Nobody was let into the new version, so nothing that someone wrote is lost. What the failed server said is in `<root>/acme/update-failed.log`, which can hold the company's data, so read it before you share it. When it can't be kept, the command says so and goes back all the same. A full disk can stop the way back too: the site stays closed, the command says why, and running it again once there is room ends it.
+If anything fails before the site opens, the database and the version from before come back, and so does the site. Nobody was let into the new version, so nothing that someone wrote is lost. What the failed server said is in `<root>/acme/update-failed.log`, which can hold the company's data, so read it before you share it. When it can't be kept, the command says so and goes back all the same. A full disk can stop the way back too: the site stays closed, the command says why, and running it again once there is room ends it. Once the command has written down that the new version works, that version stays: if only opening its site fails, the command says so, and running it again opens it.
 
 Give several names, or `--all`, to move them one at a time. The first that doesn't end well leaves the rest as they are. The command exits with `0` only when every one asked for runs the version and its address answers.
 

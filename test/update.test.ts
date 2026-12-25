@@ -57,6 +57,12 @@ vi.mock(import("node:fs"), async (original) => {
       disk.opened.set(fd, String(file));
       return fd;
     },
+    renameSync: (from, to) => {
+      if (disk.fails(String(to))) {
+        throw new Error("EIO: i/o error, rename");
+      }
+      fs.renameSync(from, to);
+    },
   };
 });
 
@@ -143,8 +149,10 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   // `after`, the call did its work and the run never heard of it.
   let killAt = { after: false, call: Infinity };
   let failing: RegExp | undefined;
-  // The last statement that PostgreSQL ends before it stops.
+  // The last statement that PostgreSQL ends before it stops, and one that it
+  // refuses.
   let lastStatement: string | undefined;
+  let refused: string | undefined;
   let backups: string[] = [];
   let backup: Deps["backup"];
   let siteSays: string | undefined;
@@ -219,6 +227,9 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   const sql = (slug: string, text: string): string => {
     const { databases, replies } = host(slug);
     for (const statement of text.split("\n")) {
+      if (statement === refused) {
+        throw new Error("PostgreSQL refused it");
+      }
       alter(databases, statement);
       if (statement === lastStatement) {
         throw new Error("the database stopped");
@@ -473,6 +484,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     killAt = { after: false, call: Infinity };
     failing = undefined;
     lastStatement = undefined;
+    refused = undefined;
     disk.fails = () => false;
     backups = [];
     backup = async (slug) => await Promise.resolve(backups.push(slug) > 0);
@@ -515,7 +527,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     );
     expect(reloads).toHaveLength(2);
     const [closed = 0, opened = 0] = reloads;
-    expect(at(/ pull | build /u)).toBeLessThan(closed);
+    expect(at(/^pull /u)).toBeGreaterThan(-1);
+    expect(at(/^pull /u)).toBeLessThan(closed);
     expect(closed).toBeLessThan(at(/ stop server$/u));
     expect(at(/ stop server$/u)).toBeLessThan(at(/ up .* server$/u));
     const asked = calls.findLastIndex((line) => / wget /u.test(line));
@@ -789,9 +802,57 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     expect(seen).toStrictEqual([["popos"]]);
   });
 
-  it("leaves nothing of what a server said beside a log that didn't fit", async () => {
+  it("opens the site again even when what failed can't be removed", async () => {
     ways.set(NEW, "unhealthy");
-    disk.fails = (file) => path.basename(file).startsWith(".update-failed.log");
+    const stuck = "DROP DATABASE IF EXISTS popos_failed WITH (FORCE);";
+    const real = docker;
+    const making: Deps["docker"] = (signal) => async (args, o) => {
+      // Nothing is there to remove when the copy is made.
+      const copies = o?.input?.includes("TEMPLATE popos ") === true;
+      refused = copies ? undefined : stuck;
+      return await real(signal)(args, o);
+    };
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: making,
+      })
+    ).rejects.toThrow("PostgreSQL refused it");
+    expect(said.join("\n")).toContain("could not be removed yet");
+    expect(host("acme").server).toStrictEqual({
+      image: OLD,
+      state: "0 healthy",
+    });
+    expect(isOpen("acme")).toBeTruthy();
+    refused = undefined;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toContain(`said on ${OLD}`);
+  });
+
+  // A power cut could open it again, with the new version behind it.
+  it("is sure that the disk says that the site is closed before it goes on", async () => {
+    const sites = path.dirname(layout("acme").site);
+    const synced: number[] = [];
+    disk.fails = (file) => {
+      if (file === sites) {
+        synced.push(calls.length);
+      }
+      return false;
+    };
+    await run("acme");
+    const reloads = calls.flatMap((line, i) =>
+      line.includes(" reload ") ? [i] : []
+    );
+    expect(synced).toStrictEqual(reloads);
+  });
+
+  it.each([
+    ["didn't fit", ".update-failed.log."],
+    ["couldn't take its place", "update-failed.log"],
+  ])("leaves nothing beside a log that %s", async (_, name) => {
+    ways.set(NEW, "unhealthy");
+    disk.fails = (file) => path.basename(file).startsWith(name);
     await expect(run("acme")).resolves.toBeFalsy();
     untouched("acme");
     expect(said.join("\n")).toContain("could not be kept");

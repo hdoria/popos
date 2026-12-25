@@ -176,8 +176,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await move();
       await run(PUT_BACK);
       await psql(rolesSql(identity));
-      // The one that failed takes no more room.
-      await expect(databases()).resolves.toStrictEqual(["popos"]);
+      await expect(databases()).resolves.toStrictEqual([
+        "popos",
+        "popos_failed (closed)",
+      ]);
       await expect(run([IS_ASIDE])).resolves.toBe("0");
       await expect(said()).resolves.toStrictEqual(["before"]);
 
@@ -212,7 +214,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       await move();
       await run(PUT_BACK);
-      await expect(databases()).resolves.toStrictEqual(["popos"]);
       await expect(said()).resolves.toStrictEqual(["before"]);
     });
 
@@ -254,6 +255,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       async ({ done }) => {
         await run(SET_ASIDE.slice(0, done));
         await run(LEAVE);
+        await expect(said()).resolves.toStrictEqual(["before"]);
+        await run(FORGET);
         await expect(databases()).resolves.toStrictEqual(["popos"]);
         await expect(said()).resolves.toStrictEqual(["before"]);
       }
@@ -269,6 +272,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await leave();
         const aside = (await run([IS_ASIDE])) === "1";
         await run(aside ? PUT_BACK : LEAVE);
+        await expect(said()).resolves.toStrictEqual(["before"]);
+        await run(FORGET);
         await expect(databases()).resolves.toStrictEqual(["popos"]);
         await expect(said()).resolves.toStrictEqual(["before"]);
       }
