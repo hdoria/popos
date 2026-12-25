@@ -415,6 +415,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { person: personId, role } = await holder();
       const open = await computers.open({ agentId, personId });
       const running = outcome(open.run(run("wait")));
+      // Not refused at the door: it was already going on.
+      await vi.waitFor(() => {
+        expect(boxes[0]?.busy).toBeTruthy();
+      });
       await admin.changePersonRoles(owner, personId, {
         add: [],
         remove: [role],
@@ -425,11 +429,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("ends between two steps when the agent may no longer use it", async () => {
+      const { boxes } = await connected("Main");
+      const agentId = await agent(true);
+      const open = await computers.open({ agentId, personId: owner });
+      await open.run(run("hello"));
+      await computers.setAccess(owner, { agentId, allowed: false });
+      // No step comes to be refused.
+      await vi.waitFor(
+        () => {
+          expect(boxes[0]?.env).toBeUndefined();
+        },
+        { timeout: 15_000 }
+      );
+      await expect(outcome(open.run(run("hello")))).resolves.toBe(
+        "not-allowed"
+      );
+    }, 60_000);
+
+    it("keeps an agent in test to whoever manages agents", async () => {
+      await connected("Main");
+      const { person: personId } = await holder();
+      const handle = `calc${(joined += 1)}`;
+      const { id: agentId } = await agents.create(owner, {
+        handle,
+        name: handle,
+        testing: true,
+      });
+      await computers.setAccess(owner, { agentId, allowed: true });
+      await expect(
+        outcome(computers.open({ agentId, personId }))
+      ).resolves.toBe("not-allowed");
+      const open = await computers.open({ agentId, personId: owner });
+      open.close();
+    }, 60_000);
+
     it("ends what is running when the computer is removed", async () => {
       const { boxes, id } = await connected("Main");
       const agentId = await agent(true);
       const open = await computers.open({ agentId, personId: owner });
       const running = outcome(open.run(run("wait")));
+      await vi.waitFor(() => {
+        expect(boxes[0]?.busy).toBeTruthy();
+      });
       await computers.remove(owner, id);
       await expect(running).resolves.not.toBe("ok");
       await expect(outcome(open.run(run("hello")))).resolves.toBe(

@@ -39,7 +39,7 @@ O estado fica na memória do servidor. Um reinício encerra os ambientes, que j�
 
 Vem desligado. Para um agente usar o computador é preciso um executor conectado, a escolha daquele agente por um administrador e a permissão `use_computers` de quem pediu. Nenhum membro a tem de início.
 
-O servidor confere tudo na mesma transação que entrega cada passo, e a cada 5 segundos enquanto o passo roda. Um "não" encerra o ambiente. O histórico diz quem usou qual computador e quando, nunca o que rodou.
+O servidor confere tudo na mesma transação que entrega cada passo, e a cada 5 segundos enquanto o ambiente está aberto, também entre um passo e outro. Um "não" encerra o ambiente. O histórico diz quem usou qual computador e quando, nunca o que rodou.
 
 ## Dentro da caixa
 

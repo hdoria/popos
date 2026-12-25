@@ -76,6 +76,10 @@ export class RunnerLine {
     return this.link === link;
   }
 
+  holds(env: string): boolean {
+    return this.held.has(env);
+  }
+
   // Boxes that could take one more environment, as far as is known here.
   free(kind: BoxKind): number {
     const open = [...this.held.values()].filter((h) => h.kind === kind);

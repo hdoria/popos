@@ -1,8 +1,10 @@
 // A computer open for an agent (computers.ts, docs/adr/0016). Every step asks
 // again, in the transaction that hands it to the runner and under the lock a
-// change of who may do what waits for, whether it may go on. While one is under
-// way that is asked again every few seconds, and a no ends the computer. What
-// is run and what comes back is never kept or logged here.
+// change of who may do what waits for, whether it may go on. While it is open
+// that is asked again every few seconds, between steps too, and a no ends it.
+// What is run and what comes back is never kept or logged here.
+import { setTimeout } from "node:timers/promises";
+
 import { eq } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
@@ -34,6 +36,9 @@ export class Computer {
   private readonly pool: Pool;
   private readonly runner: string;
   private readonly runners: Runners;
+  // The checks above, from the first step on.
+  private asking: Promise<void> | undefined;
+  private refused = false;
 
   constructor(o: {
     env: string;
@@ -118,25 +123,31 @@ export class Computer {
       this.close();
       throw error;
     });
-    let ended = false;
-    const check = still(this.pool, async (c) => await this.allowed(c));
-    const watch = setInterval(() => {
-      void (async () => {
-        if (!(await check())) {
-          ended = true;
-          this.close();
-        }
-      })();
-    }, WATCH_MS);
+    this.asking ??= this.keepAsking();
     try {
       return await answer;
     } catch (error) {
-      if (ended) {
+      if (this.refused) {
         refuse("not-allowed");
       }
       throw error;
-    } finally {
-      clearInterval(watch);
+    }
+  }
+
+  // Until it is closed, here, by its runner or at its time.
+  private async keepAsking(): Promise<void> {
+    const check = still(this.pool, async (c) => await this.allowed(c));
+    const line = this.runners.line(this.runner);
+    await setTimeout(WATCH_MS, undefined, { ref: false });
+    while (line.holds(this.env)) {
+      // oxlint-disable-next-line no-await-in-loop -- one check after the other
+      if (!(await check())) {
+        this.refused = true;
+        this.close();
+        return;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await setTimeout(WATCH_MS, undefined, { ref: false });
     }
   }
 }

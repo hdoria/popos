@@ -87,7 +87,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 
 ## Who may use it
 
-An agent uses a computer only while all of these hold: a runner is connected, an administrator turned it on for that agent, the person who asked has the permission and may see the agent, and agents aren't paused. The server checks all of it in the transaction that hands each step to the runner, and again every 5 seconds while a step runs. When one stops being true, the environment ends with everything in it.
+An agent uses a computer only while all of these hold: a runner is connected, an administrator turned it on for that agent, the person who asked has the permission and may see the agent, and agents aren't paused. The server checks all of it in the transaction that hands each step to the runner, and again every 5 seconds while the environment is open, between steps too. When one stops being true, the environment ends with everything in it.
 
 The [history](postgres-administration.md) records who connected and removed a runner, who changed an agent's access, and each time an agent used one. It never records what was run.
 

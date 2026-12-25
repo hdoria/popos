@@ -78,6 +78,11 @@ export class FakeBox implements AnyBox {
     await setTimeout(0);
   }
 
+  // A command that goes on until the box ends is under way.
+  get busy(): boolean {
+    return this.ended.size > 0;
+  }
+
   // "wait" goes on until the box ends.
   async run(env: string, { command }: { command: string }): Promise<Ran> {
     this.mine(env);
