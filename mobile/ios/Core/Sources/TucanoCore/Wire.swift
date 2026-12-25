@@ -54,6 +54,8 @@ public enum Incoming: Sendable {
 /// The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as .other.
 public enum Event: Sendable {
     case message(Message)
+    case messageChanged(Message) // one already here: edited, or taken back by whoever wrote it
+    case threadSummary(root: String, text: String, at: Double)
     case delta(id: String, text: String) // appended to a reply while it's being written
     case agent(Agent)
     case conversation(Conversation)
@@ -62,6 +64,7 @@ public enum Event: Sendable {
     case approval(Approval)
     case routine(Routine)
     case routineRemoved(String)
+    case routinesChanged // the list has to be read again
     case memory(Memory)
     case memoryRemoved(String)
     case connector(Connector)
@@ -72,8 +75,11 @@ public enum Event: Sendable {
     case browser(BrowserView)
     case skillRemoved(String)
     case settings(Settings)
+    case workspacePicture(String?) // the company's; nil: taken off
     case wiki
+    case docs // a document changed: what waits for a yes may have
     case people([Person], former: [Person]) // someone joined, left or changed their name
+    case personPicture(String, String?) // the person, and their picture; nil: taken off
     case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
     case asks([Ask]) // the work handed down the tree, as this person sees it now
     case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
@@ -86,6 +92,10 @@ public enum Event: Sendable {
         func field<T: Decodable>(_ name: String, _ t: T.Type) -> T? { o[name].flatMap { try? $0.decode(t) } }
         switch type {
         case "message": return field("message", Message.self).map(Event.message)
+        case "message_changed": return field("message", Message.self).map(Event.messageChanged)
+        case "thread_summary":
+            guard case .object(let summary)? = o["summary"], case .number(let at)? = summary["at"] else { return nil }
+            return .threadSummary(root: o["rootId"]?.plain ?? "", text: summary["text"]?.plain ?? "", at: at)
         case "delta": return .delta(id: o["id"]?.plain ?? "", text: o["text"]?.plain ?? "")
         case "agent": return field("agent", Agent.self).map(Event.agent)
         case "conversation": return field("conversation", Conversation.self).map(Event.conversation)
@@ -94,6 +104,7 @@ public enum Event: Sendable {
         case "approval": return field("approval", Approval.self).map(Event.approval)
         case "routine": return field("routine", Routine.self).map(Event.routine)
         case "routine_removed": return .routineRemoved(o["id"]?.plain ?? "")
+        case "routines_changed": return .routinesChanged
         case "memory": return field("memory", Memory.self).map(Event.memory)
         case "memory_removed": return .memoryRemoved(o["id"]?.plain ?? "")
         case "connector": return field("connector", Connector.self).map(Event.connector)
@@ -104,8 +115,11 @@ public enum Event: Sendable {
         case "browser": return field("view", BrowserView.self).map(Event.browser)
         case "skill_removed": return .skillRemoved(o["id"]?.plain ?? "")
         case "settings": return field("settings", Settings.self).map(Event.settings)
+        case "workspace_picture": return .workspacePicture(field("picture", String.self))
         case "wiki": return .wiki
+        case "docs": return .docs
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
+        case "person_picture": return .personPicture(o["id"]?.plain ?? "", field("picture", String.self))
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }

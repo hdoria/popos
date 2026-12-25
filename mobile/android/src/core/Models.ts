@@ -438,6 +438,10 @@ export class Conversation {
   readonly answers: string | null
   readonly lead: string | null
   readonly archived: boolean
+  /** Between two people and no one else. */
+  readonly pair: boolean
+  /** The only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike). */
+  readonly people: JSON | null
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -452,6 +456,8 @@ export class Conversation {
     this.answers = f.answers ?? null
     this.lead = f.lead ?? null
     this.archived = f.archived ?? false
+    this.pair = f.pair ?? false
+    this.people = f.people ?? null
   }
 
   get isChannel(): boolean {
@@ -461,6 +467,14 @@ export class Conversation {
   /** The same agents may answer here: a reply that could be asked again still can. */
   answersLike(other: Conversation): boolean {
     return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
+  }
+
+  /** The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same. */
+  audienceLike(other: Conversation): boolean {
+    return (
+      this.kind === other.kind && this.name === other.name && this.owner === other.owner && this.archived === other.archived &&
+      this.pair === other.pair && this.createdBy === other.createdBy && deepEqual(this.members, other.members) && deepEqual(this.people, other.people)
+    )
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -486,6 +500,8 @@ export class Conversation {
       answers: c.str('answers'),
       lead: c.str('lead'),
       archived: c.bool('archived', false),
+      pair: c.bool('pair', false),
+      people: c.maybe('people', Decodable.json),
     })
   }
 
@@ -857,6 +873,10 @@ export class Message {
   readonly id: string
   /** On a thread's first message: what the thread covered. */
   readonly threadSummary: string | null
+  /** When that summary was written: what a change of it sends back (Summaries.ts). 0: none yet. */
+  readonly threadSummaryAt: number
+  /** Whoever wrote it took it back: only its place in the conversation is left. */
+  readonly deleted: boolean
   readonly conversationId: string
   readonly author: Author
   readonly text: string
@@ -867,6 +887,8 @@ export class Message {
   constructor(f: MessageInit) {
     this.id = f.id
     this.threadSummary = f.threadSummary ?? null
+    this.threadSummaryAt = f.threadSummaryAt ?? 0
+    this.deleted = f.deleted ?? false
     this.conversationId = f.conversationId ?? ''
     this.author = f.author ?? Author.System
     this.text = f.text ?? ''
@@ -889,12 +911,17 @@ export class Message {
 
   static decode(json: JSON): Message {
     const c = keyed(json)
+    const summary = obj(c.maybe('threadSummary', Decodable.json))
+    const deleted = c.dbl('deletedAt') !== null
     return new Message({
       id: c.need('id', Decodable.string),
-      threadSummary: plain(at(obj(c.maybe('threadSummary', Decodable.json)), 'text')) ?? null,
+      threadSummary: plain(at(summary, 'text')) ?? null,
+      threadSummaryAt: num(at(summary, 'at')) ?? 0,
+      deleted,
       conversationId: c.str('conversationId', ''),
       author: c.value('author', Author.System, Author),
-      text: c.str('text', ''),
+      // It comes without words: every place that shows a message says so.
+      text: deleted ? L.t('Mensagem apagada') : c.str('text', ''),
       at: c.dbl('at', 0),
       run: c.maybe('run', Run),
       threadId: c.str('threadId'),
@@ -1542,6 +1569,16 @@ export class Settings {
     return num(at(this.raw, 'defaultLimit')) ?? 20_000_000
   }
 
+  /** The company's picture, a data URL. */
+  get workspacePicture(): string | null {
+    return str(at(this.raw, 'workspacePicture')) ?? null
+  }
+
+  withPicture(picture: string | null): Settings {
+    const { workspacePicture: _, ...raw } = this.raw
+    return this.copy({ raw: picture === null ? raw : { ...raw, workspacePicture: picture } })
+  }
+
   copy(p: Partial<SettingsInit> = {}): Settings {
     return new Settings({ ...this, ...p })
   }
@@ -1677,6 +1714,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A data URL. */
+  readonly picture: string | null
 
   constructor(f: PersonInit) {
     this.id = f.id
@@ -1687,6 +1726,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.picture = f.picture ?? null
   }
 
   get isAdmin(): boolean {
@@ -1740,6 +1780,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      picture: c.str('picture'),
     })
   }
 

@@ -127,8 +127,10 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var answers: String? // who answers a message that names no agent: lead | auto
     public var lead: String?
     public var archived: Bool
+    public var pair: Bool // between two people and no one else
+    public var people: JSON? // the only ones who read a closed channel, and since when, as they came: only to tell a change (audienceLike)
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived, pair, people }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -143,6 +145,8 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         answers = c.maybe(.answers)
         lead = c.maybe(.lead)
         archived = c.value(.archived, false)
+        pair = c.value(.pair, false)
+        people = c.maybe(.people)
     }
 
     public var isChannel: Bool { kind == "channel" }
@@ -150,6 +154,12 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     /// The same agents may answer here: a reply that could be asked again still can.
     public func answersLike(_ other: Conversation) -> Bool {
         members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
+
+    /// The same people read it, by the page's rule (store.ts conversationAudienceChanged): what they see of it is the same.
+    public func audienceLike(_ other: Conversation) -> Bool {
+        kind == other.kind && name == other.name && owner == other.owner && archived == other.archived
+            && pair == other.pair && createdBy == other.createdBy && members == other.members && people == other.people
     }
 }
 
@@ -328,6 +338,8 @@ public struct Run: Decodable, Hashable, Sendable {
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadSummary: String? // on a thread's first message: what the thread covered
+    public var threadSummaryAt: Double = 0 // when that was written: what a change of it sends back (Summaries.swift); 0: none yet
+    public var deleted: Bool // whoever wrote it took it back: only its place in the conversation is left
     public var conversationId: String
     public var author: Author
     public var text: String
@@ -335,14 +347,19 @@ public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public var run: Run?
     public var threadId: String?
 
-    enum K: String, CodingKey { case id, conversationId, author, text, at, run, threadId, threadSummary }
+    enum K: String, CodingKey { case id, conversationId, author, text, at, run, threadId, threadSummary, deletedAt }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
-        if case .object(let t)? = c.maybe(.threadSummary) as JSON? { threadSummary = t["text"]?.plain }
+        if case .object(let t)? = c.maybe(.threadSummary) as JSON? {
+            threadSummary = t["text"]?.plain
+            if case .number(let at)? = t["at"] { threadSummaryAt = at }
+        }
+        deleted = c.maybe(.deletedAt) as Double? != nil
         conversationId = c.value(.conversationId, "")
         author = c.value(.author, .system)
-        text = c.value(.text, "")
+        // It comes without words: every place that shows a message says so.
+        text = deleted ? String(localized: "Mensagem apagada", bundle: .main) : c.value(.text, "")
         at = c.value(.at, 0)
         run = c.maybe(.run)
         threadId = c.maybe(.threadId)
@@ -665,6 +682,12 @@ public struct Settings: Decodable, Hashable, Sendable {
         theme = c.value(.theme, "system")
     }
     public init() { workspaceName = ""; theme = "system" }
+
+    /// The company's picture, a data URL.
+    public var workspacePicture: String? {
+        get { if case .string(let s)? = raw["workspacePicture"] { s } else { nil } }
+        set { raw["workspacePicture"] = newValue.map(JSON.string) }
+    }
 }
 
 public struct Snapshot: Decodable, Sendable {
@@ -738,8 +761,9 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     public var delegateUntil: Double? // …until then
     public var seenAt: Double?
     public var devices: Int?
+    public var picture: String? // a data URL
 
-    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices }
+    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, picture }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -750,6 +774,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
         delegateUntil = c.maybe(.delegateUntil)
         seenAt = c.maybe(.seenAt)
         devices = c.maybe(.devices)
+        picture = c.maybe(.picture)
     }
 
     public init(id: String, name: String, role: String = "member") {

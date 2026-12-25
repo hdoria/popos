@@ -18,6 +18,7 @@ import {
   listOf,
   Memory as MemoryModel,
   Message as MessageModel,
+  num,
   obj,
   parseJSON,
   Person,
@@ -25,6 +26,7 @@ import {
   Routine as RoutineModel,
   Settings as SettingsModel,
   Skill as SkillModel,
+  str,
 } from './Models'
 import { isSpaceSeparator } from './Markdown'
 import { AgentReply } from './Replies'
@@ -135,6 +137,9 @@ export const Incoming = {
 /** The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as `other`. */
 export type Event =
   | { readonly kind: 'message'; readonly message: MessageModel }
+  /** One already here changed: edited, or taken back by whoever wrote it. */
+  | { readonly kind: 'messageChanged'; readonly message: MessageModel }
+  | { readonly kind: 'threadSummary'; readonly rootId: string; readonly text: string; readonly at: number }
   /** Appended to a reply while it's being written. */
   | { readonly kind: 'delta'; readonly id: string; readonly text: string }
   | { readonly kind: 'agent'; readonly agent: AgentModel }
@@ -144,6 +149,8 @@ export type Event =
   | { readonly kind: 'approval'; readonly approval: ApprovalModel }
   | { readonly kind: 'routine'; readonly routine: RoutineModel }
   | { readonly kind: 'routineRemoved'; readonly id: string }
+  /** They changed, and the list has to be read again. */
+  | { readonly kind: 'routinesChanged' }
   | { readonly kind: 'memory'; readonly memory: MemoryModel }
   | { readonly kind: 'memoryRemoved'; readonly id: string }
   | { readonly kind: 'connector'; readonly connector: ConnectorModel }
@@ -154,10 +161,14 @@ export type Event =
   | { readonly kind: 'browser'; readonly view: BrowserView }
   | { readonly kind: 'skillRemoved'; readonly id: string }
   | { readonly kind: 'settings'; readonly settings: SettingsModel }
+  /** The company's picture; null: taken off. */
+  | { readonly kind: 'workspacePicture'; readonly picture: string | null }
   | { readonly kind: 'wiki' }
+  /** A document changed: what waits for a yes may have. */
+  | { readonly kind: 'docs' }
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
-  /** What waits on this person changed. */
+  | { readonly kind: 'personPicture'; readonly id: string; readonly picture: string | null }
   /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
@@ -193,6 +204,15 @@ export const Event = {
         const message = field('message', MessageModel)
         return message === null ? null : { kind: 'message', message }
       }
+      case 'message_changed': {
+        const message = field('message', MessageModel)
+        return message === null ? null : { kind: 'messageChanged', message }
+      }
+      case 'thread_summary': {
+        const summary = obj(at(o, 'summary'))
+        const written = num(at(summary, 'at'))
+        return written === undefined ? null : { kind: 'threadSummary', rootId: plain(at(o, 'rootId')) ?? '', text: plain(at(summary, 'text')) ?? '', at: written }
+      }
       case 'delta':
         return { kind: 'delta', id: id(), text: plain(at(o, 'text')) ?? '' }
       case 'agent': {
@@ -217,6 +237,8 @@ export const Event = {
       }
       case 'routine_removed':
         return { kind: 'routineRemoved', id: id() }
+      case 'routines_changed':
+        return { kind: 'routinesChanged' }
       case 'memory': {
         const memory = field('memory', MemoryModel)
         return memory === null ? null : { kind: 'memory', memory }
@@ -251,10 +273,16 @@ export const Event = {
         const settings = field('settings', SettingsModel)
         return settings === null ? null : { kind: 'settings', settings }
       }
+      case 'workspace_picture':
+        return { kind: 'workspacePicture', picture: str(at(o, 'picture')) ?? null }
       case 'wiki':
         return { kind: 'wiki' }
+      case 'docs':
+        return { kind: 'docs' }
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
+      case 'person_picture':
+        return { kind: 'personPicture', id: id(), picture: str(at(o, 'picture')) ?? null }
       case 'inbox':
         return { kind: 'inbox', inbox: field('inbox', InboxModel) }
       case 'delegations':
