@@ -27755,9 +27755,6 @@
     "no-void": {
       "count": 17
     },
-    "prefer-named-capture-group": {
-      "count": 1
-    },
     "promise/always-return": {
       "count": 1
     },
@@ -27768,7 +27765,7 @@
       "count": 3
     },
     "require-unicode-regexp": {
-      "count": 4
+      "count": 3
     },
     "typescript/dot-notation": {
       "count": 9
@@ -28774,13 +28771,13 @@
       "count": 4
     },
     "prefer-named-capture-group": {
-      "count": 6
+      "count": 5
     },
     "promise/always-return": {
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 7
+      "count": 6
     },
     "typescript/consistent-return": {
       "count": 1

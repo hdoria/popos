@@ -96,6 +96,8 @@ async function outcome(server: Started): Promise<'listening' | number | null> {
 
 const DAY = 86_400_000
 const KEY = /p_[\w-]{43}/
+const inFolderCookie = (key: string): string => `tucano-folder=${key}; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=31536000; Secure`
+const noRootCookie = (path: string): string => `tucano=; HttpOnly; SameSite=Lax; Path=${path}; Max-Age=0; Secure`
 const at = (server: Started, path: string): string => `http://127.0.0.1:${server.port}${path}`
 const withKey = (key: string): Record<string, string> => ({ cookie: `tucano=${key}` })
 const keyFile = (dir: string): string => join(dir, 'owner.key')
@@ -104,6 +106,16 @@ const keyFile = (dir: string): string => join(dir, 'owner.key')
 async function session(server: Started, key: string): Promise<{ status: number; person?: Pick<Person, 'id' | 'name' | 'role'> }> {
   const r = await fetch(at(server, '/session'), { headers: withKey(key) })
   return r.status === 200 ? { status: 200, person: ((await r.json()) as { person: Pick<Person, 'id' | 'name' | 'role'> }).person } : { status: r.status }
+}
+
+// A browser behind a proxy with HTTPS, with these cookies.
+const open = async (server: Started, path: string, cookie: string): Promise<Response> => {
+  const answer = await fetch(at(server, path), { headers: { cookie, 'x-forwarded-proto': 'https' } })
+  return answer
+}
+const opens = async (server: Started, cookie: string): Promise<number> => {
+  const { status } = await open(server, '/session', cookie)
+  return status
 }
 
 // The answer a removed person's browser gets: the no-access page, never the unauthorized text.
@@ -590,6 +602,57 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       await Promise.all([pool.end(), betaPool.end(), admin.end()])
     }
   }, 600_000)
+
+  it('moved into a folder of its address, changes the key of a browser that is in, without signing it out', async () => {
+    const dir = dataDir(alpha.secrets.serverKey)
+    // At the root nothing is changed.
+    const atRoot = await listening(dir, settingsOf(alpha))
+    const pair = await run(dir, settingsOf(alpha), ['pair'])
+    const code = /\?code=(?<code>[\w-]+)/u.exec(pair.out)?.groups?.code
+    const paired = await fetch(at(atRoot, '/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Moving browser', platform: 'web' }) })
+    const [old = ''] = KEY.exec(await paired.text()) ?? []
+    expect(old).not.toBe('')
+    const before = await open(atRoot, '/', `tucano=${old}`)
+    expect(before.status).toBe(200)
+    expect(before.headers.get('set-cookie')).toBeNull()
+    await atRoot.stop()
+
+    const server = await listening(dir, { ...settingsOf(alpha), TUCANO_URL: 'https://acme.example/os' })
+    const page = await open(server, '/', `tucano=${old}`)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('cache-control')).toBe('no-store')
+    expect(page.headers.getSetCookie()).toStrictEqual([`tucano-moving=${old}; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=31536000; Secure`, noRootCookie('/os/')])
+
+    // It still comes under the root's name, so it is there: the browser gets a new one, and both open for now.
+    const bridge = await open(server, '/tucano-web.js', `tucano-moving=${old}; tucano=${old}`)
+    expect(bridge.status).toBe(200)
+    const [passed, given = ''] = bridge.headers.getSetCookie()
+    expect(passed).toBe('tucano-moving=; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=0; Secure')
+    const [key = ''] = KEY.exec(given) ?? []
+    expect(given).toBe(inFolderCookie(key))
+    expect(key).not.toBe(old)
+    const inFolder = `tucano-folder=${key}`
+    await expect(opens(server, `tucano=${old}`)).resolves.toBe(200)
+    await expect(opens(server, inFolder)).resolves.toBe(200)
+
+    const line = new AbortController()
+    const events = await fetch(at(server, '/events'), { headers: { cookie: `${inFolder}; tucano=${old}`, 'x-forwarded-proto': 'https' }, signal: line.signal })
+    expect(events.status).toBe(200)
+    expect(events.headers.get('content-type')).toBe('text/event-stream')
+    expect(events.headers.getSetCookie()).toStrictEqual([noRootCookie('/os/'), noRootCookie('/')])
+    line.abort()
+    await expect(opens(server, `tucano=${old}`)).resolves.toBe(401)
+    await expect(opens(server, inFolder)).resolves.toBe(200)
+    const again = await open(server, '/', inFolder)
+    expect(again.headers.get('set-cookie')).toBeNull()
+    expect(again.headers.get('cache-control')).toBe('no-cache')
+    await server.stop()
+
+    // A folder without https:// is no root: the server says so and doesn't start.
+    const refused = await start(dir, { ...settingsOf(alpha), TUCANO_URL: 'acme.example/os' })
+    expect(refused.result).toBe(1)
+    expect(refused.server.output()).toContain('TUCANO_URL: acme.example/os has a folder')
+  }, 300_000)
 
   it('stops on database loss and accepts the same device after a supervised restart', async () => {
     const admin = new pg.Pool(connection(alpha, 'admin'))

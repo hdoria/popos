@@ -95,6 +95,11 @@ const worker = {
   register: vi.fn<(path: string) => Promise<typeof registration>>(async () => {
     await Promise.resolve();
     registered = true;
+    if (registration.scope !== HERE) {
+      // One of its own, beside the root's, which keeps what it had.
+      registration.scope = HERE;
+      subscription = null;
+    }
     return registration;
   }),
 };
@@ -330,11 +335,33 @@ describe("on opening the app", () => {
     await refreshPush();
     expect(unsubscribed).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
+    expect(worker.register).not.toHaveBeenCalled();
     kept = "mine";
     await show();
     await choose(OFF);
-    expect(set).toHaveBeenCalledExactlyOnceWith({ level: "off" });
+    expect(set).toHaveBeenLastCalledWith({ level: "off" });
+    expect(unsubscribed).toHaveBeenCalledExactlyOnceWith(serial);
+    expect(serial).not.toBe(93);
+  });
+
+  // The server moved from the root into this folder: what it sends would wake the worker of whatever is there now.
+  it("takes its notices from the root's worker to its own once the server moved into a folder", async () => {
+    permission = "granted";
+    registered = true;
+    registration.scope = "https://acme.example/";
+    subscription = { key: KEY, serial: 94 };
+    kept = "mine";
+    await refreshPush();
+    expect(ask).not.toHaveBeenCalled();
     expect(unsubscribed).not.toHaveBeenCalled();
+    expect(worker.register).toHaveBeenCalledExactlyOnceWith("./sw.js");
+    expect(set).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        endpoint: `https://push.example/${serial}`,
+        level: "mine",
+      })
+    );
+    expect(serial).not.toBe(94);
   });
 
   it("tells the server the address the browser has now", async () => {

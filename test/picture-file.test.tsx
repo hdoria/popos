@@ -7,7 +7,10 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "../src/shared/lang";
-import { isPersonPicture } from "../src/shared/person-picture";
+import {
+  isPersonPicture,
+  PERSON_PICTURE_MAX_CHARS,
+} from "../src/shared/person-picture";
 import type { Agent } from "../src/shared/types";
 import {
   isWorkspacePicture,
@@ -28,8 +31,9 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
   mountAvatar: () => ({ destroy: () => {}, update: () => {} }),
 }));
 
-// A workspace takes less than a person or an agent, and the square is the same for the three.
-const TOO_LONG = PICTURE_MAX_CHARS;
+const TOO_LONG = PERSON_PICTURE_MAX_CHARS;
+// A workspace takes less than a person or an agent.
+const TOO_LONG_FOR_WORKSPACE = PICTURE_MAX_CHARS;
 const SHORT = 6000;
 const written = (type: string, chars: number): string =>
   `data:${type};base64,${"A".repeat(chars)}`;
@@ -114,6 +118,20 @@ describe("a picked picture", () => {
       "#ffffff destination-over 0 0 128 128",
       "image/jpeg 0.85",
     ]);
+  });
+
+  it("is cut to what the place it goes to takes: only a workspace turns this one into a JPEG", async () => {
+    write = (type) =>
+      type === "image/jpeg"
+        ? written(type, SHORT)
+        : written(type, TOO_LONG_FOR_WORKSPACE);
+    const mine = await squarePicture(photo);
+    expect(mine).toMatch(/^data:image\/webp;/u);
+    expect(isPersonPicture(mine)).toBeTruthy();
+    expect(isWorkspacePicture(mine)).toBeFalsy();
+    const workspace = await squarePicture(photo, PICTURE_MAX_CHARS);
+    expect(workspace).toMatch(/^data:image\/jpeg;/u);
+    expect(isWorkspacePicture(workspace)).toBeTruthy();
   });
 
   it("loses quality only until it fits", async () => {

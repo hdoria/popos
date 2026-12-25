@@ -1,13 +1,9 @@
 import { L } from '../../shared/lang'
-import { isPersonPicture } from '../../shared/person-picture'
-import { isWorkspacePicture } from '../../shared/workspace-picture'
+import { isPersonPicture, PERSON_PICTURE_MAX_CHARS } from '../../shared/person-picture'
 
 const SIDE = 128
 const QUALITY = 0.85
 const LOWER_QUALITIES = [0.7, 0.5, 0.3]
-
-// The same square goes to a person, an agent or a workspace, so it meets the shortest of their limits.
-const fits = (picture: string): boolean => isPersonPicture(picture) && isWorkspacePicture(picture)
 
 // The picture opened, and no way of writing it was short enough. Its message is for the person.
 export class PictureWontFitError extends Error {
@@ -15,8 +11,10 @@ export class PictureWontFitError extends Error {
 }
 
 // A picked photo as a square of 128 px, cut from its middle: enough for any place a face shows, and
-// small enough to travel with every snapshot (an agent's picture, a person's).
-export async function squarePicture(file: File): Promise<string> {
+// small enough to travel with every snapshot (an agent's picture, a person's). `maxChars`: what the place it
+// goes to takes, when that is less than a person or an agent.
+export async function squarePicture(file: File, maxChars = PERSON_PICTURE_MAX_CHARS): Promise<string> {
+  const fits = (picture: string): boolean => picture.length <= maxChars && isPersonPicture(picture)
   const image = await createImageBitmap(file)
   const side = Math.min(image.width, image.height)
   const canvas = document.createElement('canvas')
