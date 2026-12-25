@@ -91,6 +91,22 @@ then is the invite spent.
 4. The key becomes the `tucano` cookie (`httpOnly`, `sameSite: lax`, `secure` on https) in the server's own partition
    `persist:server-<id>`. It never appears in an address or in a log.
 
+## Connecting a service
+
+A [service's sign-in page](postgres-connectors.md#connect-a-service) opens in the system's browser, where the person's
+passwords are. That browser may not be signed in to the server, and this app is. The page it comes back to then has a
+`popos://sign-in-return?url=<origin>&state=<state>&code=<code>` link (`src/shared/sign-in-return.ts`).
+
+1. `parseSignInReturn` reads the link strictly. Any web page can have the system open one.
+2. The app looks for a server it already has at exactly that address. Without one, it sends nothing and says so.
+3. `finishSignIn` (`src/main/finish-sign-in.ts`) asks that server for `/connectors/callback` with this computer's key.
+   The server takes the state once, and only from the person who started.
+4. Once the server confirms, its page comes on screen with the new connector. When it refuses, or its answer settles
+   nothing, the app shows a dialog and leaves the screen as it was.
+
+The link gives access to nothing by itself. Another program that got it has no key, and the code works only with what
+the server kept when the sign-in started. An app from before this link says that it isn't a connection link: update it.
+
 ## Isolation
 
 - The connection page reaches main through six calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
@@ -137,6 +153,9 @@ then is the invite spent.
 - `test/door.test.ts` runs the way in against a stand-in server, and `test/desktop-door-page.test.ts` its page.
 - `test/postgres-email-desktop.test.ts` drives the built app against the built server, PostgreSQL and a stand-in SMTP
   server: by email, by an invite's link and signing in again. It needs a screen, so CI skips it.
+- `test/sign-in-return.test.ts` checks the link of a service's sign-in and what the app does with one.
+- `test/postgres-connector-desktop.test.ts` connects a service from the built app, through a browser no one is signed
+  in on. It needs a screen, so CI skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs

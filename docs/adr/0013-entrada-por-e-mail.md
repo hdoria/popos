@@ -14,7 +14,7 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **Quem entra por link só cancela o que o autor do link poderia cancelar.** Abrir um link não prova o endereço. Se cancelasse tudo, um membro que pode convidar faria outro convite para o mesmo endereço, abriria o próprio link e derrubaria o convite de administrador feito pelo dono. Esse convite continua aberto até alguém provar o endereço ou o dono cancelar.
 - **O servidor só conhece o endereço confirmado agora.** Se a pessoa entrou por link e nunca confirmou o e-mail, um convite aberto para ele, feito antes ou depois, continua valendo quando ela é removida. O mesmo vale para o endereço antigo de quem trocou de e-mail: um convite feito para ele depois da troca não é cancelado. Nos dois casos ela pode voltar por esse convite, no papel que ele der. Aceitamos esse risco. **Ao remover alguém, confira os convites abertos e cancele os que forem para um endereço dessa pessoa.**
 - **Um endereço, uma pessoa.** Ele é guardado em minúsculas e só com caracteres ASCII, para que duas letras parecidas não virem a mesma conta. Pontos e sufixos (`ana+x@`) não são mexidos, porque cada provedor os trata de um jeito.
-- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Um aparelho que estava fechado, ou que ainda não tinha aberto esta versão, avisa quando abrir. Quem fez a mudança e quem entrou depois dela não recebem aviso. Confirmar de novo o mesmo endereço não é troca: a data continua a mesma, e ninguém é avisado. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
+- **Na primeira vez e na troca, os outros aparelhos da pessoa mostram um aviso** até alguém responder. Um aparelho que estava fechado, ou que ainda não tinha aberto esta versão, avisa quando abrir. Quem fez a mudança e quem entrou depois dela não recebem aviso, nem em outra aba do mesmo navegador, nem quando a rede perde a resposta do código: o navegador guarda o endereço que a pessoa pediu nele e o prazo do código que ela digitou, até saber que valeu. Entre uma mudança e a leitura dela, o aviso que já estava na tela continua, sem dizer o endereço. Confirmar de novo o mesmo endereço não é troca: a data continua a mesma, e ninguém é avisado. Na troca, o endereço antigo também recebe um e-mail, que não diz qual é o novo.
 - **O histórico da equipe registra que a pessoa confirmou ou trocou o e-mail, sem o endereço.**
 - Suspender uma conta mantém o e-mail dela reservado. Remover libera. Restaurar uma cópia apaga todos, porque a cópia pode ter um endereço que a pessoa já trocou por ter perdido a caixa.
 
@@ -50,7 +50,13 @@ Quem clica duas vezes, ou segura Enter numa rede lenta, manda o mesmo formulári
 
 Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. A diferença é que os dois ficam com a mesma chave, e **Seus aparelhos** mostra um só: desconectá-lo tira os dois. Em `https`, outro site não consegue plantar esse cookie.
 
-O código de quem ainda vai aceitar um convite ficou de fora: ele troca o segredo do pedido por outro, e quem o envia duas vezes ainda pode precisar pedir um novo.
+**O código de quem ainda vai aceitar um convite segue a mesma regra.** Ele não abre nada: prova o endereço e leva à página do nome, sob um segredo novo. O mesmo código, com o mesmo segredo e até 10 segundos depois, leva à mesma página.
+
+- **O segredo novo sai do segredo do pedido e do código**, por HMAC com a chave do servidor, como as chaves. Quem só plantou o segredo do pedido não chega a ele: vê o passo do código, nunca o convite. Quem também leu o código poderia chegar, nesses 10 segundos, como na chave.
+- **O pedido e a prova são duas linhas.** Um código errado, ou o fim dos 10 segundos, acaba com o pedido. A prova de quem acertou continua, com os 30 minutos que tem para dizer o nome, e não guarda nada do código.
+- **Os 30 minutos contam da hora em que o código foi aceito**, pelo relógio de então. Se ele foi atrasado desde o pedido, a pessoa chega ao nome do mesmo jeito.
+
+**A página recarregada antes da resposta mostra de novo o passo do código**, enquanto ele ainda pode ser repetido. O mesmo código leva a pessoa aonde a resposta perdida levaria, no mesmo aparelho. Só o segredo não basta: a página não entra sozinha, porque quem o plantou também poderia recarregar. Depois dos 10 segundos, ou recarregada depois que o nome foi aceito, ela volta ao e-mail. O aparelho da resposta perdida fica em **Seus aparelhos**, sem uso, até a pessoa desconectá-lo.
 
 ## Não dizer quem tem conta
 
@@ -99,7 +105,7 @@ Quem fala com o servidor é o processo principal. A página só desenha o que el
 O convite aceito também é o que o app mostrou. O servidor escreve qual foi junto do segredo do pedido, no campo `flow`, que todo app devolve como veio. Por isso a regra vale para os apps já instalados, sem nada novo no banco:
 
 - **O app desta versão** recebe o outro convite, mostra com o aviso e espera outro sim.
-- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. Um app desta versão num servidor anterior a ela também não mostra o papel, que só o servidor sabe dizer. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
+- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. O convite aberto pelo link também diz o papel, no idioma que o app manda ao ler o convite; um app que não manda o idioma recebe só quem convidou. Um app desta versão num servidor anterior a ela também não mostra o papel, que só o servidor sabe dizer. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
 
 O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa do sistema e receber um sim. Um convite aberto assim ainda pede o nome antes de ser usado.
 

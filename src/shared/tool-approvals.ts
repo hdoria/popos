@@ -50,7 +50,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'run_code' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts
+  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' | 'run_code' | 'web_read' // src/shared/agent-questions.ts, agent-made-files.ts, agent-computer-tools.ts, agent-web-tools.ts
   description: string
   parameters: Record<string, unknown>
   strict: true
@@ -243,9 +243,10 @@ const SEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)\S/u
 // A text without what nobody sees in it.
 export const withoutHidden = (text: string): string => text.replaceAll(UNSEEN, '').replaceAll(JOINERS, '$<kept>')
 export const hasWords = (text: string): boolean => SEEN.test(text)
-// What is drawn in a text the agent didn't write: all but spaces and what nobody sees, a few of which are signs, such as
-// the end of a verse.
-const DRAWN = /[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]|(?![\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800])\S/u
+// Signs somebody sees among what Unicode counts as hidden, such as the end of a verse.
+const SIGN = String.raw`[\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]`
+// What is drawn in a text the agent didn't write: all but spaces and what nobody sees.
+const DRAWN = new RegExp(String.raw`${SIGN}|(?![\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800])\S`, 'u')
 export const isDrawn = (text: string): boolean => DRAWN.test(text)
 
 // A text as the agent sent it, tidied into the shape it will have, cut to its limit and with nothing hidden in it: the
@@ -267,14 +268,16 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
 // What leaves a place empty: every space, the place of an object that isn't there, a sign drawn as nothing, what Unicode
 // gives to no character or to private use, and what nobody sees. The agent's words have only the joiners and marks of the
 // last, but a page may have them all, and some take up room. As in core/postgres/agent-transfer-format.ts.
-const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}])`
+const EMPTY = String.raw`(?:(?!\n|${SIGN})[\s\p{Cn}\p{Co}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}])`
 const EMPTY_LINES = new RegExp(String.raw`\n(?:${EMPTY}*\n){2,}`, 'gu')
 const FIRST_LINES = new RegExp(String.raw`^(?:${EMPTY}*\n)+`, 'u')
 const GAP = new RegExp(`${EMPTY}{80,}`, 'gu')
 const ALL_EMPTY = new RegExp(String.raw`^(?:${EMPTY}|\n)*$`, 'u')
 // One line that looks empty at most between two others, and no gap that wraps into many: a page of them would leave what
-// comes after out of sight on the card. Spaces and tabs hang where their line ends, so a gap of them alone stays.
-export const inSight = (text: string): string => text.replaceAll(GAP, (gap) => (/^[ \t]+$/u.test(gap) ? gap : ' ')).replaceAll(EMPTY_LINES, '\n\n')
+// comes after out of sight on the card. Spaces and tabs hang where their line ends, so a gap of them alone stays, also
+// after the marks of a sign: a flag has six.
+const HANGING = /^\p{Grapheme_Extend}{0,6}[ \t]+$/u
+export const inSight = (text: string): string => text.replaceAll(GAP, (gap) => (HANGING.test(gap) ? gap : ' ')).replaceAll(EMPTY_LINES, '\n\n')
 
 const oneLine = (text: string): string => text.replaceAll(/[\p{Cc}\s]+/gu, ' ')
 const manyLines = (text: string): string => inSight(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' '))
@@ -320,9 +323,10 @@ function memoryOf({ text: what, ...more }: { text?: unknown }): MemoryProposal |
   return Object.keys(more).length > 0 || text === undefined || text === '' ? undefined : { args: { text }, tool: 'remember' }
 }
 
-// Markdown as the wiki would keep it: its spaces and tabs as written, and nothing in it that nobody sees.
-export const pageText = (text: string): string =>
-  inSight(withoutHidden(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, ''))).normalize('NFC')
+// Markdown with the breaks the wiki keeps, its spaces and tabs as written and no control characters.
+const written = (text: string): string => text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, '').normalize('NFC')
+// The same as the wiki would keep it, with nothing in it that nobody sees.
+export const pageText = (text: string): string => inSight(withoutHidden(written(text))).normalize('NFC')
 
 // A page without a title or without words, or longer than a call may write: no proposal. Nothing is cut.
 function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknown }): PageProposal | undefined {
@@ -335,18 +339,42 @@ function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknow
   return title !== '' && hasWords(body) && fits ? { args: { body, title }, tool: 'create_wiki_page' } : undefined
 }
 
-// The passage as the page has it, hidden characters and all, or it would not be found there. With nothing to see in what
-// takes its place, only its spaces stay. Not tied to any page yet.
+// Each character with what is put on it, seen or not: the marks of a flag, the form of an ideograph, an accent.
+const signsOf = (text: string): string[] => text.match(/.(?:\p{Grapheme_Extend}|\u200D)*/gsu) ?? []
+
+// What a text repeats of a passage, before and after what is its own. In whole signs: part of a flag is another one, and
+// what picks the form of a letter says nothing of the next.
+function repeated(text: string, passage: string): { head: string; own: string; tail: string } {
+  const now = signsOf(text)
+  const was = signsOf(passage)
+  const most = Math.min(now.length, was.length)
+  let head = 0
+  while (head < most && now[head] === was[head]) {
+    head += 1
+  }
+  let tail = 0
+  while (tail < most - head && now.at(-1 - tail) === was.at(-1 - tail)) {
+    tail += 1
+  }
+  const end = now.length - tail
+  return { head: now.slice(0, head).join(''), own: now.slice(head, end).join(''), tail: now.slice(end).join('') }
+}
+
+// The passage as the page has it, hidden characters and all, or it would not be found there. What takes its place keeps
+// them where it repeats the passage at either end, as if only what is between had been asked for: the rest is the agent's
+// own. With nothing to see in it, only its spaces stay. Not tied to any page yet.
 function pageEditOf({ new: after, old: before, page: what, ...more }: { new?: unknown; old?: unknown; page?: unknown }): PageEditProposal | undefined {
   if (Object.keys(more).length > 0 || typeof what !== 'string' || typeof before !== 'string' || typeof after !== 'string') {
     return undefined
   }
   const page = textOf(what, what.length + 1, oneLine) ?? ''
   const passage = before.replaceAll(/\r\n?/gu, '\n').normalize('NFC')
-  const fits = passage.length <= TOOL_LIMITS.pageText && after.length <= TOOL_LIMITS.pageText
-  const words = pageText(after)
-  const args = { after: ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }
-  return page !== '' && passage.trim() !== '' && fits ? { args, tool: 'edit_wiki_page' } : undefined
+  if (page === '' || passage.trim() === '' || passage.length > TOOL_LIMITS.pageText || after.length > TOOL_LIMITS.pageText) {
+    return undefined
+  }
+  const { head, own, tail } = repeated(written(after), written(passage))
+  const words = inSight(head + withoutHidden(own) + tail).normalize('NFC')
+  return { args: { after: ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }, tool: 'edit_wiki_page' }
 }
 
 const none = (v: unknown): boolean => v === undefined || v === null || v === '' || v === 'null'
@@ -457,8 +485,9 @@ export type ToolProposalView = {
   | { tool: 'remember'; text: string; channelName?: undefined; channelId?: undefined }
   // Exactly the routine that would run.
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
-  // call: the service's own name for the tool. arguments: exactly what it runs with, as text.
-  | { tool: 'service_propose'; service: string; call: string; arguments: string; channelName?: undefined; channelId?: undefined }
+  // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
+  // may have run on files sent there, for this answer or for another of the conversation.
+  | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; channelName?: undefined; channelId?: undefined }
 )
 
 // The rest were approved.
@@ -476,7 +505,7 @@ function statusAt(r: ProposalRow, now: number): ProposalStatus {
 // What it would do and, once done, the channel it made.
 function proposed(r: ProposalRow, done: boolean) {
   if (r.tool === 'service_propose') {
-    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}) }
+    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}), ...(r.args.ranCode ? { ranCode: r.args.ranCode } : {}) }
   }
   if (r.tool === 'remember') {
     return { text: r.args.text, tool: r.tool }

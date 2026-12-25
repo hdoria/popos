@@ -1,5 +1,5 @@
 # The agents' browser on a real Chromium: what a page can send behind the agent's back, and what is left of what a
-# person typed (docs/adr/0017). The other jobs have no Chromium, and these tests skip themselves there.
+# person typed (docs/adr/0017). These tests run only where AGENT_BROWSER_PROOF is set.
 name: Agent browser
 
 on:
@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 20
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      # Without Chromium they fail here instead of skipping.
       AGENT_BROWSER_PROOF: "1"
     steps:
       - uses: actions/checkout@v7

@@ -55,16 +55,16 @@ export function wikiNote(input: Params<'wikiAddNote'>): Contribution {
 
 // The worker also checks DNS answers, the allowed destinations and every redirect through safeFetch. Only the
 // address used for the request belongs in the team copy. Fragments can contain private state.
-function publicLink(value: unknown): URL {
-  const raw = textOf(value, 4000).trim()
-  if (!/^https?:\/\//i.test(raw) || /[\u0000-\u001f\u007f\\]/.test(raw)) return invalid()
+export function publicUrl(raw: string): URL | undefined {
+  if (!/^https?:\/\//i.test(raw) || /[\u0000-\u001f\u007f\\]/.test(raw)) return undefined
   const url = URL.parse(raw)
-  if (!url || url.username || url.password) return invalid()
+  if (!url || url.username || url.password) return undefined
   url.hash = ''
   const host = url.hostname.replace(/^\[|\]$/g, '')
-  if (url.href.length > 4000 || (isIP(host) && blockedAddress(host))) return invalid()
-  return url
+  return url.href.length > 4000 || (isIP(host) && blockedAddress(host)) ? undefined : url
 }
+
+const publicLink = (value: unknown): URL => publicUrl(textOf(value, 4000).trim()) ?? invalid()
 
 function readableFile(name: string, data: Buffer) {
   if (typeof name !== 'string' || name.length > 300 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(name)) return refuse(L('core.index.thatFileNameHasCharacters'))

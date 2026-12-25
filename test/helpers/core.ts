@@ -47,6 +47,8 @@ export async function bootCore(opts: { server?: boolean; seed?: boolean; prepare
   })
   process.env['TUCANO_DATA'] = dataDir
   process.env['TUCANO_FAKE_ENGINES'] = '1'
+  // 25 ms a word made a long reply take 3 s, which is most of what these files took.
+  process.env.TUCANO_FAKE_WORD_MS ??= '1'
   if (opts.seed === false) process.env['TUCANO_DEFAULT_WORKSPACE'] = '0'
   if (opts.server) process.env['TUCANO_SERVER'] = '1'
   ;(process as unknown as { parentPort: Port }).parentPort = parent

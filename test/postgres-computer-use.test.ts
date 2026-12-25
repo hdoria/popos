@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { queryObjects } from "node:v8";
 
 import { Pool } from "pg";
 import {
@@ -25,18 +26,23 @@ import type { Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
+import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PersonalMemories } from "../src/core/postgres/memories";
+import { Computer } from "../src/core/postgres/open-computer";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
 import { answerRpc } from "../src/core/postgres/server-messages";
+import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_SPEC } from "../src/shared/agent-computer-tools";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
+import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
 import { L } from "../src/shared/lang";
@@ -75,7 +81,8 @@ let calls = 0;
 const calling =
   (name: string, args: Record<string, unknown>): Step =>
   () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
-const runs = (script: string): Step => calling("run_code", { script });
+const runs = (script: string, ...attach: string[]): Step =>
+  calling("run_code", { attach, script });
 const say =
   (words: string): Step =>
   () => ({ text: words });
@@ -158,6 +165,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         connectors,
         deliver: () => {},
         limits: { timeoutMs: 5000, ...o.limits },
+        readPage: async (url) =>
+          await Promise.resolve({
+            text: `Ten a month at ${url}`,
+            title: "Plans",
+          }),
         revocations: revocationsOf(alpha),
         service,
       });
@@ -251,6 +263,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
       return { agent: its, ask, dm, person, reply, send };
     };
+    // Boxes no answer holds, as the server has it right now. Read as soon as an
+    // answer ends: the check every few seconds would free one too, only later.
+    const free = (): number =>
+      runners
+        .withRoom("code")
+        .reduce((sum, [, line]) => sum + line.free("code"), 0);
     const agreed = { shareAnyFile: true, shareFiles: true };
     const withSheet = { files: [csv], ...agreed };
 
@@ -273,6 +291,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             description: "Finds issues",
             inputSchema: { properties: {}, type: "object" },
             name: "find_issues",
+          },
+          {
+            description: "Closes an issue",
+            inputSchema: { properties: {}, type: "object" },
+            name: "close_issue",
           },
         ],
       });
@@ -332,6 +355,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ],
         withSheet
       );
+      expect(free()).toBe(1);
       expect(reply).toMatchObject({ status: "done" });
       expect(step).toMatchObject({ step: { kind: "computer" } });
       expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "echo 1234"]);
@@ -630,6 +654,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await started(box);
       const view = await d.reply();
       await s.replies.cancel(d.person.id, view?.id ?? "");
+      expect(free()).toBe(1);
       await ended(box);
       await s.settle();
       expect(s.sent).toHaveLength(1);
@@ -643,7 +668,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       s.steps.push(runs("wait"));
       await d.send();
       await started(box);
-      await s.replies.stop();
+      expect(free()).toBe(0);
+      const stopping = s.replies.stop();
+      expect(free()).toBe(1);
+      await stopping;
       await ended(box);
       expect(s.sent).toHaveLength(1);
     }, 60_000);
@@ -652,21 +680,295 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [box] = await connected();
       const s = await server({ limits: { timeoutMs: 500, workMs: 2000 } });
       const d = await desk(s);
+      const before = Date.now();
       const reply = await d.ask([runs("wait")]);
+      // Of its 2 seconds, and not of the 10 a script has at least.
+      expect(Date.now() - before).toBeLessThan(8000);
+      expect(free()).toBe(1);
       expect(reply).toMatchObject({ reason: "timeout", status: "failed" });
       await ended(box);
+    }, 60_000);
+
+    it("runs no more once the answer may not go on, whatever the person still may", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([
+        runs("echo 1"),
+        async (sent) => {
+          // As if it had ended elsewhere: nothing tells this server so.
+          await sql.query(
+            "UPDATE agent_replies SET status = 'cancelled' WHERE requested_by = $1",
+            [d.person.id]
+          );
+          return await runs("echo 2")(sent);
+        },
+      ]);
+      expect(box?.ran).toStrictEqual(["echo 1"]);
+      expect(free()).toBe(1);
+    }, 60_000);
+
+    it("starts over on an empty one", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const wiki = new PostgresWiki(pool);
+      const title = `Prices ${(serial += 1)}`;
+      const write = async (body: string) => {
+        await wiki.save(owner, { body, kind: "Project", title });
+      };
+      await write("One each");
+      let left = -1;
+      const reply = await d.ask(
+        [
+          calling("wiki_read", { page: title }),
+          runs("cat /work/sales.csv"),
+          async (sent) => {
+            expect(free()).toBe(0);
+            await write("Two each");
+            return await say("They cost one each")(sent);
+          },
+          async (sent) => {
+            left = free();
+            return await runs("echo again")(sent);
+          },
+          say("Done again"),
+        ],
+        withSheet
+      );
+      expect(left).toBe(1);
+      expect(reply).toMatchObject({ status: "done" });
+      // Nothing of the first try goes with the second.
+      expect(s.sent[3]).not.toContain("Fictional;1234");
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "echo again"]);
+      expect(free()).toBe(1);
+    }, 60_000);
+
+    it("keeps nothing of an answer in memory once it ended", async () => {
+      const boxes = await connected(2);
+      const s = await server();
+      const [one, two] = [await desk(s), await desk(s)];
+      await one.ask([runs("cat /work/sales.csv"), say("1234")], withSheet);
+      // Nor of one that was stopped.
+      s.steps.push(runs("wait"));
+      await two.send(withSheet);
+      await vi.waitFor(() => {
+        expect(boxes.some((b) => b.busy)).toBeTruthy();
+      }, SOON);
+      const view = await two.reply();
+      await s.replies.cancel(two.person.id, view?.id ?? "");
+      await s.settle();
+      // The check every few seconds may hold one until its next turn.
+      await vi.waitFor(
+        () => {
+          expect({
+            open: queryObjects(Computer, { format: "count" }),
+            used: queryObjects(ComputerUse, { format: "count" }),
+          }).toStrictEqual({ open: 0, used: 0 });
+        },
+        { interval: 500, timeout: 20_000 }
+      );
+    }, 60_000);
+
+    it("leaves room for others when one person asks for two at once", async () => {
+      const boxes = await connected(2);
+      const s = await server();
+      const [first, other] = [await desk(s), await desk(s)];
+      const second = await s.agents.openDm(first.person.id, other.agent.id);
+      s.steps.push(runs("wait"));
+      await first.send();
+      await vi.waitFor(() => {
+        expect(boxes.some((b) => b.busy)).toBeTruthy();
+      }, SOON);
+      s.steps.push(runs("echo 2"), say("I could not"));
+      await first.send({ conversationId: second.id });
+      await vi.waitFor(() => {
+        expect(s.sent).toHaveLength(3);
+      }, SOON);
+      expect(s.sent[2]).toContain("Each person has one at a time");
+      expect(free()).toBe(1);
+
+      s.steps.push(runs("echo 3"), say("Done"));
+      await other.send();
+      await vi.waitFor(() => {
+        expect(s.sent).toHaveLength(5);
+      }, SOON);
+      const ran = boxes.flatMap((b) => b.ran);
+      expect(ran.toSorted()).toStrictEqual(["echo 3", "wait"]);
+
+      // Once the first ends, it is theirs again.
+      const view = await first.reply();
+      await s.replies.cancel(first.person.id, view?.id ?? "");
+      await s.settle();
+      s.steps.push(runs("echo 4"), say("Done"));
+      await first.send({ conversationId: second.id });
+      await s.settle();
+      expect(boxes.flatMap((b) => b.ran)).toContain("echo 4");
+    }, 60_000);
+
+    // The files that went out with the messages of a conversation.
+    const sentFiles = async (conversationId: string) => {
+      const { rows } = await sql.query<{ data: Buffer; name: string }>(
+        `SELECT f.name, f.data FROM message_attachments f
+           JOIN messages m ON m.id = f.message_id
+          WHERE m.conversation_id = $1 AND m.author_kind = 'agent'
+          ORDER BY m.seq, f.ordinal`,
+        [conversationId]
+      );
+      return rows.map(({ data, name }) => [name, data.toString("latin1")]);
+    };
+
+    it("sends the files it made with its answer", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      box?.makes.set("/work/chart.png", PNG);
+      box?.makes.set("/work/page.html", Buffer.from("<script>"));
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask(
+        [
+          runs("make", "sums.csv", "chart.png", "page.html", "none.pdf"),
+          say("The sums are attached"),
+        ],
+        withSheet
+      );
+      expect(reply).toMatchObject({ status: "done" });
+      expect(s.sent[0]).toContain("goes out with your answer");
+      const told = s.sent[1] ?? "";
+      expect(told).toContain(
+        String.raw`\"attached\":[\"sums.csv\",\"chart.png\"]`
+      );
+      expect(told).toContain("/work/page.html");
+      expect(told).toContain("There is no such file.");
+      // Nor does it write another file in the same answer.
+      expect(offers(s.sent[0], FILE_SPEC)).toBeTruthy();
+      expect(offers(told, FILE_SPEC)).toBeFalsy();
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
+        ["sums.csv", "city,total\n"],
+        ["chart.png", PNG.toString("latin1")],
+      ]);
+      // The next answer has none of them.
+      await d.ask([say("Nothing more")]);
+      await expect(sentFiles(d.dm.id)).resolves.toHaveLength(2);
+    }, 60_000);
+
+    it("sends none when the answer never goes out", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      const s = await server();
+      const d = await desk(s);
+      s.steps.push(runs("make", "sums.csv"), async () => {
+        // Between the script and the answer, the agent is taken away.
+        await s.agents.archive(owner, d.agent.id, true);
+        return { text: "Attached" };
+      });
+      await d.send(withSheet);
+      await s.settle();
+      expect(s.sent[1]).toContain("sums.csv");
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    // A service whose changes an agent may ask for.
+    const tracker = async (s: Server) => {
+      const name = `Tracker ${(serial += 1)}`;
+      const service = await s.connectors.connect(owner, {
+        auth: "none",
+        name,
+        url: remote.url,
+      });
+      if (!("id" in service)) {
+        throw new Error("Not connected");
+      }
+      return {
+        allows: async (agentId: string) => {
+          await s.connectors.setAccess(owner, {
+            agentId,
+            id: service.id,
+            level: "write",
+          });
+        },
+        propose: calling("service_propose", {
+          arguments: "{}",
+          service: name,
+          tool: "close_issue",
+        }),
+      };
+    };
+
+    it("says on what it asks of a service that code ran before", async () => {
+      await connected();
+      const s = await server();
+      const [d, quiet] = [await desk(s), await desk(s)];
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      await allows(quiet.agent.id);
+      const after = await d.ask(
+        [runs("cat /work/sales.csv", "sales.csv"), propose],
+        withSheet
+      );
+      // The file it attached is with the request, not lost.
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
+        ["sales.csv", SHEET],
+      ]);
+      expect(after?.proposal).toMatchObject({
+        call: "close_issue",
+        ranCode: true,
+        status: "pending",
+      });
+      const plain = await quiet.ask([propose]);
+      expect(plain?.proposal).toMatchObject({ call: "close_issue" });
+      expect(plain?.proposal).not.toHaveProperty("ranCode");
+      // Nor when it asked for a computer and none was free.
+      const { id } = await joins();
+      const taken = await computers.open({
+        agentId: d.agent.id,
+        personId: id,
+      });
+      const nothingRan = await quiet.ask([
+        runs("cat /work/sales.csv"),
+        propose,
+      ]);
+      taken.close();
+      expect(s.sent.at(-1)).toContain("Every environment is in use");
+      expect(nothingRan?.proposal).toMatchObject({ call: "close_issue" });
+      expect(nothingRan?.proposal).not.toHaveProperty("ranCode");
+    }, 60_000);
+
+    it("says so too when an earlier answer of the conversation ran it", async () => {
+      await connected();
+      // With room for one message, what ran comes only through others.
+      const s = await server({ limits: { contextMessages: 1 } });
+      const d = await desk(s);
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      await d.ask([runs("cat /work/sales.csv"), say("May I?")], withSheet);
+      const yes = await d.ask([propose], { text: "Yes" });
+      expect(yes?.proposal).toMatchObject({ ranCode: true });
+      // Of the same agent, in a conversation with someone else, nothing did.
+      const { id } = await joins();
+      const dm = await s.agents.openDm(id, d.agent.id);
+      s.steps.push(propose);
+      await answerRpc(s.chat, { id }, "sendMessage", {
+        conversationId: dm.id,
+        text: "Close it",
+      });
+      await s.settle();
+      const [other] = await s.replies.replies(id, dm.id);
+      expect(other?.proposal).toMatchObject({ call: "close_issue" });
+      expect(other?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
     it("tells the model when every one is in use, and still answers", async () => {
       const [box] = await connected();
       const s = await server();
       const d = await desk(s);
+      const { id } = await joins();
       const other = await computers.open({
         agentId: d.agent.id,
-        personId: d.person.id,
+        personId: id,
       });
       const reply = await d.ask([runs("ls"), say("Try again later")]);
-      expect(s.sent[1]).toContain("computer_busy");
+      expect(s.sent[1]).toContain("Every environment is in use");
       expect(reply).toMatchObject({ status: "done" });
       expect(box?.ran).toStrictEqual([]);
       other.close();
@@ -740,6 +1042,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(remote.calls).toHaveLength(1);
       expect(s.sent[1]).toContain("one_source_per_answer");
       expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "ls"]);
+    }, 90_000);
+
+    it("never runs code and opens a web page in one answer", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const url = "https://example.com/plans";
+      const asks = { ...withSheet, text: `Compare the sales with ${url}` };
+      const read = calling("web_read", { url });
+      await d.ask([runs("cat /work/sales.csv"), say("Added up")], asks);
+      const [before, after] = s.sent;
+      expect(offers(before, WEB_SPEC)).toBeTruthy();
+      expect(offers(before, RUN_SPEC)).toBeTruthy();
+      expect(offers(after, WEB_SPEC)).toBeFalsy();
+      expect(offers(after, RUN_SPEC)).toBeTruthy();
+      await ended(box);
+
+      // What a page says never chooses what runs.
+      s.sent.length = 0;
+      await d.ask([read, runs("ls")], asks);
+      expect(s.sent[1]).toContain("Ten a month");
+      expect(offers(s.sent[1], WEB_SPEC)).toBeTruthy();
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv"]);
     }, 90_000);
 
     it("runs nothing for a message that called no one", async () => {

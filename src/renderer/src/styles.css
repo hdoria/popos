@@ -268,6 +268,8 @@ select:focus {
 /* The keyboard's focus wears the fields' ring, on buttons and links too. */
 button:focus-visible,
 a:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
 [role='button']:focus-visible,
 [role='switch']:focus-visible {
   outline: none;
@@ -2986,6 +2988,31 @@ p.group-start__title {
   font-size: 11.5px;
   color: var(--text-3);
 }
+/* What the person lets this message share, in words that need the room. */
+.composer__consent {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+.composer__consent > .composer__hint {
+  flex: 1 1 0;
+}
+.composer__consent > .composer__hint[data-hint] {
+  flex-basis: 100%;
+}
+.composer__bar:has(.composer__consent) {
+  flex-wrap: wrap;
+}
+/* With its explanation, a line of its own over the buttons. */
+.composer__consent:has([data-hint]) {
+  order: -1;
+  flex-basis: 100%;
+}
+@media (max-width: 640px) {
+  .composer__consent {
+    order: -1;
+    flex-basis: 100%;
+  }
+}
 .mention-menu {
   position: absolute;
   bottom: calc(100% - 4px);
@@ -4560,7 +4587,10 @@ p.group-start__title {
 .artifacts {
   display: flex;
   flex-wrap: wrap;
+  /* A file beside a picture keeps its own height. */
+  align-items: flex-start;
   gap: 8px;
+  max-width: 100%;
   margin-top: 8px;
 }
 .artifact-image {
@@ -8304,7 +8334,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 260px;
+  max-width: min(260px, 100%);
   height: 32px;
   padding: 0 6px 0 10px;
   border: 1px solid var(--border);

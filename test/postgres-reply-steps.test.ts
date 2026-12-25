@@ -72,8 +72,14 @@ describe("the step a tool stands for", () => {
 
   it("says that it runs code, never which", () => {
     expect(
-      stepOf({ name: "run_code", script: "cat secret.csv" }, [])
+      stepOf({ attach: [], name: "run_code", script: "cat secret.csv" }, [])
     ).toStrictEqual({ kind: "computer" });
+  });
+
+  it("says it reads a web page, never which one", () => {
+    expect(
+      stepOf({ name: "web_read", url: "https://example.com/plans" }, [])
+    ).toStrictEqual({ kind: "web" });
   });
 
   it("leaves no tool that reads out", () => {

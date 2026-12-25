@@ -292,7 +292,7 @@ const ReadsWiki = ({
       {L(reads ? "ui.agentPage.readsWiki" : "ui.agentPage.noWiki")}
     </p>
   ) : (
-    <div className="agent-page__wiki">
+    <div className="agent-page__reads">
       <span className="grow">{L("ui.postgresAgents.readWiki")}</span>
       <Toggle
         label={L("ui.postgresAgents.readWiki")}
@@ -302,6 +302,38 @@ const ReadsWiki = ({
         }}
       />
     </div>
+  );
+};
+
+// What leaves the server is decided by the owner and administrators, here as with
+// the connectors.
+const WebOfAgent = ({
+  agent,
+  edits,
+}: {
+  agent: Agent;
+  edits: AgentEdits;
+}): ReactNode => {
+  const on = edits.web ?? fieldsOf(agent).web;
+  return (
+    <Card lead={L("ui.agentPage.webLead")} title={L("ui.agentPage.web")}>
+      {agent.archived ? (
+        <p className="small">
+          {L(on ? "ui.agentPage.readsWeb" : "ui.agentPage.noWeb")}
+        </p>
+      ) : (
+        <div className="agent-page__reads">
+          <span className="grow">{L("ui.agentPage.readWeb")}</span>
+          <Toggle
+            label={L("ui.agentPage.readWeb")}
+            on={on}
+            onChange={(web) => {
+              editAgent(agent, { web });
+            }}
+          />
+        </div>
+      )}
+    </Card>
   );
 };
 
@@ -478,6 +510,7 @@ const Pane = ({
         {!runs && <OnlySeen runs={runs} />}
         {runs && serves("connections") && <ServicesOfAgent agent={agent} />}
         {runs && serves("whatsappState") && <NumbersOfAgent agent={agent} />}
+        {runs && <WebOfAgent agent={agent} edits={edits} />}
         {serves("docs") && <DocumentsOfAgent agent={agent} edits={edits} />}
       </>
     );

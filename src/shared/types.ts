@@ -765,6 +765,8 @@ export interface Message {
   // the AI said of its choice, if it can be shown.
   picked?: 'lead' | 'auto'
   pickedWhy?: string
+  // PostgreSQL, on an agent's answer: the addresses of the web pages it read, as the server opened them. None: it has no list.
+  webPages?: string[]
   // PostgreSQL, on an agent's message: it is the note left in place of an answer it couldn't finish.
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.

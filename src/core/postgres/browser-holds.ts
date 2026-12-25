@@ -4,7 +4,7 @@
 // change of who may do what. The turn goes up, so having it all again later
 // doesn't bring back what was asked before. Whoever takes back holds the
 // administration lock alone.
-import { asc, eq, isNotNull } from "drizzle-orm";
+import { asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
 import { seesAgent } from "../../shared/access";
@@ -12,7 +12,7 @@ import type { Permission } from "../../shared/administration";
 import { missingFor } from "../../shared/agents";
 import type { BrowserHands } from "../../shared/browser-sessions";
 import type { Person } from "../../shared/types";
-import { freed } from "../browser-control";
+import { holdNow } from "../browser-control";
 import type { Control } from "../browser-control";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
@@ -24,6 +24,15 @@ import {
 } from "./schema";
 
 export type BrowserRow = typeof browserSessions.$inferSelect;
+
+// Where whoever runs the browsers hears that nobody has one any more: they
+// `sweep` then (browser-sessions.ts), which itself tells nothing. Only what is
+// committed is told.
+export const BROWSERS_FREED = "browsers_freed";
+
+export async function tellFreed(c: PoolClient): Promise<void> {
+  await c.query("SELECT pg_notify($1, '')", [BROWSERS_FREED]);
+}
 
 // `permissionsIn` of administration.ts, which takes browsers back itself: given
 // by whoever asks, so that neither file needs the other to load.
@@ -120,7 +129,7 @@ export async function freeHolds(
   c: PoolClient,
   { by, personId }: { by?: BrowserHands; personId?: string } = {}
 ): Promise<void> {
-  await c.query(
+  const { rowCount } = await c.query(
     `UPDATE browser_sessions
       SET held_by = NULL, person_id = NULL, until = NULL, turn = turn + 1
       WHERE held_by IS NOT NULL
@@ -128,9 +137,14 @@ export async function freeHolds(
         AND ($2::text IS NULL OR person_id = $2)`,
     [by ?? null, personId ?? null]
   );
+  if (rowCount !== null && rowCount > 0) {
+    await tellFreed(c);
+  }
 }
 
-// Of whoever may no longer use theirs, whatever they lost.
+// Of whoever may no longer use theirs, whatever they lost. One whose time ended
+// is freed too, with no need to read what its person may do: everyone waits for
+// the lock this holds.
 export async function freeLost(
   c: PoolClient,
   permissionsIn: PermissionsIn
@@ -142,14 +156,27 @@ export async function freeLost(
     .where(isNotNull(browserSessions.heldBy))
     .orderBy(asc(browserSessions.id))
     .for("update");
-  for (const { personId, ...row } of held) {
+  const lost: string[] = [];
+  for (const row of held) {
+    const { personId } = holdNow(controlOf(row), Date.now()) ?? {};
     const stays =
-      personId !== null &&
+      personId !== undefined &&
       // oxlint-disable-next-line no-await-in-loop -- one connection
       (await mayUse(c, { ...row, personId }, permissionsIn));
     if (!stays) {
-      // oxlint-disable-next-line no-await-in-loop -- one connection
-      await putControl(db, row.id, freed({ turn: row.turn }));
+      lost.push(row.id);
     }
+  }
+  if (lost.length > 0) {
+    await db
+      .update(browserSessions)
+      .set({
+        heldBy: null,
+        personId: null,
+        turn: sql`${browserSessions.turn} + 1`,
+        until: null,
+      })
+      .where(inArray(browserSessions.id, lost));
+    await tellFreed(c);
   }
 }

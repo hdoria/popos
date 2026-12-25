@@ -31,7 +31,7 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
-import { documentReader } from './document-reader'
+import { documentReader, linkReader } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
@@ -46,6 +46,7 @@ import type { AiSource } from '../core/postgres/ai-services'
 import type { PostgresComputers } from '../core/postgres/computers'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
+import type { ReadPage } from '../core/postgres/web-use'
 import { firstSetup } from '../core/postgres/first-setup'
 import { type FormerName, formerNames } from '../core/postgres/former-names'
 import { pruneReceipts } from '../core/postgres/message-store'
@@ -228,7 +229,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -247,6 +248,8 @@ export class PostgresChatPages {
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
       ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
+      // A reader of its own: the wiki's links and the pages agents open don't wait for each other.
+      readPage: o.agents?.readPage ?? linkReader(),
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {
         this.log('made-file', e)
