@@ -553,27 +553,32 @@ const labelsIn = (
 };
 
 // The row that names the columns. What looks like a code, or has one in it, beside a
-// label is no name. With one there, the row may hold more. In a quotation, any few words
+// label is no name, nor is the rest of it, in a row with more cells than the rule under
+// it. With one there, the row may hold more. In a quotation, any few words
 // count, for a warning too many is better than a password that nobody sees.
-const titleRow = (written: string, row: string): Table => {
+const titleRow = (written: string, row: string, rule: string): Table => {
   const cells = row.split(BAR);
   const { labels } = labelsIn(cells);
+  const beside = new Map<number, boolean | null>();
+  for (const [at, sure] of labels) {
+    if (!labels.has(at + 1)) {
+      beside.set(at + 1, sure);
+    }
+  }
   const all = hiddenIn(cells);
   const hiding = hiddenIn(cells);
+  const over = { labels: beside, width: rule.split(BAR).length };
   let known = false;
-  for (const [at, own] of cells.entries()) {
-    const cell = own.trim();
-    const sure = labels.get(at - 1);
+  for (const [at, says] of saysOf(cells, over, NO_COLUMNS.labels).entries()) {
+    const [sure] = says.labels;
+    const cell = (cells[at] ?? "").trim();
     if (sure === undefined || labels.has(at) || cell === "") {
       continue;
     }
-    all.hide(at, false);
-    if (
-      sure !== null &&
-      looksGiven(cell, sure) &&
-      (row !== written || CODE.test(cell) || GIVEN.test(cell))
-    ) {
-      hiding.hide(at, false);
+    all.hide(at, says.rest);
+    const given = row !== written || CODE.test(cell) || GIVEN.test(cell);
+    if (sure !== null && looksGiven(cell, sure) && given) {
+      hiding.hide(at, says.rest);
       known ||= sure;
     }
   }
@@ -628,8 +633,9 @@ const tableRow = (written: string, next: string, over: Columns): Table => {
     return plain;
   }
   // A line out of the quotation isn't the title of the table in it.
-  if (isRule(row === written ? next : uncited(next))) {
-    return titleRow(written, row);
+  const below = row === written ? next : uncited(next);
+  if (isRule(below)) {
+    return titleRow(written, row, below);
   }
   // Out of a table, a line in a quotation may just have the sign.
   return bodyRow(written, over.labels.size > 0 ? row : written, over);

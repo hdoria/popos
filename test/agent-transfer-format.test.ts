@@ -985,6 +985,17 @@ describe("what to look at before sharing", () => {
     expect(kinds("| Senha | Loja 2 | Rede |\n|---|---|---|")).toStrictEqual([]);
   });
 
+  it.each([
+    ["| Senha | a1|tucano9 |\n|---|---|", "| Senha | •••• | •••• |"],
+    [
+      "| Senha | a1|tucano | Loja |\n|---|---|---|",
+      "| Senha | •••• | •••• | Loja |",
+    ],
+    ["> Senha|a|tucano|PIN|x9\n> -|-|-|-", "> Senha| •••• | •••• |PIN| ••••"],
+  ])("shows no part of the password in the first row %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
   it("takes no line out of a quotation for the title of the table in it", () => {
     expect(kinds("| Senha | tucano azul claro |\n> |---|---|")).toStrictEqual([
       ["secret", "| Senha | •••• |"],
