@@ -46,7 +46,8 @@ The server keeps device sessions in PostgreSQL. A desktop never needs the sessio
 ## Signing in
 
 The page asks for an email, then for the 6-digit code the server sends ([ADR 0013](adr/0013-entrada-por-e-mail.md)). Someone whose
-email has an invite waiting says their name and is in. Someone who already has a connected server skips all of it: the
+email has an invite waiting reads who invited them and as what, says their name and is in. If that invite changes before
+they answer, the page shows the new one and asks again. Someone who already has a connected server skips all of it: the
 last one opens.
 
 `src/main/door.ts` keeps the state and `src/main/server-door.ts` talks to the server, with a 15-second limit and no
