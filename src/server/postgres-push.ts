@@ -13,6 +13,7 @@ import { PushIdentity } from "../core/web-push/vapid";
 import { isLang, L } from "../shared/lang";
 import type { Method, Params, Result } from "../shared/rpc";
 import { limitError, paramsError } from "../shared/rpc-shapes";
+import { openSite } from "./open-site";
 import type { PostgresChatPages } from "./postgres-chat";
 
 type PushMethod = Method & ("setWebPush" | "webPush");
@@ -40,10 +41,11 @@ export function startPush(
     key: Buffer;
     // What reaches the push services: only a test has another.
     request?: typeof fetch;
+    // The address people open, or where it listens when nobody said it.
     site: string;
   }
 ): Push {
-  const identity = new PushIdentity(o.key, o.installationId, o.site);
+  const identity = new PushIdentity(o.key, o.installationId, openSite(o.site));
   const devices = new PostgresPushDevices(pool);
   const push = new PostgresPush(devices, {
     brand: o.brand,
