@@ -203,7 +203,8 @@ const INVITE_STYLE =
   '.rule{display:flex;gap:12px;align-items:flex-start;font-size:14.5px;line-height:1.45;color:var(--ink2)}.dot{width:26px;height:26px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center}.d1{background:#e3f3e9}.d2{background:#e8eefa}.d3{background:#fdeee3}' +
   '.go{display:flex;align-items:center;gap:18px;flex-wrap:wrap}button{height:54px;padding:0 30px;border-radius:999px;border:0;background:var(--go);color:#fff;font:inherit;font-size:16.5px;font-weight:700;cursor:pointer}.go span{font-size:13.5px;color:var(--ink3)}' +
   '.err{margin:0;padding:12px 14px;border-radius:14px;background:var(--card);box-shadow:0 0 0 1px var(--line);color:var(--bad);font-weight:500}.dead p{margin:0;color:var(--ink2);font-size:16px}' +
-  '@media(max-width:860px){.wrap{flex-direction:column;gap:24px;padding:16px}.team{width:auto;padding:28px;gap:22px}h1{font-size:38px}main{padding:0}.body{padding-top:0}h2{font-size:34px}button{width:100%}}'
+  'a.company{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:12px 30px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--ink3);color:var(--ink);font-size:16.5px;font-weight:700;text-align:center;text-decoration:none}' +
+  '@media(max-width:860px){.wrap{flex-direction:column;gap:24px;padding:16px}.team{width:auto;padding:28px;gap:22px}h1{font-size:38px}main{padding:0}.body{padding-top:0}h2{font-size:34px}button,a.company{width:100%}}'
 
 // "Costa & Lima" → "CL": the two first letters of a name.
 const markOf = (name: string): string =>
@@ -228,8 +229,9 @@ const RULE_ICONS = [
 // inLang). A code that lets no one in (`info` empty: wrong, used, past its week, taken back) gets the
 // dead-invite page, with nothing about the team. `name`/`about`: what was typed, when the page comes back
 // with an error. The code goes back in a hidden field: opening the page never spends it.
-// `brand`: this server's (src/server/brand.ts), the product's when unset.
-export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string; brand?: PageBrand; appLink?: string | undefined }): string {
+// `brand`: this server's (src/server/brand.ts), the product's when unset. `company`: whether an account at the
+// company's provider can accept it too (docs/adr/0014): a link, so the form next to it stays as it is.
+export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owner: string; error?: string; name?: string; about?: string; brand?: PageBrand; appLink?: string | undefined; company?: boolean }): string {
   const i = o.info
   const b = o.brand ?? DEFAULT_PAGE_BRAND
   const product = b.name
@@ -257,6 +259,9 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     '</section>'
   // Someone on a computer may have the app: its link opens there, and the app asks before it connects.
   const app = o.appLink === undefined ? '' : `<p class="app">${esc(L('server.people.haveApp', { product }))} <a href="${esc(o.appLink)}">${esc(L('server.people.openInApp'))}</a></p>`
+  const company = o.company === true
+    ? `<div class="go"><a class="company" href="${esc(`./sign-in/company?invite=${encodeURIComponent(o.code)}&lang=${o.lang}`)}">${esc(L('shared.signIn.company'))}</a><span>${esc(L('server.people.companyHint'))}</span></div>`
+    : ''
   const err = o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''
   let right: string
   if (!live) {
@@ -277,7 +282,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
       `<div class="field"><label for="name">${esc(L('shared.invite.yourName'))}</label><input id="name" name="name" autocomplete="name" maxlength="60" required autofocus value="${esc(name)}"></div>` +
       `<div class="field"><label for="about">${esc(L('shared.invite.whatYouDo'))} <span>${esc(hint)}</span></label><input id="about" name="about" maxlength="200" value="${esc(about)}"></div>` +
       `<div class="how"><strong>${esc(L('server.people.howItWorksHere'))}</strong>${rules}</div>` +
-      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('shared.invite.joinTheTeam'))}</button><span>${esc(roleLine)}</span></div></form>${app}</div>`
+      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('shared.invite.joinTheTeam'))}</button><span>${esc(roleLine)}</span></div></form>${company}${app}</div>`
   }
   return (
     `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta property="og:title" content="${esc(title)}">` +

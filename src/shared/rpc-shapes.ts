@@ -4,6 +4,7 @@
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
 import { DRAFT_JOB } from './agent-draft'
+import { AGENT_FILE } from './agent-transfer'
 import { AGENT_MEMORY_LIMITS } from './agent-memories'
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
@@ -71,6 +72,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?', testing: 'b?' },
   releaseAgent: { id: 's' },
   draftAgent: { job: 's', ai: 'o|null?' },
+  exportAgents: { agentIds: 'S' },
+  previewAgentFile: { text: 's' },
+  importAgentFile: { text: 's' },
   updateAgent: { id: 's', name: 's?', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?' },
   cancelAgentReply: { id: 's' },
   pauseAgents: { paused: 'b' },
@@ -485,6 +489,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   applyProposal: { instructions: 20_000 },
   draftAgentFromJob: { job: 2_000 },
   draftAgent: { job: DRAFT_JOB.max },
+  previewAgentFile: { text: AGENT_FILE.text },
+  importAgentFile: { text: AGENT_FILE.text },
   addToSpecialty: { text: 2_000 },
   addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
   specializeAgent: { area: 200 },

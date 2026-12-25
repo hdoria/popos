@@ -68,8 +68,15 @@ const form = (what: string, lang: Lang, inner: string, cls = ""): string =>
 const go = (text: string): string =>
   `<button class="go" type="submit">${esc(text)}</button>`;
 
-const wrong = (page: SignInPage): string =>
+type Checked = Pick<SignInPage, "error">;
+
+const wrong = (page: Checked): string =>
   page.error === undefined ? "" : ' aria-invalid="true" aria-describedby="err"';
+
+export const wrongNote = (page: Checked): string =>
+  page.error === undefined
+    ? ""
+    : `<p class="err" id="err" role="alert">${esc(page.error)}</p>`;
 
 // The way in with the company's account: a link, so it takes no script. Alone,
 // it is the page's one way in.
@@ -108,16 +115,30 @@ function codeStep(page: SignInPage, resendIn: number): string {
   return `${form("code", page.lang, field + go(L("shared.signIn.enter")), "main")}<div class="more"><div class="again" style="--wait:${Math.max(0, Math.ceil(resendIn))}s">${wait}${resend}</div>${change(page, L("shared.signIn.changeEmail"))}</div>`;
 }
 
-function joinStep(
-  page: SignInPage,
-  { about, info, name }: Extract<SignInStep, { step: "join" }>
+// What someone new says of themselves, filled in with what they typed or what the
+// invite says, on the company account's page too.
+export function newcomerFields(
+  page: Checked,
+  { about, info, name }: { about?: string; info: InviteInfo; name?: string }
 ): string {
-  const fields = [
+  return [
     `<div class="field"><label for="name">${esc(L("shared.invite.yourName"))}</label><input id="name" name="name" autocomplete="name" maxlength="60" required autofocus value="${esc(name ?? info.name ?? "")}"${wrong(page)}></div>`,
     `<div class="field"><label for="about">${esc(L("shared.invite.whatYouDo"))} <span>${esc(L("shared.invite.aboutHintOptional"))}</span></label><input id="about" name="about" maxlength="200" value="${esc(about ?? info.about ?? "")}"></div>`,
-  ];
+  ].join("");
+}
+
+// Who invited them, when it is known.
+export const invitedText = ({ by = "" }: InviteInfo, product: string): string =>
+  by === ""
+    ? L("shared.invite.youWereInvited", { product })
+    : L("shared.invite.byInvitedYou", { by });
+
+function joinStep(
+  page: SignInPage,
+  step: Extract<SignInStep, { step: "join" }>
+): string {
   const answer = go(L("shared.invite.joinTheTeam"));
-  return `${form("join", page.lang, fields.join("") + answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  return `${form("join", page.lang, newcomerFields(page, step) + answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
 }
 
 interface Said {
@@ -130,8 +151,7 @@ function joinSaid(
   page: SignInPage,
   step: Extract<SignInStep, { step: "join" }>
 ): Said {
-  const { by = "", role } = step.info;
-  if (role === undefined) {
+  if (step.info.role === undefined) {
     return {
       inner: `<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`,
       text: L("shared.invite.deadText"),
@@ -140,10 +160,7 @@ function joinSaid(
   }
   return {
     inner: joinStep(page, step),
-    text:
-      by === ""
-        ? L("shared.invite.youWereInvited", { product: page.brand.name })
-        : L("shared.invite.byInvitedYou", { by }),
+    text: invitedText(step.info, page.brand.name),
     title: L("shared.signIn.joinTitle"),
   };
 }
@@ -205,15 +222,11 @@ export function signInPage(page: SignInPage, step: SignInStep): string {
     page.removed === true
       ? `<p class="note" role="status">${esc(L("shared.signIn.removed"))}</p>`
       : "";
-  const error =
-    page.error === undefined
-      ? ""
-      : `<p class="err" id="err" role="alert">${esc(page.error)}</p>`;
   const { brand, lang } = page;
   return signInCard({
     brand,
     foot: `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(lang)}</nav>`,
-    inner: removed + error + inner,
+    inner: removed + wrongNote(page) + inner,
     lang,
     tab:
       step.step === "email" || step.step === "no-email"
