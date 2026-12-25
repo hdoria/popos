@@ -130,6 +130,20 @@ describe("what is written over a proposal", () => {
     expect(page.proposalDraft("p1")).toStrictEqual(using);
   });
 
+  it("stays on the page when the tab has no room for it", async () => {
+    page.keepProposalDraft("p1", typing);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("No room", "QuotaExceededError");
+    });
+    page.stashProposalDrafts();
+    expect(full).toHaveBeenCalledOnce();
+    full.mockRestore();
+    expect(page.proposalDraft("p1")).toStrictEqual(typing);
+    // With room again, it goes through the next reload.
+    await reload();
+    expect(page.proposalDraft("p1")).toStrictEqual(typing);
+  });
+
   it("reads only what it can use of what an earlier version kept", async () => {
     const account = JSON.stringify(["", "ana"]);
     const drafts = {
