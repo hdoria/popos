@@ -41,6 +41,7 @@ Dizer "aprovado" em voz alta não aprova nada. Uma transcrição errada não pod
 ## O que fica guardado
 
 - Cada fala terminada vira uma mensagem da conversa, marcada como falada. Ela fica pelo mesmo tempo das outras e é apagada pelas mesmas regras. O agente a lê depois como lê qualquer mensagem.
+- Uma resposta interrompida fica só até a palavra que a pessoa ouviu.
 - A mesma fala enviada duas vezes grava uma mensagem só.
 - O áudio passa pelo serviço de voz e pela Deepgram, e ninguém daqui o grava.
 - **Deepgram.** Os pedidos levam `mip_opt_out=true`. Com isso, ela diz guardar o áudio só enquanto processa. Sem isso, pode usá-lo para melhorar os modelos dela ([página da Deepgram](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)).
