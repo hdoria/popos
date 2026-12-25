@@ -327,15 +327,24 @@ describe("a runner connected to a server", () => {
       { authorization: `Bearer ${KEY}`, [WIRE.who]: "me" },
       400,
     ],
-  ])("turns away a request with %s", async (_what, headers, status) => {
-    const res = await fetch(new URL("runner/next", url), {
-      body: '{"boxes":"all","hold":[]}',
-      headers: { "content-type": "application/json", ...headers },
-      method: "POST",
-    });
-    expect(res.status).toBe(status);
-    await expect(res.text()).resolves.toBe("");
-  });
+    [
+      "nothing about what it holds",
+      { authorization: `Bearer ${KEY}`, [WIRE.who]: "me" },
+      400,
+      '{"boxes":[]}',
+    ],
+  ])(
+    "turns away a request with %s",
+    async (_what, headers, status, body = '{"boxes":"all","hold":[]}') => {
+      const res = await fetch(new URL("runner/next", url), {
+        body,
+        headers: { "content-type": "application/json", ...headers },
+        method: "POST",
+      });
+      expect(res.status).toBe(status);
+      await expect(res.text()).resolves.toBe("");
+    }
+  );
 
   it("looks up nothing that could not be a key", async () => {
     const answers = await Promise.all(
@@ -829,6 +838,19 @@ describe("the server's side of a line", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(heard).toHaveBeenCalledTimes(2);
     expect(heard).toHaveBeenLastCalledWith({ hold: [], jobs: [] });
+  });
+
+  it("answers at once a link that holds only part of it", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: 1000 }));
+    void problem(line.ask(open("two"), "code", { ms: 1000 }));
+    await line.next("me", says(), never);
+    const heard = vi.fn<(next: unknown) => void>();
+    void (async () => {
+      heard(await line.next("me", says("one"), never));
+    })();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalledWith({ hold: ["one", "two"], jobs: [] });
   });
 
   it("keeps the jobs for the question that is still being asked", async () => {

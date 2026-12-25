@@ -59,10 +59,10 @@ describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
       },
       { timeout: 20_000 }
     );
-    const from = Date.now();
     // 1 is what it says when it gives up on closing, after 20 seconds.
     await expect(server.stop()).resolves.toBe(0);
-    expect(Date.now() - from).toBeLessThan(15_000);
+    // Nor did it wait for the time when it cuts what is still open.
+    expect(server.log()).not.toContain("stopping: closed");
   }, 60_000);
 
   it("stops by itself with requests that never end", async () => {
@@ -117,8 +117,10 @@ describe.skipIf(!builtServerReady)("a server with a computer connected", () => {
     await sleep(11_000);
     await holder.query("ROLLBACK");
     holder.release();
-    const { status } = await joining;
+    const { headers, status } = await joining;
     expect(status).toBe(400);
+    // Nothing more is sent where the server is about to close.
+    expect(headers.get("connection")).toBe("close");
     await expect(stopped).resolves.toBe(0);
     expect(server.log().slice(from)).not.toContain("stopping: closed");
   }, 60_000);
