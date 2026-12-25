@@ -56,7 +56,13 @@ const PROPOSE: Call = [
 const run = (script: string): Call => ["run_code", { script }];
 const TASK: Call = ["create_task", { title: "Call the shop" }];
 
-const roundWith = (calls: Call[], room = 12): Round | undefined =>
+const FILE = { format: "docx", message: "Here it is", name: "Prices" };
+
+const roundWith = (
+  calls: Call[],
+  room = 12,
+  o: Partial<Parameters<typeof roundOf>[2]> = {}
+): Round | undefined =>
   roundOf(
     calls.map(([name, args]) => ({
       arguments: typeof args === "string" ? args : JSON.stringify(args),
@@ -69,6 +75,7 @@ const roundWith = (calls: Call[], room = 12): Round | undefined =>
       runs: true,
       services: SERVICE_TOOL_NAMES,
       tools: OFFERED,
+      ...o,
     }
   );
 
@@ -294,9 +301,35 @@ describe("the calls of one answer", () => {
       expect(became(round)).toStrictEqual(calls.map(() => "not_available"));
       expect(madeIn(round)).toStrictEqual([]);
     }
-    // What goes alone and makes no sense is left to what reads it.
-    expect(roundWith([["service_propose", {}]])).toBeUndefined();
-    expect(roundWith([[FILE_TOOL, "{not json"]])).toBeUndefined();
+  });
+
+  it("tell an action or a file that can't be read why, and leave a file that can to what makes it", () => {
+    const issue = { arguments: "{}", tool: "close_issue" };
+    for (const call of [
+      ["service_propose", {}],
+      ["service_propose", issue],
+      ["service_propose", { arguments: "{}", service: "Tracker" }],
+      ["service_propose", "{not json"],
+      ["service_propose", "[]"],
+      [FILE_TOOL, "{not json"],
+      [FILE_TOOL, { ...FILE, format: "exe" }],
+    ] satisfies Call[]) {
+      const round = asked([call]);
+      expect(became(round)).toStrictEqual(["not_available"]);
+      expect(madeIn(round)).toStrictEqual([]);
+      // Nothing of the call comes back in what the model is told.
+      expect(round.lookups[0]?.output).toBe(
+        asked([["wiki_search", "{not json"]]).lookups[0]?.output
+      );
+    }
+    expect(roundWith([[FILE_TOOL, FILE]])).toBeUndefined();
+  });
+
+  it("tell an action that isn't offered so, and not a file there is no time for", () => {
+    const only = { services: ["service_read"] as const, tools: [] };
+    const round = roundWith([PROPOSE], 12, only);
+    expect(round && became(round)).toStrictEqual(["not_available"]);
+    expect(roundWith([[FILE_TOOL, "{not json"]], 12, only)).toBeUndefined();
   });
 
   it("say so when time ran out before one of them", () => {

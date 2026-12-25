@@ -103,7 +103,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
+import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -967,7 +967,8 @@ export class AgentReplies implements ChatAgents {
       const holds = alone ? [] : heldAfter(await offeredTools(c, a), { ...state, last: state.last || writing })
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
-      const asks = dm && !alone && untouched
+      // Nor does one follow an action in a service that came back, whoever turned it back.
+      const asks = dm && !alone && untouched && !actionBack(state.refused)
       const personal = state.uses.length ? undefined : withheld.background
       const services = offerServices(alone || writing || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
