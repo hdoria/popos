@@ -844,12 +844,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const plain = await quiet.ask([propose]);
       expect(plain?.proposal).toMatchObject({ call: "close_issue" });
       expect(plain?.proposal).not.toHaveProperty("ranCode");
-      // Nor when it asked for a computer and none was free, even with a summary
-      // of a conversation where nothing ran.
-      await sql.query(
-        "UPDATE conversations SET summary = 'Hello', summary_at = 1 WHERE id = $1",
-        [quiet.dm.id]
-      );
+      // Nor when it asked for a computer and none was free.
       const { id } = await joins();
       const taken = await computers.open({
         agentId: d.agent.id,
@@ -865,37 +860,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(nothingRan?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
-    it("says so too when an earlier answer ran it, as long as this one reads that", async () => {
+    it("says so too when an earlier answer of the conversation ran it", async () => {
       await connected();
-      const s = await server();
+      // With room for one message, what ran comes only through others.
+      const s = await server({ limits: { contextMessages: 1 } });
       const d = await desk(s);
       const { allows, propose } = await tracker(s);
       await allows(d.agent.id);
       await d.ask([runs("cat /work/sales.csv"), say("May I?")], withSheet);
       const yes = await d.ask([propose], { text: "Yes" });
       expect(yes?.proposal).toMatchObject({ ranCode: true });
-
-      // With room for one message, only a summary would bring the rest.
-      const brief = await server({ limits: { contextMessages: 1 } });
-      const later = async () => {
-        brief.steps.push(propose);
-        await answerRpc(brief.chat, { id: d.person.id }, "sendMessage", {
-          conversationId: d.dm.id,
-          text: "Another",
-        });
-        await brief.settle();
-        return await d.reply();
-      };
-      const alone = await later();
-      expect(alone?.proposal).toMatchObject({ call: "close_issue" });
-      expect(alone?.proposal).not.toHaveProperty("ranCode");
-      await sql.query(
-        "UPDATE conversations SET summary = 'They sold 1234', summary_at = 1 WHERE id = $1",
-        [d.dm.id]
-      );
-      const summed = await later();
-      expect(brief.sent.at(-1)).toContain("They sold 1234");
-      expect(summed?.proposal).toMatchObject({ ranCode: true });
+      // Of the same agent, in a conversation with someone else, nothing did.
+      const { id } = await joins();
+      const dm = await s.agents.openDm(id, d.agent.id);
+      s.steps.push(propose);
+      await answerRpc(s.chat, { id }, "sendMessage", {
+        conversationId: dm.id,
+        text: "Close it",
+      });
+      await s.settle();
+      const [other] = await s.replies.replies(id, dm.id);
+      expect(other?.proposal).toMatchObject({ call: "close_issue" });
+      expect(other?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
     it("tells the model when every one is in use, and still answers", async () => {
