@@ -10,6 +10,9 @@ struct ConnectorsScreen: View {
     @State private var importing = false
     @State private var shopping = false
 
+    /// This Tucano takes connectors: without it, nothing leads to the screen.
+    static func offered(by store: Store) -> Bool { store.serves("connectorCatalog", "addCatalogConnector", "addConnector") }
+
     var body: some View {
         List {
             ForEach(store.connectors.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }) { c in
@@ -46,7 +49,7 @@ struct ConnectorsScreen: View {
                 Menu {
                     Button("Conectar um serviço", systemImage: "square.grid.2x2") { shopping = true }
                     Button("Pelo endereço", systemImage: "link") { adding = true }
-                    Button("Trazer do Claude Code ou Codex", systemImage: "square.and.arrow.down") { importing = true }
+                    if store.serves("harnessMcps", "importHarnessMcp") { Button("Trazer do Claude Code ou Codex", systemImage: "square.and.arrow.down") { importing = true } }
                 } label: { Image(systemName: "plus") } primaryAction: { shopping = true }
                 .accessibilityLabel("Conectar um serviço")
             }

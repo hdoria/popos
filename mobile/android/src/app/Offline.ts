@@ -153,13 +153,15 @@ export class Offline {
     const messages = Array.from(s.messages)
       .sort((a, b) => b.at - a.at)
       .slice(0, 300)
-      .map(({ id, at, conversationId, text, author, threadId }: Message) => ({ id, at, conversationId, text, author, threadId }))
+      .map(({ id, at, conversationId, text, author, threadId, failed, asked }: Message) => ({ id, at, conversationId, text, author, threadId, failed, asked }))
     const data: JSON = {
       you: s.you,
       people: s.people.map(({ id, name, role }) => ({ id, name, role })),
-      agents: s.agents.map(({ id, name, handle, color, kind, archived }) => ({ id, name, handle, color, kind, archived })),
+      agents: s.agents.map(({ id, name, handle, color, kind, archived, deleted }) => ({ id, name, handle, color, kind, archived, deleted })),
       conversations: s.conversations.map(({ id, name, kind, members }) => ({ id, name, kind, members })),
       messages,
+      // What it answers: offline, the app offers what it did.
+      ...(s.served.methods && { postgres: { methods: [...s.served.methods] } }),
     }
     this.write('recent', data)
   }

@@ -24,7 +24,8 @@ import { L10n, t, tp } from '../ui/L10n';
 import { Confirm, Empty, Screen } from '../ui/Scaffolds';
 import { body, display, Theme, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
-import { Models } from './AgentEditor';
+import { modelName } from '../core/AiOptions';
+import aiCatalog from '../generated/ai-catalog.json';
 import { usageTokens } from './Team';
 import { FormColumn, FormError, FormField, FormPicker, FormSection, FormSheet, rememberHaptics } from './TeamKit';
 
@@ -39,7 +40,7 @@ export function MemoryScreen() {
   const [purging, setPurging] = useState<Memory | null>(null); // "Apagar de vez", asked first: it can't be undone
 
   const newest = (a: Memory, b: Memory) => b.createdAt - a.createdAt;
-  const pending = store.memories.filter((m) => m.state === 'pending').sort(newest);
+  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').sort(newest) : [];
   const active = store.memories.filter((m) => m.state === 'active').sort(newest);
   const forgotten = store.memories.filter((m) => m.state === 'forgotten').sort(newest);
 
@@ -408,7 +409,7 @@ export function UsageScreen() {
             <Text style={[body(17, 'semibold'), { color: T.text }]}>{t('Por modelo')}</Text>
             {r.models.map((m, k) => (
               <View key={`${k}:${m.model}`} style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <Text style={[body(15), { color: T.text, flex: 1 }]}>{Models.label(m.model)}</Text>
+                <Text style={[body(15), { color: T.text, flex: 1 }]}>{m.model.length === 0 ? t('padrão') : modelName(aiCatalog, m.model)}</Text>
                 <Text style={[body(12), { color: T.text2 }]}>{usageTokens(m.tokens)}</Text>
               </View>
             ))}

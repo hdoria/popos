@@ -2,19 +2,12 @@ import SwiftUI
 import TucanoCore
 import UIKit
 
-/// The models the app lists (types.ts MODELS); an agent on another one keeps it.
-enum Models {
-    static let all: [(id: String, label: String, hint: String)] = [
-        ("sonnet", "Claude Sonnet", String(localized: "Bom pra maioria")),
-        ("opus", "Claude Opus", String(localized: "Tarefas longas e difíceis")),
-        ("haiku", "Claude Haiku", String(localized: "Rápido, gasta pouco do plano")),
-        ("gpt-5.6-luna", "GPT-5.6 Luna", String(localized: "Bom pra maioria")),
-        ("gpt-5.6-terra", "GPT-5.6 Terra", String(localized: "Problemas difíceis")),
-        ("gpt-5.6-sol", "GPT-5.6 Sol", String(localized: "O mais capaz, mais lento")),
-    ]
-    static func label(_ id: String) -> String { all.first { $0.id == id }?.label ?? (id.isEmpty ? String(localized: "padrão") : id.components(separatedBy: ":").last ?? id) }
-    static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto")), ("xhigh", String(localized: "Máximo"))]
-    static let colors = ["sky", "indigo", "violet", "rose", "amber", "green", "teal", "graphite"]
+extension AiCatalog {
+    /// The server's list of models, as the app carries it (Resources/ai-catalog.json).
+    static let shared: AiCatalog = {
+        guard let url = Bundle.main.url(forResource: "ai-catalog", withExtension: "json"), let data = try? Data(contentsOf: url) else { return AiCatalog() }
+        return (try? AiCatalog(data)) ?? AiCatalog()
+    }()
 }
 
 /// The drawn characters an agent can take (Open Bot Avatar's starters and gallery, MIT), as the desktop offers them.
@@ -28,162 +21,101 @@ enum Characters {
     static func name(_ def: JSON) -> String { if case .object(let o) = def { return o["name"]?.plain ?? "" } else { return "" } }
 }
 
-/// Making an agent, or changing one: who it is, how it looks, what it runs on, what it may use, where it talks.
+/// Making an agent, or changing one: who it is, how it looks, what it runs on, where it talks. Only
+/// what the server keeps of an agent, and only what changed is sent.
 struct AgentEditor: View {
     var existing: Agent?
-    var created: (String) -> Void = { _ in }
+    var job = "" // what the person said the new agent will do: a draft is made of it at once
+    var created: (String?) -> Void = { _ in } // made: its id, or nil when this person doesn't see it yet
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
-    @State private var handle = ""
+    @State private var form = AgentForm()
+    @State private var was: AgentFields? // as it opened, to know what changed
     @State private var handleTyped = false
-    @State private var role = ""
-    @State private var color = "teal"
-    @State private var avatar: JSON?
-    @State private var instructions = ""
-    @State private var modelId = "sonnet"
-    @State private var effort = "medium"
-    @State private var computer = "none"
-    @State private var web = true
-    @State private var browser = false
-    @State private var limit = "20" // millions of tokens, as typed: read on every keystroke, not only on Return
-    @State private var channels = Set<String>()
-    @State private var boss = "" // the agent it answers to; empty: no one
-    @State private var grants: [String: String] = [:] // connector → none, read, read_write
+    @State private var options: AiOptions?
+    @State private var unread = false // what is connected here couldn't be read
+    @State private var asked = "" // the job, as typed here
+    @State private var writing: Task<Void, Never>?
     @State private var picking = false
     @State private var busy = false
     @State private var error: String?
     @State private var archiving = false
-    @State private var start: Fields? // as it opened, to know what changed
+    @State private var replacing = false
 
-    /// Everything the form changes, to compare with how it opened.
-    private struct Fields: Equatable {
-        var name, handle, role, color, instructions, modelId, effort, computer, limit, boss: String
-        var avatar: JSON?
-        var web, browser: Bool
-        var channels: Set<String>
-        var grants: [String: String]
+    private var f: AgentFields {
+        get { form.fields }
+        nonmutating set { form.fields = newValue }
     }
+    /// The agent as it is now, not as it was when the form opened.
+    private var current: Agent? { existing.map { store.agent($0.id) ?? $0 } }
+    private var testing: Bool { current?.inTest == true }
 
-    private var fields: Fields {
-        Fields(name: name, handle: handle, role: role, color: color, instructions: instructions, modelId: modelId, effort: effort, computer: computer, limit: limit, boss: boss,
-               avatar: avatar, web: web, browser: browser, channels: channels, grants: grants.filter { $0.value != "none" })
-    }
+    /// The team's colors, each by its name.
+    private static let colors: [(id: String, name: String)] = [
+        ("sky", String(localized: "Azul")), ("indigo", String(localized: "Índigo")), ("violet", String(localized: "Violeta")), ("rose", String(localized: "Rosa")),
+        ("amber", String(localized: "Âmbar")), ("green", String(localized: "Verde")), ("teal", String(localized: "Verde-água")), ("graphite", String(localized: "Grafite")),
+    ]
+    private static let efforts: [(id: String, label: String)] = [("low", String(localized: "Baixo")), ("medium", String(localized: "Médio")), ("high", String(localized: "Alto"))]
 
     // Keep the original swatch selectable, even when it overrides the same named preset.
-    private var custom: String? {
-        guard let hex = existing?.customColor, hex.hasPrefix("#"), hex.count == 7,
-              UInt32(hex.dropFirst(), radix: 16) != nil else { return nil }
-        return hex
-    }
-
-    private var colors: [String] { (custom.map { [$0] } ?? []) + Models.colors }
+    private var custom: String? { was?.look.customColor }
+    private var colors: [(id: String, name: String)] { (custom.map { [($0, String(localized: "Cor própria"))] } ?? []) + Self.colors }
+    private var color: String { f.look.customColor ?? f.look.color }
     private var tint: String { color == custom ? color : Theme.hex(color) }
 
     var body: some View {
         NavigationStack {
             Form {
+                look
                 Section {
-                    VStack(spacing: 10) {
-                        Button { picking = true } label: { preview }.buttonStyle(.plain)
-                        Text("Toque pra escolher o personagem").font(.caption).foregroundStyle(Theme.text3)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(colors, id: \.self) { c in
-                                    Circle().fill(Theme.agent(c, custom: c == custom ? c : nil)).frame(width: 30, height: 30)
-                                        .overlay { if c == color { Circle().strokeBorder(Theme.text, lineWidth: 2.5).padding(-4) } }
-                                        .padding(4)
-                                        .onTapGesture { withAnimation(.spring(duration: 0.25)) { color = c }; UISelectionFeedbackGenerator().selectionChanged() }
-                                }
-                            }
-                            .padding(.horizontal, 4)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
-                }
-                Section {
-                    TextField("Nome", text: $name).font(.headline)
-                        .onChange(of: name) { if !handleTyped && existing == nil { handle = Self.slug(name) } }
+                    TextField("Nome", text: limited(\.name, AgentLimits.name)).font(.headline)
+                        .onChange(of: f.name) { if !handleTyped && existing == nil { f.handle = AgentHandle.from(f.name) } }
                     HStack(spacing: 2) {
                         Text("@").foregroundStyle(Theme.text3)
-                        TextField("apelido", text: Binding(get: { handle }, set: { handle = $0.lowercased(); handleTyped = true }))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("apelido", text: Binding(get: { f.handle }, set: { new in
+                            guard new != f.handle else { return }
+                            f.handle = new.lowercased(); handleTyped = true
+                        }))
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
-                    TextField("Papel (ex.: Revisora e QA)", text: $role)
+                    TextField("Papel (ex.: Revisora e QA)", text: limited(\.role, AgentLimits.role))
                 } footer: {
-                    if let e = handleError { Text(e).foregroundStyle(Theme.danger) }
+                    if let e = whoError { Text(e).foregroundStyle(Theme.danger) }
                 }
+                if existing == nil, store.draftsAgents { drafts }
                 Section("Como trabalha") {
-                    TextEditor(text: $instructions).frame(minHeight: 140)
-                        .overlay(alignment: .topLeading) { if instructions.isEmpty { Text("O que ele faz, como, o que evita…").foregroundStyle(Theme.text3).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
+                    TextEditor(text: limited(\.instructions, AgentLimits.instructions)).frame(minHeight: 140)
+                        .overlay(alignment: .topLeading) { if f.instructions.isEmpty { Text("O que ele faz, como, o que evita…").foregroundStyle(Theme.text3).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) } }
                 }
-                Section("Modelo") {
-                    Picker("Modelo", selection: $modelId) {
-                        ForEach(Models.all.filter { store.settings.raw["managedLlm"] != .bool(true) || !$0.id.hasPrefix("gpt") }, id: \.id) { m in Text(m.label).tag(m.id) }
-                        if !Models.all.contains(where: { $0.id == modelId }) { Text(Models.label(modelId)).tag(modelId) }
-                    }
-                    Picker("Esforço", selection: $effort) { ForEach(Models.efforts, id: \.id) { Text($0.label).tag($0.id) } }
-                    HStack {
-                        Text("Limite do mês")
-                        Spacer()
-                        TextField("20", text: $limit).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
-                        Text("mi de tokens").foregroundStyle(Theme.text3)
-                    }
-                    if limitMi == nil { Text("Use um número, ou 0 pra não ter limite.").font(.caption).foregroundStyle(Theme.danger) }
+                if let options { if options.offers(was?.ai) { model(options) } } else if unread {
+                    Section("Modelo") { Text("Não consegui carregar os modelos. O agente continua com o que tem.").foregroundStyle(Theme.text2) }
                 }
-                Section {
-                    Picker("Computador", selection: $computer) {
-                        Text("Nenhum").tag("none")
-                        Text("Este computador").tag("mac")
-                        if store.isolatedComputers || computer == "linux" { Text("Linux isolado").tag("linux") }
-                    }
-                    Toggle("Pesquisa na web", isOn: $web)
-                    Toggle("Navegador próprio", isOn: $browser)
-                } header: { Text("O que pode usar") } footer: {
-                    Text("Os conectores que ele pode usar e as pastas emprestadas se ajustam no Tucano completo.")
+                if existing != nil, store.isAdmin {
+                    Section("O que pode usar") { Toggle("Abrir páginas da web", isOn: $form.fields.web) }
                 }
-                if !store.connectors.isEmpty {
+                if !channels.isEmpty {
                     Section {
-                        ForEach(store.connectors) { c in
-                            Picker(c.name, selection: Binding(get: { grants[c.id] ?? "none" }, set: { grants[c.id] = $0 })) {
-                                Text("Não usa").tag("none"); Text("Só lê").tag("read"); Text("Lê e escreve").tag("read_write")
-                            }
+                        ForEach(channels) { c in
+                            Toggle("# \(c.name)", isOn: Binding(get: { f.channels.contains(c.id) }, set: { on in if on { f.channels.insert(c.id) } else { f.channels.remove(c.id) } }))
                         }
-                    } header: { Text("Conectores") } footer: { Text("O que pede sua aprovação depende da autonomia do agente.") }
-                }
-                let all = store.conversations.filter(\.isChannel).sorted { $0.name < $1.name }
-                if !all.isEmpty {
-                    Section("Canais") {
-                        ForEach(all) { c in
-                            Toggle("# \(c.name)", isOn: Binding(get: { channels.contains(c.id) }, set: { on in if on { channels.insert(c.id) } else { channels.remove(c.id) } }))
-                        }
+                        .disabled(testing)
+                    } header: { Text("Canais") } footer: {
+                        if testing { Text("Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.") }
                     }
                 }
-                if store.org, !bosses.isEmpty || !boss.isEmpty {
+                if let a = existing, store.serves("archiveAgent") {
                     Section {
-                        Picker("Responde a", selection: $boss) {
-                            Text("Ninguém").tag("")
-                            ForEach(bosses) { b in Text(b.role.isEmpty ? b.name : "\(b.name) · \(b.role)").tag(b.id) }
-                            if !boss.isEmpty, !bosses.contains(where: { $0.id == boss }) { Text(store.agent(boss)?.name ?? String(localized: "Agente")).tag(boss) }
-                        }
-                    } header: { Text("Time") } footer: {
-                        Text("Quem está acima passa trabalho a ele e recebe a resposta de volta.")
-                    }
-                }
-                if let a = existing {
-                    Section {
-                        Button(a.archived ? "Trazer de volta pro time" : "Arquivar \(a.name)", role: a.archived ? nil : .destructive) { archiving = true }
+                        Button("Arquivar \(a.name)", role: .destructive) { archiving = true }
                     } footer: {
-                        if !a.archived { Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.") }
+                        Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.")
                     }
                 }
             }
             .scrollContentBackground(.hidden).background(Theme.bg)
-            .navigationTitle(existing == nil ? "Novo agente" : "Editar \(existing!.name)")
+            .navigationTitle(existing.map { String(localized: "Editar \($0.name)") } ?? String(localized: "Novo agente"))
             .navigationBarTitleDisplayMode(.inline)
-            .discardGuard(dirty: start != nil && fields != start, busy: busy)
+            .discardGuard(dirty: was != nil && (f != was || asked != job), busy: busy)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { SavingButton(existing == nil ? "Criar" : "Salvar", busy: busy, disabled: !canSave) { Task { await save() } } }
             }
@@ -191,12 +123,16 @@ struct AgentEditor: View {
             .alert("Não deu certo", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(error ?? "") }
-            .sheet(isPresented: $picking) { CharacterPicker(color: tint, selected: $avatar) }
+            .alert("As instruções mudaram", isPresented: $replacing) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Salvar o meu", role: .destructive) { Task { await save(replace: true) } }
+            } message: { Text("Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.") }
+            .sheet(isPresented: $picking) { CharacterPicker(color: tint, selected: Binding(get: { f.look.avatar }, set: { f.look.take(avatar: $0) })) }
             .confirmationDialog("", isPresented: $archiving) {
                 if let a = existing {
-                    Button(a.archived ? "Trazer de volta" : "Arquivar", role: a.archived ? nil : .destructive) {
+                    Button("Arquivar", role: .destructive) {
                         Task {
-                            do { try await store.archiveAgent(a.id, !a.archived); dismiss() } catch { self.error = error.localizedDescription }
+                            do { try await store.archiveAgent(a.id, true); dismiss() } catch { self.error = error.localizedDescription }
                         }
                     }
                 }
@@ -204,16 +140,129 @@ struct AgentEditor: View {
         }
         .tint(Theme.accent)
         .onAppear(perform: fill)
+        .onDisappear { writing?.cancel() }
+        // Without them the model stays as it is: the rest of the form doesn't wait.
+        .task(id: "\(store.aiRevision)\(store.phase == .live)") { await readOptions() }
         #if DEBUG
         .task { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] == "pick" { try? await Task.sleep(nanoseconds: 800_000_000); picking = true } }
         #endif
     }
 
+    /// How it looks: the character (tap to pick) and its color.
+    private var look: some View {
+        Section {
+            VStack(spacing: 10) {
+                Button { picking = true } label: { preview }.buttonStyle(.plain)
+                Text("Toque pra escolher o personagem").font(.caption).foregroundStyle(Theme.text3)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(colors, id: \.id) { c in
+                            Button { withAnimation(.spring(duration: 0.25)) { f.look.take(color: c.id) }; UISelectionFeedbackGenerator().selectionChanged() } label: {
+                                Circle().fill(Theme.agent(c.id, custom: c.id == custom ? c.id : nil)).frame(width: 30, height: 30)
+                                    .overlay { if c.id == color { Circle().strokeBorder(Theme.text, lineWidth: 2.5).padding(-4) } }
+                                    .padding(4)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(c.name)
+                            .accessibilityAddTraits(c.id == color ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    /// The job in the person's words, and an AI service writing the role and the instructions from it.
+    private var drafts: some View {
+        Section {
+            TextField("Ex.: responder dúvidas de clientes sobre prazos e trocas", text: Binding(get: { asked }, set: { asked = $0.clipped(to: AgentLimits.job.upperBound) }), axis: .vertical)
+                .lineLimit(3...8).disabled(form.drafting)
+            Button(action: writeDraft) {
+                HStack {
+                    Label(form.drafting ? "Escrevendo o rascunho…" : form.draft == nil ? "Escrever um rascunho" : "Escrever outro rascunho", systemImage: "sparkles")
+                    if form.drafting { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(form.drafting || !JobDraft.takes(asked))
+        } header: { Text("O que ele vai fazer") } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if form.draft == nil { Text("Uma IA escreve o papel e as instruções, e você ajusta antes de criar.") }
+                if form.kept { Text("O que você escreveu enquanto isso ficou no lugar do rascunho.") }
+                if !form.drafting, !(f.role + f.instructions).isEmpty { Text("Um novo rascunho troca o papel e as instruções abaixo.") }
+                if let draft = form.draft, !draft.access.isEmpty {
+                    Text("Parece precisar de acesso a:")
+                    ForEach(Array(draft.access.enumerated()), id: \.offset) { Text(Self.need($0.element)) }
+                }
+            }
+        }
+    }
+
+    private func model(_ options: AiOptions) -> some View {
+        let takes = options.efforts(.shared, now: f.ai)
+        return Section {
+            Picker("Modelo", selection: $form.fields.ai) {
+                ForEach(options.entries(.shared, now: was?.ai)) { Text(Self.label($0)).tag($0.value) }
+            }
+            if takes.count > 1 {
+                Picker("Esforço", selection: $form.fields.effort) {
+                    ForEach(Self.efforts.filter { takes.contains($0.id) || $0.id == f.effort }, id: \.id) { Text($0.label).tag($0.id) }
+                }
+            }
+        } header: { Text("Modelo") } footer: {
+            if let note = options.note(f.ai) { Text(Self.told(note)).foregroundStyle(Theme.warn) }
+        }
+    }
+
+    /// Why someone gets no answer from the model chosen, as the page says it.
+    private static func told(_ note: AiOptions.Note) -> String {
+        switch note {
+        case .gone: String(localized: "O provedor deste agente não está conectado, então ele não responde. Escolha outro modelo ou peça a um administrador para conectar.")
+        case .nobody(let name): String(localized: "\(name) não está respondendo a ninguém agora, então este agente não responde. Escolha outro modelo.")
+        case .signedOut(let name): String(localized: "\(name) precisa que quem conectou a conta entre de novo, então este agente não responde. Você também pode escolher outro modelo.")
+        case .onlyYou(let name): String(localized: "\(name) responde só a você. As outras pessoas ficam sem resposta deste agente.")
+        case .onlyOne(let name): String(localized: "\(name) responde só à pessoa que conectou a conta. Todas as outras ficam sem resposta deste agente, inclusive você.")
+        case .unset: String(localized: "Nenhum modelo padrão foi definido aqui, então este agente não responde. Escolha um modelo.")
+        }
+    }
+
+    private func readOptions() async {
+        guard store.serves("aiOptions") else { return }
+        let read = try? await store.aiOptions()
+        guard !Task.isCancelled else { return } // a newer one is on its way
+        if let read { options = read }
+        unread = read == nil
+    }
+
+    private static func label(_ e: AiEntry) -> String {
+        if e.value == nil { return e.name.isEmpty ? String(localized: "Padrão") : String(localized: "Padrão (\(e.name))") }
+        return e.gone ? String(localized: "\(e.name) · não conectado") : "\(e.name) · \(e.from)"
+    }
+
+    /// What a draft says the job seems to need. It gives access to nothing.
+    private static func need(_ n: JobDraft.Need) -> String {
+        switch n.kind {
+        case "wiki": String(localized: "Wiki: \(n.what)")
+        case "documents": String(localized: "Documentos: \(n.what)")
+        default: String(localized: "Conectores: \(n.what)")
+        }
+    }
+
+    private var channels: [Conversation] {
+        store.serves("setChannelMembers") ? store.conversations.filter(store.editsChannel).sorted { $0.name < $1.name } : []
+    }
+
+    private func limited(_ field: WritableKeyPath<AgentFields, String>, _ most: Int) -> Binding<String> {
+        Binding(get: { f[keyPath: field] }, set: { f[keyPath: field] = $0.clipped(to: most) })
+    }
+
     private var preview: some View {
         ZStack {
             Circle().fill(LinearGradient(colors: [Theme.agent(color, custom: tint).opacity(0.35), Theme.agent(color, custom: tint).opacity(0.1)], startPoint: .top, endPoint: .bottom))
-            if let avatar {
-                LiveAvatar(definition: avatar, color: tint).padding(14).allowsHitTesting(false).id(Characters.id(avatar)! + color)
+            if let avatar = f.look.avatar {
+                LiveAvatar(definition: avatar, color: tint).padding(14).allowsHitTesting(false).id((Characters.id(avatar) ?? "") + color)
             } else {
                 RoundedRectangle(cornerRadius: 21, style: .continuous).fill(Theme.agent(color, custom: tint)).frame(width: 70, height: 70).overlay { HStack(spacing: 11) { eye; eye }.offset(y: -3) }
             }
@@ -226,91 +275,50 @@ struct AgentEditor: View {
 
     private var eye: some View { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white).frame(width: 9, height: 15) }
 
-    private var handleError: String? {
-        if handle.isEmpty { return nil }
-        if handle.range(of: #"^[a-z0-9][a-z0-9_-]{1,31}$"#, options: .regularExpression) == nil { return String(localized: "Use 2 a 32 letras minúsculas, números, - ou _.") }
-        if store.agents.contains(where: { $0.handle == handle && $0.id != existing?.id }) { return String(localized: "@\(handle) já existe.") }
-        return nil
+    /// One made by a call whose answer never came is this same agent: saving again goes on with it.
+    private var id: String? { existing?.id ?? store.madeBefore(f.name)?.id }
+    private var whoError: String? {
+        // While it is being made, the agent that already arrived isn't another one with this name.
+        switch busy ? nil : f.problem(since: was ?? f, of: id, among: store.agents) {
+        case nil: nil
+        case .nameTaken: String(localized: "Já existe um agente com esse nome.")
+        case .handle(.invalid): String(localized: "Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.")
+        case .handle(.taken): String(localized: "@\(f.handle) já existe.")
+        }
     }
 
-    /// Whom it may answer to: not itself, nor anyone below it, nor the Tuca.
-    private var bosses: [Agent] {
-        if let a = existing { return Org.bosses(for: a.id, in: store.agents) }
-        return store.team
-    }
-
-    private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !handle.isEmpty && handleError == nil && limitMi != nil }
-
-    /// The monthly limit typed, in millions of tokens; nil when it isn't a number. 0 is no limit, as everywhere else.
-    private var limitMi: Double? {
-        let typed = limit.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let n = Double(typed), n.isFinite, n >= 0 else { return nil }
-        return n
-    }
-
-    private static func shown(_ tokens: Double) -> String { ((tokens / 1_000_000 * 10).rounded() / 10).formatted(.number.grouping(.never)) }
+    private var canSave: Bool { was.map { form.saves(since: $0, of: id, among: store.agents) } ?? false }
 
     private func fill() {
-        defer { start = fields }
-        limit = Self.shown(store.settings.defaultLimit)
-        guard let a = existing else {
-            // A new one runs on what this Tucano has signed in, not always Claude.
-            Task {
-                let m = await store.everydayModel()
-                if modelId == "sonnet" { modelId = m; start = fields }
-            }
-            return
-        }
-        name = a.name; handle = a.handle; handleTyped = true; role = a.role; color = custom ?? a.color; avatar = a.avatar
-        instructions = a.raw["instructions"]?.plain ?? ""
-        modelId = a.modelId.isEmpty ? "sonnet" : a.modelId
-        effort = a.raw["effort"]?.plain ?? "medium"
-        computer = a.computer ? (a.computerKind == "linux" ? "linux" : "mac") : "none"
-        web = a.raw["web"].map { $0 != .bool(false) } ?? true
-        browser = a.browser
-        limit = Self.shown(a.limit)
-        channels = Set(store.conversations.filter { $0.isChannel && $0.members.contains(a.id) }.map(\.id))
-        if case .object(let g)? = a.raw["grants"] { grants = g.compactMapValues(\.plain) }
-        boss = a.reportsTo ?? ""
+        guard was == nil else { return } // back from the character picker
+        if let a = existing { f = AgentFields(a, in: store.conversations); handleTyped = true }
+        was = f
+        asked = job
+        if existing == nil, store.draftsAgents { writeDraft() }
     }
 
-    private func save() async {
+    private func writeDraft() {
+        guard !form.drafting, JobDraft.takes(asked) else { return }
+        form.ask()
+        writing = Task {
+            do {
+                let d = try await store.draftAgent(asked, ai: f.ai)
+                if !Task.isCancelled { form.take(d) }
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            form.drop()
+        }
+    }
+
+    private func save(replace: Bool = false) async {
+        guard let was else { return }
+        if !replace, let current, f.overwrites(current, since: was) { replacing = true; return }
         busy = true
         defer { busy = false }
-        var r = existing?.raw ?? [
-            "id": .string(UUID().uuidString.lowercased()), "used": .number(0), "grants": .object([:]), "memory": .string("auto"),
-            "maxRoutines": .number(10), "archived": .bool(false),
-        ]
-        r["name"] = .string(name.trimmingCharacters(in: .whitespaces))
-        r["handle"] = .string(handle)
-        r["role"] = .string(role)
-        if color != custom {
-            r["color"] = .string(color)
-            r["customColor"] = nil
-        }
-        r["avatar"] = avatar
-        r["instructions"] = .string(instructions)
-        r["modelId"] = .string(modelId)
-        r["effort"] = .string(effort)
-        r["limit"] = .number(((limitMi ?? 0) * 1_000_000).rounded())
-        r["computer"] = .bool(computer != "none")
-        if computer != "none" { r["computerKind"] = .string(computer) }
-        r["web"] = .bool(web)
-        r["browser"] = .bool(browser)
-        r["grants"] = .object(grants.filter { $0.value != "none" }.mapValues(JSON.string))
-        r["reportsTo"] = boss.isEmpty ? nil : .string(boss)
         do {
-            try await store.saveAgent(r, channels: Array(channels))
+            if let a = existing { try await store.updateAgent(a.id, from: was, to: f) } else { created(try await store.createAgent(f, handleTyped: handleTyped)) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            if existing == nil, let id = r["id"]?.plain { created(id) }
             dismiss()
         } catch { self.error = error.localizedDescription }
-    }
-
-    static func slug(_ s: String) -> String {
-        let plain = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-        let kept = plain.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
-        return String(kept.replacingOccurrences(of: #"-+"#, with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32))
     }
 }
 
@@ -360,82 +368,5 @@ struct CharacterPicker: View {
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(on ? Theme.accent : Theme.border, lineWidth: on ? 2 : 1))
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// An agent the Tuca proposes, as a card in its conversation: create it, or let it go.
-struct DraftCard: View {
-    let message: Message
-    let draft: AgentDraft
-    @Environment(Store.self) private var store
-    @State private var open = false
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        let created = draft.agentId.flatMap(store.agent)
-        let replaced = store.timeline(message.conversationId).contains { $0.at > message.at && $0.run?.agentDraft != nil }
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Theme.agent(draft.color)).frame(width: 44, height: 44)
-                    .overlay { HStack(spacing: 7) { eye; eye }.offset(y: -2) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(draft.name).font(.headline)
-                    Text(draft.role.ifEmpty(String(localized: "Agente"))).font(.subheadline).foregroundStyle(Theme.text2)
-                }
-                Spacer()
-                Pill(text: String(localized: "proposta da Tuca"), color: Theme.accent)
-            }
-            Text(draft.instructions).font(.callout).lineLimit(open ? nil : 4).onTapGesture { withAnimation { open.toggle() } }
-            VStack(alignment: .leading, spacing: 5) {
-                Label("\(Models.label(draft.modelId)) · \(Models.efforts.first { $0.id == draft.effort }?.label ?? draft.effort)", systemImage: "sparkles")
-                Label(draft.web ? "Web ligada" : "Sem web", systemImage: "globe")
-                Label(access.isEmpty ? String(localized: "Sem conectores") : access, systemImage: "puzzlepiece.extension")
-            }
-            .font(.caption).foregroundStyle(Theme.text2)
-            if let r = draft.reason, !r.isEmpty { Text(r).font(.caption).foregroundStyle(Theme.text3) }
-            if let t = draft.task, !t.isEmpty { Text("Primeira tarefa: “\(t)”").font(.caption).foregroundStyle(Theme.text3) }
-            if let error { Text(error).font(.caption).foregroundStyle(Theme.danger) }
-            if draft.state == "created" {
-                HStack {
-                    Pill(text: created.map { String(localized: "\($0.name) entrou no time") } ?? String(localized: "criado"), color: Theme.good)
-                    Spacer()
-                    if let created { Button("Abrir conversa") { Task { if let c = await store.dm(with: created) { store.go(.chat(c)) } } }.font(.subheadline.weight(.semibold)) }
-                }
-            } else if draft.state == "dismissed" {
-                Pill(text: String(localized: "descartado"))
-            } else if replaced {
-                Text("Trocada por uma proposta mais nova.").font(.caption).foregroundStyle(Theme.text3)
-            } else {
-                HStack(spacing: 10) {
-                    Button { Task { await store.dismissDraft(message.id) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                    Button { Task { await create() } } label: { Text("Criar \(draft.name)").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-                }
-                .controlSize(.large).disabled(busy)
-            }
-        }
-        .padding(16)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.accent.opacity(0.5), lineWidth: 1.5))
-        .tint(Theme.accent)
-    }
-
-    private var eye: some View { RoundedRectangle(cornerRadius: 3, style: .continuous).fill(.white).frame(width: 6, height: 10) }
-
-    private var access: String {
-        draft.grants.compactMap { id, level in
-            level == "none" ? nil : "\(store.connectors.first { $0.id == id }?.name ?? String(localized: "conector")) (\(level == "read_write" ? String(localized: "leitura e escrita") : String(localized: "leitura")))"
-        }.joined(separator: ", ")
-    }
-
-    private func create() async {
-        busy = true
-        defer { busy = false }
-        do {
-            guard let c = try await store.createFromDraft(message.id) else { return }
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            if let t = draft.task, !t.isEmpty { await store.send(t, to: c) }
-            store.go(.chat(c))
-        } catch { self.error = error.localizedDescription }
     }
 }

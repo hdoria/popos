@@ -20534,7 +20534,7 @@
       "count": 31
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 3
+      "count": 2
     },
     "react/no-unescaped-entities": {
       "count": 2

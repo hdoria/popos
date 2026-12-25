@@ -11,7 +11,7 @@ struct MemoryScreen: View {
     @State private var purging: Memory? // "Apagar de vez", asked first: it can't be undone
 
     var body: some View {
-        let pending = store.memories.filter { $0.state == "pending" }.sorted { $0.createdAt > $1.createdAt }
+        let pending = store.serves("decideMemory") ? store.memories.filter { $0.state == "pending" }.sorted { $0.createdAt > $1.createdAt } : []
         let active = store.memories.filter { $0.state == "active" }.sorted { $0.createdAt > $1.createdAt }
         let forgotten = store.memories.filter { $0.state == "forgotten" }.sorted { $0.createdAt > $1.createdAt }
         List {
@@ -197,7 +197,7 @@ struct UsageScreen: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Por modelo").font(.headline)
                             ForEach(models, id: \.model) { m in
-                                HStack { Text(Models.label(m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
+                                HStack { Text(m.model.isEmpty ? String(localized: "padrão") : AiCatalog.shared.name(of: m.model)).font(.subheadline); Spacer(); Text(UsageBar.tokens(m.tokens)).font(.caption.monospacedDigit()).foregroundStyle(Theme.text2) }
                             }
                         }
                         .card()

@@ -1,0 +1,274 @@
+import { type JSON, Author, type Conversation, Decodable, type Message, arr, at, keyed, listOf, obj, str } from './Models'
+
+/** Whether agents answer on this server, and whether someone paused them. */
+export interface ReplyAccess {
+  readonly available: boolean
+  readonly paused: boolean
+}
+
+export type Attempt = 'retry' | 'continue'
+
+/** An agent at work on something this person asked, wherever it is, as a header or a list says it. */
+export interface AtWork {
+  readonly agentId: string
+  readonly conversationId: string
+  readonly threadId: string | null
+  /** Looking on the web right now. */
+  readonly searching: boolean
+}
+
+/**
+ * Who is at work when the line opens (src/shared/rpc.ts Snapshot.postgres): the replies to the messages it brought,
+ * then the direct conversations with one still on its way to an older message. Until each conversation's own news.
+ */
+export function atWorkAtOpening(postgres: JSON | undefined, conversations: readonly Conversation[]): AtWork[] {
+  const o = obj(postgres)
+  const known: AtWork[] = (arr(at(o, 'boardReplies')) ?? []).flatMap((json) => {
+    const r = obj(json)
+    const agentId = str(at(r, 'agentId'))
+    const conversationId = str(at(r, 'conversationId'))
+    const status = str(at(r, 'status'))
+    // Nobody named the one that was picked: it may end without a word.
+    if (agentId === undefined || conversationId === undefined || str(at(r, 'picked')) !== undefined || (status !== 'pending' && status !== 'running')) return []
+    return [{ agentId, conversationId, threadId: str(at(r, 'threadId')) ?? null, searching: false }]
+  })
+  const others = (arr(at(o, 'pendingDms')) ?? []).flatMap((id) => {
+    const dm = conversations.find((c) => c.id === id && !c.isChannel)
+    return dm === undefined || known.some((w) => w.conversationId === dm.id) ? [] : [{ agentId: dm.name, conversationId: dm.id, threadId: null, searching: false }]
+  })
+  return [...known, ...others]
+}
+
+/** A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking again goes by its id, not the message's. */
+export class AgentReply {
+  private constructor(
+    readonly id: string,
+    readonly agentId: string,
+    readonly conversationId: string,
+    /** The message that asked for it: each agent it called has a reply of its own. */
+    readonly requestId: string,
+    readonly threadId: string | null,
+    /** pending | running | done | failed | refused | cancelled */
+    readonly status: string,
+    /** lead | auto | choosing: who answers a message that named no agent; "choosing" is the choice itself. */
+    readonly picked: string | null,
+    readonly reason: string | null,
+    /** An agent still deciding whether it answers. */
+    readonly considering: boolean,
+    /** Why the channel's lead stayed out, not a reply of its own. */
+    readonly leadOut: boolean,
+    /** Its words so far, only while it is written. */
+    readonly draft: string | null,
+    /** Looking on the web right now. */
+    readonly searching: boolean,
+    private readonly truncated: boolean,
+    private readonly unavailable: boolean,
+    /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
+    readonly now: string,
+    readonly rest: string,
+  ) {}
+
+  with(p: { readonly draft?: string; readonly status?: string }): AgentReply {
+    return new AgentReply(
+      this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
+      this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
+      this.now, this.rest,
+    )
+  }
+
+  get choosing(): boolean {
+    return this.picked === 'choosing'
+  }
+
+  get going(): boolean {
+    return !this.leadOut && (this.status === 'pending' || this.status === 'running')
+  }
+
+  /** What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt). */
+  get attempt(): Attempt | null {
+    if (this.unavailable) return null
+    if (this.status === 'done') return this.truncated ? 'continue' : null
+    if (this.status === 'cancelled' || (this.status === 'failed' && this.reason !== 'revoked')) return 'retry'
+    return null
+  }
+
+  static decode(json: JSON): AgentReply {
+    const c = keyed(json)
+    const { step, draft, ...rest } = c.o
+    return new AgentReply(
+      c.need('id', Decodable.string),
+      c.str('agentId', ''),
+      c.str('conversationId', ''),
+      c.str('requestId', ''),
+      c.str('threadId'),
+      c.str('status', ''),
+      c.str('picked'),
+      c.str('reason'),
+      c.bool('reading', false),
+      c.bool('leadOut', false),
+      c.str('draft'),
+      str(at(obj(c.maybe('step', Decodable.json)), 'kind')) === 'web',
+      c.bool('truncated', false),
+      c.bool('attemptUnavailable', false),
+      JSON.stringify([step, draft]),
+      JSON.stringify(rest),
+    )
+  }
+
+  static list: Decodable<AgentReply[]> = (json) => listOf(AgentReply)(json)
+}
+
+/** The replies this person asked for, by conversation, newest first as the server sends them. */
+export class ReplyBook {
+  private access: ReplyAccess = { available: false, paused: false }
+  private readonly lists = new Map<string, readonly AgentReply[]>()
+  private clock = 0
+  private opened = 0
+  /** When what's here of each conversation was said or asked for. */
+  private readonly told = new Map<string, number>()
+  /** The last news of each conversation. */
+  private readonly news = new Map<string, readonly AgentReply[]>()
+  private atOpening: readonly AtWork[] = []
+  // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
+  private readonly heardWords = new Map<string, Map<string, string>>()
+
+  /** A new snapshot: what was here is from before it. */
+  open(access: ReplyAccess, atWork: readonly AtWork[] = []): void {
+    this.access = access
+    this.atOpening = atWork
+    this.heardWords.clear()
+    this.lists.clear()
+    this.told.clear()
+    this.news.clear()
+    this.opened = ++this.clock
+  }
+
+  available(available: boolean): void {
+    this.access = { ...this.access, available }
+  }
+
+  paused(paused: boolean): void {
+    this.access = { ...this.access, paused }
+  }
+
+  get answers(): boolean {
+    return this.access.available
+  }
+
+  /** News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved). */
+  heard(conversationId: string, list: readonly AgentReply[]): boolean {
+    const last = this.news.get(conversationId)
+    this.told.set(conversationId, ++this.clock)
+    this.news.set(conversationId, list)
+    if (!list.some((r) => r.status === 'running')) this.heardWords.delete(conversationId)
+    this.keep(conversationId, list)
+    if (last === undefined || last.length !== list.length) return true
+    return last.some((r, i) => r.rest !== list[i]?.rest) || last.every((r, i) => r.now === list[i]?.now)
+  }
+
+  private keep(conversationId: string, list: readonly AgentReply[]): void {
+    const heard = this.heardWords.get(conversationId)
+    // One without words may be from after this person lost them: it is taken as it came.
+    this.lists.set(conversationId, list.map((r) => (r.draft === null ? r : r.with({ draft: heard?.get(r.id) }))))
+  }
+
+  private hear(conversationId: string, replyId: string, words: string): void {
+    const heard = this.heardWords.get(conversationId) ?? new Map<string, string>()
+    this.heardWords.set(conversationId, heard.set(replyId, words))
+  }
+
+  /** All the words of a reply so far, in place of the ones before. True when it is here to show them. */
+  wrote(conversationId: string, replyId: string, words: string): boolean {
+    this.hear(conversationId, replyId, words)
+    const list = this.lists.get(conversationId)
+    if (!list?.some((r) => r.id === replyId && r.status === 'running')) return false
+    this.lists.set(conversationId, list.map((r) => (r.id === replyId ? r.with({ draft: words }) : r)))
+    return true
+  }
+
+  /** What a reply being written says so far: empty until its first words. */
+  words(conversationId: string, replyId: string): string {
+    return this.lists.get(conversationId)?.find((r) => r.id === replyId)?.draft ?? ''
+  }
+
+  /**
+   * An agent's message comes before the news that its reply ended: that reply goes at once, so the two never show
+   * together. True when one went. The message may answer someone else, so whoever calls reads the replies again.
+   */
+  answered(m: Message): boolean {
+    const list = this.lists.get(m.conversationId)
+    const agentId = Author.agentId(m.author)
+    if (list === undefined || agentId === null) return false
+    const here = list.filter((r) => r.agentId === agentId && r.threadId === m.threadId && !r.choosing && m.text.startsWith((r.draft ?? '').trimEnd())).reverse()
+    const running = here.filter((r) => r.status === 'running')
+    // The one whose words it goes on from, before an older one still at work.
+    const ended = running.find((r) => r.draft) ?? running[0] ?? here.find((r) => r.status === 'pending')
+    if (ended === undefined) return false
+    if (ended.draft) this.hear(m.conversationId, ended.id, '')
+    this.lists.set(m.conversationId, list.map((r) => (r === ended ? r.with({ status: 'done' }) : r)))
+    this.told.set(m.conversationId, ++this.clock)
+    return true
+  }
+
+  forget(conversationId: string): void {
+    this.told.set(conversationId, ++this.clock)
+    this.lists.delete(conversationId)
+    this.news.delete(conversationId)
+    this.heardWords.delete(conversationId)
+    this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
+  }
+
+  /** Taken when a read goes out; `read` gives it back with the answer. */
+  reading(): number {
+    return ++this.clock
+  }
+
+  /** A read's answer, dropped (false) when news of the conversation, or a later read's answer, came first. */
+  read(conversationId: string, since: number, list: readonly AgentReply[]): boolean {
+    if (since < Math.max(this.opened, this.told.get(conversationId) ?? 0)) return false
+    this.told.set(conversationId, since)
+    this.keep(conversationId, list)
+    return true
+  }
+
+  /** What can be stopped, the latest last. In a thread, only its own. */
+  going(conversationId: string, threadId: string | null): AgentReply[] {
+    return this.shown(conversationId)
+      .filter((r) => r.going && (threadId === null || r.threadId === threadId))
+      .reverse()
+  }
+
+  /** What can be tried again or continued: only from the latest message that asked, as on the page. */
+  attempts(conversationId: string, threadId: string | null, archived: (agentId: string) => boolean): AgentReply[] {
+    const own = this.shown(conversationId).filter((r) => !r.leadOut)
+    const last = own.find((r) => !r.considering)
+    return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
+  }
+
+  /** The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't. */
+  refused(conversationId: string, threadId: string | null): AgentReply | null {
+    const last = this.shown(conversationId).find((r) => !r.leadOut && !r.considering)
+    return last?.status === 'refused' && last.picked === null && (threadId === null || last.threadId === threadId) ? last : null
+  }
+
+  /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */
+  gone(reply: AgentReply): boolean {
+    const list = this.lists.get(reply.conversationId)
+    return list !== undefined && !list.some((r) => r.id === reply.id && r.attempt !== null)
+  }
+
+  /** Who is at work, everywhere. Not one still choosing who answers, or whether it does. */
+  get working(): AtWork[] {
+    if (!this.active) return []
+    const heard = [...this.lists.values()].flatMap((list) => list.filter((r) => r.going && !r.choosing && !r.considering))
+    return [...heard, ...this.atOpening.filter((w) => !this.lists.has(w.conversationId))]
+  }
+
+  private get active(): boolean {
+    return this.access.available && !this.access.paused
+  }
+
+  private shown(conversationId: string): readonly AgentReply[] {
+    return this.active ? (this.lists.get(conversationId) ?? []) : []
+  }
+}

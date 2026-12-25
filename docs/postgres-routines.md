@@ -37,9 +37,20 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 - **The recent messages of a channel** are the ones both read. In a closed channel they start when the later of the two came in, or when it closed. Once whoever wrote it no longer reads the channel, only the request goes, and an answer that was cut can't be continued.
 - **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Saving the routine [ends its run](#changed-while-it-runs), so nobody comes to answer for a request they didn't write.
 
-The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. It can still [look the thread up](postgres-agents.md#looking-up-an-earlier-thread), and then it reads no connected service.
+The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. Nor can it look that thread up: a [search](postgres-agents.md#looking-up-an-earlier-thread) finds only threads that a person opened.
 
 A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+
+### What its page says
+
+A routine's card, and its page in the simple look (Leve), say what it can look up by itself. Opening one calls `routineSources({ id })`, in `src/core/postgres/routine-sources.ts`:
+
+- **Who gets an answer:** whoever sees the routine. Anyone else gets the same refusal as for a routine that doesn't exist.
+- **What it lists:** the kinds of source the next run on the clock would be offered, from the functions the run itself goes through. It never names a page, a folder, a document, a skill or a thread. A service isn't there when it has no tool that only reads, or when the [allowed destinations](postgres-destinations.md) leave it out: a run would get nothing from it.
+- **Names of services:** only for administrators and for the person the routine runs for, who already see them in the connectors and while an answer of theirs uses one. Anyone else in the channel reads that there is a connected service, and not how many.
+- **When it needs a review:** whoever saved it last can no longer run it. The page says so, and lists nothing.
+
+It is what holds when the page asks. Every run checks again.
 
 ### Connected services
 

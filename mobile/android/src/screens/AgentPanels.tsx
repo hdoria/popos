@@ -53,10 +53,12 @@ export function ComputerCard({ agent }: { agent: Agent }) {
                 {s.running !== false ? (
                   <>
                     <SmallButton title={t('Abrir')} prominent onClick={() => { store.page = store.reachable(s.url ?? `http://127.0.0.1:${s.port}/`); }} />
-                    <SmallButton
-                      title={t('Parar')}
-                      onClick={() => store.launch(() => store.perform('stopService', { agentId: agent.id, name: s.name }, t('Não consegui parar.')))}
-                    />
+                    {store.serves('stopService') ? (
+                      <SmallButton
+                        title={t('Parar')}
+                        onClick={() => store.launch(() => store.perform('stopService', { agentId: agent.id, name: s.name }, t('Não consegui parar.')))}
+                      />
+                    ) : null}
                   </>
                 ) : null}
               </View>
