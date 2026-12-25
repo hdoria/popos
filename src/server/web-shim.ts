@@ -1,4 +1,5 @@
 import { DISPLAY_NAME, PRODUCT } from '../shared/product'
+import { SIGNED_OUT } from '../shared/signed-out'
 
 // What a browser keeps from a page that isn't a secure context. Over plain HTTP on a private
 // address (Tailscale, a home network) it has no crypto.randomUUID, no crypto.subtle and no
@@ -153,6 +154,8 @@ export const ACCESS_SHIM = `const access = (() => {
     back.style.cssText = 'display:inline-block;margin:16px 0 0;padding:8px 0;color:inherit;font-weight:600'
     back.textContent = said.back
     main.append(title, why, back)
+    // The app closes itself first, letting go of the camera and the microphone.
+    document.dispatchEvent(new Event(${JSON.stringify(SIGNED_OUT)}))
     document.body.replaceChildren(main)
     document.title = name
   }

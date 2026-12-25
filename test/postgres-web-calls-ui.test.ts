@@ -317,6 +317,44 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
   }, 120_000);
 
+  it("turns off every device of whoever loses access, in a call and before one", async () => {
+    await server.admin.query(
+      "INSERT INTO people (id, name, role, created_at) VALUES ('person-caio', 'Caio', 'member', 1)"
+    );
+    const caio = await person("person-caio", 1280);
+    const [first, second] = await Promise.all(
+      ["primeira", "segunda"].map(
+        async (name) =>
+          await ask<string>(ana, "createChannel", {
+            name,
+            people: [ana.id, caio.id],
+          })
+      )
+    );
+    await open(caio, first ?? "", "primeira");
+    await button(caio, "Reunião").click();
+    await go(caio, "Iniciar");
+    await seat(caio, "Você").waitFor();
+    await open(caio, second ?? "", "segunda");
+    await button(caio, "Reunião").click();
+    await caio.tab
+      .getByRole("dialog")
+      .getByRole("button", { name: "Ligar a câmera" })
+      .click();
+    await waitFor(
+      "the call's microphone and the preview's devices",
+      async () => {
+        const on = await devicesOn(caio);
+        return on.length === 3;
+      }
+    );
+    await ask(ana, "removePerson", { id: caio.id });
+    await caio.tab.getByText("Este aparelho foi desconectado").waitFor();
+    await expect(devicesOn(caio)).resolves.toStrictEqual([]);
+    expect(caio.errors).toStrictEqual([]);
+    await caio.tab.context().close();
+  }, 60_000);
+
   it("leaves no camera on when someone leaves while it opens", async () => {
     const id = await channel("saida");
     await open(ana, id, "saida");

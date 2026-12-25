@@ -2,6 +2,8 @@
 // server and a media client of the test's own: who is called and answers or
 // doesn't, what can't be used, and every way out. The whole way through it, with
 // real sound and pictures, is test/postgres-web-calls-ui.test.ts.
+import { runInNewContext } from "node:vm";
+
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -11,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceKind, Wants } from "../src/renderer/src/call-devices";
 import type { MediaNews, Picture } from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
+import { ACCESS_SHIM } from "../src/server/web-shim";
 import type { Call, CallPerson, EnteredCall } from "../src/shared/calls";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { Conversation } from "../src/shared/types";
@@ -194,6 +197,7 @@ const { CallPreview } =
 const { CallRings } = await import("../src/renderer/src/components/CallRing");
 const { CallStage } = await import("../src/renderer/src/components/CallStage");
 const { enterCall, leaveCall } = await import("../src/renderer/src/call-room");
+const { closeWithAccess } = await import("../src/renderer/src/signed-out");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
@@ -361,10 +365,9 @@ const enter = async (conversation: Conversation): Promise<void> => {
 
 describe("the screens of a call", () => {
   beforeEach(() => {
-    const at = document.querySelector("#root");
-    if (at === null) {
-      throw new Error("nowhere to draw");
-    }
+    const at = document.createElement("div");
+    at.id = "root";
+    document.body.replaceChildren(at);
     root = createRoot(at);
     asked.length = 0;
     media.length = 0;
@@ -855,6 +858,25 @@ describe("the screens of a call", () => {
     await click("Start");
     expect(open).toBe(0);
     expect(wanted).toMatchObject({ cameraId: "cam-2", microphoneId: "mic-2" });
+  });
+
+  it("lets go of every device, and leaves the call, once this device is signed out", async () => {
+    closeWithAccess(root);
+    await enter(PAIR);
+    await show(SALES);
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    await click("Meet");
+    expect(open).toBe(2);
+    media.length = 0;
+    await settle(() => {
+      runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
+        Event: window.Event,
+        document,
+      });
+    });
+    expect(document.body.textContent).toContain("signed out");
+    expect(open).toBe(0);
+    expect(media).toStrictEqual(["leave"]);
   });
 
   it("closes the preview of whoever answers a call instead", async () => {

@@ -118,6 +118,7 @@ function page(lang: string, answer: () => Promise<{ status: number }>, brandData
   const document = {
     documentElement: { lang },
     title: 'Before',
+    dispatchEvent: () => true,
     createElement: el,
     getElementById: (id: string) => (id === 'brand-data' && brandData !== undefined ? { textContent: brandData } : null),
     body: { replaceChildren: (...n: Node[]) => void body.splice(0, body.length, ...n) }
