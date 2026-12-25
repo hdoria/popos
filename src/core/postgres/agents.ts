@@ -128,8 +128,9 @@ async function pauseAgent(db: Tx, id: string, now: number) {
   return [...replies, ...questions, ...approvals]
 }
 
-// An agent about to be made, each value already as it may be stored.
+// An agent about to be made, each value already as it may be stored. `id`: set by a caller that named it somewhere first.
 export interface NewAgent extends Identity {
+  id?: string
   name: string
   handle: string
   wiki: AgentWiki
@@ -209,14 +210,14 @@ export class PostgresAgents {
   // One more agent, in the transaction of whoever calls: it holds the administration and name locks, and checked that
   // `actorId` may manage agents. `out` is for announce(), after the commit.
   async add(c: PoolClient, actorId: string, agent: NewAgent, now: number): Promise<{ record: AgentRecord; out: ChatDelivery[] }> {
-    const { name, handle, role, look, effort, instructions, wiki, ai, testing } = agent
+    const { id = randomUUID(), name, handle, role, look, effort, instructions, wiki, ai, testing } = agent
     await checkIdentity(c, name, handle, 'create')
     await this.mayUse(c, ai, undefined)
     const row = (
       await c.query<AgentRow>(
         `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort, testing) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)
          ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-        [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
+        [id, name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
       )
     ).rows[0]
     if (!row) refuseAgent('name-taken')
