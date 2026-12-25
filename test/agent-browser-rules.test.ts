@@ -1,0 +1,558 @@
+// What the agents' browser decides without a Chrome (docs/adr/0017).
+import { PassThrough } from "node:stream";
+import { setImmediate } from "node:timers/promises";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { Browser } from "../src/runner/browser/browser.ts";
+import { Devtools } from "../src/runner/browser/devtools.ts";
+import { Screen } from "../src/runner/browser/screen.ts";
+import { Tab } from "../src/runner/browser/tab.ts";
+import { TypedSecrets } from "../src/runner/browser/typed-secrets.ts";
+import { record, text } from "../src/runner/browser/values.ts";
+import { WriteGate } from "../src/runner/browser/write-gate.ts";
+import {
+  describeWrite,
+  goesOn,
+  onSites,
+  verdictOn,
+} from "../src/runner/browser/writes.ts";
+import type { Asked } from "../src/runner/browser/writes.ts";
+
+const SITES = ["shop.com", "example.com.br"];
+const BUY: Asked = {
+  method: "POST",
+  page: true,
+  touched: true,
+  type: "Fetch",
+  url: "https://shop.com/buy",
+};
+
+describe("what a page may send while the agent drives", () => {
+  it.each([
+    { asked: {}, verdict: "hold" },
+    { asked: { method: "DELETE" }, verdict: "hold" },
+    { asked: { type: "Document" }, verdict: "hold" },
+    { asked: { page: false, type: "Document" }, verdict: "hold" },
+    { asked: { url: "https://pay.shop.com/x" }, verdict: "hold" },
+    { asked: { method: "GET" }, verdict: "pass" },
+    { asked: { method: "GET", url: "https://cdn.net/a.js" }, verdict: "pass" },
+    { asked: { touched: false }, verdict: "pass" },
+    { asked: { type: "Ping" }, verdict: "drop" },
+    { asked: { touched: false, type: "Ping" }, verdict: "drop" },
+    { asked: { url: "https://tracker.net/x" }, verdict: "drop" },
+    {
+      asked: { touched: false, url: "https://tracker.net/x" },
+      verdict: "drop",
+    },
+    {
+      asked: { method: "GET", type: "Document", url: "https://evil.net/" },
+      verdict: "away",
+    },
+    {
+      asked: { type: "Document", url: "https://evil.net/" },
+      verdict: "away",
+    },
+    {
+      asked: {
+        method: "GET",
+        page: false,
+        type: "Document",
+        url: "https://frame.net/",
+      },
+      verdict: "pass",
+    },
+  ])("$asked: $verdict", ({ asked, verdict }) => {
+    expect(verdictOn({ ...BUY, ...asked }, SITES)).toBe(verdict);
+  });
+
+  it.each([
+    { on: true, url: "https://shop.com/" },
+    { on: true, url: "https://SHOP.com:8443/a" },
+    { on: true, url: "https://conta.example.com.br/" },
+    { on: false, url: "https://notshop.com/" },
+    { on: false, url: "https://shop.com.evil.net/" },
+    { on: false, url: "https://shop.com@evil.net/" },
+    { on: false, url: "https://com.br/" },
+    { on: false, url: "about:blank" },
+    { on: false, url: "" },
+  ])("$url is on the sites: $on", ({ on, url }) => {
+    expect(onSites(url, SITES)).toBe(on);
+  });
+});
+
+const told = (postData: string, kind: string): string[] =>
+  describeWrite({
+    headers: { "Content-Type": kind },
+    method: "POST",
+    postData,
+    url: "https://shop.com/buy?session=abc#x",
+  }).fields;
+
+describe("what a person is told of a request", () => {
+  it("names the site and the path, without what comes after it", () => {
+    expect(
+      describeWrite({ method: "PUT", url: "https://shop.com/buy?token=abc" })
+    ).toStrictEqual({
+      fields: [],
+      method: "PUT",
+      url: "https://shop.com/buy",
+    });
+  });
+
+  it("names the fields and never says what is in them", () => {
+    expect(
+      told("card=4242&size=L&size=M", "application/x-www-form-urlencoded")
+    ).toStrictEqual(["card", "size"]);
+    expect(told('{"card":"4242","n":1}', "application/json")).toStrictEqual([
+      "card",
+      "n",
+    ]);
+    expect(
+      told(
+        '--x\r\nContent-Disposition: form-data; name="photo"; filename="a.png"\r\n\r\nname="no"\r\n--x--',
+        "multipart/form-data; boundary=x"
+      )
+    ).toContain("photo");
+    expect(told("4242", "text/plain")).toStrictEqual([]);
+    expect(told("[1]", "application/json")).toStrictEqual([]);
+  });
+
+  it("keeps the names short and few", () => {
+    const many = new URLSearchParams(
+      Array.from({ length: 50 }, (_, n) => [`${n}${"a".repeat(5000)}`, "1"])
+    );
+    const names = told(
+      many.toString(),
+      "application/x-www-form-urlencoded;charset=UTF-8"
+    );
+    expect(names).toHaveLength(20);
+    // Cut further once what a person typed is hidden in them.
+    expect(Math.max(...names.map(({ length }) => length))).toBeLessThan(501);
+  });
+});
+
+const moved = (value: string) => [{ name: "Location", value }];
+
+describe("an answer that goes on to another address", () => {
+  it.each([
+    { goes: true, headers: moved("/next"), status: 302 },
+    { goes: true, headers: moved("/next"), status: 308 },
+    // Chrome shows these as pages, and a page can open a socket.
+    { goes: false, headers: [], status: 302 },
+    { goes: false, headers: moved(" "), status: 302 },
+    { goes: false, headers: moved("/next"), status: 300 },
+    { goes: false, headers: moved("/next"), status: 200 },
+  ])("$status $headers: $goes", ({ goes, headers, status }) => {
+    expect(goesOn(status, headers)).toBe(goes);
+  });
+});
+
+describe("what a person typed into a password field", () => {
+  it("is hidden however an address writes it", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("my pass");
+    secrets.typed("&wordX");
+    secrets.erased();
+    expect(secrets.mask("my pass&word")).toBe("my pass&word");
+    secrets.done();
+    expect(
+      secrets.mask("a my pass&word b my%20pass%26word c my+pass%26word")
+    ).toBe("a •••• b •••• c ••••");
+  });
+
+  // Each browser and form writes some letters and not others.
+  it.each([
+    "Senha!2026 a+b(c)",
+    "Senha%212026+a%2Bb(c)",
+    "Senha!2026%20a+b%28c%29",
+    "Senha%25212026%2520a%252bb%2528c%2529",
+    "senha!2026 \n a+b(c)",
+  ])("is hidden as %s", (shown) => {
+    const secrets = new TypedSecrets();
+    secrets.typed("Senha!2026 a+b(c)");
+    secrets.done();
+    expect(secrets.mask(`<${shown}>`)).toBe("<••••>");
+  });
+
+  it.each([
+    { password: "Coração 9", shown: "Cora%E7%E3o+9" },
+    { password: "Coração 9", shown: "Coração 9".normalize("NFD") },
+    { password: "Coração 9", shown: "cora%C3%A7%C3%A3o%209" },
+    { password: "100%25 sure", shown: "100%2525%20sure" },
+    { password: "a😀bc", shown: "A%F0%9F%98%80BC" },
+    { password: "Coração 9", shown: "coracao 9" },
+    { password: "Straße", shown: "STRASSE" },
+    { password: "a b+cdef", shown: "a+b+cdef" },
+    { password: "a b+cdef", shown: "a b cdef" },
+    { password: "%cafe1234", shown: "%25cafe1234" },
+    { password: "abc 50%", shown: "abc%2050%25" },
+    { password: "correct horse", shown: "correct%2Bhorse" },
+    { password: "%AB1!", shown: "%25AB1!" },
+    { password: "%cc2x", shown: "%25cc2x" },
+  ])("hides $password shown as $shown", ({ password, shown }) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(password);
+    secrets.done();
+    expect(secrets.mask(`é ${shown}é`)).toBe("é ••••é");
+  });
+
+  it.each([
+    { hidden: "50••••", password: "%cafe1234", shown: "50%cafe1234" },
+    { hidden: "50%••••", password: "cafe1234", shown: "50%cafe1234" },
+    { hidden: "••••de", password: "abc50%", shown: "abc50%de" },
+    { hidden: "••••de", password: "abc50%", shown: "abc50%25de" },
+    { hidden: "••••de", password: "ab 50%", shown: "ab%2050%25de" },
+  ])("tells $password from what is around it", ({ hidden, ...rest }) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(rest.password);
+    secrets.done();
+    expect(secrets.mask(rest.shown)).toBe(hidden);
+  });
+
+  it.each([
+    "%20%20",
+    "\u0301\u0301\u0301\u0301",
+    "+ + +",
+    "a\u0301\u0301",
+    "e\u0301e\u0301",
+    "a    b",
+  ])("leaves a page readable after someone typed %j", (password) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(password);
+    secrets.done();
+    expect(secrets.mask("a  b free")).toBe("a  b free");
+  });
+
+  it("is hidden wherever an address was cut", () => {
+    const secrets = new TypedSecrets();
+    const password = "hunter2 & Zé9 $x#";
+    secrets.typed(password);
+    secrets.done();
+    const address = `?p=${encodeURIComponent(password).repeat(3)}`;
+    for (let end = 4; end < address.length; end += 1) {
+      expect(secrets.mask(address.slice(0, end), true)).toBe("?p=••••");
+    }
+  });
+
+  // A page chooses what its own field shows, and so what is looked for.
+  it("takes no longer for a page that chose the words", () => {
+    const secrets = new TypedSecrets();
+    for (let typed = 0; typed < 20; typed += 1) {
+      secrets.shows(`${"a".repeat(3900 + typed)}%+`);
+      secrets.done();
+    }
+    const began = Date.now();
+    secrets.mask(`${"a".repeat(19_990)}${"%+".repeat(5)}`, true);
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
+
+  it("is hidden where the words were cut in the middle of it", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("Zé9 secret");
+    secrets.done();
+    expect(secrets.mask("is Z%C3%A9", true)).toBe("is ••••");
+    expect(secrets.mask("is Zé9 secret, ze9 se", true)).toBe("is ••••, ••••");
+    expect(secrets.mask("Zé9 secret".repeat(200).slice(0, 995), true)).toBe(
+      "••••"
+    );
+    expect(secrets.mask("is Zé9 se")).toBe("is Zé9 se");
+  });
+
+  it("hides words of any size, whatever they are, and at once", () => {
+    const secrets = new TypedSecrets();
+    for (const words of ["Bo".repeat(5000), "a + + + b", "%25".repeat(2000)]) {
+      secrets.typed(words);
+      secrets.done();
+    }
+    const began = Date.now();
+    expect(secrets.mask(`<${"Bo".repeat(5000)}>`)).toBe("<••••>");
+    expect(secrets.mask(`a${"+".repeat(8000)}`)).toBe(`a${"+".repeat(8000)}`);
+    secrets.mask("%25".repeat(3000));
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
+
+  it("is hidden whole when it was typed in parts", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("first");
+    secrets.shows("first");
+    secrets.done();
+    secrets.typed("second");
+    secrets.shows("firstsecond");
+    secrets.done();
+    expect(secrets.mask("firstsecond, first and second")).toBe(
+      "••••, •••• and ••••"
+    );
+  });
+
+  it("leaves the page readable when it is very short", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("a1");
+    secrets.done();
+    expect(secrets.mask("a1 area")).toBe("a1 area");
+  });
+});
+
+const line = (): {
+  chrome: Devtools;
+  from: PassThrough;
+  to: PassThrough;
+} => {
+  const to = new PassThrough();
+  const from = new PassThrough();
+  return { chrome: new Devtools(to, from), from, to };
+};
+
+describe("the line to Chrome", () => {
+  it("puts together what comes in pieces", async () => {
+    const { chrome, from, to } = line();
+    const heard = vi.fn<(said: unknown, session: string) => void>();
+    chrome.on("Page.opened", heard);
+    const asked = chrome.call("Page.enable", { a: 1 }, { session: "S" });
+    expect(String(to.read())).toBe(
+      '{"id":1,"method":"Page.enable","params":{"a":1},"sessionId":"S"}\0'
+    );
+    const said = `{"method":"Page.opened","params":{"n":"é"},"sessionId":"S"}\0{"id":1,"result":{"ok":true}}\0`;
+    const bytes = Buffer.from(said);
+    // Cut in the middle of a letter.
+    const at = bytes.indexOf(0xc3) + 1;
+    from.write(bytes.subarray(0, at));
+    from.write(bytes.subarray(at));
+    await expect(asked).resolves.toStrictEqual({ ok: true });
+    expect(heard).toHaveBeenCalledExactlyOnceWith({ n: "é" }, "S");
+  });
+
+  it("doesn't pass on what Chrome said of an error", async () => {
+    const { chrome, from } = line();
+    const asked = chrome.call("Page.navigate");
+    from.write('{"id":1,"error":{"message":"the page said hunter2"}}\0');
+    await expect(asked).rejects.toMatchObject({
+      code: "failed",
+      message: "The browser refused: failed",
+    });
+  });
+
+  it("refuses what is going on, and the rest, once it is over", async () => {
+    const { chrome, to } = line();
+    const hands = new AbortController();
+    const asked = chrome.call("Page.enable", {}, { over: hands.signal });
+    to.read();
+    hands.abort();
+    await expect(asked).rejects.toMatchObject({ code: "turn" });
+    await expect(
+      chrome.call("Page.enable", {}, { over: hands.signal })
+    ).rejects.toMatchObject({ code: "turn" });
+    expect(to.read()).toBeNull();
+  });
+
+  it("lets go of a line of any size, and reads the next", async () => {
+    const { chrome, from } = line();
+    const heard = vi.fn<(said: unknown, session: string) => void>();
+    chrome.on("Fetch.requestPaused", heard);
+    const asked = chrome.call("Page.enable");
+    const piece = "x".repeat(1024 * 1024);
+    from.write('{"method":"Fetch.requestPaused","params":{"n":"');
+    for (let n = 0; n < 40; n += 1) {
+      from.write(piece);
+    }
+    from.write('"}}\0{"id":1,"result":{"ok":true}}\0');
+    await expect(asked).resolves.toStrictEqual({ ok: true });
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("gives up on an answer that doesn't come", async () => {
+    const { chrome } = line();
+    await expect(
+      chrome.call("Page.enable", {}, { withinMs: 20 })
+    ).rejects.toMatchObject({
+      code: "stuck",
+    });
+  });
+
+  it.each(["it ends", "it says something that isn't JSON"])(
+    "refuses everything once %s",
+    async (how) => {
+      const { chrome, from } = line();
+      const asked = chrome.call("Page.enable");
+      if (how === "it ends") {
+        from.end();
+        from.resume();
+      } else {
+        from.write("nonsense\0");
+      }
+      await expect(asked).rejects.toMatchObject({ code: "closed" });
+      await chrome.closed;
+      await expect(chrome.call("Page.enable")).rejects.toMatchObject({
+        code: "closed",
+      });
+    }
+  );
+});
+
+interface Command {
+  method: string;
+  params: Record<string, unknown>;
+}
+
+// A Chrome of the test's own, that says yes to all but what it is told not to.
+const chromeThat = (
+  answers: (command: Command) => Record<string, unknown>
+): {
+  asked: Command[];
+  from: PassThrough;
+  say: (method: string, params: Record<string, unknown>) => void;
+  to: PassThrough;
+} => {
+  const to = new PassThrough();
+  const from = new PassThrough();
+  const asked: Command[] = [];
+  to.on("data", (chunk: Buffer) => {
+    for (const words of String(chunk).split("\0").filter(Boolean)) {
+      const { id, method, params } = record(JSON.parse(words));
+      const command = { method: text(method), params: record(params) };
+      asked.push(command);
+      from.write(`${JSON.stringify({ id, ...answers(command) })}\0`);
+    }
+  });
+  const say = (method: string, params: Record<string, unknown>): void => {
+    from.write(`${JSON.stringify({ method, params, sessionId: "S" })}\0`);
+  };
+  return { asked, from, say, to };
+};
+
+const buy = (requestId: string) => ({
+  frameId: "page",
+  networkId: requestId,
+  request: { headers: {}, method: "POST", url: "https://shop.com/buy" },
+  requestId,
+  resourceType: "Fetch",
+});
+
+const gateOf = async (): Promise<{
+  answered: (id: string) => string | undefined;
+  gate: WriteGate;
+  say: (method: string, params: Record<string, unknown>) => void;
+}> => {
+  const { asked, from, say, to } = chromeThat(() => ({ result: {} }));
+  const gate = new WriteGate(new Devtools(to, from), ["shop.com"]);
+  await gate.start();
+  gate.pageAdded("page", "");
+  gate.touched("page");
+  const answered = (id: string): string | undefined =>
+    asked.find(({ params }) => params.requestId === id)?.method;
+  return { answered, gate, say };
+};
+
+describe("what waits for a person", () => {
+  it.each([
+    { answer: "Fetch.failRequest", document: "before" },
+    { answer: "Fetch.failRequest", document: undefined },
+    { answer: "Fetch.continueRequest", document: "now" },
+  ])(
+    "isn't of $document, come late to another page: $answer",
+    async ({ answer, document }) => {
+      const { answered, gate, say } = await gateOf();
+      const sent = "Network.requestWillBeSent";
+      say(sent, { loaderId: "before", requestId: "first" });
+      if (document !== undefined) {
+        say(sent, { loaderId: document, requestId: "late" });
+      }
+      // Until the line gave it all.
+      await setImmediate();
+      await gate.pageOpened("page", "now", "https://shop.com/next");
+      say("Fetch.requestPaused", buy("late"));
+      await vi.waitFor(() => {
+        expect(answered("late")).toBe(answer);
+      });
+    }
+  );
+
+  it("is ten at most, and for ten minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { answered, gate, say } = await gateOf();
+      for (let n = 0; n < 11; n += 1) {
+        say("Fetch.requestPaused", buy(`r${n}`));
+      }
+      await setImmediate();
+      expect(gate.held).toHaveLength(10);
+      expect(answered("r9")).toBeUndefined();
+      expect(answered("r10")).toBe("Fetch.failRequest");
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect(gate.held).toHaveLength(10);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gate.held).toStrictEqual([]);
+      expect(answered("r9")).toBe("Fetch.failRequest");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("what whoever watches sees", () => {
+  it("is never a picture asked for before it was hidden", async () => {
+    const { chrome, from, to } = line();
+    const page = { ready: Promise.resolve() };
+    const tab = new Tab(chrome, { session: "S", target: "page" }, page);
+    const screen = new Screen({ height: 800, width: 1280 });
+    const answer = async (data: string): Promise<void> => {
+      await vi.waitFor(() => {
+        const asked = String(to.read()).split("\0").at(-2) ?? "";
+        expect(asked).toContain("Page.captureScreenshot");
+        const { id } = record(JSON.parse(asked));
+        from.write(`${JSON.stringify({ id, result: { data } })}\0`);
+      }, 5000);
+    };
+    const following = screen.follow(tab);
+    from.write('{"id":1,"result":{}}\0');
+    await following;
+    to.read();
+    const watching = screen.after(0, 5000);
+    screen.hide();
+    screen.show();
+    await answer(Buffer.from("the person's").toString("base64"));
+    await answer(Buffer.from("the agent's").toString("base64"));
+    const picture = await watching;
+    expect(String(picture?.jpeg)).toBe("the agent's");
+  });
+});
+
+describe("a browser given back halfway", () => {
+  it("shows nothing more and closes, and never keeps a download", async () => {
+    const results: Record<string, Record<string, unknown>> = {
+      "Page.captureScreenshot": { data: "AAAA" },
+      "Runtime.evaluate": { result: { value: "complete" } },
+      "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+    };
+    const { asked, from, say, to } = chromeThat(({ method }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      } else if (method === "Browser.close") {
+        from.end();
+      }
+      return method === "Page.resetNavigationHistory"
+        ? { error: {} }
+        : { result: results[method] ?? {} };
+    });
+    const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+    const was = (wanted: string): Command | undefined =>
+      asked.find(({ method }) => method === wanted);
+    expect(was("Browser.setDownloadBehavior")?.params).toStrictEqual({
+      behavior: "deny",
+    });
+    await browser.take(1);
+    await expect(browser.picture(0, 1000)).resolves.toBeDefined();
+    const giving = Promise.allSettled([browser.handBack(2)]);
+    await vi.waitFor(() => {
+      expect(was("Page.resetNavigationHistory")).toBeDefined();
+    }, 5000);
+    await expect(browser.picture(0, 500)).resolves.toBeUndefined();
+    await expect(giving).resolves.toMatchObject([
+      { reason: { code: "failed" }, status: "rejected" },
+    ]);
+    expect(was("Browser.close")).toBeDefined();
+  }, 30_000);
+});
