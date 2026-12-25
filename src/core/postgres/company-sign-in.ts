@@ -142,7 +142,10 @@ export type Joined =
   | { status: "gone" | "stale" | "uninvited" };
 
 // `stale`: the account was linked too long ago for the way they came.
-type Entered = { key: string; status: "in" } | { status: "stale" | "stranger" };
+type Entered =
+  | { key: string; status: "in" }
+  | { status: "stale" }
+  | { status: "stranger" };
 
 export type Linked =
   | { account?: string; status: "linked" }
