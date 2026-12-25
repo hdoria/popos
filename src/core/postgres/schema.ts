@@ -81,6 +81,21 @@ export const agentPause = pgTable(
   () => [check('agent_pause_singleton_check', sql.raw('singleton'))]
 )
 
+// 0083: the addresses agents may reach. No row: any.
+export const allowedDestinations = pgTable(
+  'allowed_destinations',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    restricted: boolean('restricted').notNull(),
+    domains: jsonb('domains').$type<string[]>().notNull(),
+    revision: int8('revision').notNull()
+  },
+  () => [
+    check('allowed_destinations_singleton_check', sql.raw('singleton')),
+    check('allowed_destinations_domains_check', sql.raw(`(jsonb_typeof(domains) = 'array'::text)`))
+  ]
+)
+
 export { people } from './people-schema'
 
 // A person's access keys, by the hash of the key.
@@ -932,6 +947,6 @@ export const callPeople = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
-export { teamCards, teamColumns } from './team-board-schema'
+export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

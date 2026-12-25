@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CALM_MS, isPreviewOf, isServerFile, onServer, pairingLink, parsePairing, retryIn, serverMayHave, serverName, serverNote, unreachablePage } from '../src/shared/servers'
+import { CALM_MS, inviteLink, isPreviewOf, isServerFile, onServer, pairingLink, pairingLinks, parsePairing, retryIn, serverMayHave, serverName, serverNote, unreachablePage } from '../src/shared/servers'
 import { setProductName } from '../src/shared/lang'
 // The copy here is checked as written, for the product name it names (L()'s `product`, docs/branding.md).
 setProductName('Tucano')
@@ -10,7 +10,7 @@ const token = 'Zx9-abc_DEF0123456789xyzQ'
 describe('pairing with a server', () => {
   it('reads the link `server.js link` prints, down to the origin', () => {
     expect(parsePairing(`popos://connect?url=https://ana.example.com&token=${token}`)).toEqual({ origin: 'https://ana.example.com', token })
-    expect(parsePairing(`popos://connect?url=${encodeURIComponent('https://ana.example.com/some/path?x=1')}&token=${token}`)?.origin).toBe('https://ana.example.com')
+    expect(parsePairing(`popos://connect?url=${encodeURIComponent('https://ana.example.com/?x=1')}&token=${token}`)?.origin).toBe('https://ana.example.com')
     // A server under test, on this machine.
     expect(parsePairing(`popos://connect?url=http://127.0.0.1:7400&token=${token}`)?.origin).toBe('http://127.0.0.1:7400')
   })
@@ -19,6 +19,25 @@ describe('pairing with a server', () => {
     expect(parsePairing(`tucano://connect?url=https://ana.example.com&token=${token}`)).toStrictEqual({ origin: 'https://ana.example.com', token })
     expect(parsePairing(`tucano://connect?url=http://ana.example.com&token=${token}`)).toBeNull()
     expect(parsePairing(`popos-x://connect?url=https://ana.example.com&token=${token}`)).toBeNull()
+  })
+
+  // The app keeps the host alone: the root there belongs to another system, which would be handed the code.
+  it('has no link for a server in a folder of an address, and refuses one', () => {
+    const code = 'abcDEF123_-abcDEF123_-ab'
+    const folder = 'https://ana.example.com/os'
+    for (const offered of [`token=${token}`, `code=${code}`, `invite=${code}`]) {
+      for (const url of [folder, `${folder}/`]) {
+        expect(parsePairing(`popos://connect?url=${encodeURIComponent(url)}&${offered}`), `${url} ${offered}`).toBeNull()
+        expect(parsePairing(`tucano://connect?url=${encodeURIComponent(url)}&${offered}`), `${url} ${offered}`).toBeNull()
+      }
+    }
+    expect(inviteLink(folder, code)).toBeUndefined()
+    expect(pairingLinks(folder, code)).toStrictEqual({ browser: `${folder}/?code=${code}` })
+    expect(pairingLinks('https://ana.example.com', code)).toStrictEqual({
+      browser: `https://ana.example.com/?code=${code}`,
+      link: `popos://connect?url=https%3A%2F%2Fana.example.com&code=${code}`,
+      phone: `tucano://connect?url=https%3A%2F%2Fana.example.com&code=${code}`
+    })
   })
 
   it('refuses what a page could send to take the app somewhere else', () => {

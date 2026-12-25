@@ -4213,7 +4213,11 @@ const api: Handlers = {
     record(ctx, 'computer.shared', connectorId, { agents: agentIds.length })
   },
   // The agent's person, admins, and whoever covers for that person now.
-  decideApproval: ({ id, decision, reason, always, askEach }, ctx) => {
+  decideApproval: ({ id, decision, reason, always, askEach, texts }, ctx) => {
+    // Only PostgreSQL runs words changed on the card: never run the agent's own in their place.
+    if (texts) {
+      throw new UserError(L('core.toolApprovals.cantUseText'))
+    }
     const a = db.approval(id)
     if (!a) return
     if (!people.canSeeApproval(ctx.person, a)) throw new Error(L('core.index.thatRequestNoLongerExists'))
@@ -4876,6 +4880,8 @@ const api: Handlers = {
   saveTeamCard: postgresOnly,
   moveTeamCard: postgresOnly,
   removeTeamCard: postgresOnly,
+  saveTeamCardComment: postgresOnly,
+  removeTeamCardComment: postgresOnly,
   setTeamColumns: postgresOnly,
   readNotices: postgresOnly,
   aiSettings: postgresOnly,
@@ -4902,6 +4908,7 @@ const api: Handlers = {
   removeConnection: postgresOnly,
   connectionTools: postgresOnly,
   setConnectionAccess: postgresOnly,
+  setDestinations: postgresOnly,
   effectiveAccess: postgresOnly,
   setMyTheme: postgresOnly,
   setMySkin: postgresOnly,

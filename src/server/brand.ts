@@ -40,6 +40,8 @@ export interface ServerBrand {
   page: PageBrand
   icon?: Icon
   legal: ReadonlyMap<LegalDoc, Buffer>
+  // The folder this server answers in (src/shared/base-path.ts); the root when unset.
+  base?: string
 }
 
 // What a page made by the server (invite, pairing, errors) takes of the brand.
@@ -185,6 +187,13 @@ function assemble(pub: PublicBrand, icon: Icon | undefined, legal: Map<LegalDoc,
   }
 }
 
+// The same brand for a server that answers in a folder: the addresses a page reads start with it.
+export function brandAt(b: ServerBrand, base: string): ServerBrand & { base: string } {
+  const at = (path: string): string => base + path.slice(1)
+  const legal = Object.fromEntries(Object.entries(b.public.legal).map(([doc, path]) => [doc, at(path)]))
+  return { ...b, base, public: { ...b.public, icon: b.public.icon === null ? null : at(b.public.icon), legal } }
+}
+
 // The brand's data inside the app's page, for the app to read before it draws (src/renderer/src/brand.ts):
 // JSON in a script the browser never runs, with nothing that could close the tag.
 export const brandData = (b: ServerBrand): string =>
@@ -199,7 +208,7 @@ export function brandIndex(html: string, b: ServerBrand): string {
   if (icon) out = out.replace(/(<link rel="(?:icon|apple-touch-icon)"[^>]*?)href="([^"]*)"/g, `$1href="${icon}" data-product-href="$2"`)
   if (b.appCss) out = out.replace(/<html([^>]*)>/, '<html$1 data-brand>')
   const head =
-    '<link rel="manifest" href="/manifest.webmanifest" />' +
+    `<link rel="manifest" href="${b.base ?? '/'}manifest.webmanifest" />` +
     `<style id="brand-theme">${b.appCss}</style>` +
     `<script type="application/json" id="brand-data">${brandData(b)}</script>`
   return out.replace('</head>', `${head}\n  </head>`)
@@ -207,12 +216,13 @@ export function brandIndex(html: string, b: ServerBrand): string {
 
 export function webManifest(b: ServerBrand): string {
   const light = b.public.theme.light
+  const base = b.base ?? '/'
   return JSON.stringify({
-    id: '/',
+    id: base,
     name: b.public.name,
     short_name: b.public.shortName,
-    start_url: '/',
-    scope: '/',
+    start_url: base,
+    scope: base,
     display: 'standalone',
     ...(light?.accent ? { theme_color: light.accent } : {}),
     icons: b.icon && b.public.icon ? [{ src: b.public.icon, sizes: `${b.icon.size}x${b.icon.size}`, type: 'image/png', purpose: 'any' }] : []

@@ -1,6 +1,8 @@
 // The outside services an installation on PostgreSQL connects for its agents
 // (docs/adr/0011): what the page asks for, what it is shown, and the limits
 // both sides keep. Nothing here carries a secret back to the page.
+import type { DestinationRules } from "./destinations";
+
 export const CONNECTION_AUTH = ["none", "token", "oauth"] as const;
 export type ConnectionAuth = (typeof CONNECTION_AUTH)[number];
 export const isConnectionAuth = (v: unknown): v is ConnectionAuth =>
@@ -42,9 +44,14 @@ export interface ConnectionView {
   // a limit.
   leftOut: number;
   access: { agentId: string; level: KeptLevel }[];
+  // Where it goes, itself or to renew its sign-in, that the team's list leaves
+  // out: agents can't use it.
+  blocked?: string[];
 }
 export interface ConnectionsView {
   connections: ConnectionView[];
+  // Where agents may reach outside this installation.
+  destinations: DestinationRules;
   // Where a service sends the person back to, for an app of the company's own.
   callback: string;
   // The sign-ins at a service's page this person finished a moment ago.

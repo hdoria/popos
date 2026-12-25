@@ -172,6 +172,8 @@ A list made by a checkout from before teams can't say whether a team still exist
 
 - Documents, messages and wiki pages deleted after the backup are back. Delete them again.
 - A document moved to a narrower folder after the backup is in the folder it was in, and whoever sees that folder sees it. Move it again before sending links.
+- Cards of a [team's board](postgres-team-board.md) and their comments deleted after the backup are back too, and a comment changed since has its earlier words. Delete them again.
+- The [allowed destinations](postgres-destinations.md) are the ones of the copy. A domain taken out after the backup is allowed again: check the list before you check the connectors.
 - A closed channel handed to someone who joined it after the backup is with its earlier keeper again, if they are still in it: the restore lets nobody into a channel. Hand it on again.
 - Channels closed with everyone still in them, and closed channels handed on, before the server had this version. The registry didn't record those yet.
 - Any change made after the last registry copy that left the host.

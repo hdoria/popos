@@ -3,7 +3,8 @@
 // it and what they may do; this page draws what it answered and asks again on
 // every change (`team_board`) and whenever who is on the team may have changed
 // (`people`). A change shows at once and the server has the last word: whatever
-// it answers, the board is read again.
+// it answers, the board is read again. The notes and the comments of a card come
+// with the board only while that card is open.
 import {
   useCallback,
   useEffect,
@@ -15,8 +16,9 @@ import type { DragEvent, HTMLAttributes, ReactNode } from "react";
 
 import { L, locale } from "../../../shared/lang";
 import type {
+  OpenTeamCard,
   TeamBoard,
-  TeamCard,
+  TeamBoardCard,
   TeamColumn,
 } from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
@@ -43,13 +45,18 @@ import { BoardPicker } from "./BoardPicker";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { PersonAvatar } from "./PersonPicture";
+import { TeamCardComments } from "./TeamCardComments";
+import type { Unsent } from "./TeamCardComments";
 import { TeamCardPanel } from "./TeamCardPanel";
 import { TeamColumnsDialog } from "./TeamColumnsDialog";
+import { Icon } from "./ui";
 
 import "../team-board.css";
 
+// `card`: the one that is open, if any.
 const useTeamBoard = (
-  id: string
+  id: string,
+  card: string | null
 ): {
   board: TeamBoard | null;
   change: ChangeBoard;
@@ -66,6 +73,12 @@ const useTeamBoard = (
   const latest = useRef(0);
   const saving = useRef(0);
   const alive = useRef(false);
+  // The board stopped being mine to see, and the page said so.
+  const lost = useRef(false);
+  const showing = useRef(card);
+  useLayoutEffect(() => {
+    showing.current = card;
+  }, [card]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -81,7 +94,10 @@ const useTeamBoard = (
       return;
     }
     try {
-      const found = await call("teamBoard", { team: id });
+      const found = await call("teamBoard", {
+        card: showing.current ?? undefined,
+        team: id,
+      });
       if (mine === latest.current) {
         setBoard(found);
         setFailed(false);
@@ -91,6 +107,7 @@ const useTeamBoard = (
         return;
       }
       if (error instanceof Refused) {
+        lost.current = true;
         toast(error.message);
         navigate({ kind: "board" });
         return;
@@ -111,6 +128,14 @@ const useTeamBoard = (
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the board is old
   }, [down, people, read, rev]);
+  useEffect(() => {
+    const open = async (): Promise<void> => {
+      await read();
+    };
+    if (card !== null) {
+      void open();
+    }
+  }, [card, read]);
 
   // Saved or refused, the board read after it is the server's.
   const change = useCallback(
@@ -131,7 +156,7 @@ const useTeamBoard = (
       }
       saving.current -= 1;
       await read();
-      return saved;
+      return saved.ok ? saved : { ...saved, told: lost.current };
     },
     [read]
   );
@@ -139,7 +164,7 @@ const useTeamBoard = (
 };
 
 const say = (saved: Saved<unknown>): void => {
-  if (!saved.ok && !getState().coreDown) {
+  if (!saved.ok && saved.told !== true && !getState().coreDown) {
     toast(message(saved.wrong));
   }
 };
@@ -183,7 +208,7 @@ const CardFace = ({
   person,
   target,
 }: {
-  card: TeamCard;
+  card: TeamBoardCard;
   done: boolean;
   ghost: boolean;
   onDrag: (id: string | null) => void;
@@ -192,9 +217,13 @@ const CardFace = ({
   target: boolean;
 }): ReactNode => {
   const due = dueOf(card.dueAt, done);
+  const comments =
+    card.comments === undefined
+      ? undefined
+      : L("ui.teamBoard.commentCount", { comments: card.comments });
   return (
     <div
-      aria-label={[card.title, person, due?.words]
+      aria-label={[card.title, person, due?.words, comments]
         .filter((part) => part !== undefined)
         .join(", ")}
       className={`bd-card ${ghost ? "ghost" : ""} ${target ? "tb-before" : ""}`}
@@ -221,11 +250,19 @@ const CardFace = ({
       tabIndex={0}
     >
       <div className="bd-c-title">{card.title}</div>
-      {(due !== undefined || person !== undefined) && (
+      {(due !== undefined ||
+        person !== undefined ||
+        comments !== undefined) && (
         <div className="bd-c-foot">
           {due !== undefined && (
             <span className={due.late ? "tb-late" : undefined}>
               {due.words}
+            </span>
+          )}
+          {comments !== undefined && (
+            <span className="tb-count" title={comments}>
+              <Icon name="bubble" size={13} />
+              {card.comments}
             </span>
           )}
           {person !== undefined && (
@@ -366,7 +403,7 @@ const Column = ({
   setOver,
   writing,
 }: {
-  cards: TeamCard[];
+  cards: TeamBoardCard[];
   column: TeamColumn;
   dragging: string | null;
   names: (id: string) => string;
@@ -425,7 +462,7 @@ const Columns = ({
   names: (id: string) => string;
   onOpen: (id: string) => void;
 }): ReactNode => {
-  const [carried, setCarried] = useState<TeamCard | null>(null);
+  const [carried, setCarried] = useState<TeamBoardCard | null>(null);
   const [over, setOver] = useState<Over | null>(null);
   const drag = (id: string | null): void => {
     setCarried(board.cards.find((c) => c.id === id) ?? null);
@@ -501,13 +538,22 @@ const Columns = ({
   );
 };
 
+// Until the board is read with it, the card shows only what the board has.
+const openedOf = (
+  board: TeamBoard | null,
+  id: string | null
+): OpenTeamCard | undefined =>
+  board?.open?.id === id ? board?.open : undefined;
+
 export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
-  const { board, change, failed, read } = useTeamBoard(id);
-  const names = useNames();
   const [open, setOpen] = useState<string | null>(null);
+  const { board, change, failed, read } = useTeamBoard(id, open);
+  const names = useNames();
   const [editing, setEditing] = useState(false);
+  const [unsent, setUnsent] = useState<Unsent>({});
   const page = useRef<HTMLDivElement>(null);
   const card = board?.cards.find((c) => c.id === open);
+  const opened = openedOf(board, open);
 
   // Someone else took away the card that is open: there is nothing left to show.
   const gone = open !== null && board !== null && card === undefined;
@@ -533,7 +579,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
     }
   }, [open]);
 
-  const remove = async (removed: TeamCard): Promise<void> => {
+  const remove = async (removed: TeamBoardCard): Promise<void> => {
     const sure = await confirmDialog({
       body: L("ui.teamBoard.deleteBody"),
       confirm: L("ui.board.delete"),
@@ -553,7 +599,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
       )
     );
   };
-  const move = async (moved: TeamCard, column: string): Promise<void> => {
+  const move = async (moved: TeamBoardCard, column: string): Promise<void> => {
     say(
       await change(
         async () => {
@@ -564,6 +610,13 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
     );
   };
 
+  const again = (
+    <LoadFailed
+      retry={() => {
+        void read();
+      }}
+    />
+  );
   return (
     <>
       <div className="bd flat" ref={page}>
@@ -593,13 +646,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
               )}
             </div>
           </header>
-          {failed && (
-            <LoadFailed
-              retry={() => {
-                void read();
-              }}
-            />
-          )}
+          {failed && again}
         </div>
         <div className="bd-wrap">
           {board !== null && (
@@ -626,6 +673,7 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
             onRemove={() => {
               void remove(card);
             }}
+            opened={opened}
             save={async (input, was) =>
               await change(
                 async () =>
@@ -638,7 +686,21 @@ export const TeamBoardPage = ({ id }: { id: string }): ReactNode => {
               )
             }
             say={say}
-          />
+          >
+            {opened === undefined ? (
+              failed && again
+            ) : (
+              <TeamCardComments
+                board={board}
+                change={change}
+                names={names}
+                opened={opened}
+                say={say}
+                setUnsent={setUnsent}
+                unsent={unsent}
+              />
+            )}
+          </TeamCardPanel>
         )}
       </div>
       {board !== null && editing && (

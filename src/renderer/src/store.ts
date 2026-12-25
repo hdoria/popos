@@ -10,6 +10,7 @@ import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
 import type { Skin } from '../../shared/skins'
 import type { HermesPreview } from '../../shared/hermes-import'
+import { folderOf } from '../../shared/base-path'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
@@ -2332,9 +2333,9 @@ export const pinMiniApp = (id: string, pinned: boolean): void => {
 
 // Returns whether the core acknowledged the decision: the card keeps its controls disabled until it
 // hears one, and when it doesn't hear one it says so instead of pretending the call went through.
-export const decideApproval = async (id: string, decision: 'approved' | 'refused', reason?: string, always?: boolean, askEach?: boolean): Promise<boolean> => {
+export const decideApproval = async (id: string, decision: 'approved' | 'refused', reason?: string, always?: boolean, askEach?: boolean, texts?: Record<string, string>): Promise<boolean> => {
   try {
-    await call('decideApproval', { id, decision, reason, always, ...(askEach ? { askEach } : {}) })
+    await call('decideApproval', { id, decision, reason, always, ...(askEach ? { askEach } : {}), ...(texts ? { texts } : {}) })
     return true
   } catch (e) {
     if (!state.coreDown) toast(`${decision === 'approved' ? L('ui.store.iCouldntApproveIt') : L('ui.store.iCouldntRefuseIt')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
@@ -2602,7 +2603,7 @@ export const answerQuestion = (id: string, text: string): Promise<void> => call(
 export const confirmQuestion = (id: string, ok: boolean): void => void fire(L('ui.store.iCouldntAnswer'), 'confirmQuestion', { id, ok })
 export const watchRoutine = (id: string, on: boolean): void => void fire(L('ui.store.iCouldntChangeTheNotice'), 'watchRoutine', { id, on })
 // The link an invite's code makes: this page's address (a server's) with ?invite=.
-export const inviteLink = (code: string): string => `${window.location.origin}/?invite=${encodeURIComponent(code)}`
+export const inviteLink = (code: string): string => `${window.location.origin}${folderOf(window.location.pathname)}?invite=${encodeURIComponent(code)}`
 export const runRoutine = (id: string): void => void fire(L('ui.store.iCouldntRunTheRoutine'), 'runRoutine', { id })
 // "Receber de fora" on a routine started by a call: its address on the internet (src/core/hooks-outside.ts).
 export const routineOutside = (id: string, on: boolean, service?: HookService): Promise<RoutineRow> => call('routineOutside', { id, on, ...(service ? { service } : {}) })

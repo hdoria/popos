@@ -28,7 +28,7 @@ import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import { momentOf } from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
-import { MAX_AGENT_ROUTINES } from "../src/shared/types";
+import { MAX_AGENT_ROUTINES, MAX_TASK_TITLE } from "../src/shared/types";
 import type {
   ActivityEntry,
   Agent,
@@ -137,6 +137,15 @@ const decide = async (
   decision: "approved" | "refused" = "approved"
 ): Promise<string> =>
   await refusal(page.call("decideApproval", { decision, id }));
+
+// Approves with these words in place of the agent's.
+const decideWith = async (
+  page: Page,
+  id: string,
+  texts: unknown,
+  decision: "approved" | "refused" = "approved"
+): Promise<string> =>
+  await refusal(page.call("decideApproval", { decision, id, texts }));
 
 const heard = (page: Page, type: "routines_changed" | "tasks"): number =>
   page.events().filter((e) => e.type === type).length;
@@ -411,6 +420,143 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const none of ["agentId", "notes", "dueAt"]) {
         expect(kept[0]).not.toHaveProperty(none);
       }
+    }, 90_000);
+
+    it("keeps the words they changed on the card, tells the agent only that they changed, and nobody else what they say", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const card = proposed(await s.say(page, dm, "note a to-do for me"));
+      expect(card.editable).toStrictEqual({
+        args: {
+          byAgent: true,
+          due: TASK.due,
+          notes: TASK.notes,
+          title: TASK.title,
+        },
+        tool: "create_task",
+      });
+
+      const texts = { notes: "Mind the pears", title: "Call the orchard" };
+      await expect(decideWith(page, card.id, texts)).resolves.toBe("ok");
+      const [kept, ...rest] = await page.call<Task[]>("tasks");
+      expect(rest).toStrictEqual([]);
+      // Everything else as the agent proposed it.
+      expect(kept).toMatchObject({
+        ...texts,
+        agentId: agent.id,
+        dueAt: momentOf(TASK.due),
+      });
+      const [reply] = await page.call<AgentReplyView[]>("agentReplies", {
+        conversationId: dm,
+      });
+      expect(reply?.proposal).toMatchObject({
+        ...texts,
+        edited: true,
+        status: "done",
+      });
+      expect(reply?.proposal).not.toHaveProperty("editable");
+
+      const entries = await boss.call<ActivityEntry[]>("activity", {
+        kind: "agent.proposal",
+        personId: member.id,
+      });
+      expect(entries[0]?.detail).toStrictEqual({
+        agent: agent.name,
+        edited: "yes",
+        tool: "create_task",
+      });
+      const { rows } = await sql.query("SELECT * FROM activity");
+      const outside = JSON.stringify([entries, rows, boss.events()]);
+      expect(outside).not.toMatch(/orchard|pears|supplier/u);
+
+      await s.say(page, dm, "thanks");
+      const told = s.asked.at(-1)?.instructions ?? "";
+      expect(told).toContain(
+        "The to-do proposed here, in other words of theirs: they approved it and it went to their board."
+      );
+      expect(JSON.stringify(s.asked.at(-1))).not.toMatch(/orchard|pears/u);
+    }, 90_000);
+
+    it("takes only words the card can have shown, once, from whoever asked, and keeps waiting otherwise", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      const card = proposed(await s.say(page, dm, "note a to-do"));
+      const cant = L("core.toolApprovals.cantUseText");
+      const mine = { title: "Call the orchard" };
+      const wrong = [
+        { title: "Pay\u202E me" },
+        { title: " Call the orchard" },
+        { title: "" },
+        { title: "t".repeat(MAX_TASK_TITLE + 1) },
+        { due: "2027-02-01" },
+        { byAgent: "" },
+        { owner: owner.id },
+      ];
+      for (const texts of wrong) {
+        await expect(decideWith(page, card.id, texts)).resolves.toBe(cant);
+      }
+      await expect(decideWith(page, card.id, { title: 7 })).resolves.not.toBe(
+        "ok"
+      );
+      // A refusal takes no words with it, and leaves the choice open.
+      await expect(decideWith(page, card.id, mine, "refused")).resolves.toBe(
+        cant
+      );
+      await expect(decideWith(boss, card.id, mine)).resolves.toBe(
+        L("core.toolApprovals.notFound")
+      );
+      await expect(status(card.id)).resolves.toBe("pending");
+      await expect(page.call("tasks")).resolves.toStrictEqual([]);
+
+      // One to-do, in the words of whichever came first.
+      const again = await s.page(member);
+      const other = { title: "Call the market" };
+      const answers = await Promise.all([
+        decideWith(page, card.id, mine),
+        decideWith(again, card.id, other),
+        decide(page, card.id),
+      ]);
+      const decided = L("core.toolApprovals.decided");
+      expect(answers.toSorted()).toStrictEqual(
+        ["ok", decided, decided].toSorted()
+      );
+      const won = [mine, other, { title: TASK.title }][answers.indexOf("ok")];
+      await expect(page.call("tasks")).resolves.toMatchObject([won]);
+      const { rows } = await sql.query<{ title: string }>(
+        "SELECT args->>'title' AS title FROM tool_approvals WHERE id = $1",
+        [card.id]
+      );
+      expect(rows).toStrictEqual([won]);
+    }, 90_000);
+
+    it("runs none of their words once it expired, or once they lost the agent", async () => {
+      const s = await server();
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      const mine = { title: "Call the orchard" };
+      const late = proposed(await s.say(page, dm, "note a to-do"));
+      await sql.query(
+        "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
+        [late.id]
+      );
+      await decideWith(page, late.id, mine);
+      await expect(status(late.id)).resolves.toBe("expired");
+      const { rows } = await sql.query(
+        "SELECT args->>'title' AS title, args->'edited' AS edited FROM tool_approvals WHERE id = $1",
+        [late.id]
+      );
+      expect(rows).toStrictEqual([{ edited: null, title: TASK.title }]);
+
+      const lost = proposed(await s.say(page, dm, "note a to-do too"));
+      await permit(["post", "talk_to_agents"]);
+      await decideWith(page, lost.id, mine);
+      await expect(status(lost.id)).resolves.toBe("revoked");
+      await expect(page.call("tasks")).resolves.toStrictEqual([]);
     }, 90_000);
 
     it("follows the board's own limit, and goes on top of what is there", async () => {

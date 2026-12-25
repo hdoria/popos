@@ -394,6 +394,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       };
     };
 
+    // Leaves agents only these, whatever the list was.
+    const allow = async (s: Server, domains: string[]): Promise<void> => {
+      const { destinations } = await s.connectors.list(owner);
+      const { revision } = destinations;
+      const p = { domains, restricted: true, revision };
+      await s.connectors.setDestinations(owner, p);
+    };
+
     const history = async (kind: string) => {
       const { rows } = await sql.query<{
         actor: string;
@@ -436,7 +444,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await fake.close();
       }
       await sql.query("DELETE FROM connectors");
-      await sql.query("DELETE FROM activity WHERE kind LIKE 'connector.%'");
+      await sql.query("DELETE FROM allowed_destinations");
+      await sql.query(
+        "DELETE FROM activity WHERE kind LIKE 'connector.%' OR kind LIKE 'destination.%'"
+      );
       for (const pool of pools.splice(0)) {
         await pool.end();
       }
@@ -677,6 +688,98 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
+    it("sends the texts they changed on the card, to the same tool with everything else as asked, once", async () => {
+      const typed = {
+        ...WRITE,
+        inputSchema: {
+          properties: {
+            copies: { type: "number" },
+            title: { type: "string" },
+            to: { items: { type: "string" }, type: "array" },
+          },
+          required: ["title"],
+          type: "object",
+        },
+      };
+      const fake = await service({ tools: [READ, typed] });
+      const s = await server();
+      const again = await server();
+      const d = await desk(s, { fake });
+      const args = { copies: 2, title: "Pear tree", to: ["ana", "bia"] };
+      const p = await d.proposal([propose(args)]);
+      expect(p.editable).toStrictEqual({
+        args: { arguments: args },
+        tool: "service_propose",
+      });
+
+      const refused = [
+        { "/title": "Plum\u202E tree" },
+        { "/title": "" },
+        { "/copies": "3" },
+        { "/to/2": "cia" },
+        { "/owner": "me" },
+        { service: "Other" },
+        { "/title": 7 },
+        "Plum tree",
+      ];
+      for (const texts of refused) {
+        await expect(
+          refusal(s.tools.decide(d.actor, p.id, "approved", Date.now(), texts))
+        ).resolves.toBe(L("core.toolApprovals.cantUseText"));
+      }
+      expect(fake.calls).toStrictEqual([]);
+
+      const texts = { "/title": "Private plum", "/to/0": "cia" };
+      const outcomes = await Promise.all(
+        [s, again].map(
+          async (one) =>
+            await refusal(
+              one.tools.decide(d.actor, p.id, "approved", Date.now(), texts)
+            )
+        )
+      );
+      await Promise.all([s.tools.idle(), again.tools.idle()]);
+      expect(outcomes.filter((o) => o === "ok")).toHaveLength(1);
+      const ran = { copies: 2, title: "Private plum", to: ["cia", "bia"] };
+      expect(fake.calls).toStrictEqual([{ args: ran, name: WRITE.name }]);
+
+      // Their card says what ran; the history, only that the words were theirs.
+      const { proposal: now } = (await d.reply()) ?? {};
+      expect(now).toMatchObject({ edited: true, status: "done" });
+      const seen = now?.tool === "service_propose" ? now.arguments : "{}";
+      expect(JSON.parse(seen)).toStrictEqual(ran);
+      const told = await history("connector.action");
+      expect(told.map((e) => e.detail)).toStrictEqual([
+        {
+          agent: d.agent.name,
+          edited: "yes",
+          name: "Tracker",
+          outcome: "done",
+          tool: WRITE.name,
+        },
+      ]);
+      const { rows } = await sql.query("SELECT * FROM activity");
+      expect(JSON.stringify([rows, logged, s.sent])).not.toContain(
+        "Private plum"
+      );
+    }, 60_000);
+
+    it("sends none of their texts once the agent lost its access", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const texts = { "/title": "Plum tree" };
+      const kept = await d.proposal();
+      await d.grant("read", d.id);
+      await refusal(
+        s.tools.decide(d.actor, kept.id, "approved", Date.now(), texts)
+      );
+      await s.tools.idle();
+      const now = await d.reply();
+      expect(now?.proposal).toMatchObject({ status: "revoked" });
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     // What ends a request already left, or an answer already reading.
     type Desk = Awaited<ReturnType<typeof desk>>;
     const losses: [string, (s: Server, d: Desk) => Promise<unknown>][] = [
@@ -846,6 +949,141 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.reply()).resolves.toMatchObject({ reason: "revoked" });
       expect(fake.calls).toStrictEqual([]);
       await expect(history("connector.used")).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("reaches no service the team left out, tells the agent, and keeps what it tried", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const place = new URL(fake.origin).host;
+      await allow(s, ["example.com", "127.0.0.1"]);
+      const before = fake.asked.length;
+      const secret = { q: "private-query" };
+      await expect(
+        d.ask([list(), read(secret), propose(), say("It is not allowed")])
+      ).resolves.toMatchObject({ status: "done" });
+      expect(fake.asked).toHaveLength(before);
+      expect(s.sent).toHaveLength(4);
+      for (const sent of s.sent.slice(1)) {
+        expect(sent).toContain("destination_not_allowed");
+        expect(sent).toContain(place);
+      }
+      const refused = {
+        actor: d.actor,
+        detail: { agent: d.agent.name, destination: place, name: "Tracker" },
+      };
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        refused,
+        refused,
+        refused,
+      ]);
+      await expect(history("connector.used")).resolves.toStrictEqual([]);
+      const told = await new PostgresTeamHistory(s.pool).activity(owner, {
+        kind: "destination",
+      });
+      expect(told[0]).toMatchObject({
+        detail: refused.detail,
+        kind: "destination.refused",
+      });
+      expect(JSON.stringify([told, logged])).not.toContain(secret.q);
+
+      // Let in, the same service answers.
+      await allow(s, [place]);
+      await d.ask([read()]);
+      expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
+    }, 60_000);
+
+    it("does not send an action approved before its service was left out", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const place = new URL(fake.origin).host;
+      const p = await d.proposal();
+      await allow(s, []);
+      const before = fake.asked.length;
+      await expect(d.approve(p.id)).resolves.toBe("blocked");
+      expect(fake.asked).toHaveLength(before);
+      await expect(d.reply()).resolves.toMatchObject({
+        proposal: { id: p.id, status: "blocked" },
+      });
+      const about = { agent: d.agent.name, name: "Tracker" };
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        { actor: d.actor, detail: { ...about, destination: place } },
+      ]);
+      await expect(history("connector.action")).resolves.toStrictEqual([
+        {
+          actor: d.actor,
+          detail: { ...about, outcome: "blocked", tool: WRITE.name },
+        },
+      ]);
+
+      // Let in again, what ended stays ended.
+      await allow(s, [place]);
+      await expect(refusal(d.approve(p.id))).resolves.toBe(
+        L("core.toolApprovals.decided")
+      );
+
+      // Left out while the service said which tools it has.
+      const between = await d.proposal();
+      fake.beforeList = async () => {
+        await allow(s, []);
+      };
+      await expect(d.approve(between.id)).resolves.toBe("blocked");
+      delete fake.beforeList;
+      expect(fake.calls).toStrictEqual([]);
+
+      // Gone before the list changed: it ends as it ended.
+      await allow(s, [place]);
+      const gone = await d.proposal();
+      fake.answers[WRITE.name] = async () => {
+        await allow(s, []);
+        return text("Created");
+      };
+      await expect(d.approve(gone.id)).resolves.toBe("done");
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("hands no call over once its service was left out while it was on its way", async () => {
+      const fake = await service();
+      const held = new EventTarget();
+      let waiting = false;
+      const s = await server({
+        // Past the first look at the list, and not yet with the service.
+        fetch: (real) => async (url, init) => {
+          const { body } = init ?? {};
+          if (typeof body === "string" && body.includes('"tools/call"')) {
+            waiting = true;
+            await once(held, "found");
+          }
+          return await real(url, init);
+        },
+      });
+      const d = await desk(s, { fake });
+      const place = new URL(fake.origin).host;
+      const p = await d.proposal();
+      const approved = d.approve(p.id);
+      await until(() => waiting);
+      await allow(s, []);
+      held.dispatchEvent(new Event("found"));
+      await expect(approved).resolves.toBe("blocked");
+
+      // The same for a reading, and the agent hears why.
+      await allow(s, [place]);
+      waiting = false;
+      s.steps.push(read(), say("It is not allowed"));
+      await d.send();
+      await until(() => waiting);
+      await allow(s, []);
+      held.dispatchEvent(new Event("found"));
+      await d.settle();
+      expect(s.sent.at(-1)).toContain("destination_not_allowed");
+      expect(fake.calls).toStrictEqual([]);
+      await expect(history("connector.used")).resolves.toStrictEqual([]);
+      const refused = await history("destination.refused");
+      expect(refused.map((r) => r.detail.destination)).toStrictEqual([
+        place,
+        place,
+      ]);
     }, 60_000);
 
     it("ends what waits when someone signs in to the service again, and says why", async () => {
@@ -1312,9 +1550,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).not.toContain("service_");
     }, 60_000);
 
-    it("renews a sign-in and reads again, once in the history", async () => {
-      const fake = await service({ auth: "oauth" });
-      const s = await server();
+    // Signs in at the service's own page, and gives the connector's id.
+    const signsIn = async (s: Server, fake: FakeRemote): Promise<string> => {
       const out = await s.connectors.connect(owner, {
         auth: "oauth",
         name: "Tracker",
@@ -1332,7 +1569,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { rows } = await sql.query<{ id: string }>(
         "SELECT id FROM connectors"
       );
-      const d = await desk(s, { connected: { Tracker: rows[0]?.id ?? "" } });
+      return rows[0]?.id ?? "";
+    };
+
+    it("says what was sent when the list stops only the renewal of a sign-in", async () => {
+      const fake = await service({ auth: "oauth" });
+      // Whoever renews it is somewhere else.
+      const login = await service();
+      login.oauth = fake.oauth;
+      fake.oauth.metadata.token_endpoint = `${login.origin}/token`;
+      const gives = (access: string): void => {
+        fake.oauth.live = new Set([access]);
+        const body = {
+          access_token: access,
+          refresh_token: "fake-refresh",
+          token_type: "Bearer",
+        };
+        fake.oauth.tokenAnswer = { body, status: 200 };
+      };
+      gives("fake-access-1");
+      const s = await server();
+      const d = await desk(s, {
+        connected: { Tracker: await signsIn(s, fake) },
+      });
+      const place = new URL(fake.origin).host;
+      const elsewhere = new URL(login.origin).host;
+      await allow(s, [place]);
+      const p = await d.proposal();
+      const renewed = login.asked.length;
+
+      // The sign-in still works, and so does the service.
+      await d.ask([read()]);
+      expect(fake.calls).toHaveLength(1);
+
+      // It ends when the service already has the request.
+      fake.before = (_req, res) => {
+        const ended = fake.asked.at(-1)?.rpc === "tools/call";
+        if (ended) {
+          res.writeHead(401);
+          res.end();
+        }
+        return ended;
+      };
+      await d.ask([read(), say("It wants a new sign-in")]);
+      const late = s.sent.at(-1);
+      expect(late).toContain("destination_not_allowed");
+      expect(late).toContain(elsewhere);
+      expect(late).toContain("The service got the request");
+      expect(late).not.toContain("Nothing was sent");
+
+      // It ends before anything is sent.
+      delete fake.before;
+      fake.oauth.live.clear();
+      await d.ask([read(), say("It wants a new sign-in")]);
+      const early = s.sent.at(-1);
+      expect(early).toContain("destination_not_allowed");
+      expect(early).toContain("Nothing was sent");
+      await expect(d.approve(p.id)).resolves.toBe("blocked");
+      expect(login.asked).toHaveLength(renewed);
+      expect(fake.calls).toHaveLength(1);
+      const refused = await history("destination.refused");
+      expect(refused.map((r) => r.detail.destination)).toStrictEqual([
+        elsewhere,
+        elsewhere,
+        elsewhere,
+      ]);
+
+      // Let in, it is renewed and goes on.
+      gives("fake-access-2");
+      await allow(s, [place, elsewhere]);
+      await d.ask([read()]);
+      expect(fake.calls).toHaveLength(2);
+    }, 60_000);
+
+    it("renews a sign-in and reads again, once in the history", async () => {
+      const fake = await service({ auth: "oauth" });
+      const s = await server();
+      const d = await desk(s, {
+        connected: { Tracker: await signsIn(s, fake) },
+      });
       fake.answers[READ.name] = () => text("still here");
       fake.oauth.live.clear();
       await expect(d.ask([read(), say("Still here")])).resolves.toMatchObject({
@@ -1385,7 +1700,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(before.rows[0]?.def).not.toContain("running");
         await migrate(pool, all);
         const after = await statuses();
-        for (const status of ["pending", "done", "running", "unknown"]) {
+        for (const status of [
+          "pending",
+          "done",
+          "running",
+          "unknown",
+          "blocked",
+        ]) {
           expect(after.rows[0]?.def).toContain(status);
         }
       } finally {
