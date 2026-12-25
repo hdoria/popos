@@ -381,6 +381,8 @@ export const COUNTED: Record<Method, boolean> = {
   saveTeamCard: false,
   moveTeamCard: false,
   removeTeamCard: false,
+  saveTeamCardComment: false,
+  removeTeamCardComment: false,
   setTeamColumns: false,
   aiSettings: false,
   aiOptions: false,
