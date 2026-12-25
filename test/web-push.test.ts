@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { areKeys, encrypted } from "../src/core/web-push/encrypt";
 import { PushQueue } from "../src/core/web-push/queue";
+import type { Attempt } from "../src/core/web-push/queue";
 import {
   isPushService,
   pushSender,
@@ -276,6 +277,13 @@ describe("the sending", () => {
 const SENT: Sent = { status: "sent" };
 const busy = (after: number) => says({ after, code: 429, status: "later" });
 const place = (key: string) => ({ key, service: "one" });
+// Ends only when the line stops.
+const endless: Attempt = async (signal) =>
+  await new Promise((resolve) => {
+    signal.addEventListener("abort", () => {
+      resolve(SENT);
+    });
+  });
 
 describe("the waiting line", () => {
   beforeEach(() => {
@@ -490,5 +498,48 @@ describe("the waiting line", () => {
     await settle(600_000);
     expect(cut).toBeTruthy();
     expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// How long a thousand take to leave while so many wait for a stuck service.
+const cost = async (waiting: number): Promise<number> => {
+  const line = new PushQueue();
+  for (let i = 0; i < waiting; i += 1) {
+    line.add({ key: `stuck ${i}`, service: "down" }, endless);
+  }
+  const start = performance.now();
+  for (let i = 0; i < 1000; i += 1) {
+    line.add(
+      { key: `${i}`, service: "up" },
+      async () => await Promise.resolve(SENT)
+    );
+  }
+  // Not idle(): what the stuck service has never ends.
+  await new Promise((resolve) => {
+    line.add({ key: "last", service: "up" }, async () => {
+      resolve(true);
+      return await Promise.resolve(SENT);
+    });
+  });
+  const took = performance.now() - start;
+  await line.stop();
+  return took;
+};
+
+// Sending one asks nothing of those that wait: it costs the same past none as
+// past thousands. Taken against itself, on whatever machine this runs.
+describe("a long line", () => {
+  it("costs no more to send past", async () => {
+    await cost(0);
+    const long: number[] = [];
+    const none: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      // One at a time, or they slow each other.
+      // oxlint-disable-next-line no-await-in-loop
+      long.push(await cost(9000));
+      // oxlint-disable-next-line no-await-in-loop
+      none.push(await cost(0));
+    }
+    expect(Math.min(...long)).toBeLessThan(Math.min(...none) * 5 + 20);
   });
 });
