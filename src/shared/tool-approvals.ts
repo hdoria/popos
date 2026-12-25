@@ -258,9 +258,18 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
   return hasWords(text) && text !== 'null' ? text : ''
 }
 
+// What leaves a place empty: every space, the place of an object that isn't there, a sign drawn as nothing, what Unicode
+// gives to no character or to private use, and the joiners and marks above. As in core/postgres/agent-transfer-format.ts.
+const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\uFFFC\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`
+const EMPTY_LINES = new RegExp(String.raw`\n(?:${EMPTY}*\n){2,}`, 'gu')
+const FIRST_LINES = new RegExp(String.raw`^(?:${EMPTY}*\n)+`, 'u')
+const GAP = new RegExp(`${EMPTY}{80,}`, 'gu')
+// One line that looks empty at most between two others, and no gap that wraps into many: a page of them would leave what
+// comes after out of sight on the card. Spaces and tabs hang where their line ends, so a gap of them alone stays.
+const inSight = (text: string): string => text.replaceAll(GAP, (gap) => (/^[ \t]+$/u.test(gap) ? gap : ' ')).replaceAll(EMPTY_LINES, '\n\n')
+
 const oneLine = (text: string): string => text.replaceAll(/[\p{Cc}\s]+/gu, ' ')
-// One empty line at most between two others: a page of them would leave what comes after out of sight on the card.
-const manyLines = (text: string): string => text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' ').replaceAll(/\n(?: *\n){2,}/gu, '\n\n')
+const manyLines = (text: string): string => inSight(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?!\n)[\p{Cc}\s]/gu, ' '))
 
 // A day of the calendar as YYYY-MM-DD: empty when there is none, undefined when it isn't one.
 function dayOf(day: unknown): string | undefined {
@@ -303,10 +312,9 @@ function memoryOf({ text: what, ...more }: { text?: unknown }): MemoryProposal |
   return Object.keys(more).length > 0 || text === undefined || text === '' ? undefined : { args: { text }, tool: 'remember' }
 }
 
-// Markdown as the wiki would keep it: its spaces and tabs as written, and nothing in it that nobody sees. One empty line
-// at most between two others, as in manyLines.
+// Markdown as the wiki would keep it: its spaces and tabs as written, and nothing in it that nobody sees.
 export const pageText = (text: string): string =>
-  withoutHidden(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, '')).replaceAll(/\n(?:[^\S\n]*\n){2,}/gu, '\n\n').normalize('NFC')
+  inSight(withoutHidden(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, ''))).normalize('NFC')
 
 // A page without a title or without words, or longer than a call may write: no proposal. Nothing is cut.
 function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknown }): PageProposal | undefined {
@@ -314,7 +322,7 @@ function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknow
     return undefined
   }
   const title = textOf(what, what.length + 1, oneLine) ?? ''
-  const body = pageText(text).replace(/^(?:[^\S\n]*\n)+/u, '').trimEnd()
+  const body = pageText(text).replace(FIRST_LINES, '').trimEnd()
   const fits = title.length <= TOOL_LIMITS.pageTitle && body.length <= TOOL_LIMITS.pageText
   return title !== '' && hasWords(body) && fits ? { args: { body, title }, tool: 'create_wiki_page' } : undefined
 }

@@ -128,6 +128,53 @@ describe("the wiki page an agent proposes", () => {
     });
   });
 
+  it("leaves nothing below lines that look empty, where the card would scroll", () => {
+    // Joined, marked, the place of an object, no character at all, private use, a note without a head, no-break spaces.
+    for (const blank of [
+      "\u200D",
+      "\uFE0F",
+      "\uFFFC",
+      "\u0378",
+      "\uE000",
+      "\u{1D159}",
+      "\u00A0\t\u3000",
+    ]) {
+      const lines = `${blank}\n`.repeat(500);
+      expect(
+        some(page({ text: `${lines}Open at 9.\n${lines}Closed on Friday.` }))
+          .args
+      ).toStrictEqual({
+        body: "Open at 9.\n\nClosed on Friday.",
+        title: "Buying",
+      });
+      expect(
+        some(change({ new: `Friday.\n${lines}Never on Monday` })).args
+      ).toMatchObject({ after: "Friday.\n\nNever on Monday" });
+      // Nor beside a gap that wraps into such lines.
+      const { args } = some(
+        page({ text: `Open at 9.${blank.repeat(5000)}\uFFFC Closed.` })
+      );
+      expect("body" in args && args.body).toMatch(
+        /^Open at 9\.\P{L}{1,3}Closed\.$/u
+      );
+    }
+  });
+
+  it("keeps the lines somebody sees, and the spaces as written", () => {
+    const { pageText } = TOOL_LIMITS;
+    for (const text of [
+      "One\n\nTwo\n\uE000\nThree \uFFFC four",
+      "👩\u200D👧\n❤\uFE0F\n👩\u200D👧",
+      "```\n\tcode\n\n\t\tmore\n```",
+      `| a |${" ".repeat(200)}| b |\n| - |\t\t| - |`,
+      "\u3000\u3000段落\n\u3000\u3000段落",
+    ]) {
+      expect(text.length).toBeLessThan(pageText);
+      expect(some(page({ text })).args).toMatchObject({ body: text });
+      expect(some(change({ new: text })).args).toMatchObject({ after: text });
+    }
+  });
+
   it("proposes nothing cut, empty or with anything else in it", () => {
     const { pageText, pageTitle } = TOOL_LIMITS;
     expect(page({ text: "a".repeat(pageText) })).toBeDefined();
