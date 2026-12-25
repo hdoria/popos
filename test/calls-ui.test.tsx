@@ -54,6 +54,7 @@ const opening = new Opening();
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
   Node: window.Node,
   PerformanceNavigationTiming: Opening,
   cancelAnimationFrame: noop,
@@ -85,6 +86,7 @@ vi.stubGlobal(
 
 // Each device: what asking for it answers, and how many are open.
 let open = 0;
+let permitting: Promise<void> | undefined;
 const devices: Record<"audio" | "video", string | undefined> = {
   audio: undefined,
   video: undefined,
@@ -96,7 +98,7 @@ vi.stubGlobal("navigator", {
     enumerateDevices: async () => await Promise.resolve([]),
     getUserMedia: async (what: { audio?: unknown }) => {
       const refusal = devices[what.audio === undefined ? "video" : "audio"];
-      await Promise.resolve();
+      await permitting;
       if (refusal !== undefined) {
         throw new DOMException("", refusal);
       }
@@ -115,10 +117,11 @@ vi.stubGlobal("navigator", {
 });
 // What the server says of an entry the media client lost.
 let validate = 503;
-vi.stubGlobal(
-  "fetch",
-  async () => await Promise.resolve(new Response(null, { status: validate }))
-);
+let checking: Promise<void> | undefined;
+vi.stubGlobal("fetch", async () => {
+  await checking;
+  return new Response(null, { status: validate });
+});
 
 const asked: [Method, unknown][] = [];
 let answers: { [M in Method]?: () => Result<M> | Promise<Result<M>> } = {};
@@ -154,6 +157,8 @@ let wanted: Wants | undefined;
 let hear: (news: Partial<MediaNews>) => void = noop;
 let drop: (kind: DeviceKind) => void = noop;
 let reached = true;
+// The way to the media, while it opens.
+let reaching: Promise<void> | undefined;
 let refuses: string | undefined;
 // A device waiting for the person to allow it.
 let allowing: Promise<void> | undefined;
@@ -162,7 +167,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
     drop = dropped;
     media.push(`open ${new URL(address).pathname}`);
     wanted = wants;
-    await Promise.resolve();
+    await reaching;
     if (!reached) {
       throw new Error("no way there");
     }
@@ -192,6 +197,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { CallButton, CallCard } =
   await import("../src/renderer/src/components/ConversationCall");
+const { App } = await import("../src/renderer/src/App");
 const { CallPreview } =
   await import("../src/renderer/src/components/CallPreview");
 const { CallRings } = await import("../src/renderer/src/components/CallRing");
@@ -242,6 +248,16 @@ const answersPair = (): EnteredCall => ({
 });
 
 let root: Root;
+// Access ends as the page is told: by the server, in an answer.
+const signOut = async (): Promise<void> => {
+  await settle(() => {
+    runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
+      Event: window.Event,
+      document,
+      window,
+    });
+  });
+};
 const settle = async (what: () => void = noop): Promise<void> => {
   await act(async () => {
     what();
@@ -305,6 +321,10 @@ const show = async (
       prefs: { language: "en" },
     }
   );
+  // Put off, as anyone in a call before it is done did.
+  if (snapshot.postgres !== undefined) {
+    snapshot.postgres.firstSetup = { later: true };
+  }
   const entered = (people: CallPerson[]) => () => ({
     ...callIn(conversation, people, "me"),
     entry: "entry-1",
@@ -329,6 +349,9 @@ const named = (name: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll("button")].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent).trim() === name
   );
+// Under the picture of whoever came in last.
+const lastSeat = (): string =>
+  [...document.querySelectorAll(".call-seat__name")].at(-1)?.textContent ?? "";
 // The last one with that name: a window over the page has its own.
 const click = async (name: string): Promise<void> => {
   const button = [...document.querySelectorAll("button")].findLast(
@@ -377,6 +400,9 @@ describe("the screens of a call", () => {
     devices.video = undefined;
     refuses = undefined;
     allowing = undefined;
+    permitting = undefined;
+    reaching = undefined;
+    checking = undefined;
     open = 0;
     reached = true;
     validate = 503;
@@ -788,6 +814,7 @@ describe("the screens of a call", () => {
               muted: true,
               picture: PICTURE,
               speaking: false,
+              unheard: false,
             },
           ],
         ]),
@@ -872,17 +899,151 @@ describe("the screens of a call", () => {
     keepProposalDraft("p1", { typed: { title: "Call Ana" } });
     expect(proposalDraft("p1")).not.toStrictEqual({});
     media.length = 0;
-    await settle(() => {
-      runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
-        Event: window.Event,
-        document,
-        window,
-      });
-    });
+    await signOut();
     expect(document.body.textContent).toContain("signed out");
     expect(open).toBe(0);
     expect(media).toStrictEqual(["leave"]);
     expect(proposalDraft("p1")).toStrictEqual({});
+  });
+
+  it("enters no call the server answers for once this device is signed out", async () => {
+    closeWithAccess(root);
+    await show(SALES);
+    const held = latch();
+    answers.startCall = async () => {
+      await held.opened;
+      return { ...callIn(SALES, [joined("me")]), entry: "entry-1" };
+    };
+    // Not from the preview, which gives up as it closes: from a ring, or alone.
+    const entering = enterCall(
+      { conversationId: "sales" },
+      { camera: false, microphone: true }
+    );
+    await settle();
+    await signOut();
+    await settle(held.open);
+    await entering;
+    expect(media).toStrictEqual([]);
+    expect(kept.get("tucano.inCall")).toBeUndefined();
+    expect(asked.at(-1)).toStrictEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-1" },
+    ]);
+  });
+
+  it("doesn't come back after a reload that ends signed out", async () => {
+    closeWithAccess(root);
+    opening.type = "reload";
+    kept.set(
+      "tucano.inCall",
+      '{"callId":"call-sales","entry":"entry-0","microphone":true}'
+    );
+    const held = latch();
+    checking = held.opened;
+    await show(SALES, {
+      calls: [callIn(SALES, [joined("ana"), joined("me")])],
+    });
+    await signOut();
+    await settle(held.open);
+    expect(methods()).toStrictEqual([]);
+    expect(media).toStrictEqual([]);
+  });
+
+  it("leaves the media that opens only after they left", async () => {
+    const held = latch();
+    reaching = held.opened;
+    await enter(SALES);
+    await click("Leave the call");
+    expect(media).toStrictEqual(["open /calls/call-sales/entry-1"]);
+    await settle(held.open);
+    expect(media).toStrictEqual(["open /calls/call-sales/entry-1", "leave"]);
+  });
+
+  it("lets go of a device allowed only after its preview was closed", async () => {
+    await show(SALES);
+    const held = latch();
+    permitting = held.opened;
+    await click("Meet");
+    await click("Cancel");
+    await settle(held.open);
+    expect(open).toBe(0);
+  });
+
+  it("leaves the call where it went, when this page is reloaded before it noticed", async () => {
+    opening.type = "reload";
+    validate = 403;
+    kept.set(
+      "tucano.inCall",
+      '{"callId":"call-sales","entry":"entry-0","microphone":true}'
+    );
+    await show(SALES, {
+      calls: [callIn(SALES, [joined("ana"), joined("me")])],
+    });
+    expect(methods()).toStrictEqual([]);
+    expect(words()).toContain("You are in it from another tab or device.");
+  });
+
+  it("keeps the call at hand, and rings, while the first setup is open", async () => {
+    await enter(SALES);
+    await settle(() => {
+      root.render(<App />);
+    });
+    expect(document.querySelector(".first-setup")).toBeNull();
+    await settle(() => {
+      store.putOffFirstSetup(false);
+    });
+    expect(document.querySelector(".first-setup")).not.toBeNull();
+    // The microphone goes on: so does what turns it off.
+    expect(media).not.toContain("leave");
+    media.length = 0;
+    await click("Unmute the microphone");
+    expect(media).toStrictEqual(["microphone on"]);
+    await under(callIn(PAIR, [joined("ana"), rung("me")]));
+    expect(words()).toContain("Ana Prado is calling you");
+    await click("Leave the call");
+    expect(media.at(-1)).toBe("leave");
+    expect(document.querySelector(".first-setup")).not.toBeNull();
+  });
+
+  it("tells who is still coming in, or never did, from who is heard", async () => {
+    await enter(SALES);
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    const mine = { muted: false, speaking: false, unheard: false };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        hear({ line: "retrying", seats: new Map([["me", mine]]) });
+      });
+      expect(lastSeat()).toBe("Ana Prado");
+      act(() => {
+        hear({ seats: new Map([["me", mine]]) });
+      });
+      expect(lastSeat()).toBe("Ana PradoConnecting…");
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(lastSeat()).toBe("Ana PradoNot connected");
+      act(() => {
+        hear({
+          seats: new Map([
+            ["me", mine],
+            ["ana", { ...mine, unheard: true }],
+          ]),
+        });
+      });
+      expect(lastSeat()).toBe("Ana PradoNo sound");
+      act(() => {
+        hear({
+          seats: new Map([
+            ["me", mine],
+            ["ana", mine],
+          ]),
+        });
+      });
+      expect(lastSeat()).toBe("Ana Prado");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes the preview of whoever answers a call instead", async () => {

@@ -142,6 +142,16 @@ test('says that the words of a proposal were changed before it was approved', as
   }
 })
 
+test('says which agent proposed what somebody approved, by what it was', async () => {
+  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit']] as const
+  activity.mockResolvedValueOnce(kinds.map(([tool]) => ({ ...entry, detail: { agent: 'Desk', tool }, id: tool, kind: 'agent.proposal', target: 'a1' })))
+  await open()
+  const said = rows().map((r) => r.textContent ?? '')
+  for (const [at, [, key]] of kinds.entries()) {
+    expect(said[at]).toContain(L(`ui.teamHistory.${key}`, { agent: 'Desk' }))
+  }
+})
+
 it('hides old names if purge is refused and retries reads only', async () => {
   readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   purgePerson.mockRejectedValueOnce(new Error('internal details'))

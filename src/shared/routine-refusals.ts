@@ -39,6 +39,9 @@ const NOTES: Record<RoutineRefusal, string> = {
   unclear: "shared.toolApprovals.routineUnclear",
 };
 
+export const isRoutineRefusal = (why: string): why is RoutineRefusal =>
+  Object.hasOwn(NOTES, why);
+
 // In the installation's language, as every fixed note of an agent.
 export const routineRefusalNote = (
   why: RoutineRefusal,

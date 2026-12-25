@@ -203,11 +203,13 @@ async function tellLeft({
 async function come(
   where: Where,
   wants: Wants,
-  given: AbortSignal | undefined,
+  // Any of them aborted, nobody is waiting to come in any more.
+  given: readonly (AbortSignal | undefined)[],
   // The call this page was in when they asked.
   from: string | undefined
 ): Promise<void> {
-  if (given?.aborted === true) {
+  const gaveUp = (): boolean => given.some((one) => one?.aborted === true);
+  if (gaveUp()) {
     return;
   }
   const entered: EnteredCall =
@@ -216,8 +218,7 @@ async function come(
       : await rpc("startCall", where);
   const { conversationId, entry, id: callId } = entered;
   // They gave up, or left the call it was coming back to.
-  const gaveUp = [given].some((one) => one?.aborted === true);
-  if (gaveUp || (from === callId && mine.get() === undefined)) {
+  if (gaveUp() || (from === callId && mine.get() === undefined)) {
     await tellLeft({ callId, entry });
     return;
   }
@@ -245,6 +246,7 @@ async function come(
 // One at a time: the last one asked for is the one this page stays in. `given`:
 // aborted, the person gave up before the server answered.
 let coming: Promise<void> = Promise.resolve();
+let open = new AbortController();
 export async function enterCall(
   where: Where,
   wants: Wants,
@@ -252,13 +254,14 @@ export async function enterCall(
 ): Promise<void> {
   const before = coming;
   const from = mine.get()?.callId;
+  const { signal } = open;
   const work = (async () => {
     try {
       await before;
     } catch {
       // Whoever asked for that one was told.
     }
-    await come(where, wants, given, from);
+    await come(where, wants, [given, signal], from);
   })();
   coming = work;
   await work;
@@ -270,6 +273,13 @@ export async function leaveCall(): Promise<void> {
   if (now !== undefined) {
     await tellLeft(now);
   }
+}
+
+// The page is over: out of the call, and of any it was still coming into.
+export async function closeCalls(): Promise<void> {
+  open.abort();
+  open = new AbortController();
+  await leaveCall();
 }
 
 // The browser held the sound until a click: this is it.
@@ -341,6 +351,7 @@ export async function openedCalls(
   you: string
 ): Promise<void> {
   openedWithCalls(calls);
+  const { signal } = open;
   const kept = takeKept();
   if (kept === undefined) {
     return;
@@ -360,7 +371,7 @@ export async function openedCalls(
     return;
   }
   try {
-    await enterCall({ callId }, wants);
+    await enterCall({ callId }, wants, signal);
   } catch (error) {
     over.set(
       error instanceof Error ? { because: error.message } : { why: "over" }
