@@ -34,6 +34,10 @@ export function serveComputers(
   };
 
   on("agentComputers", async (actorId) => await computers.list(actorId));
+  on(
+    "agentsWithComputer",
+    async (actorId) => await computers.usableBy(actorId)
+  );
   on("addRunner", async (actorId, p) => {
     const added = await computers.add(actorId, p.name);
     pages.computersChanged();

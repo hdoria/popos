@@ -1,0 +1,792 @@
+// An agent that runs code to answer on PostgreSQL (docs/agent-computers.md):
+// what of a message goes to its computer, who may have it used, that a
+// permission lost, a stop or the end of the answer ends it, and that a script
+// and a connected service never meet in one answer. The door and the link are
+// the real ones, and the boxes, the AI and the service the test's own. Real
+// PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { serviceFor } from "../src/core/ai/providers";
+import type { Transport } from "../src/core/ai/service";
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresChannels } from "../src/core/postgres/channels";
+import { PostgresComputers } from "../src/core/postgres/computers";
+import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PersonalMemories } from "../src/core/postgres/memories";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresRoutines } from "../src/core/postgres/routines";
+import { sealer } from "../src/core/postgres/sealing";
+import { answerRpc } from "../src/core/postgres/server-messages";
+import { remoteFetch } from "../src/core/remote-mcp/reach";
+import { Runners } from "../src/core/runners/runners.ts";
+import { RUN_SPEC } from "../src/shared/agent-computer-tools";
+import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
+import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
+import { AI_CATALOG } from "../src/shared/ai-providers";
+import { L } from "../src/shared/lang";
+import { TOOL_SPECS } from "../src/shared/tool-approvals";
+import { MEMORY_PROMPT_BUDGET } from "../src/shared/types";
+import { FakeBox } from "./helpers/fake-box";
+import { fakeRemote, text } from "./helpers/fake-remote-mcp";
+import type { FakeRemote } from "./helpers/fake-remote-mcp";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+import { says } from "./helpers/provider-answers";
+import type { Said } from "./helpers/provider-answers";
+import { runnerDoor } from "./helpers/runner-door";
+import type { RunnerDoor } from "./helpers/runner-door";
+
+const { owner } = FIXTURE;
+const SHEET = "city;total\nFictional;1234\n";
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x10]);
+const b64 = (data: Buffer | string): string =>
+  Buffer.from(data).toString("base64");
+const csv = { data: b64(SHEET), name: "sales.csv" };
+const plan = { data: b64(PNG), mime: "image/png", name: "plan.png" };
+
+type Step = (sent: string) => Said | Promise<Said>;
+let calls = 0;
+const calling =
+  (name: string, args: Record<string, unknown>): Step =>
+  () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
+const runs = (script: string): Step => calling("run_code", { script });
+const say =
+  (words: string): Step =>
+  () => ({ text: words });
+
+const offers = (sent: string | undefined, tool: { description: string }) =>
+  sent?.includes(JSON.stringify(tool.description));
+
+// Whether a round offers to propose a to-do, and a page of the wiki. The day
+// comes after the description each is sent with.
+const proposes = (sent: string | undefined) =>
+  [TOOL_SPECS.create_task, TOOL_SPECS.create_wiki_page].map((t) =>
+    sent?.includes(JSON.stringify(t.description).slice(0, -1))
+  );
+
+async function refusal(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "ok";
+}
+
+// Long enough for a busy machine: one second isn't.
+const SOON = { timeout: 15_000 };
+const started = async (box: FakeBox | undefined): Promise<void> => {
+  await vi.waitFor(() => {
+    expect(box?.busy).toBeTruthy();
+  }, SOON);
+};
+const ended = async (box: FakeBox | undefined): Promise<void> => {
+  await vi.waitFor(() => {
+    expect(box?.env).toBeUndefined();
+  }, SOON);
+};
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "agents running code on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let sql: Pool;
+    let root = "";
+    let pool: Pool;
+    let admin: PostgresAdministration;
+    let computers: PostgresComputers;
+    let runners: Runners;
+    let door: RunnerDoor;
+    let remote: FakeRemote;
+    let serial = 0;
+    const running: { stop: () => Promise<void> }[] = [];
+
+    const server = async (
+      o: { limits?: Partial<AgentLimits>; with?: PostgresComputers } = {}
+    ) => {
+      const key = Buffer.from(alpha.secrets.serverKey, "base64");
+      const internal = [remote.origin];
+      const connectors = new PostgresConnectors(pool, {
+        callback: "https://popos.example/connectors/callback",
+        fetch: remoteFetch({ internal }),
+        internal,
+        name: "PopOS",
+        sealer: sealer(key, alpha.identity.id, "connectors v1"),
+      });
+      const sent: string[] = [];
+      const steps: Step[] = [];
+      const transport: Transport = async (_url, init) => {
+        sent.push(init.body);
+        return says("openai", await (steps.shift() ?? say("Done"))(init.body));
+      };
+      const service = serviceFor(
+        { model: AI_CATALOG.openai.models[0].id, provider: "openai" },
+        "fixture-ai-key-that-opens-nothing-1234",
+        transport
+      );
+      if (service === undefined) {
+        throw new Error("No such model");
+      }
+      const wired = agentChat(pool, {
+        computers: o.with ?? computers,
+        connectors,
+        deliver: () => {},
+        limits: { timeoutMs: 5000, ...o.limits },
+        revocations: revocationsOf(alpha),
+        service,
+      });
+      running.push(wired.replies, wired.tools);
+      await wired.replies.start();
+      const settle = async (): Promise<void> => {
+        await wired.replies.idle();
+        await wired.chat.idle();
+      };
+      return { ...wired, connectors, sent, settle, steps };
+    };
+    type Server = Awaited<ReturnType<typeof server>>;
+
+    // A computer whose link came in, with so many boxes.
+    const connected = async (many = 1): Promise<FakeBox[]> => {
+      const boxes = Array.from(
+        { length: many },
+        (_, i) => new FakeBox(`${i + 1}`)
+      );
+      const { id, key } = await computers.add(owner, `Main ${(serial += 1)}`);
+      door.link(key, boxes);
+      await vi.waitFor(() => {
+        expect(runners.line(id).free("code")).toBe(many);
+      }, SOON);
+      return boxes;
+    };
+    const agent = async (s: Server, allowed = true) => {
+      const handle = `calc${(serial += 1)}`;
+      const made = await s.agents.create(owner, {
+        handle,
+        name: handle,
+        wiki: "read",
+      });
+      if (allowed) {
+        await computers.setAccess(owner, { agentId: made.id, allowed });
+      }
+      return made;
+    };
+    // Someone whose role lets them have an agent run code, or not.
+    const joins = async (may = true) => {
+      const { code } = await admin.createInvite(owner, { role: "member" });
+      const out = await new PostgresPeople(pool).join(
+        code,
+        `Fictional ${(serial += 1)}`
+      );
+      if ("error" in out) {
+        throw new Error(out.error);
+      }
+      const { id } = out.person;
+      const { role } = await admin.createRole(owner, {
+        name: `Analysts ${serial}`,
+        permissions: ["use_computers"],
+      });
+      const change = async (add: string[], remove: string[]) => {
+        await admin.changePersonRoles(owner, id, { add, remove });
+      };
+      if (may) {
+        await change([role.id], []);
+      }
+      return {
+        id,
+        loses: async () => {
+          await change([], [role.id]);
+        },
+      };
+    };
+
+    const desk = async (
+      s: Server,
+      o: { agent?: boolean; person?: boolean } = {}
+    ) => {
+      const person = await joins(o.person);
+      const its = await agent(s, o.agent);
+      const dm = await s.agents.openDm(person.id, its.id);
+      const send = async (more: Record<string, unknown> = {}) => {
+        await answerRpc(s.chat, { id: person.id }, "sendMessage", {
+          conversationId: dm.id,
+          text: "What do the sales add up to?",
+          ...more,
+        });
+      };
+      const reply = async (): Promise<AgentReplyView | undefined> => {
+        const all = await s.replies.replies(person.id, dm.id);
+        return all.toSorted((a, b) => b.createdAt - a.createdAt)[0];
+      };
+      const ask = async (steps: Step[], more?: Record<string, unknown>) => {
+        s.steps.push(...steps);
+        await send(more);
+        await s.settle();
+        return await reply();
+      };
+      return { agent: its, ask, dm, person, reply, send };
+    };
+    const agreed = { shareAnyFile: true, shareFiles: true };
+    const withSheet = { files: [csv], ...agreed };
+
+    beforeAll(async () => {
+      process.env.TUCANO_LOCALE = "en";
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-run-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+      remote = await fakeRemote({
+        tools: [
+          {
+            annotations: { readOnlyHint: true },
+            description: "Finds issues",
+            inputSchema: { properties: {}, type: "object" },
+            name: "find_issues",
+          },
+        ],
+      });
+      remote.answers.find_issues = () => text("Two issues");
+    }, 300_000);
+
+    beforeEach(async () => {
+      pool = await startInstallation(alpha);
+      runners = new Runners();
+      computers = new PostgresComputers(pool, {
+        runners,
+        server: "https://popos.example",
+      });
+      admin = new PostgresAdministration(pool);
+      door = await runnerDoor(computers, runners);
+    });
+
+    afterEach(async () => {
+      await Promise.all(
+        running.splice(0).map(async (r) => {
+          await r.stop();
+        })
+      );
+      await door.close();
+      await sql.query("DELETE FROM runners");
+      await sql.query("DELETE FROM computer_access");
+      await sql.query("DELETE FROM agent_pause");
+      await pool.end();
+    });
+
+    afterAll(async () => {
+      await remote?.close();
+      await sql?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    it("reads a spreadsheet sent with the message and answers with what it found", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      let step: unknown;
+      const reply = await d.ask(
+        [
+          runs("cat /work/sales.csv"),
+          async () => {
+            step = await d.reply();
+            // Still the same one.
+            expect(box?.env).toBeDefined();
+            return await runs("echo 1234")("");
+          },
+          say("They add up to 1234."),
+        ],
+        withSheet
+      );
+      expect(reply).toMatchObject({ status: "done" });
+      expect(step).toMatchObject({ step: { kind: "computer" } });
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "echo 1234"]);
+
+      // The model hears where the file is, and gets only what the script wrote.
+      const [first, second] = s.sent;
+      expect(offers(first, RUN_SPEC)).toBeTruthy();
+      expect(first).toContain(
+        String.raw`on your computer: \"/work/sales.csv\"]`
+      );
+      expect(first).not.toContain("can't open");
+      for (const kept of ["Fictional;1234", csv.data]) {
+        expect(first).not.toContain(kept);
+      }
+      expect(second).toContain("Fictional;1234");
+
+      await ended(box);
+      const { rows: receipts } = await sql.query(
+        "SELECT status, tool FROM reply_receipts WHERE reply_id = $1 ORDER BY round",
+        [reply?.id]
+      );
+      expect(receipts).toStrictEqual([
+        { status: "ok", tool: "run_code" },
+        { status: "ok", tool: "run_code" },
+        { status: "ok", tool: null },
+      ]);
+      const { rows: used } = await sql.query(
+        "SELECT detail FROM activity WHERE kind = 'computer.used' AND person_id = $1",
+        [d.person.id]
+      );
+      expect(used).toHaveLength(1);
+      expect(JSON.stringify(used)).not.toMatch(/sales|1234/u);
+    }, 60_000);
+
+    it("shows a picture to the model and puts it on the computer too", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("cat /work/plan.png")], {
+        ...withSheet,
+        images: [plan],
+      });
+      expect(s.sent[0]).toContain(b64(PNG));
+      expect(s.sent[0]).toContain("/work/sales.csv");
+      expect(box?.ran).toHaveLength(1);
+      expect(s.sent[1]).not.toContain("No such file");
+    }, 60_000);
+
+    it("puts nothing there that the person did not agree to send", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      // Ticked where the option said only pictures and PDFs.
+      await d.ask([runs("cat /work/sales.csv")], {
+        files: [csv],
+        images: [plan],
+        shareFiles: true,
+      });
+      expect(s.sent[0]).toContain(b64(PNG));
+      expect(s.sent[0]).toContain("can't open: 1 CSV file");
+      expect(s.sent[0]).not.toMatch(/sales\.csv|plan\.png|on your computer:/u);
+      expect(s.sent[1]).toContain("No such file");
+      expect(box?.ran).toHaveLength(1);
+      await ended(box);
+
+      // Ticked for any, with one of those it calls without a computer.
+      const none = await agent(s, false);
+      const channels = new PostgresChannels(pool, s.chat);
+      const conversationId = await channels.createChannel(
+        { id: owner },
+        { name: `mixed-${(serial += 1)}`, people: [d.person.id] }
+      );
+      s.sent.length = 0;
+      await d.send({
+        ...withSheet,
+        conversationId,
+        images: [plan],
+        text: `@${d.agent.handle} @${none.handle} look`,
+      });
+      await s.settle();
+      expect(s.sent).toHaveLength(2);
+      for (const body of s.sent) {
+        expect(body).toContain("can't open: 1 CSV file");
+        expect(body).not.toContain("sales.csv");
+      }
+    }, 60_000);
+
+    it("tells of the pictures that went only to the computer, once it is gone", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const images = Array.from({ length: 4 }, (_, i) => ({
+        ...plan,
+        name: `${i}.png`,
+      }));
+      await d.ask([], { ...agreed, images });
+      expect(s.sent[0]).toContain("/work/3.png");
+      expect(s.sent[0]).not.toContain(b64(PNG));
+      await d.ask([], { text: "And now?" });
+      expect(s.sent[1]).toContain("can't open: 4 pictures");
+    }, 60_000);
+
+    it("says so when the computer goes away before the first script", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const look = calling("wiki_index", {});
+      await d.ask(
+        [
+          async (sent) => {
+            await sql.query("DELETE FROM runners");
+            await door.close();
+            return await look(sent);
+          },
+        ],
+        withSheet
+      );
+      expect(s.sent[1]).toContain("You can't run code any more");
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+    }, 60_000);
+
+    it("never runs code and searches the person's notes in one answer", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const notes = new PersonalMemories(pool, () => {});
+      // The two newer ones fill what goes with every message.
+      const half = MEMORY_PROMPT_BUDGET / 2 - 1;
+      const texts = [
+        "Old sale",
+        "One".padEnd(half, "."),
+        "Two".padEnd(half, "."),
+      ];
+      for (const [i, note] of texts.entries()) {
+        const at = Date.now() - 100 + i;
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await notes.save(
+          d.person.id,
+          { op: "add", scope: "me", text: note },
+          at
+        );
+      }
+      const search = READ_TOOLS.search_memories;
+      await d.ask([runs("ls")], withSheet);
+      expect(offers(s.sent[0], search)).toBeTruthy();
+      expect(offers(s.sent[1], search)).toBeFalsy();
+      s.sent.length = 0;
+      await d.ask([calling("search_memories", { query: "sale" })], withSheet);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeTruthy();
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+    }, 60_000);
+
+    it("proposes nothing once a script ran, not even a page of the wiki", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const page = { text: "They add up to 1234.", title: "Sales" };
+      const reply = await d.ask(
+        [
+          runs("cat /work/sales.csv"),
+          calling("create_wiki_page", page),
+          say("They add up to 1234."),
+        ],
+        withSheet
+      );
+      expect(proposes(s.sent[0])).toStrictEqual([true, true]);
+      expect(proposes(s.sent[1])).toStrictEqual([false, false]);
+      const { rows } = await sql.query(
+        "SELECT 1 FROM tool_approvals WHERE reply_id = $1",
+        [reply?.id]
+      );
+      expect(rows).toStrictEqual([]);
+    }, 60_000);
+
+    it("starts each answer on an empty one, with the files of its message alone", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      await d.ask([runs("cat /work/sales.csv")], withSheet);
+      await ended(box);
+      // Sent without the choice, a file stays in the chat.
+      await d.ask([runs("cat /work/notes.csv")], {
+        files: [{ ...csv, name: "notes.csv" }],
+      });
+      expect(s.sent[2]).toContain("can't open: 1 CSV file");
+      expect(s.sent[2]).not.toContain("on your computer:");
+      expect(s.sent[3]).toContain("No such file");
+      await ended(box);
+      await d.ask([runs("cat /work/sales.csv")]);
+      expect(s.sent[5]).toContain("No such file");
+    }, 60_000);
+
+    it("opens none for an answer that runs nothing", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const checked = box?.opened.length;
+      const reply = await d.ask([say("No need")], withSheet);
+      expect(reply).toMatchObject({ status: "done" });
+      expect(box?.opened).toHaveLength(checked ?? -1);
+    }, 60_000);
+
+    it("is offered only to a person who may, with an agent that may, while a computer is connected", async () => {
+      const s = await server();
+      const nothing = L("core.postgresAgentFiles.nothing");
+      const without = async (d: Awaited<ReturnType<typeof desk>>) => {
+        await expect(refusal(d.send(withSheet))).resolves.toBe(nothing);
+        const before = s.sent.length;
+        // One that asks for it anyway runs nothing.
+        const reply = await d.ask([runs("ls")]);
+        expect(offers(s.sent[before], RUN_SPEC)).toBeFalsy();
+        expect(reply).toMatchObject({ reason: "incomplete", status: "failed" });
+      };
+      const early = await desk(s);
+      await expect(computers.usableBy(early.person.id)).resolves.toStrictEqual(
+        []
+      );
+      await without(early);
+
+      const [box] = await connected();
+      await expect(computers.usableBy(early.person.id)).resolves.toContain(
+        early.agent.id
+      );
+      const unable = await desk(s, { person: false });
+      await expect(computers.usableBy(unable.person.id)).resolves.toStrictEqual(
+        []
+      );
+      await without(unable);
+      const off = await desk(s, { agent: false });
+      await expect(computers.usableBy(off.person.id)).resolves.not.toContain(
+        off.agent.id
+      );
+      await without(off);
+      expect(box?.ran).toStrictEqual([]);
+    }, 90_000);
+
+    it("sends any file in a channel only when every agent it calls has one", async () => {
+      const boxes = await connected(2);
+      const s = await server();
+      const person = await joins();
+      const [one, two, none] = [
+        await agent(s),
+        await agent(s),
+        await agent(s, false),
+      ];
+      const channels = new PostgresChannels(pool, s.chat);
+      const conversationId = await channels.createChannel(
+        { id: owner },
+        { name: `sheets-${(serial += 1)}`, people: [person.id] }
+      );
+      const send = async (words: string) =>
+        await refusal(
+          answerRpc(s.chat, { id: person.id }, "sendMessage", {
+            ...withSheet,
+            conversationId,
+            text: words,
+          })
+        );
+      await expect(
+        send(`@${one.handle} @${none.handle} add these up`)
+      ).resolves.toBe(L("core.postgresAgentFiles.nothing"));
+      expect(s.sent).toHaveLength(0);
+      await expect(
+        send(`@${one.handle} @${two.handle} add these up`)
+      ).resolves.toBe("ok");
+      await s.settle();
+      const views = await s.replies.replies(person.id, conversationId);
+      expect(views.map((v) => v.status)).toStrictEqual(["done", "done"]);
+      expect(
+        s.sent.filter((body) => body.includes("/work/sales.csv"))
+      ).toHaveLength(2);
+      expect(boxes.flatMap((b) => b.ran)).toStrictEqual([]);
+    }, 60_000);
+
+    it("ends what runs once the person may no longer, and offers it no more", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      s.steps.push(runs("wait"), say("I could not"));
+      await d.send(withSheet);
+      await started(box);
+      await d.person.loses();
+      await s.settle();
+      expect(s.sent[1]).toContain("not_allowed");
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+      await expect(d.reply()).resolves.toMatchObject({ status: "done" });
+      await ended(box);
+    }, 60_000);
+
+    it("ends what runs when the person stops the answer", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      s.steps.push(runs("wait"));
+      await d.send(withSheet);
+      await started(box);
+      const view = await d.reply();
+      await s.replies.cancel(d.person.id, view?.id ?? "");
+      await ended(box);
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      await expect(d.reply()).resolves.toMatchObject({ status: "cancelled" });
+    }, 60_000);
+
+    it("ends what runs when the server stops", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      s.steps.push(runs("wait"));
+      await d.send();
+      await started(box);
+      await s.replies.stop();
+      await ended(box);
+      expect(s.sent).toHaveLength(1);
+    }, 60_000);
+
+    it("ends what runs with the time of the answer", async () => {
+      const [box] = await connected();
+      const s = await server({ limits: { timeoutMs: 500, workMs: 2000 } });
+      const d = await desk(s);
+      const reply = await d.ask([runs("wait")]);
+      expect(reply).toMatchObject({ reason: "timeout", status: "failed" });
+      await ended(box);
+    }, 60_000);
+
+    it("tells the model when every one is in use, and still answers", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const other = await computers.open({
+        agentId: d.agent.id,
+        personId: d.person.id,
+      });
+      const reply = await d.ask([runs("ls"), say("Try again later")]);
+      expect(s.sent[1]).toContain("computer_busy");
+      expect(reply).toMatchObject({ status: "done" });
+      expect(box?.ran).toStrictEqual([]);
+      other.close();
+    }, 60_000);
+
+    it("tells the agent what it can't open when the computer went away before the answer", async () => {
+      await connected();
+      const queue = await server({ limits: { running: 0 } });
+      const d = await desk(queue);
+      await d.send(withSheet);
+      await queue.replies.stop();
+      const away = new PostgresComputers(pool, {
+        runners: new Runners(),
+        server: "https://popos.example",
+      });
+      const s = await server({ with: away });
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("can't open: 1 CSV file");
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      const [view] = await s.replies.replies(d.person.id, d.dm.id);
+      expect(view).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    it("never runs code and reads a connected service in one answer", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const service = await s.connectors.connect(owner, {
+        auth: "none",
+        name: `Tracker ${(serial += 1)}`,
+        url: remote.url,
+      });
+      if (!("id" in service)) {
+        throw new Error("Not connected");
+      }
+      await s.connectors.setAccess(owner, {
+        agentId: d.agent.id,
+        id: service.id,
+        level: "read",
+      });
+      const read = calling("service_read", {
+        arguments: "{}",
+        service: `Tracker ${serial}`,
+        tool: "find_issues",
+      });
+      await d.ask([runs("cat /work/sales.csv"), say("Added up")], withSheet);
+      const [before, after] = s.sent;
+      expect(offers(before, SERVICE_TOOLS.service_read)).toBeTruthy();
+      expect(offers(before, RUN_SPEC)).toBeTruthy();
+      expect(before).toContain("no service once you used your computer");
+      expect(offers(after, SERVICE_TOOLS.service_read)).toBeFalsy();
+      expect(offers(after, RUN_SPEC)).toBeTruthy();
+      await ended(box);
+
+      s.sent.length = 0;
+      await d.ask([read, runs("ls")], withSheet);
+      expect(remote.calls.map((c) => c.name)).toStrictEqual(["find_issues"]);
+      expect(s.sent[1]).toContain("Two issues");
+      expect(offers(s.sent[1], RUN_SPEC)).toBeFalsy();
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv"]);
+      await expect(d.reply()).resolves.toMatchObject({ status: "failed" });
+
+      // In the same round, the one asked for first.
+      s.sent.length = 0;
+      const both: Step = async (sent) => {
+        const [one, other] = await Promise.all([runs("ls")(sent), read(sent)]);
+        return { calls: [...(one.calls ?? []), ...(other.calls ?? [])] };
+      };
+      await d.ask([both]);
+      expect(remote.calls).toHaveLength(1);
+      expect(s.sent[1]).toContain("one_source_per_answer");
+      expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "ls"]);
+    }, 90_000);
+
+    it("runs nothing for a message that called no one", async () => {
+      const [box] = await connected();
+      const queue = await server({ limits: { running: 0 } });
+      const d = await desk(queue);
+      await d.send();
+      await queue.replies.stop();
+      // As when it leads the channel (channel-routing.ts).
+      await sql.query(
+        "UPDATE agent_replies SET picked = 'lead' WHERE requested_by = $1",
+        [d.person.id]
+      );
+      const s = await server();
+      await s.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(offers(s.sent[0], RUN_SPEC)).toBeFalsy();
+      expect(box?.ran).toStrictEqual([]);
+    }, 60_000);
+
+    it("runs nothing for a routine or another attempt", async () => {
+      const [box] = await connected();
+      const s = await server();
+      const d = await desk(s);
+      const routine = await new PostgresRoutines(pool).save(d.person.id, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: false,
+        name: "Sales",
+        prompt: "Add up the sales",
+        schedule: { days: [1], time: "09:00" },
+      });
+      s.steps.push(runs("ls"));
+      await s.chat.runRoutine({ id: d.person.id }, routine.id);
+      await s.settle();
+      const failed = await d.ask([calling("unknown_tool", {})], withSheet);
+      expect(failed).toMatchObject({ status: "failed" });
+      s.steps.push(runs("ls"));
+      await s.replies.retry(d.person.id, failed?.id ?? "");
+      await s.settle();
+      expect(s.sent.map((body) => offers(body, RUN_SPEC))).toStrictEqual([
+        false,
+        true,
+        false,
+      ]);
+      expect(s.sent[2]).toContain("can't open: 1 CSV file");
+      expect(box?.ran).toStrictEqual([]);
+    }, 60_000);
+  }
+);

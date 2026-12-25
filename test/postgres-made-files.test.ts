@@ -498,13 +498,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(bodies[1]?.input)).toContain("one_at_a_time");
       await expect(kept(dm)).resolves.toBe(1);
 
-      // It is told so once in an answer.
+      // It is told so once in an answer. Then whoever asked is.
       const again = await setup("two-at-once-again");
       steps = [both, both];
-      await expect(again.ask()).resolves.toMatchObject({
-        reason: "incomplete",
-        status: "failed",
-      });
+      await expect(again.ask()).resolves.toMatchObject({ status: "done" });
+      const [told] = await again.said();
+      expect(told?.text).toBe(
+        `${L("shared.toolApprovals.noFile")} ${L("shared.toolApprovals.notMadeTogether")}`
+      );
       expect(bodies).toHaveLength(2);
       await expect(kept(again.dm)).resolves.toBe(0);
     }, 60_000);

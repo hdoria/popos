@@ -62,12 +62,34 @@ const cut = (text: string, ...dropped: string[]): ReplyOutcome => ({
   text,
 });
 
+const WIKI: ToolCall = {
+  arguments: JSON.stringify({ query: "amethyst" }),
+  name: "wiki_search",
+};
+const FILE: ToolCall = {
+  arguments: JSON.stringify({
+    format: "docx",
+    message: "Here are the prices, and you get them every day",
+    name: "Prices",
+  }),
+  name: "make_file",
+};
+
+// What the person reads of what wasn't made.
+const notMade = (...keys: string[]): string =>
+  keys.map((key) => L(`shared.toolApprovals.${key}`)).join(" ");
+
+// Words, with a to-do that can't be taken.
+const withTask = (text: string): ReplyOutcome => ({
+  calls: [{ arguments: "{}", name: "create_task" }],
+  cut: false,
+  ok: true,
+  text,
+});
+
 // A lookup, and a routine that goes alone, in one answer.
 const LOOKS_AND_ROUTINE: ReplyOutcome = {
-  calls: [
-    { arguments: JSON.stringify({ query: "amethyst" }), name: "wiki_search" },
-    { arguments: "{}", name: "create_routine" },
-  ],
+  calls: [WIKI, { arguments: "{}", name: "create_routine" }],
   continuation: { callIds: ["call_1", "call_2"], items: [] },
   cut: false,
   ok: true,
@@ -544,23 +566,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const dm = await dmWith("draft-file");
       const note = L("shared.toolApprovals.routineTogether");
       const routine = { arguments: "{}", name: "create_routine" };
-      const file = {
-        arguments: JSON.stringify({
-          format: "docx",
-          message: "Here are the prices, and you get them every day",
-          name: "Prices",
-        }),
-        name: "make_file",
-      };
       const memory = {
         arguments: JSON.stringify({ text: "Prices go in Word" }),
         name: "remember",
       };
       await send(dm, "Make me a file with the prices, every day");
       const first = await call();
-      first.answer(calling(file, routine));
+      first.answer(calling(FILE, routine));
       const second = await call(2);
-      second.answer(calling(file));
+      second.answer(calling(FILE));
       const third = await call(3);
       third.answer(says("# Prices"));
       await settle();
@@ -591,7 +605,63 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
-    it("lets a channel's lead answer what it looked up, or stay quiet, whatever routine it called for", async () => {
+    it.each([
+      {
+        call: { arguments: '{"to":"Caio"}', name: "send_email" },
+        note: ["partNotDone", "notMadeHere"],
+        what: "a tool that doesn't exist",
+      },
+      { call: FILE, note: ["noFile", "notMadeTogether"], what: "a file" },
+    ])(
+      "says next to what it looked up that $what it called for with it came to nothing",
+      async ({ call: beside, note }) => {
+        await start();
+        const dm = await dmWith(`draft-${beside.name.replace("_", "-")}`);
+        await send(dm, "Where do we meet? Send it to Caio");
+        const first = await call();
+        first.answer(calling(WIKI, beside));
+        const second = await call(2);
+        second.answer(says("In the amethyst room. Done, he has it."));
+        await settle();
+        await expect(said(dm)).resolves.toStrictEqual([
+          `In the amethyst room. Done, he has it.\n\n${notMade(...note)}`,
+        ]);
+      },
+      60_000
+    );
+
+    it("says next to the file that a tool that doesn't exist, called for before it, did its part of nothing", async () => {
+      await start();
+      const dm = await dmWith("draft-file-and-email");
+      await send(dm, "Make me a file with the prices and send it to Caio");
+      const first = await call();
+      first.answer(calling(WIKI, { arguments: "{}", name: "send_email" }));
+      const second = await call(2);
+      second.answer(calling(FILE));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${notMade("partNotDone", "notMadeHere")}`,
+      ]);
+    }, 60_000);
+
+    it("says that no file was made of two asked for at once, and not that they are done", async () => {
+      await start();
+      const dm = await dmWith("draft-two-files");
+      await send(dm, "Make me a file with the prices and one with the dates");
+      const first = await call();
+      first.answer(calling(FILE, FILE));
+      const second = await call(2);
+      expect(second.request.wrote).toBeUndefined();
+      second.answer(says("Done, here are both."));
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        notMade("noFile", "notMadeTogether"),
+      ]);
+    }, 60_000);
+
+    it("lets a channel's lead answer what it looked up, or stay quiet, whatever it called for", async () => {
       await start();
       const channels = new PostgresChannels(pool, site.chat);
       const agent = await site.agents.create(owner, {
@@ -608,14 +678,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { agentId: agent.id, answers: "lead", id: room }
       );
       const routine = { arguments: "{}", name: "create_routine" };
-      const looksUp = async (n: number, end: ReplyOutcome) => {
+      const looksUp = async (
+        n: number,
+        end: ReplyOutcome,
+        begins: ReplyOutcome = LOOKS_AND_ROUTINE
+      ) => {
         await send(room, "Where do we meet?", owner);
         const first = await call(n);
-        first.answer(LOOKS_AND_ROUTINE);
+        first.answer(begins);
         const second = await call(n + 1);
         second.answer(end);
         await settle();
       };
+      // What it says goes out as before, and now with the note: it may call the routine done.
       await looksUp(1, says("In the amethyst room"));
       await looksUp(3, says("NOTHING_TO_ADD"));
       // Calling for the routine once more, next to its answer, doesn't cost it the answer.
@@ -653,10 +728,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nor does a file it was cut at, though it looked something up; cut with no such call, what it found does.
       await looksUp(10, cut("Done, here is the file", "make_file"));
       await looksUp(12, cut("In the amethyst room, and"));
+      // A to-do it calls for once it looked something up, in the words that call it done.
+      const claim = "Done, the to-do is on your list";
+      await looksUp(14, withTask(claim), calling(WIKI));
+      // The note never makes it speak: neither when it has nothing to add, nor when it says nothing.
+      await looksUp(16, withTask("NOTHING_TO_ADD"), calling(WIKI));
+      await looksUp(18, withTask(""), calling(WIKI));
+      // Nor over two files, which were all it had to say.
+      await looksUp(20, says("Done, here are both"), calling(FILE, FILE));
+      // Nor over what it says while it still calls for more than one thing, and was told before that it can't.
+      const both = [FILE, { arguments: "{}", name: "create_task" }];
+      await send(room, "A file with where we meet, and a to-do", owner);
+      const turned = await call(22);
+      turned.answer(calling(...both));
+      const looks = await call(23);
+      looks.answer(calling(WIKI));
+      const again = await call(24);
+      again.answer({
+        calls: both,
+        continuation: { callIds: ["file_again", "task_again"], items: [] },
+        cut: false,
+        ok: true,
+        text: "Done, both of them",
+      });
+      await settle();
+      const elsewhere = notMade("routineElsewhere");
       await expect(said(room)).resolves.toStrictEqual([
-        "In the amethyst room",
-        "The amethyst one",
-        "In the amethyst room, and",
+        `In the amethyst room\n\n${elsewhere}`,
+        `The amethyst one\n\n${elsewhere}`,
+        `${elsewhere}\n\nIn the amethyst room, and`,
+        `${claim}\n\n${notMade("noTask", "notMadeTogether")}`,
       ]);
       const { rows } = await pool.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
@@ -671,6 +772,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
+      ]);
+    }, 90_000);
+
+    it("sends the file of a channel's lead with the to-do that wasn't made", async () => {
+      await start();
+      const channels = new PostgresChannels(pool, site.chat);
+      const agent = await site.agents.create(owner, {
+        handle: "draft-lead-files",
+        name: "Lead with files",
+      });
+      const room = await channels.createChannel(
+        { id: owner },
+        { agentIds: [agent.id], name: "draft-led-files" }
+      );
+      await channels.setChannelAnswers(
+        { id: owner },
+        { agentId: agent.id, answers: "lead", id: room }
+      );
+      await send(room, "A file with the prices, and a to-do to check", owner);
+      const first = await call();
+      first.answer(calling(FILE, { arguments: "{}", name: "create_task" }));
+      const second = await call(2);
+      second.answer(calling(FILE));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      await expect(said(room)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${notMade("noTask", "notMadeTogether")}`,
       ]);
     }, 60_000);
 

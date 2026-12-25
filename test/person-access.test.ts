@@ -71,6 +71,15 @@ describe('the shared rule', () => {
     expect(accessSummary({ role: 'member', access: picked({ agents: ['solo'], channels: ['ch'] }) }, org, channels)).toBe('Sees 1 agent · 1 channel')
   })
 
+  it('the summary leaves out an agent in test, as the list of what someone sees does', () => {
+    const brought = [agent('solo'), agent('imported', { testing: true }), agent('deleted', { testing: true, archived: true })]
+    expect(accessSummary({ role: 'member', access: picked({ agents: ['solo', 'imported', 'deleted'] }) }, brought, [])).toBe('Vê 1 agente')
+    const importer = { role: 'member' as const, access: picked({ agents: ['imported'] }) }
+    expect(accessSummary(importer, brought, [])).toBe('Não vê nenhum agente')
+    // Only the count: they see it all the same.
+    expect(ids(visibleAgentIds(importer, brought))).toStrictEqual(['imported'])
+  })
+
   it('cleaning drops what does not exist and reads anything malformed as everything', () => {
     expect(cleanAccess(picked({ sectors: ['head', 'gone'], agents: ['solo', 'solo', 7 as unknown as string], channels: ['ch', 'nope'] }), ['head', 'solo'], ['ch'])).toEqual(picked({ sectors: ['head'], agents: ['solo'], channels: ['ch'] }))
     expect(cleanAccess({ mode: 'picked', sectors: 'head' } as unknown as PersonAccess, ['head'], [])).toEqual(picked())

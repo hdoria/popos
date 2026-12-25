@@ -1,6 +1,8 @@
 // What becomes of each call in one answer of the model (docs/postgres-agents.md): with no database and no network,
 // which ones the server makes, and what the others are told. Every call gets a result with its own id, since a provider
 // refuses a round where one is missing, and one that can't be made never loses the others.
+import { RUN_TOOL, runCall } from "../../shared/agent-computer-tools";
+import type { RunCall } from "../../shared/agent-computer-tools";
 import { READ_TOOLS, readCall } from "../../shared/agent-knowledge-tools";
 import type { ReadCall, ReadTool } from "../../shared/agent-knowledge-tools";
 import { SERVICE_TOOLS, serviceCall } from "../../shared/agent-service-tools";
@@ -13,10 +15,13 @@ import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
 import type { ReceiptCall } from "./schema";
 
+// A script to run is one of them: it goes back with what it wrote.
+export type Ask = ReadCall | RunCall | ServiceCall;
+
 export interface Lookup {
   callId: string;
   // What to look up. Unset: not made, and `output` says why.
-  ask?: ReadCall | ServiceCall;
+  ask?: Ask;
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
@@ -28,7 +33,7 @@ export interface Round {
   lookups: Lookup[];
 }
 
-const ALONE: ReadonlySet<string> = new Set([
+export const ALONE: ReadonlySet<string> = new Set([
   "read_thread",
   "search_memories",
   "search_threads",
@@ -61,26 +66,32 @@ const NOT_MADE = {
     "one_source_per_answer",
     "An answer reads one connected service, or the team's own knowledge."
   ),
+  sourceOrRun: refusal(
+    "one_source_per_answer",
+    "An answer reads one connected service, or the team's own knowledge and your computer."
+  ),
   time: refusal(
     "time_limit",
     "This answer has no time for it. Say what you could not check."
   ),
 } as const;
 
-export const asksService = (
-  ask: ReadCall | ServiceCall | undefined
-): ask is ServiceCall =>
+export const asksService = (ask: Ask | undefined): ask is ServiceCall =>
   ask !== undefined && Object.hasOwn(SERVICE_TOOLS, ask.name);
+export const asksRun = (ask: Ask | undefined): ask is RunCall =>
+  ask?.name === RUN_TOOL;
 const looksUp = (name: string): boolean =>
+  name === RUN_TOOL ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
-const isRead = (ask: ReadCall | ServiceCall | undefined): ask is ReadCall =>
+const isRead = (ask: Ask | undefined): ask is ReadCall =>
   ask !== undefined && Object.hasOwn(READ_TOOLS, ask.name);
 
 // Where a lookup takes its words from. Listing a service's tools asks only
-// this server, so it goes with either.
-function sourceOf(ask: ReadCall | ServiceCall): string | undefined {
-  if (isRead(ask)) {
+// this server, so it goes with either. A computer has no network, and only the
+// files of the message: what it says goes with the team's own.
+function sourceOf(ask: Ask): string | undefined {
+  if (isRead(ask) || asksRun(ask)) {
     return "team";
   }
   return ask.name === "service_read"
@@ -100,6 +111,8 @@ export function roundOf(
     reads: readonly ReadTool[];
     // How many more lookups the answer may make.
     room: number;
+    // Whether it may run a script.
+    runs: boolean;
     services: readonly ServiceTool[];
     // All it was offered, by name.
     tools: readonly FunctionTool[];
@@ -107,7 +120,9 @@ export function roundOf(
 ): Round | undefined {
   const asks = calls.map(
     (call) =>
-      readCall([call], offered.reads) ?? serviceCall([call], offered.services)
+      readCall([call], offered.reads) ??
+      serviceCall([call], offered.services) ??
+      (offered.runs ? runCall([call]) : undefined)
   );
   if (calls.length === 1) {
     const [ask] = asks;
@@ -131,7 +146,7 @@ export function roundOf(
   // Why it isn't made, if it isn't.
   const against = (
     call: ToolCall,
-    ask: ReadCall | ServiceCall | undefined
+    ask: Ask | undefined
   ): string | undefined => {
     if (!looksUp(call.name)) {
       if (reading) {
@@ -153,7 +168,7 @@ export function roundOf(
     }
     const from = sourceOf(ask);
     if (from !== undefined && source !== undefined && from !== source) {
-      return NOT_MADE.source;
+      return offered.runs ? NOT_MADE.sourceOrRun : NOT_MADE.source;
     }
     return made.length >= offered.room ? NOT_MADE.limit : undefined;
   };

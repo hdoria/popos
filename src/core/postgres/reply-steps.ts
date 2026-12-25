@@ -1,10 +1,11 @@
 // What a reply still being written is doing, as whoever asked sees it (docs/postgres-agents.md): the kind of thing it
-// went to read, or the connected service it is using. Never what it looked for, or found.
+// went to read, the connected service it is using, or that it runs code. Never what it looked for, found or ran.
 import { isDeepStrictEqual } from "node:util";
 
 import type { ReadTool } from "../../shared/agent-knowledge-tools";
-import type { ServiceCall } from "../../shared/agent-service-tools";
 import type { ReplyStep } from "../../shared/agents";
+import { asksRun, asksService } from "./reply-lookups";
+import type { Ask } from "./reply-lookups";
 
 const WIKI = { kind: "wiki" } as const;
 const DOCUMENTS = { kind: "documents" } as const;
@@ -25,15 +26,19 @@ const STEPS: Record<ReadTool, ReplyStep> = {
   wiki_search: WIKI,
 };
 
-export const readStep = (tool: ReadTool): ReplyStep => STEPS[tool];
-
 // The name comes from the services the round could use: the agent writes the other, and it may be anything. Asking to
 // change something reads nothing.
-export function serviceStep(
-  asked: ServiceCall | undefined,
+export function stepOf(
+  asked: Ask,
   names: readonly string[]
 ): ReplyStep | undefined {
-  if (asked === undefined || asked.name === "service_propose") {
+  if (asksRun(asked)) {
+    return { kind: "computer" };
+  }
+  if (!asksService(asked)) {
+    return STEPS[asked.name];
+  }
+  if (asked.name === "service_propose") {
     return undefined;
   }
   const wanted = asked.service.toLowerCase();

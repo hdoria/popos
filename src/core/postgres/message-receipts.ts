@@ -16,6 +16,8 @@ export interface SentContent {
   attachments?: NewAttachment[]
   // Send the pictures and PDFs to the agent (src/shared/agent-files.ts).
   shareFiles?: boolean
+  // And every other file, to its computer (docs/agent-computers.md).
+  shareAnyFile?: boolean
   sharePersonalDocs?: boolean
 }
 
@@ -37,7 +39,7 @@ export function contentHash(p: SentContent): string {
   const text = p.text.replace(/\r\n?/g, '\n').normalize('NFC').trim()
   const files = p.attachments?.map(({ name, kind, mime, data }) => [name, kind, mime, createHash('sha256').update(data).digest('hex')]) ?? []
   // Appended only when asked, so the digest of every send without it stays what earlier receipts hold.
-  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : [])]
+  const fields = [text, p.threadId ?? '', p.mode ?? '', p.steerTo ?? '', files, ...(p.shareFiles ? ['share-files'] : []), ...(p.shareAnyFile === true ? ['share-any-file'] : []), ...(p.sharePersonalDocs ? ['share-personal-docs'] : [])]
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

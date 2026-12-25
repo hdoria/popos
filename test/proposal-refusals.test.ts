@@ -69,7 +69,9 @@ describe("a proposal that wasn't made", () => {
       [channel],
       [call("ask_question")],
       [call("wiki_search"), call("docs_read")],
+      [call("wiki_search"), call("ask_question")],
       [call("make_file")],
+      [call("service_propose")],
     ]) {
       expect(why({ calls })).toBeUndefined();
     }
@@ -170,10 +172,22 @@ describe("a proposal that wasn't made", () => {
     expect(
       besidesFile({ called: ["make_file", "create_task"], why: "together" })
     ).toStrictEqual({ called: ["create_task"], why: "together" });
-    // Nor does it say that nothing was done next to it.
     expect(
-      besidesFile({ called: ["send_email", "make_file"], why: "together" })
+      besidesFile({ called: ["make_file"], why: "together" })
     ).toBeUndefined();
+    // Of a tool there is none of, it says that part wasn't done: the file was.
+    const left = besidesFile({
+      called: ["send_email", "make_file"],
+      why: "unavailable",
+    });
+    expect(left).toStrictEqual({ called: ["send_email"], why: "unavailable" });
+    expect(left && proposalRefusalNote(left, NOW, true)).toBe(
+      "Parte do que tentei fazer não foi feita. Não consigo fazer isso para você nesta conversa."
+    );
+    // What has words of its own keeps them.
+    expect(
+      proposalRefusalNote({ called: ["create_task"], why: "cut" }, NOW, true)
+    ).toMatch(/^Nenhuma tarefa foi criada\. /u);
   });
 
   it("knows when the words are about something its note doesn't tell of", () => {
@@ -197,9 +211,32 @@ describe("a proposal that wasn't made", () => {
       called: ["send_email"],
       why: "unavailable",
     });
-    // With no words nothing is called done, and next to a real tool that one says it.
+    // With no words nothing is called done.
     expect(why({ calls, text: " " })).toBeUndefined();
-    expect(why({ calls: [...calls, call("wiki_search")] })).toBeUndefined();
+    // Next to a lookup or a question it goes on, and what it says then may call it done.
+    for (const name of ["wiki_search", "ask_question"]) {
+      for (const looked of [false, true]) {
+        expect(
+          why({ calls: [...calls, call(name)], text: "" }, { looked })
+        ).toStrictEqual({ called: ["send_email"], why: "unavailable" });
+      }
+    }
+  });
+
+  it("was a file or an action in a service, which nobody gets next to another call", () => {
+    for (const name of ["make_file", "service_propose"]) {
+      for (const beside of [name, "wiki_search", "ask_question"]) {
+        expect(
+          why({ calls: [call(name), call(beside)], text: "" })
+        ).toStrictEqual({ called: [name], why: "together" });
+      }
+    }
+    expect(
+      why({ calls: [call("make_file"), call("service_propose")] })
+    ).toStrictEqual({
+      called: ["make_file", "service_propose"],
+      why: "together",
+    });
   });
 
   it("adds up over the rounds of an answer, with the last reason", () => {
@@ -255,6 +292,16 @@ describe("a proposal that wasn't made", () => {
       expect(note({ called, why: "cut" })).toMatch(
         /^Nada foi feito\. A resposta /u
       );
+    }
+    // Whatever it is called, as what every object has, or nothing that can be read.
+    for (const name of ["constructor", "toString", "__proto__", ""]) {
+      expect(note({ called: [name], why: "cut" })).toBe(
+        "Nada foi feito. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+      );
+      expect(why({ calls: [call(name)] })).toStrictEqual({
+        called: [name],
+        why: "unavailable",
+      });
     }
     // What a routine says of itself stays, but for a cut, which it never told.
     for (const reason of [

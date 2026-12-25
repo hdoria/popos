@@ -2,7 +2,7 @@
 
 The runner gives agents an isolated place to run code, convert files and work on large spreadsheets. It is a separate program from the server. The [decision](adr/0016-computador-dos-agentes.md) explains the choices.
 
-> Agents don't use it in their answers yet. What works today is connecting a runner, testing it, and choosing who will use it. Until someone connects one, nothing here is on.
+> It is off until someone connects a runner and turns on the agents that may use it.
 
 ## What it is made of
 
@@ -11,7 +11,7 @@ The runner gives agents an isolated place to run code, convert files and work on
 | `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
 
-Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl and matplotlib, Node, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
+Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl, python-docx, pypdf and matplotlib, Node, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
 
 A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
 
@@ -93,6 +93,30 @@ An agent uses a computer only while all of these hold: a runner is connected, an
 
 The [history](postgres-administration.md) records who connected and removed a runner, who changed an agent's access, and each time an agent used one. It never records what was run.
 
+## In an answer
+
+While it answers, the agent may write a bash script and get back what it printed. It uses this to add up a spreadsheet, read a document or check something by running it. No one approves a script: it runs in a place with no network, and nothing leaves it but what the agent reads.
+
+- **The files it gets.** Whoever writes the message ticks **Send the files to {name}**, for that message only. The option says what it covers. When every agent the message calls has a computer, that is any kind of file, up to what a message carries: 6 files, 5 MB each, 10 MB in all. They go to `/work`, under their own names. Pictures and PDFs also go to the AI provider itself, under [the rules they already had](postgres-agents.md#files-sent-to-an-agent). Of the others, the provider gets the names and what the script prints.
+- **Ticked for pictures and PDFs only,** where the option says so because one of those agents has no computer, nothing goes to a computer, and the agents are told what they can't open.
+- **How long it lasts.** The computer opens with the first script and ends with the answer. The next script of the same answer finds what the last one left. The next answer starts with an empty one, so to go on with a file, send it again. A file the agent makes there doesn't come to the chat yet.
+- **What ends it before.** The person stops the answer, the answer runs out of time, the server stops, or [someone may no longer use it](#who-may-use-it).
+- **One source.** An answer that ran a script reads no [connected service](postgres-connectors.md#in-an-answer), and one that read a service runs nothing. A script goes with the wiki, documents and skills, never with a search of the person's notes or of earlier threads. An answer that starts over, because a page it had read was edited, forgets what it ran and counts as new. This keeps text from outside from choosing what runs, and what is in a file from going to a service.
+- **No action by itself.** After a script, the agent can't propose a channel, a to-do, a routine or a page of the wiki in that answer. It can still ask to change something in a connected service, which a person reads and approves.
+- **Where it never runs.** Routines, new attempts at an answer, and answers to messages that called no one.
+- **When there is none.** With every box in use, or with the computer gone, the agent is told so and says it in the answer. The server never repeats a script.
+
+| Limit | Value |
+| --- | --- |
+| Length of a script | 20,000 characters |
+| Time of a script | 2 minutes, less when the answer has less left, at least 10 seconds |
+| Output that goes back to the agent | 6,000 characters of each of the two streams. The middle of a longer one is left out |
+| Scripts in an answer | They count as [lookups](postgres-agents.md#limits-of-an-answer-that-looks-things-up), 12 in all |
+
+While a script runs, the person sees **Running code** beside the agent's name. The receipt of the round says `run_code`, never the script or what it printed. Migration `0094_agent_runs_code.sql` lets it, and keeps on the reply whether the person agreed to send any file.
+
+## When the connection drops
+
 If the server or the link goes away for 60 seconds, each ends what was open. The server never repeats a step by itself.
 
 A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has no runner, and no agent has access.
@@ -154,5 +178,7 @@ On the server:
 | `src/server/runner-door.ts` | Answers the link, at `/runner/` |
 | `src/core/runners/` | What each runner is doing, in memory |
 | `src/core/postgres/computers.ts`, `open-computer.ts` | Who may do what, and a computer open for an agent |
+| `src/shared/agent-computer-tools.ts` | The tool the model calls, and where the files go |
+| `src/core/postgres/computer-use.ts` | The computer of one answer: when it opens, what the model is told, when it closes |
 
-`test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database.
+`test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database, and `test/postgres-computer-use.test.ts` an agent that answers.
