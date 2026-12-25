@@ -178,7 +178,7 @@ At most 3,000 sign-in codes and invites go out in an hour. Past that, the log sa
 
 ## Calls
 
-Audio and video calls in a conversation need two more programs: [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which carries the media, and the voice service (`agentes-voice`), which controls it. No screen shows calls yet. [Reuniões](postgres-calls.md) has the rules, and [ADR 0015](adr/0015-porta-da-reuniao.md) says why the browser reaches LiveKit's signalling only through this server.
+Audio and video calls in a conversation need two more programs: [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which carries the media, and the voice service (`agentes-voice`), which controls it. With them set up, a button to call appears in channels and in conversations between two people. Browsers only give a page the camera and the microphone over HTTPS. [Reuniões](postgres-calls.md) has the rules, and [ADR 0015](adr/0015-porta-da-reuniao.md) says why the browser reaches LiveKit's signalling only through this server.
 
 | Variable | Default | |
 |---|---|---|

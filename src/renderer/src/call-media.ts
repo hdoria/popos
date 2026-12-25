@@ -1,0 +1,271 @@
+// The audio and video of a call, by LiveKit's own browser client. Only
+// call-room.ts imports it, once someone enters a call: it is a large part of
+// the page that most openings don't need.
+import {
+  LogLevel,
+  Room,
+  RoomEvent,
+  setLogLevel,
+  Track,
+  TrackEvent,
+} from "livekit-client";
+import type { LocalTrack, Participant } from "livekit-client";
+
+import type { DeviceKind, Wants } from "./call-devices";
+
+// What puts a camera in a <video> of the page, and takes it out.
+export interface Picture {
+  attach: (element: HTMLMediaElement) => unknown;
+  detach: (element: HTMLMediaElement) => unknown;
+}
+
+// Someone in the room. Their name is never asked of LiveKit: it is looked up in
+// PopOS, by their id.
+export interface Seat {
+  muted: boolean;
+  picture?: Picture;
+  speaking: boolean;
+}
+
+export interface MediaNews {
+  // `lost`: it gave up coming back.
+  line: "lost" | "on" | "retrying";
+  // By the person's id.
+  seats: ReadonlyMap<string, Seat>;
+  // The browser plays nothing until the person clicks.
+  silent: boolean;
+}
+
+export interface Media {
+  leave: () => void;
+  play: () => Promise<void>;
+  // Throws the browser's own error for the device, or a NetworkError when what
+  // it hears or sees didn't reach the call.
+  turn: (kind: DeviceKind, on: boolean) => Promise<void>;
+}
+
+const SEATS = [
+  RoomEvent.ActiveSpeakersChanged,
+  RoomEvent.AudioPlaybackStatusChanged,
+  RoomEvent.LocalTrackPublished,
+  RoomEvent.LocalTrackUnpublished,
+  RoomEvent.ParticipantConnected,
+  RoomEvent.ParticipantDisconnected,
+  RoomEvent.TrackMuted,
+  RoomEvent.TrackPublished,
+  RoomEvent.TrackSubscribed,
+  RoomEvent.TrackUnmuted,
+  RoomEvent.TrackUnpublished,
+  RoomEvent.TrackUnsubscribed,
+] as const;
+
+const seatOf = (one: Participant): Seat => {
+  const camera = one.getTrackPublication(Track.Source.Camera);
+  const picture =
+    camera?.isMuted === false ? (camera.videoTrack ?? undefined) : undefined;
+  return {
+    muted: !one.isMicrophoneEnabled,
+    speaking: one.isSpeaking,
+    ...(picture === undefined ? {} : { picture }),
+  };
+};
+
+const chosen = (id: string | undefined): { deviceId?: string } =>
+  id === undefined ? {} : { deviceId: id };
+
+export async function openMedia(
+  address: string,
+  wants: Wants,
+  hear: (news: MediaNews) => void,
+  // A device that was on stopped reaching the call, and was turned off.
+  dropped: (kind: DeviceKind) => void
+): Promise<Media> {
+  setLogLevel(LogLevel.error);
+  const room = new Room({
+    adaptiveStream: true,
+    audioCaptureDefaults: chosen(wants.microphoneId),
+    // A link that opens the mail program looks like leaving the page, and isn't.
+    disconnectOnPageLeave: false,
+    dynacast: true,
+    videoCaptureDefaults: chosen(wants.cameraId),
+  });
+  const me = room.localParticipant;
+  // One track of each device for the whole call, muted and unmuted. A muted
+  // camera is off. LiveKit takes both out and publishes them again when it
+  // reconnects, so its own list says nothing meanwhile: looking there, a second
+  // microphone would open, that no button mutes.
+  const own = new Map<DeviceKind, LocalTrack>();
+  let line: MediaNews["line"] = "on";
+  const mySeat = (): Seat => {
+    const camera = own.get("camera");
+    return {
+      muted: own.get("microphone")?.isMuted !== false,
+      speaking: me.isSpeaking,
+      ...(camera?.isMuted === false ? { picture: camera } : {}),
+    };
+  };
+  const tell = (): void => {
+    const others = [...room.remoteParticipants.values()].map(
+      (one) => [one.identity, seatOf(one)] as const
+    );
+    const seats = new Map(
+      [[me.identity, mySeat()] as const, ...others]
+        .filter(([identity]) => identity.startsWith("u:"))
+        .map(([identity, seat]) => [identity.slice(2), seat])
+    );
+    hear({ line, seats, silent: !room.canPlaybackAudio });
+  };
+  const now = (next: MediaNews["line"]) => (): void => {
+    line = next;
+    tell();
+  };
+  // Heard whatever is on screen; a picture is shown by whoever draws it.
+  room.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind === Track.Kind.Audio) {
+      track.attach();
+    }
+  });
+  room.on(RoomEvent.TrackUnsubscribed, (track) => {
+    track.detach();
+  });
+  // This server lets in by the page's own cookie; a credential here means
+  // nothing to it (src/server/call-door.ts).
+  await room.connect(address, "none");
+  for (const event of SEATS) {
+    room.on(event, tell);
+  }
+  room.on(RoomEvent.Reconnecting, now("retrying"));
+  room.on(RoomEvent.Reconnected, now("on"));
+  // LiveKit goes on opening a device after its room is left, and would leave the
+  // camera's light on: each one is opened here, and stopped with the call.
+  const opened = new Set<LocalTrack>();
+  let left = false;
+  const stopAll = (): void => {
+    left = true;
+    for (const track of opened) {
+      track.stop();
+    }
+  };
+  room.on(RoomEvent.Disconnected, () => {
+    stopAll();
+    now("lost")();
+  });
+  // One at a time for each device, so what was asked last is how it stays.
+  const turning: Record<DeviceKind, Promise<void>> = {
+    camera: Promise.resolve(),
+    microphone: Promise.resolve(),
+  };
+  const inTurn = async (
+    kind: DeviceKind,
+    work: () => Promise<unknown>
+  ): Promise<void> => {
+    const before = turning[kind];
+    const done = (async () => {
+      await before;
+      await work();
+    })();
+    turning[kind] = done.catch(() => {
+      // Whoever asked for that one was told.
+    });
+    await done;
+  };
+  // LiveKit opens each device again when it reconnects, and says nothing when
+  // one doesn't open: it would look on here, and no one would hear it. Cut off
+  // again meanwhile, it may keep one on the connection it had before.
+  const reaches = (track: LocalTrack): boolean =>
+    track.sender?.transport?.state !== "closed" &&
+    me.getTrackPublications().some((one) => one.track === track);
+  const lost = new Set<LocalTrack>();
+  const check = async (kind: DeviceKind): Promise<void> => {
+    await inTurn(kind, async () => {
+      const track = own.get(kind);
+      if (track === undefined || line !== "on") {
+        return;
+      }
+      if (!reaches(track)) {
+        own.delete(kind);
+        lost.add(track);
+        track.stop();
+        tell();
+        if (!track.isMuted) {
+          dropped(kind);
+        }
+      } else if (kind === "camera" && track.isMuted) {
+        // Turned off while LiveKit opened it: it did, light and all.
+        track.mediaStreamTrack.stop();
+      }
+      await Promise.resolve();
+    });
+  };
+  const checkAll = (): void => {
+    void check("camera");
+    void check("microphone");
+  };
+  room.on(RoomEvent.Reconnected, checkAll);
+  room.on(RoomEvent.LocalTrackUnpublished, checkAll);
+  // One that opened too late, after another one here took its place.
+  room.on(RoomEvent.LocalTrackPublished, ({ track }) => {
+    if (track !== undefined && lost.has(track)) {
+      void me.unpublishTrack(track, true);
+    }
+  });
+  const publish = async (
+    kind: DeviceKind,
+    track: LocalTrack
+  ): Promise<void> => {
+    opened.add(track);
+    // LiveKit opens a lost device again by itself, a camera turned off meanwhile
+    // among them.
+    track.on(TrackEvent.Restarted, () => {
+      void check(kind);
+    });
+    if (left) {
+      track.stop();
+      return;
+    }
+    try {
+      await me.publishTrack(track);
+      own.set(kind, track);
+    } catch {
+      track.stop();
+      opened.delete(track);
+      if (!left) {
+        throw new DOMException("", "NetworkError");
+      }
+    }
+  };
+  const turnOn = async (kind: DeviceKind): Promise<void> => {
+    const track = own.get(kind);
+    if (track === undefined) {
+      const tracks = await me.createTracks(
+        kind === "camera" ? { video: true } : { audio: true }
+      );
+      await Promise.all(
+        tracks.map(async (one) => {
+          await publish(kind, one);
+        })
+      );
+      return;
+    }
+    await track.unmute();
+    if (left) {
+      track.stop();
+    }
+  };
+  tell();
+  return {
+    leave: () => {
+      stopAll();
+      void room.disconnect();
+    },
+    play: async () => {
+      await room.startAudio();
+    },
+    turn: async (kind, on) => {
+      await inTurn(kind, async () => {
+        await (on ? turnOn(kind) : own.get(kind)?.mute());
+      });
+      tell();
+    },
+  };
+}

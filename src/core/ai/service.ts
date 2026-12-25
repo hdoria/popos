@@ -82,13 +82,15 @@ export type ServiceFailure = Exclude<
 
 // An answer, `cut` when the provider stopped it at the token limit, with the
 // function calls it sent (only where tools were offered); or why there is
-// none. A failed response can also report usage.
+// none. A failed response can also report usage. `dropped`: the tools a cut
+// answer called, by name alone, since the rest of a call may be half of it.
 export type ReplyOutcome = { tokens?: number } & (
   | {
       ok: true;
       text: string;
       cut: boolean;
       calls?: ToolCall[];
+      dropped?: string[];
       continuation?: ReadContinuation;
     }
   // `until`: when a plan's limit renews. `unsent`: nothing of the request
@@ -447,6 +449,24 @@ export function continuationOf(
     : undefined;
 }
 
+// What is left of an answer that stopped at the token limit: its words, and the
+// names of what it called.
+export function cutShort(
+  text: string,
+  names: readonly unknown[]
+): ReplyOutcome {
+  if (!text) {
+    return { ok: false, reason: "incomplete" };
+  }
+  const dropped = names.filter((name) => typeof name === "string");
+  return {
+    cut: true,
+    ok: true,
+    text,
+    ...(dropped.length > 0 ? { dropped } : {}),
+  };
+}
+
 // The rules of the Responses reader (openai-responses.ts) for the other
 // providers: calls count only when tools were offered and the answer is whole,
 // and a malformed call never turns a multi-call answer into one valid proposal.
@@ -459,9 +479,10 @@ export function settle(answer: Answer, tools: FunctionTool[]): ReplyOutcome {
     return { ok: false, reason: "unavailable" };
   }
   if (answer.end === "cut") {
-    return text
-      ? { cut: true, ok: true, text }
-      : { ok: false, reason: "incomplete" };
+    return cutShort(
+      text,
+      tools.length > 0 ? answer.calls.map((c) => c.name) : []
+    );
   }
   const calls: ToolCall[] = [];
   for (const call of tools.length > 0 ? answer.calls : []) {

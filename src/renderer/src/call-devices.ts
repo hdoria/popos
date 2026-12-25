@@ -1,0 +1,106 @@
+// The camera and the microphone of this device: whether they can be used, what
+// went wrong with one, and how the person last came into a call with them.
+export type DeviceKind = "camera" | "microphone";
+
+// `unsent`: the device works, and what it hears or sees didn't reach the call.
+export type Trouble = "blocked" | "busy" | "insecure" | "missing" | "unsent";
+
+export interface Wants {
+  camera: boolean;
+  cameraId?: string;
+  microphone: boolean;
+  microphoneId?: string;
+}
+
+const KEY = "tucano.call";
+
+// The desktop app lets a server's page use the microphone, never the camera
+// (src/main/servers.ts).
+export const cameraOffered = (): boolean => !("tucanoDesktop" in window);
+
+// Outside HTTPS and localhost a browser gives a page neither.
+const capture = (): MediaDevices => {
+  const devices: MediaDevices | undefined = window.isSecureContext
+    ? navigator.mediaDevices
+    : undefined;
+  if (devices === undefined) {
+    throw new DOMException("", "SecurityError");
+  }
+  return devices;
+};
+
+export function troubleOf(error: unknown): Trouble {
+  // Without it the browser hides the devices, and each caller fails its own way.
+  if (!window.isSecureContext) {
+    return "insecure";
+  }
+  const name = error instanceof Error ? error.name : "";
+  if (name === "NotAllowedError") {
+    return "blocked";
+  }
+  if (name === "NetworkError") {
+    return "unsent";
+  }
+  return name === "NotFoundError" || name === "OverconstrainedError"
+    ? "missing"
+    : "busy";
+}
+
+export async function listen(
+  kind: DeviceKind,
+  id: string | undefined
+): Promise<MediaStream> {
+  const which = id === undefined ? true : { deviceId: id };
+  return await capture().getUserMedia(
+    kind === "camera" ? { video: which } : { audio: which }
+  );
+}
+
+// The browser only names them once the page was let use one.
+export async function devicesOf(kind: DeviceKind): Promise<MediaDeviceInfo[]> {
+  const type = kind === "camera" ? "videoinput" : "audioinput";
+  const all = await capture().enumerateDevices();
+  return all.filter(
+    (d) => d.kind === type && d.deviceId !== "" && d.label !== ""
+  );
+}
+
+export function readWants(text: string | null): Wants | undefined {
+  try {
+    const said: unknown = JSON.parse(text ?? "null");
+    if (typeof said !== "object" || said === null) {
+      return undefined;
+    }
+    const all = new Map<string, unknown>(Object.entries(said));
+    const cameraId = all.get("cameraId");
+    const microphoneId = all.get("microphoneId");
+    return {
+      camera: all.get("camera") === true,
+      microphone: all.get("microphone") === true,
+      ...(typeof cameraId === "string" ? { cameraId } : {}),
+      ...(typeof microphoneId === "string" ? { microphoneId } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// Nobody is seen the first time without having chosen it.
+export function lastWants(): Wants {
+  let kept: Wants | undefined;
+  try {
+    kept = readWants(localStorage.getItem(KEY));
+  } catch {
+    // This browser keeps nothing for the page.
+  }
+  const wants = kept ?? { camera: false, microphone: true };
+  return { ...wants, camera: wants.camera && cameraOffered() };
+}
+
+export function keepWants(wants: Wants): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(wants));
+  } catch {
+    // The next call starts from the usual choice.
+  }
+}

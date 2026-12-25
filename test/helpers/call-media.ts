@@ -1,6 +1,8 @@
 // What reached a page of a call and what didn't, for a proof that fails to say
 // which side stopped: the devices, the way to LiveKit, or LiveKit itself. It
 // asks the browser, not LiveKit's client.
+import { setTimeout as wait } from "node:timers/promises";
+
 import type { BrowserContext, Page } from "playwright";
 
 declare global {
@@ -10,13 +12,14 @@ declare global {
   }
 }
 
-// A browser with a camera and a microphone of its own, that reaches LiveKit over
-// loopback (livekit.ts).
+// A browser with a camera and a microphone of its own. It offers LiveKit only the
+// address of its way out: by itself it offers one for each network the machine
+// has, Docker's among them, and those come and go while a call is on.
 export const FAKE_DEVICES = [
   "--use-fake-device-for-media-stream",
   "--use-fake-ui-for-media-stream",
   "--autoplay-policy=no-user-gesture-required",
-  "--allow-loopback-in-peer-connection",
+  "--force-webrtc-ip-handling-policy=default_public_and_private_interfaces",
 ];
 
 export const watchLines = async (context: BrowserContext): Promise<void> => {
@@ -50,7 +53,20 @@ const TELLING = {
   ],
 };
 
-export const linesOf = async (tab: Page): Promise<string> => {
+// What a page says, or why it doesn't: one that is gone or stuck takes nothing
+// from what the others say.
+export const saidBy = async (ask: Promise<string>): Promise<string> => {
+  try {
+    return await Promise.race([
+      ask,
+      wait(5000, "The page took too long to answer", { ref: false }),
+    ]);
+  } catch (error) {
+    return `The page didn't answer: ${String(error)}`;
+  }
+};
+
+const readLines = async (tab: Page): Promise<string> => {
   const said = await tab.evaluate(async (telling) => {
     const open = window.lines.filter((l) => l.connectionState !== "closed");
     const lines = await Promise.all(
@@ -109,3 +125,6 @@ export const linesOf = async (tab: Page): Promise<string> => {
   );
   return [`${said.made} made, ${lines.length} open`, ...lines].join("\n ");
 };
+
+export const linesOf = async (tab: Page): Promise<string> =>
+  await saidBy(readLines(tab));

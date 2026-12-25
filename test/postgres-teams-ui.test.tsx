@@ -88,6 +88,8 @@ const heard = async (next: TeamView[]): Promise<void> => {
   await draw()
 }
 const card = () => document.querySelector(`[data-card="${L('ui.teams.title')}"]`)
+const invites = () => document.querySelector(`[data-card="${L('ui.peopleRoles.invites')}"]`)?.textContent
+const accounts = () => document.querySelector(`[data-card="${L('ui.aiProviders.title')}"]`)?.textContent
 const dialogs = () => [...document.querySelectorAll<HTMLElement>('[role=dialog]')]
 const dialog = () => dialogs().at(-1)
 const own = (b: Element): string => [...b.childNodes].filter((n) => !(n as Element).classList?.contains('sr-only')).map((n) => n.textContent).join('').trim()
@@ -837,6 +839,58 @@ describe('a read the network lost', () => {
     expect(document.body.textContent).not.toContain('Davi Fictício')
     await seconds(1)
     expect(document.body.textContent).toContain('Davi Fictício')
+  })
+
+  it('never says there are no invites before the list comes', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockRejectedValue(away())
+    await draw(['openInvites'])
+    // The first one lost is not worth a word: the next is on its way.
+    expect(invites()).toBe(L('ui.account.loading'))
+    await seconds(1)
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+    await seconds(60)
+    expect(change).toHaveBeenCalledTimes(4)
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+    expect(invites()).not.toContain(L('ui.peopleRoles.noPendingInvites'))
+    change.mockResolvedValue([])
+    await click(L('ui.peopleRoles.tryAgain'))
+    expect(invites()).toBe(L('ui.peopleRoles.noPendingInvites'))
+  })
+
+  it('comes by itself, with the AI accounts, and is left to the person after the last one', async () => {
+    const at: number[] = []
+    let now = 0
+    change.mockImplementation(async () => {
+      at.push(now)
+      throw away()
+    })
+    await draw(['aiSettings'])
+    expect(accounts()).toBe(L('ui.account.loading'))
+    for (now = 1; now <= 60; now += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one second after the other
+      await seconds(1)
+    }
+    expect(at).toStrictEqual([0, 1, 4, 13])
+    expect(accounts()).toContain(L('ui.peopleRoles.couldntLoad'))
+    // Asked by hand, it has the same three again.
+    change.mockRejectedValueOnce(away())
+    change.mockResolvedValue({ accounts: [], connections: [], default: null })
+    await click(L('ui.peopleRoles.tryAgain'))
+    expect(accounts()).toContain(L('ui.peopleRoles.couldntLoad'))
+    await seconds(1)
+    expect(accounts()).toContain(L('ui.aiProviders.empty'))
+    expect(accounts()).not.toContain(L('ui.peopleRoles.couldntLoad'))
+  })
+
+  it('is not asked for again when the server refused the invites or the AI accounts', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockRejectedValue(new Refused('no', 'not-allowed'))
+    await draw(['openInvites', 'aiSettings'])
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+    expect(accounts()).toContain(L('ui.peopleRoles.couldntLoad'))
+    await seconds(60)
+    expect(change).toHaveBeenCalledTimes(2)
   })
 
   it('is asked for after 1, 3 and 9 seconds, and then left to the person', async () => {

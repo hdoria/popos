@@ -162,6 +162,21 @@ async function planned(
   return { agents: entering, left: file.left, skills: recipes };
 }
 
+// As a channel's maker (channels.ts): someone who sees only the agents picked for
+// them has these too. effective_access shows them, still in test, only while the
+// person manages agents.
+async function grant(
+  c: PoolClient,
+  personId: string,
+  agentIds: readonly string[]
+): Promise<void> {
+  await c.query(
+    `UPDATE people SET access = jsonb_set(access, '{agents}', (CASE WHEN jsonb_typeof(access->'agents') = 'array' THEN access->'agents' ELSE '[]'::jsonb END) || to_jsonb($2::text[]))
+      WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
+    [personId, agentIds]
+  );
+}
+
 export class AgentTransfer {
   private readonly agents: Pick<PostgresAgents, "add" | "announce">;
   private readonly pool: Pool;
@@ -288,7 +303,9 @@ export class AgentTransfer {
       await c.query("SELECT pg_advisory_xact_lock($1)", [NAME_LOCK]);
       await c.query("SELECT pg_advisory_xact_lock($1)", [SKILLS_LOCK]);
       const plan = await planned(c, actor, file);
-      const ids = new Map<string, string>();
+      const ids = new Map(plan.agents.map(({ key }) => [key, randomUUID()]));
+      // Before the news of each, which goes to whoever sees it then.
+      await grant(c, actor.id, [...ids.values()]);
       const out: ChatDelivery[] = [];
       for (const { handle, key, name, ...agent } of plan.agents) {
         const { effort, instructions, look, role } = agent;
@@ -299,6 +316,7 @@ export class AgentTransfer {
           {
             effort,
             handle,
+            id: ids.get(key) ?? refuseAgent("invalid"),
             instructions,
             look,
             name,
@@ -308,7 +326,6 @@ export class AgentTransfer {
           },
           now
         );
-        ids.set(key, added.record.id);
         out.push(...added.out);
       }
       const recipes = plan.skills.map(

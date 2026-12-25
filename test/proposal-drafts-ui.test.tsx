@@ -1,6 +1,6 @@
 // The page keeps what was written over a proposal, and in the message field,
 // while it reloads, and forgets both once this device is signed out
-// (src/renderer/src/App.tsx). What is kept, and for whom, is
+// (src/renderer/src/App.tsx and signed-out.ts). What is kept, and for whom, is
 // test/proposal-drafts.test.ts and test/message-retry-identity.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
@@ -89,6 +89,7 @@ const { composerDraft, setComposerDraft } =
   await import("../src/renderer/src/composer-drafts");
 const { keepProposalDraft, proposalDraft } =
   await import("../src/renderer/src/proposal-drafts");
+const { closeWithAccess } = await import("../src/renderer/src/signed-out");
 const store = await import("../src/renderer/src/store");
 
 const settle = async (what: () => void): Promise<void> => {
@@ -107,6 +108,7 @@ if (holder === null) {
   throw new Error("no place for the page");
 }
 const root = createRoot(holder);
+closeWithAccess(root);
 
 beforeEach(async () => {
   tab.set(KEY, JSON.stringify({ account: "someone else", drafts: {} }));
@@ -135,7 +137,9 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   keepProposalDraft("p1", { words: { title: "Call Bia" } });
   hear("pagehide");
   expect(tab.get(KEY)).toContain("Call Bia");
-  hear("tucano:signed-out");
+  await settle(() => {
+    hear("tucano:signed-out");
+  });
   expect(proposalDraft("p1")).toStrictEqual({});
   expect(composerDraft("general")).toBe("");
   // The page still goes, and leaves nothing, also of what was typed meanwhile.

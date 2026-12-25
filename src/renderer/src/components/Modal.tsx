@@ -70,12 +70,14 @@ export function Modal({ usage, title, onClose, children, className, variant = 'd
         e.preventDefault()
         close.current()
       } else if (e.key === 'Tab' && card.current) {
-        const all = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-        if (!all.length) return
-        const [first, last] = [all[0]!, all[all.length - 1]!]
+        // Someone calling is over the window too, and is answered from it.
+        const all = [...card.current.querySelectorAll<HTMLElement>(FOCUSABLE), ...document.querySelectorAll<HTMLElement>('.call-rings button:not([disabled])')]
+        const at = all.findIndex((one) => one.isSameNode(document.activeElement))
         const inside = card.current.contains(document.activeElement)
-        if (e.shiftKey && (document.activeElement === first || !inside)) (e.preventDefault(), last.focus())
-        else if (!e.shiftKey && (document.activeElement === last || !inside)) (e.preventDefault(), first.focus())
+        const next = e.shiftKey ? all.at(at <= 0 ? -1 : at - 1) : all[(at + 1) % all.length]
+        if (!next || (inside && (at === -1 || (card.current.contains(next) && all.indexOf(next) === at + (e.shiftKey ? -1 : 1))))) return
+        e.preventDefault()
+        next.focus()
       }
     }
     window.addEventListener('keydown', keys, true)
