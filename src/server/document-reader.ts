@@ -9,6 +9,7 @@ import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
+import type { Give, Turns } from './opening-turns'
 import { READER_LIMITS } from './reader-process'
 
 // Of all the readers here, links and files alike: what these may hold together, the server's container can spare.
@@ -24,7 +25,7 @@ const waiting: (() => void)[] = []
 // its person is told that the readers are busy.
 export interface ReaderLeave {
   room: () => boolean
-  turn: () => Promise<() => void>
+  turn: () => Promise<Give>
   waitMs: number
 }
 let leave: ReaderLeave | undefined
@@ -39,6 +40,17 @@ export const readersWaitOn = (asked: ReaderLeave): (() => void) => {
   }
 }
 
+// Every reading on a server takes its turn under this one name. The turns go one at a time for each name, so one
+// reading at a time for the whole server. No person's id has this form.
+const READING = '(reading)'
+
+// What a server's readers wait on: `room`, and one of the turns its openings take.
+export const serverReadings = (openings: Turns, o: { room: () => boolean; turnMs: number; waitMs: number }): ReaderLeave => ({
+  room: o.room,
+  turn: async () => await openings.take(READING, o.turnMs),
+  waitMs: o.waitMs
+})
+
 const LOOK_MS = 250
 const pause = async (ms: number): Promise<void> => {
   // oxlint-disable-next-line promise/avoid-new -- a timer is all it waits for
@@ -47,13 +59,14 @@ const pause = async (ms: number): Promise<void> => {
   })
 }
 
-const givenBack = async (turn: Promise<() => void>): Promise<void> => {
+// Nobody waits for this turn any more: given back unused, it goes to the next reading in line.
+const givenBack = async (turn: Promise<Give>): Promise<void> => {
   const give = await turn
-  give()
+  give(true)
 }
 
 // A turn, unless it takes longer than until `end`: then it is given back as soon as it comes.
-async function turnBy(asked: ReaderLeave, end: number): Promise<(() => void) | undefined> {
+async function turnBy(asked: ReaderLeave, end: number): Promise<Give | undefined> {
   const turn = asked.turn()
   const late = Symbol('late')
   const first = await Promise.race([turn, pause(Math.max(0, end - Date.now())).then(() => late)])
@@ -66,7 +79,7 @@ async function turnBy(asked: ReaderLeave, end: number): Promise<(() => void) | u
 
 // The server's leave to read now: what gives its turn back. Undefined: nobody waits any more. Refused with `busy`
 // when there was no turn or no room until `end`.
-async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal): Promise<(() => void) | undefined> {
+async function admitted(busy: () => Refusal, end: number, signal?: AbortSignal): Promise<Give | undefined> {
   const asked = leave
   if (asked === undefined) {
     return () => {

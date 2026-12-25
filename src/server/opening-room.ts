@@ -16,7 +16,8 @@ export interface Room {
   // the readers are busy.
   readerWaitMs: number;
   // From this much unsent no page or file is read: a reader is a process of
-  // its own, and the memory it takes is not in these counts.
+  // its own, and the memory it takes is not in these counts. The server reads
+  // one at a time (document-reader.ts).
   readersBelowBytes: number;
   // How many people's shares the soft ceiling is.
   shares: number;
@@ -49,9 +50,11 @@ export const OPENING_ROOM: Room = {
   lineCalls: 16,
   // As long as a reading itself may take once it has started.
   readerWaitMs: 20_000,
-  // Two readers at work took the default container from 300 to 767 MB,
-  // measured. With no more than this unsent beside them, and no opening read
-  // while both work (they take the same turns), it stays under 900 MB.
+  // After many openings the server keeps part of their memory for a while,
+  // and a reader of a large file takes up to 320 MB beside it, measured. With
+  // no more than this unsent, one reading at a time and no second opening read
+  // meanwhile (they take the same turns), the default container of 1 GB holds
+  // them.
   readersBelowBytes: 64 * MB,
   shares: 8,
   softBytes: 128 * MB,

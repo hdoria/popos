@@ -31,7 +31,7 @@
 // the agents' (postgres-agents.ts) and their replies, and its onLeave keeps the lines' openings honest. `start`
 // takes back the replies a stopped server left, once, before the server listens; without an AI service people
 // talk and agents don't answer.
-import { documentReader, linkReader, readersWaitOn } from './document-reader'
+import { documentReader, linkReader, readersWaitOn, serverReadings } from './document-reader'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Pool } from 'pg'
@@ -273,17 +273,11 @@ export class PostgresChatPages {
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
-    // A page or file is read in a process of its own that takes memory nothing here counts, so it takes a turn like
-    // an opening, a place in the same line, and starts only while little is unsent.
-    let readings = 0
-    this.readersFree = readersWaitOn({
-      room: () => mayRead(this.unsent, this.room),
-      turn: async () => {
-        readings += 1
-        return await this.openings.take(`reading ${readings}`, OPENING_TURN_MS)
-      },
-      waitMs: this.room.readerWaitMs
-    })
+    // A page or file is read in a process of its own that takes memory nothing here counts, so on the server a
+    // reading takes a turn like an opening, one reading at a time, and starts only while little is unsent.
+    this.readersFree = readersWaitOn(
+      serverReadings(this.openings, { room: () => mayRead(this.unsent, this.room), turnMs: OPENING_TURN_MS, waitMs: this.room.readerWaitMs })
+    )
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {

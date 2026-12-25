@@ -13,14 +13,20 @@ import {
   documentReader,
   linkReader,
   readersWaitOn,
+  serverReadings,
 } from "../src/server/document-reader";
+import { turns as turnsOf } from "../src/server/opening-turns";
+import type { Turns } from "../src/server/opening-turns";
 import { ANY_DESTINATION } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
 
 const BUSY = L("core.postgresDocuments.readersBusy");
 const LONG = 60_000;
 let entry = "";
+let slow = "";
 let free = (): void => {};
+// How the last turn was given back.
+let unused: boolean | undefined;
 
 beforeAll(() => {
   const dir = mkdtempSync(path.join(tmpdir(), "reader-leave-"));
@@ -29,6 +35,12 @@ beforeAll(() => {
   writeFileSync(
     entry,
     'process.once("message", (asked) => { process.send("read " + asked.name); });\nsetInterval(() => {}, 1000);\n'
+  );
+  // The same after half a second, as a reading that takes its time.
+  slow = path.join(dir, "slow.mjs");
+  writeFileSync(
+    slow,
+    'process.once("message", (asked) => { setTimeout(() => process.send("read " + asked.name), 500); });\nsetInterval(() => {}, 1000);\n'
   );
 });
 
@@ -48,8 +60,9 @@ const serverWith = (o: {
     turn: async () => {
       await wait(o.turnAfterMs ?? 0);
       turns.taken += 1;
-      return () => {
+      return (given) => {
         turns.given += 1;
+        unused = given;
       };
     },
     waitMs: o.waitMs,
@@ -130,6 +143,8 @@ describe("what a reading waits on", () => {
       expect(turns.taken).toBe(0);
       await wait(900);
       expect(turns).toStrictEqual({ given: 1, taken: 1 });
+      // Unused: it goes to the next reading in line.
+      expect(unused).toBeTruthy();
     },
     LONG
   );
@@ -151,6 +166,71 @@ describe("what a reading waits on", () => {
       serverWith({ room: () => false, waitMs: LONG });
       free();
       await expect(read()).resolves.toBe("read a.txt");
+    },
+    LONG
+  );
+});
+
+// The turns two openings at once take, and how many of them readings hold.
+const counted = () => {
+  const all = turnsOf(2);
+  const seen = { held: 0, most: 0 };
+  const openings: Turns = {
+    ...all,
+    take: async (who, limitMs) => {
+      const give = await all.take(who, limitMs);
+      seen.held += 1;
+      seen.most = Math.max(seen.most, seen.held);
+      return (given) => {
+        seen.held -= 1;
+        give(given);
+      };
+    },
+  };
+  return { openings, seen };
+};
+
+describe("the readings of a server", () => {
+  const file = Buffer.from("a");
+
+  it(
+    "are read one at a time, though two turns are free",
+    async () => {
+      const { openings, seen } = counted();
+      free = readersWaitOn(
+        serverReadings(openings, {
+          room: () => true,
+          turnMs: LONG,
+          waitMs: LONG,
+        })
+      );
+      const reader = documentReader(slow);
+      await expect(
+        Promise.all([reader("a.txt", file), reader("b.txt", file)])
+      ).resolves.toStrictEqual(["read a.txt", "read b.txt"]);
+      expect(seen).toStrictEqual({ held: 0, most: 1 });
+    },
+    LONG
+  );
+
+  it(
+    "tell a second one the readers are busy when the first takes longer than its wait, and read the next",
+    async () => {
+      const { openings, seen } = counted();
+      free = readersWaitOn(
+        serverReadings(openings, {
+          room: () => true,
+          turnMs: LONG,
+          waitMs: 200,
+        })
+      );
+      const reader = documentReader(slow);
+      const first = reader("a.txt", file);
+      await expect(reader("b.txt", file)).rejects.toThrow(BUSY);
+      await expect(first).resolves.toBe("read a.txt");
+      // The turn that came late for the second was passed on.
+      await expect(reader("c.txt", file)).resolves.toBe("read c.txt");
+      expect(seen).toStrictEqual({ held: 0, most: 1 });
     },
     LONG
   );
