@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
 import { PostgresRoutines } from '../core/postgres/routines'
+import { AgentRefusal } from '../shared/agents'
 import type { Params } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
@@ -91,7 +92,8 @@ export class RoutineClock {
         // A skipped, expired slot advances the schedule without posting a message.
         if (!sent) this.pages.tell({ type: 'routines_changed' }, row.scope === 'channel' ? undefined : row.owner)
       } catch (e) {
-        if (!(e instanceof Refusal)) this.log(e)
+        // No room for a run is an AgentRefusal, which is not a Refusal.
+        if (!(e instanceof Refusal || e instanceof AgentRefusal)) this.log(e)
         else if (now >= this.reportRefusalAt) {
           // A busy queue may affect an entire batch. No prompt or caller belongs in the log.
           this.reportRefusalAt = now + 60_000
