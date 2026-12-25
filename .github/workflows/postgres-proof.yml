@@ -84,9 +84,15 @@ concurrency:
 
 jobs:
   proof:
-    name: Two isolated installations
+    name: Two isolated installations (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The tests are split by how long each file takes here (test/helpers/shards.ts, test/shard-weights.json).
+    # The proof's own commands and the screen tests run once, on the first machine.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       # Enforce the same boundary in the build, proof CLI, test workers and child servers.
       NODE_OPTIONS: --no-experimental-sqlite
@@ -114,30 +120,45 @@ jobs:
       # They skip themselves without Chromium, so the core tests, which never install it, don't run them.
       # Opening a browser can take longer than vitest's 5 s, as the other layout tests allow for.
       - name: Screen layout tests that need a browser
+        if: matrix.shard == 1
         run: npx vitest run test/agent-card.test.ts test/board-stuck-row.test.ts test/rail-layout.test.ts test/sidebar-layout.test.ts test/steer-field-width.test.ts test/thinking-scroll.test.ts test/thought-boundary.test.ts test/thought-line.test.ts --maxWorkers=2 --testTimeout=30000
+      # On both machines: it also fetches PostgreSQL and tsx before any test's clock starts.
       - name: Prepare both installations
         run: $PROOF prepare
       - name: Start each installation and check isolation
+        if: matrix.shard == 1
         run: $PROOF verify
       - name: Prepare again, keeping data and identity
+        if: matrix.shard == 1
         run: $PROOF prepare && $PROOF verify
       - name: Restart both servers and check again
+        if: matrix.shard == 1
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/docs-prompts.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts test/memory-search.test.ts test/agent-knowledge-tools.test.ts test/zip-write.test.ts test/screens-lib.test.ts test/artifact-download-ui.test.tsx test/server-artifact-download.test.ts test/team-rules.test.ts test/personal-browser-rules.test.ts test/tuca-front-rules.test.ts --maxWorkers=2
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/docs-prompts.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts test/memory-search.test.ts test/agent-knowledge-tools.test.ts test/zip-write.test.ts test/screens-lib.test.ts test/artifact-download-ui.test.tsx test/server-artifact-download.test.ts test/team-rules.test.ts test/personal-browser-rules.test.ts test/tuca-front-rules.test.ts --shard=${{ matrix.shard }}/2 --maxWorkers=4
         env:
+          TEST_WEIGHTS: postgres-proof
           POSTGRES_PROOF: '1'
           WHATSAPP_LINK_PROOF: '1'
       - name: Remove the proof
         if: always()
         run: $PROOF clean
 
-  # The command that makes a company's installation (docs/new-client.md), with the real image, PostgreSQL and
-  # proxy. Beside the proof, so neither waits for the other. No certificate is asked for outside the runner.
+  # The command that makes a company's installation (docs/new-client.md) and the one that brings it back
+  # (docs/backup.md), with the real image, PostgreSQL and proxy. Beside the proof and each other, so none
+  # waits. No certificate is asked for outside the runner.
   new-client:
-    name: Two companies from one command
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Two companies from one command
+            tests: test/new-client.test.ts test/new-client-docker.test.ts
+          - name: A backup restored on a clean root
+            tests: test/backup.test.ts test/backup-docker.test.ts
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -153,12 +174,9 @@ jobs:
             npm run "$command" -- --help
           done
       - run: npm ci
-      - name: Install both, interrupt, repeat, change and restart them
-        run: npx vitest run test/new-client.test.ts test/new-client-docker.test.ts --maxWorkers=1
-        env:
-          NEW_CLIENT_PROOF: '1'
-      - name: Back one up while it runs, lose it and restore it on a clean root
-        run: npx vitest run test/backup.test.ts test/backup-docker.test.ts --maxWorkers=1
+      # Install both, interrupt, repeat, change and restart them; or back one up while it runs, lose it and restore it.
+      - name: Try it from beginning to end
+        run: npx vitest run ${{ matrix.tests }} --maxWorkers=1
         env:
           NEW_CLIENT_PROOF: '1'
 
@@ -191,8 +209,9 @@ jobs:
       - name: Try every door
         env:
           CONFINED_PROOF: '1'
+          TEST_WEIGHTS: confined
         run: |
           export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts
+          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4

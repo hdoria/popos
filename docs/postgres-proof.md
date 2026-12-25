@@ -42,6 +42,8 @@ The integration tests start their own proof in a temporary directory:
 NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts --maxWorkers=2
 ```
 
+These disposable servers run with `fsync=off`: they don't wait for the disk, so they lose data if the machine loses power. A server that is stopped or killed keeps everything it committed. An installation's own server never runs this way. In CI, two machines share these tests by how long each file takes ([`test/shard-weights.json`](../test/shard-weights.json)).
+
 Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The general test suite runs them that way. Add `POSTGRES_WEB_OPENING=1` to run the optional [browser measurements](postgres-opening.md).
 
 The workflow also runs the WhatsApp policy, protocol, media and panel tests with SQLite disabled. To check those rules and their imports without Docker or a phone:
