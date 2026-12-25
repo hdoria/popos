@@ -187,7 +187,7 @@ Each change runs as one transaction:
 4. If the change takes people out of a channel, write its id to `channel_revocations` and then record it in the installation's revocation registry, on disk, as the last step before the commit. `PostgresChat` can't be built without a registry. If the registry isn't the one the database names, or can't be written, the change is refused and rolled back.
 5. Commit. Only then are the events handed to `deliver`, each addressed to one person.
 
-The events follow `People.eventFor`. Each person who reads the conversation gets the message once. When someone's count went up, each of them gets the conversation with their own unread count. Marking read and changing the people send the conversation the same way. A person taken out of the channel gets its removal. Nobody else hears anything. A failure before the commit leaves no message, unread row or event. A page that fails to open a conversation doesn't count as having it open.
+The events follow `People.eventFor`. Each person who reads the conversation gets the message once. When someone's count went up, each of them gets the conversation with their own unread count. Changing the people sends the conversation the same way. Marking read sends it only to the pages of whoever read it, since nobody else's count changed. A person taken out of the channel gets its removal. Nobody else hears anything. A failure before the commit leaves no message, unread row or event. A page that fails to open a conversation doesn't count as having it open.
 
 One server runs each installation. Its `PostgresChat` instance keeps track of open conversations and orders concurrent changes, even when they use different database connections. These guarantees are local to that instance.
 

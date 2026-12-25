@@ -772,14 +772,16 @@ async function markRead(c: PoolClient, personId: string, conv: Conversation, all
   await c.query('DELETE FROM unread u USING messages m WHERE u.person_id = $1 AND m.id = u.message_id AND m.conversation_id = $2', [personId, conv.id])
   await c.query('INSERT INTO read_state (person_id, conversation_id, read_at) VALUES ($1, $2, $3) ON CONFLICT (person_id, conversation_id) DO UPDATE SET read_at = excluded.read_at', [personId, conv.id, now])
   const read = await seeConversation(c, personId, conv.id, now)
-  return [...(await conversationEvents(c, conv, all)), ...(read ? [{ to: personId, event: { type: 'inbox' as const } }] : [])]
+  // Only the reader's count changed, and it is 0: the conversation's lock keeps new messages out until the commit.
+  const reader = all.filter((q) => q.id === personId)
+  return [...(await conversationEvents(c, conv, all, reader, new Map())), ...(read ? [{ to: personId, event: { type: 'inbox' as const } }] : [])]
 }
 
 // Pass all readers even when the history limit narrows delivery to some of them.
 // Each recipient gets the same membership and name as in their opening, and their own unread count.
-export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], recipients = all): Promise<ChatDelivery[]> {
+export async function conversationEvents(c: PoolClient, conv: Conversation, all: Person[], recipients = all, known?: Map<string, number>): Promise<ChatDelivery[]> {
   if (conv.people && !conv.pair) conv = activeMembers(conv, new Set(all.map(p => p.id)))
-  const counts = await unreadCounts(c, [conv.id], recipients.map((q) => q.id))
+  const counts = known ?? (await unreadCounts(c, [conv.id], recipients.map((q) => q.id)))
   const names = new Map<string, string>()
   if (conv.pair) {
     for (const q of all) names.set(q.id, q.name)
