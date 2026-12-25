@@ -51,3 +51,27 @@ test('a model is called by its name, and by its id when unknown', () => {
   expect(modelName(catalog, 'gpt-6.2-sol')).toBe('GPT-6.2 Sol')
   expect(modelName(catalog, 'pi:algum-modelo')).toBe('algum-modelo')
 })
+
+test('why an agent gets no answer from what it uses, or answers only some', () => {
+  const account = (id: string, answers: string, more: object = {}) => ({ id, name: id, provider: 'openai', answers, mine: false, state: 'ready', ...more })
+  const from = (standard: string | null) =>
+    AiOptions.decode({
+      providers: ['anthropic'],
+      accounts: [account('todos', 'everyone'), account('meu', 'owner', { mine: true }), account('dela', 'owner'), account('suspenso', 'nobody', { mine: true }), account('fora', 'everyone', { state: 'signed-out' }), account('limite', 'everyone', { state: 'limited' })],
+      ...(standard !== null && { default: { provider: 'openai', model: 'gpt-6-luna', account: standard } }),
+    })
+  const uses = (id: string) => from('todos').note({ provider: 'openai', model: 'gpt-6-luna', account: id })
+  expect(uses('todos')).toBeNull()
+  expect(uses('limite')).toBeNull()
+  expect(uses('meu')).toEqual({ kind: 'onlyYou', name: 'meu' })
+  expect(uses('dela')).toEqual({ kind: 'onlyOne', name: 'dela' })
+  expect(uses('suspenso')).toEqual({ kind: 'nobody', name: 'suspenso' })
+  expect(uses('fora')).toEqual({ kind: 'signedOut', name: 'fora' })
+  expect(uses('saiu')).toEqual({ kind: 'gone', name: '' })
+  expect(from('todos').note({ provider: 'anthropic', model: 'claude-opus-5-6' })).toBeNull()
+  // The default is what counts for an agent with no choice of its own.
+  expect(from('dela').note(null)).toEqual({ kind: 'onlyOne', name: 'dela' })
+  expect(from('todos').note(null)).toBeNull()
+  expect(from(null).note(null)).toEqual({ kind: 'unset', name: '' })
+  expect(new AiOptions().note(null)).toBeNull()
+})

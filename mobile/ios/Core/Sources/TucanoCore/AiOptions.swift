@@ -60,8 +60,13 @@ public struct AiOptions: Decodable, Equatable, Sendable {
         public let id: String
         public let name: String
         public let provider: String
-        public let everyone: Bool // false: it answers only the person it belongs to
+        public let answers: String // whom it answers: everyone, only its person (owner), or nobody
+        public let mine: Bool
+        public let signedOut: Bool
     }
+
+    /// Why some or all of who talks to an agent gets no answer from what it uses, with the subscription's name.
+    public enum Note: Equatable, Sendable { case gone, nobody(String), signedOut(String), onlyYou(String), onlyOne(String), unset }
 
     public let providers: [String]
     public let accounts: [Account]
@@ -74,7 +79,7 @@ public struct AiOptions: Decodable, Equatable, Sendable {
         providers = (json["providers"]?.list ?? []).compactMap(\.text)
         accounts = (json["accounts"]?.list ?? []).compactMap { a in
             guard let id = a["id"]?.text, let provider = a["provider"]?.text else { return nil }
-            return Account(id: id, name: a["name"]?.text ?? "", provider: provider, everyone: a["answers"] == .string("everyone"))
+            return Account(id: id, name: a["name"]?.text ?? "", provider: provider, answers: a["answers"]?.text ?? "", mine: a["mine"] == .bool(true), signedOut: a["state"] == .string("signed-out"))
         }
         standard = AiChoice(json["default"])
     }
@@ -83,10 +88,15 @@ public struct AiOptions: Decodable, Equatable, Sendable {
         c.account == nil ? providers.contains(c.provider) : accounts.contains { $0.id == c.account }
     }
 
-    /// Chosen, it leaves everyone but one person without an answer.
-    public func answersOne(_ now: AiChoice?) -> Bool {
-        guard let account = (now ?? standard)?.account else { return false }
-        return accounts.contains { $0.id == account && !$0.everyone }
+    /// What to say of the model chosen, as the page does; nil when it answers whoever talks to the agent.
+    public func note(_ now: AiChoice?) -> Note? {
+        if let now, !connected(now) { return .gone }
+        guard let used = now ?? standard else { return offers(nil) ? .unset : nil }
+        guard let a = accounts.first(where: { $0.id == used.account }) else { return nil }
+        if a.answers == "nobody" { return .nobody(a.name) }
+        if a.signedOut { return .signedOut(a.name) }
+        if a.answers == "everyone" { return nil }
+        return a.mine ? .onlyYou(a.name) : .onlyOne(a.name)
     }
 
     /// The picker's lines: the default, what the agent has now when it left, the subscriptions, then the providers.

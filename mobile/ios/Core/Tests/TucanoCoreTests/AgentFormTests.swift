@@ -113,4 +113,115 @@ struct AgentFormTests {
         #expect(try read("[]", JobDraft.self) == JobDraft())
         #expect(["  curto  ", "responder clientes", String(repeating: "x", count: 2001)].map(JobDraft.takes) == [false, true, false])
     }
+
+    @Test func anAgentInTestSaysSo() throws {
+        let agents: [Agent] = [try lia(), try read(#"{"id":"a","testing":true}"#), try read(#"{"id":"a","testing":"true"}"#)]
+        #expect(agents.map(\.inTest) == [false, true, false])
+    }
+
+    @Test func textIsCutAsTheServerCountsItAndNeverThroughTheMiddleOfACharacter() {
+        let x = { (n: Int) in String(repeating: "x", count: n) }
+        #expect(x(41).clipped(to: 40).count == 40)
+        #expect((x(39) + "😀").clipped(to: 40) == x(39))
+        #expect(String(repeating: "😀", count: 21).clipped(to: 40) == String(repeating: "😀", count: 20))
+        // One character to a person, eleven to the server.
+        #expect((x(30) + "👨‍👩‍👧‍👦").clipped(to: 40) == x(30))
+        #expect("Ana".clipped(to: 40) == "Ana")
+    }
+
+    @Test func whatKeepsTheFormFromBeingSavedIsTold() throws {
+        let team: [Agent] = [try lia(), try read(#"{"id":"a2","name":"João  Paulo","handle":"jp","archived":true}"#)]
+        let was = try opened()
+        func of(_ id: String? = nil, from: AgentFields = AgentFields(), _ change: (inout AgentFields) -> Void) -> AgentFields.Problem? {
+            var f = from
+            change(&f)
+            return f.problem(since: from, of: id, among: team)
+        }
+        #expect(of { _ in } == nil)
+        // A name that gives no handle.
+        #expect(of { $0.name = "日本" } == .handle(.invalid))
+        #expect(of { $0.name = "Ana"; $0.handle = "a" } == .handle(.invalid))
+        #expect(of { $0.name = "Ana"; $0.handle = "lia" } == .handle(.taken))
+        #expect(of { $0.name = " joão paulo "; $0.handle = "joao" } == .nameTaken)
+        #expect(of { $0.name = "Ana"; $0.handle = "ana" } == nil)
+        // The agent's own name isn't taken, nor is one it already had.
+        #expect(of("a1", from: was) { $0.role = "Outra" } == nil)
+        #expect(of("a1", from: was) { $0.name = "LIA" } == nil)
+        #expect(of("a1", from: was) { $0.name = "João Paulo" } == .nameTaken)
+    }
+
+    private let draft = JobDraft(role: "Pesquisa", instructions: "Pesquise.")
+    private func form(_ change: (inout AgentFields) -> Void = { _ in }) -> AgentForm {
+        var f = AgentFields()
+        change(&f)
+        return AgentForm(f)
+    }
+
+    @Test func nothingIsSavedWhileADraftIsBeingWrittenNorWithoutAName() throws {
+        let team = [try lia()]
+        func saves(_ f: AgentForm) -> Bool { f.saves(since: AgentFields(), of: nil, among: team) }
+        var ana = form { $0.name = "Ana"; $0.handle = "ana" }
+        #expect(saves(ana))
+        ana.ask()
+        #expect(!saves(ana))
+        var taken = ana
+        taken.take(draft)
+        #expect(saves(taken))
+        ana.drop()
+        #expect(saves(ana))
+        #expect(!saves(form()))
+        #expect(!saves(form { $0.name = "Lia"; $0.handle = "lia" }))
+    }
+
+    @Test func aDraftFillsWhatWasAsItWasWhenAskedForAndKeepsWhatWasTypedMeanwhile() {
+        var filled = form { $0.name = "Ana"; $0.role = "Antigo" }
+        filled.ask()
+        var typed = filled, named = filled
+        filled.take(draft)
+        #expect([filled.fields.name, filled.fields.role, filled.fields.instructions] == ["Ana", "Pesquisa", "Pesquise."])
+        #expect(filled.draft == draft && !filled.kept && !filled.drafting)
+        typed.fields.name = "Bia"; typed.fields.instructions = "O que eu escrevi."
+        typed.take(draft)
+        #expect([typed.fields.name, typed.fields.role, typed.fields.instructions] == ["Bia", "Pesquisa", "O que eu escrevi."])
+        #expect(typed.kept)
+        named.fields.role = "Redatora"
+        named.take(draft)
+        #expect([named.fields.role, named.fields.instructions] == ["Redatora", "Pesquise."])
+        #expect(named.kept)
+    }
+
+    @Test func aDraftThatArrivesAfterItStoppedBeingWaitedForChangesNothing() {
+        var left = form()
+        left.ask()
+        left.drop()
+        left.take(draft)
+        #expect(left == form())
+    }
+
+    @Test func instructionsThatSomeoneElseChangedMeanwhileAreNotReplacedUnsaid() throws {
+        let was = try opened()
+        func over(_ mine: String, _ theirs: String) throws -> Bool {
+            var now = was
+            now.instructions = mine
+            return now.overwrites(try read(#"{"id":"a1","instructions":"\#(theirs)"}"#), since: was)
+        }
+        #expect(try over("As minhas.", "As de outra pessoa."))
+        #expect(try !over("As minhas.", "Pesquise."))
+        #expect(try !over("Pesquise.", "As de outra pessoa."))
+        // Saved already, and asked again because a channel didn't take it: the server keeps it trimmed.
+        #expect(try !over("As minhas. ", "As minhas."))
+    }
+
+    @Test func anAgentMadeByACallWhoseAnswerNeverCameIsFoundAgain() throws {
+        var asked = AgentFields()
+        asked.name = "Ana "; asked.instructions = "Escreva. "
+        let made: Agent = try read(#"{"id":"novo","name":"Ana","instructions":"Escreva."}"#)
+        let lost = LostCreation(asked: asked, before: ["a1"])
+        #expect(lost.made(named: "Ana", among: [try lia(), made]) == made)
+        #expect(lost.made(named: "Bia", among: [try lia(), made]) == nil)
+        #expect(lost.made(named: "Ana", among: [try lia()]) == nil)
+        // One that was here before, or that someone else made with the same name, is another.
+        #expect(LostCreation(asked: asked, before: ["novo"]).made(named: "Ana", among: [made]) == nil)
+        #expect(lost.made(named: "Ana", among: [try read(#"{"id":"x","name":"Ana","instructions":"Outra coisa."}"#)]) == nil)
+    }
 }

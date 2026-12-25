@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
-import { type AgentFields, JobDraft, agentFields, changes, channelChanges, creation, editsChannel, freeHandle, handleFrom, handleProblem, newAgent, withAvatar, withColor } from '../AgentForm'
+import {
+  type AgentFields, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
+  inTest, madeAfterAll, newAgent, openForm, overwrites, savesForm, takeDraft, withAvatar, withColor,
+} from '../AgentForm'
 import { Agent, Conversation, Person, parseJSON } from '../Models'
 
 const lia = Agent.decode(parseJSON(`{
@@ -86,4 +89,82 @@ test('a draft fills the form, and what can not be read is left out', () => {
   expect(draft).toEqual(new JobDraft('Pesquisa', 'Pesquise.', [{ kind: 'wiki', what: 'preços' }]))
   expect(JobDraft.decode(parseJSON('[]'))).toEqual(new JobDraft('', '', []))
   expect(['  curto  ', 'responder clientes', 'x'.repeat(2001)].map(JobDraft.takes)).toEqual([false, true, false])
+})
+
+test('an agent in test says so', () => {
+  expect([lia, Agent.decode({ id: 'a', testing: true }), Agent.decode({ id: 'a', testing: 'true' })].map(inTest)).toEqual([false, true, false])
+})
+
+test('text is cut as the server counts it, and never through the middle of a character', () => {
+  expect(clip('x'.repeat(41), 40)).toHaveLength(40)
+  expect(clip(`${'x'.repeat(39)}😀`, 40)).toBe('x'.repeat(39))
+  expect(clip('😀'.repeat(21), 40)).toBe('😀'.repeat(20))
+  expect(clip('Ana', 40)).toBe('Ana')
+})
+
+test('what keeps the form from being saved is told', () => {
+  const team = [lia, Agent.decode({ id: 'a2', name: 'João  Paulo', handle: 'jp', archived: true })]
+  const of = (f: Partial<AgentFields>, id: string | null = null, from = newAgent) => formProblem({ ...from, ...f }, from, id, team)
+  expect(of({})).toBeNull()
+  // A name that gives no handle.
+  expect(of({ name: '日本', handle: '' })).toBe('handle-invalid')
+  expect(of({ name: 'Ana', handle: 'a' })).toBe('handle-invalid')
+  expect(of({ name: 'Ana', handle: 'lia' })).toBe('handle-taken')
+  expect(of({ name: ' joão paulo ', handle: 'joao' })).toBe('name-taken')
+  expect(of({ name: 'Ana', handle: 'ana' })).toBeNull()
+  // The agent's own name isn't taken, nor is one it already had.
+  expect(of({ role: 'Outra' }, 'a1', was)).toBeNull()
+  expect(of({ name: 'LIA' }, 'a1', was)).toBeNull()
+  expect(of({ name: 'João Paulo' }, 'a1', was)).toBe('name-taken')
+})
+
+const draft = new JobDraft('Pesquisa', 'Pesquise.', [])
+
+test('nothing is saved while a draft is being written, nor without a name', () => {
+  const form = openForm({ ...newAgent, name: 'Ana', handle: 'ana' })
+  const saves = (s: typeof form) => savesForm(s, newAgent, null, [lia])
+  expect(saves(form)).toBe(true)
+  expect(saves(askDraft(form))).toBe(false)
+  expect(saves(takeDraft(askDraft(form), draft))).toBe(true)
+  expect(saves(dropDraft(askDraft(form)))).toBe(true)
+  expect(saves(openForm(newAgent))).toBe(false)
+  expect(saves(openForm({ ...newAgent, name: 'Lia', handle: 'lia' }))).toBe(false)
+})
+
+test('a draft fills what was as it was when asked for, and keeps what was typed meanwhile', () => {
+  const asked = askDraft(openForm({ ...newAgent, name: 'Ana', role: 'Antigo' }))
+  const filled = takeDraft(asked, draft)
+  expect(filled).toEqual({ fields: { ...newAgent, name: 'Ana', role: 'Pesquisa', instructions: 'Pesquise.' }, asked: null, draft, kept: false })
+  const typed = takeDraft({ ...asked, fields: { ...asked.fields, name: 'Bia', instructions: 'O que eu escrevi.' } }, draft)
+  expect(typed.fields).toEqual({ ...newAgent, name: 'Bia', role: 'Pesquisa', instructions: 'O que eu escrevi.' })
+  expect(typed.kept).toBe(true)
+  const named = takeDraft({ ...asked, fields: { ...asked.fields, role: 'Redatora' } }, draft)
+  expect([named.fields.role, named.fields.instructions, named.kept]).toEqual(['Redatora', 'Pesquise.', true])
+})
+
+test('a draft that arrives after it stopped being waited for changes nothing', () => {
+  const left = dropDraft(askDraft(openForm(newAgent)))
+  expect(takeDraft(left, draft)).toEqual(left)
+})
+
+test('instructions that someone else changed meanwhile are not replaced unsaid', () => {
+  const now = { ...was, instructions: 'As minhas.' }
+  const current = (instructions: string) => Agent.decode({ id: 'a1', instructions })
+  expect(overwrites(was, now, current('As de outra pessoa.'))).toBe(true)
+  expect(overwrites(was, now, current('Pesquise.'))).toBe(false)
+  expect(overwrites(was, was, current('As de outra pessoa.'))).toBe(false)
+  // Saved already, and asked again because a channel didn't take it: the server keeps it trimmed.
+  expect(overwrites(was, { ...was, instructions: 'As minhas. ' }, current('As minhas.'))).toBe(false)
+})
+
+test('an agent made by a call whose answer never came is found again', () => {
+  const lost = { asked: { ...newAgent, name: 'Ana ', instructions: 'Escreva. ' }, before: new Set(['a1']) }
+  const made = Agent.decode({ id: 'novo', name: 'Ana', instructions: 'Escreva.' })
+  expect(madeAfterAll(lost, 'Ana', [lia, made])).toBe(made)
+  expect(madeAfterAll(lost, 'Bia', [lia, made])).toBeNull()
+  expect(madeAfterAll(lost, 'Ana', [lia])).toBeNull()
+  // One that was here before, or that someone else made with the same name, is another.
+  expect(madeAfterAll({ ...lost, before: new Set(['novo']) }, 'Ana', [made])).toBeNull()
+  expect(madeAfterAll(lost, 'Ana', [Agent.decode({ id: 'x', name: 'Ana', instructions: 'Outra coisa.' })])).toBeNull()
+  expect(madeAfterAll(null, 'Ana', [made])).toBeNull()
 })

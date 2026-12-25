@@ -88,7 +88,9 @@ final class Store {
     @ObservationIgnored private var flushing = false
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
+    private var lostCreation: LostCreation?
     var wikiRevision = 0 // goes up when the wiki changed
+    private(set) var aiRevision = 0 // goes up when what agents may answer through changed
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
     private(set) var onScreen: [String] = []
@@ -361,6 +363,7 @@ final class Store {
         case .inbox(let i): inbox = i
         case .asks(let list): asks = list
         case .agentAccess(let access): agentAccess = access
+        case .ai: aiRevision += 1
         case .other: break
         }
     }
@@ -682,14 +685,15 @@ final class Store {
 
     // MARK: what the "Tucano completo" did, now here: the same calls its page makes
 
-    /// A call whose refusal the form shows: it throws the server's own words.
+    /// A call whose refusal the form shows: it throws the server's own words. `late`: what to say when
+    /// the answer takes too long, for a call that may.
     @discardableResult
-    func request(_ method: String, _ params: [String: JSON] = [:]) async throws -> JSON? {
-        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
+    func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
+        do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
 
-    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type) async throws -> T {
-        guard let json = try await request(method, params) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
+    func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
+        guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
         return try json.decode(T.self)
     }
 
@@ -708,15 +712,45 @@ final class Store {
     }
 
     // agents
-    /// Makes the agent and puts it in its channels: its id. Made, it stays, even when a channel doesn't take it.
-    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
-        let made = try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self)
+    /// Makes the agent and puts it in its channels: its id, or nil when this person doesn't see it.
+    /// Made, it stays, even when a channel doesn't take it.
+    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String? {
+        let id = try await makeAgent(f, handleTyped: handleTyped)
+        let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if agent(id) == nil { await reload() }
+        guard agent(id) != nil else {
+            // The server would leave it out of the channels too, and say nothing.
+            problem = String(localized: "\(name) foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.")
+            return nil
+        }
         var left: [String] = []
-        for c in f.channelChanges(made.id, since: AgentFields(), in: conversations) {
+        for c in f.channelChanges(id, since: AgentFields(), in: conversations) {
             do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
         }
-        if !left.isEmpty { problem = String(localized: "\(made.name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
-        return made.id
+        if !left.isEmpty { problem = String(localized: "\(name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        return id
+    }
+    /// The agent with this name that a creation made though its answer never came.
+    func madeBefore(_ name: String) -> Agent? { lostCreation?.made(named: name, among: agents) }
+    /// Makes the agent; asked again after an answer that never came, goes on with the one it made.
+    private func makeAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+        if let lost = lostCreation {
+            if madeBefore(f.name) == nil { await reload() }
+            if let made = madeBefore(f.name) {
+                var was = lost.asked
+                was.name = made.name; was.handle = handleTyped ? made.handle : f.handle
+                if let p = f.changes(made.id, since: was) { try await request("updateAgent", p) }
+                lostCreation = nil
+                return made.id
+            }
+        }
+        let before = Set(agents.map(\.id))
+        do {
+            return try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self).id
+        } catch let r as Refusal where r.offline {
+            lostCreation = LostCreation(asked: f, before: before)
+            throw r
+        }
     }
     /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
     func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
@@ -727,7 +761,7 @@ final class Store {
     func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
         var p: [String: JSON] = ["job": .string(job.trimmingCharacters(in: .whitespacesAndNewlines))]
         if let ai { p["ai"] = ai.json }
-        return try await request("draftAgent", p, as: JobDraft.self)
+        return try await request("draftAgent", p, as: JobDraft.self, late: String(localized: "O rascunho está demorando demais. Tente de novo daqui a pouco."))
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }

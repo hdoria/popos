@@ -8,8 +8,18 @@ export type AiModel = { readonly id: string; readonly name: string; readonly eff
 /** The models of each provider: with its key, and through a subscription. The server's own list (src/shared/ai-providers.ts). */
 export type AiCatalog = Readonly<Record<string, { readonly name: string; readonly key: readonly AiModel[]; readonly account: readonly AiModel[] }>>
 
-/** `everyone` false: it answers only the person it belongs to. */
-export type AiAccount = { readonly id: string; readonly name: string; readonly provider: string; readonly everyone: boolean }
+export type AiAccount = {
+  readonly id: string
+  readonly name: string
+  readonly provider: string
+  /** Whom it answers: `everyone`, or only the person it belongs to (`owner`), or `nobody`. */
+  readonly answers: string
+  readonly mine: boolean
+  readonly signedOut: boolean
+}
+
+/** Why some or all of who talks to an agent gets no answer from what it uses. `name`: the subscription's. */
+export type AiNote = { readonly kind: 'gone' | 'nobody' | 'signedOut' | 'onlyYou' | 'onlyOne' | 'unset'; readonly name: string }
 
 /** One line of the model's picker. `value` is null for the installation's default. */
 export type AiEntry = {
@@ -61,7 +71,7 @@ export class AiOptions {
   static decode(json: JSON): AiOptions {
     const accounts = (arr(at(obj(json), 'accounts')) ?? []).flatMap((a) => {
       const [id, name, provider] = [str(at(obj(a), 'id')), str(at(obj(a), 'name')), str(at(obj(a), 'provider'))]
-      return id !== undefined && provider !== undefined ? [{ id, name: name ?? '', provider, everyone: at(obj(a), 'answers') === 'everyone' }] : []
+      return id !== undefined && provider !== undefined ? [{ id, name: name ?? '', provider, answers: str(at(obj(a), 'answers')) ?? '', mine: at(obj(a), 'mine') === true, signedOut: at(obj(a), 'state') === 'signed-out' }] : []
     })
     return new AiOptions(texts(at(obj(json), 'providers')), accounts, decodeChoice(at(obj(json), 'default')))
   }
@@ -70,9 +80,17 @@ export class AiOptions {
     return c.account === undefined ? this.providers.includes(c.provider) : this.accounts.some((a) => a.id === c.account)
   }
 
-  /** Chosen, it leaves everyone but one person without an answer. */
-  answersOne(now: AiChoice | null): boolean {
-    return this.accounts.some((a) => a.id === (now ?? this.standard)?.account && !a.everyone)
+  /** What to say of the model chosen, as the page does; null when it answers whoever talks to the agent. */
+  note(now: AiChoice | null): AiNote | null {
+    if (now !== null && !this.connected(now)) return { kind: 'gone', name: '' }
+    const used = now ?? this.standard
+    if (used === null) return this.offers(null) ? { kind: 'unset', name: '' } : null
+    const a = this.accounts.find((x) => x.id === used.account)
+    if (a === undefined) return null
+    if (a.answers === 'nobody') return { kind: 'nobody', name: a.name }
+    if (a.signedOut) return { kind: 'signedOut', name: a.name }
+    if (a.answers === 'everyone') return null
+    return { kind: a.mine ? 'onlyYou' : 'onlyOne', name: a.name }
   }
 
   /** The picker's lines: the default, what the agent has now when it left, the subscriptions, then the providers. */

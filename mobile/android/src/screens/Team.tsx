@@ -114,7 +114,7 @@ export function TeamScreen() {
           )}
         </Refreshable>
       )}
-      {creating ? <AgentEditor existing={null} created={(id: string) => store.go(Route.Agent(id))} onDismiss={() => setCreating(false)} /> : null}
+      {creating ? <AgentEditor existing={null} created={(id: string | null) => { if (id !== null) store.go(Route.Agent(id)); }} onDismiss={() => setCreating(false)} /> : null}
       {meeting ? <TeamMeeting done={() => setMeeting(false)} /> : null}
     </View>
   );

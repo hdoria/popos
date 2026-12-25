@@ -163,6 +163,8 @@ export type Event =
   | { readonly kind: 'asks'; readonly asks: Ask[] }
   /** What this person may do with agents changed. */
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
+  /** What is connected for agents to answer through changed (`aiOptions`). */
+  | { readonly kind: 'ai' }
   | { readonly kind: 'other'; readonly type: string }
 
 export const Event = {
@@ -258,6 +260,8 @@ export const Event = {
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
       case 'agent_access':
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
+      case 'ai':
+        return { kind: 'ai' }
       default:
         return { kind: 'other', type }
     }

@@ -7,6 +7,12 @@ import { type Agent, type Conversation, type JSON, type Person, arr, at, bool, d
 /** The server's limits (src/shared/agents.ts, src/shared/agent-draft.ts). */
 export const AgentLimits = { name: 40, role: 80, handle: 32, instructions: 50_000, jobMin: 10, jobMax: 2000 } as const
 
+/** The text up to `most`, counted as the server counts it (UTF-16), with no character cut in half. */
+export function clip(text: string, most: number): string {
+  const cut = text.slice(0, most)
+  return cut.length < text.length && /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+}
+
 /** How an agent looks: sent whole, as the server takes it. A finish only goes with a drawn character. */
 export type AgentLook = { readonly color: string; readonly customColor?: string; readonly avatar?: JSON; readonly avatarFinish?: string }
 
@@ -51,6 +57,9 @@ export function agentFields(a: Agent, conversations: readonly Conversation[]): A
     channels: new Set(channelsOf(a.id, conversations)),
   }
 }
+
+/** In test, until the page releases it to the team: the server leaves it out of any channel, and says nothing. */
+export const inTest = (a: Agent): boolean => at(a.raw, 'testing') === true
 
 /** The look in another of the team's colors, or in the agent's own (`#rrggbb`), kept over the one of the team's it had. */
 export function withColor(look: AgentLook, color: string): AgentLook {
@@ -111,6 +120,15 @@ export function channelChanges(agentId: string, was: AgentFields, now: AgentFiel
   })
 }
 
+/**
+ * Saving would replace instructions that someone else changed since the form opened. Only those are
+ * long enough to lose work in; the server keeps the last text it gets, trimmed.
+ */
+export function overwrites(was: AgentFields, now: AgentFields, current: Agent): boolean {
+  const theirs = (str(at(current.raw, 'instructions')) ?? '').trim()
+  return now.instructions !== was.instructions && theirs !== was.instructions.trim() && theirs !== now.instructions.trim()
+}
+
 /** Whether this person may change who is in a channel: its maker, and an administrator when it is open to everyone. */
 export function editsChannel(c: Conversation, you: string | null, people: readonly Person[]): boolean {
   if (!c.isChannel || c.pair) return false
@@ -150,6 +168,29 @@ export function handleProblem(handle: string, id: string | null, agents: readonl
   return agents.some((a) => a.id !== id && a.handle.toLowerCase() === handle) ? 'taken' : null
 }
 
+/** A name without what the server doesn't tell apart: capitals, accents, spaces. */
+const nameKey = (name: string): string => name.normalize('NFKC').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+export type FormProblem = 'name-taken' | 'handle-invalid' | 'handle-taken'
+
+/** What the server would refuse of the name and the handle, told in the form. `id`: the agent they are for, once it exists. */
+export function formProblem(f: AgentFields, was: AgentFields, id: string | null, agents: readonly Agent[]): FormProblem | null {
+  const key = nameKey(f.name)
+  if (key.length === 0) return null
+  if (key !== nameKey(was.name) && agents.some((a) => a.id !== id && !a.deleted && nameKey(a.name) === key)) return 'name-taken'
+  const wrong = handleProblem(f.handle, id, agents)
+  return wrong === null ? null : `handle-${wrong}`
+}
+
+/** A creation whose answer never came: what it asked for, and who was here before it. */
+export type LostCreation = { readonly asked: AgentFields; readonly before: ReadonlySet<string> }
+
+/** The agent that creation made after all: new here, with the name and the instructions it asked for. */
+export function madeAfterAll(lost: LostCreation | null, name: string, agents: readonly Agent[]): Agent | null {
+  if (lost === null || nameKey(name) !== nameKey(lost.asked.name)) return null
+  return agents.find((a) => !lost.before.has(a.id) && nameKey(a.name) === nameKey(name) && str(at(a.raw, 'instructions')) === lost.asked.instructions.trim()) ?? null
+}
+
 /** What an AI service made of a job described in the person's words (`draftAgent`). It saves nothing. */
 export class JobDraft {
   constructor(
@@ -174,3 +215,34 @@ export class JobDraft {
     return length >= AgentLimits.jobMin && length <= AgentLimits.jobMax
   }
 }
+
+/** The form while it is open: what is typed, and the draft asked for from it. */
+export type FormState = {
+  readonly fields: AgentFields
+  /** As they were when the draft now being written was asked for; null when none is. */
+  readonly asked: AgentFields | null
+  readonly draft: JobDraft | null
+  /** The last draft left alone something typed while it was being written. */
+  readonly kept: boolean
+}
+
+export const openForm = (fields: AgentFields): FormState => ({ fields, asked: null, draft: null, kept: false })
+export const askDraft = (s: FormState): FormState => ({ ...s, asked: s.fields })
+/** It isn't waited for any more: it failed, or the form closed. */
+export const dropDraft = (s: FormState): FormState => ({ ...s, asked: null })
+
+/** The draft arrived: it fills what is as it was when asked for. What was typed since stays. */
+export function takeDraft(s: FormState, draft: JobDraft): FormState {
+  if (s.asked === null) return s
+  const [role, instructions] = [s.fields.role === s.asked.role, s.fields.instructions === s.asked.instructions]
+  return {
+    fields: { ...s.fields, ...(role && { role: draft.role }), ...(instructions && { instructions: draft.instructions }) },
+    asked: null,
+    draft,
+    kept: !role || !instructions,
+  }
+}
+
+/** There is enough to save, nothing the server would refuse, and no draft on its way to change it. */
+export const savesForm = (s: FormState, was: AgentFields, id: string | null, agents: readonly Agent[]): boolean =>
+  s.asked === null && s.fields.name.trim().length > 0 && formProblem(s.fields, was, id, agents) === null

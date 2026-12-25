@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Refusal, useStore } from '../app/Store';
-import { type AgentFields, AgentLimits, JobDraft, agentFields, handleFrom, handleProblem, newAgent, withAvatar, withColor } from '../core/AgentForm';
-import { type AiEntry, type AiOptions, choiceKey } from '../core/AiOptions';
+import {
+  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, clip, dropDraft, formProblem, handleFrom, inTest, newAgent, openForm, overwrites, savesForm, takeDraft, withAvatar, withColor,
+} from '../core/AgentForm';
+import { type AiEntry, type AiNote, type AiOptions, choiceKey } from '../core/AiOptions';
 import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
 import aiCatalog from '../generated/ai-catalog.json';
 import { avatars } from '../generated/avatar';
@@ -14,7 +16,11 @@ import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
 import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
 
-const COLORS = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite'];
+/** The team's colors, each by its name. */
+const COLORS = (): [string, string][] => [
+  ['sky', t('Azul')], ['indigo', t('Índigo')], ['violet', t('Violeta')], ['rose', t('Rosa')],
+  ['amber', t('Âmbar')], ['green', t('Verde')], ['teal', t('Verde-água')], ['graphite', t('Grafite')],
+];
 
 const EFFORTS = (): [string, string][] => [['low', t('Baixo')], ['medium', t('Médio')], ['high', t('Alto')]];
 
@@ -39,6 +45,18 @@ function needs(kind: string, what: string): string {
   return kind === 'documents' ? t('Documentos: %@', what) : t('Conectores: %@', what);
 }
 
+/** Why someone gets no answer from the model chosen, as the page says it. */
+function noteText({ kind, name }: AiNote): string {
+  switch (kind) {
+    case 'gone': return t('O provedor deste agente não está conectado, então ele não responde. Escolha outro modelo ou peça a um administrador para conectar.');
+    case 'nobody': return t('%@ não está respondendo a ninguém agora, então este agente não responde. Escolha outro modelo.', name);
+    case 'signedOut': return t('%@ precisa que quem conectou a conta entre de novo, então este agente não responde. Você também pode escolher outro modelo.', name);
+    case 'onlyYou': return t('%@ responde só a você. As outras pessoas ficam sem resposta deste agente.', name);
+    case 'onlyOne': return t('%@ responde só à pessoa que conectou a conta. Todas as outras ficam sem resposta deste agente, inclusive você.', name);
+    case 'unset': return t('Nenhum modelo padrão foi definido aqui, então este agente não responde. Escolha um modelo.');
+  }
+}
+
 function modelLabel(e: AiEntry): string {
   if (e.value === null) return e.name.length === 0 ? t('Padrão') : t('Padrão (%@)', e.name);
   return e.gone ? t('%@ · não conectado', e.name) : `${e.name} · ${e.from}`;
@@ -58,76 +76,95 @@ export function AgentEditor({
   /** What the person said the new agent will do: a draft is made of it at once. */
   job?: string;
   onDismiss: () => void;
-  created?: (id: string) => void;
+  /** Made: its id, or null when this person doesn't see it yet. */
+  created?: (id: string | null) => void;
 }) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
 
   const [was] = useState<AgentFields>(() => (existing === null ? newAgent : agentFields(existing, store.conversations))); // as it opened, to know what changed
-  const [f, setF] = useState(was);
-  const set = (p: Partial<AgentFields>) => setF((now) => ({ ...now, ...p }));
+  const [form, setForm] = useState(() => openForm(was));
+  const { fields: f, draft } = form;
+  const drafting = form.asked !== null;
+  const set = (p: Partial<AgentFields>) => setForm((s) => ({ ...s, fields: { ...s.fields, ...p } }));
   const [handleTyped, setHandleTyped] = useState(existing !== null);
   const [options, setOptions] = useState<AiOptions | null>(null);
+  const [unread, setUnread] = useState(false); // what is connected here couldn't be read
   const [job, setJob] = useState(said);
-  const [draft, setDraft] = useState<JobDraft | null>(null);
-  const [drafting, setDrafting] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const alive = useRef(true);
 
   const writeDraft = () => {
     if (drafting || !JobDraft.takes(job)) return;
-    setDrafting(true);
+    setForm(askDraft);
     store.launch(async () => {
       try {
         const d = await store.draftAgent(job, f.ai);
-        if (!alive.current) return;
-        setDraft(d);
-        set({ role: d.role, instructions: d.instructions });
+        setForm((s) => takeDraft(s, d));
       } catch (e) {
+        setForm(dropDraft);
         if (!(e instanceof Refusal)) throw e;
         if (alive.current) setError(e.why);
-      } finally {
-        if (alive.current) setDrafting(false);
       }
     });
   };
 
   useEffect(() => {
     alive.current = true;
-    if (store.serves('aiOptions')) {
-      // Without them the model stays as it is: the rest of the form doesn't wait.
-      void store.aiOptions().then((o) => { if (alive.current) setOptions(o); }, () => {});
-    }
     if (store.draftsAgents) writeDraft();
     return () => { alive.current = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Without them the model stays as it is: the rest of the form doesn't wait.
+  useEffect(() => {
+    if (!store.serves('aiOptions')) return;
+    let latest = true;
+    void store.aiOptions().then(
+      (o) => { if (latest) { setOptions(o); setUnread(false); } },
+      () => { if (latest) setUnread(true); },
+    );
+    return () => { latest = false; };
+  }, [store.aiRevision, store.phase === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Keep the original swatch selectable, even when it overrides the same named preset.
   const custom = was.look.customColor ?? null;
-  const colors = custom !== null ? [custom, ...COLORS] : COLORS;
+  const colors: [string, string][] = custom !== null ? [[custom, t('Cor própria')], ...COLORS()] : COLORS();
   const color = f.look.customColor ?? f.look.color;
   const tint = color === custom ? color : Theme.hex(color);
   const avatar = f.look.avatar ?? null;
 
-  const wrong = f.handle.length === 0 ? null : handleProblem(f.handle, existing?.id ?? null, store.agents);
-  const handleError = wrong === null ? null : wrong === 'taken' ? t('@%@ já existe.', f.handle) : t('Use 2 a 32 letras minúsculas, números, - ou _.');
-  const canSave = f.name.trim().length > 0 && f.handle.length > 0 && wrong === null && !drafting;
+  // One made by a call whose answer never came is this same agent: saving again goes on with it.
+  const id = existing?.id ?? store.madeBefore(f.name)?.id ?? null;
+  const wrong = formProblem(f, was, id, store.agents);
+  // While it is being made, the agent that already arrived isn't another one with this name.
+  const whoError =
+    wrong === null || busy ? null
+    : wrong === 'name-taken' ? t('Já existe um agente com esse nome.')
+    : wrong === 'handle-taken' ? t('@%@ já existe.', f.handle)
+    : t('Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.');
+  const canSave = savesForm(form, was, id, store.agents);
+  const testing = existing !== null && inTest(existing);
 
-  const save = () => {
+  const save = (replace = false) => {
+    if (!replace && existing !== null && overwrites(was, f, existing)) {
+      setReplacing(true);
+      return;
+    }
     setBusy(true);
     store.launch(async () => {
       try {
-        let id: string | null = null;
-        if (existing === null) id = await store.createAgent(f, handleTyped);
+        let made: string | null = null;
+        if (existing === null) made = await store.createAgent(f, handleTyped);
         else await store.updateAgent(existing, was, f);
         haptics.success();
         setBusy(false);
         onDismiss();
-        if (id !== null) created(id);
+        if (existing === null) created(made);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         setBusy(false);
@@ -136,6 +173,7 @@ export function AgentEditor({
     });
   };
 
+  const note = options?.note(f.ai) ?? null;
   const entries = options?.entries(aiCatalog, was.ai) ?? [];
   const takes = options?.efforts(aiCatalog, f.ai) ?? [];
   const efforts = EFFORTS().filter(([id]) => takes.includes(id) || id === f.effort);
@@ -154,7 +192,7 @@ export function AgentEditor({
         busy={busy}
         confirm={existing === null ? t('Criar') : t('Salvar')}
         confirmEnabled={canSave}
-        onConfirm={save}
+        onConfirm={() => save()}
       >
         <FormColumn>
           {/* How it looks: the character (tap to pick) and its color. */}
@@ -162,7 +200,7 @@ export function AgentEditor({
             <AgentPreview avatar={avatar} tint={tint} onClick={() => setPicking(true)} />
             <Text style={[body(12), { color: T.text3 }]}>{t('Toque pra escolher o personagem')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch', flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 10, flexGrow: 1, justifyContent: 'center' }}>
-              {colors.map((c) => {
+              {colors.map(([c, name]) => {
                 const on = c === color;
                 return (
                   <Pressable
@@ -170,7 +208,7 @@ export function AgentEditor({
                     onPress={() => { set({ look: withColor(f.look, c) }); haptics.selection(); }}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: on, checked: on }}
-                    accessibilityLabel={c}
+                    accessibilityLabel={name}
                     style={{ width: 38, height: 38, borderRadius: 19, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: on ? 2.5 : 0, borderColor: T.text }}
                   >
                     <View style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c === custom ? c : Theme.agent(c) }} />
@@ -179,11 +217,11 @@ export function AgentEditor({
               })}
             </ScrollView>
           </View>
-          <FormSection footer={handleError} footerColor={T.danger}>
+          <FormSection footer={whoError} footerColor={T.danger}>
             <FormField
               value={f.name}
               onValueChange={(v: string) => {
-                const name = v.slice(0, AgentLimits.name);
+                const name = clip(v, AgentLimits.name);
                 set(handleTyped ? { name } : { name, handle: handleFrom(name) });
               }}
               placeholder={t('Nome')}
@@ -202,20 +240,23 @@ export function AgentEditor({
                 />
               </View>
             </View>
-            <FormField value={f.role} onValueChange={(v: string) => set({ role: v.slice(0, AgentLimits.role) })} placeholder={t('Papel (ex.: Revisora e QA)')} />
+            <FormField value={f.role} onValueChange={(v: string) => set({ role: clip(v, AgentLimits.role) })} placeholder={t('Papel (ex.: Revisora e QA)')} />
           </FormSection>
           {drafts ? (
             <FormSection
               header={t('O que ele vai fazer')}
               footer={
-                draft === null
-                  ? t('Uma IA escreve o papel e as instruções, e você ajusta antes de criar.')
-                  : [t('Outro rascunho troca o papel e as instruções abaixo.'), ...(needed.length > 0 ? [t('Parece precisar de acesso a:'), ...needed] : [])].join('\n')
+                [
+                  ...(draft === null ? [t('Uma IA escreve o papel e as instruções, e você ajusta antes de criar.')] : []),
+                  ...(form.kept ? [t('O que você escreveu enquanto isso ficou no lugar do rascunho.')] : []),
+                  ...(!drafting && f.role.length + f.instructions.length > 0 ? [t('Um novo rascunho troca o papel e as instruções abaixo.')] : []),
+                  ...(needed.length > 0 ? [t('Parece precisar de acesso a:'), ...needed] : []),
+                ].join('\n')
               }
             >
               <FormField
                 value={job}
-                onValueChange={(v: string) => setJob(v.slice(0, AgentLimits.jobMax))}
+                onValueChange={(v: string) => setJob(clip(v, AgentLimits.jobMax))}
                 placeholder={t('Ex.: responder dúvidas de clientes sobre prazos e trocas')}
                 singleLine={false}
                 minLines={3}
@@ -233,17 +274,16 @@ export function AgentEditor({
           <FormSection header={t('Como trabalha')}>
             <FormField
               value={f.instructions}
-              onValueChange={(v: string) => set({ instructions: v.slice(0, AgentLimits.instructions) })}
+              onValueChange={(v: string) => set({ instructions: clip(v, AgentLimits.instructions) })}
               placeholder={t('O que ele faz, como, o que evita…')}
               singleLine={false}
               minLines={6}
-              enabled={!drafting}
             />
           </FormSection>
           {options !== null && options.offers(was.ai) ? (
             <FormSection
               header={t('Modelo')}
-              footer={options.answersOne(f.ai) ? t('Essa assinatura responde só à pessoa dona dela. As outras ficam sem resposta deste agente.') : null}
+              footer={note === null ? null : noteText(note)}
               footerColor={T.warn}
             >
               <FormPicker
@@ -254,6 +294,10 @@ export function AgentEditor({
               />
               {takes.length > 1 ? <FormPicker title={t('Esforço')} selected={f.effort} options={efforts} onSelect={(effort) => set({ effort })} /> : null}
             </FormSection>
+          ) : unread && options === null ? (
+            <FormSection header={t('Modelo')}>
+              <Text style={[body(15), { color: T.text2, paddingVertical: 12 }]}>{t('Não consegui carregar os modelos. O agente continua com o que tem.')}</Text>
+            </FormSection>
           ) : null}
           {existing !== null && store.isAdmin ? (
             <FormSection header={t('O que pode usar')}>
@@ -261,13 +305,14 @@ export function AgentEditor({
             </FormSection>
           ) : null}
           {channels.length > 0 ? (
-            <FormSection header={t('Canais')}>
+            <FormSection header={t('Canais')} footer={testing ? t('Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.') : null}>
               {channels.map((c) => (
                 <FormToggle
                   key={c.id}
                   title={`# ${c.name}`}
                   checked={f.channels.has(c.id)}
-                  onChange={(on: boolean) => setF((now) => { const n = new Set(now.channels); if (on) n.add(c.id); else n.delete(c.id); return { ...now, channels: n }; })}
+                  enabled={!testing}
+                  onChange={(on: boolean) => { const channels = new Set(f.channels); if (on) channels.add(c.id); else channels.delete(c.id); set({ channels }); }}
                 />
               ))}
             </FormSection>
@@ -281,6 +326,16 @@ export function AgentEditor({
       </FormSheet>
       {/* Here, not at the bottom of a long form: a save that didn't go through has to be seen. */}
       {error != null ? <Notice title={t('Não deu certo')} message={error} onDismiss={() => setError(null)} /> : null}
+      {replacing ? (
+        <Confirm
+          title={t('As instruções mudaram')}
+          message={t('Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.')}
+          action={t('Salvar o meu')}
+          destructive
+          onDismiss={() => setReplacing(false)}
+          onConfirm={() => save(true)}
+        />
+      ) : null}
       {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}
       {archiving && existing !== null ? (
         <Confirm

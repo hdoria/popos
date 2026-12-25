@@ -55,11 +55,30 @@ struct AiOptionsTests {
         #expect(AiOptions().efforts(catalog, now: nil).isEmpty)
     }
 
-    @Test func aSubscriptionThatAnswersOnlyItsPersonIsTold() throws {
-        let o = try options(#"{"providers":[],"accounts":[{"id":"c1","name":"De uma pessoa","provider":"openai","answers":"owner"}],"default":{"provider":"openai","model":"gpt-6-luna","account":"c1"}}"#)
-        #expect(o.answersOne(nil))
-        #expect(!o.answersOne(AiChoice(provider: "openai", model: "gpt-6-luna")))
-        #expect(try !connected().answersOne(AiChoice(provider: "openai", model: "gpt-6-luna", account: "c1")))
+    @Test func whyAnAgentGetsNoAnswerFromWhatItUsesOrAnswersOnlySome() throws {
+        func account(_ id: String, _ answers: String, mine: Bool = false, state: String = "ready") -> String {
+            #"{"id":"\#(id)","name":"\#(id)","provider":"openai","answers":"\#(answers)","mine":\#(mine),"state":"\#(state)"}"#
+        }
+        let accounts = [account("todos", "everyone"), account("meu", "owner", mine: true), account("dela", "owner"), account("suspenso", "nobody", mine: true),
+                        account("fora", "everyone", state: "signed-out"), account("limite", "everyone", state: "limited")].joined(separator: ",")
+        func from(_ standard: String?) throws -> AiOptions {
+            let more = standard.map { #","default":{"provider":"openai","model":"gpt-6-luna","account":"\#($0)"}"# } ?? ""
+            return try options(#"{"providers":["anthropic"],"accounts":[\#(accounts)]\#(more)}"#)
+        }
+        func uses(_ id: String) throws -> AiOptions.Note? { try from("todos").note(AiChoice(provider: "openai", model: "gpt-6-luna", account: id)) }
+        #expect(try uses("todos") == nil)
+        #expect(try uses("limite") == nil)
+        #expect(try uses("meu") == .onlyYou("meu"))
+        #expect(try uses("dela") == .onlyOne("dela"))
+        #expect(try uses("suspenso") == .nobody("suspenso"))
+        #expect(try uses("fora") == .signedOut("fora"))
+        #expect(try uses("saiu") == .gone)
+        #expect(try from("todos").note(AiChoice(provider: "anthropic", model: "claude-opus-5-6")) == nil)
+        // The default is what counts for an agent with no choice of its own.
+        #expect(try from("dela").note(nil) == .onlyOne("dela"))
+        #expect(try from("todos").note(nil) == nil)
+        #expect(try from(nil).note(nil) == .unset)
+        #expect(AiOptions().note(nil) == nil)
     }
 
     @Test func anAnswerThatCannotBeReadOffersNothing() throws {

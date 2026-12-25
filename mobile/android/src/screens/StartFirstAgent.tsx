@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ComponentR
 import { Animated, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import Svg, { Rect } from 'react-native-svg';
-import { AgentLimits, freeHandle, handleFrom, handleProblem, newAgent } from '../core/AgentForm';
+import { AgentLimits, clip, freeHandle, formProblem, handleFrom, newAgent } from '../core/AgentForm';
 import type { Agent } from '../core/Models';
 import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
@@ -72,8 +72,6 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ job: string } | null>(null); // the form, from what was said, or blank
-  const [scratchFrom, setScratchFrom] = useState<ReadonlySet<string> | null>(null); // the agents before the editor, while it may still have made one
-  const before = useRef<ReadonlySet<string>>(new Set());
   const dictation: Dictation = rememberDictation();
   const doneRef = useRef(done);
   doneRef.current = done;
@@ -85,23 +83,10 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
       dictation.problem = null;
     }
   }, [dictation.problem]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The editor closed: an agent it made counts as done (it may reach here a moment after).
-  useEffect(() => {
-    const was = scratchFrom;
-    if (was == null) return;
-    if (store.agents.some((it) => it.isTeam && !was.has(it.id))) {
-      setScratchFrom(null);
-      doneRef.current();
-      return;
-    }
-    const timer = setTimeout(() => setScratchFrom(null), 3000);
-    return () => clearTimeout(timer);
-  }, [scratchFrom, store.agents]);
 
   /** What doesn't fit a template goes to the form, where a draft is made of what was said. */
   const openForm = (job: string) => {
     dictation.stop();
-    before.current = new Set(store.agents.map((it) => it.id));
     setEditing({ job });
   };
 
@@ -157,10 +142,8 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
         <AgentEditor
           existing={null}
           job={editing.job}
-          onDismiss={() => {
-            setEditing(null);
-            setScratchFrom(before.current);
-          }}
+          onDismiss={() => setEditing(null)}
+          created={() => doneRef.current()}
         />
       ) : null}
     </>
@@ -495,7 +478,11 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   const tpl = plan.template;
   const name = plan.name.trim();
 
-  const handle = freeHandle(name, store.agents);
+  // One made by a call whose answer never came is this same agent: calling again goes on with it.
+  const made = store.madeBefore(name);
+  const others = store.agents.filter((it) => it !== made);
+  const handle = freeHandle(name, others);
+  const wrong = formProblem({ ...newAgent, name, handle }, newAgent, null, others);
 
   /** The agent, with the template's job. What isn't said here is the server's to fill in. */
   const call = () => {
@@ -524,6 +511,8 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   }, [naming]);
 
   const shown = name.length === 0 ? '…' : name;
+  // The handle comes from the name here, so a name that gives none is what has to change.
+  const told = wrong === null || busy ? problem : wrong === 'name-taken' ? t('Já existe um agente com esse nome.') : t('Escolha um nome com pelo menos duas letras de A a Z ou números.');
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 14, paddingBottom: 16 }} keyboardShouldPersistTaps="handled">
@@ -535,12 +524,12 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
           />
         </View>
         <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
-        {problem != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{problem}</Text> : null}
+        {told != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{told}</Text> : null}
       </ScrollView>
       <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
         <BigButton
           title={tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
-          enabled={!busy && name.length > 0 && handleProblem(handle, null, store.agents) === null}
+          enabled={!busy && name.length > 0 && wrong === null}
           busy={busy}
           onClick={call}
         />
@@ -584,7 +573,7 @@ function BirthCard({
         {naming ? (
           <Field
             value={plan.name}
-            onValueChange={(it) => change(plan.copy({ name: it.slice(0, AgentLimits.name) }))}
+            onValueChange={(it) => change(plan.copy({ name: clip(it, AgentLimits.name) }))}
             singleLine
             textStyle={[display(32, 'black'), { textAlign: 'center' }]}
             capitalization="words"

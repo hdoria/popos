@@ -246,7 +246,7 @@ private struct AgentBirth: View {
                     Spacer(minLength: 0)
                 }
                 card.padding(.top, 20)
-                if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
+                if let told { Text(told).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 16)
         }
@@ -259,7 +259,7 @@ private struct AgentBirth: View {
                     }
                 }
                 .buttonStyle(.big)
-                .disabled(busy || name.isEmpty || AgentHandle.problem(handle, of: nil, among: store.agents) != nil)
+                .disabled(busy || name.isEmpty || wrong != nil)
                 Button("Escolher outro", action: back).buttonStyle(.quiet).disabled(busy)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
@@ -272,7 +272,7 @@ private struct AgentBirth: View {
             BigFace(color: plan.color)
             HStack(spacing: 8) {
                 if naming {
-                    TextField("Nome", text: Binding(get: { plan.name }, set: { plan.name = String($0.prefix(AgentLimits.name)) }))
+                    TextField("Nome", text: Binding(get: { plan.name }, set: { plan.name = $0.clipped(to: AgentLimits.name) }))
                         .font(.display(32, .black)).multilineTextAlignment(.center)
                         .textInputAutocapitalization(.words).autocorrectionDisabled()
                         .focused($nameFocused).submitLabel(.done)
@@ -332,17 +332,30 @@ private struct AgentBirth: View {
         .animation(.spring(duration: 0.3), value: plan.color)
     }
 
-    private var handle: String { AgentHandle.free(name, among: store.agents) }
+    /// One made by a call whose answer never came is this same agent: calling again goes on with it.
+    private var others: [Agent] { let made = store.madeBefore(name)?.id; return store.agents.filter { $0.id != made } }
+    private var fields: AgentFields {
+        var f = AgentFields()
+        f.name = name; f.handle = AgentHandle.free(name, among: others); f.role = t.role; f.instructions = t.instructions
+        f.look.take(color: plan.color)
+        return f
+    }
+    private var wrong: AgentFields.Problem? { fields.problem(since: AgentFields(), of: nil, among: others) }
+    /// The handle comes from the name here, so a name that gives none is what has to change.
+    private var told: String? {
+        switch busy ? nil : wrong {
+        case nil: problem
+        case .nameTaken: String(localized: "Já existe um agente com esse nome.")
+        case .handle: String(localized: "Escolha um nome com pelo menos duas letras de A a Z ou números.")
+        }
+    }
 
     /// The agent, with the template's job. What isn't said here is the server's to fill in.
     private func call() async {
         busy = true
         defer { busy = false }
-        var f = AgentFields()
-        f.name = name; f.handle = handle; f.role = t.role; f.instructions = t.instructions
-        f.look.take(color: plan.color)
         do {
-            _ = try await store.createAgent(f, handleTyped: true)
+            _ = try await store.createAgent(fields, handleTyped: true)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             done()
         } catch {

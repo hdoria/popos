@@ -42,7 +42,7 @@ import {
 import type { Answer } from '../core/Questions'
 import { Served } from '../core/Served'
 import { AgentAccess } from '../core/AgentAccess'
-import { type AgentFields, JobDraft, changes, channelChanges, creation, editsChannel, newAgent } from '../core/AgentForm'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
@@ -160,6 +160,7 @@ export class Store {
     inbox: null as Inbox | null,
     route: null as Route | null, // a screen to open from anywhere; the open tab takes it
     wikiRevision: 0,
+    aiRevision: 0, // goes up when what agents may answer through changed
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
@@ -238,6 +239,7 @@ export class Store {
   set route(v: Route | null) { this.set('route', v) }
   get wikiRevision(): number { return this.s.wikiRevision }
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
+  get aiRevision(): number { return this.s.aiRevision }
   get problem(): string | null { return this.s.problem }
   set problem(v: string | null) { this.set('problem', v) }
   get notice(): string | null { return this.s.notice }
@@ -615,6 +617,7 @@ export class Store {
       case 'inbox': this.inbox = e.inbox; break
       case 'asks': this.asks = e.asks; break
       case 'agentAccess': this.s.agentAccess = e.access; this.changed(); break
+      case 'ai': this.set('aiRevision', this.aiRevision + 1); break
       case 'other': break
     }
   }
@@ -948,13 +951,15 @@ export class Store {
 
   /** A call whose refusal the form shows: it throws the server's own words. */
   async request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
-  async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>): Promise<T>
-  async request<T>(method: string, params: Record<string, JSON> = {}, type?: DecodableLike<T>): Promise<JSON | null | T> {
+  /** `late`: what to say when the answer takes too long, for a call that may. */
+  async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>, late?: string): Promise<T>
+  async request<T>(method: string, params: Record<string, JSON> = {}, type?: DecodableLike<T>, late?: string): Promise<JSON | null | T> {
     let json: JSON | null
     try {
       json = await this.link.call(method, params)
     } catch (e) {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why)
+      if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late)
       throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
     }
     if (type === undefined) return json
@@ -989,15 +994,46 @@ export class Store {
   /** What may be done to this agent: its form, bringing it back, or nothing. */
   offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
   editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
-  /** Makes the agent and puts it in its channels: its id. Made, it stays, even when a channel doesn't take it. */
-  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
-    const { id } = await this.request('createAgent', creation(f, handleTyped), Agent)
+  /**
+   * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
+   * Made, it stays, even when a channel doesn't take it.
+   */
+  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
+    const id = await this.makeAgent(f, handleTyped)
+    if (this.agent(id) === null) await this.reload()
+    if (this.agent(id) === null) {
+      // The server would leave it out of the channels too, and say nothing.
+      this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
+      return null
+    }
     const left: string[] = []
     for (const c of channelChanges(id, newAgent, f, this.conversations)) {
       try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
     }
     if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
     return id
+  }
+  private lostCreation: LostCreation | null = null
+  /** The agent with this name that a creation made though its answer never came. */
+  madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
+  /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
+  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
+    const lost = this.lostCreation
+    if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    const made = this.madeBefore(f.name)
+    if (lost !== null && made !== null) {
+      const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
+      if (p !== null) await this.request('updateAgent', p)
+      this.lostCreation = null
+      return made.id
+    }
+    const before = new Set(this.agents.map((a) => a.id))
+    try {
+      return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
+    } catch (e) {
+      if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
+      throw e
+    }
   }
   /** Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. */
   async updateAgent(a: Agent, was: AgentFields, now: AgentFields): Promise<void> {
@@ -1007,7 +1043,7 @@ export class Store {
   }
   /** What an agent for this job would be told. Nothing is saved. */
   draftAgent(job: string, ai: AiChoice | null): Promise<JobDraft> {
-    return this.request('draftAgent', { job: job.trim(), ...(ai !== null && { ai: { ...ai } }) }, JobDraft)
+    return this.request('draftAgent', { job: job.trim(), ...(ai !== null && { ai: { ...ai } }) }, JobDraft, t('O rascunho está demorando demais. Tente de novo daqui a pouco.'))
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }

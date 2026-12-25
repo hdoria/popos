@@ -77,6 +77,7 @@ public enum Event: Sendable {
     case inbox(Inbox) // what waits on this person changed
     case asks([Ask]) // the work agents handed one another, as this person sees it now
     case agentAccess(AgentAccess) // what this person may do with agents changed
+    case ai // what is connected for agents to answer through changed (aiOptions)
     case other(String)
 
     static func decode(_ json: JSON) -> Event? {
@@ -106,6 +107,7 @@ public enum Event: Sendable {
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
         case "inbox": return .inbox(field("inbox", Inbox.self) ?? Inbox())
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
+        case "ai": return .ai
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         default: return .other(type)
         }

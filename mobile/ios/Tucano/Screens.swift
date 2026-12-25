@@ -276,7 +276,7 @@ struct TeamScreen: View {
         .background(Theme.bg)
         .navigationTitle("Time")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { store.go(.agent($0)) } }
+        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id)) } } }
         .sheet(isPresented: $meeting) { FirstAgentFlow(done: { meeting = false }).environment(store) }
     }
 

@@ -8,6 +8,30 @@ public enum AgentLimits {
     public static let name = 40, role = 80, handle = 32, instructions = 50_000, job = 10...2000
 }
 
+extension String {
+    /// The text up to `most`, counted as the server counts it (UTF-16), with no character cut in half.
+    public func clipped(to most: Int) -> String {
+        guard utf16.count > most else { return self }
+        var cut = endIndex, left = utf16.count
+        while left > most { let last = index(before: cut); left -= self[last..<cut].utf16.count; cut = last }
+        return String(self[..<cut])
+    }
+
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// A name without what the server doesn't tell apart: capitals, accents, spaces.
+    var nameKey: String {
+        let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
+        let plain = precomposedStringWithCompatibilityMapping.decomposedStringWithCanonicalMapping.unicodeScalars.filter { !marks.contains($0.properties.generalCategory) }
+        return String(String.UnicodeScalarView(plain)).lowercased().replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmed
+    }
+}
+
+extension Agent {
+    /// In test, until the page releases it to the team: the server leaves it out of any channel, and says nothing.
+    public var inTest: Bool { raw["testing"] == .bool(true) }
+}
+
 /// How an agent looks: sent whole, as the server takes it. A finish only goes with a drawn character.
 public struct AgentLook: Equatable, Sendable {
     public private(set) var color: String
@@ -70,7 +94,7 @@ public struct AgentFields: Equatable, Sendable {
         channels = Set(conversations.filter { $0.isChannel && $0.members.contains(a.id) }.map(\.id))
     }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedName: String { name.trimmed }
 
     /// What `createAgent` carries. The handle only when the person typed one: the server makes it from the name.
     public func creation(handleTyped: Bool) -> [String: JSON] {
@@ -107,6 +131,69 @@ public struct AgentFields: Equatable, Sendable {
             guard c.isChannel, on != was.channels.contains(c.id), on != c.members.contains(agentId) else { return nil }
             return ChannelChange(id: c.id, agentIds: on ? c.members + [agentId] : c.members.filter { $0 != agentId })
         }
+    }
+
+    /// Saving would replace instructions that someone else changed since the form opened. Only those are
+    /// long enough to lose work in; the server keeps the last text it gets, trimmed.
+    public func overwrites(_ current: Agent, since was: AgentFields) -> Bool {
+        let theirs = (current.raw["instructions"]?.text ?? "").trimmed
+        return instructions != was.instructions && theirs != was.instructions.trimmed && theirs != instructions.trimmed
+    }
+
+    public enum Problem: Equatable, Sendable { case nameTaken, handle(AgentHandle.Problem) }
+
+    /// What the server would refuse of the name and the handle, told in the form. `id`: the agent they are for, once it exists.
+    public func problem(since was: AgentFields, of id: String?, among agents: [Agent]) -> Problem? {
+        let key = name.nameKey
+        if key.isEmpty { return nil }
+        if key != was.name.nameKey, agents.contains(where: { $0.id != id && !$0.deleted && $0.name.nameKey == key }) { return .nameTaken }
+        return AgentHandle.problem(handle, of: id, among: agents).map(Problem.handle)
+    }
+}
+
+/// The form while it is open: what is typed, and the draft asked for from it.
+public struct AgentForm: Equatable, Sendable {
+    public var fields: AgentFields
+    public private(set) var draft: JobDraft?
+    /// The last draft left alone something typed while it was being written.
+    public private(set) var kept = false
+    private var asked: AgentFields? // as they were when the draft now being written was asked for
+
+    public init(_ fields: AgentFields = AgentFields()) { self.fields = fields }
+
+    public var drafting: Bool { asked != nil }
+    public mutating func ask() { asked = fields }
+    /// It isn't waited for any more: it failed, or the form closed.
+    public mutating func drop() { asked = nil }
+
+    /// The draft arrived: it fills what is as it was when asked for. What was typed since stays.
+    public mutating func take(_ draft: JobDraft) {
+        guard let asked else { return }
+        let role = fields.role == asked.role, instructions = fields.instructions == asked.instructions
+        if role { fields.role = draft.role }
+        if instructions { fields.instructions = draft.instructions }
+        self.draft = draft
+        kept = !role || !instructions
+        self.asked = nil
+    }
+
+    /// There is enough to save, nothing the server would refuse, and no draft on its way to change it.
+    public func saves(since was: AgentFields, of id: String?, among agents: [Agent]) -> Bool {
+        !drafting && !fields.name.trimmed.isEmpty && fields.problem(since: was, of: id, among: agents) == nil
+    }
+}
+
+/// A creation whose answer never came: what it asked for, and who was here before it.
+public struct LostCreation: Sendable {
+    public let asked: AgentFields
+    private let before: Set<String>
+
+    public init(asked: AgentFields, before: Set<String>) { self.asked = asked; self.before = before }
+
+    /// The agent it made after all: new here, with the name and the instructions it asked for.
+    public func made(named name: String, among agents: [Agent]) -> Agent? {
+        guard name.nameKey == asked.name.nameKey else { return nil }
+        return agents.first { !before.contains($0.id) && $0.name.nameKey == name.nameKey && $0.raw["instructions"]?.text == asked.instructions.trimmed }
     }
 }
 

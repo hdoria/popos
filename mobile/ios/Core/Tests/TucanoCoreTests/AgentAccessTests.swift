@@ -20,6 +20,10 @@ struct AgentAccessTests {
         #expect(access == AgentAccess(manage: true, answers: true))
     }
 
+    @Test func whatAgentsMayAnswerThroughChangesWhileTheAppIsOpen() throws {
+        guard case .ai? = Event.decode(.object(["type": .string("ai")])) else { Issue.record("not read as a change of what is connected"); return }
+    }
+
     @Test func anAgentIsEditedBroughtBackOrLeftAlone() throws {
         func offered(_ more: String, _ access: AgentAccess = AgentAccess(manage: true)) throws -> AgentAccess.Change? {
             access.offers(try JSONDecoder().decode(Agent.self, from: Data(#"{"id":"a"\#(more)}"#.utf8)))

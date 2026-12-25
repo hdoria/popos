@@ -24,10 +24,11 @@ vi.mock('../../app/Offline', () => ({
 vi.mock('../Link', () => ({
   Link: class {
     call = call
-    static Failure = { Refused: class { constructor(readonly why: string) {} }, SignedOut: class {} }
+    static Failure = { Refused: class { constructor(readonly why: string) {} }, SignedOut: class {}, Timeout: class {} }
   },
 }))
 
+const manager = { service: 'available', manage: true }
 const ALL = ['createAgent', 'updateAgent', 'draftAgent', 'aiOptions', 'setChannelMembers']
 const team = (agents: JSON | undefined, methods = ALL, role = 'member'): Snapshot =>
   Snapshot.decode({
@@ -41,11 +42,16 @@ const team = (agents: JSON | undefined, methods = ALL, role = 'member'): Snapsho
     postgres: { methods, ...(agents !== undefined && { agents }) },
   })
 
-async function open(snapshot: Snapshot, answers: Record<string, (p: Record<string, JSON>) => JSON> = {}) {
+/** The team, with one more agent. */
+const joined = (agent: Record<string, JSON>, snapshot = team(manager)): Snapshot => ({ ...snapshot, agents: [...snapshot.agents, Agent.decode(agent)] }) as Snapshot
+
+/** `later`: what the server says from the second reading on. */
+async function open(snapshot: Snapshot, answers: Record<string, (p: Record<string, JSON>) => JSON> = {}, later = snapshot) {
   const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
   const sent: [string, JSON][] = []
+  let read = 0
   call.mockImplementation(async (method: string, p: Record<string, JSON>) => {
-    if (method === 'snapshot') return snapshot
+    if (method === 'snapshot') return read++ === 0 ? snapshot : later
     sent.push([method, p])
     return answers[method]?.(p) ?? null
   })
@@ -53,7 +59,6 @@ async function open(snapshot: Snapshot, answers: Record<string, (p: Record<strin
   return { store, sent }
 }
 
-const manager = { service: 'available', manage: true }
 beforeEach(() => call.mockReset())
 
 test('who manages agents is what the server says, not the role', async () => {
@@ -80,7 +85,7 @@ test('losing the access hides it at once', async () => {
 })
 
 test('an agent is made, then put in its channels', async () => {
-  const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) })
+  const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) }, joined({ id: 'novo', name: 'Ana' }))
   const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: new Set(['c2']) }
   expect(await store.createAgent(f, false)).toBe('novo')
   expect(sent).toEqual([
@@ -93,7 +98,7 @@ test('a channel that refuses does not undo the agent, nor asks for it again', as
   const { store } = await open(team(manager), {
     createAgent: () => ({ id: 'novo' }),
     setChannelMembers: () => { throw new Link.Failure.Refused('You may not do that.') },
-  })
+  }, joined({ id: 'novo', name: 'Ana' }))
   expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)).toBe('novo')
   expect(store.problem).toContain('#vendas')
 })
@@ -137,4 +142,56 @@ test('an agent is edited, brought back, or left alone', () => {
   expect(access.offers(agent({ archived: true, deleted: true }))).toBeNull()
   expect(access.offers(agent({ kind: 'tuca' }))).toBeNull()
   expect([agent({}), agent({ archived: true })].map((a) => new AgentAccess().offers(a))).toEqual([null, null])
+})
+
+test('an agent this person does not see is made, and nothing says it went into a channel', async () => {
+  const { store, sent } = await open(team(manager), { createAgent: () => ({ id: 'novo', name: 'Ana' }) })
+  expect(await store.createAgent({ ...newAgent, name: 'Ana', channels: new Set(['c2']) }, false)).toBeNull()
+  expect(sent.map(([method]) => method)).toEqual(['createAgent'])
+  expect(store.problem).toBe('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.|Ana')
+})
+
+test('asked again after an answer that never came, the agent already made is the one used', async () => {
+  const lost = () => { throw new Error('offline') }
+  const ana = { id: 'novo', name: 'Ana', handle: 'ana', color: 'teal', instructions: 'Escreva.' }
+  const { store, sent } = await open(team(manager), { createAgent: lost }, joined(ana))
+  const f: AgentFields = { ...newAgent, name: 'Ana', handle: 'ana', instructions: 'Escreva.', channels: new Set(['c2']) }
+  await expect(store.createAgent(f, false)).rejects.toMatchObject({ offline: true })
+  expect(await store.createAgent({ ...f, role: 'Redatora' }, false)).toBe('novo')
+  expect(sent).toEqual([
+    ['createAgent', { name: 'Ana', look: { color: 'teal' }, instructions: 'Escreva.' }],
+    ['updateAgent', { id: 'novo', role: 'Redatora' }],
+    ['setChannelMembers', { id: 'c2', agentIds: ['a2', 'novo'] }],
+  ])
+  expect(store.madeBefore('Ana')).toBeNull()
+})
+
+test('asked again when it was not made, or with another name, it is made then', async () => {
+  let fails = true
+  const { store, sent } = await open(team(manager), { createAgent: (p) => { if (fails) throw new Error('offline'); return { id: 'novo', name: p.name } } }, joined({ id: 'novo', name: 'Bia' }))
+  await expect(store.createAgent({ ...newAgent, name: 'Ana', handle: 'ana' }, false)).rejects.toMatchObject({ offline: true })
+  fails = false
+  expect(await store.createAgent({ ...newAgent, name: 'Bia', handle: 'bia' }, false)).toBe('novo')
+  expect(sent.map(([method]) => method)).toEqual(['createAgent', 'createAgent'])
+})
+
+test('what may be done to an agent takes the methods too', async () => {
+  const offered = async (...of: Parameters<typeof team>) => { const { store } = await open(team(...of)); return store.offers(store.agents[0]) }
+  expect(await offered(manager)).toBe('edit')
+  expect(await offered(manager, ['createAgent'])).toBeNull()
+  expect(await offered({ service: 'available', manage: false }, ALL, 'admin')).toBeNull()
+})
+
+test('a draft that takes too long says so, and not that there is no connection', async () => {
+  const { store } = await open(team(manager), { draftAgent: () => { throw new Link.Failure.Timeout() } })
+  await expect(store.draftAgent('responder clientes', null)).rejects.toMatchObject({ why: 'O rascunho está demorando demais. Tente de novo daqui a pouco.' })
+  const { store: other } = await open(team(manager), { draftAgent: () => { throw new Error('offline') } })
+  await expect(other.draftAgent('responder clientes', null)).rejects.toMatchObject({ offline: true })
+})
+
+test('news about the AI services makes the models be read again', async () => {
+  const { store } = await open(team(manager))
+  const before = store.aiRevision
+  ;(store as unknown as { apply(e: Event | null): void }).apply(Event.decode({ type: 'ai' }))
+  expect(store.aiRevision).toBe(before + 1)
 })

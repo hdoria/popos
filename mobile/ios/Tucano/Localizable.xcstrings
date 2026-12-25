@@ -86,6 +86,134 @@
     "Descartar envio?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Discard outgoing message?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Descartar envio?"}}}},
     "Versão": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Version"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Versão"}}}},
     "Atividade do time": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Team activity"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Atividade do time"}}}},
+    "%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ was made, but you can't see it yet. Ask the owner or an administrator for access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador."
+          }
+        }
+      }
+    },
+    "%@ não está respondendo a ninguém agora, então este agente não responde. Escolha outro modelo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ isn't answering anyone now, so this agent doesn't answer. Choose another model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não está respondendo a ninguém agora, então este agente não responde. Escolha outro modelo."
+          }
+        }
+      }
+    },
+    "%@ precisa que quem conectou a conta entre de novo, então este agente não responde. Você também pode escolher outro modelo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs a new sign-in from the person who connected it, so this agent doesn't answer. You can also choose another model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ precisa que quem conectou a conta entre de novo, então este agente não responde. Você também pode escolher outro modelo."
+          }
+        }
+      }
+    },
+    "%@ responde só a você. As outras pessoas ficam sem resposta deste agente.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ answers only you. Anyone else gets no answer from this agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ responde só a você. As outras pessoas ficam sem resposta deste agente."
+          }
+        }
+      }
+    },
+    "%@ responde só à pessoa que conectou a conta. Todas as outras ficam sem resposta deste agente, inclusive você.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ answers only the person who connected it. Everyone else gets no answer from this agent, you included."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ responde só à pessoa que conectou a conta. Todas as outras ficam sem resposta deste agente, inclusive você."
+          }
+        }
+      }
+    },
+    "Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Someone changed this agent's instructions while you were editing. Saving replaces their text with yours."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alguém mudou as instruções deste agente enquanto você editava. Salvar troca o texto da outra pessoa pelo seu."
+          }
+        }
+      }
+    },
+    "As instruções mudaram": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The instructions changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As instruções mudaram"
+          }
+        }
+      }
+    },
+    "Cor própria": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom color"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cor própria"
+          }
+        }
+      }
+    },
     "Deixa o texto pronto pra você mandar": {
       "localizations": {
         "en": {
@@ -102,6 +230,86 @@
         }
       }
     },
+    "Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a handle with 2 to 32 lowercase letters, numbers, - or _."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha um apelido com 2 a 32 letras minúsculas, números, - ou _."
+          }
+        }
+      }
+    },
+    "Escolha um nome com pelo menos duas letras de A a Z ou números.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a name with at least two letters from A to Z or numbers."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha um nome com pelo menos duas letras de A a Z ou números."
+          }
+        }
+      }
+    },
+    "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent is in test. It only joins channels once released to the team, on its page on the computer."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este agente está em teste. Ele só entra em canais depois de liberado para o time, na página do agente no computador."
+          }
+        }
+      }
+    },
+    "Grafite": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphite"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grafite"
+          }
+        }
+      }
+    },
+    "Já existe um agente com esse nome.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is already an agent with this name."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já existe um agente com esse nome."
+          }
+        }
+      }
+    },
     "Montar tabelas e planilhas": {
       "localizations": {
         "en": {
@@ -114,6 +322,86 @@
           "stringUnit": {
             "state": "translated",
             "value": "Montar tabelas e planilhas"
+          }
+        }
+      }
+    },
+    "Nenhum modelo padrão foi definido aqui, então este agente não responde. Escolha um modelo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No default model is set here, so this agent doesn't answer. Choose a model."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum modelo padrão foi definido aqui, então este agente não responde. Escolha um modelo."
+          }
+        }
+      }
+    },
+    "Não consegui carregar os modelos. O agente continua com o que tem.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I couldn't load the models. The agent keeps the one it has."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegui carregar os modelos. O agente continua com o que tem."
+          }
+        }
+      }
+    },
+    "O provedor deste agente não está conectado, então ele não responde. Escolha outro modelo ou peça a um administrador para conectar.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This agent's provider isn't connected, so it doesn't answer. Choose another model or ask an administrator to connect it."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O provedor deste agente não está conectado, então ele não responde. Escolha outro modelo ou peça a um administrador para conectar."
+          }
+        }
+      }
+    },
+    "O que você escreveu enquanto isso ficou no lugar do rascunho.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you wrote in the meantime was kept instead of the draft."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que você escreveu enquanto isso ficou no lugar do rascunho."
+          }
+        }
+      }
+    },
+    "O rascunho está demorando demais. Tente de novo daqui a pouco.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft is taking too long. Try again in a little while."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O rascunho está demorando demais. Tente de novo daqui a pouco."
           }
         }
       }
@@ -194,6 +482,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resumos"
+          }
+        }
+      }
+    },
+    "Salvar o meu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save mine"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvar o meu"
           }
         }
       }
@@ -7898,22 +8202,6 @@
         }
       }
     },
-    "Essa assinatura responde só à pessoa dona dela. As outras ficam sem resposta deste agente.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This subscription only answers the person it belongs to. Everyone else gets no answer from this agent."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Essa assinatura responde só à pessoa dona dela. As outras ficam sem resposta deste agente."
-          }
-        }
-      }
-    },
     "Ex.: responder dúvidas de clientes sobre prazos e trocas": {
       "localizations": {
         "en": {
@@ -10247,6 +10535,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "O arquivo passa de 1 GB."
+          }
+        }
+      }
+    },
+    "Um novo rascunho troca o papel e as instruções abaixo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new draft replaces the role and the instructions below."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um novo rascunho troca o papel e as instruções abaixo."
+          }
+        }
+      }
+    },
+    "Verde": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Green"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verde"
           }
         }
       }
@@ -14842,22 +15162,6 @@
         }
       }
     },
-    "Outro rascunho troca o papel e as instruções abaixo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another draft replaces the role and the instructions below."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Outro rascunho troca o papel e as instruções abaixo."
-          }
-        }
-      }
-    },
     "Padrão (%@)": {
       "localizations": {
         "en": {
@@ -15094,22 +15398,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Usam: %@"
-          }
-        }
-      }
-    },
-    "Use 2 a 32 letras minúsculas, números, - ou _.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use 2 to 32 lowercase letters, numbers, - or _."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use 2 a 32 letras minúsculas, números, - ou _."
           }
         }
       }
@@ -17648,6 +17936,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "É o que os agentes lembram da parte mais antiga da conversa. Corrigir aqui muda o que eles sabem."
+          }
+        }
+      }
+    },
+    "Índigo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indigo"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Índigo"
           }
         }
       }
