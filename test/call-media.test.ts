@@ -479,6 +479,43 @@ describe("the sound of the others in a call", () => {
     expect(unheard()).toBeFalsy();
   });
 
+  it("says so of a microphone that never sent a thing, which the browser says nothing of", async () => {
+    other("ana", () => 0);
+    line = () => null;
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("knows a live connection by its answers alone", async () => {
+    others.set("ana", {
+      getTrackPublication: () => ({
+        track: {
+          getRTCStatsReport: async () =>
+            await Promise.resolve(
+              new Map([
+                ["a", { bytesReceived: 90, type: "inbound-rtp" }],
+                [
+                  "b",
+                  {
+                    bytesReceived: 120,
+                    responsesReceived: line(),
+                    type: "candidate-pair",
+                  },
+                ],
+              ])
+            ),
+        },
+      }),
+      identity: "u:ana",
+      isMicrophoneEnabled: true,
+      isSpeaking: false,
+    });
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
   it("starts over once the browser stopped saying", async () => {
     let bytes: number | null = 90;
     other("ana", () => bytes);

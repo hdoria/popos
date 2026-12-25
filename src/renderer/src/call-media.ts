@@ -72,11 +72,11 @@ const SEATS = [
 const LOOK_MS = 2000;
 const LOOKS = 3;
 
-// Bytes so far: of someone's sound, and of all that came by the same connection,
-// where LiveKit goes on reporting on a microphone that sends nothing. No `all`:
-// LiveKit never gave this page the sound, so it says nothing of the connection.
+// What came so far: the bytes of someone's sound, and signs of life of the
+// connection it comes by, which has some even when nobody sends anything. No
+// `line`: none of the sound ever came, so nothing says what it would come by.
 interface Arrived {
-  all?: number;
+  line: number | undefined;
   sound: number;
 }
 
@@ -85,7 +85,7 @@ const arrivedOf = async (
   track: RemoteTrack | undefined
 ): Promise<Arrived | undefined> => {
   if (track === undefined) {
-    return { sound: 0 };
+    return { line: undefined, sound: 0 };
   }
   let report: RTCStatsReport | undefined;
   try {
@@ -94,19 +94,23 @@ const arrivedOf = async (
     return undefined;
   }
   let sound = 0;
-  let all: number | undefined;
+  let signs: number | undefined;
   // oxlint-disable-next-line unicorn/no-array-for-each -- the browser's own report offers no typed iterator
   report?.forEach((one: Record<string, unknown>) => {
-    if (typeof one.bytesReceived !== "number") {
-      return;
-    }
-    if (one.type === "inbound-rtp") {
-      sound += one.bytesReceived;
-    } else if (one.type === "transport") {
-      all = one.bytesReceived;
+    const { bytesReceived: bytes, responsesReceived: answers, type } = one;
+    if (type === "inbound-rtp") {
+      sound += typeof bytes === "number" ? bytes : 0;
+    } else if (type === "transport" || type === "candidate-pair") {
+      // Firefox has only the second. The answers are to the browser's own knocks,
+      // every few seconds.
+      for (const sign of [bytes, answers]) {
+        if (typeof sign === "number") {
+          signs = (signs ?? 0) + sign;
+        }
+      }
     }
   });
-  return all === undefined ? undefined : { all, sound };
+  return signs === undefined && sound > 0 ? undefined : { line: signs, sound };
 };
 
 const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
@@ -233,7 +237,7 @@ export async function openMedia(
         sound.delete(identity);
       } else if (last?.sound !== arrived.sound) {
         sound.set(identity, { ...arrived, still: 0 });
-      } else if (arrived.all === undefined || last.all !== arrived.all) {
+      } else if (arrived.line === undefined || last.line !== arrived.line) {
         sound.set(identity, { ...arrived, still: last.still + 1 });
       }
       // Nothing at all came in: it is this page's own line, long before LiveKit
