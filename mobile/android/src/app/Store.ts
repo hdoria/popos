@@ -42,6 +42,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
+import type { OwnTexts, ToolProposal } from '../core/Proposals'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { Served } from '../core/Served'
 import { Turns } from '../core/Turns'
@@ -197,6 +198,8 @@ export class Store {
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
+      this.ownWords.clear()
+      this.visit++
       this.loaded = false
       this.index=new MessageIndex()
       this.drafts.clear()
@@ -549,6 +552,7 @@ export class Store {
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
       this.s.org = snap.org
+      this.serverZone = snap.serverZone
       this.replyBook.open(snap.replies, snap.atWork)
       this.lives.clear()
       this.s.revision++
@@ -742,7 +746,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposedMemories().length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposals().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -875,34 +879,74 @@ export class Store {
     }
   }
 
-  /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */
-  proposedMemories(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.proposed(conversationId, threadId) : []
+  /** The time zone a proposed routine's times are in. */
+  serverZone: string | null = null
+
+  private get showsProposals(): boolean { return this.phase === 'live' && this.serves('decideApproval') }
+
+  /** What agents propose, waiting for this person: in a conversation, in a thread, or everywhere. */
+  proposals(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    return this.showsProposals ? this.replyBook.proposed(conversationId, threadId) : []
+  }
+
+  /** The latest one in a conversation that ended while this phone had it waiting, until it is closed. */
+  endedProposal(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.showsProposals ? this.replyBook.ended(conversationId, threadId) : null
+  }
+
+  closeProposal(id: string): void {
+    this.replyBook.close(id)
+    this.changed()
+  }
+
+  /** How the ones of the conversations read so far ended, the newest first. */
+  endedProposals(): AgentReply[] {
+    return this.showsProposals ? this.replyBook.allEnded() : []
+  }
+
+  // What this person wrote over a proposal and hasn't approved, by proposal: every card of it shows the same.
+  private readonly ownWords = new Map<string, OwnTexts>()
+  wordsOver(id: string): OwnTexts | null { return this.ownWords.get(id) ?? null }
+  writeOver(id: string, texts: OwnTexts | null): void {
+    if (texts === null) this.ownWords.delete(id)
+    else this.ownWords.set(id, texts)
+    this.changed()
   }
 
   private readonly deciding = new Turns()
+  private visit = 0 // goes up when this phone is signed out
   isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
 
   /**
-   * Approves or refuses what an agent proposed. Returns the status it ended with, 'unconfirmed' when the server
-   * took it but this phone couldn't read how it ended, or null when it was already deciding it. Throws what the server
-   * refused.
+   * Approves or refuses what an agent proposed; `texts` are the words approved in place of the agent's, as the card
+   * showed them. Returns the proposal as it ended, 'unconfirmed' when the server took it but this phone couldn't read
+   * how it ended, or null when there is nothing to say: it was already deciding it, or was signed out meanwhile. Throws
+   * what the server refused.
    */
-  async decideProposal(reply: AgentReply, approve: boolean): Promise<string | null> {
-    const id = reply.proposal?.id
-    if (id === undefined) return null
+  async decideProposal(reply: AgentReply, approve: boolean, texts: OwnTexts | null = null): Promise<ToolProposal | 'unconfirmed' | null> {
+    const p = reply.proposal
+    if (p === null || !p.decidable) return null
+    const visit = this.visit
     try {
-      return await this.deciding.run(id, async () => {
+      return await this.deciding.run(p.id, async () => {
         this.changed()
         let decided = false
         try {
-          await this.request('decideApproval', { id, decision: approve ? 'approved' : 'refused' })
+          const params: Record<string, JSON> = { id: p.id, decision: approve ? 'approved' : 'refused' }
+          if (approve && texts !== null && Object.keys(texts).length > 0) params.texts = { ...texts }
+          await this.request('decideApproval', params)
           decided = true
+        } catch (e) {
+          if (visit === this.visit) throw e
         } finally {
-          this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
-          await this.loadReplies(reply.conversationId)
+          if (visit === this.visit) {
+            if (decided) this.ownWords.delete(p.id)
+            this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
+            await this.loadReplies(reply.conversationId)
+          }
         }
-        return this.replyBook.proposal(reply.conversationId, id)?.status ?? 'unconfirmed'
+        if (visit !== this.visit) return null
+        return this.replyBook.proposal(reply.conversationId, p.id) ?? 'unconfirmed'
       })
     } finally {
       this.changed()

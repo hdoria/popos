@@ -9,6 +9,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
 vi.mock('../../app/Offline', () => ({
+  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins() { return new Set<string>() }
@@ -16,6 +17,7 @@ vi.mock('../../app/Offline', () => ({
     muted() { return [] }
     recent() { return null }
     cache() {}
+    reset() {}
   },
 }))
 vi.mock('../Link', () => ({
@@ -31,7 +33,7 @@ const proposing = (id: string, status = 'pending', more: Record<string, JSON> = 
 })
 const ids = (list: readonly AgentReply[]) => list.map((r) => r.proposal?.id)
 
-describe('a memory an agent proposes', () => {
+describe('a proposal waiting', () => {
   const book = (...list: Record<string, JSON>[]) => {
     const b = new ReplyBook()
     b.open({ available: true, paused: false })
@@ -42,11 +44,7 @@ describe('a memory an agent proposes', () => {
   test('waits with its words, the oldest first, until it is decided', () => {
     const b = book(proposing('p3', 'pending', {}, { createdAt: 3 }), proposing('p2', 'done'), proposing('p1'), proposing('p0', 'expired'))
     expect(ids(b.proposed())).toEqual(['p1', 'p3'])
-    expect(b.proposed()[0].proposal?.text).toBe('words of p1')
-  })
-
-  test('only a memory: this phone has no card for the other tools', () => {
-    expect(book(proposing('p', 'pending', {}, { tool: 'create_task' })).proposed()).toEqual([])
+    expect(b.proposed()[0].proposal?.what).toEqual({ tool: 'remember', text: 'words of p1' })
   })
 
   test('shows in its conversation, and in a thread only when it is from there', () => {
@@ -111,34 +109,34 @@ describe('deciding it from the phone', () => {
   test('one waiting when the app opens is found, without opening its conversation', async () => {
     const s = await store()
     expect(call.mock.calls.filter(([m]) => m === 'agentReplies').map(([, p]) => p)).toEqual([{ conversationId: 'c' }])
-    expect(ids(s.proposedMemories())).toEqual(['p1', 'p2'])
+    expect(ids(s.proposals())).toEqual(['p1', 'p2'])
     expect(s.waitingCount).toBe(2)
   })
 
   test('goes through decideApproval, and says how it ended', async () => {
     const s = await store()
-    const [p1, p2] = s.proposedMemories()
-    expect(await s.decideProposal(p1, true)).toBe('done')
-    expect(await s.decideProposal(p2, false)).toBe('refused')
+    const [p1, p2] = s.proposals()
+    expect(await s.decideProposal(p1, true)).toMatchObject({ status: 'done' })
+    expect(await s.decideProposal(p2, false)).toMatchObject({ status: 'refused' })
     expect(decisions()).toEqual([{ id: 'p1', decision: 'approved' }, { id: 'p2', decision: 'refused' }])
     expect(s.waitingCount).toBe(0)
   })
 
   test('one taken by the server whose outcome cannot be read says so, and does not come back', async () => {
     const s = await store()
-    const [p1] = s.proposedMemories()
+    const [p1] = s.proposals()
     const answers = call.getMockImplementation()!
     call.mockImplementation(async (method, ...rest) => {
       if (method === 'agentReplies') throw new Error('offline')
       return answers(method, ...rest)
     })
     expect(await s.decideProposal(p1, true)).toBe('unconfirmed')
-    expect(ids(s.proposedMemories())).toEqual(['p2'])
+    expect(ids(s.proposals())).toEqual(['p2'])
   })
 
   test('two quick taps decide once, and one that is refused lets go only of its own', async () => {
     const s = await store()
-    const [p1, p2] = s.proposedMemories()
+    const [p1, p2] = s.proposals()
     const waiting: { refuse: () => void }[] = []
     decide = () => new Promise((_, reject) => waiting.push({ refuse: () => reject(new Error('no')) }))
     const first = s.decideProposal(p1, true)
@@ -150,8 +148,63 @@ describe('deciding it from the phone', () => {
     expect([s.isDeciding(p1), s.isDeciding(p2)]).toEqual([false, true])
     expect(await s.decideProposal(p2, true)).toBeNull()
     expect(decisions()).toHaveLength(2)
-    expect(ids(s.proposedMemories())).toEqual(['p1', 'p2'])
+    expect(ids(s.proposals())).toEqual(['p1', 'p2'])
     waiting[1].refuse()
     await expect(second).rejects.toThrow()
+  })
+
+  test('own words go with an approval only, and only when there are any', async () => {
+    const s = await store()
+    const [p1, p2] = s.proposals()
+    s.writeOver('p1', { title: 'Mine' })
+    expect(s.wordsOver('p1')).toEqual({ title: 'Mine' })
+    await s.decideProposal(p1, true, { title: 'Mine' })
+    expect(s.wordsOver('p1')).toBeNull()
+    await s.decideProposal(p2, false, { title: 'Mine' })
+    expect(decisions()).toEqual([{ id: 'p1', decision: 'approved', texts: { title: 'Mine' } }, { id: 'p2', decision: 'refused' }])
+  })
+
+  test('one the server no longer takes says why, keeps the words and is read again', async () => {
+    const s = await store()
+    const [p1] = s.proposals()
+    s.writeOver('p1', { title: 'Mine' })
+    decide = async () => {
+      replies = [proposing('p2'), proposing('p1', 'revoked')]
+      throw new Error('That proposal was already decided.')
+    }
+    await expect(s.decideProposal(p1, true, { title: 'Mine' })).rejects.toThrow()
+    expect(ids(s.proposals())).toEqual(['p2'])
+    expect(s.endedProposals().map((r) => r.proposal?.ending)).toEqual(['revokedKept'])
+  })
+
+  test('one this phone cannot show whole is never sent', async () => {
+    replies = [proposing('p1', 'pending', {}, { alsoTells: 'everyone' })]
+    const s = await store()
+    const [p1] = s.proposals()
+    expect(await s.decideProposal(p1, true)).toBeNull()
+    expect(decisions()).toEqual([])
+  })
+
+  test('a decision from before signing out says nothing afterwards', async () => {
+    const s = await store()
+    const [p1] = s.proposals()
+    let answer = () => {}
+    decide = () => new Promise((resolve) => { answer = () => resolve(null) })
+    const going = s.decideProposal(p1, true)
+    s.phase = 'signedOut'
+    answer()
+    expect(await going).toBeNull()
+    expect(call.mock.calls.filter(([m]) => m === 'agentReplies')).toHaveLength(1)
+  })
+
+  test('on a server that takes no decision, nothing waits', async () => {
+    const answers = call.getMockImplementation()!
+    call.mockImplementation(async (method, ...rest) => {
+      if (method !== 'snapshot') return answers(method, ...rest)
+      return Snapshot.decode({ you: 'me', postgres: { methods: ['agentReplies'], timeZone: 'America/Maceio', agents: { service: 'available' }, boardReplies: [{ conversationId: 'c', approvalUntil: 9 }] } })
+    })
+    const s = await store()
+    expect(s.proposals()).toEqual([])
+    expect(s.serverZone).toBe('America/Maceio')
   })
 })
