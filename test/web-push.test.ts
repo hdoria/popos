@@ -277,6 +277,12 @@ describe("the sending", () => {
 const SENT: Sent = { status: "sent" };
 const busy = (after: number) => says({ after, code: 429, status: "later" });
 const place = (key: string) => ({ key, service: "one" });
+// A hundred to one service.
+const fill = (line: PushQueue, name: string, attempt: Attempt): void => {
+  for (let i = 0; i < 100; i += 1) {
+    line.add({ key: `${name} ${i}`, service: name }, attempt);
+  }
+};
 // Ends only when the line stops.
 const endless: Attempt = async (signal) =>
   await new Promise((resolve) => {
@@ -409,6 +415,71 @@ describe("the waiting line", () => {
     // Its own still go, three at a time.
     await settle(10_000);
     expect(stuck).toHaveBeenCalledTimes(6);
+  });
+
+  describe("how many go to one service", () => {
+    // Answers after so long, and counts how many wait for it at once.
+    const service = (after: () => number, answer: Sent = SENT) => {
+      const seen = { most: 0, now: 0, times: 0 };
+      const attempt = async (): Promise<Sent> => {
+        seen.now += 1;
+        seen.times += 1;
+        seen.most = Math.max(seen.most, seen.now);
+        await new Promise((resolve) => {
+          setTimeout(resolve, after());
+        });
+        seen.now -= 1;
+        return answer;
+      };
+      return { attempt, seen };
+    };
+
+    it("is more once it answers soon, and still leaves room", async () => {
+      const line = new PushQueue();
+      const { attempt, seen } = service(() => 100);
+      fill(line, "up", attempt);
+      await settle();
+      // Nothing is known of it yet.
+      expect(seen.now).toBe(3);
+      await settle(500);
+      expect(seen.now).toBe(6);
+      const other = says(SENT);
+      line.add({ key: "a", service: "other" }, other);
+      await settle();
+      expect(other).toHaveBeenCalledOnce();
+      await settle(10_000);
+      expect(seen).toStrictEqual({ most: 6, now: 0, times: 100 });
+    });
+
+    it.each<[string, number, Sent]>([
+      ["answers late", 3000, SENT],
+      ["fails", 100, { code: 503, status: "later" }],
+    ])("is three while it %s", async (_, after, answer) => {
+      const line = new PushQueue();
+      const { attempt, seen } = service(() => after, answer);
+      fill(line, "down", attempt);
+      await settle(4500);
+      expect(seen.times).toBeGreaterThan(3);
+      expect(seen.most).toBe(3);
+    });
+
+    it("is three again once it stops answering, and nobody waits for it", async () => {
+      const line = new PushQueue();
+      let after = 100;
+      const { attempt, seen } = service(() => after);
+      fill(line, "up", attempt);
+      await settle(500);
+      expect(seen.now).toBe(6);
+      after = 10_000;
+      await settle(100);
+      const other = says(SENT);
+      fill(line, "other", other);
+      await settle();
+      expect(seen.now).toBe(6);
+      expect(other).toHaveBeenCalledTimes(100);
+      await settle(10_000);
+      expect(seen.now).toBe(3);
+    });
   });
 
   describe("when the service asks for time", () => {

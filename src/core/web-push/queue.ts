@@ -12,6 +12,10 @@ const AT_ONCE = 8;
 // Of those, how many to one service: one that doesn't answer leaves room for
 // the others.
 const AT_ONCE_EACH = 3;
+// One that answers soon may have more, as long as these stay free: what it has
+// on the way when it stops answering must not be all there is.
+const LEFT_FREE = 2;
+const SOON_MS = 2000;
 const MOST_TRIES = 3;
 const WAIT_MS = [5000, 30_000];
 // Past this, the ones waiting longest are let go.
@@ -49,6 +53,8 @@ interface Service {
   busy: number;
   // Those whose time came, the first in line first.
   ready: Map<string, Waiting>;
+  // It answered the last one, and soon.
+  well: boolean;
 }
 
 // What waits where nothing is left to send, for the rest of the wait asked.
@@ -114,7 +120,7 @@ export class PushQueue {
     if (known !== undefined) {
       return known;
     }
-    const service: Service = { busy: 0, ready: new Map() };
+    const service: Service = { busy: 0, ready: new Map(), well: false };
     this.#services.set(name, service);
     return service;
   }
@@ -172,11 +178,12 @@ export class PushQueue {
 
   // Of the services with room for one more, the first in line.
   #first(): string | undefined {
+    const spare = this.#sending.size < AT_ONCE - LEFT_FREE;
     let first: string | undefined;
     let soonest = Infinity;
-    for (const { busy, ready } of this.#services.values()) {
+    for (const { busy, ready, well } of this.#services.values()) {
       const [head] = ready;
-      if (head !== undefined && busy < AT_ONCE_EACH) {
+      if (head !== undefined && (busy < AT_ONCE_EACH || (well && spare))) {
         const [key, { turn = 0 }] = head;
         if (turn < soonest) {
           first = key;
@@ -188,6 +195,7 @@ export class PushQueue {
   }
 
   async #send(key: string, one: Waiting): Promise<void> {
+    const start = this.#now();
     let went: Sent | undefined;
     try {
       went = await one.attempt(this.#stopping.signal);
@@ -195,9 +203,14 @@ export class PushQueue {
       went = { status: "later" };
     }
     this.#sending.delete(key);
-    this.#service(one.service).busy -= 1;
+    const service = this.#service(one.service);
+    service.busy -= 1;
     if (this.#stopping.signal.aborted) {
       return;
+    }
+    if (went !== undefined) {
+      const soon = this.#now() - start <= SOON_MS;
+      service.well = soon && went.status !== "later";
     }
     // It came meanwhile, and was waiting for this end.
     const newer = this.#waiting.get(key);

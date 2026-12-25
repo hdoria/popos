@@ -52,7 +52,7 @@ Também apaga o registro o serviço que responde que aquele endereço não exist
 
 O envio acontece depois que a mensagem foi gravada e não segura o chat. Cada aviso tem até 3 tentativas, com 10 segundos cada, e espera o prazo que o serviço pedir, até 5 minutos. Um aviso mais novo que toma o lugar do que esperava respeita esse mesmo prazo. Depois da última tentativa o aviso se perde, e a mensagem continua por ler no app.
 
-São no máximo 8 envios ao mesmo tempo, na instalação toda, e no máximo 3 para o mesmo serviço: um que não responde atrasa os próprios avisos, não os dos outros.
+São no máximo 8 envios ao mesmo tempo, na instalação toda, e 3 para o mesmo serviço. O que responde em até 2 segundos pode ter mais, até 6, enquanto sobrarem 2 vagas para os outros; se demora ou falha, volta a 3. Assim, um serviço que para de responder atrasa os próprios avisos, não os dos outros.
 
 A fila fica na memória. Se o servidor parar, perde-se o que ainda não tinha saído. O aparelho que estiver sem rede recebe quando voltar, até 24 horas depois.
 
