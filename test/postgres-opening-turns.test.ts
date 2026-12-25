@@ -70,6 +70,7 @@ const eva: Person = {
 };
 const PEOPLE = new Map([owner, member, caio, dora, eva].map((p) => [p.id, p]));
 const MB = 1024 * 1024;
+const PAGE = "Mozilla/5.0";
 // A phone app's line: its answers go as they are, with no compression.
 const PHONE = "Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0";
 
@@ -109,6 +110,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       openings: {
         atOnce?: number;
         beatMs?: number;
+        phoneWaitMs?: number;
         room?: Partial<Room>;
         turnMs?: number;
       } = {}
@@ -168,15 +170,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         // A line as it is on the wire, every event with its name: what a
         // page's bridge hears. Its opening is asked for with `ask`.
-        line: async (who: Person) => {
+        line: async (who: Person, agent = "node") => {
           const gone = new AbortController();
           one.lines.push(gone);
           const answer = await fetch(`${base}/events`, {
-            headers: { origin: base, "x-person": who.id },
+            headers: { origin: base, "user-agent": agent, "x-person": who.id },
             signal: gone.signal,
           });
           let heard = "";
           let taken = 0;
+          let ended = false;
           const read = async (): Promise<void> => {
             try {
               for await (const part of answer.body?.pipeThrough(
@@ -191,6 +194,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             } catch {
               // Closed by the test.
             }
+            ended = true;
           };
           void read();
           await waitFor("the line's hello", () => heard.includes("\n\n"));
@@ -199,6 +203,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             ask: async (): Promise<void> => {
               await ask(id, who);
             },
+            ended: () => ended,
             heard: () => heard,
             // How much it was sent so far, in characters.
             taken: () => taken,
@@ -501,6 +506,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         second.heard().slice(after).includes("event: ping\n")
       );
       expect(second.heard().slice(after)).not.toContain("event: wait\n");
+    }, 60_000);
+
+    it("ends a phone app's line that waits too long, and keeps the place of its person", async () => {
+      const s = await server({ atOnce: 1, phoneWaitMs: 1500 });
+      await hold();
+      const first = await s.line(owner, PAGE);
+      await first.ask();
+      await reads(1);
+      const phone = await s.line(member, PHONE);
+      await phone.ask();
+      const behind = await s.line(caio, PAGE);
+      await behind.ask();
+
+      // Before the app gives up by itself: it comes back on a new line and asks again.
+      await waitFor("the end of the phone's line", () => phone.ended());
+      expect(phone.heard()).not.toContain('"id":1');
+      const back = await s.line(member, PHONE);
+      await back.ask();
+      // The one being read fails, and the turn is the phone's again, not Caio's, who asked before it came back.
+      await sql.query(`SELECT pg_cancel_backend(l.pid) ${WAITING}`);
+      await waitFor("the first line's answer", () =>
+        first.heard().includes('"id":1')
+      );
+      await reads(1);
+      await sql.query(`SELECT pg_cancel_backend(l.pid) ${WAITING}`);
+      await waitFor("the phone's answer", () =>
+        back.heard().includes('"id":1')
+      );
+      expect(behind.heard()).not.toContain('"id":1');
+      // A page is told to wait instead, however long it takes.
+      expect(behind.ended()).toBeFalsy();
     }, 60_000);
 
     it("keeps one opening for a line: the newest call takes its place, and nothing is read beside it", async () => {

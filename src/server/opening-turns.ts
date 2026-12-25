@@ -7,11 +7,15 @@
 // own in the order they came, so someone with many pages open stands in line once,
 // not once for each page.
 
+export type Give = (unused?: boolean) => void;
+
 export interface Turns {
   // Resolves when it is this person's turn, with what gives it back. Giving back
   // twice counts once. A turn kept longer than `limitMs` is given back for its
-  // holder, so work that never ends cannot stop the line.
-  take: (who: string, limitMs: number) => Promise<() => void>;
+  // holder, so work that never ends cannot stop the line. Given back `unused` by
+  // someone who left while they waited, it goes to the same person's next in line:
+  // a phone app that comes back on a new line keeps the place it had.
+  take: (who: string, limitMs: number) => Promise<Give>;
   // Whether this person has someone in line.
   waits: (who: string) => boolean;
   // What `open` looks at changed: turns it held back may start now.
@@ -64,7 +68,7 @@ export const turns = (
       start();
       await turn;
       let given = false;
-      const give = (): void => {
+      const give: Give = (unused = false) => {
         if (given) {
           return;
         }
@@ -73,11 +77,17 @@ export const turns = (
         taken -= 1;
         busy.delete(who);
         if (lines.has(who)) {
-          round.push(who);
+          if (unused) {
+            round.unshift(who);
+          } else {
+            round.push(who);
+          }
         }
         start();
       };
-      const limit = setTimeout(give, limitMs);
+      const limit = setTimeout(() => {
+        give();
+      }, limitMs);
       limit.unref();
       return give;
     },
