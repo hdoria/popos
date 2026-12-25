@@ -2,6 +2,7 @@
 // Word (mammoth), spreadsheets (exceljs, each sheet a table), CSV, plain text and Markdown;
 // a web page through Readability, so only its main content comes along. All in the core,
 // nothing leaves the computer except the fetch of the link itself.
+import type { CellValue } from 'exceljs'
 import { extname } from 'node:path'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
@@ -76,6 +77,29 @@ export function checkZip(data: Buffer): void {
   }
 }
 
+// A spreadsheet's cell as it reads in the sheet. ExcelJS gives an object for formatted text, a link, an error and a
+// formula, one inside the other at times. A formula with nothing kept reads as empty: ExcelJS doesn't say whether it
+// was never calculated or gave an empty text.
+function cellText(v: CellValue): string {
+  if (v === null || v === undefined) {
+    return ''
+  }
+  // A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC.
+  if (v instanceof Date) {
+    return v.toLocaleDateString(locale(), { timeZone: 'UTC' })
+  }
+  if (typeof v !== 'object') {
+    return String(v)
+  }
+  if ('richText' in v) {
+    return v.richText.map((r) => r.text).join('')
+  }
+  if ('error' in v) {
+    return v.error
+  }
+  return cellText('text' in v ? v.text : v.result)
+}
+
 export async function extractFile(name: string, data: Buffer): Promise<string> {
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
   const ext = extname(name).toLowerCase()
@@ -103,8 +127,8 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
     book.eachSheet((sheet) => {
       const rows: string[][] = []
       sheet.eachRow({ includeEmpty: false }, (row) => {
-        const values = (row.values as unknown[]).slice(1)
-        rows.push(values.map((v) => (v == null ? '' : typeof v === 'object' && v && 'text' in v ? String((v as { text: unknown }).text) : typeof v === 'object' && v && 'result' in v ? String((v as { result: unknown }).result) : v instanceof Date ? v.toLocaleDateString(locale()) : String(v))))
+        const values = (row.values as CellValue[]).slice(1)
+        rows.push(values.map(cellText))
       })
       if (rows.length) parts.push(`## ${sheet.name}\n\n${table(rows)}`)
     })

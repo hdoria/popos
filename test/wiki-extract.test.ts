@@ -35,6 +35,23 @@ describe('reading files and links', () => {
     await expect(extractFile('foto.heic', Buffer.from('x'))).rejects.toThrow('.heic')
   })
 
+  it('reads formatted text, links, errors, formulas and dates as the sheet shows them', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Plano')
+    const site = { richText: [{ text: 'Nosso ' }, { font: { bold: true }, text: 'site' }] }
+    const day = new Date(Date.UTC(2026, 0, 5))
+    sheet.addRow([site, { error: '#REF!' }, { formula: 'NA()', result: { error: '#N/A' } }, { formula: '1+1', result: 2 }, { formula: 'A9' }, { text: 'loja', hyperlink: 'https://exemplo.com' }, day])
+    // @ts-expect-error ExcelJS types a link's text as plain, and reads it formatted all the same.
+    sheet.getCell('A2').value = { text: site, hyperlink: 'https://exemplo.com' }
+    sheet.getCell('G2').value = { formula: 'G1', result: day }
+    sheet.getCell('G2').numFmt = 'dd/mm/yyyy'
+    const text = await extractFile('plano.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    expect(text.split('\n').filter((l) => l.startsWith('| ') && !l.includes('---'))).toStrictEqual([
+      '| Nosso site | #REF! | #N/A | 2 |  | loja | 05/01/2026 |',
+      '| Nosso site |  |  |  |  |  | 05/01/2026 |'
+    ])
+  })
+
   it('splits CSV with quotes, commas and line breaks inside', () => {
     expect(parseCsv('a,b\n"x, y","linha\nquebrada"\n')).toEqual([['a', 'b'], ['x, y', 'linha\nquebrada']])
   })
