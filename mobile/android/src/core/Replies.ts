@@ -148,10 +148,14 @@ export class ReplyBook {
     return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
   }
 
-  /** The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't. */
-  refused(conversationId: string, threadId: string | null): AgentReply | null {
+  /** The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines). */
+  over(conversationId: string, threadId: string | null, archived: (agentId: string) => boolean): AgentReply | null {
     const last = this.shown(conversationId).find((r) => !r.leadOut && !r.considering)
-    return last?.status === 'refused' && last.picked === null && (threadId === null || last.threadId === threadId) ? last : null
+    if (last === undefined || (threadId !== null && last.threadId !== threadId)) return null
+    // The server cancelled it. One nobody asked for isn't said.
+    if (last.status === 'refused') return last.picked === null ? last : null
+    if (last.status !== 'failed' || last.reason === null || last.reason === 'revoked') return null
+    return this.attempts(conversationId, threadId, archived).includes(last) ? null : last
   }
 
   /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */

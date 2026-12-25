@@ -131,13 +131,29 @@ struct RepliesTests {
     @Test("one the server cancelled is said, with nothing to try, unless nobody asked for it")
     func refused() throws {
         let b = book(try reply("r2", "refused", #""reason":"revoked","threadId":"t""#, request: "m2"), try reply("r1", "failed"))
-        #expect(b.refused("c", thread: nil)?.id == "r2")
-        #expect(b.refused("c", thread: "t")?.id == "r2")
-        #expect(b.refused("c", thread: "u") == nil)
+        #expect(b.over("c", thread: nil, archived: none)?.id == "r2")
+        #expect(b.over("c", thread: "t", archived: none)?.id == "r2")
+        #expect(b.over("c", thread: "u", archived: none) == nil)
         #expect(b.attempts("c", thread: nil, archived: none).isEmpty)
-        #expect(book(try reply("r1", "refused", #""picked":"lead""#)).refused("c", thread: nil) == nil)
-        #expect(book(try reply("r2", "done"), try reply("r1", "refused")).refused("c", thread: nil) == nil)
-        #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).refused("c", thread: nil)?.id == "r1")
+        #expect(book(try reply("r1", "refused", #""picked":"lead""#)).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r2", "done"), try reply("r1", "refused")).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "refused")).over("c", thread: nil, archived: none)?.id == "r1")
+    }
+
+    @Test("one that failed and takes no other go is still said: access changed, or its agent was archived")
+    func over() throws {
+        let late = #""reason":"timeout""#
+        let shut = book(try reply("r1", "failed", late + #","attemptUnavailable":true"#))
+        #expect(shut.attempts("c", thread: nil, archived: none).isEmpty)
+        #expect(shut.over("c", thread: nil, archived: none)?.id == "r1")
+        let put = book(try reply("r1", "failed", late))
+        #expect(put.over("c", thread: nil, archived: none) == nil)
+        #expect(put.attempts("c", thread: nil, archived: { _ in true }).isEmpty)
+        #expect(put.over("c", thread: nil, archived: { _ in true })?.id == "r1")
+        // The choice held that agent, and there may be others to choose: it still has its go.
+        #expect(book(try reply("r1", "failed", late + #","picked":"choosing""#)).over("c", thread: nil, archived: { _ in true }) == nil)
+        #expect(book(try reply("r1", "failed", #""reason":"revoked""#)).over("c", thread: nil, archived: none) == nil)
+        #expect(book(try reply("r1", "cancelled", #""attemptUnavailable":true"#)).over("c", thread: nil, archived: none) == nil)
     }
 
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")

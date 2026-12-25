@@ -144,10 +144,13 @@ public struct ReplyBook: Sendable {
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
     }
 
-    /// The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't.
-    public func refused(_ conversationId: String, thread: String?) -> AgentReply? {
-        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }) else { return nil }
-        return last.status == "refused" && last.picked == nil && (thread == nil || last.threadId == thread) ? last : nil
+    /// The latest one, when it ended badly and there is nothing to try: only said, by the page's rule (PostgresAgents.tsx ReplyLines).
+    public func over(_ conversationId: String, thread: String?, archived: (String) -> Bool) -> AgentReply? {
+        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }), thread == nil || last.threadId == thread else { return nil }
+        // The server cancelled it. One nobody asked for isn't said.
+        if last.status == "refused" { return last.picked == nil ? last : nil }
+        guard last.status == "failed", let reason = last.reason, reason != "revoked" else { return nil }
+        return attempts(conversationId, thread: thread, archived: archived).contains { $0.id == last.id } ? nil : last
     }
 
     /// The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more.

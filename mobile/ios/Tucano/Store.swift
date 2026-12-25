@@ -613,9 +613,9 @@ final class Store {
             .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
     }
 
-    /// The server cancelled it: there is nothing to try.
-    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
-        phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+    /// Ended badly, with nothing to try.
+    func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
+        phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.
