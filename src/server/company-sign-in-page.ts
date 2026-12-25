@@ -1,26 +1,46 @@
 // What someone reads on their way through the company's sign-in (docs/adr/0014)
 // when it doesn't end in the app: the same card as the sign-in page's, without
-// script. Nothing here says whether an account exists or is suspended.
+// script. Nothing here says whether an account exists or is suspended, or whom
+// an invite is for.
 import { L } from "../shared/lang";
 import type { Lang } from "../shared/lang";
+import type { InviteInfo } from "../shared/types";
 import type { PageBrand } from "./brand";
 import { esc } from "./people";
-import { signInCard } from "./sign-in-page";
+import {
+  invitedText,
+  newcomerFields,
+  signInCard,
+  wrongNote,
+} from "./sign-in-page";
 
 export type CompanyAnswer =
   | { account?: string; person: string; proof: string; said: "confirm" }
   | { account?: string; said: "linked" }
+  // Someone new, with the invite their account may accept. `about`, `name`: what
+  // they typed, or what the provider calls them.
+  | {
+      about?: string;
+      account?: string;
+      error?: string;
+      info: InviteInfo;
+      name?: string;
+      proof: string;
+      said: "join";
+    }
   | {
       said:
         | "again"
         | "denied"
         | "elsewhere"
+        | "gone"
         | "later"
         | "limited"
         | "off"
         | "setup"
         | "stranger"
-        | "taken";
+        | "taken"
+        | "uninvited";
     };
 
 type Said = CompanyAnswer["said"];
@@ -30,6 +50,8 @@ export const STATUS: Record<Said, number> = {
   confirm: 200,
   denied: 403,
   elsewhere: 403,
+  gone: 410,
+  join: 200,
   later: 503,
   limited: 429,
   linked: 200,
@@ -37,6 +59,7 @@ export const STATUS: Record<Said, number> = {
   setup: 502,
   stranger: 403,
   taken: 409,
+  uninvited: 403,
 };
 
 const TITLES: Record<Said, () => string> = {
@@ -44,6 +67,8 @@ const TITLES: Record<Said, () => string> = {
   confirm: () => L("server.companySignIn.confirmTitle"),
   denied: () => L("server.companySignIn.deniedTitle"),
   elsewhere: () => L("server.companySignIn.elsewhereTitle"),
+  gone: () => L("shared.invite.deadTitle"),
+  join: () => L("shared.signIn.joinTitle"),
   later: () => L("server.companySignIn.laterTitle"),
   limited: () => L("server.companySignIn.limitedTitle"),
   linked: () => L("server.companySignIn.linkedTitle"),
@@ -51,21 +76,29 @@ const TITLES: Record<Said, () => string> = {
   setup: () => L("server.companySignIn.setupTitle"),
   stranger: () => L("server.companySignIn.strangerTitle"),
   taken: () => L("server.companySignIn.takenTitle"),
+  uninvited: () => L("server.companySignIn.uninvitedTitle"),
 };
 
 const REFUSALS = {
   again: () => L("server.companySignIn.again"),
   denied: () => L("server.companySignIn.denied"),
   elsewhere: () => L("server.companySignIn.elsewhere"),
+  gone: () => L("shared.invite.deadText"),
   later: () => L("server.companySignIn.later"),
   limited: () => L("server.companySignIn.limited"),
   off: () => L("server.companySignIn.off"),
   setup: () => L("server.companySignIn.setup"),
   stranger: () => L("server.companySignIn.stranger"),
   taken: () => L("server.companySignIn.taken"),
+  uninvited: () => L("server.companySignIn.uninvited"),
 };
 
-function textOf(answer: CompanyAnswer): string {
+type Joining = Extract<CompanyAnswer, { said: "join" }>;
+
+function textOf(answer: CompanyAnswer, product: string): string {
+  if (answer.said === "join") {
+    return invitedText(answer.info, product);
+  }
   if (answer.said === "confirm") {
     const { account, person } = answer;
     return account === undefined
@@ -88,6 +121,23 @@ const hidden = (name: string, value: string): string =>
 const yes = (lang: Lang, proof: string): string =>
   `<form class="main" method="post" action="./link">${hidden("lang", lang)}${hidden("proof", proof)}<button class="go" type="submit">${esc(L("server.companySignIn.link"))}</button></form>`;
 
+// Someone new sees which account will open theirs from now on, before it does.
+function join(lang: Lang, answer: Joining): string {
+  const { account, proof } = answer;
+  const whose =
+    account === undefined
+      ? L("server.companySignIn.joinUnnamed")
+      : L("server.companySignIn.join", { account });
+  return `<p>${esc(whose)}</p>${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
+}
+
+function formOf(lang: Lang, answer: CompanyAnswer): string {
+  if (answer.said === "confirm") {
+    return yes(lang, answer.proof);
+  }
+  return answer.said === "join" ? join(lang, answer) : "";
+}
+
 // `home`: the way to the app from this page's address. The caller renders it
 // inside inLang(lang).
 export function companyPage(
@@ -95,16 +145,17 @@ export function companyPage(
   answer: CompanyAnswer
 ): string {
   const title = TITLES[answer.said]();
+  const form = formOf(o.lang, answer);
   const leave =
-    answer.said === "confirm"
-      ? L("server.companySignIn.notNow")
-      : L("server.connectors.back", { app: o.brand.name });
+    form === ""
+      ? L("server.connectors.back", { app: o.brand.name })
+      : L("server.companySignIn.notNow");
   return signInCard({
     brand: o.brand,
-    inner: `${answer.said === "confirm" ? yes(o.lang, answer.proof) : ""}<div class="more"><a class="link" href="${esc(o.home)}">${esc(leave)}</a></div>`,
+    inner: `${form}<div class="more"><a class="link" href="${esc(o.home)}">${esc(leave)}</a></div>`,
     lang: o.lang,
     tab: `${title} · ${o.brand.name}`,
-    text: textOf(answer),
+    text: textOf(answer, o.brand.name),
     title,
   });
 }
