@@ -66,8 +66,9 @@ const member = person(FIXTURE.member, "Bia", "member");
 const other = person("person-other", "Caio", "member");
 const leaver = person("person-leaver", "Davi", "member");
 const newcomer = person("person-newcomer", "Eva", "member");
+const mover = person("person-mover", "Gil", "member");
 const PEOPLE = new Map(
-  [owner, member, other, leaver, newcomer].map((p) => [p.id, p])
+  [owner, member, other, leaver, newcomer, mover].map((p) => [p.id, p])
 );
 
 const TEXT = "# Monday\n\nWe **agreed** on pears.";
@@ -374,7 +375,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       alpha = first;
       sql = new Pool(connection(alpha, "admin"));
       sql.on("error", () => {});
-      for (const one of [other, leaver, newcomer]) {
+      for (const one of [other, leaver, newcomer, mover]) {
         await sql.query(
           "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 1)",
           [one.id, one.name]
@@ -497,11 +498,94 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const asks = await d.folder(`Policies ${serial}`, { asks: true });
       d.steps.push(document(asks.name, { name: "Rules.txt" }));
       const waits = cardOf(await d.say(page, dm));
+      // Said before they approve it and after, and of no other folder.
+      expect(card).not.toHaveProperty("waits");
+      expect(waits).toMatchObject({ waits: true });
       await decide(page, waits.id);
+      await expect(cardIn(page, dm, waits.id)).resolves.toMatchObject({
+        status: "done",
+        waits: true,
+      });
       const { docs } = await treeOf(boss);
       expect(docs.find((one) => one.folderId === asks.id)).toMatchObject({
         name: "Rules.txt",
         status: "review",
+      });
+      // Nor to whoever approves what waits there: theirs is official at once.
+      const own = await boss.call<string>("openDm", { agentId: d.agent.id });
+      d.steps.push(document(asks.name, { name: "Mine.txt" }));
+      const theirs = cardOf(await d.say(boss, own));
+      expect(theirs.folder).toBe(asks.name);
+      expect(theirs).not.toHaveProperty("waits");
+    }, 90_000);
+
+    it("tells the agent no name with something hidden in it, and proposes in no folder whose card would be another's", async () => {
+      const d = await setup();
+      const { dm, minutes, page } = d;
+      const lost = L("shared.toolApprovals.documentFolder");
+      const sly = await d.folder(`New\u200B rule ${serial}`);
+      await d.say(page, dm);
+      const told = JSON.stringify(d.sent[0]?.tools);
+      expect(told).toContain(minutes.name);
+      expect(told).not.toContain(`rule ${serial}`);
+      expect(told).toContain("There are others");
+      // It is still theirs to use, by the path as they copy it.
+      d.steps.push(document(sly.name));
+      expect(cardOf(await d.say(page, dm)).folderId).toBe(sly.id);
+
+      // With what nobody sees in its name, a joiner or a control among them, and with a name written as a path.
+      const nested = await d.folder("Weekly", { parentId: minutes.id });
+      const twins: [name: string, twin: string, reads: boolean][] = [
+        [`Plans ${serial}`, `Plans ${serial}\u200B`, true],
+        [`Notes ${serial}`, `Notes\u200D ${serial}`, true],
+        // One the agent doesn't read is on the card's side only.
+        [`Lists ${serial}`, `Lists ${serial}\u0085`, false],
+        [`${minutes.name}/Weekly`, `${minutes.name} › Weekly`, true],
+      ];
+      for (const [name, twin, reads] of twins) {
+        const made = name.includes("/") ? nested : await d.folder(name);
+        d.steps.push(document(name));
+        expect(cardOf(await d.say(page, dm)).folderId).toBe(made.id);
+        expect(JSON.stringify(d.sent.at(-1)?.tools)).toContain(name);
+        await d.folder(twin, { reads });
+        for (const one of [name, twin]) {
+          d.steps.push(document(one));
+          await expect(d.say(page, dm)).resolves.toBeUndefined();
+          await expect(said(dm)).resolves.toBe(lost);
+        }
+        // Nor is the agent told a path it would be refused.
+        expect(JSON.stringify(d.sent.at(-1)?.tools)).not.toContain(name);
+      }
+    }, 90_000);
+
+    it("names none of two folders the agent reads by one path, and takes the whole path of each", async () => {
+      const d = await setup();
+      const { dm, minutes, page } = d;
+      const inside: DocFolder[] = [];
+      for (const name of ["North", "South"]) {
+        const above = await d.folder(`${name} ${serial}`, { reads: false });
+        const one = await d.folder("Weekly", { parentId: above.id });
+        await d.change(one, {
+          access: d.accessOf({ [member.id]: "edit" }, true),
+        });
+        inside.push(one);
+      }
+      d.steps.push(document("Weekly"));
+      await expect(d.say(page, dm)).resolves.toBeUndefined();
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.documentFolder")
+      );
+      const told = JSON.stringify(d.sent[0]?.tools);
+      expect(told).toContain(minutes.name);
+      expect(told).not.toContain("Weekly");
+      expect(told).toContain("There are others");
+      // Even when the agent has no other: it still takes the path.
+      await d.change(minutes, { access: d.accessOf({}, false) });
+      d.steps.push(document(`South ${serial}/Weekly`));
+      const card = cardOf(await d.say(page, dm));
+      expect(card).toMatchObject({
+        folder: `South ${serial} › Weekly`,
+        folderId: inside[1]?.id,
       });
     }, 90_000);
 
@@ -817,6 +901,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       d.steps.push(loses(inWords(`In ${kept.name}, yes`)));
       await d.say(page, dm);
       await expect(said(dm)).resolves.toBe(`In ${kept.name}, yes`);
+      // Nor the name of the last one they had.
+      await back();
+      await change(kept, { access: d.accessOf({}, true) });
+      d.steps.push(loses(inWords(`In ${minutes.name}, yes`)));
+      await d.say(page, dm);
+      expect(d.steps).toStrictEqual([]);
+      // Nothing after the one before.
+      await expect(said(dm)).resolves.toBe(`In ${kept.name}, yes`);
+    }, 90_000);
+
+    it("publishes no proposal once the last folder went between the call and the message", async () => {
+      const d = await setup();
+      const { change, dm, minutes, page } = d;
+      const c = await sql.connect();
+      try {
+        // Its call is still read, but its message waits for the turn of the conversation.
+        d.steps.push(async (request) => {
+          await c.query("BEGIN");
+          await c.query("SELECT 1 FROM conversations WHERE id = $1 FOR SHARE", [
+            dm,
+          ]);
+          return await document(minutes.name)(request);
+        });
+        const saying = d.say(page, dm);
+        await waitFor("the message waits", async () => {
+          const { rowCount } = await sql.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%conversations%'"
+          );
+          return rowCount === 1;
+        });
+        await change(minutes, { access: d.accessOf({}, true) });
+        await c.query("COMMIT");
+        await expect(saying).resolves.toBeUndefined();
+      } finally {
+        c.release();
+      }
+      expect(d.steps).toStrictEqual([]);
+      await expect(said(dm)).resolves.toBe("");
+      const { rows } = await sql.query(
+        "SELECT 1 FROM tool_approvals WHERE agent_id = $1",
+        [d.agent.id]
+      );
+      expect(rows).toStrictEqual([]);
     }, 90_000);
 
     it("saves nothing where there is no room, and leaves the documents as they were", async () => {
@@ -988,6 +1115,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     }, 90_000);
 
+    it("opens no web page in an answer that was told the names of folders", async () => {
+      const d = await setup();
+      const { agent, boss, dm, minutes, page } = d;
+      const text = "Sum up https://example.com/plans";
+      // The agent is given the web while it answers, and its call looks nothing up: it gets another round.
+      const given: Step = async (request) => {
+        await boss.call("updateAgent", { id: agent.id, web: true });
+        return await calling(["docs_search", {}])(request);
+      };
+      const rounds = async (): Promise<ReplyRequest[]> => {
+        d.sent.length = 0;
+        d.steps.push(given);
+        await d.say(page, dm, { text });
+        expect(d.sent).toHaveLength(2);
+        expect(offeredIn(d.sent[0])).not.toContain("web_read");
+        await boss.call("updateAgent", { id: agent.id, web: false });
+        return d.sent;
+      };
+      const [named, after] = await rounds();
+      expect(JSON.stringify(named?.tools)).toContain(minutes.name);
+      expect(offeredIn(after)).not.toContain("web_read");
+      // Told of none, it opens the page.
+      await d.change(minutes, { access: d.accessOf({}, true) });
+      const [, free] = await rounds();
+      expect(offeredIn(free)).toContain("web_read");
+    }, 90_000);
+
     it("has a personal folder for somebody who never opened the documents", async () => {
       const d = await setup([], newcomer);
       const { dm, page } = d;
@@ -1091,6 +1245,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(saved()).resolves.toStrictEqual([
         { folder: d.minutes.id, name: "Monday.md" },
       ]);
+    }, 90_000);
+
+    it("forgets what the person was proposed in a channel, which stays", async () => {
+      const d = await setup([], mover);
+      const { agent, boss, minutes, page } = d;
+      const room = await boss.call<string>("createChannel", {
+        agentIds: [agent.id],
+        name: `move-${serial}`,
+        people: [mover.id],
+      });
+      const ask = { text: `@${agent.handle} write it down` };
+      d.steps.push(document(minutes.name), document(minutes.name));
+      await decide(page, cardOf(await d.say(page, room, ask)).id);
+      const waits = cardOf(await d.say(page, room, ask));
+      await expect(status(waits.id)).resolves.toBe("pending");
+      const staff = new PostgresAdministration(d.pool);
+      await staff.removePerson(owner.id, mover.id);
+      await staff.purgePerson(owner.id, mover.id);
+      const { rows } = await sql.query<{ here: boolean; left: number }>(
+        `SELECT EXISTS (SELECT FROM conversations WHERE id = $1) AS here,
+           (SELECT count(*)::int FROM tool_approvals WHERE requested_by = $2) AS left`,
+        [room, mover.id]
+      );
+      expect(rows).toStrictEqual([{ here: true, left: 0 }]);
+      await expect(saved()).resolves.toHaveLength(1);
     }, 90_000);
   }
 );

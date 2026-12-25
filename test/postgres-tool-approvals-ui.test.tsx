@@ -305,6 +305,7 @@ describe('a proposal over the field on PostgreSQL', () => {
     expect(paperCard()?.querySelector('[role="region"]')?.textContent).toBe(paper.content)
     expect(paperCard()?.textContent).toContain(folder)
     expect(paperCard()?.textContent).toContain(L('ui.toolApprovals.documentReaders'))
+    expect(paperCard()?.textContent).not.toContain(L('ui.toolApprovals.documentWaits'))
     expect(paperCard()?.querySelectorAll('button')).toHaveLength(2)
 
     show({ folder: undefined, folderId: undefined })
@@ -329,6 +330,31 @@ describe('a proposal over the field on PostgreSQL', () => {
     // Saved in a folder they no longer see: there is nothing to open.
     show({ folder: undefined, folderId: undefined, state: 'approved', status: 'done' })
     expect(paperCard()?.querySelector('.approval__decided')?.textContent).toBe(L('ui.toolApprovals.documentDone'))
+  })
+
+  it('says of a document that its folder asks for approval, before they decide and once it is there', async () => {
+    const paper: ToolProposalView = { content: 'Pears', createdAt: 1, expiresAt: 2, folder: 'Rules', folderId: 'f1', id: 'p6', name: 'Monday.md', state: 'pending', status: 'pending', tool: 'create_document', waits: true }
+    const show = (more: Partial<typeof paper>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...paper, ...more })], type: 'agent_replies' })
+      })
+    }
+    const ended = (): string | null | undefined => paperCard()?.querySelector('.approval__decided')?.textContent
+    stored = [reply(paper)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'docs'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const waits = L('ui.toolApprovals.documentWaits')
+    expect(paperCard()?.textContent).toContain(waits)
+    show({ state: 'approved', status: 'done' })
+    expect(ended()).toBe(`${L('ui.toolApprovals.documentDoneWaits')} ${L('ui.toolApprovals.openFolder')}`)
+    show({ state: 'approved', status: 'refused' })
+    expect(ended()).toBe(L('ui.toolApprovals.pageRefused'))
+    expect(paperCard()?.textContent).not.toContain(waits)
   })
 
   it('shows what a change takes out of a page and what it puts there, and that a page changed since stays', async () => {

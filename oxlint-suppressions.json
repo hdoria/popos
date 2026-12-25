@@ -11219,9 +11219,6 @@
     "curly": {
       "count": 6
     },
-    "import/consistent-type-specifier-style": {
-      "count": 5
-    },
     "typescript/no-non-null-assertion": {
       "count": 1
     },

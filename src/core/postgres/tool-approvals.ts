@@ -41,7 +41,8 @@ import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { ServiceAction } from '../../shared/agent-service-tools'
 import { approvedWith, editableOf } from '../../shared/proposal-edits'
-import { momentOf, outcomeLine, type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, TOOL_NAMES, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
+import { momentOf, NO_PLACES, outcomeLine, proposalView, TOOL_LIMITS, TOOL_NAMES } from '../../shared/tool-approvals'
+import type { Places, Proposal, ProposalStatus, ToolLimits, ToolName, ToolProposalView } from '../../shared/tool-approvals'
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
@@ -56,6 +57,7 @@ import { makeChannel } from './channels'
 import { conversationAt } from './chat'
 import type { ChatDelivery } from './chat'
 import { DocumentProposals, foldersShown, PLACE_CHANGED, placesFor } from './document-proposals'
+import type { ShownFolder } from './document-proposals'
 import { drizzleOn } from './drizzle'
 import { namesRead } from './history'
 import { Refusal } from './refusal'
@@ -68,21 +70,21 @@ import { PAGE_CHANGED, WikiProposals } from './wiki-proposals'
 // The tools a call to the AI service may carry for this person now: none they couldn't run. A routine is theirs in their
 // own conversation with the agent. Everyone writes in the wiki, and an agent only proposes to if it reads it. `places`:
 // the folders a document may go in (placesFor).
-export async function offeredTools(c: PoolClient, { agent, conversation, person }: Pick<Asked, 'agent' | 'conversation' | 'person'>, places: readonly string[]): Promise<ToolName[]> {
+export async function offeredTools(c: PoolClient, { agent, conversation, person }: Pick<Asked, 'agent' | 'conversation' | 'person'>, { others, paths }: Places): Promise<ToolName[]> {
   const makesChannels = (await permissionsIn(c, person.id)).includes('create_channels')
   return [
     ...(makesChannels ? (['create_channel'] as const) : []),
     'create_task',
     ...(conversation.kind === 'dm' ? (['create_routine'] as const) : []),
     ...(agent.wiki === 'read' ? (['create_wiki_page', 'edit_wiki_page'] as const) : []),
-    ...(places.length > 0 ? (['create_document'] as const) : []),
+    ...(others || paths.length > 0 ? (['create_document'] as const) : []),
     'remember'
   ]
 }
 
 // Whether what it proposes may still be offered to whoever asked, where they did. The folders are only read for a document.
 export const stillOffered = async (c: PoolClient, a: Asked, tool: ToolName, personal: boolean): Promise<boolean> =>
-  (await offeredTools(c, a, tool === 'create_document' ? await placesFor(c, a, personal) : [])).includes(tool)
+  (await offeredTools(c, a, tool === 'create_document' ? await placesFor(c, a, personal) : NO_PLACES)).includes(tool)
 
 // How a proposal the screen's own rule refused ends: a wiki page that changed since the agent read it says so, and so does
 // a folder that isn't the one the card showed.
@@ -119,7 +121,7 @@ export async function proposalsOn(c: PoolClient, personId: string, conversationI
 }
 
 // The folders these proposals of theirs name, by id, as they see them now.
-export const foldersOf = async (c: PoolClient, personId: string, rows: readonly Pick<Row, 'args'>[]): Promise<ReadonlyMap<string, string>> =>
+export const foldersOf = async (c: PoolClient, personId: string, rows: readonly Pick<Row, 'args'>[]): Promise<ReadonlyMap<string, ShownFolder>> =>
   await foldersShown(c, personId, rows.flatMap(({ args }) => ('folder' in args ? args.folder : [])))
 
 // What became of what these messages of the agent proposed to whoever asks now, a service's calls apart, by message:
@@ -172,14 +174,14 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
 // Ended by its time alone, and still with the words its card shows.
 const lapsed = ({ args, status }: Row): boolean => status === 'expired' && Object.keys(args).length > 0
 
-// `folders`: the paths of the folders whoever reads it sees (foldersOf). Without it, no folder is named.
-export const proposalOfRow = (r: Row, now: number, folders?: ReadonlyMap<string, string>): ToolProposalView => {
+// `folders`: the folders whoever reads it sees (foldersOf). Without it, no folder is named.
+export const proposalOfRow = (r: Row, now: number, folders?: ReadonlyMap<string, ShownFolder>): ToolProposalView => {
   const proposal = proposalIn(r)
   const view = proposalView({ ...proposal, id: r.id, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
   if (proposal.tool === 'create_document' && view.tool === proposal.tool) {
     const { folder: folderId } = proposal.args
     const folder = folders?.get(folderId)
-    return folder === undefined ? view : { ...view, folder, folderId }
+    return folder === undefined ? view : { ...view, folder: folder.path, folderId, ...(folder.waits ? { waits: true } : {}) }
   }
   const editable = view.status === 'pending' ? editableOf(proposal) : undefined
   return editable ? { ...view, editable } : view
@@ -352,7 +354,7 @@ export class ToolApprovals {
   // `texts`: the words they approve in place of the agent's, as their card showed them. Any the server would keep
   // another way: refused, still waiting.
   async decide(actorId: string, id: string, decision: 'approved' | 'refused', now = Date.now(), texts?: unknown): Promise<ToolProposalView> {
-    let folders: ReadonlyMap<string, string> | undefined
+    let folders: ReadonlyMap<string, ShownFolder> | undefined
     const decided = async (c: PoolClient): Promise<Decided> => {
       await shareAdministration(c)
       const db = drizzleOn(c)

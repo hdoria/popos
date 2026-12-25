@@ -13,7 +13,7 @@ export function ProposedDocument({
 }: {
   proposal: DocumentView;
 }): ReactNode {
-  const { content, folder, name, status } = proposal;
+  const { content, folder, name, status, waits } = proposal;
   const pending = status === "pending";
   return (
     <>
@@ -34,6 +34,9 @@ export function ProposedDocument({
         label={L("ui.toolApprovals.documentWords")}
         text={content}
       />
+      {pending && waits === true && (
+        <p className="approval__why">{L("ui.toolApprovals.documentWaits")}</p>
+      )}
       {pending && (
         <p className="approval__why">{L("ui.toolApprovals.documentReaders")}</p>
       )}

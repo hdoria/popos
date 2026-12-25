@@ -98,6 +98,10 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
 
 const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
+// How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
+const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
+  proposal.tool === 'create_document' && proposal.waits === true && ended === 'done' ? 'ui.toolApprovals.documentDoneWaits' : KEYS[proposal.tool][ended]
+
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
   const { byAgent, due, notes, title } = proposal
@@ -445,7 +449,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
-        {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
+        {ended && L(endKey(proposal, ended) ?? status.key)}
         {ended === 'done' && <WhereItWent proposal={proposal} />}
       </div>
     </div>

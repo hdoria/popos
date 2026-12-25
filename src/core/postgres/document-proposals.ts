@@ -15,18 +15,19 @@ import {
   displayKey,
   docKind,
   folderDisplayPath,
-  folderPathWithin,
   resolveDocFolder,
   shownName,
 } from "../../shared/docs";
 import type { DocumentRefusal } from "../../shared/document-refusals";
 import { L } from "../../shared/lang";
-import type { DocumentProposal } from "../../shared/tool-approvals";
+import { NO_PLACES, withoutHidden } from "../../shared/tool-approvals";
+import type { DocumentProposal, Places } from "../../shared/tool-approvals";
 import type { Asked } from "./agent-access";
 import { readableFolders } from "./agent-knowledge";
 import { presentPerson } from "./agents";
 import { loadWorld, may, seen, viewersOf } from "./document-access";
 import type { World } from "./document-access";
+import { asksApproval, decides } from "./document-approvals";
 import { keepPersonalRoot, lockDocs, PostgresDocuments } from "./documents";
 import { cleanFileName, sha256 } from "./documents-rules";
 import { drizzleOn } from "./drizzle";
@@ -55,31 +56,77 @@ async function openTo(
   return ids.size > 0 ? { ids, readable, world } : undefined;
 }
 
-// The paths the agent is told, as docs_list would show them. Two folders it reads by the same path are left out, since
-// that path names neither. Somebody who never opened Documentos has their personal folder made here, as the screen would.
+// What is drawn as nothing or as an empty place, besides what withoutHidden takes out: a name may have it.
+const BLANKS = /[\p{Cc}\p{Cn}\p{Co}\uFFFC\u{1D159}]/gu;
+// A path without what nobody sees in it.
+const inSight = (path: string): string =>
+  withoutHidden(path).replaceAll(BLANKS, "");
+// The marks that emoji and some scripts need, which nobody sees elsewhere.
+const JOINERS = /\u200C|\u200D|\uFE0E|\uFE0F/gu;
+// A path as somebody sees it: two that look alike are one here.
+const drawn = (path: string): string =>
+  displayKey(inSight(path).replaceAll(JOINERS, "")).replaceAll(/\s+/gu, " ");
+
+// The path of a folder on the card of whoever sees these ones.
+function cardPath(w: World, id: string, sees: ReadonlySet<string>): string {
+  const names: string[] = [];
+  let at = w.rows.get(id);
+  while (at !== undefined && sees.has(at.id)) {
+    names.unshift(shownName(at.name));
+    at = w.rows.get(at.parentId ?? "");
+  }
+  return names.join(" › ");
+}
+
+// The folders whose card would read the same as another's to this person: approving one, they could take it for the other.
+function alikeOnCards(w: World): ReadonlySet<string> {
+  const sees = seen(w);
+  const first = new Map<string, string>();
+  const alike = new Set<string>();
+  for (const id of sees) {
+    const path = drawn(cardPath(w, id, sees));
+    const other = first.get(path);
+    if (other === undefined) {
+      first.set(path, id);
+    } else {
+      alike.add(other).add(id);
+    }
+  }
+  return alike;
+}
+
+// The paths the agent is told, as docs_list would show them. Two folders it reads by paths that look alike are left out,
+// since that path names neither, and so are one with something in its name that nobody sees and one that whoever asked
+// couldn't tell from another on the card. Somebody who never opened Documentos has their personal folder made here, as
+// the screen would.
 export async function placesFor(
   c: PoolClient,
   a: Asked,
   personal: boolean
-): Promise<string[]> {
+): Promise<Places> {
   if (personal && a.conversation.kind === "dm") {
     await keepPersonalRoot(drizzleOn(c), a.person.id, Date.now());
   }
   const open = await openTo(c, a, personal);
   if (open === undefined) {
-    return [];
+    return NO_PLACES;
   }
   const { ids, readable, world } = open;
   const named = new Map<string, { id: string; path: string }[]>();
   for (const id of readable) {
     const path = folderDisplayPath(world.folders, id, readable);
-    const key = displayKey(path);
+    const key = drawn(path);
     named.set(key, [...(named.get(key) ?? []), { id, path }]);
   }
-  return [...named.values()]
+  const alike = alikeOnCards(world);
+  const paths = [...named.values()]
     .flatMap((same) => (same.length === 1 ? same : []))
-    .flatMap(({ id, path }) => (ids.has(id) ? path : []))
+    .filter(
+      ({ id, path }) => ids.has(id) && !alike.has(id) && inSight(path) === path
+    )
+    .map(({ path }) => path)
     .toSorted((x, y) => x.localeCompare(y));
+  return { others: paths.length < ids.size, paths };
 }
 
 const namesIn = (paths: Iterable<string>): string[] =>
@@ -100,7 +147,8 @@ export async function namesLost(
   if (named.length === 0) {
     return false;
   }
-  const now = new Set(namesIn(await placesFor(c, a, personal)));
+  const { paths } = await placesFor(c, a, personal);
+  const now = new Set(namesIn(paths));
   return named.some((name) => !now.has(name));
 }
 
@@ -127,12 +175,18 @@ function fileName(name: string): string | undefined {
   return kept === "" ? undefined : shownName(kept);
 }
 
-// The paths of these folders, by id, as this person reads them now. One they don't see, or that is gone, has none.
+// waits: what this person saves there waits for an administrator.
+export interface ShownFolder {
+  path: string;
+  waits: boolean;
+}
+
+// These folders, by id, as this person reads them now. One they don't see, or that is gone, isn't there.
 export async function foldersShown(
   c: PoolClient,
   personId: string,
   ids: readonly string[]
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, ShownFolder>> {
   const person = ids.length > 0 ? await presentPerson(c, personId) : undefined;
   if (person === undefined) {
     return new Map();
@@ -144,7 +198,10 @@ export async function foldersShown(
       .filter((id) => sees.has(id))
       .map((id) => [
         id,
-        folderPathWithin(w.folders, id, sees).map(shownName).join(" › "),
+        {
+          path: cardPath(w, id, sees),
+          waits: asksApproval(w, id) && !decides(w, id),
+        },
       ])
   );
 }
@@ -170,7 +227,11 @@ export class DocumentProposals extends PostgresDocuments {
     const by = (paths: Set<string>) =>
       resolveDocFolder(p.args.folder, ids, world.folders, paths);
     const found = by(readable) ?? by(seen(world));
-    if (found === undefined || found === "ambiguous") {
+    if (
+      found === undefined ||
+      found === "ambiguous" ||
+      alikeOnCards(world).has(found.id)
+    ) {
       return "folder";
     }
     const wanted = fileName(p.args.name);

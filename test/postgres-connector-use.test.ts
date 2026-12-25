@@ -1462,7 +1462,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
     }, 60_000);
 
-    it("reads nothing in a round that names the folders a document may go in", async () => {
+    it("names no folder in an answer that may read a service, and reads none in one that was told them", async () => {
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
@@ -1479,19 +1479,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         parentId: null,
         rule: "",
       });
-      await expect(d.ask([read({ q: FOLDER })])).resolves.toMatchObject({
-        status: "failed",
-      });
-      expect(s.sent[0]).toContain(FOLDER);
+      await d.ask([list("find"), read(), say("Read")]);
+      expect(s.sent).toHaveLength(3);
       expect(s.sent[0]).toContain('"create_document"');
-      expect(s.sent[0]).not.toContain('"service_read"');
-      expect(fake.calls).toStrictEqual([]);
+      expect(s.sent[0]).toContain('"service_read"');
+      expect(s.sent.join("\n")).not.toContain(FOLDER);
+      expect(fake.calls).toHaveLength(1);
+      // The agent still proposes there, with the path as they wrote it.
+      const paper = { folder: FOLDER, name: "Monday", text: "Pears" };
+      await expect(
+        d.ask([calling("create_document", paper)])
+      ).resolves.toMatchObject({ proposal: { folder: FOLDER } });
 
-      // Once it looked the tools up, no folder is named and the service can be read.
+      // Without a service the names go. One it is given meanwhile isn't read: the agent may repeat them.
+      await s.connectors.remove(owner, d.id);
       s.sent.length = 0;
-      await d.ask([list("find"), say("Read")]);
-      expect(s.sent[1]).toContain('"service_read"');
-      expect(s.sent[1]).not.toContain(FOLDER);
+      fake.calls.length = 0;
+      await d.ask([
+        async (body) => {
+          await d.grant("write", await connects(s, fake, "Late"));
+          return await calling("docs_search", {})(body);
+        },
+        read({ q: FOLDER }),
+      ]);
+      expect(s.sent[0]).toContain(FOLDER);
+      expect(s.sent[1]).toContain('"service_propose"');
+      expect(s.sent[1]).not.toContain('"service_read"');
+      expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
     it("reads a service or a web page in one answer, never both", async () => {
