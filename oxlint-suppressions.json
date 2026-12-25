@@ -2014,11 +2014,8 @@
     "typescript/no-unsafe-assignment": {
       "count": 3
     },
-    "typescript/no-unsafe-call": {
-      "count": 1
-    },
     "typescript/no-unsafe-member-access": {
-      "count": 7
+      "count": 5
     },
     "typescript/no-unsafe-return": {
       "count": 1
