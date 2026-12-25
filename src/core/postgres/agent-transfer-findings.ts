@@ -64,7 +64,7 @@ const TOKEN = String.raw`(?<![\p{L}\p{N}])${OUTSIDE}(?:token|\p{L}{0,20}secret|c
 // A label with no sign after it, or one that means other things ("pass", "PIN"),
 // counts only when what follows looks like a password. "Chave" and "token" head
 // lists of anything, so there it has to look like a code.
-const SURE = String.raw`(?<![\p{L}\p{N}])(?:(?:${PLAIN}|${ENGLISH})${ENDS}|(?<!\p{L}-)${OUTSIDE}(?:pass|pin)(?![\p{L}\p{N}_]))`;
+const SURE = String.raw`(?<![\p{L}\p{N}])(?:(?:${PLAIN}|${ENGLISH})${ENDS}|(?<!\p{L}-)${OUTSIDE}(?:pass|pins?)(?![\p{L}\p{N}_]))`;
 const NAMES = String.raw`(?:${SURE}|${KEY}${ENDS}|${TOKEN})`;
 // What it opens, which the warning shows: "do banco (loja 2)", "_DO_BANCO". Only
 // plain names, since a sentence may say the password before the sign, or before the
@@ -121,7 +121,7 @@ const KEYED =
 // The name of more than one password, with nothing else beside it: each item of the
 // list under it holds one.
 const SEVERAL =
-  /^[\s>#*+_`\d.)-]{0,12}(?:(?:[ao]s|the|las|your|our)\s)?(?:senhas|contrase[ñn]as|palavras[ -]passe|mots de passe|parolalar|ş[iİ]freler|\p{L}{0,20}(?:passwords|passwds|passphrases|passcodes|pwds)|pins)(?![\p{L}\p{N}_-])(?!\s(?:e|y|and|ve|ou|or|o|&)\s)/iu;
+  /^[\s>#*+_`\d.)-]{0,12}(?:(?:[ao]s|the|las|your|our)\s)?(?:senhas|contrase[ñn]as|palavras[ -]passe|mots de passe|parolalar|ş[iİ]freler|\p{L}{0,20}(?:passwords|passwds|passphrases|passcodes|pwds)|pin[sj])(?![\p{L}\p{N}_-])(?!\s(?:e|y|and|ve|ou|or|o|&)\s)/iu;
 // The name of one password, or "Credenciais:": of the list under it, only the items at
 // its start that are a value and nothing else are passwords.
 const SINGLE = new RegExp(
@@ -214,7 +214,7 @@ const WIDE = new RegExp(
 );
 // "PIN_atual", "DB_PASS_atual": such a name may also be a rate or a count.
 const PART =
-  /^\s*[*_`]{0,3}(?:[\p{L}\p{N}]{1,20}_){0,3}(?:pass|pin)_[\p{L}\p{N}_]{1,40}[*_`]{0,3}\s*[:=]?[*_`]{0,3}\s*$/iu;
+  /^\s*[*_`]{0,3}(?:[\p{L}\p{N}]{1,20}_){0,3}(?:pass|pins?)_[\p{L}\p{N}_]{1,40}[*_`]{0,3}\s*[:=]?[*_`]{0,3}\s*$/iu;
 const FAR = new RegExp(AFAR, "iu");
 const BAR = /(?<!\\)\|/u;
 const RULE = /^[\s|:-]+$/u;
@@ -282,7 +282,7 @@ const ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
 // Most lines have none of these, and nothing above reads them: a long text of short
 // lines would hold the server.
 const LABELED =
-  /senha|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass|pwd|token|secret|credenc|credent|auth|api[ _-]?key|(?<!\p{L})pin(?!\p{L})/iu;
+  /senha|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass|pwd|token|secret|credenc|credent|auth|api[ _-]?key|(?<!\p{L})pins?(?!\p{L})/iu;
 const REACHED =
   /hook|office|discord|telegram|googleapis|(?:sig|signature|pass|pin)=|•@/iu;
 
@@ -377,15 +377,29 @@ const cover = (text: string, spots: number[], pattern: RegExp): string => {
   return out + text.slice(at);
 };
 
+// "Pins" are a board's or a package's too: they are codes only where a number as long as
+// one comes after. Elsewhere they wait as "pinj", which is a word like any other.
+const PINS = /(?<=(?<![\p{L}\p{N}])pin)s(?![\p{L}\p{N}])/giu;
+const WORDS = /(?<=(?<![\p{L}\p{N}])pin)j(?![\p{L}\p{N}])/giu;
+
+const asWord = (end: string): string => (end === "S" ? "J" : "j");
+
+const pinsOf = (shown: string): string =>
+  shown.replaceAll(WORDS, (end) => (end === "J" ? "S" : "s"));
+
+// Beside a label, "PINs" with no sign may be part of what it says.
+const isLabeled = (text: string): boolean =>
+  LABELED.test(text.replaceAll(PINS, asWord));
+
 // A few words more than FEW, which only a column of nothing but passwords has.
 const PHRASE = /^\S{2,64}(?:\s\S{1,64}){4,5}(?<![.:?])$/u;
 
 const isPhrase = (text: string): boolean =>
-  PHRASE.test(text) && !SAYS.test(text) && !LABELED.test(text);
+  PHRASE.test(text) && !SAYS.test(text) && !isLabeled(text);
 
 const looksGiven = (text: string, sure: boolean): boolean =>
   CODE.test(text) ||
-  (sure && FEW.test(text) && !SAYS.test(text) && !LABELED.test(text));
+  (sure && FEW.test(text) && !SAYS.test(text) && !isLabeled(text));
 
 // Whether a label names a password and nothing else, with no word before it.
 const isSure = ({ groups }: RegExpExecArray): boolean =>
@@ -1297,6 +1311,41 @@ const aboveOf = (
 const afterEmpty = (under: Under | null, first: boolean): Under | null =>
   under?.loose === true && !first ? null : under;
 
+const LONG = /^.*(?<![\p{L}\p{N}])\d{4}/u;
+const UNSAID = /^[^:=|]{0,60}(?:[:=][*_`]{0,3}\s*)?(?:\||$)/u;
+
+// Whether the line, or the cell, says nothing of them yet, and names no password before
+// them, as "Senha dos PINs" does: what they are is below.
+const isUnsaid = (line: string, at: number): boolean => {
+  const before = line.slice(Math.max(0, at - 80), at - "pin".length);
+  return (
+    UNSAID.test(line.slice(at + 1, at + 80)) &&
+    !hasLabel(before.split("|").at(-1) ?? "")
+  );
+};
+
+// The lines with the "pins" that are no codes as words, read from the last one up.
+const withoutPins = (lines: string[]): string[] => {
+  let below = false;
+  let ended = false;
+  return lines
+    .toReversed()
+    .map((line) => {
+      if (line.trim() === "") {
+        ended = true;
+        return line;
+      }
+      const upTo = LONG.exec(line)?.[0].length ?? 0;
+      const read = line.replaceAll(PINS, (found, at: number) =>
+        at < upTo || (below && isUnsaid(line, at)) ? found : asWord(found)
+      );
+      below = upTo > 0 || (below && !ended);
+      ended = false;
+      return read;
+    })
+    .toReversed();
+};
+
 // What a line gives: how it is listed, if it holds a password, and what is left of it
 // to look for other things in.
 interface Told {
@@ -1359,7 +1408,10 @@ const masked = (text: string): Masked => {
   const count: Record<Rank, number> = { 0: 0, 1: 0, 2: 0 };
   const said: string[] = [];
   const sure: string[] = [];
-  const lines = text.split(LINE);
+  const plain = text.split(LINE);
+  const waits = /pins/iu.test(text) && !/pinj/iu.test(text);
+  const lines = waits ? withoutPins(plain) : plain;
+  const asWritten = (read: string): string => (waits ? pinsOf(read) : read);
   let more = false;
   let head: Announced | null = null;
   let under: Under | null = null;
@@ -1407,7 +1459,7 @@ const masked = (text: string): Masked => {
         ? toldBelow(line, above, under)
         : toldBy(line, written);
     if (told.shown !== null) {
-      keep(clip(told.shown), told.rank);
+      keep(clip(asWritten(told.shown)), told.rank);
     }
     said.push(told.said);
     sure.push(told.sure);
@@ -1418,7 +1470,12 @@ const masked = (text: string): Masked => {
       head = opened.first;
     }
   }
-  return { more, said: said.join("\n"), secrets, sure: sure.join("\n") };
+  return {
+    more,
+    said: asWritten(said.join("\n")),
+    secrets,
+    sure: asWritten(sure.join("\n")),
+  };
 };
 
 const numbers = (text: string): string[] =>

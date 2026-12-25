@@ -1316,6 +1316,67 @@ describe("what to look at before sharing", () => {
   });
 
   it.each([
+    ["PINs: 4821", "PINs: ••••"],
+    ["os PINS: 4821", "os PINS: ••••"],
+    ["PINs do cofre (loja 2): 4821, 9921", "PINs do cofre (loja 2): ••••"],
+    ["PINs:\n- 4821\n- 11912345678", "PINs: ••••"],
+    ["PINs:\n- a confirmar\n- Cofre: 11912345678", "PINs: ••••"],
+    ["PINs:\n\nCofre: 4821\nPortão: 11912345678", "PINs: ••••"],
+    ["## PINs\n- 4821\n- 11912345678", "## PINs ••••"],
+    ["| PINs | 4821 |", "| PINs | •••• |"],
+    ["| PINs | Loja |\n|---|---|\n| 4821 | Centro |", "| •••• | Centro |"],
+    ["| Senha | PINs |\n|---|---|\n| tucano9 | 4821 |", "| •••• | •••• |"],
+    ["| Senha | PINs_loja |\n|---|---|\n| tucano9 | 4821 |", "| •••• | •••• |"],
+  ])("hides the codes after more than one PIN, in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    "pins: 13",
+    "The board has 40 pins: 5V, GND and GPIO4",
+    "Pins:\n- GPIO4\n- GPIO17\n\nMade in 2024",
+    "The board has 40 pins: 5V and GND\n- made in 2024",
+    "| Pins | Function |\n|---|---|\n| 1-4 | 5V |",
+    "const pins: Record<string, string> = {}",
+    "pins:\n  react: 19.0.1",
+    "It pins the version: 1.2.3",
+    "Since 2024, chat pins: 3 at most",
+  ])("takes no pins of a board or a package for codes, in %j", (text) => {
+    expect(kinds(text)).toStrictEqual([]);
+  });
+
+  it("shows the pins of a line as they were written", () => {
+    expect(kinds("40 pins, 8 PINS, senha: tucano")).toStrictEqual([
+      ["secret", "40 pins, 8 PINS, senha: ••••"],
+    ]);
+    for (const link of [
+      "https://example.com/pins",
+      "https://pinj.example.com",
+    ]) {
+      expect(kinds(`40 pins, ${link}`)).toStrictEqual([["link", link]]);
+    }
+    expect(kinds("Fale com Pins.", ["Pins"])).toStrictEqual([
+      ["person", "Pins"],
+    ]);
+  });
+
+  it("still hides a password that has the word in it", () => {
+    for (const text of [
+      "Senha - PINs do cofre 11912345678",
+      "| Senha | Loja e PINs 11912345678 |",
+      "| Senha |\n|---|\n| azul e PINs da loja 11912345678 |",
+      "Pins, senha:\n- tucano\n- vendas@example.com",
+      "Senha dos PINs:\n- tucano\n- 11912345678",
+      "## Senha dos PINs\n- Cofre: 11912345678",
+      "**Password for the PINs**\n- Safe: 4821",
+    ]) {
+      expect(kinds(text)).toStrictEqual([
+        ["secret", expect.stringMatching(/^[^\d]*••••(?: \|)?$/u)],
+      ]);
+    }
+  });
+
+  it.each([
     ["Senha:\n- 11987654321\n- tucano@example.com", "Senha: ••••"],
     ["Credenciais:\n- bia\n\n- 11 91234-5678", "Credenciais: ••••"],
     [
@@ -1988,6 +2049,18 @@ describe("what to look at before sharing", () => {
     () => {
       const half = AGENT_FILE.text / 2;
       const text = `${filled("pin: x9 ").slice(0, half)}\n${" ".repeat(half)}a`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
+    },
+    SLOW
+  );
+
+  it(
+    "answers fast to very many pins over the number that tells what they are",
+    () => {
+      const text = `${filled("pins ")}\n4821`;
       const reading = taken(() => {
         findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
       }, 1);
