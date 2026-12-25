@@ -37,6 +37,8 @@ export interface BuiltServer {
   start: (settings: Record<string, string>) => Promise<void>;
   // The code it ended with. Undefined: it was not running.
   stop: () => Promise<number | null | undefined>;
+  // Another signal while it stops.
+  signal: () => void;
   url: string;
 }
 
@@ -93,6 +95,7 @@ export async function builtServer(name: string): Promise<BuiltServer> {
 
   let printed = "";
   let running: ChildProcess | undefined;
+  let last: ChildProcess | undefined;
   const keep = (text: string): void => {
     printed += text;
   };
@@ -123,6 +126,9 @@ export async function builtServer(name: string): Promise<BuiltServer> {
         timeout: 60_000,
       }),
     log: () => printed,
+    signal: () => {
+      last?.kill("SIGTERM");
+    },
     start: async (settings) => {
       const from = printed.length;
       const child = spawn(process.execPath, [BUILT], {
@@ -130,6 +136,7 @@ export async function builtServer(name: string): Promise<BuiltServer> {
         stdio: ["ignore", "pipe", "pipe"],
       });
       running = child;
+      last = child;
       for (const stream of [child.stdout, child.stderr]) {
         stream.setEncoding("utf-8").on("data", keep);
       }

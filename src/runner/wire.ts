@@ -65,6 +65,13 @@ export interface Next {
   jobs: Job[];
 }
 
+// What a link says each time it asks. hold: as it last heard it. An answer lost
+// on its way leaves it with an old one, and nobody else can tell.
+export interface Question {
+  boxes: BoxState[];
+  hold: string[];
+}
+
 // unsafe: every box it could use reaches something it shouldn't.
 export type JobProblem = BoxProblem | "unsafe";
 
@@ -108,11 +115,14 @@ const stateOf = (v: unknown): BoxState | undefined => {
     : undefined;
 };
 
-// Undefined: not what a link says of its boxes.
-export function boxStates(v: unknown): BoxState[] | undefined {
-  const states = isRecord(v) ? listOf(v.boxes, stateOf) : undefined;
-  return states !== undefined && states.length <= WIRE.boxes
-    ? states
+const envOf = (v: unknown): string | undefined => (isWireId(v) ? v : undefined);
+
+// Undefined: not a question of a link.
+export function questionOf(v: unknown): Question | undefined {
+  const boxes = isRecord(v) ? listOf(v.boxes, stateOf) : undefined;
+  const hold = isRecord(v) ? listOf(v.hold, envOf) : undefined;
+  return boxes !== undefined && hold !== undefined && boxes.length <= WIRE.boxes
+    ? { boxes, hold }
     : undefined;
 }
 
@@ -133,7 +143,7 @@ export function nextOf(v: unknown): Next | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
-  const hold = listOf(v.hold, (env) => (isWireId(env) ? env : undefined));
+  const hold = listOf(v.hold, envOf);
   return hold !== undefined && Array.isArray(v.jobs)
     ? { hold, jobs: v.jobs.flatMap((job) => jobOf(job) ?? []) }
     : undefined;
