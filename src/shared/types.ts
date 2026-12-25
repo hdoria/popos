@@ -771,6 +771,8 @@ export interface Message {
   failed?: true
   // PostgreSQL, on an agent's message: it is a question it asked, open or not.
   asked?: true
+  // PostgreSQL, on a routine's request: its run found nothing new, and ended without a message (routine-news.ts).
+  noNews?: true
   version?: { n: number; of: number } // edited after an agent answered: the version shown (and read by the agents), of how many
   threadArchivedAt?: number // on the message that started a thread: set aside, one line in the conversation until something new is said in it
 }

@@ -55,6 +55,22 @@ Nobody looks at what a run reads or sends, and it repeats, so give an agent that
 
 The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
 
+## A run with nothing new
+
+A routine that looks at something every hour mostly finds nothing. Each run is told to answer only "Nothing new." then, in the server's language, and an answer that is only that ends the run without a message. Nobody who follows the routine gets a notice or an unread marker. The request says "Nothing new." under it, for everyone who reads it, at once and when they open the conversation later. The routines page shows the same for that run.
+
+The mark says that the run ended with nothing new, and not what it read, where, or for whom.
+
+Anything more than the phrase is an answer and is posted as any other. These never end quietly:
+
+- **A run that failed**, ran out of time or came back empty leaves its [note](#dispatch-and-recovery).
+- **A run that didn't get what it asked a connected service for.** The agent is told to say what it could not check. If it answers only the phrase all the same, the phrase is posted.
+- **A new attempt or a continuation** at a routine's answer. Whoever asked for it waits for an answer.
+
+A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there.
+
+The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
+
 ## Its place among the answers
 
 A run that looks things up can take 5 minutes, and more when it waits for its turn at a [subscription](postgres-agents.md#subscriptions). Meanwhile, runs never keep a message to an agent from being taken:

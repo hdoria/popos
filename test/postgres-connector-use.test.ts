@@ -2113,6 +2113,51 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    it("says nothing new only when the service answered what the run asked it for", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const quiet = say("Nothing new.");
+      const runs = [read(), quiet];
+
+      fake.answers[READ.name] = () => text("No pears");
+      await expect(run(runs)).resolves.toMatchObject({
+        status: "done",
+        text: null,
+      });
+      // Down, or saying it couldn't: the phrase alone doesn't hide it.
+      const refused = {
+        content: [{ text: "No", type: "text" }],
+        isError: true,
+      };
+      const refusing = () => refused;
+      for (const answer of [down, refusing]) {
+        fake.answers[READ.name] = answer;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run(runs)).resolves.toMatchObject({
+          status: "done",
+          text: "Nothing new.",
+        });
+      }
+      // It asked again and got it.
+      let tries = 0;
+      fake.answers[READ.name] = () => {
+        tries += 1;
+        return tries === 1 ? refusing() : text("No pears");
+      };
+      await expect(
+        run([read(), read({ q: "pears" }), quiet])
+      ).resolves.toMatchObject({ status: "done", text: null });
+      // One that worked doesn't make up for another that didn't.
+      await expect(
+        run([read(), read(PEAR, "Tracker", "nowhere"), quiet])
+      ).resolves.toMatchObject({ status: "done", text: "Nothing new." });
+    }, 60_000);
+
     it("says in the history that a routine was what the server kept from a service", async () => {
       const fake = await service();
       const held = new EventTarget();
