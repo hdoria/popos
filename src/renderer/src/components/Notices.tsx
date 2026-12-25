@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { L, locale } from '../../../shared/lang'
-import type { Agent, Artifact, Conversation, Message } from '../../../shared/types'
+import type { ToolProposalView } from '../../../shared/tool-approvals'
+import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../../shared/types'
 import { dayLabel, midnight } from '../approval-history'
 import { plainText } from '../plain'
 import { serves } from '../served'
@@ -28,6 +29,20 @@ function goTo(s: State, id: string | undefined, message?: string, thread?: strin
   if (thread) openThread(thread, message)
 }
 
+// What an agent asks to do on PostgreSQL, in its own words: the channel, the to-do, the page, or the service's call.
+const proposed = (p: ToolProposalView): string => {
+  if (p.tool === 'create_channel') {
+    return `#${p.channelName}`
+  }
+  if (p.tool === 'service_propose') {
+    return `${p.call} (${p.service})`
+  }
+  if (p.tool === 'remember') {
+    return p.text
+  }
+  return p.tool === 'create_routine' ? p.name : p.title
+}
+
 export function waitingRows(s: State): Waiting[] {
   const threadOf = (c: string, m: string): string | undefined => s.messages[c]?.find((x) => x.id === m)?.threadId
   return [
@@ -38,6 +53,16 @@ export function waitingRows(s: State): Waiting[] {
       what: L('ui.notices.waitsForYourApproval'),
       text: `${(a.why || a.tool).replace(/\.$/, '')} (${a.connectorName})`,
       open: () => goTo(s, a.conversationId, a.messageId, threadOf(a.conversationId, a.messageId))
+    })),
+    ...(s.inbox.toolProposals ?? []).map(({ proposal, agentId, conversationId }) => ({
+      key: `p-${proposal.id}`,
+      at: proposal.createdAt,
+      agent: agentById(s, agentId),
+      what: L('ui.notices.waitsForYourApproval'),
+      text: proposed(proposal),
+      open: () => {
+        goTo(s, conversationId)
+      }
     })),
     ...s.inbox.questions.map((q) => ({
       key: `q-${q.id}`,
@@ -50,22 +75,25 @@ export function waitingRows(s: State): Waiting[] {
   ].sort((a, b) => b.at - a.at)
 }
 
-const stateOf = (m: Message): News['state'] => (m.run!.status === 'working' ? 'working' : FAILED.includes(m.run!.status) ? 'failed' : 'done')
-const timeOf = (m: Message): number => (m.run!.status === 'working' ? m.at : (m.run!.endedAt ?? m.at))
+// On PostgreSQL a message carries no run: it is only written once the answer is ready, so it is done.
+const statusOf = (m: Message): RunStatus => m.run?.status ?? 'done'
+const stateOf = (m: Message): News['state'] => (statusOf(m) === 'working' ? 'working' : FAILED.includes(statusOf(m)) ? 'failed' : 'done')
+const timeOf = (m: Message): number => (statusOf(m) === 'working' ? m.at : (m.run?.endedAt ?? m.at))
 // Written first, without being asked (src/core/reach.ts), to whoever is looking: not a reply.
 const forMe = (s: State, m: Message): boolean => !!m.run?.reach && (!m.run.by || m.run.by === s.you)
-const didSomething = (m: Message): boolean => m.author.kind === 'agent' && !!m.run && !WAITS.includes(m.run.status)
+// A question still open is over the list, with what waits.
+const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !s.inbox.questions.some((q) => q.id === m.id)
 // `seen`: when the list was last open. New is what came after it in a conversation still unread, so a reply
 // read as it arrived isn't announced again.
-const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && m.run!.status !== 'working' && timeOf(m) > seen
+const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && statusOf(m) !== 'working' && timeOf(m) > seen
 // Asked at every change of the store, a reply being typed included: only the unread conversations are looked at.
-export const hasNews = (s: State, seen: number): boolean => s.conversations.some((c) => !c.archived && !!c.unread && !!s.messages[c.id]?.some((m) => didSomething(m) && isFresh(c, m, seen)))
+export const hasNews = (s: State, seen: number): boolean => s.conversations.some((c) => !c.archived && !!c.unread && !!s.messages[c.id]?.some((m) => didSomething(s, m) && isFresh(c, m, seen)))
 
 // What the agents did in the conversations at hand, the newest `limit` of it, and whether there is more.
 export function newsRows(s: State, seen: number, limit: number): { rows: News[]; more: boolean } {
   const all: { c: Conversation; m: Message }[] = []
-  for (const c of s.conversations) if (!c.archived) for (const m of s.messages[c.id] ?? []) if (didSomething(m)) all.push({ c, m })
-  const working = (m: Message): number => Number(m.run!.status === 'working')
+  for (const c of s.conversations) if (!c.archived) for (const m of s.messages[c.id] ?? []) if (didSomething(s, m)) all.push({ c, m })
+  const working = (m: Message): number => Number(statusOf(m) === 'working')
   all.sort((a, b) => working(b.m) - working(a.m) || timeOf(b.m) - timeOf(a.m))
   const files = new Map<string, Artifact[]>()
   for (const a of s.artifacts) files.set(a.messageId, [...(files.get(a.messageId) ?? []), a])
@@ -90,8 +118,8 @@ export function newsRows(s: State, seen: number, limit: number): { rows: News[];
 }
 
 const textOf = (m: Message, state: News['state']): string => {
-  const step = m.run!.steps.at(-1)
-  const said = state === 'working' ? step?.what || step?.label || m.text : state === 'failed' ? m.run!.error || m.text : m.text || step?.label
+  const step = m.run?.steps.at(-1)
+  const said = state === 'working' ? step?.what || step?.label || m.text : state === 'failed' ? m.run?.error || m.text : m.text || step?.label
   return plainText((said ?? '').replace(/^\|.*$/gm, '')).slice(0, 200)
 }
 
@@ -201,7 +229,7 @@ export function NoticesButton(): ReactNode {
   useEffect(() => void (open && used('notices_open')), [open])
   // Never opened: what was said before now is no news.
   const [seen, setSeen] = useState(() => Number(readSession('notices')) || Date.now())
-  const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length)
+  const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0))
   const fresh = useStore((s) => hasNews(s, seen))
   useEffect(() => {
     const show = (): void => setOpen(true)
