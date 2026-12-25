@@ -8,6 +8,11 @@ export interface ReplyAccess {
 
 export type Attempt = 'retry' | 'continue'
 
+/** The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES). */
+const LASTING = new Set([
+  'not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit',
+])
+
 /** A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking again goes by its id, not the message's. */
 export class AgentReply {
   private constructor(
@@ -39,6 +44,11 @@ export class AgentReply {
 
   get going(): boolean {
     return !this.leadOut && (this.status === 'pending' || this.status === 'running')
+  }
+
+  /** Nothing the person does in the conversation helps: someone has to see to the AI service. */
+  get lasting(): boolean {
+    return this.reason !== null && LASTING.has(this.reason)
   }
 
   /** What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt). */

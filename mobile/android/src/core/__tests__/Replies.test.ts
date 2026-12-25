@@ -140,6 +140,13 @@ describe('RepliesTests', () => {
     expect(book(reply('r1', 'cancelled', { attemptUnavailable: true })).over('c', null, none)).toBeNull()
   })
 
+  test('a failure someone has to see to is told from one that passes', () => {
+    for (const reason of ['not-configured', 'rejected', 'provider-unavailable', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit']) {
+      expect(reply('r', 'failed', { reason }).lasting).toBe(true)
+    }
+    for (const reason of ['timeout', 'empty', 'interrupted', 'something-new', null]) expect(reply('r', 'failed', { reason }).lasting).toBe(false)
+  })
+
   test('one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so', () => {
     const open = reply('r1', 'failed')
     const b = book(open)

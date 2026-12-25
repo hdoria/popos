@@ -31,6 +31,7 @@ function endedText(store: Store, reply: AgentReply, over: boolean): string {
   if (reply.status === 'refused') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
+  if (reply.choosing && reply.lasting) return t('%@ não conseguiu responder.', t('A IA que escolhe quem responde'));
   if (reply.choosing && over) return t('Não deu para escolher quem responde. Marque um agente com @.');
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
 }

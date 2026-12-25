@@ -156,6 +156,15 @@ struct RepliesTests {
         #expect(book(try reply("r1", "cancelled", #""attemptUnavailable":true"#)).over("c", thread: nil, archived: none) == nil)
     }
 
+    @Test("a failure someone has to see to is told from one that passes")
+    func lasting() throws {
+        for reason in ["not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit"] {
+            #expect(try reply("r", "failed", #""reason":"\#(reason)""#).lasting)
+        }
+        for reason in ["timeout", "empty", "interrupted", "something-new"] { #expect(try !reply("r", "failed", #""reason":"\#(reason)""#).lasting) }
+        #expect(try !reply("r", "failed").lasting)
+    }
+
     @Test("one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so")
     func gone() throws {
         let open = try reply("r1", "failed")

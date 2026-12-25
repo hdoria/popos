@@ -55,6 +55,13 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var choosing: Bool { picked == "choosing" }
     public var going: Bool { !leadOut && (status == "pending" || status == "running") }
 
+    /// The failures that stay until someone sees to the AI service (src/shared/agents.ts LASTING_FAILURES).
+    private static let lastingReasons: Set = [
+        "not-configured", "rejected", "provider-unavailable", "signed-out", "plan-limit", "program-missing", "account-managed", "account-private", "spending-limit",
+    ]
+    /// Nothing the person does in the conversation helps: someone has to see to the AI service.
+    public var lasting: Bool { reason.map(Self.lastingReasons.contains) ?? false }
+
     /// What the server takes on it now that it ended, by the page's rule (ReplyRows.tsx canAttempt).
     public var attempt: Attempt? {
         if unavailable { return nil }
