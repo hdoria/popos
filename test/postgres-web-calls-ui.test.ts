@@ -1,0 +1,549 @@
+// Calls as people use them, on the built server in Chromium with its fake camera
+// and microphone, over a real LiveKit (docs/postgres-calls.md): calling someone,
+// who answers or doesn't; a channel's call and its card; losing the channel in
+// the middle; the page coming back by itself after a restart; a second tab; and
+// the chat when the media goes. Needs `npm run build`, Chromium, Docker and
+// LiveKit: runs only with POSTGRES_PROOF=1. CALLS_SHOTS: a folder for
+// screenshots, if wanted.
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+
+import { chromium } from "playwright";
+import type { Browser, Locator, Page as Tab } from "playwright";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { hashSecret } from "../src/core/people-rules";
+import { builtServer, builtServerReady } from "./helpers/built-server";
+import type { BuiltServer } from "./helpers/built-server";
+import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
+import { withoutFirstSetup } from "./helpers/first-setup";
+import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
+import type { Voice } from "./helpers/livekit";
+import { openPage, waitFor } from "./helpers/postgres-page";
+
+declare global {
+  interface Window {
+    // How long a device takes to open, and each track one ever gave.
+    devicesMs: number;
+    tracks: MediaStreamTrack[];
+  }
+}
+
+interface Someone {
+  errors: string[];
+  id: string;
+  key: string;
+  tab: Tab;
+}
+
+const SHOTS = process.env.CALLS_SHOTS;
+
+let livekit: LiveKit;
+let voice: Voice;
+let server: BuiltServer;
+let browser: Browser;
+let ana: Someone;
+let bia: Someone;
+let pair = "";
+
+const shot = async ({ tab }: Someone, name: string): Promise<void> => {
+  if (SHOTS !== undefined) {
+    // What is arriving on screen has arrived.
+    await wait(500);
+    await tab.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  }
+};
+
+const settings = () => ({
+  TUCANO_LIVEKIT_URL: livekit.url,
+  TUCANO_VOICE_TOKEN: voice.token,
+  TUCANO_VOICE_URL: voice.url,
+});
+
+const at = (id: string): string => `${server.url}/#/c/${id}`;
+
+async function person(id: string, width: number): Promise<Someone> {
+  const key = `p_${randomBytes(32).toString("base64url")}`;
+  await server.admin.query(
+    "INSERT INTO person_keys (hash, person_id, created_at) VALUES ($1, $2, $3)",
+    [hashSecret(key), id, Date.now()]
+  );
+  const context = await browser.newContext({
+    locale: "pt-BR",
+    permissions: ["camera", "microphone"],
+    serviceWorkers: "block",
+    viewport: { height: 800, width },
+  });
+  await context.addCookies([
+    { httpOnly: true, name: "tucano", url: server.url, value: key },
+  ]);
+  await watchLines(context);
+  await context.addInitScript(() => {
+    window.tracks = [];
+    window.devicesMs = 0;
+    const ask = navigator.mediaDevices.getUserMedia.bind(
+      navigator.mediaDevices
+    );
+    navigator.mediaDevices.getUserMedia = async (what) => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, window.devicesMs);
+      });
+      const stream = await ask(what);
+      window.tracks.push(...stream.getTracks());
+      return stream;
+    };
+  });
+  const tab = await context.newPage();
+  const errors: string[] = [];
+  tab.on("pageerror", (error) => errors.push(error.message));
+  await tab.goto(server.url);
+  return { errors, id, key, tab };
+}
+
+// Asks the server as this person, as a page of theirs would.
+const ask = async <T>(
+  { key }: Someone,
+  method: string,
+  params: unknown
+): Promise<T> => {
+  const page = await openPage(server.url, { cookie: `tucano=${key}` });
+  try {
+    return await page.call<T>(method, params);
+  } finally {
+    page.close();
+  }
+};
+
+const channel = async (name: string): Promise<string> =>
+  await ask<string>(ana, "createChannel", { name, people: [ana.id, bia.id] });
+
+// Bytes of sound that have reached this page, over every line it had.
+const heard = async ({ tab }: Someone): Promise<number> =>
+  await tab.evaluate(async () => {
+    const reports = await Promise.all(
+      window.lines.map(async (line) => await line.getStats())
+    );
+    const all = reports.flatMap(
+      // oxlint-disable-next-line typescript/no-unsafe-return -- the browser's types leave these reports untyped
+      (r): RTCInboundRtpStreamStats[] => [...r.values()]
+    );
+    return all
+      .filter((one) => one.type === "inbound-rtp" && one.kind === "audio")
+      .reduce((sum, one) => sum + (one.bytesReceived ?? 0), 0);
+  });
+
+const hears = async (one: Someone): Promise<void> => {
+  const before = await heard(one);
+  await waitFor("sound", async () => {
+    const now = await heard(one);
+    return now > before + 1000;
+  });
+};
+
+// The devices this page has open: none, once it is out of every call.
+const devicesOn = async ({ tab }: Someone): Promise<string[]> =>
+  await tab.evaluate(() =>
+    window.tracks
+      .filter((track) => track.readyState === "live")
+      .map((track) => track.kind)
+  );
+
+const button = (one: Someone, name: string): Locator =>
+  one.tab.getByRole("button", { exact: true, name });
+
+const stage = ({ tab }: Someone): Locator =>
+  tab.getByRole("region", { name: "A reunião em que você está" });
+
+const seat = (one: Someone, name: string): Locator =>
+  stage(one).getByRole("listitem").filter({ hasText: name });
+
+// The preview's own button, after the one that opened it.
+const go = async (one: Someone, name: string): Promise<void> => {
+  await one.tab
+    .getByRole("dialog")
+    .getByRole("button", { exact: true, name })
+    .click();
+  await stage(one).waitFor();
+};
+
+const says = async (one: Someone, text: string): Promise<void> => {
+  await one.tab.getByText(text, { exact: true }).first().waitFor();
+};
+
+// An address of a conversation the page hasn't heard of yet leads nowhere, and
+// until the page gets there the buttons are the other conversation's.
+const open = async (
+  { tab }: Someone,
+  id: string,
+  name: string
+): Promise<void> => {
+  await tab
+    .locator(".sidebar")
+    .getByText(name, { exact: true })
+    .first()
+    .waitFor({ state: "attached" });
+  await tab.goto(at(id));
+  await tab
+    .locator(".topbar__name")
+    .filter({ hasText: name })
+    .waitFor({ state: "attached" });
+};
+
+const write = async ({ tab }: Someone, text: string): Promise<void> => {
+  const field = tab.locator(".composer__field textarea");
+  await field.fill(text);
+  await field.press("Enter");
+};
+
+// What a picture really shows, not only that there is a place for it.
+const seen = async (one: Someone, name: string): Promise<void> => {
+  await waitFor(`${name}'s picture`, async () => {
+    const video = seat(one, name).locator("video");
+    return (
+      (await video.count()) === 1 &&
+      (await video.evaluate((v: HTMLVideoElement) => v.videoWidth)) > 0
+    );
+  });
+};
+
+const ready =
+  builtServerReady &&
+  (process.env.GITHUB_ACTIONS === "true" ||
+    (liveKitReady && existsSync(chromium.executablePath())));
+
+describe.skipIf(!ready)("calls on the page", () => {
+  beforeAll(async () => {
+    livekit = await LiveKit.start();
+    voice = await voiceOn(livekit);
+    await voice.start();
+    server = await builtServer("Pomar");
+    server.command("owner", "Ana Prado");
+    await server.start(settings());
+    await withoutFirstSetup(server.admin);
+    const { rows } = await server.admin.query<{ id: string }>(
+      "SELECT id FROM people WHERE role = 'owner'"
+    );
+    await server.admin.query(
+      "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
+    );
+    browser = await chromium.launch({
+      args: FAKE_DEVICES,
+    });
+    ana = await person(rows[0]?.id ?? "", 1280);
+    bia = await person("person-bia", 390);
+    pair = await ask<string>(ana, "openPair", { personId: bia.id });
+  }, 400_000);
+
+  // Which side stopped, and what each page showed.
+  afterEach(async ({ task }) => {
+    if (task.result?.state === "fail") {
+      const pages = [ana, bia].flatMap((one) => one.tab.context().pages());
+      const said = await Promise.all(
+        pages.map(async (tab, i) => {
+          await tab.screenshot({
+            path: path.join(SHOTS ?? tmpdir(), `failed-${i}.png`),
+          });
+          return await linesOf(tab);
+        })
+      );
+      process.stderr.write(`${[...said, livekit.log].join("\n\n")}\n`);
+    }
+  });
+
+  afterAll(async () => {
+    await browser?.close();
+    await server?.clean();
+    await voice?.stop();
+    await livekit?.stop();
+  }, 120_000);
+
+  it("calls someone wherever they are, and both hear and see each other", async () => {
+    const elsewhere = await channel("recados");
+    await open(bia, elsewhere, "recados");
+    await open(ana, pair, "Bia");
+    await button(ana, "Ligar").click();
+    const preview = ana.tab.getByRole("dialog");
+    await says(ana, "Sua câmera está desligada");
+    await preview.getByRole("button", { name: "Ligar a câmera" }).click();
+    await waitFor("her own picture", async () => {
+      const width = await preview
+        .locator("video")
+        .evaluate((v: HTMLVideoElement) => v.videoWidth);
+      return width > 0;
+    });
+    await shot(ana, "1-preview");
+    await go(ana, "Ligar");
+    await seat(ana, "Chamando Bia…").waitFor();
+
+    const ring = bia.tab.getByRole("alertdialog");
+    await ring.getByText("Ana Prado está ligando para você").waitFor();
+    await shot(bia, "2-ringing");
+    await ring.getByRole("button", { name: "Atender" }).click();
+    await stage(bia).waitFor();
+    await ring.waitFor({ state: "detached" });
+    // Whoever answers is heard, and seen only when they choose to be.
+    await Promise.all([hears(ana), hears(bia), seen(bia, "Ana Prado")]);
+    await expect(seat(ana, "Bia").locator("video").count()).resolves.toBe(0);
+    await button(bia, "Ligar a câmera").click();
+    await seen(ana, "Bia");
+    await shot(ana, "3-in-the-call");
+    await shot(bia, "4-in-the-call-phone");
+    // Off, it is let go; on again, it is seen again.
+    await button(bia, "Desligar a câmera").click();
+    await seat(ana, "Bia").locator("video").waitFor({ state: "detached" });
+    await expect(devicesOn(bia)).resolves.toStrictEqual(["audio"]);
+    await button(bia, "Ligar a câmera").click();
+    await seen(ana, "Bia");
+    await expect(devicesOn(bia)).resolves.toHaveLength(2);
+
+    await button(ana, "Desligar o microfone").click();
+    await seat(bia, "Ana Prado").getByText("Microfone desligado:").waitFor();
+    // Another page of the app, and the call goes on.
+    await write(bia, "Estou ouvindo bem");
+    await says(bia, "Estou ouvindo bem");
+    await open(ana, elsewhere, "recados");
+    await says(ana, "Estou ouvindo bem");
+    await stage(ana).waitFor();
+    await seen(ana, "Bia");
+
+    await button(bia, "Sair da reunião").click();
+    await says(ana, "A reunião acabou.");
+    await stage(ana).waitFor({ state: "detached" });
+    await expect(stage(bia).count()).resolves.toBe(0);
+    await expect(devicesOn(ana)).resolves.toStrictEqual([]);
+    await expect(devicesOn(bia)).resolves.toStrictEqual([]);
+  }, 120_000);
+
+  it("reaches everyone in a call that fills a small phone", async () => {
+    const id = await channel("cheia");
+    await open(bia, id, "cheia");
+    await button(bia, "Reunião").click();
+    await go(bia, "Iniciar");
+    await seat(bia, "Você").waitFor();
+    const before = bia.tab.viewportSize();
+    await bia.tab.setViewportSize({ height: 553, width: 375 });
+    await button(bia, "Ampliar a reunião").click();
+    // As many seats as fifteen people have.
+    const shown = await stage(bia)
+      .getByRole("list")
+      .evaluate((list) => {
+        const more = Array.from({ length: 14 }, () => {
+          const one = document.createElement("li");
+          one.className = "call-seat";
+          return one;
+        });
+        list.append(...more);
+        list.scrollTop = list.scrollHeight;
+        const last = list.lastElementChild?.getBoundingClientRect();
+        for (const one of more) {
+          one.remove();
+        }
+        return last?.bottom;
+      });
+    expect(shown).toBeLessThanOrEqual(553);
+    await bia.tab.setViewportSize(before ?? { height: 800, width: 390 });
+    await button(bia, "Sair da reunião").click();
+    await stage(bia).waitFor({ state: "detached" });
+  }, 60_000);
+
+  it("turns off every device of whoever loses access, in a call and before one", async () => {
+    await server.admin.query(
+      "INSERT INTO people (id, name, role, created_at) VALUES ('person-caio', 'Caio', 'member', 1)"
+    );
+    const caio = await person("person-caio", 1280);
+    const [first, second] = await Promise.all(
+      ["primeira", "segunda"].map(
+        async (name) =>
+          await ask<string>(ana, "createChannel", {
+            name,
+            people: [ana.id, caio.id],
+          })
+      )
+    );
+    await open(caio, first ?? "", "primeira");
+    await button(caio, "Reunião").click();
+    await go(caio, "Iniciar");
+    await seat(caio, "Você").waitFor();
+    await open(caio, second ?? "", "segunda");
+    await button(caio, "Reunião").click();
+    await caio.tab
+      .getByRole("dialog")
+      .getByRole("button", { name: "Ligar a câmera" })
+      .click();
+    await waitFor(
+      "the call's microphone and the preview's devices",
+      async () => {
+        const on = await devicesOn(caio);
+        return on.length === 3;
+      }
+    );
+    await ask(ana, "removePerson", { id: caio.id });
+    await caio.tab.getByText("Este aparelho foi desconectado").waitFor();
+    await expect(devicesOn(caio)).resolves.toStrictEqual([]);
+    expect(caio.errors).toStrictEqual([]);
+    await caio.tab.context().close();
+  }, 60_000);
+
+  it("leaves no camera on when someone leaves while it opens", async () => {
+    const id = await channel("saida");
+    await open(ana, id, "saida");
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(ana, "Desligar o microfone").waitFor();
+    // As she last came in: seen. Turned off, the camera is let go.
+    await button(ana, "Desligar a câmera").click();
+    await button(ana, "Ligar a câmera").waitFor();
+    await expect(devicesOn(ana)).resolves.toStrictEqual(["audio"]);
+    const before = await ana.tab.evaluate(() => {
+      window.devicesMs = 1000;
+      return window.tracks.length;
+    });
+    await button(ana, "Ligar a câmera").click();
+    await button(ana, "Sair da reunião").click();
+    await stage(ana).waitFor({ state: "detached" });
+    await waitFor(
+      "the camera to have opened",
+      async () =>
+        await ana.tab.evaluate((n) => window.tracks.length > n, before)
+    );
+    await wait(500);
+    await expect(devicesOn(ana)).resolves.toStrictEqual([]);
+    await ana.tab.evaluate(() => {
+      window.devicesMs = 0;
+    });
+  }, 60_000);
+
+  it("says who declined, and leaves a missed call to whoever didn't answer", async () => {
+    await button(bia, "Reunião").click();
+    await bia.tab.getByRole("dialog").waitFor();
+    await open(ana, pair, "Bia");
+    await button(ana, "Ligar").click();
+    await go(ana, "Ligar");
+    // With a window open, by the keyboard alone.
+    const decline = bia.tab.getByRole("button", { name: "Recusar" });
+    await decline.waitFor();
+    await waitFor("the keyboard to reach the call", async () => {
+      await bia.tab.keyboard.press("Tab");
+      return await decline.evaluate((one) => one === document.activeElement);
+    });
+    await bia.tab.keyboard.press("Enter");
+    await says(ana, "Bia recusou a chamada.");
+    await bia.tab.keyboard.press("Escape");
+    await bia.tab.getByRole("dialog").waitFor({ state: "detached" });
+    await stage(ana).waitFor({ state: "detached" });
+
+    await button(ana, "Ligar").click();
+    await go(ana, "Ligar");
+    const ring = bia.tab.getByRole("alertdialog");
+    await ring.waitFor();
+    await button(ana, "Sair da reunião").click();
+    await ring.waitFor({ state: "detached" });
+    await open(bia, pair, "Ana Prado");
+    await says(bia, "Chamada perdida de Ana Prado");
+    await expect(ring.count()).resolves.toBe(0);
+    await shot(bia, "5-missed");
+  }, 60_000);
+
+  it("shows a channel's call on a card, without ringing, and takes out whoever loses the channel", async () => {
+    const id = await channel("corte");
+    await Promise.all([open(ana, id, "corte"), open(bia, id, "corte")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await says(ana, "Só você está aqui.");
+    const card = bia.tab.getByRole("region", { name: "Reunião em andamento" });
+    await card.getByText("Ana Prado").waitFor();
+    await expect(bia.tab.getByRole("alertdialog").count()).resolves.toBe(0);
+    await shot(bia, "6-card");
+    await card.getByRole("button", { name: "Entrar" }).click();
+    await go(bia, "Entrar");
+    await Promise.all([hears(ana), hears(bia)]);
+
+    await ask(ana, "setChannelPeople", { id, people: [ana.id] });
+    await says(bia, "Você não está mais na reunião.");
+    await stage(bia).waitFor({ state: "detached" });
+    const last = await heard(bia);
+    await wait(2000);
+    await expect(heard(bia)).resolves.toBe(last);
+    await says(ana, "Só você está aqui.");
+    await button(ana, "Sair da reunião").click();
+  }, 90_000);
+
+  it("comes back into the call by itself when the server restarts, as the person was", async () => {
+    const id = await channel("reinicio");
+    await Promise.all([open(ana, id, "reinicio"), open(bia, id, "reinicio")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await button(bia, "Entrar").click();
+    await go(bia, "Entrar");
+    await Promise.all([hears(ana), hears(bia), seen(bia, "Ana Prado")]);
+    await button(bia, "Desligar o microfone").click();
+    await button(bia, "Ligar o microfone").waitFor();
+
+    const reopened = [ana, bia].map(
+      async (one) => await one.tab.waitForEvent("load", { timeout: 60_000 })
+    );
+    await server.stop();
+    await wait(3000);
+    await server.start(settings());
+    await Promise.all(reopened);
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await seat(one, "Você").waitFor();
+      })
+    );
+    await seen(bia, "Ana Prado");
+    await hears(bia);
+    await button(bia, "Ligar o microfone").waitFor();
+    await seat(ana, "Bia").getByText("Microfone desligado:").waitFor();
+    await expect(seat(ana, "Bia").count()).resolves.toBe(1);
+    await button(bia, "Sair da reunião").click();
+    await button(ana, "Sair da reunião").click();
+  }, 120_000);
+
+  it("moves to another tab, and comes back only when asked", async () => {
+    const id = await channel("abas");
+    await open(ana, id, "abas");
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    const second = { ...ana, tab: await ana.tab.context().newPage() };
+    await second.tab.goto(server.url);
+    await open(second, id, "abas");
+    await says(second, "Você está nela por outra aba ou aparelho.");
+    await button(second, "Entrar por aqui").click();
+    await go(second, "Entrar");
+    await seat(second, "Você").waitFor();
+    await says(ana, "Você entrou nesta reunião por outra aba ou aparelho.");
+    await shot(ana, "7-elsewhere");
+    await wait(3000);
+    await expect(button(second, "Desligar o microfone").count()).resolves.toBe(
+      1
+    );
+    await button(ana, "Entrar por aqui").click();
+    await seat(ana, "Você").waitFor();
+    await says(second, "Você entrou nesta reunião por outra aba ou aparelho.");
+    await button(ana, "Sair da reunião").click();
+    await second.tab.close();
+  }, 90_000);
+
+  it("keeps the chat going when the media goes, and says so", async () => {
+    const id = await channel("queda");
+    await open(ana, id, "queda");
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await seat(ana, "Você").waitFor();
+    await livekit.stop();
+    await button(ana, "Entrar de novo").waitFor({ timeout: 60_000 });
+    await says(
+      ana,
+      "A conexão com a reunião caiu. As mensagens continuam funcionando."
+    );
+    await expect(devicesOn(ana)).resolves.toStrictEqual([]);
+    await shot(ana, "8-media-gone");
+    await write(ana, "A conversa continua");
+    await says(ana, "A conversa continua");
+    expect([...ana.errors, ...bia.errors]).toStrictEqual([]);
+  }, 120_000);
+});

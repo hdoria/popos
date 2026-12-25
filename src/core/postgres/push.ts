@@ -7,8 +7,9 @@ import { inLang, L } from "../../shared/lang";
 import type { PushNote, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import { PushQueue } from "../web-push/queue";
+import type { Attempt } from "../web-push/queue";
 import { pushService } from "../web-push/send";
-import type { PushSend, Sent } from "../web-push/send";
+import type { PushSend } from "../web-push/send";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
 // A message just written. `viewing`: who has its conversation open now, which
@@ -103,15 +104,21 @@ export class PostgresPush {
       this.#options.log("push: could not read whom a message is for");
     }
     for (const target of targets) {
-      const { endpoint } = target.to;
-      const { tag } = this.#note(message, target);
-      // By its address, as the service knows it: a wait asked for one address
-      // is no reason to hold what goes to the next one of the same device.
       this.#queue.add(
-        { key: `${endpoint} ${tag}`, service: pushService(endpoint) ?? "" },
-        async (signal) => await this.#attempt(arrival, target, signal)
+        {
+          key: this.#key(message, target),
+          service: pushService(target.to.endpoint) ?? "",
+        },
+        async (signal, key) =>
+          await this.#attempt(arrival, target, { key, signal })
       );
     }
+  }
+
+  // By its address, as the service knows it: a wait asked for one address is no
+  // reason to hold what goes to the next one of the same device.
+  #key(message: Arrival["message"], target: PushTarget): string {
+    return `${target.to.endpoint} ${this.#note(message, target).tag}`;
   }
 
   #note(message: Arrival["message"], { lang, why }: PushTarget): PushNote {
@@ -122,14 +129,20 @@ export class PostgresPush {
   async #attempt(
     { message, viewing }: Arrival,
     target: PushTarget,
-    signal: AbortSignal
-  ): Promise<Sent | undefined> {
+    { key, signal }: { key: string; signal: AbortSignal }
+  ): ReturnType<Attempt> {
     if (viewing(target.personId)) {
       return undefined;
     }
     const now = await this.#devices.still(message, target);
     if (now === undefined) {
       return undefined;
+    }
+    // Another reason meanwhile: what the service asked for the others with that
+    // one holds for it too, and it gives way to a newer one still to leave.
+    const its = this.#key(message, now);
+    if (its !== key) {
+      return { key: its, status: "moved" };
     }
     const { keyHash, to } = now;
     const note = this.#note(message, now);

@@ -9,6 +9,7 @@ import { searchClosed, used } from '../usage'
 import { WorkspaceManager } from './WorkspaceManager'
 import { WorkspacePage } from './WorkspacePage'
 import { Modal } from './Modal'
+import { CallPreview } from './CallPreview'
 import { NewAgentDialog } from './NewAgent'
 import { AgentArchiveDialog } from './AgentArchive'
 import { talkTo } from './PostgresAgents'
@@ -131,6 +132,14 @@ function DialogBody(): ReactNode {
   if (!dialog || !conv) return null
   if (dialog.kind === 'members') return <MembersDialog id={conv.id} name={conv.name} members={conv.members} onClose={close} />
   if (dialog.kind === 'channel-people') return <ChannelPeopleDialog conv={conv} onClose={close} />
+  if (dialog.kind === 'call') {
+    const left = (): void => {
+      if (getState().dialog?.kind === 'call') {
+        close()
+      }
+    }
+    return <CallPreview key={conv.id} conversation={conv} onClose={left} />
+  }
   // A conversation between two people has no settings of its own.
   if (conv.pair) return null
   return <SettingsDialog conv={conv} onClose={close} />

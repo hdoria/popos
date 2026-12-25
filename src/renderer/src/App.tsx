@@ -13,6 +13,8 @@ import { ScreenFailed, ScreenGuard } from './components/ScreenGuard'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResize } from './components/SidebarResize'
 import { ConversationView } from './components/Conversation'
+import { CallRings } from './components/CallRing'
+import { CallStage } from './components/CallStage'
 import { Lightbox } from './components/Lightbox'
 import { ImageMenu } from './components/ImageMenu'
 import { AgentPage, ApprovalsPage, ConnectorsPage, SettingsPage } from './components/Pages'
@@ -43,7 +45,7 @@ import { productName } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
 import { keepForReload } from './composer-drafts'
-import { forgetProposalDrafts, restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
+import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
 const BoardPage = lazy(() => import('./components/Board').then((m) => ({ default: m.BoardPage })))
 const TeamBoardPage = lazy(async () => {
@@ -89,11 +91,9 @@ export function App(): ReactNode {
     }
     window.addEventListener('tucano:reloading', keep)
     window.addEventListener('pagehide', keep)
-    window.addEventListener('tucano:signed-out', forgetProposalDrafts)
     return () => {
       window.removeEventListener('tucano:reloading', keep)
       window.removeEventListener('pagehide', keep)
-      window.removeEventListener('tucano:signed-out', forgetProposalDrafts)
     }
   }, [])
   const you = useStore((s) => s.you)
@@ -234,6 +234,7 @@ export function App(): ReactNode {
       <Sidebar />
       <SidebarResize />
       <main className="main">
+        <CallStage />
         {view.kind !== 'conversation' && <DesktopCornerControls />}
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
@@ -271,6 +272,7 @@ export function App(): ReactNode {
         </ScreenGuard>
         {onPostgres() && <JoinedNotice />}
       </main>
+      <CallRings />
       <CoachLayer />
       <AgentCardLayer />
       <Snowfall />
