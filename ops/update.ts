@@ -20,6 +20,7 @@ import {
   checkSlug,
   closedText,
   DATABASE,
+  dropHalf,
   layoutOf,
   MIGRATION_ROLE,
   networkName,
@@ -81,22 +82,26 @@ const KEEP_OUT = [
   `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = '${DATABASE}';`,
 ];
 
+export const FORGET = [drop(BEFORE), drop(FAILED)];
+// Said at the end, so only a run of all of them answers with it: an exit code
+// alone doesn't, and a copy from an earlier run could be there still.
+export const COPIED = "copied";
 // Run one after the other as the superuser, from another database: PostgreSQL
 // copies and renames only one that nobody is connected to.
 export const SET_ASIDE = [
   ...KEEP_OUT,
-  drop(BEFORE),
+  ...FORGET,
   `CREATE DATABASE ${BEFORE} OWNER ${MIGRATION_ROLE} TEMPLATE ${DATABASE} STRATEGY FILE_COPY ALLOW_CONNECTIONS false;`,
   // A copy doesn't bring who may connect, and each WhatsApp number has a login
   // of its own (src/core/postgres/whatsapp-session.ts).
   `DO $$ DECLARE who regrole; BEGIN FOR who IN SELECT a.grantee FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = '${DATABASE}' AND a.privilege_type = 'CONNECT' AND a.grantee <> 0 LOOP EXECUTE format('GRANT CONNECT ON DATABASE ${BEFORE} TO %s', who); END LOOP; END $$;`,
   LET_IN,
+  `SELECT '${COPIED}';`,
 ];
 export const IS_ASIDE = `SELECT count(*) FROM pg_database WHERE datname = '${BEFORE}';`;
 // Both names change at once, so a run that is killed finds it aside or already
 // back, and never halfway.
 export const PUT_BACK = [
-  drop(FAILED),
   ...KEEP_OUT,
   "BEGIN;",
   `ALTER DATABASE ${DATABASE} RENAME TO ${FAILED};`,
@@ -105,8 +110,7 @@ export const PUT_BACK = [
   LET_IN,
 ];
 // For when the database in use is the one from before.
-export const LEAVE = [drop(BEFORE), LET_IN];
-export const FORGET = [drop(BEFORE), drop(FAILED)];
+export const LEAVE = [LET_IN];
 
 export interface Deps {
   // `signal` ends what it runs. Going back is not ended by what ended the change.
@@ -247,6 +251,9 @@ function keepImage({ layout }: One, image: string): void {
   );
 }
 
+// On the disk before what comes next: one that the power took back would let
+// people into a version that may not stay. The proxy has it by then, so a disk
+// that fails doesn't keep the site closed.
 async function serve(one: One, text: string): Promise<void> {
   writeFile(one.layout.site, text, 0o644);
   await one.proxy([
@@ -258,6 +265,7 @@ async function serve(one: One, text: string): Promise<void> {
     "--config",
     "/etc/caddy/Caddyfile",
   ]);
+  syncDirectory(path.dirname(one.layout.site));
 }
 
 async function close(one: One): Promise<void> {
@@ -349,14 +357,31 @@ async function finish(one: One): Promise<void> {
   syncDirectory(one.layout.dir);
 }
 
+const staying = (why: string, slug: string, root: string, to: string): string =>
+  `${why}\n${slug} stays on ${version(to)}, which works, but its site may still be closed. Once that is solved, run: npm run update -- ${slug}${rootFlag(root)}`;
+
 // The new version works, so whatever fails from here on doesn't undo it.
-async function settle(one: One, root: string, to: string): Promise<void> {
+async function settle(one: One, root: string, under: Under): Promise<void> {
   try {
+    // Again, since the run that wrote it may have ended before it was on the
+    // disk, and nobody is let in without it.
+    mark(one.layout, under);
     await finish(one);
   } catch (error) {
-    throw new Error(
-      `${saying(error)}\n${one.slug} stays on ${version(to)}, which works, but its site may still be closed. Once that is solved, run: npm run update -- ${one.slug}${rootFlag(root)}`,
-      { cause: error }
+    throw new Error(staying(saying(error), one.slug, root, under.to), {
+      cause: error,
+    });
+  }
+}
+
+// A run killed while it kept a log left part of one, which can hold the
+// company's data. Nothing waits for this to work either.
+function dropHalfLog(slug: string, root: string, say: Deps["say"]): void {
+  try {
+    dropHalf(layoutOf(root, slug).updateLog);
+  } catch (error) {
+    say(
+      `${slug}: WARNING: what a run that was cut short left could not be removed: ${saying(error)}`
     );
   }
 }
@@ -374,6 +399,18 @@ async function keepLog(one: One, id: string, d: Deps): Promise<boolean> {
   }
 }
 
+// Only once the database in use is the one from before, which may need the room
+// as it starts. It is tried again after the site opens, so nothing waits for it.
+async function freeRoom(one: One, d: Deps): Promise<void> {
+  try {
+    await one.psql(FORGET);
+  } catch (error) {
+    d.say(
+      `${one.slug}: WARNING: the database of the version that failed could not be removed yet: ${saying(error)}`
+    );
+  }
+}
+
 // The version and the database from before. What stopped the change doesn't
 // stop this.
 async function goBack(
@@ -386,6 +423,10 @@ async function goBack(
   const under = underWay(one.layout);
   if (!under) {
     throw new Error(why);
+  }
+  // From here on the next run lets people in, whatever failed in this one.
+  if (under.step === "open") {
+    throw new Error(staying(why, slug, root, under.to));
   }
   d.say(`${slug}: ${why}`);
   d.say(`${slug}: going back to ${version(under.from)}`);
@@ -402,8 +443,18 @@ async function goBack(
     }
     await one.client(["stop", "server"]);
     await one.client([...UP, "database"]);
-    const aside = under.step === "trying" && (await one.psql(IS_ASIDE)) === "1";
-    await one.psql(aside ? PUT_BACK : LEAVE);
+    const aside = under.step === "trying" ? await one.psql(IS_ASIDE) : "0";
+    // Taken for a no, anything else would remove the only good one.
+    if (aside !== "0" && aside !== "1") {
+      throw new Error(`PostgreSQL did not say whether ${BEFORE} is there`);
+    }
+    await one.psql(aside === "1" ? PUT_BACK : LEAVE);
+    // An exit code alone doesn't say that it ran, and what comes next removes
+    // whatever still has the name of the one from before.
+    if (aside === "1" && (await one.psql(IS_ASIDE)) !== "0") {
+      throw new Error(`PostgreSQL did not say that ${BEFORE} was put back`);
+    }
+    await freeRoom(one, d);
     await one.psql(rolesSql(readIdentity(one.layout.identity)));
     await startServer(one, under.from, d);
     await finish(one);
@@ -438,7 +489,7 @@ async function recover(slug: string, root: string, d: Deps): Promise<boolean> {
     return false;
   }
   await one.client([...UP, "server"]);
-  await settle(one, root, under.to);
+  await settle(one, root, under);
   d.say(`${slug}: finished the update to ${version(under.to)}`);
   return true;
 }
@@ -486,11 +537,17 @@ async function checkNetwork(one: One, root: string): Promise<void> {
   }
 }
 
+// The PostgreSQL that this checkout brings.
+const postgresOf = async (one: One): Promise<string> =>
+  lines(await one.client(["config", "--images"])).find((image) =>
+    /(?:^|\/)postgres:/u.test(image)
+  ) ?? "";
+
 // PostgreSQL opens only the files of its own major version, so neither version
 // of the server would have a database.
 async function checkPostgres(one: One): Promise<void> {
-  const images = await one.client(["config", "--images"]);
-  const next = /(?:^|\/)postgres:(?<major>\d+)/mu.exec(images)?.groups?.major;
+  const image = await postgresOf(one);
+  const next = /postgres:(?<major>\d+)/u.exec(image)?.groups?.major;
   const now = Math.floor(Number(await one.psql(SERVER_VERSION)) / 10_000);
   if (Number(next) !== now) {
     throw new Error(
@@ -553,6 +610,39 @@ async function check(one: One, root: string, to: string): Promise<void> {
   await checkRoom(one);
 }
 
+// Puts an image on this host while the sites are open.
+async function bring(
+  run: Docker,
+  image: string,
+  o: { build: boolean; dryRun: boolean; say: Deps["say"] }
+): Promise<void> {
+  if (o.dryRun) {
+    o.say(
+      `${image} is not on this host yet: it would be ${o.build ? "built from this checkout" : "downloaded"} first`
+    );
+    return;
+  }
+  o.say(
+    `${o.build ? "Building" : "Downloading"} ${image}, with the sites open`
+  );
+  await (o.build
+    ? buildImage(run, image)
+    : run(["pull", image], { show: true }));
+}
+
+// The new version and the way back both start the database with this checkout's
+// image, and Compose would download it with the site closed.
+async function bringPostgres(
+  one: One,
+  dryRun: boolean,
+  say: Deps["say"]
+): Promise<void> {
+  const image = await postgresOf(one);
+  if (!(await has(one.run, image))) {
+    await bring(one.run, image, { build: false, dryRun, say });
+  }
+}
+
 async function siteProblem(one: One, d: Deps): Promise<string | undefined> {
   const ca =
     one.tls === "internal"
@@ -577,6 +667,7 @@ async function change(
   const { d } = o;
   const { layout, settings, slug } = one;
   const from = settings.POPOS_IMAGE ?? "";
+  const letIn: Under = { from, step: "open", to };
   const closedAt = d.now();
   mark(layout, { from, step: "closing", to });
   try {
@@ -589,18 +680,21 @@ async function change(
         `${slug}: ${left === 1 ? "1 answer was" : `${left} answers were`} cut short. The conversation says so`
       );
     }
-    await one.psql(SET_ASIDE);
+    // The new version changes the one in use, so it starts only beside a copy.
+    if (lines(await one.psql(SET_ASIDE)).at(-1) !== COPIED) {
+      throw new Error(`PostgreSQL did not say that ${DATABASE} was copied`);
+    }
     d.say(`${slug}: database copied`);
     mark(layout, { from, step: "trying", to });
     await startServer(one, to, d);
     d.signal.throwIfAborted();
+    mark(layout, letIn);
   } catch (error) {
     await goBack(slug, root, saying(error), d);
     return false;
   }
   // From here on people write to it, so it stays.
-  mark(layout, { from, step: "open", to });
-  await settle(one, root, to);
+  await settle(one, root, letIn);
   d.say(
     `${slug}: now on ${version(to)}, was ${version(from)}. Its site was closed for ${Math.ceil((d.now() - closedAt) / 1000)} seconds`
   );
@@ -637,6 +731,9 @@ async function updateOne(
     d.say(`${slug}: an update did not finish. The next run ends it first`);
     return false;
   }
+  if (!o.dryRun) {
+    dropHalfLog(slug, root, d.say);
+  }
   if (!(await recover(slug, root, d))) {
     return false;
   }
@@ -648,6 +745,7 @@ async function updateOne(
   }
   try {
     await check(one, root, to);
+    await bringPostgres(one, o.dryRun, d.say);
     if (o.dryRun) {
       d.say(
         `${slug}: would go from ${version(from)} to ${version(to)}. Everything checks out`
@@ -687,18 +785,9 @@ async function inTurn(
 async function getImage(o: Options, d: Deps): Promise<string> {
   const run = d.docker(d.signal);
   const { build, image } = await chooseImage(run, o.image, undefined);
-  const missing = build || !(await has(run, image));
-  if (!missing) {
-    return image;
+  if (build || !(await has(run, image))) {
+    await bring(run, image, { build, dryRun: o.dryRun, say: d.say });
   }
-  if (o.dryRun) {
-    d.say(
-      `${image} is not on this host yet: it would be ${build ? "built from this checkout" : "downloaded"} first`
-    );
-    return image;
-  }
-  d.say(`${build ? "Building" : "Downloading"} ${image}, with the sites open`);
-  await (build ? buildImage(run, image) : run(["pull", image], { show: true }));
   return image;
 }
 
