@@ -1132,6 +1132,7 @@ export class AgentReplies implements ChatAgents {
     state.found = false
     state.uses = []
     state.pages = []
+    state.told = false
     // What it asked the sites for stays asked: it opens no more pages than an answer that never started over.
     state.file = undefined
     // Nor what it left on its computer.
@@ -1507,6 +1508,7 @@ export class AgentReplies implements ChatAgents {
           state.initial = undefined
           state.recalled = undefined
           state.computer = undefined
+          state.told = false
         }
         if (state.next) {
           // Read again with the round. What the services said stays in it: they are not asked twice.

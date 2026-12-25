@@ -666,6 +666,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.opened).toStrictEqual([PLANS]);
     }, 60_000);
 
+    it("still opens a page when an answer begins again, without what it was told", async () => {
+      const NOTE = "Earns 9500 a month";
+      const wiki = new PostgresWiki(pool);
+      const page = { kind: "Project" as const, title: "Drawer" };
+      await wiki.save(owner, { ...page, body: "It is on the left" });
+      const d = await setup([]);
+      await new PersonalMemories(pool, () => {}).save(
+        d.actor,
+        { op: "add", scope: "me", text: NOTE },
+        Date.now()
+      );
+      // A page of the wiki was edited while it wrote.
+      d.next([
+        calls(["wiki_read", { page: "Drawer" }]),
+        during(async () => {
+          await wiki.save(owner, { ...page, body: "It is on the right" });
+        }, quote),
+        open(PLANS),
+        says("Ten a month."),
+      ]);
+      const { said } = await d.ask(`Read ${PLANS}`);
+      expect(JSON.stringify(d.sent[1])).toContain(NOTE);
+      expect(JSON.stringify(d.sent.slice(2))).not.toContain(NOTE);
+      expect(said?.pages).toStrictEqual([PLANS]);
+
+      // The address came while the first round waited for its turn, and nothing had gone.
+      const edits = new PostgresMessageEdits(pool, d.chat, vi.fn<() => void>());
+      const waits: Step = async (request) => {
+        const { reply } = await d.last();
+        const messageId = reply?.request ?? "";
+        const text = `Read ${PLANS}`;
+        await edits.edit(d.actor, { messageId, text }, Date.now());
+        await expect(request.still?.()).resolves.toBeFalsy();
+        return { ok: false, reason: "unavailable" };
+      };
+      d.next([waits, open(PLANS), says("Ten a month.")]);
+      const count = d.sent.length;
+      await d.ask("Read the plans");
+      expect(JSON.stringify(d.sent[count])).toContain(NOTE);
+      expect(JSON.stringify(d.sent.slice(count + 1))).not.toContain(NOTE);
+      expect(d.opened).toStrictEqual([PLANS, PLANS]);
+    }, 90_000);
+
     it("asks again whether a page may be opened when its turn comes", async () => {
       const stood: boolean[] = [];
       const waited = async (
