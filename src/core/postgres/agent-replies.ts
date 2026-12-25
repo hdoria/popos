@@ -1081,7 +1081,9 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
-      state.refused = proposal || question ? undefined : routineRefusal(calls ?? [], dispatched) ?? state.refused
+      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
+      const before = row.picked && state.looked.length > 0 ? undefined : state.refused
+      state.refused = proposal || question ? undefined : routineRefusal(calls ?? [], dispatched) ?? before
       if (state.refused && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
         await this.refuseRoutine(row, state, state.refused, outcome)
@@ -1149,7 +1151,10 @@ export class AgentReplies implements ChatAgents {
     const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''
     const room = this.limits.answer - note.length - 2
     const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
-    await this.answer(row, text === '' ? note : `${text}\n\n${note}`, 'done', undefined, Date.now(), { reads: state.results, truncated: text !== '' && (said?.cut === true || found.length > room), uses: state.uses })
+    const truncated = text !== '' && (said?.cut === true || found.length > room)
+    // Cut, its words come last: what continues them starts from where they end.
+    const parts = truncated ? [note, text] : [text, note]
+    await this.answer(row, parts.filter(Boolean).join('\n\n'), 'done', undefined, Date.now(), { reads: state.results, truncated, uses: state.uses })
   }
 
   private async nothing(row: ReplyRow, silent: boolean): Promise<void> {

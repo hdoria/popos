@@ -52,6 +52,18 @@ interface Call {
 
 const says = (text: string): ReplyOutcome => ({ cut: false, ok: true, text });
 
+// A lookup, and a routine that goes alone, in one answer.
+const LOOKS_AND_ROUTINE: ReplyOutcome = {
+  calls: [
+    { arguments: JSON.stringify({ query: "amethyst" }), name: "wiki_search" },
+    { arguments: "{}", name: "create_routine" },
+  ],
+  continuation: { callIds: ["call_1", "call_2"], items: [] },
+  cut: false,
+  ok: true,
+  text: "",
+};
+
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "an answer while it is written on PostgreSQL",
   () => {
@@ -372,29 +384,78 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(heard()).toStrictEqual([`message: ${note}`, `message: ${note}`]);
     }, 60_000);
 
-    it("says under what it looked up that the routine it called for with it wasn't made", async () => {
+    it("says next to what it looked up that the routine it called for with it wasn't made", async () => {
       await start();
       const dm = await dmWith("draft-both");
+      const note = L("shared.toolApprovals.routineTogether");
       await send(dm, "Tell me every day where we meet");
       const first = await call();
-      first.answer({
-        calls: [
-          {
-            arguments: JSON.stringify({ query: "amethyst" }),
-            name: "wiki_search",
-          },
-          { arguments: "{}", name: "create_routine" },
-        ],
-        continuation: { callIds: ["call_1", "call_2"], items: [] },
-        cut: false,
-        ok: true,
-        text: "",
-      });
+      first.answer(LOOKS_AND_ROUTINE);
       const second = await call(2);
       second.answer(says("In the amethyst room. Done, every day at nine."));
       await settle();
+      // One that was cut ends in its own words, where it may go on from.
+      await send(dm, "And how to get there, every day");
+      const third = await call(3);
+      third.answer(LOOKS_AND_ROUTINE);
+      const fourth = await call(4);
+      fourth.answer({ cut: true, ok: true, text: "Up the stairs, then" });
+      await settle();
       await expect(said(dm)).resolves.toStrictEqual([
-        `In the amethyst room. Done, every day at nine.\n\n${L("shared.toolApprovals.routineTogether")}`,
+        `In the amethyst room. Done, every day at nine.\n\n${note}`,
+        `${note}\n\nUp the stairs, then`,
+      ]);
+      await expect(view(member, dm)).resolves.toMatchObject({
+        status: "done",
+        truncated: true,
+      });
+    }, 60_000);
+
+    it("lets a channel's lead answer what it looked up, or stay quiet, whatever routine it called for", async () => {
+      await start();
+      const channels = new PostgresChannels(pool, site.chat);
+      const agent = await site.agents.create(owner, {
+        handle: "draft-lead-reader",
+        name: "Lead",
+        wiki: "read",
+      });
+      const room = await channels.createChannel(
+        { id: owner },
+        { agentIds: [agent.id], name: "draft-led-reader" }
+      );
+      await channels.setChannelAnswers(
+        { id: owner },
+        { agentId: agent.id, answers: "lead", id: room }
+      );
+      const looksUp = async (n: number, words: string) => {
+        await send(room, "Where do we meet?", owner);
+        const first = await call(n);
+        first.answer(LOOKS_AND_ROUTINE);
+        const second = await call(n + 1);
+        second.answer(says(words));
+        await settle();
+      };
+      await looksUp(1, "In the amethyst room");
+      await looksUp(3, "NOTHING_TO_ADD");
+      // With nothing looked up, all it says is that it made one: that goes to nobody.
+      await send(room, "Remind us every day", owner);
+      const alone = await call(5);
+      alone.answer({
+        calls: [{ arguments: "{}", name: "create_routine" }],
+        cut: false,
+        ok: true,
+        text: "Done, every day at nine",
+      });
+      await settle();
+      await expect(said(room)).resolves.toStrictEqual(["In the amethyst room"]);
+      const { rows } = await pool.query(
+        "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
+        [agent.id]
+      );
+      expect(rows).toStrictEqual([
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
       ]);
     }, 60_000);
 
