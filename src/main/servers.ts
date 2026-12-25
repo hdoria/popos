@@ -80,8 +80,8 @@ export interface ServersDeps {
 // (server-media.ts), and the screen they pick (server-screen.ts). Never files, devices or the location.
 interface Page {
   is: (sender: WebContents) => boolean
-  mayUseCamera: (page: WebContents) => Promise<boolean>
-  chooseScreen: (page: WebContents) => Promise<Shown | undefined>
+  mayUseCamera: () => Promise<boolean>
+  chooseScreen: () => Promise<Shown | undefined>
   seen: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
@@ -95,7 +95,7 @@ function guard(ses: Session, origin: string, page: Page): void {
       if (mayAskForScreen(ask, where)) {
         askForScreen(sender, done)
       } else {
-        void giveMedia(mediaGiven(ask, where), { mayUseCamera: async () => await page.mayUseCamera(sender), seen: page.seen }, done)
+        void giveMedia(mediaGiven(ask, where), { mayUseCamera: page.mayUseCamera, seen: page.seen }, done)
       }
       return
     }
@@ -378,8 +378,8 @@ export class Servers {
     if (!this.guarded.has(ses)) {
       guard(ses, s.origin, {
         is: (sender) => this.views.get(s.id)?.webContents === sender,
-        mayUseCamera: async (page) => await this.mayUseCamera(s.id, page),
-        chooseScreen: async (page) => await this.chooseScreen(s, page),
+        mayUseCamera: async () => await this.mayUseCamera(s.id),
+        chooseScreen: async () => await this.chooseScreen(s),
         seen: () => this.seen(s.id)
       })
       this.follow(ses, s)
@@ -538,7 +538,7 @@ export class Servers {
   }
 
   // Asked once, and never given out of sight, not even to a server that already may.
-  private async mayUseCamera(id: string, page: WebContents): Promise<boolean> {
+  private async mayUseCamera(id: string): Promise<boolean> {
     const saved = this.list().find((s) => s.id === id)
     const window = this.deps.window()
     if (saved === undefined || window === null || !this.seen(id)) {
@@ -555,7 +555,7 @@ export class Servers {
     }
     this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
     if (!(await this.cameraAsked.answer)) {
-      this.refusals.hold(id, page)
+      this.refusals.hold(id)
       return false
     }
     if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
@@ -566,7 +566,7 @@ export class Servers {
   }
 
   // Picked each time, and only for the server on screen, then and once it is picked.
-  private async chooseScreen({ id, origin }: Saved, page: WebContents): Promise<Shown | undefined> {
+  private async chooseScreen({ id, origin }: Saved): Promise<Shown | undefined> {
     const window = this.deps.window()
     if (window === null || !this.seen(id) || this.refusals.holds(id) || this.asking()) {
       return undefined
@@ -578,7 +578,7 @@ export class Servers {
     } finally {
       this.screenAsked = false
       if (shown === undefined) {
-        this.refusals.hold(id, page)
+        this.refusals.hold(id)
       }
     }
     return this.seen(id) ? shown : undefined

@@ -152,17 +152,17 @@ export async function chooseScreen(
 // before it gets anything.
 export function screenGate(
   ses: Session,
-  choose: (page: WebContents) => Promise<Shown | undefined>
+  choose: () => Promise<Shown | undefined>
 ): (sender: WebContents, answer: (given: boolean) => void) => void {
   // The page whose request is being answered, until the choice comes up.
   const waiting = new Set<WebContents>();
   ses.setDisplayMediaRequestHandler((_request, give) => {
-    const [page] = waiting;
+    const asked = waiting.size > 0;
     waiting.clear();
     void (async () => {
       let source: Shown | undefined;
       try {
-        source = page === undefined ? undefined : await choose(page);
+        source = asked ? await choose() : undefined;
       } catch {
         // Not chosen is not given.
       }

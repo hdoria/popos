@@ -25,7 +25,7 @@ type Handler = (
   details: Details
 ) => void;
 
-type Listener = (event: object, input: { type: string }) => void;
+type Listener = (event: object, details: object) => void;
 
 // A page, as far as these tests go.
 const contents = () => ({
@@ -33,7 +33,6 @@ const contents = () => ({
   focus: vi.fn<() => void>(),
   isDestroyed: () => false,
   loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
-  off: vi.fn<() => void>(),
   on: vi.fn<(event: string, listener: Listener) => void>(),
   setWindowOpenHandler: vi.fn<() => void>(),
 });
@@ -209,17 +208,20 @@ const open = async (): Promise<void> => {
   await servers.show("bia");
   await servers.show("ana");
 };
-// The person does something in the page on screen, or only moves over it.
-const input = (type: string): void => {
-  for (const { on: heard } of fake.views) {
-    for (const [event, listener] of heard.mock.calls) {
-      if (event === "input-event") {
-        listener({}, { type });
-      }
+// What Electron says of a page.
+type Contents = ReturnType<typeof contents> | undefined;
+const say = (page: Contents, said: string, details: object = {}): void => {
+  for (const [event, listener] of page?.on.mock.calls ?? []) {
+    if (event === said) {
+      listener({}, details);
     }
   }
 };
-const pageOf = (id: string): unknown => fake.views[id === "bia" ? 0 : 1];
+// The person does something in the page on screen, or only moves over it.
+const input = (type: string): void => {
+  say(fake.views.at(-1), "input-event", { type });
+};
+const pageOf = (id: string): Contents => fake.views[id === "bia" ? 0 : 1];
 
 async function ask(
   id: string,
@@ -401,6 +403,25 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(1);
     input("mouseDown");
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+  });
+
+  it("answered no after the page was made again, listens to the new page", async () => {
+    const answer = latch();
+    fake.answering = answer.opened;
+    fake.says = 1;
+    const old = ask("ana", ["video"]);
+    say(pageOf("ana"), "render-process-gone");
+    await servers.show("ana");
+    const sender = fake.views.at(-1);
+    expect(sender).not.toBe(pageOf("ana"));
+    answer.open();
+    await expect(old).resolves.toBeFalsy();
+    await expect(ask("ana", ["video"], { sender })).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    fake.says = 0;
+    input("mouseDown");
+    await expect(ask("ana", ["video"], { sender })).resolves.toBeTruthy();
     expect(fake.asked).toHaveLength(2);
   });
 
