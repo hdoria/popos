@@ -873,16 +873,29 @@ export class Store {
 
   /** Waiting or being written, with Stop. */
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
+    return this.phase === 'live' && this.serves('cancelAgentReply') ? this.replyBook.going(conversationId, threadId) : []
   }
 
   /** Ended without a whole answer, with another go. */
   replyAttempts(conversationId: string, threadId: string | null): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true) : []
+    if (this.phase !== 'live') return []
+    return this.replyBook
+      .attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true)
+      .filter((r) => (r.attempt === 'continue' ? this.serves('continueAgentReply') : this.serves('retryAgentReply')))
+  }
+
+  /** The server cancelled it: there is nothing to try. */
+  refusedReply(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.phase === 'live' ? this.replyBook.refused(conversationId, threadId) : null
+  }
+
+  /** Another go at it would be refused: it was repeated already, here or on another device. */
+  attemptGone(reply: AgentReply): boolean {
+    return this.phase === 'live' && this.replyBook.gone(reply)
   }
 
   private async loadReplies(conversationId: string): Promise<void> {
-    if (this.phase !== 'live' || !this.replyBook.answers) return
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)

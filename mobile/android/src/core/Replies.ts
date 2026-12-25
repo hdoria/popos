@@ -148,6 +148,18 @@ export class ReplyBook {
     return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
   }
 
+  /** The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't. */
+  refused(conversationId: string, threadId: string | null): AgentReply | null {
+    const last = this.shown(conversationId).find((r) => !r.leadOut && !r.considering)
+    return last?.status === 'refused' && last.picked === null && (threadId === null || last.threadId === threadId) ? last : null
+  }
+
+  /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */
+  gone(reply: AgentReply): boolean {
+    const list = this.lists.get(reply.conversationId)
+    return list !== undefined && !list.some((r) => r.id === reply.id && r.attempt !== null)
+  }
+
   private shown(conversationId: string): readonly AgentReply[] {
     return this.access.available && !this.access.paused ? (this.lists.get(conversationId) ?? []) : []
   }

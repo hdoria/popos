@@ -28,6 +28,7 @@ function goingText(store: Store, reply: AgentReply): string {
 }
 
 function endedText(store: Store, reply: AgentReply): string {
+  if (reply.status === 'refused') return t('A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.', nameOf(store, reply));
   if (reply.attempt === 'continue') return t('A resposta de %@ ficou incompleta.', nameOf(store, reply));
   if (reply.status === 'cancelled') return reply.choosing ? t('Você interrompeu a escolha de quem responde.') : t('Você interrompeu a resposta de %@.', nameOf(store, reply));
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
@@ -57,7 +58,7 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
             <Text style={[body(15), { color: T.text2, flexShrink: 1 }]}>{goingText(store, reply)}</Text>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton title={t('Parar')} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
+            <PillButton title={t('Parar')} label={reply.choosing ? t('Parar a escolha de quem responde') : t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
             {inChannel && threadId != null ? (
               <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(conversationId, threadId))} />
             ) : null}
@@ -68,25 +69,28 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
   });
 }
 
-/** What ended without a whole answer, each with another go, or put away for now. */
+/** What ended without a whole answer, each with another go when there is one, or put away for now. */
 export function ReplyAttempts({ conversationId, threadRootId }: { conversationId: string; threadRootId: string | null }) {
   const store = useStore();
   const T = useTheme();
   const [away, setAway] = useState<ReadonlySet<string>>(new Set());
   const [trying, setTrying] = useState<AgentReply | null>(null);
-  const attempts = store.replyAttempts(conversationId, threadRootId).filter((r) => !away.has(r.id));
+  const refused = store.refusedReply(conversationId, threadRootId);
+  const ended = [...store.replyAttempts(conversationId, threadRootId), ...(refused != null ? [refused] : [])].filter((r) => !away.has(r.id));
   return (
     <>
-      {attempts.map((reply) => (
+      {ended.map((reply) => (
         <View key={reply.id} style={{ marginHorizontal: 12, marginBottom: 8, paddingLeft: 14, paddingVertical: 6, backgroundColor: T.panel, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text style={[body(14), { color: T.text2, flex: 1 }]}>{endedText(store, reply)}</Text>
-          <PillButton
-            title={reply.attempt === 'continue' ? t('Continuar') : t('Tentar de novo')}
-            icon={reply.attempt === 'continue' ? Icons.PlayArrow : Icons.Refresh}
-            fill={T.accentSoft}
-            text={T.actionText}
-            onClick={() => setTrying(reply)}
-          />
+          {reply.attempt != null ? (
+            <PillButton
+              title={reply.attempt === 'continue' ? t('Continuar') : t('Tentar de novo')}
+              icon={reply.attempt === 'continue' ? Icons.PlayArrow : Icons.Refresh}
+              fill={T.accentSoft}
+              text={T.actionText}
+              onClick={() => setTrying(reply)}
+            />
+          ) : null}
           <Pressable
             onPress={() => setAway((now) => new Set(now).add(reply.id))}
             accessibilityRole="button"
@@ -110,6 +114,9 @@ function AttemptSheet({ reply, onDismiss }: { reply: AgentReply; onDismiss: () =
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const goesOn = reply.attempt === 'continue';
+  // Not while this one is on its way: the news of it comes before its answer.
+  const gone = !busy && store.attemptGone(reply);
+  const said = gone ? t('Esta resposta já foi repetida ou não aceita outra tentativa.') : problem;
   const label = reply.choosing ? t('Orientação para quem responder (opcional)') : t('Orientação para %@ (opcional)', nameOf(store, reply));
   const send = () => {
     setBusy(true);
@@ -119,15 +126,14 @@ function AttemptSheet({ reply, onDismiss }: { reply: AgentReply; onDismiss: () =
         await store.attemptReply(reply, note);
         onDismiss();
       } catch (e) {
+        setBusy(false);
         if (!(e instanceof Refusal)) throw e;
         setProblem(e.why);
-      } finally {
-        setBusy(false);
       }
     });
   };
   return (
-    <Sheet title={goesOn ? t('Continuar') : t('Tentar de novo')} confirm={goesOn ? t('Continuar') : t('Tentar de novo')} busy={busy} dismissable={!busy} onConfirm={send} onCancel={() => { if (!busy) onDismiss(); }} onDismiss={onDismiss}>
+    <Sheet title={goesOn ? t('Continuar') : t('Tentar de novo')} confirm={goesOn ? t('Continuar') : t('Tentar de novo')} confirmEnabled={!gone} busy={busy} dismissable={!busy} onConfirm={send} onCancel={() => { if (!busy) onDismiss(); }} onDismiss={onDismiss}>
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ padding: 20, gap: 12 }} keyboardShouldPersistTaps="handled">
         {goesOn ? null : (
           <>
@@ -140,7 +146,7 @@ function AttemptSheet({ reply, onDismiss }: { reply: AgentReply; onDismiss: () =
         <Text style={[body(13), { color: T.text2 }]}>
           {t('O serviço de IA recebe o texto da conversa e as novas orientações. Todos aqui podem ler a resposta. Esta tentativa não usa ferramentas, documentos nem anexos. Ela só lê a wiki se uma página que a resposta usava foi editada nesse meio tempo.')}
         </Text>
-        {problem != null ? <Text accessibilityLiveRegion="polite" style={[body(13), { color: T.danger }]}>{problem}</Text> : null}
+        {said != null ? <Text accessibilityLiveRegion="polite" style={[body(13), { color: T.danger }]}>{said}</Text> : null}
       </ScrollView>
     </Sheet>
   );

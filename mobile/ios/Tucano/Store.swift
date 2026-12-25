@@ -603,16 +603,26 @@ final class Store {
 
     /// Waiting or being written, with Stop.
     func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
-        phase == .live ? replyBook.going(conversationId, thread: thread) : []
+        phase == .live && serves("cancelAgentReply") ? replyBook.going(conversationId, thread: thread) : []
     }
 
     /// Ended without a whole answer, with another go.
     func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
-        phase == .live ? replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true } : []
+        guard phase == .live else { return [] }
+        return replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true }
+            .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
     }
 
+    /// The server cancelled it: there is nothing to try.
+    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+        phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+    }
+
+    /// Another go at it would be refused: it was repeated already, here or on another device.
+    func attemptGone(_ reply: AgentReply) -> Bool { phase == .live && replyBook.gone(reply) }
+
     private func loadReplies(_ conversationId: String) async {
-        guard phase == .live, replyBook.access.available else { return }
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
         let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
@@ -635,7 +645,7 @@ final class Store {
     }
 
     func stop(_ reply: AgentReply) async {
-        await act("cancelAgentReply", ["id": .string(reply.id)], failed: String(localized: "Não consegui parar."))
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
         await loadReplies(reply.conversationId)
     }
 
@@ -643,12 +653,9 @@ final class Store {
     func attempt(_ reply: AgentReply, direction: String) async throws {
         defer { Task { await loadReplies(reply.conversationId) } }
         if reply.attempt == .goOn {
-            try await request("continueAgentReply", ["id": .string(reply.id)])
+            try await request("continueAgentReply", reply.named)
         } else {
-            var p: [String: JSON] = ["id": .string(reply.id)]
-            let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !note.isEmpty { p["note"] = .string(note) }
-            try await request("retryAgentReply", p)
+            try await request("retryAgentReply", reply.again(direction))
         }
     }
 
@@ -675,7 +682,7 @@ final class Store {
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
     /// Closes the question without an answer: the agent isn't woken.
-    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", ["messageId": .string(q.id)]) }
+    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", q.dismissal) }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])

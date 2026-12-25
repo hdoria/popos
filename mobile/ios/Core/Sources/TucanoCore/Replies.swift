@@ -62,6 +62,23 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         if status == "cancelled" || (status == "failed" && reason != "revoked") { return .retry }
         return nil
     }
+
+    /// What stopping or continuing it sends up.
+    public var named: [String: JSON] { ["id": .string(id)] }
+
+    /// What trying it again sends up, with a direction if any.
+    public func again(_ direction: String) -> [String: JSON] {
+        let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? named : named.merging(["note": .string(note)]) { $1 }
+    }
+
+    /// What the server takes of a direction (src/shared/agents.ts AGENT_LIMITS.retryNote), counted in UTF-16.
+    public static let noteLimit = 1000
+    public static func fit(_ direction: String) -> String {
+        // Whole characters only.
+        var units = 0
+        return String(direction.prefix { units += $0.utf16.count; return units <= noteLimit })
+    }
 }
 
 /// The replies this person asked for, by conversation, newest first as the server sends them.
@@ -125,6 +142,18 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't.
+    public func refused(_ conversationId: String, thread: String?) -> AgentReply? {
+        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }) else { return nil }
+        return last.status == "refused" && last.picked == nil && (thread == nil || last.threadId == thread) ? last : nil
+    }
+
+    /// The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more.
+    public func gone(_ reply: AgentReply) -> Bool {
+        guard let list = lists[reply.conversationId] else { return false }
+        return !list.contains { $0.id == reply.id && $0.attempt != nil }
     }
 
     private func shown(_ conversationId: String) -> [AgentReply] {

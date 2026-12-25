@@ -101,6 +101,42 @@ describe('RepliesTests', () => {
     expect(b.read('c', old, [reply('r4', 'running')])).toBe(false)
   })
 
+  test('a new snapshot takes away the replies from before it', () => {
+    const b = book(reply('r2', 'running'), reply('r1', 'failed'))
+    b.open({ available: true, paused: false })
+    expect(b.going('c', null)).toEqual([])
+    expect(b.attempts('c', null, none)).toEqual([])
+  })
+
+  test('one without the message that asked for it is still read', () => {
+    const bare = AgentReply.decode({ id: 'r', status: 'running' })
+    expect(bare).toMatchObject({ id: 'r', requestId: '', status: 'running' })
+    expect(ids(book(bare).going('c', null))).toEqual(['r'])
+  })
+
+  test('one the server cancelled is said, with nothing to try, unless nobody asked for it', () => {
+    const b = book(reply('r2', 'refused', { requestId: 'm2', reason: 'revoked', threadId: 't' }), reply('r1', 'failed'))
+    expect(b.refused('c', null)?.id).toBe('r2')
+    expect(b.refused('c', 't')?.id).toBe('r2')
+    expect(b.refused('c', 'u')).toBeNull()
+    expect(b.attempts('c', null, none)).toEqual([])
+    expect(book(reply('r1', 'refused', { picked: 'lead' })).refused('c', null)).toBeNull()
+    expect(book(reply('r2', 'done'), reply('r1', 'refused')).refused('c', null)).toBeNull()
+    expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).refused('c', null)?.id).toBe('r1')
+  })
+
+  test('one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so', () => {
+    const open = reply('r1', 'failed')
+    const b = book(open)
+    expect(b.gone(open)).toBe(false)
+    b.heard('c', [reply('r1', 'failed', { attemptUnavailable: true })])
+    expect(b.gone(open)).toBe(true)
+    b.heard('c', [reply('r2', 'pending')])
+    expect(b.gone(open)).toBe(true)
+    b.open({ available: true, paused: false })
+    expect(b.gone(open)).toBe(false)
+  })
+
   test('news says whether more moved than what each one reads or writes now', () => {
     const b = new ReplyBook()
     const step = { kind: 'wiki' }
