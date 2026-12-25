@@ -28,6 +28,7 @@ on:
       - "src/shared/errors.ts"
       - "src/shared/icu.ts"
       - "src/shared/lang.ts"
+      - "src/shared/message-attachments.ts"
       - "src/shared/own-value.ts"
       - "src/shared/product.ts"
       - "src/shared/server-address.ts"
