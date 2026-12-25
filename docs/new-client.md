@@ -208,7 +208,7 @@ npm run update -- acme
 `update` builds the image from this checkout, or takes the one given with `--image`, while the site is open. Then, for each installation:
 
 1. It checks what a dry run checks: the installation answers now, on [a network of its own](#installations-from-before-each-had-its-own-network), the version it runs is still on this host, the checkout brings the same major version of PostgreSQL, and the disk has room for a copy of its database.
-2. It downloads the PostgreSQL of this checkout if this host doesn't have it yet, so nothing waits for a registry once the site is closed. The one case left is a run that was cut short and is ended from another checkout: if that one asks for another PostgreSQL, the image has to come from the registry first, with the site still closed and the data safe. Then it makes an encrypted [backup](backup.md), if backups are set up, and looks at the disk again. If they aren't, it says so and goes on.
+2. It downloads the PostgreSQL of this checkout if this host doesn't have it yet, so nothing waits for a registry once the site is closed. Then it makes an encrypted [backup](backup.md), if backups are set up, and looks at the disk again. If they aren't, it says so and goes on.
 3. It closes the site. Visitors see a short page that tries again by itself. Agents get up to 60 seconds to end the answers they started (`--wait`). An answer cut short says so in its conversation.
 4. It stops the server, copies the database beside itself and starts the new version, which applies its migrations.
 5. The new version has to be healthy, stay up for 10 seconds and answer through the proxy with the company's brand. Only then does the site open and the copy go.
@@ -217,7 +217,7 @@ If anything fails before the site opens, the database and the version from befor
 
 Give several names, or `--all`, to move them one at a time. The first that doesn't end well leaves the rest as they are. The command exits with `0` only when every one asked for runs the version and its address answers.
 
-If the run is killed, or the host restarts, run the command again. It goes back if the site had not opened yet, and finishes the move if it had. Until then `new-client` and `backup` refuse that installation, and [`installations`](#see-how-they-all-are) shows it as a problem.
+If the run is killed, or the host restarts, run the command again. It goes back if the site had not opened yet, and finishes the move if it had. Run it from the same checkout: one that asks for a PostgreSQL this host doesn't have has to download it first, with the site still closed. Until then `new-client` and `backup` refuse that installation, and [`installations`](#see-how-they-all-are) shows it as a problem.
 
 What to know before:
 

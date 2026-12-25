@@ -11,7 +11,14 @@ import type { PoolConfig } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { APP_ROLE, newIdentity, rolesSql } from "../ops/installation";
-import { FORGET, IS_ASIDE, LEAVE, PUT_BACK, SET_ASIDE } from "../ops/update";
+import {
+  COPIED,
+  FORGET,
+  IS_ASIDE,
+  LEAVE,
+  PUT_BACK,
+  SET_ASIDE,
+} from "../ops/update";
 import {
   cleanProof,
   connection,
@@ -156,7 +163,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("copies it with someone connected, and lets nobody into the copy", async () => {
       const open = await as("app");
-      await run(SET_ASIDE);
+      await expect(run(SET_ASIDE)).resolves.toBe(COPIED);
       await expect(open.query("SELECT 1")).rejects.toThrow(/./u);
       await expect(databases()).resolves.toStrictEqual([
         "popos",

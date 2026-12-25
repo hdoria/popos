@@ -83,6 +83,9 @@ const KEEP_OUT = [
 ];
 
 export const FORGET = [drop(BEFORE), drop(FAILED)];
+// Said at the end, so only a run of all of them answers with it: an exit code
+// alone doesn't, and a copy from an earlier run could be there still.
+export const COPIED = "copied";
 // Run one after the other as the superuser, from another database: PostgreSQL
 // copies and renames only one that nobody is connected to.
 export const SET_ASIDE = [
@@ -93,6 +96,7 @@ export const SET_ASIDE = [
   // of its own (src/core/postgres/whatsapp-session.ts).
   `DO $$ DECLARE who regrole; BEGIN FOR who IN SELECT a.grantee FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = '${DATABASE}' AND a.privilege_type = 'CONNECT' AND a.grantee <> 0 LOOP EXECUTE format('GRANT CONNECT ON DATABASE ${BEFORE} TO %s', who); END LOOP; END $$;`,
   LET_IN,
+  `SELECT '${COPIED}';`,
 ];
 export const IS_ASIDE = `SELECT count(*) FROM pg_database WHERE datname = '${BEFORE}';`;
 // Both names change at once, so a run that is killed finds it aside or already
@@ -676,7 +680,10 @@ async function change(
         `${slug}: ${left === 1 ? "1 answer was" : `${left} answers were`} cut short. The conversation says so`
       );
     }
-    await one.psql(SET_ASIDE);
+    // The new version changes the one in use, so it starts only beside a copy.
+    if (lines(await one.psql(SET_ASIDE)).at(-1) !== COPIED) {
+      throw new Error(`PostgreSQL did not say that ${DATABASE} was copied`);
+    }
     d.say(`${slug}: database copied`);
     mark(layout, { from, step: "trying", to });
     await startServer(one, to, d);

@@ -34,7 +34,7 @@ import {
 } from "../ops/installation";
 import { newClient, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
-import { IS_ASIDE, parseOptions, update } from "../ops/update";
+import { COPIED, IS_ASIDE, parseOptions, update } from "../ops/update";
 import type { Deps } from "../ops/update";
 
 // A disk that some of what is written doesn't reach.
@@ -242,6 +242,9 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     }
     if (text.includes(IS_ASIDE)) {
       return databases.has("popos_before") ? "1" : "0";
+    }
+    if (text.includes(`SELECT '${COPIED}';`)) {
+      return `t\n${COPIED}`;
     }
     if (text.includes("pg_database_size")) {
       return String(bytes);
@@ -857,6 +860,37 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     untouched("acme");
     expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
   });
+
+  it.each([
+    ["no copy", []],
+    ["the copy of an earlier run", ["older history"]],
+  ])(
+    "starts nothing on the only database when copying it did nothing and left %s",
+    async (_, older) => {
+      const real = docker;
+      // Ends well, and what it was given never ran.
+      const deaf: Deps["docker"] = (signal) => async (args, o) =>
+        o?.input?.includes("TEMPLATE popos ") === true
+          ? ""
+          : await real(signal)(args, o);
+      if (older.length > 0) {
+        host("acme").databases.set("popos_before", {
+          holds: [...older],
+          open: false,
+        });
+      }
+      ways.set(NEW, "unhealthy");
+      await expect(
+        update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+          ...deps(),
+          docker: deaf,
+        })
+      ).resolves.toBeFalsy();
+      expect(said.join("\n")).toContain("did not say that popos was copied");
+      untouched("acme");
+      expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+    }
+  );
 
   it("removes nothing until it is told that the one from before was put back", async () => {
     const real = docker;
