@@ -796,9 +796,14 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         "SELECT label FROM person_keys ORDER BY created_at DESC LIMIT 1"
       );
       expect(rows[0]?.label).toMatch(/Mac da Ana/u);
-      await expect(app().use(flow, code, "pt")).resolves.toMatchObject({
-        status: "gone",
-      });
+      // Another code ends the request, and then the right one opens nothing.
+      const another = code === "000000" ? "111111" : "000000";
+      for (const said of [another, code]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(app().use(flow, said, "pt")).resolves.toMatchObject({
+          status: "gone",
+        });
+      }
     },
     LATE
   );
