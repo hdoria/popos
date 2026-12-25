@@ -1,4 +1,4 @@
-import { Author, Message } from './Models'
+import { Message } from './Models'
 
 class Group {
   readonly ids: string[] = []
@@ -11,11 +11,10 @@ class Group {
   }
 }
 
-/** Keep ids, not copies of the text: streaming updates replace a message in one place. */
+/** Keep ids, not copies of the text: a change replaces a message in one place. */
 export class MessageIndex {
   private readonly conversations = new Map<string, Group>()
   private readonly threads = new Map<string, Group>()
-  private readonly active = new Set<string>()
 
   constructor(private readonly byId = new Map<string, Message>()) {
     for (const m of byId.values()) this.append(m)
@@ -32,7 +31,6 @@ export class MessageIndex {
       if (!thread) this.threads.set(m.threadId, thread = new Group())
       thread.append(m)
     }
-    if (m.run?.isWorking) this.active.add(m.id)
   }
 
   put(m: Message): void {
@@ -43,10 +41,8 @@ export class MessageIndex {
     if (old.conversationId !== m.conversationId || old.threadId !== m.threadId || old.at !== m.at) {
       this.conversations.clear()
       this.threads.clear()
-      this.active.clear()
       for (const item of this.byId.values()) this.append(item)
-    } else if (m.run?.isWorking) this.active.add(m.id)
-    else this.active.delete(m.id)
+    }
   }
 
   /** Deleted for good, with whatever else went with them. */
@@ -56,7 +52,6 @@ export class MessageIndex {
     if (!had) return
     this.conversations.clear()
     this.threads.clear()
-    this.active.clear()
     for (const item of this.byId.values()) this.append(item)
   }
 
@@ -80,13 +75,4 @@ export class MessageIndex {
 
   timeline(id: string, flat: boolean): Message[] { return this.ordered(this.conversations.get(id), flat) }
   thread(root: string): Message[] { return this.ordered(this.threads.get(root), true) }
-
-  get working(): Message[] {
-    return Array.from(this.active, (id) => this.byId.get(id)!).sort((a, b) => b.at - a.at)
-  }
-
-  isWorking(agent: string): boolean {
-    for (const id of this.active) if (Author.agentId(this.byId.get(id)!.author) === agent) return true
-    return false
-  }
 }

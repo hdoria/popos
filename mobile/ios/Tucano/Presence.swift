@@ -2,7 +2,7 @@ import SwiftUI
 import TucanoCore
 
 // What an agent is up to, in a word (the conversation list, the team's cards, its page), and the
-// small things a conversation shows around a reply: what the run did, the sites it cites, the
+// small things a conversation shows around a reply: the sites it cites, the
 // first hello of a conversation that hasn't started.
 
 /// Where an agent is: working (and if on the web), waiting on you, or free.
@@ -24,65 +24,19 @@ enum Presence: Equatable {
 }
 
 enum Activity {
-    /// The labels the server gives a step that read a site or searched the web (runs.ts, browser.ts),
-    /// in both languages it speaks.
-    static func isRead(_ label: String) -> Bool {
-        let l = label.lowercased()
-        return ["leu uma página", "leu a página", "read a page", "read the page"].contains { l.hasPrefix($0) }
-    }
-
-    static func isSearch(_ label: String) -> Bool {
-        let l = label.lowercased()
-        return l.hasPrefix("pesquisou na web") || l.hasPrefix("searched the web")
-    }
-
-    private static func isThinking(_ label: String) -> Bool {
-        let l = label.lowercased()
-        return l.hasPrefix("pensa") || l.hasPrefix("pensou") || l.hasPrefix("think") || l.hasPrefix("thought")
-    }
-
-    /// On the web lately: one of its last few steps searched or read a page.
-    static func searching(_ run: Run?) -> Bool {
-        guard let steps = run?.steps else { return false }
-        return steps.suffix(3).contains { isRead($0.label) || isSearch($0.label) }
-    }
-
-    /// What it's doing, as a list says it: "pesquisando…", "pensando…", "trabalhando…".
-    static func word(_ run: Run?) -> String {
-        if searching(run) { return String(localized: "pesquisando…") }
-        let current = run?.steps.last(where: { $0.status == "running" }) ?? run?.steps.last
-        if current == nil || isThinking(current!.label) { return String(localized: "pensando…") }
-        return String(localized: "trabalhando…")
-    }
-
-    /// A finished run in a few words: "Leu 12 sites em 48 s", "Pesquisou na web em 9 s", "3 passos em 20 s".
-    static func summary(_ run: Run) -> String {
-        let took = run.receipt.map { When.duration($0.ms) }
-        let pages = run.steps.filter { isRead($0.label) }.count
-        if pages > 0 {
-            if let took { return pages == 1 ? String(localized: "Leu 1 site em \(took)") : String(localized: "Leu \(pages) sites em \(took)") }
-            return pages == 1 ? String(localized: "Leu 1 site") : String(localized: "Leu \(pages) sites")
-        }
-        if run.steps.contains(where: { isSearch($0.label) }) {
-            return took.map { String(localized: "Pesquisou na web em \($0)") } ?? String(localized: "Pesquisou na web")
-        }
-        let n = run.steps.count
-        if let took { return n == 1 ? String(localized: "1 passo em \(took)") : String(localized: "\(n) passos em \(took)") }
-        return n == 1 ? String(localized: "1 passo") : String(localized: "\(n) passos")
-    }
+    /// What it's doing, as a list says it: "pesquisando…", "trabalhando…".
+    static func word(_ work: AtWork) -> String { work.searching ? String(localized: "pesquisando…") : String(localized: "trabalhando…") }
 }
 
 extension Store {
     /// Something of this agent's waits on this person: an approval, a question.
     func waitsOnMe(_ agentId: String) -> Bool {
-        pendingApprovals.contains { $0.agentId == agentId } || asked.contains { $0.agentId == agentId } || questions.contains { $0.author.agentId == agentId }
+        pendingApprovals.contains { $0.agentId == agentId } || asked.contains { $0.agentId == agentId }
     }
 
-    /// The reply it's writing now, if it is.
-    func activeRun(of agentId: String) -> Run? { working.first { $0.author.agentId == agentId }?.run }
-
     func presence(of agentId: String) -> Presence {
-        if let run = activeRun(of: agentId) { return .working(searching: Activity.searching(run)) }
+        let work = working.filter { $0.agentId == agentId }
+        if !work.isEmpty { return .working(searching: work.contains(where: \.searching)) }
         return waitsOnMe(agentId) ? .waiting : .free
     }
 }

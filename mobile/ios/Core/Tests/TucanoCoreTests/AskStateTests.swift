@@ -12,8 +12,6 @@ struct AskStateTests {
         let ask = try decode(#"{"id":"d1","from":"orion","to":"vera","conversationId":"eng","rootId":"m9","threadId":"t1","state":"open","approval":"ap1","createdAt":1}"#, as: Ask.self)
         #expect(ask.approval == "ap1")
         #expect(ask.workThread == "t1")
-        let ref = try decode(#"{"id":"d1","to":"vera","conversationId":"eng","rootId":"m9","threadId":"t1"}"#, as: AskRef.self)
-        #expect(ref.workThread == "t1")
     }
 
     @Test("an older server's request works in its own thread")
@@ -21,6 +19,5 @@ struct AskStateTests {
         let ask = try decode(#"{"id":"d1","to":"bento","conversationId":"eng","rootId":"r1","state":"done","createdAt":1}"#, as: Ask.self)
         #expect(ask.approval == nil)
         #expect(ask.workThread == "r1")
-        #expect(try decode(#"{"id":"d1","to":"bento","conversationId":"eng","rootId":"r1"}"#, as: AskRef.self).workThread == "r1")
     }
 }

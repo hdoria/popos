@@ -566,10 +566,9 @@ export function CitedFiles({ message }: { message: Message }) {
   const T = useTheme();
   const [found, setFound] = useState<{ id: string; files: Cited[] }>({ id: message.id, files: [] });
   const files = found.id === message.id ? found.files : [];
-  const working = message.run?.isWorking;
   useEffect(() => {
     if (found.id !== message.id) setFound({ id: message.id, files: [] });
-    if (working === true || !store.serves('localPath')) return;
+    if (!store.serves('localPath')) return;
     const paths = citedPaths(message.text);
     if (paths.length === 0) return;
     let live = true;
@@ -593,7 +592,7 @@ export function CitedFiles({ message }: { message: Message }) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [message.id, message.text.length, working]);
+  }, [message.id, message.text.length]);
   if (files.length === 0) return null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>

@@ -27,6 +27,7 @@ import {
   Skill as SkillModel,
 } from './Models'
 import { isSpaceSeparator } from './Markdown'
+import { AgentReply } from './Replies'
 
 /** The server's event stream (src/server: GET /events), line by line, into whole events. */
 export class SSEParser {
@@ -134,8 +135,6 @@ export const Incoming = {
 /** The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as `other`. */
 export type Event =
   | { readonly kind: 'message'; readonly message: MessageModel }
-  /** Appended to a reply while it's being written. */
-  | { readonly kind: 'delta'; readonly id: string; readonly text: string }
   | { readonly kind: 'agent'; readonly agent: AgentModel }
   | { readonly kind: 'conversation'; readonly conversation: ConversationModel }
   | { readonly kind: 'conversationRemoved'; readonly id: string }
@@ -160,6 +159,12 @@ export type Event =
   | { readonly kind: 'inbox'; readonly inbox: InboxModel }
   /** The work handed down the tree, as this person sees it now. */
   | { readonly kind: 'asks'; readonly asks: Ask[] }
+  /** The replies this person asked for in a conversation, all of them again. */
+  | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
+  /** All the words so far of a reply being written, in place of the ones before. */
+  | { readonly kind: 'agentDraft'; readonly conversationId: string; readonly replyId: string; readonly draft: string }
+  | { readonly kind: 'agentAccess'; readonly available: boolean }
+  | { readonly kind: 'agentsPaused'; readonly paused: boolean }
   | { readonly kind: 'other'; readonly type: string }
 
 export const Event = {
@@ -187,8 +192,6 @@ export const Event = {
         const message = field('message', MessageModel)
         return message === null ? null : { kind: 'message', message }
       }
-      case 'delta':
-        return { kind: 'delta', id: id(), text: plain(at(o, 'text')) ?? '' }
       case 'agent': {
         const agent = field('agent', AgentModel)
         return agent === null ? null : { kind: 'agent', agent }
@@ -253,6 +256,19 @@ export const Event = {
         return { kind: 'inbox', inbox: field('inbox', InboxModel) ?? new InboxModel() }
       case 'delegations':
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
+      case 'agent_replies': {
+        const replies = field('replies', AgentReply.list)
+        return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
+      }
+      case 'agent_draft': {
+        const [conversationId, replyId, draft] = [at(o, 'conversationId'), at(o, 'replyId'), at(o, 'draft')]
+        if (typeof conversationId !== 'string' || typeof replyId !== 'string' || typeof draft !== 'string') return null
+        return { kind: 'agentDraft', conversationId, replyId, draft }
+      }
+      case 'agent_access':
+        return { kind: 'agentAccess', available: at(obj(at(o, 'access')), 'service') === 'available' }
+      case 'agents_paused':
+        return { kind: 'agentsPaused', paused: at(o, 'paused') === true }
       default:
         return { kind: 'other', type }
     }

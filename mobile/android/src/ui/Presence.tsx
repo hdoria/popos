@@ -1,11 +1,11 @@
-import { Author, type Agent, type Approval, type Message, type Question, type Run } from '../core/Models';
+import type { Agent, Approval, Question } from '../core/Models';
+import type { AtWork } from '../core/Replies';
 import type { Store } from '../app/Store';
 import { Theme, type Color } from './Theme';
 import { t } from './L10n';
-import { When } from './When';
 
 // What an agent is up to, in a word (the conversation list, the team's cards, its page), and the
-// small things a conversation shows around a reply: what the run did, the sites it cites, the
+// small things a conversation shows around a reply: the sites it cites, the
 // first hello of a conversation that hasn't started. (Presence.swift)
 
 /** Where an agent is: working (and if on the web), waiting on you, or free. */
@@ -32,50 +32,10 @@ export const Presence = {
   },
 };
 
-function isThinking(label: string): boolean {
-  const l = label.toLowerCase();
-  return l.startsWith('pensa') || l.startsWith('pensou') || l.startsWith('think') || l.startsWith('thought');
-}
-
 export const Activity = {
-  /** The labels the server gives a step that read a site or searched the web, in both languages it speaks. */
-  isRead(label: string): boolean {
-    const l = label.toLowerCase();
-    return ['leu uma página', 'leu a página', 'read a page', 'read the page'].some((p) => l.startsWith(p));
-  },
-
-  isSearch(label: string): boolean {
-    const l = label.toLowerCase();
-    return l.startsWith('pesquisou na web') || l.startsWith('searched the web');
-  },
-
-  /** On the web lately: one of its last few steps searched or read a page. */
-  searching(run: Run | null | undefined): boolean {
-    if (!run) return false;
-    return run.steps.slice(-3).some((s) => Activity.isRead(s.label) || Activity.isSearch(s.label));
-  },
-
-  /** What it's doing, as a list says it: "pesquisando…", "pensando…", "trabalhando…". */
-  word(run: Run | null | undefined): string {
-    if (Activity.searching(run)) return t('pesquisando…');
-    const steps = run?.steps ?? [];
-    const current = [...steps].reverse().find((s) => s.status === 'running') ?? steps[steps.length - 1];
-    if (current == null || isThinking(current.label)) return t('pensando…');
-    return t('trabalhando…');
-  },
-
-  /** A finished run in a few words: "Leu 12 sites em 48 s", "Pesquisou na web em 9 s", "3 passos em 20 s". */
-  summary(run: Run): string {
-    const took = run.receipt != null ? When.duration(run.receipt.ms) : null;
-    const pages = run.steps.filter((s) => Activity.isRead(s.label)).length;
-    if (pages > 0) {
-      if (took != null) return pages === 1 ? t('Leu 1 site em %@', took) : t('Leu %lld sites em %@', pages, took);
-      return pages === 1 ? t('Leu 1 site') : t('Leu %lld sites', pages);
-    }
-    if (run.steps.some((s) => Activity.isSearch(s.label))) return took != null ? t('Pesquisou na web em %@', took) : t('Pesquisou na web');
-    const n = run.steps.length;
-    if (took != null) return n === 1 ? t('1 passo em %@', took) : t('%lld passos em %@', n, took);
-    return n === 1 ? t('1 passo') : t('%lld passos', n);
+  /** What it's doing, as a list says it: "pesquisando…", "trabalhando…". */
+  word(work: AtWork): string {
+    return work.searching ? t('pesquisando…') : t('trabalhando…');
   },
 };
 
@@ -83,20 +43,14 @@ export const Activity = {
 export function waitsOnMe(store: Store, agentId: string): boolean {
   return (
     store.pendingApprovals.some((a: Approval) => a.agentId === agentId) ||
-    store.asked.some((q: Question) => q.agentId === agentId) ||
-    store.questions.some((m: Message) => Author.agentId(m.author) === agentId)
+    store.asked.some((q: Question) => q.agentId === agentId)
   );
-}
-
-/** The reply it's writing now, if it is. (Kotlin's `store.activeRun(id)`) */
-export function activeRun(store: Store, agentId: string): Run | null {
-  return store.working.find((m: Message) => Author.agentId(m.author) === agentId)?.run ?? null;
 }
 
 /** Kotlin's `store.presence(id)`. */
 export function presence(store: Store, agentId: string): Presence {
-  const run = activeRun(store, agentId);
-  if (run != null) return Presence.Working(Activity.searching(run));
+  const work = store.working.filter((w) => w.agentId === agentId);
+  if (work.length > 0) return Presence.Working(work.some((w) => w.searching));
   return waitsOnMe(store, agentId) ? Presence.Waiting : Presence.Free;
 }
 
