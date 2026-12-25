@@ -815,6 +815,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const done = inWords("Done, it is on your list.");
       const channel = { name: "supplier", topic: null };
       const beyond = { ...proposing(channel, "create_channel"), call_id: "" };
+      const memory = { text: "Prefers PDF" };
+      const report = {
+        ...proposing(
+          { format: "pdf", message: "Here it is.", name: "Report" },
+          "make_file"
+        ),
+        call_id: "call_2",
+        id: "fc_2",
+      };
       const cases: [
         tool: Parameters<typeof server>[1],
         args: unknown,
@@ -832,6 +841,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ["create_task", TASK, { after: [done], beside: [SECOND] }],
         // The words that go with a memory are the answer: they stay.
         ["remember", { text: "" }, { beside: [inWords("At nine.")] }],
+        // Not when they go with a file too, that it asks for next to it twice.
+        [
+          "remember",
+          memory,
+          {
+            after: [done, proposing(memory, "remember"), report],
+            beside: [done, report],
+          },
+        ],
       ];
       const told: unknown[] = [];
       for (const [tool, args, more] of cases) {
@@ -859,8 +877,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         notMade("noChannel", "noTask", "notMadeTogether"),
         notMade("noRoutine", "noTask", "notMadeTogether"),
         `At nine.\n\n${notMade("noMemory")}`,
+        notMade("noFile", "notMadeTogether"),
       ]);
     }, 120_000);
+
+    it("ends, to be tried again, when a memory came with a lookup that no result could go back to", async () => {
+      const search = {
+        ...proposing({ query: "PDF" }, "wiki_search"),
+        call_id: "",
+      };
+      const s = await server({ text: "Prefers PDF" }, "remember", {
+        beside: [inWords("Let me look that up."), search],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await s.say(page, dm, "note a to-do");
+      const [reply] = await page.call<AgentReplyView[]>("agentReplies", {
+        conversationId: dm,
+      });
+      expect(reply).toMatchObject({ reason: "incomplete", status: "failed" });
+      await expect(said(dm)).resolves.not.toContain("Let me");
+    }, 90_000);
 
     it("says that no channel was created to whoever may not create one", async () => {
       const s = await server(

@@ -650,9 +650,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: "NOTHING_TO_ADD",
       });
       await settle();
+      // Nor does a file it was cut at, though it looked something up; cut with no such call, what it found does.
+      await looksUp(10, cut("Done, here is the file", "make_file"));
+      await looksUp(12, cut("In the amethyst room, and"));
       await expect(said(room)).resolves.toStrictEqual([
         "In the amethyst room",
         "The amethyst one",
+        "In the amethyst room, and",
       ]);
       const { rows } = await pool.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
@@ -663,6 +667,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
       ]);

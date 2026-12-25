@@ -21,9 +21,11 @@ const exists = (name: string): boolean =>
   MAKES.has(name) ||
   name === QUESTION_TOOL ||
   Object.hasOwn(LOOKUP_TOOLS, name);
+// What the person misses when nothing comes of the call. A lookup and a question are the agent's to ask again.
+const missable = (name: string): boolean => MAKES.has(name) || !exists(name);
 
 export interface ProposalRefusal {
-  // The tools it called, by name, each once.
+  // What it called for and nobody got, by name, each once: a file next to a proposal too.
   called: readonly string[];
   // cut: the answer stopped at its limit, with calls that may not be whole. together: it came with another call, or in an
   // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. The
@@ -57,7 +59,7 @@ export function proposalRefusal(
   }: { dm: boolean; looked: boolean; offered: readonly ToolName[] },
   now = Date.now()
 ): ProposalRefusal | undefined {
-  const lost = dropped.filter((name) => MAKES.has(name));
+  const lost = dropped.filter((name) => missable(name));
   if (lost.length > 0) {
     return { called: [...new Set(lost)], why: "cut" };
   }
@@ -66,11 +68,19 @@ export function proposalRefusal(
     // Only tools there are none of: what it says next to them may call that done too.
     return { called: names, why: "unavailable" };
   }
-  const called = names.filter((name) => PROPOSES.has(name));
-  if (called.length === 0 || proposalOf(calls, o.offered, now) !== undefined) {
+  if (
+    !names.some((name) => PROPOSES.has(name)) ||
+    proposalOf(calls, o.offered, now) !== undefined
+  ) {
     return undefined;
   }
-  const offered = called.some((name) => o.offered.some((t) => t === name));
+  const called = names.filter((name) => missable(name));
+  // Alone, one of them could have been made.
+  const offered = called.some(
+    (name) =>
+      o.offered.some((t) => t === name) ||
+      (MAKES.has(name) && !PROPOSES.has(name))
+  );
   const refusal: ProposalRefusal = { called, why: "unclear" };
   if (onlyRoutine(refusal)) {
     refusal.why = routineRefusal(calls, o, now) ?? "unclear";
@@ -92,10 +102,34 @@ export function bothRefusals(
     : (now ?? before);
 }
 
+// What is still missed of it once the answer makes its file. A tool there is none of has no words but that nothing was
+// done, which the file denies.
+export function besidesFile({
+  called,
+  why,
+}: ProposalRefusal): ProposalRefusal | undefined {
+  const left = called.filter((name) => name !== FILE_TOOL && exists(name));
+  return left.length > 0 ? { called: left, why } : undefined;
+}
+
+// Whether what an answer says may be about something it called for that the note doesn't tell of. The words that go with a
+// memory are the answer only when it called for nothing else.
+export const untold = (
+  refusal: ProposalRefusal,
+  calls: readonly ToolCall[] = []
+): boolean =>
+  calls.some(({ name }) =>
+    onlyMemory(refusal)
+      ? name !== "remember"
+      : missable(name) && !refusal.called.includes(name)
+  );
+
 const NOTHING: Readonly<Record<string, string>> = {
+  [FILE_TOOL]: "shared.toolApprovals.noFile",
   create_channel: "shared.toolApprovals.noChannel",
   create_routine: "shared.toolApprovals.noRoutine",
   create_task: "shared.toolApprovals.noTask",
+  service_propose: "shared.toolApprovals.noServiceAction",
 };
 const WHY: Record<ProposalRefusal["why"], string> = {
   cut: "shared.toolApprovals.notMadeCut",

@@ -3,9 +3,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  besidesFile,
   bothRefusals,
+  onlyMemory,
   proposalRefusal,
   proposalRefusalNote,
+  untold,
 } from "../src/shared/proposal-refusals";
 import type { ProposalRefusal } from "../src/shared/proposal-refusals";
 import { routineRefusalNote } from "../src/shared/routine-refusals";
@@ -57,7 +60,12 @@ describe("a proposal that wasn't made", () => {
   });
 
   it("was cut with the answer, whatever it called for", () => {
-    for (const name of [...TOOL_NAMES, "make_file", "service_propose"]) {
+    for (const name of [
+      ...TOOL_NAMES,
+      "make_file",
+      "service_propose",
+      "send_email",
+    ]) {
       expect(why({ dropped: ["wiki_search", name, name] })).toStrictEqual({
         called: [name],
         why: "cut",
@@ -89,6 +97,54 @@ describe("a proposal that wasn't made", () => {
       why: "elsewhere",
     });
     expect(why({ calls: [routine] })).toMatchObject({ why: "unclear" });
+  });
+
+  it("counts the file, the action or the unknown tool it came with, and not a lookup or a question", () => {
+    const memory = call("remember", { text: "Prefers PDF" });
+    for (const name of ["make_file", "service_propose", "send_email"]) {
+      const refusal = why({ calls: [memory, call(name)] });
+      expect(refusal).toStrictEqual({
+        called: ["remember", name],
+        why: "together",
+      });
+      // The words next to it are about more than the memory.
+      expect(refusal && onlyMemory(refusal)).toBeFalsy();
+    }
+    for (const name of ["wiki_search", "ask_question"]) {
+      expect(why({ calls: [memory, call(name)] })).toStrictEqual({
+        called: ["remember"],
+        why: "together",
+      });
+    }
+    // Alone, the file could be made there, whatever else couldn't.
+    expect(
+      why({ calls: [channel, call("make_file")] }, { offered: [] })
+    ).toMatchObject({ why: "together" });
+  });
+
+  it("no longer misses the file once the answer makes it", () => {
+    expect(
+      besidesFile({ called: ["make_file", "create_task"], why: "together" })
+    ).toStrictEqual({ called: ["create_task"], why: "together" });
+    // Nor does it say that nothing was done next to it.
+    expect(
+      besidesFile({ called: ["send_email", "make_file"], why: "together" })
+    ).toBeUndefined();
+  });
+
+  it("knows when the words are about something its note doesn't tell of", () => {
+    const listed: ProposalRefusal = {
+      called: ["create_task"],
+      why: "together",
+    };
+    const memory: ProposalRefusal = { called: ["remember"], why: "together" };
+    expect(untold(listed)).toBeFalsy();
+    expect(untold(listed, [task(), call("wiki_search")])).toBeFalsy();
+    expect(untold(listed, [call("make_file")])).toBeTruthy();
+    expect(untold(memory, [call("remember")])).toBeFalsy();
+    expect(
+      untold(memory, [call("remember"), call("wiki_search")])
+    ).toBeTruthy();
   });
 
   it("was no proposal at all, and its words may still call it done", () => {
@@ -129,11 +185,14 @@ describe("a proposal that wasn't made", () => {
     expect(note({ called: ["remember"], why: "cut" })).toMatch(
       /^Nada foi guardado na minha memória\./u
     );
+    expect(
+      note({ called: ["remember", "make_file"], why: "together" })
+    ).toMatch(/^Nenhum arquivo foi feito\. Só consigo /u);
+    expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
+      /^Nada foi mudado no serviço conectado\. A resposta /u
+    );
     // Something with no words of its own says it for all.
-    for (const called of [
-      ["service_propose"],
-      ["create_task", "one_day_a_tool"],
-    ]) {
+    for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
       expect(note({ called, why: "cut" })).toMatch(
         /^Nada foi feito\. A resposta /u
       );

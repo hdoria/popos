@@ -92,7 +92,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote } from '../../shared/proposal-refusals'
+import { besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -1360,7 +1360,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1369,12 +1369,16 @@ export class AgentReplies implements ChatAgents {
       }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
+      const missedNow = proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
+      const cutAt = missedNow?.why === 'cut' && !onlyMemory(missedNow)
       // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
-      const leadFound = row.picked !== null && state.looked.length > 0
+      // Cut at something it was making, what it says may call that done.
+      const leadFound = row.picked !== null && state.looked.length > 0 && !cutAt
       // A memory goes along with what it says, which may call the rest done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const turnedBack = state.refused !== undefined
-      const refused = bothRefusals(state.refused, proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 }))
+      const both = bothRefusals(state.refused, missedNow)
+      const refused = both && (file !== undefined || state.file !== undefined) ? besidesFile(both) : both
       // Nor does anyone hear of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || leadFound || settled ? undefined : refused
@@ -1383,7 +1387,7 @@ export class AgentReplies implements ChatAgents {
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       if (state.refused && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.refuseProposal(row, state, missed, outcome)
+        await (untold(state.refused, outcome.calls) ? this.fail(row, 'incomplete') : this.refuseProposal(row, state, missed, outcome))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
