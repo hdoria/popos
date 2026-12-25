@@ -34,6 +34,7 @@ struct ChatScreen: View {
                     Button("Parar leitura", systemImage: "stop.circle.fill") { ReplyReader.shared.stop() }
                         .font(.subheadline.bold()).padding(8).background(Theme.panel, in: Capsule())
                 }
+                ReplyAttempts(conversationId: conversationId, thread: threadRootId)
                 Composer(conversationId: conversationId, thread: threadRootId, draft: store.draft(conversationId, thread: threadRootId))
             }
         }
@@ -117,6 +118,7 @@ struct ChatScreen: View {
                             .padding(.horizontal, 20).padding(.vertical, 8)
                         }
                     }
+                    GoingReplies(conversationId: conversationId, thread: threadRootId)
                     Color.clear.frame(height: 8).id("end")
                 }
                 .padding(.vertical, 8)
@@ -607,39 +609,14 @@ struct RunFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if run.isWorking {
-                pill("Parar", "stop.fill", Theme.chip, Theme.text) { Task { await store.stop(message) } }
-            }
             if run.question != nil || !run.questions.isEmpty { RunQuestion(message: message, run: run) }
             if run.status == "waiting_approval", let id = run.approvalId, let a = store.approvals.first(where: { $0.id == id }), a.isPending {
                 ApprovalCard(approval: a)
             }
-            if ["failed", "interrupted", "stopped", "limit_reached"].contains(run.status) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let e = run.error { Text(e).font(.callout).foregroundStyle(Theme.danger) }
-                    HStack(spacing: 8) {
-                        // A cut reply that got work done goes on from there first; Try again starts over.
-                        if run.canContinue {
-                            pill("Continuar", "play.fill", Theme.action, .white) { Task { await store.continueRun(message) } }
-                        }
-                        pill("Tentar de novo", "arrow.clockwise", Theme.accentSoft, Theme.actionText) { Task { await store.retry(message) } }
-                    }
-                }
-            }
-            if run.status == "paused" {
-                pill("Continuar", "play.fill", Theme.action, .white) { Task { await store.continueRun(message) } }
+            if ["failed", "interrupted", "stopped", "limit_reached"].contains(run.status), let e = run.error {
+                Text(e).font(.callout).foregroundStyle(Theme.danger)
             }
         }
-    }
-
-    private func pill(_ title: LocalizedStringKey, _ icon: String, _ fill: Color, _ text: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(text)
-                .padding(.horizontal, 14).frame(minHeight: 34)
-                .background(fill, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }
 
