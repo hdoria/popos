@@ -31,6 +31,7 @@ const DUDA = "duda@example.com";
 const EVA = "eva@example.com";
 const FABIO = "fabio@example.com";
 const GIL = "gil@example.com";
+const HELO = "helo@example.com";
 const NOBODY = "nobody@example.com";
 // Where people open the server, which here answers only on 127.0.0.1.
 const SITE = "https://popos.example.com";
@@ -699,17 +700,21 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         await page.locator("#code").fill(await codeTo(GIL, had));
         return page;
       };
-      // The browser gives up on the first answer when the form goes again.
-      const enterTwice = async (page: Page): Promise<void> => {
+      const enterInVain = async (page: Page): Promise<void> => {
         const lost = door.loseNext();
         await page.keyboard.press("Enter");
         await lost;
+      };
+      // The browser gives up on the first answer when the form goes again.
+      const enterTwice = async (page: Page): Promise<void> => {
+        await enterInVain(page);
         await page.keyboard.press("Enter");
         await page.locator(APP).waitFor();
         await page.context().close();
       };
       try {
         const guest = await atCode();
+        await enterInVain(guest);
         await guest.keyboard.press("Enter");
         await guest.locator("#name").fill("Gil Souza");
         await enterTwice(guest);
@@ -758,6 +763,29 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       expect(first).toMatchObject({ status: "in" });
       await expect(app().use(flow, code, "pt")).resolves.toStrictEqual(first);
       await expect(devicesOf(GIL)).resolves.toBe(devices + 1);
+    },
+    LATE
+  );
+
+  it(
+    "takes the desktop app of someone invited to the same name for the same code sent again",
+    async () => {
+      await inviteAt(1, HELO, "member");
+      const { code, flow } = await appCode(HELO);
+      const first = await app().use(flow, code, "pt");
+      expect(first).toMatchObject({ status: "join" });
+      await expect(app().use(flow, code, "pt")).resolves.toStrictEqual(first);
+      const wrong = code === "111111" ? "222222" : "111111";
+      for (const said of [wrong, code]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await expect(app().use(flow, said, "pt")).resolves.toStrictEqual({
+          status: "gone",
+        });
+      }
+      const proof = first.status === "join" ? first.flow : "";
+      await expect(
+        app().join(proof, "Helo Dias", "", "pt")
+      ).resolves.toMatchObject({ status: "in" });
     },
     LATE
   );
@@ -886,6 +914,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       EVA,
       FABIO,
       GIL,
+      HELO,
       NOBODY,
       "%40",
       "hush-hush",

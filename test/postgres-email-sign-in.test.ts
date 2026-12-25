@@ -242,6 +242,29 @@ const sender = (): EmailOutbox =>
     write: emailText,
   });
 
+// These requests as if chance had given them all the same code.
+const sameCode = async (
+  flows: readonly string[],
+  code: string
+): Promise<void> => {
+  for (const flow of flows) {
+    const id = hashSecret(flow);
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await pool.query("UPDATE email_codes SET code_hash = $2 WHERE id = $1", [
+      id,
+      secrets.codeHash(id, code),
+    ]);
+  }
+};
+
+// Someone new with an invite waiting, who asked for a code.
+async function guest(now?: number) {
+  const email = address();
+  await invited(email);
+  const flow = await ask(email, now);
+  return { code: lastCode(email), email, flow };
+}
+
 // Asks without waking the queue.
 const quietly = (): EmailSignIn =>
   new EmailSignIn(pool, {
@@ -754,6 +777,174 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           status: "gone",
         });
         await expect(everyKey()).resolves.toStrictEqual(before);
+      },
+      LATE
+    );
+  });
+
+  describe("the same code again, from someone invited", () => {
+    it(
+      "leads each of many sent at once to the same page, where one name lets them in",
+      async () => {
+        const { code, email, flow } = await guest();
+        const uses = await together(
+          6,
+          async () => await signIn.use(flow, code, "x"),
+          atRequest(flow)
+        );
+        const [first] = uses;
+        expect(first).toMatchObject({ status: "join" });
+        expect(uses).toStrictEqual(uses.map(() => first));
+        const proof = first?.status === "join" ? first.flow : undefined;
+        expect(proof).toMatch(/^[\w-]{43}$/u);
+        expect(proof).not.toBe(flow);
+        await expect(signIn.flow(proof)).resolves.toMatchObject({
+          email,
+          proven: true,
+        });
+        count += 1;
+        await expect(
+          sayNow(proof, `Pessoa Ficticia ${count}`)
+        ).resolves.toMatchObject({ person: { role: "member" } });
+        // In by now: the code of before leads nowhere.
+        await expect(signIn.use(flow, code, "x")).resolves.toStrictEqual({
+          status: "gone",
+        });
+      },
+      LATE
+    );
+
+    it(
+      "does so for ten seconds, either way the clock is set",
+      async () => {
+        const at = Date.now() + MINUTE;
+        for (const [now, status] of [
+          [at + AGAIN - 1, "join"],
+          [at - AGAIN + 1, "join"],
+          [at + AGAIN, "gone"],
+          [at - AGAIN, "gone"],
+          [at - MINUTE, "gone"],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const { code, flow } = await guest(at - MINUTE);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const first = await signIn.use(flow, code, "x", at);
+          expect(first).toMatchObject({ status: "join" });
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const second = await signIn.use(flow, code, "x", now);
+          expect({ at: now - at, second }).toStrictEqual({
+            at: now - at,
+            second: status === "join" ? first : { status },
+          });
+        }
+      },
+      LATE
+    );
+
+    it(
+      "is over with one wrong try, which takes nothing from who had it right",
+      async () => {
+        const { code, flow } = await guest();
+        const used = await signIn.use(flow, code, "x");
+        for (const said of [other(code), code]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.use(flow, said, "x")).resolves.toStrictEqual({
+            status: "gone",
+          });
+        }
+        const proof = used.status === "join" ? used.flow : undefined;
+        await expect(signIn.invite(proof)).resolves.toMatchObject({
+          info: { role: "member" },
+        });
+      },
+      LATE
+    );
+
+    it(
+      "tells nothing to whoever holds only the first secret, or only the code",
+      async () => {
+        const { code, flow } = await guest();
+        const used = await signIn.use(flow, code, "x");
+        const proof = used.status === "join" ? used.flow : undefined;
+        const { shown } = await signIn.invite(proof);
+        // The first secret, within the ten seconds.
+        await expect(signIn.flow(flow)).resolves.toBeUndefined();
+        await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
+        count += 1;
+        await expect(
+          say(flow, `Pessoa Ficticia ${count}`, shown)
+        ).resolves.toHaveProperty("error");
+        // The code, in another browser.
+        const theirs = await ask(address());
+        await expect(signIn.use(theirs, code, "x")).resolves.toMatchObject({
+          status: "wrong",
+        });
+      },
+      LATE
+    );
+
+    it(
+      "leads nowhere without this server's key, nor once they went back to the address",
+      async () => {
+        const [ana, bia] = [await guest(), await guest()];
+        await signIn.use(ana.flow, ana.code, "x");
+        // The same installation under another server.key.
+        const elsewhere = new EmailSignIn(pool, {
+          kick: () => {
+            count += 1;
+          },
+          people,
+          secrets: emailSecrets(randomBytes(32), alpha.identity.id),
+        });
+        await expect(
+          elsewhere.use(ana.flow, ana.code, "x")
+        ).resolves.toStrictEqual({ status: "gone" });
+        const used = await signIn.use(bia.flow, bia.code, "x");
+        await signIn.forget(used.status === "join" ? used.flow : undefined);
+        await expect(
+          signIn.use(bia.flow, bia.code, "x")
+        ).resolves.toStrictEqual({ status: "gone" });
+      },
+      LATE
+    );
+
+    it(
+      "leads each of two people to a page of their own, when their codes are the same",
+      async () => {
+        const [ana, bia] = [await guest(), await guest()];
+        const code = "123456";
+        await sameCode([ana.flow, bia.flow], code);
+        for (const { email, flow } of [ana, bia]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const used = await signIn.use(flow, code, "x");
+          const proof = used.status === "join" ? used.flow : undefined;
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.flow(proof)).resolves.toMatchObject({
+            email,
+            proven: true,
+          });
+        }
+      },
+      LATE
+    );
+
+    it(
+      "leads to the name with the clock set back over half an hour since they asked",
+      async () => {
+        const now = Date.now();
+        const { code, flow } = await guest(now);
+        const back = now - 31 * MINUTE;
+        const first = await signIn.use(flow, code, "x", back);
+        expect(first).toMatchObject({ status: "join" });
+        await expect(signIn.use(flow, code, "x", back)).resolves.toStrictEqual(
+          first
+        );
+        const proof = first.status === "join" ? first.flow : undefined;
+        // Half an hour by the clock as it is now, and no more.
+        await expect(signIn.flow(proof, back)).resolves.toMatchObject({
+          expiresAt: back + 30 * MINUTE,
+          proven: true,
+        });
       },
       LATE
     );

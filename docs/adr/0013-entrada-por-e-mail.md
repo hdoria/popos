@@ -50,7 +50,11 @@ Quem clica duas vezes, ou segura Enter numa rede lenta, manda o mesmo formulári
 
 Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. A diferença é que os dois ficam com a mesma chave, e **Seus aparelhos** mostra um só: desconectá-lo tira os dois. Em `https`, outro site não consegue plantar esse cookie.
 
-O código de quem ainda vai aceitar um convite ficou de fora: ele troca o segredo do pedido por outro, e quem o envia duas vezes ainda pode precisar pedir um novo.
+**O código de quem ainda vai aceitar um convite segue a mesma regra.** Ele não abre nada: prova o endereço e leva à página do nome, sob um segredo novo. O mesmo código, com o mesmo segredo e até 10 segundos depois, leva à mesma página.
+
+- **O segredo novo sai do segredo do pedido e do código**, por HMAC com a chave do servidor, como as chaves. Quem só plantou o segredo do pedido não chega a ele: vê o passo do código, nunca o convite. Quem também leu o código poderia chegar, nesses 10 segundos, como na chave.
+- **O pedido e a prova são duas linhas.** Um código errado, ou o fim dos 10 segundos, acaba com o pedido. A prova de quem acertou continua, com os 30 minutos que tem para dizer o nome.
+- **Os 30 minutos contam da hora em que o código foi aceito**, pelo relógio de então. Se ele foi atrasado desde o pedido, a pessoa chega ao nome do mesmo jeito.
 
 ## Não dizer quem tem conta
 

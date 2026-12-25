@@ -58,10 +58,10 @@ export async function deleteCode(c: PoolClient, id: string): Promise<void> {
   await c.query("DELETE FROM email_codes WHERE id = $1", [id]);
 }
 
-// A request that let someone in stays for as long as a second click on it may
-// come, with nothing left of its code: neither the hash nor the message, if it
-// hadn't gone. `proven_at` is when that was. The clock may have been set back
-// since the code was asked for.
+// A request that let someone in, or took someone new to their name, stays for as
+// long as a second click on it may come, with nothing left of its code: neither
+// the hash nor the message, if it hadn't gone. `proven_at` is when that was. The
+// clock may have been set back since the code was asked for.
 export async function spendCode(
   c: PoolClient,
   id: string,
