@@ -325,10 +325,11 @@
   margin: 0 auto 8px;
   box-sizing: border-box;
 }
-/* As wide as its card at most (.approval, in styles.css), for the close button to be in the card's corner. */
+/* As wide as its card at most (.approval, in styles.css: --hang in a conversation), for the close button to be in the
+   card's corner. */
 .tool-proposals__item {
   position: relative;
-  max-width: 560px;
+  max-width: var(--hang, 560px);
 }
 .tool-proposals__close {
   position: absolute;

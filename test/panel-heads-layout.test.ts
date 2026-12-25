@@ -43,7 +43,7 @@ afterAll(async () => {
 
 const SHORT = "Vendas";
 // As long as a team's name may be, and with a word that no line of a phone holds.
-const LONG = "Atendimento e relacionamento-com-fornecedores-internacionais";
+const LONG = `Atendimento ${"relacionamento".repeat(3)} geral`;
 const ICON = '<svg width="14" height="14"></svg>';
 
 // Every letter as wide as the next, so that the fonts of the machine decide nothing.
@@ -77,7 +77,7 @@ const proposal =
   page(`<div class="split"><section class="conversation"><div class="tool-proposals"><div class="tool-proposals__item">
     <div class="approval approval--approved" data-see="card"><div class="approval__head"><span class="approval__badge" data-see="badge">Done</span></div></div>
     <button class="icon-btn icon-btn--sm tool-proposals__close" data-see="close">${ICON}</button>
-  </div></div></section></div>`);
+  </div></div><div class="approval" data-see="other"></div></section></div>`);
 
 interface Seen {
   bottom: number;
@@ -117,6 +117,7 @@ const look = async (
   };
 };
 
+const widthOf = ({ left, right }: Seen): number => right - left;
 const apart = (a: Seen, b: Seen): boolean =>
   a.right <= b.left ||
   b.right <= a.left ||
@@ -159,7 +160,7 @@ describe.skipIf(!browser)("a file's panel on a phone", () => {
   it.each(PHONES)("at %i, cuts a long name, not a button", async (width) => {
     const name = `${"contrato-".repeat(12)}.pdf`;
     const at = await look(width, file(name, KEEP + DOWNLOAD));
-    expect(at("name").right - at("name").left).toBeGreaterThan(width / 3);
+    expect(widthOf(at("name"))).toBeGreaterThan(width / 3);
     expect(at("name").right).toBeLessThanOrEqual(at("keep").left);
     expect(at("keep").right).toBeLessThanOrEqual(at("download").left);
     expect(at("close").right).toBeLessThanOrEqual(width);
@@ -170,12 +171,17 @@ describe.skipIf(!browser)("a file's panel on a phone", () => {
     const actions =
       action("open", "Abrir em Documentos") + KEEP + DOWNLOAD + SMALL + SMALL;
     const at = await look(width, file("plano-de-vendas.md", actions));
-    expect(at("name").right - at("name").left).toBeGreaterThan(30);
+    expect(widthOf(at("name"))).toBeGreaterThan(30);
     expect(at("close").right).toBeLessThanOrEqual(width);
   });
 });
 
 describe.skipIf(!browser)("a decided proposal", () => {
+  it("is as wide as any other card of the conversation", async () => {
+    const at = await look(1280, proposal);
+    expect(widthOf(at("card"))).toBe(widthOf(at("other")));
+  });
+
   it.each([1280, ...PHONES])(
     "at %i, has its close button in the corner of the card",
     async (width) => {
