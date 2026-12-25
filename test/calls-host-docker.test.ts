@@ -283,7 +283,7 @@ describe.skipIf(process.env.CALLS_HOST_PROOF !== "1")(
         container(alpha, "voice")
       );
       expect(new Set(rights.split("\n"))).toStrictEqual(
-        new Set(["65534:65534 true [ALL] [no-new-privileges:true]"])
+        new Set(["57880:57880 true [ALL] [no-new-privileges:true]"])
       );
     }, 60_000);
 

@@ -6,8 +6,8 @@ name: popos-calls_${POPOS_CALLS_SLUG:?Run ops/calls-host.ts}
 x-service: &service
   init: true
   restart: unless-stopped
-  # Nobody, with no rights and nowhere to write.
-  user: "65534:65534"
+  # Nobody on this host, not even its own `nobody`, with no rights and nowhere to write.
+  user: "57880:57880"
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
