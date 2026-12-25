@@ -631,7 +631,9 @@ function MoreMenu({ openGallery, openFavorites, c, agent, openChannel, openSumma
         <MenuItem title={current.chatPins.has(c.id) ? t('Desafixar conversa') : t('Fixar conversa')} icon={Icons.PushPin} onClick={() => { setOpen(false); current.toggleChatPin(c.id); }} />
         <MenuItem title={t('Mídias e arquivos')} icon={Icons.PhotoLibrary} onClick={() => { setOpen(false); openGallery(); }} />
         <MenuItem title={t('Mensagens favoritas')} icon={Icons.CollectionsBookmark} onClick={() => { setOpen(false); openFavorites(); }} />
-        <MenuItem title={current.muted.includes(c.id) ? t('Ativar avisos da conversa') : t('Silenciar conversa')} icon={Icons.NotificationsNone} onClick={() => { setOpen(false); current.toggleMute(c.id); }} />
+        {current.serves('setPush') ? (
+          <MenuItem title={current.muted.includes(c.id) ? t('Ativar avisos da conversa') : t('Silenciar conversa')} icon={Icons.NotificationsNone} onClick={() => { setOpen(false); current.toggleMute(c.id); }} />
+        ) : null}
         <MenuItem title={t('Resumo da conversa')} icon={Icons.AutoMirrored.Rounded.Notes} onClick={() => { setOpen(false); openSummary(); }} />
       </DropdownMenu>
     </View>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native'
 import { useNav } from '../app/Nav'
-import { useStore } from '../app/Store'
+import { type Store, useStore } from '../app/Store'
 import { delay } from '../core/L'
 import {
   Account,
@@ -92,6 +92,21 @@ function loginScreenOf(j: JSON | undefined | null): LoginScreen | null {
   } catch {
     return null
   }
+}
+
+/** The parts of "Contas e integrações" this Tucano answers. With none, nothing leads to the screen. */
+export function advancedSections(store: Store) {
+  const ai = store.serves('refreshEngines', 'installEngine', 'loginEngine', 'testEngine')
+  const accounts = store.serves('addAccount', 'loginAccount', 'removeAccount')
+  const github = store.serves('setGithubToken')
+  const telegram = store.serves('setTelegramToken', 'unpairTelegram')
+  const jev = store.serves('setJevKey')
+  const exporting = store.serves('exportTeam')
+  const team = store.serves('importTeam')
+  const agents = store.serves('importAgents')
+  const integrations = github || telegram || jev
+  const files = exporting || team || agents
+  return { ai, accounts, github, telegram, jev, export: exporting, team, agents, integrations, files, any: ai || accounts || integrations || files }
 }
 
 /**
@@ -196,6 +211,7 @@ export function AdvancedScreen() {
 
   const s = store.settings.raw
   const accountList = accounts(s)
+  const shown = advancedSections(store)
   return (
     <Screen title={t('Contas e integrações')} onBack={() => nav.back()}>
       <YouList>
@@ -209,7 +225,7 @@ export function AdvancedScreen() {
           )
         ) : (
           <>
-            {youSection(
+            {shown.ai && youSection(
               { header: t('Onde os agentes rodam') },
               <>
                 <YouRows
@@ -255,7 +271,7 @@ export function AdvancedScreen() {
                 <YouAction title={t('Verificar de novo')} icon={Icons.Refresh} onClick={() => store.launch(() => store.perform('refreshEngines', {}, t('Não consegui verificar.')))} />
               </>,
             )}
-            {youSection(
+            {shown.accounts && youSection(
               { header: t('Contas'), footer: t('Outro login do Claude Code ou do Codex (o do trabalho, por exemplo), pra um agente usar.') },
               <>
                 <YouRows
@@ -279,29 +295,29 @@ export function AdvancedScreen() {
             )}
           </>
         )}
-        {youSection(
+        {shown.integrations && youSection(
           { header: t('Integrações') },
           <>
-            <IntegrationRow name="GitHub" state={github(s)} onConnect={() => setToken('github')} onDisconnect={() => setDisconnecting(['github', 'GitHub'])} />
-            <YouDivider />
-            <IntegrationRow name="Telegram" state={telegram(s)} onConnect={() => setToken('telegram')} onDisconnect={() => setDisconnecting(['telegram', 'Telegram'])} />
-            {(() => {
+            {shown.github ? <IntegrationRow name="GitHub" state={github(s)} onConnect={() => setToken('github')} onDisconnect={() => setDisconnecting(['github', 'GitHub'])} /> : null}
+            {shown.github && shown.telegram ? <YouDivider /> : null}
+            {shown.telegram ? <IntegrationRow name="Telegram" state={telegram(s)} onConnect={() => setToken('telegram')} onDisconnect={() => setDisconnecting(['telegram', 'Telegram'])} /> : null}
+            {shown.telegram && (() => {
               const code = plain(at(obj(at(s, 'telegram')), 'code'))
               return code !== undefined ? <YouText text={t('Pra parear, mande /start %@ pro bot.', code)} size={12} selectable /> : null
             })()}
-            <YouDivider />
-            <IntegrationRow
+            {(shown.github || shown.telegram) && shown.jev ? <YouDivider /> : null}
+            {shown.jev ? <IntegrationRow
               name="Jev (TypeSafe)"
               state={bool(at(s, 'jevKey')) === true ? t('chave salva') : null}
               onConnect={() => setToken('jev')}
               onDisconnect={() => setDisconnecting(['jev', 'Jev (TypeSafe)'])}
-            />
+            /> : null}
           </>,
         )}
-        {youSection(
+        {shown.files && youSection(
           { header: t('Time') },
           <>
-            <YouAction
+            {shown.export ? <YouAction
               title={t('Exportar o time')}
               icon={Icons.Upload}
               onClick={() =>
@@ -314,21 +330,21 @@ export function AdvancedScreen() {
                   }
                 })
               }
-            />
-            <YouDivider />
-            <YouAction
+            /> : null}
+            {shown.export && shown.team ? <YouDivider /> : null}
+            {shown.team ? <YouAction
               title={t('Importar um time (Markdown)')}
               icon={Icons.Download}
               onClick={() =>
                 importing(['text/markdown', 'text/plain', 'text/*', 'application/octet-stream'], async (data) => plain(await store.request('importTeam', { text: utf8Decode(data) })) ?? null)
               }
-            />
-            <YouDivider />
-            <YouAction
+            /> : null}
+            {(shown.export || shown.team) && shown.agents ? <YouDivider /> : null}
+            {shown.agents ? <YouAction
               title={t('Importar agentes de outro app (.zip)')}
               icon={Icons.FolderZip}
               onClick={() => importing(['application/zip', 'application/x-zip-compressed'], async (data) => plain(await store.request('importAgents', { data: base64(data) })) ?? null)}
-            />
+            /> : null}
           </>,
         )}
       </YouList>

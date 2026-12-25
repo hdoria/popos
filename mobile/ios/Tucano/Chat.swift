@@ -53,7 +53,7 @@ struct ChatScreen: View {
                         Button(store.chatPins.contains(c.id) ? "Desafixar conversa" : "Fixar conversa", systemImage: "pin") { store.toggleChatPin(c.id) }
                         Button("Mídias e arquivos", systemImage: "photo.on.rectangle") { gallery = true }
                         Button("Mensagens favoritas", systemImage: "bookmark") { favorites = true }
-                        Button(store.muted.contains(c.id) ? "Ativar avisos da conversa" : "Silenciar conversa", systemImage: "bell.slash") { store.toggleMute(c.id) }
+                        if store.serves("setPush") { Button(store.muted.contains(c.id) ? "Ativar avisos da conversa" : "Silenciar conversa", systemImage: "bell.slash") { store.toggleMute(c.id) } }
                         Button("Resumo da conversa", systemImage: "text.alignleft") { summary = true }
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Mais opções")

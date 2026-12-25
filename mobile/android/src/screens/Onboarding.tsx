@@ -111,9 +111,9 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
       } else {
         s.push('found', 'deal');
         const noName = store.you != null && (store.needsName || (store.me?.name ?? '').trim().length === 0);
-        const noSpace = store.isAdmin && spaceIsDefault(store);
+        const noSpace = store.isAdmin && store.serves('updateSettings') && spaceIsDefault(store);
         if (noName || noSpace) s.push('you');
-        if (store.isAdmin && store.team.length === 0) s.push('firstAgent');
+        if (store.isAdmin && store.team.length === 0 && store.serves('saveAgent')) s.push('firstAgent');
       }
       setSteps(s);
     })();
@@ -522,6 +522,7 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
     [t('Vida pessoal'), t('Uso o Tucano na minha vida pessoal.')],
   ];
   const asksName = store.you != null;
+  const asksSpace = store.isAdmin && store.serves('updateSettings');
   const [name, setName] = useState(() => store.me?.name ?? '');
   // A new server names its space after the person ("Eduardo"): that's no name yet.
   const [space, setSpace] = useState(() => (spaceIsDefault(store) ? '' : store.settings.workspaceName));
@@ -549,7 +550,7 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
     store.launch(async () => {
       try {
         if (asksName && (n !== store.me?.name || store.needsName)) await store.setMyName(n, store.me?.about ?? '');
-        if (store.isAdmin) {
+        if (asksSpace) {
           const patch: Record<string, JSON> = {};
           if (sp.length > 0 && sp !== store.settings.workspaceName) patch.workspaceName = sp;
           // What it's for, as a line of the Tucano's context: only when that's still empty.
@@ -590,15 +591,15 @@ function YouStep({ back, step, of, next }: { back: () => void; step: number; of:
               onValueChange={setName}
               style={{ marginTop: 8 }}
               inputRef={nameField}
-              imeAction={store.isAdmin ? 'next' : 'go'}
+              imeAction={asksSpace ? 'next' : 'go'}
               onDone={() => {
-                if (store.isAdmin) spaceField.current?.focus();
+                if (asksSpace) spaceField.current?.focus();
                 else save();
               }}
             />
           </>
         ) : null}
-        {store.isAdmin ? (
+        {asksSpace ? (
           <>
             <FieldLabel text={t('Como se chama seu espaço?')} style={{ marginTop: asksName ? 18 : 26 }} />
             <StepField

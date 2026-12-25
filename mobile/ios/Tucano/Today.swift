@@ -54,7 +54,7 @@ struct TodayScreen: View {
         .background(Theme.bg)
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await store.reload() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { askBar }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if asks { askBar } }
         // Dictation that couldn't start says why (a permission, the microphone in a call).
         .onChange(of: dictation.problem) { if let p = dictation.problem { store.problem = p; dictation.problem = nil } }
         .onDisappear { dictation.stop() }
@@ -438,6 +438,8 @@ struct TodayScreen: View {
     private var channels: [Conversation] {
         store.conversations.filter { c in c.isChannel && c.members.contains { id in store.team.contains { $0.id == id } } }
     }
+    /// With no agent and no channel, a request would go to the Tuca: only where there is one.
+    private var asks: Bool { !store.team.isEmpty || !channels.isEmpty || store.serves("ensureTuca") }
     private var requestTarget: RequestTarget {
         .resolve(ask, selected: selected, team: store.team, channels: channels)
     }

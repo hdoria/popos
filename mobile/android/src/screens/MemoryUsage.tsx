@@ -39,7 +39,7 @@ export function MemoryScreen() {
   const [purging, setPurging] = useState<Memory | null>(null); // "Apagar de vez", asked first: it can't be undone
 
   const newest = (a: Memory, b: Memory) => b.createdAt - a.createdAt;
-  const pending = store.memories.filter((m) => m.state === 'pending').sort(newest);
+  const pending = store.serves('decideMemory') ? store.memories.filter((m) => m.state === 'pending').sort(newest) : [];
   const active = store.memories.filter((m) => m.state === 'active').sort(newest);
   const forgotten = store.memories.filter((m) => m.state === 'forgotten').sort(newest);
 

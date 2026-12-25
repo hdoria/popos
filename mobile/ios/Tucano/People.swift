@@ -210,7 +210,7 @@ struct PeopleContent: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Mudar seu nome")
-                    Button { covering = true } label: {
+                    if store.serves("setDelegation") { Button { covering = true } label: {
                         HStack(spacing: 12) {
                             IconTile(systemImage: "person.2.badge.gearshape", size: 40)
                             Text("Quem me cobre").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
@@ -223,11 +223,13 @@ struct PeopleContent: View {
                     .buttonStyle(.plain)
                     .disabled(store.people.count < 2)
                     .opacity(store.people.count < 2 ? 0.5 : 1)
-                    .padding(.top, 6)
+                    .padding(.top, 6) }
                 }
                 .card()
-                Text("Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.")
-                    .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
+                if store.serves("setDelegation") {
+                    Text("Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
+                }
             }
 
             GroupLabel(text: String(localized: "No time")).padding(.top, 14)

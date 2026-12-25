@@ -320,16 +320,20 @@ struct TeamScreen: View {
         case 2:
             WikiAddMenu { round("plus") }.accessibilityLabel("Adicionar à wiki")
         default:
-            Menu {
-                if store.isAdmin { Button("Novo agente com a Tuca", systemImage: "sparkles") { meeting = true } }
-                Button("Criar conversando com a Tuca", systemImage: "bubble.left.and.text.bubble.right") {
-                    Task {
-                        do { if let c = try await store.tuca() { store.go(.chat(c)) } } catch { store.problem = error.localizedDescription }
+            if makesAgents || store.serves("ensureTuca") {
+                Menu {
+                    if makesAgents { Button("Novo agente com a Tuca", systemImage: "sparkles") { meeting = true } }
+                    if store.serves("ensureTuca") {
+                        Button("Criar conversando com a Tuca", systemImage: "bubble.left.and.text.bubble.right") {
+                            Task {
+                                do { if let c = try await store.tuca() { store.go(.chat(c)) } } catch { store.problem = error.localizedDescription }
+                            }
+                        }
                     }
-                }
-                if store.isAdmin { Button("Criar do zero", systemImage: "square.and.pencil") { creating = true } }
-            } label: { round("plus") }
-            .accessibilityLabel("Novo agente")
+                    if makesAgents { Button("Criar do zero", systemImage: "square.and.pencil") { creating = true } }
+                } label: { round("plus") }
+                .accessibilityLabel("Novo agente")
+            }
         }
     }
 
@@ -338,16 +342,19 @@ struct TeamScreen: View {
             .frame(width: 44, height: 44).background(Theme.ink, in: Circle())
     }
 
+    private var makesAgents: Bool { store.isAdmin && store.serves("saveAgent") }
+
     private var agents: some View {
         ScrollView {
-            if store.org, store.team.count > 1 {
+            if store.team.isEmpty, !makesAgents { ContentUnavailableView("Nenhum agente ainda", systemImage: "person.2") }
+            if store.org, store.team.count > 1, store.serves("saveAgent") || store.team.contains(where: { $0.reportsTo != nil }) {
                 NavigationLink(value: Route.org) { OrgEntry() }.buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 18)
             }
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(store.team) { a in
                     NavigationLink(value: Route.agent(a.id)) { card(a) }.buttonStyle(.plain)
                 }
-                if store.isAdmin {
+                if makesAgents {
                     Button { meeting = true } label: { newAgent }.buttonStyle(.plain)
                 }
             }
@@ -425,6 +432,7 @@ struct AgentScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
+    @State private var archiving = false
     @State private var opening = false
     @State private var routine: Routine?
 
@@ -452,13 +460,15 @@ struct AgentScreen: View {
                         }
                         month(a)
                         tools(a)
-                        if a.kind != "tuca" { autonomy(a) }
+                        if a.kind != "tuca", store.serves("saveAgent") { autonomy(a) }
                         routines(a)
-                        if a.computer || store.browsers[a.id] != nil {
+                        let computer = a.computer && store.serves("computerAction")
+                        let browser = store.browsers[a.id] != nil && store.serves("browserAction", "browserInput")
+                        if computer || browser {
                             VStack(alignment: .leading, spacing: 10) {
                                 GroupLabel(text: String(localized: "Computador e navegador"))
-                                if a.computer { ComputerCard(agent: a) }
-                                BrowserCard(agent: a)
+                                if computer { ComputerCard(agent: a) }
+                                if browser { BrowserCard(agent: a) }
                             }
                         }
                         details(a)
@@ -471,12 +481,25 @@ struct AgentScreen: View {
             .toolbar {
                 if a.kind != "tuca" && store.isAdmin {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))
+                        if store.serves("saveAgent") {
+                            Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))
+                        } else if store.serves("archiveAgent") {
+                            // Archiving lives in the editor: without the editor, it stays at hand here.
+                            Button { archiving = true } label: { Image(systemName: a.archived ? "arrow.uturn.backward" : "archivebox") }
+                                .accessibilityLabel(a.archived ? String(localized: "Trazer de volta pro time") : String(localized: "Arquivar \(a.name)"))
+                        }
                     }
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .sheet(isPresented: $editing) { AgentEditor(existing: a) }
+            .confirmationDialog(a.archived ? "Trazer de volta pro time" : "Arquivar \(a.name)", isPresented: $archiving, titleVisibility: .visible) {
+                Button(a.archived ? "Trazer de volta" : "Arquivar", role: a.archived ? nil : .destructive) {
+                    Task { do { try await store.archiveAgent(a.id, !a.archived) } catch { store.problem = error.localizedDescription } }
+                }
+            } message: {
+                if !a.archived { Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.") }
+            }
             .sheet(item: $routine) { RoutineEditor(existing: $0) }
             #if DEBUG
             .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil { editing = true } }
@@ -626,7 +649,7 @@ struct AgentScreen: View {
             .sorted { $0.0.name.localizedCompare($1.0.name) == .orderedAscending }
         }()
         let teal = Theme.agentText("teal"), tealSoft = Theme.agentSoft("teal")
-        let canGive = store.isAdmin && a.kind != "tuca"
+        let canGive = store.isAdmin && a.kind != "tuca" && store.serves("saveAgent")
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Pode usar"))
             VStack(spacing: 0) {
