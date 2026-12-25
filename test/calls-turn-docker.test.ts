@@ -135,6 +135,25 @@ const address = async (verb: "add" | "del"): Promise<void> => {
   );
 };
 
+// Seen once in CI, with nothing here that would be on it: the next time says who.
+const whoHoldsThePort = async (): Promise<string> => {
+  const [lines, containers] = await Promise.all([
+    docker(
+      "run",
+      "--rm",
+      "--network=host",
+      "--pid=host",
+      "--privileged",
+      "--entrypoint=sh",
+      TURN_IMAGE ?? "",
+      "-c",
+      "netstat -tanp | grep ':443 ' || echo nobody"
+    ),
+    docker("ps", "--all", "--format", "{{.Names}} {{.Status}} {{.Ports}}"),
+  ]);
+  return `On port 443:\n${lines}\nContainers:\n${containers}`;
+};
+
 const keyOf = async (tab: Page): Promise<TurnKey> => {
   const [server] = await servers(tab);
   return {
@@ -190,7 +209,15 @@ describe.skipIf(
         if (at !== -1) {
           all.splice(at + 1, 0, "--file", path.join(base, "authority.yaml"));
         }
-        return await run(all);
+        try {
+          return await run(all);
+        } catch (error) {
+          if (String(error).includes("address already in use")) {
+            // oxlint-disable-next-line no-console -- for whoever reads the failure
+            console.error(await whoHoldsThePort());
+          }
+          throw error;
+        }
       },
       names: async () => await Promise.resolve({ v4: [PUBLIC], v6: [] }),
       say: (line) => {
