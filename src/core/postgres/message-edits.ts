@@ -244,9 +244,9 @@ async function rewrite(
 
 // Its words and files go. The answers to it that were waiting, or with the AI service, are cancelled; what one of them
 // asked, or proposed and nobody decided, is closed. Those rows stay, since what an agent looks up still tells its answer
-// from one that asks or proposes nothing, but without what they said, as do the to-dos and the wiki pages refused or
-// expired before. What an agent kept from it goes too, and so does why the AI chose the one that answered. Undefined when
-// it was deleted before.
+// from one that asks or proposes nothing, but without what they said, as does what it proposed that ended before without
+// being made. What an agent kept from it goes too, and so does why the AI chose the one that answered. Undefined when it
+// was deleted before.
 async function erase(
   c: PoolClient,
   conversation: Conversation,
@@ -302,7 +302,7 @@ async function erase(
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
-  const refused = await forgetWordsAskedIn(c, message.id);
+  const unmade = await forgetWordsAskedIn(c, message.id);
   const remembered = await forgetMemoriesFrom(c, message.id);
   return {
     answers: answers.rows.map(({ id }) => id),
@@ -310,7 +310,7 @@ async function erase(
       ...ended,
       ...asked.rows,
       ...proposed.rows,
-      ...refused,
+      ...unmade,
       ...remembered,
     ],
     summary: await forgetPrivateSummary(c, conversation.id, message, true),

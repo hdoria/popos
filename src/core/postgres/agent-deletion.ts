@@ -28,7 +28,7 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
   await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
-  // The words of what it proposed and nobody took.
+  // The words of what it proposed that was never made.
   await forgetWordsOf(c, [id])
   // What it kept of conversations, and what it proposed to keep.
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))

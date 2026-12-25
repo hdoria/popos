@@ -70,7 +70,7 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
    - Take everyone out of the calls in the copy. Any media room that is still there closes when the server starts.
    - Expire open questions in private chats. A person may already have answered them after the copy.
-   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. The to-dos and wiki pages that nobody took lose their text when the registry has their agent deleted. A call to a connected service that was running becomes `unknown`.
+   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. The channels, to-dos, routines and wiki pages that were never made lose their text when the registry has their agent deleted. A call to a connected service that was running becomes `unknown`.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.
