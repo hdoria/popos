@@ -1,4 +1,4 @@
-// Runs inside the server's container for test/readers-docker.test.ts, in the server's place, and again as each reader it
+// Runs inside the server's container for test/plan-confined-docker.test.ts, in the server's place, and again as each reader it
 // starts: more than may read at once, all of them taking most of the memory they may. Prints what the readings came to.
 import { documentReader, linkReader } from "../../src/server/document-reader";
 import { READER_LIMITS, readOne } from "../../src/server/reader-process";
