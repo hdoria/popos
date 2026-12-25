@@ -2,14 +2,14 @@
 
 **Decisão de 24/12/2026.** O navegador nunca fala com o LiveKit sem passar pelo PopOS. A conexão de sinalização chega ao servidor do PopOS, no mesmo endereço da página, e ele confere a pessoa, o aparelho e a conversa no banco a cada conexão e reconexão. Só o áudio e o vídeo vão direto ao LiveKit. O serviço de voz (`agentes-voice`) continua sendo o único que controla o LiveKit, como diz a [decisão sobre o acesso às reuniões](0004-acesso-as-reunioes.md).
 
-As regras de iniciar, entrar, sair e recusar estão em [Reuniões](../postgres-calls.md). A porta, o corte e as telas chegam em entregas seguintes. Até lá, nenhum servidor oferece reuniões.
+As regras de iniciar, entrar, sair e recusar estão em [Reuniões](../postgres-calls.md). As telas e a instalação chegam em entregas seguintes.
 
 ## Por que não basta tirar a pessoa da sala
 
 Medimos no LiveKit 1.14.1, com áudio de verdade:
 
 - Tirar a pessoa pela API para o áudio em milissegundos, mas ela volta com a credencial que já tinha, ou com uma renovada antes da remoção.
-- A revogação de credenciais do LiveKit (`token_revocation`) fica só na memória e deixa passar as emitidas no minuto anterior.
+- A revogação de credenciais do LiveKit (`token_revocation`) vem desligada. Sem Redis, ela fica só na memória e some quando o LiveKit reinicia. Ela também deixa passar as credenciais emitidas no minuto anterior, a não ser que quem remove diga a partir de quando (`revoke_token_ts`).
 - Fechar só a sinalização para o áudio de um cliente comum em cerca de 0,3 segundo, mas a pessoa continua na sala.
 
 Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala e confirma que ela saiu.
@@ -17,11 +17,17 @@ Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala 
 ## Como funciona
 
 1. A credencial que o navegador manda não vale nada. Em cada conexão, o servidor pede ao serviço de voz uma credencial nova, de um minuto, e a entrega ao LiveKit no lugar da outra. O cookie da pessoa não segue adiante.
-2. Cada pessoa ocupa um lugar por reunião. Entrar com outro aparelho tira o anterior.
+2. Cada pessoa ocupa um lugar por reunião. Entrar com outro aparelho ou outra aba tira o anterior, que não volta sozinho.
 3. Quando alguém perde o acesso, o servidor calcula de novo quem pode ficar. Quem ainda lê a conversa por outra equipe continua.
 4. Se a saída não se confirma em poucos segundos, a reunião acaba para todos. Se nem isso se confirma, o servidor derruba todas as conexões de sinalização e tenta de novo até confirmar, também depois de reiniciar. Enquanto isso, a conversa não abre outra reunião.
 
 A porta do LiveKit que recebe a sinalização e os comandos fica numa rede privada, junto do serviço de voz. Só as portas de mídia são públicas.
+
+A revogação do LiveKit entra na instalação como segunda barreira, com Redis e `revoke_token_ts`. A porta não depende dela.
+
+## Redes que bloqueiam UDP
+
+O áudio e o vídeo usam UDP. Onde ele é bloqueado, o navegador tenta a porta TCP de mídia do LiveKit. Algumas redes de empresa só deixam sair TLS pela porta 443. Para elas é preciso ligar o TURN com TLS do próprio LiveKit, que pede um nome, um certificado e a porta 443 da máquina de mídia. A entrega da instalação decide isso e testa numa rede assim. O TURN só repassa a mídia de quem já entrou pela porta, então não abre outro caminho.
 
 ## Consequências
 
