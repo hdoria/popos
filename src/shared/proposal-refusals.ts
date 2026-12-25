@@ -39,9 +39,15 @@ export interface ProposalRefusal {
   // What it called for and nobody got, by name, each once: a file next to a proposal too.
   called: readonly string[];
   // cut: the answer stopped at its limit, with calls that may not be whole. together: it came with another call, or in an
-  // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. The
-  // others are a routine's or a wiki page's.
-  why: "cut" | "unavailable" | RoutineRefusal | WikiRefusal;
+  // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. blocked:
+  // the team leaves its service out. reads: its tool changes nothing. The others are a routine's or a wiki page's.
+  why:
+    | "blocked"
+    | "cut"
+    | "reads"
+    | "unavailable"
+    | RoutineRefusal
+    | WikiRefusal;
 }
 
 // Only a memory, which goes along with what the answer says.
@@ -170,10 +176,12 @@ const NOTHING: Readonly<Record<string, string>> = {
 };
 const WHY: Record<ProposalRefusal["why"], string> = {
   access: "shared.toolApprovals.notMadeHere",
+  blocked: "shared.toolApprovals.notMadeBlocked",
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
   passage: "shared.toolApprovals.notMadeUnclear",
   past: "shared.toolApprovals.notMadeUnclear",
+  reads: "shared.toolApprovals.notMadeUnclear",
   taken: "shared.toolApprovals.notMadeUnclear",
   together: "shared.toolApprovals.notMadeTogether",
   unavailable: "shared.toolApprovals.notMadeHere",

@@ -165,7 +165,9 @@ const say =
   (words: string): Step =>
   () => ({ text: words });
 // What the person reads of a change its service couldn't take.
-const unchanged = (why: "notMadeHere" | "notMadeUnclear"): string =>
+const unchanged = (
+  why: "notMadeBlocked" | "notMadeHere" | "notMadeUnclear"
+): string =>
   `${L("shared.toolApprovals.noServiceAction")} ${L(`shared.toolApprovals.${why}`)}`;
 
 async function refusal(p: Promise<unknown>): Promise<string> {
@@ -732,7 +734,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.said()).resolves.toStrictEqual([
         ...tried.map(({ note }) => note),
         here,
-        here,
+        unchanged("notMadeBlocked"),
       ]);
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
@@ -750,6 +752,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // A reading that fails changes nothing, and is told in the agent's own words.
       await d.ask([read(PEAR, "Tracker", "made_up"), say("I could not look")]);
       await d.ask([list("", "Elsewhere"), say("There is no such service")]);
+      // Nor is it a change what it only had to read, once it reads it. One it asked for before that still is.
+      const misread = propose(PEAR, "Tracker", READ.name);
+      await d.ask([misread, read(), say("Two pears")]);
+      await d.ask([propose({}), misread, read(), say("Two pears. Done")]);
+      // What it makes goes out all the same.
+      const file = { format: "docx", message: "The two pears", name: "Pears" };
+      await d.ask([propose({}), calling("make_file", file), say("# Pears")]);
       const note = unchanged("notMadeUnclear");
       await expect(d.said()).resolves.toStrictEqual([
         note,
@@ -758,6 +767,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `Two pears. Done, it is open\n\n${note}`,
         "I could not look",
         "There is no such service",
+        "Two pears",
+        `Two pears. Done\n\n${note}`,
+        `The two pears\n\n${note}`,
+      ]);
+    }, 60_000);
+
+    it("keeps no words for a page it read before it started over", async () => {
+      const fake = await service();
+      const s = await server();
+      const wiki = new PostgresWiki(s.pool);
+      const write = async (title: string): Promise<void> => {
+        const body = `The next issue is ${title}`;
+        await wiki.save(owner, { body, kind: "Project", title: "Next" });
+      };
+      await write("Plum tree");
+      const d = await desk(s, { fake, wiki: "read" });
+      await d.ask([
+        calling("wiki_read", { page: "Next" }),
+        async (body) => {
+          await write("Pear tree");
+          return await say("Plum tree")(body);
+        },
+        propose({}),
+        say("Done, the issue is open"),
+      ]);
+      expect(s.sent).toHaveLength(4);
+      await expect(d.said()).resolves.toStrictEqual([
+        unchanged("notMadeUnclear"),
       ]);
     }, 60_000);
 
@@ -1561,10 +1598,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(fake.calls).toHaveLength(steps * 2);
 
-      // Nor is there another try at a request that was not right.
+      // Nor is there another try at a request that was not right: the person reads that nothing changed.
       await expect(
         d.ask([...readings(steps), propose({})])
-      ).resolves.toMatchObject({ reason: "incomplete", status: "failed" });
+      ).resolves.toMatchObject({ status: "done" });
+      const said = await d.said();
+      expect(said.at(-1)).toBe(unchanged("notMadeUnclear"));
       expect(fake.calls).toHaveLength(steps * 3);
 
       // What it asks to change waits for the person, as ever.

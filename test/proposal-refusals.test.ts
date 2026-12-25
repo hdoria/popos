@@ -298,6 +298,13 @@ describe("a proposal that wasn't made", () => {
     expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
       /^Nada foi mudado no serviço conectado\. A resposta /u
     );
+    // Why its service can't take an action, only that service's own check tells (connector-use.ts).
+    expect(note({ called: ["service_propose"], why: "blocked" })).toBe(
+      "Nada foi mudado no serviço conectado. Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos."
+    );
+    expect(note({ called: ["service_propose"], why: "reads" })).toMatch(
+      /^Nada foi mudado no serviço conectado\. Não consegui montar /u
+    );
     // Only the database tells these two of a page (wiki-proposals.ts).
     for (const reason of ["passage", "taken"] as const) {
       expect(note({ called: ["edit_wiki_page"], why: reason })).toBe(

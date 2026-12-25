@@ -115,11 +115,10 @@ const notAllowed = (place: string, sent = false): string => {
   });
 };
 
-// A call that goes no further. unavailable: it can't be had from here.
-// unclear: what it carries doesn't do, and another may.
+// A call that goes no further, and why, if it was to change something.
 const turnedDown = (
   { name }: ServiceCall,
-  why: "unavailable" | "unclear",
+  why: ProposalRefusal["why"],
   told: Told
 ): Told => (name === "service_propose" ? { ...told, refused: why } : told);
 
@@ -318,7 +317,7 @@ function propose(
     sent: false,
   };
   const down = (
-    why: "unavailable" | "unclear",
+    why: ProposalRefusal["why"],
     error: string,
     more?: Record<string, unknown>
   ): Served => turnedDown(call, why, { output: failure(error, more), use });
@@ -330,7 +329,7 @@ function propose(
     return down("unavailable", "unknown_tool");
   }
   if (tool.reads) {
-    return down("unclear", "only_reads", { use: "service_read" });
+    return down("reads", "only_reads", { use: "service_read" });
   }
   const absent = missing(tool.inputSchema, args);
   if (absent.length > 0) {
@@ -493,7 +492,7 @@ export class ConnectorUse {
           place,
           target: service.row.id,
         });
-        return turnedDown(call, "unavailable", { output: notAllowed(place) });
+        return turnedDown(call, "blocked", { output: notAllowed(place) });
       }
       return { by, service, tools: await offers(c, service.row.id) };
     });

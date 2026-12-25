@@ -199,6 +199,20 @@ export function roundOf(
 export const madeIn = ({ lookups }: Round): Lookup[] =>
   lookups.filter((l) => l.ask !== undefined);
 
+// Whether a round reads with the tool that `earlier`, alone, asked for a change with.
+export function readsInstead(round: Round, earlier: Round): boolean {
+  const [action] = madeIn(earlier).map((l) => l.ask);
+  return (
+    action?.name === "service_propose" &&
+    madeIn(round).some(
+      ({ ask }) =>
+        ask?.name === "service_read" &&
+        ask.tool === action.tool &&
+        ask.service.toLowerCase() === action.service.toLowerCase()
+    )
+  );
+}
+
 // The ones read under the locks of the round that follows, in their order.
 export const readsIn = ({ lookups }: Round): ReadCall[] =>
   lookups.map((l) => l.ask).filter(isRead);

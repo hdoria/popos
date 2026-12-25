@@ -144,7 +144,7 @@ import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
-import { ALONE, askedIn, asksRun, asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
+import { ALONE, askedIn, asksRun, asksService, exchangeOf, madeIn, outOfTime, readsIn, readsInstead, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -219,6 +219,8 @@ interface Reading {
   turned?: true
   // What it called for and wasn't taken: unless it asks, or proposes more than a memory, after, the person hears of it.
   refused?: ProposalRefusal
+  // The round that asked for a change with a tool that only reads, with `refused` before and after it.
+  misread?: { round: Round; before: ProposalRefusal | undefined; after: ProposalRefusal | undefined } | undefined
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
@@ -258,6 +260,23 @@ interface Reading {
   answers?: string
   // How much it thinks, from the first round on: the time it has goes by it.
   effort?: AgentEffort
+}
+
+// What the calls of a round came to, for whoever asked. A change its service couldn't take: what the answer says from
+// here on may call it done. Or something found, and what it asked to change by mistake may be what it reads now.
+const weigh = (state: Reading, round: Round): void => {
+  const [first] = madeIn(round)
+  const { misread, refused: before } = state
+  if (first?.refused !== undefined) {
+    state.refused = bothRefusals(before, { called: ['service_propose'], why: first.refused })
+    state.misread = first.refused === 'reads' ? { round, before, after: state.refused } : undefined
+    return
+  }
+  state.found = state.found === true || first !== undefined
+  if (misread !== undefined && before === misread.after && readsInstead(round, misread.round)) {
+    state.refused = misread.before
+    state.misread = undefined
+  }
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
@@ -1074,6 +1093,7 @@ export class AgentReplies implements ChatAgents {
     state.next = undefined
     state.turned = undefined
     state.refused = undefined
+    state.misread = undefined
     state.results = []
     state.exchanges = []
     state.looked = []
@@ -1248,20 +1268,17 @@ export class AgentReplies implements ChatAgents {
       const proposal: Proposal = { args: served.proposal, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
-    } else if (state.last) {
-      // After the last round nobody is left to hear why a request was not taken.
-      await this.fail(row, 'incomplete')
     } else {
-      state.next = round
-      state.made += madeIn(round).length
       state.uses.push(...served)
-      if (first.refused !== undefined) {
-        // The change it asked for, alone. What it says from here on may call it done.
-        state.refused = bothRefusals(state.refused, { called: ['service_propose'], why: first.refused })
-      } else if (madeIn(round).length > 0) {
-        state.found = true
+      weigh(state, round)
+      if (!state.last) {
+        state.next = round
+        state.made += madeIn(round).length
+        return true
       }
-      return true
+      // After the last round the model has no other try at a request that was not taken: only the person hears why.
+      await (state.refused ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, 'incomplete'))
+      return state.edited === true && await this.startOver(row, state)
     }
     return false
   }

@@ -8587,6 +8587,7 @@
   "shared.toolApprovals.noRoutine": "Hiçbir rutin oluşturulmadı.",
   "shared.toolApprovals.noServiceAction": "Bağlı hizmette hiçbir şey değiştirilmedi.",
   "shared.toolApprovals.noTask": "Hiçbir görev oluşturulmadı.",
+  "shared.toolApprovals.notMadeBlocked": "Bu hizmet, ekibinin izin verdiği hedefler arasında değil. Sahip ya da bir yönetici bunu İzin verilen hedefler bölümünden ekleyebilir.",
   "shared.toolApprovals.notMadeCut": "Yanıtım, ben bitirmeden boyut sınırına ulaştı. Yalnızca bunun için bir mesajla yeniden iste.",
   "shared.toolApprovals.notMadeHere": "Bunu bu sohbette senin için yapamam.",
   "shared.toolApprovals.notMadeTogether": "Ancak tek başına, birer birer önerebilirim. Her birini ayrı bir mesajda iste.",
