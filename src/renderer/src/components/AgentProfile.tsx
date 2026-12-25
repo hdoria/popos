@@ -91,15 +91,13 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
     setExporting(false);
   }
   const mayArchive = active && serves("archiveAgent");
-  const more = (button: HTMLElement): MenuItem[] => [
+  const more: MenuItem[] = [
     ...(mayExport
       ? [
           {
             icon: "doc" as const,
             label: L("ui.agentTransfer.export"),
             onClick: () => {
-              // The menu is gone by the time the dialog closes: the focus goes back here.
-              button.focus();
               setExporting(true);
             },
           },
@@ -149,6 +147,7 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
         handleError={null}
         isNew={false}
         look={<Look agent={agent} shown={shown} />}
+        moreOpen={menu !== null}
         onLeave={() => {
           // Nothing is saved before the save button.
         }}
@@ -157,7 +156,8 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
             ? (button) => {
                 const at = button.getBoundingClientRect();
                 setMenu({
-                  items: more(button),
+                  from: button,
+                  items: more,
                   x: at.right - 230,
                   y: at.bottom + 4,
                 });

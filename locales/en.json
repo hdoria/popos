@@ -9420,6 +9420,7 @@
   "ui.agentTransfer.found.number": "Phone or document number",
   "ui.agentTransfer.found.link": "Address",
   "ui.agentTransfer.found.person": "Someone's name",
+  "ui.agentTransfer.foundMore": "The list stops at {most}, and there may be more: read all of the file below.",
   "ui.agentTransfer.seeFile": "See everything in the file",
   "ui.agentTransfer.download": "Download",
   "ui.agentTransfer.import": "Import from a file",

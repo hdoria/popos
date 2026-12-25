@@ -892,7 +892,8 @@ function Search({ onClose, conversationId }: { onClose: () => void; conversation
 // `checked`: an on/off item, ticked while on.
 export type MenuItem = { label: string; icon?: IconName; danger?: boolean; checked?: boolean; onClick: () => void } | 'separator'
 // `head`: a few lines over the items, saying what they act on (an invite: whom for, when it was sent).
-export type MenuState = { x: number; y: number; items: MenuItem[]; head?: { title: string; lines: string[] } } | null
+// `from`: the button that opened it. The keyboard goes into the menu, and back to that button when it closes.
+export type MenuState = { x: number; y: number; items: MenuItem[]; head?: { title: string; lines: string[] }; from?: HTMLElement } | null
 
 export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
@@ -905,7 +906,9 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
     setPos({ x: Math.min(menu.x, window.innerWidth - (r?.width ?? 220) - 8), y: Math.min(menu.y, window.innerHeight - (r?.height ?? 200) - 8) })
     const close = (): void => onClose()
     const esc = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      menu.from?.focus()
+      onClose()
     }
     window.addEventListener('mousedown', close)
     window.addEventListener('blur', close)
@@ -916,9 +919,37 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
       window.removeEventListener('keydown', esc)
     }
   }, [menu, onClose])
+  // Apart from the above, which runs again with each `onClose`: the focus would go back to the first item.
+  useEffect(() => {
+    if (menu?.from) {
+      ref.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true })
+    }
+  }, [menu])
   if (!menu) return null
+  const onKeyDown = (e: KeyEvent<HTMLDivElement>): void => {
+    if (!menu.from) {
+      return
+    }
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    const all: (Element | null)[] = [...items]
+    const at = all.indexOf(document.activeElement)
+    const to = new Map([
+      ['ArrowDown', (at + 1) % items.length],
+      ['ArrowUp', (Math.max(at, 0) - 1 + items.length) % items.length],
+      ['Home', 0],
+      ['End', items.length - 1]
+    ]).get(e.key)
+    if (to !== undefined) {
+      e.preventDefault()
+      items[to]?.focus()
+    } else if (e.key === 'Tab') {
+      // From the button, the focus goes on to what comes after it.
+      menu.from.focus()
+      onClose()
+    }
+  }
   return (
-    <div ref={ref} className="menu" role="menu" style={{ left: pos?.x ?? menu.x, top: pos?.y ?? menu.y }} onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className="menu" role="menu" style={{ left: pos?.x ?? menu.x, top: pos?.y ?? menu.y }} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKeyDown}>
       {menu.head && (
         <div className="menu__head">
           <strong>{menu.head.title}</strong>
@@ -939,6 +970,8 @@ export function ContextMenu({ menu, onClose }: { menu: MenuState; onClose: () =>
             aria-checked={it.checked}
             className={`menu__item ${it.danger ? 'is-danger' : ''}`}
             onClick={() => {
+              // Before what it does: a dialog gives the focus back to what had it, and this item is gone by then.
+              menu.from?.focus()
               onClose()
               it.onClick()
             }}

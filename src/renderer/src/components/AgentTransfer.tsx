@@ -105,7 +105,11 @@ const FOUND: Record<AgentFileFinding["kind"], string> = {
   secret: "ui.agentTransfer.found.secret",
 };
 
-const Findings = ({ findings }: { findings: AgentFileFinding[] }): ReactNode =>
+const Findings = ({
+  file: { findings, more },
+}: {
+  file: AgentFileExport;
+}): ReactNode =>
   findings.length > 0 && (
     <section className="note">
       <strong>{L("ui.agentTransfer.found")}</strong>
@@ -116,6 +120,9 @@ const Findings = ({ findings }: { findings: AgentFileFinding[] }): ReactNode =>
           </li>
         ))}
       </ul>
+      {more && (
+        <p>{L("ui.agentTransfer.foundMore", { most: findings.length })}</p>
+      )}
     </section>
   );
 
@@ -128,7 +135,7 @@ const Ready = ({ file }: { file: AgentFileExport }): ReactNode => (
       })}
     </p>
     <p>{L("ui.agentTransfer.reread")}</p>
-    <Findings findings={file.findings} />
+    <Findings file={file} />
     <details className="agent-transfer__text">
       <summary>{L("ui.agentTransfer.seeFile")}</summary>
       <pre>{file.text}</pre>
