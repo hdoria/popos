@@ -10,6 +10,7 @@
 // after the commit; one that throws wrote nothing.
 //
 // No role opens a conversation. A new keeper must already be a reader.
+import { freeLost } from './browser-holds'
 import { ensureKeeper, systemLine } from './channel-keeper'
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
@@ -950,7 +951,9 @@ export class PostgresAdministration {
   private change<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       await lockAdministration(c)
-      return fn(c)
+      const done = await fn(c)
+      await freeLost(c, permissionsIn)
+      return done
     })
   }
 }

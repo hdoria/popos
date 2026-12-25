@@ -13,6 +13,7 @@ const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/administration.ts': { reads: 2, why: 'targetOf tells a removed person from a suspended one; endAccess writes the removal' },
   'src/core/postgres/agent-knowledge.ts': { reads: 1, why: 'who an answer is for: someone suspended comes back to read it, so they still narrow what it may use' },
   'src/core/postgres/agent-memories.ts': { reads: 1, why: 'who an answer with a memory is for, as in agent-knowledge' },
+  'src/core/postgres/browser-setups.ts': { reads: 1, why: 'someone who is only suspended stays on the list, and may use nothing' },
   'src/core/postgres/channel-keeper.ts': { reads: 1, why: 'a keeper who is only suspended keeps the channel' },
   'src/core/postgres/channel-summaries.ts': { reads: 2, why: 'who a summary is for, as in agent-knowledge' },
   'src/core/postgres/document-access.ts': { reads: 1, why: "the names on a folder's own access; the one who acts is checked before" },

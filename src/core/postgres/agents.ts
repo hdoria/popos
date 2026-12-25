@@ -26,6 +26,7 @@ import type { AskedIdentity, Identity } from './agent-identity'
 import { identityChanges, identityOf } from './agent-identity'
 import { cleanName } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
+import { freeLost } from './browser-holds'
 import { type ChatDelivery, conversationAt, conversationEvents, place, type PostgresChat, readers } from './chat'
 import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
@@ -308,6 +309,7 @@ export class PostgresAgents {
       const saw = await this.viewers(c, id)
       await db.update(agents).set({ archivedAt: archived ? now : null, updatedAt: now }).where(eq(agents.id, id))
       if (archived) await new WhatsAppStore(c).dropAgent(id)
+      await freeLost(c, permissionsIn)
       const ended = archived ? await pauseAgent(db, id, now) : []
       await this.audit(c, actorId, archived ? 'agent.archived' : 'agent.restored', id, now, ['archived'])
       const out = await withWhereShown(db, id, await this.agentEvents(c, { ...old, archived, updatedAt: now }))
