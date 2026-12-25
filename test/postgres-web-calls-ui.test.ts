@@ -151,6 +151,38 @@ const devicesOn = async ({ tab }: Someone): Promise<string[]> =>
       .map((track) => track.kind)
   );
 
+// What the page's microphone sends, with nobody told: it stays on for everyone.
+const sends = async (
+  { tab }: Someone,
+  what: "microphone" | "nothing" | "silence"
+): Promise<void> => {
+  await tab.evaluate(async (kind) => {
+    const microphone = window.tracks.findLast(
+      (track) => track.kind === "audio" && track.readyState === "live"
+    );
+    // Samples of nothing, as a microphone in a quiet room gives: with no source at
+    // all there would be none, and nothing would be sent.
+    const context = new AudioContext();
+    const silence = context.createMediaStreamDestination();
+    const quiet = new ConstantSourceNode(context, { offset: 0 });
+    quiet.connect(silence);
+    quiet.start();
+    const [silent] = silence.stream.getAudioTracks();
+    const tracks = { microphone, nothing: null, silence: silent };
+    const senders = window.lines
+      .filter((line) => line.connectionState === "connected")
+      .flatMap((line) => line.getTransceivers())
+      .filter(
+        ({ currentDirection, receiver }) =>
+          currentDirection === "sendonly" && receiver.track.kind === "audio"
+      );
+    if (senders.length !== 1) {
+      throw new Error(`${senders.length} microphones on their way`);
+    }
+    await senders[0]?.sender.replaceTrack(tracks[kind] ?? null);
+  }, what);
+};
+
 const button = (one: Someone, name: string): Locator =>
   one.tab.getByRole("button", { exact: true, name });
 
@@ -316,6 +348,42 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(ana)).resolves.toStrictEqual([]);
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
   }, 120_000);
+
+  it("tells who isn't heard, and why, from who says nothing", async () => {
+    const id = await channel("silencio");
+    await Promise.all([open(ana, id, "silencio"), open(bia, id, "silencio")]);
+    await button(ana, "Reunião").click();
+    await go(ana, "Iniciar");
+    await seat(ana, "Você").waitFor();
+    // In the call, and never in its media.
+    await ask(bia, "startCall", { conversationId: id });
+    await seat(ana, "Bia").getByText("Conectando…").waitFor();
+    await seat(ana, "Bia").getByText("Sem conexão").waitFor();
+    await shot(ana, "9-not-connected");
+    await button(bia, "Entrar por aqui").click();
+    await go(bia, "Entrar");
+    await hears(ana);
+    await expect(seat(ana, "Bia").textContent()).resolves.toMatch(/Bia$/u);
+
+    // Her microphone hears nothing at all, and is on.
+    await sends(bia, "silence");
+    await wait(12_000);
+    await expect(seat(ana, "Bia").textContent()).resolves.toMatch(/Bia$/u);
+    // It is on, and nothing of it leaves.
+    await sends(bia, "nothing");
+    await seat(ana, "Bia").getByText("Sem som").waitFor();
+    await shot(ana, "10-no-sound");
+    await expect(
+      seat(bia, "Ana Prado").getByText("Sem som").count()
+    ).resolves.toBe(0);
+    await sends(bia, "microphone");
+    await seat(ana, "Bia").getByText("Sem som").waitFor({ state: "detached" });
+    await Promise.all(
+      [ana, bia].map(async (one) => {
+        await button(one, "Sair da reunião").click();
+      })
+    );
+  }, 90_000);
 
   it("keeps the call at hand, and rings, while the first setup is open", async () => {
     await server.admin.query("DELETE FROM activity WHERE id = 'not-new'");

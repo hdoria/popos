@@ -274,6 +274,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.call-seat__state {
+  flex: none;
+  font-weight: 600;
+}
+.call-seat__state::before {
+  content: "· ";
+}
 
 /* The call alone on the page, until it is shrunk or the person goes elsewhere. */
 .call-stage.is-wide {

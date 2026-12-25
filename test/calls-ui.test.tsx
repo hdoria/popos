@@ -348,6 +348,9 @@ const named = (name: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll("button")].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent).trim() === name
   );
+// Under the picture of whoever came in last.
+const lastSeat = (): string =>
+  [...document.querySelectorAll(".call-seat__name")].at(-1)?.textContent ?? "";
 // The last one with that name: a window over the page has its own.
 const click = async (name: string): Promise<void> => {
   const button = [...document.querySelectorAll("button")].findLast(
@@ -809,6 +812,7 @@ describe("the screens of a call", () => {
               muted: true,
               picture: PICTURE,
               speaking: false,
+              unheard: false,
             },
           ],
         ]),
@@ -945,6 +949,47 @@ describe("the screens of a call", () => {
     await click("Leave the call");
     expect(media.at(-1)).toBe("leave");
     expect(document.querySelector(".first-setup")).not.toBeNull();
+  });
+
+  it("tells who is still coming in, or never did, from who is heard", async () => {
+    await enter(SALES);
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    const mine = { muted: false, speaking: false, unheard: false };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        hear({ line: "retrying", seats: new Map([["me", mine]]) });
+      });
+      expect(lastSeat()).toBe("Ana Prado");
+      act(() => {
+        hear({ seats: new Map([["me", mine]]) });
+      });
+      expect(lastSeat()).toBe("Ana PradoConnecting…");
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(lastSeat()).toBe("Ana PradoNot connected");
+      act(() => {
+        hear({
+          seats: new Map([
+            ["me", mine],
+            ["ana", { ...mine, unheard: true }],
+          ]),
+        });
+      });
+      expect(lastSeat()).toBe("Ana PradoNo sound");
+      act(() => {
+        hear({
+          seats: new Map([
+            ["me", mine],
+            ["ana", mine],
+          ]),
+        });
+      });
+      expect(lastSeat()).toBe("Ana Prado");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes the preview of whoever answers a call instead", async () => {
