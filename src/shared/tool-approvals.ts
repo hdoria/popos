@@ -265,8 +265,9 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
 }
 
 // What leaves a place empty: every space, the place of an object that isn't there, a sign drawn as nothing, what Unicode
-// gives to no character or to private use, and the joiners and marks above. As in core/postgres/agent-transfer-format.ts.
-const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\uFFFC\u{1D159}]|\u200C|\u200D|\uFE0E|\uFE0F)`
+// gives to no character or to private use, and what nobody sees. The agent's words have only the joiners and marks of the
+// last, but a page may have them all, and some take up room. As in core/postgres/agent-transfer-format.ts.
+const EMPTY = String.raw`(?:(?!\n)[\s\p{Cn}\p{Co}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}])`
 const EMPTY_LINES = new RegExp(String.raw`\n(?:${EMPTY}*\n){2,}`, 'gu')
 const FIRST_LINES = new RegExp(String.raw`^(?:${EMPTY}*\n)+`, 'u')
 const GAP = new RegExp(`${EMPTY}{80,}`, 'gu')

@@ -445,8 +445,18 @@ describe("a change, tied to the page the agent read", () => {
   });
 
   it("is refused where the page itself would hide its words, or it would cut a character in two", () => {
-    const gap = { ...BUYING, body: `${"\u200D".repeat(500)}Monday\n` };
-    expect(placedOn(some(change()), gap, READ)).toBe("unclear");
+    // Some of them take up room, and would push the words down the card.
+    for (const blank of ["\u200D", "\u2800", "\u3164", "\uFFA0", "\uE000"]) {
+      const gap = { ...BUYING, body: `${blank.repeat(500)}Monday\n` };
+      expect(placedOn(some(change()), gap, READ)).toBe("unclear");
+    }
+    // Drawn characters that carry one nobody sees are no gap.
+    for (const sign of ["\u845B\u{E0100}", "\u2764\uFE0F"]) {
+      const body = `${sign.repeat(200)} Monday\n`;
+      expect(tied(change(), { ...BUYING, body }).args).toMatchObject({
+        after: `${sign.repeat(200)} Friday`,
+      });
+    }
     // Spaces hang where their line ends.
     const table = { ...BUYING, body: `| a |${" ".repeat(200)}| Monday |\n` };
     expect(tied(change(), table).args).toMatchObject({
