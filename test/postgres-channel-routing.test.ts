@@ -1954,14 +1954,69 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(said(id)).resolves.toHaveLength(1);
     });
 
+    it("ends at once, too, the run of a routine, and what a channel's only agent was answering", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [gone, stays] = agents;
+      const revoked = { reason: "revoked", status: "refused" };
+      const id = await room(boss, agents, null);
+      // Each is doing a routine of the owner's there.
+      for (const agent of agents) {
+        const [routine, run] = [`do ${agent.id}`, `run ${agent.id}`];
+        await sql.query(
+          "INSERT INTO routines (id, name, agent_id, conversation_id, owner, prompt, days, time, enabled, created_at) VALUES ($1, 'Ronda', $2, $3, $4, 'Olhe.', '[1]', '08:00', false, 1)",
+          [routine, agent.id, id, owner.id]
+        );
+        await sql.query(
+          "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, $2, 'routine', $3, 'Olhe.', 1)",
+          [run, id, routine]
+        );
+        await sql.query(
+          "INSERT INTO agent_replies (id, agent_id, conversation_id, request_id, requested_by, status, created_at) VALUES ($1, $2, $3, $4, $5, 'running', 1)",
+          [`of ${run}`, agent.id, id, run, owner.id]
+        );
+      }
+      await boss.call("setChannelMembers", { agentIds: [stays?.id], id });
+      const runs = await replies(id);
+      expect(runs.find((r) => r.agent_id === gone?.id)).toMatchObject(revoked);
+      expect(runs.find((r) => r.agent_id === stays?.id)).toMatchObject({
+        reason: null,
+        status: "running",
+      });
+      await sql.query("DELETE FROM conversations WHERE id = $1", [id]);
+
+      await alone(true);
+      try {
+        const own = await room(boss, agents.slice(0, 1), null);
+        Object.assign(line, { asked: "", slow: true });
+        await boss.call("sendMessage", { conversationId: own, text: "Oi" });
+        await waitFor("the answer", () => line.asked !== "");
+        await boss.call("setChannelMembers", { agentIds: [], id: own });
+        await waitFor("the end of its call", () => line.cut);
+        await expect(replies(own)).resolves.toMatchObject([
+          { ...revoked, picked: null },
+        ]);
+        line.slow = false;
+        await settle();
+        await expect(said(own)).resolves.toStrictEqual([]);
+      } finally {
+        await alone(false);
+      }
+    });
+
     // Something in the database waits for what the test holds.
     const stuck = async (): Promise<void> => {
-      await waitFor("something waiting", async () => {
-        const { rowCount } = await sql.query(
-          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-        );
-        return (rowCount ?? 0) > 0;
-      });
+      await waitFor(
+        "something waiting",
+        async () => {
+          const { rowCount } = await sql.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+          );
+          return (rowCount ?? 0) > 0;
+        },
+        // Less than a test may take, so what it holds is let go even when nothing waits.
+        3000
+      );
     };
     // With that change made and not yet committed, until something waits for it.
     const during = async <T>(
