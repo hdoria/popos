@@ -40,6 +40,9 @@ export function serveCalls(
   options: ConstructorParameters<typeof PostgresCalls>[3] = {}
 ): PostgresCalls {
   const calls = new PostgresCalls(pool, pages.chat, rooms, options);
+  pages.onAccess(() => {
+    calls.accessChanged();
+  });
   pages.register("startCall", async (asked) => {
     const { params } = asked;
     check("startCall", params);
@@ -50,10 +53,9 @@ export function serveCalls(
     check("joinCall", params);
     return await calls.joinCall(callerOf(asked), params.callId);
   });
-  pages.register("leaveCall", async (asked) => {
-    const { params } = asked;
+  pages.register("leaveCall", async ({ params, person }) => {
     check("leaveCall", params);
-    await calls.leaveCall(callerOf(asked), params.callId);
+    await calls.leaveCall(person.id, params);
   });
   pages.register("declineCall", async ({ params, person }) => {
     check("declineCall", params);

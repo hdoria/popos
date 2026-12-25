@@ -526,7 +526,7 @@ export const replyReceipts = pgTable(
     provider: text('provider', { enum: AI_PROVIDERS }),
     // 0068: an ai_accounts id, or the one an account since removed had
     account: text('account'),
-    // 0087: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
+    // 0088: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
     calls: jsonb('calls').$type<ReceiptCall[]>()
   },
   (t) => [
@@ -967,6 +967,7 @@ export const callPeople = pgTable(
   {
     callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
     device: text('device'),
+    entry: text('entry'),
     joinedAt: int8('joined_at'),
     personId: text('person_id').notNull().references(() => people.id),
     ringsUntil: int8('rings_until'),
@@ -975,6 +976,7 @@ export const callPeople = pgTable(
     primaryKey({ columns: [t.callId, t.personId] }),
     check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+    check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
 )
 
