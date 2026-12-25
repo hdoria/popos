@@ -723,15 +723,15 @@ export class AgentTemplate {
   static get all(): AgentTemplate[] {
     return [
       new AgentTemplate(
-        'research', t('Pesquisar e resumir'), Icons.Search, 'violet',
-        ['Lia', 'Ana', 'Clara', 'Iris'], true, t('Pesquisadora'), 'violet',
-        [t('Pesquisa na web, em sites confiáveis'), t('Responde em tópicos, com as fontes'), t('Te pergunta quando tiver dúvida')],
-        t('Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português.'),
+        'research', t('Resumir textos'), Icons.Notes, 'violet',
+        ['Lia', 'Ana', 'Clara', 'Iris'], true, t('Resumos'), 'violet',
+        [t('Resume o texto que você colar na conversa'), t('Responde em tópicos curtos'), t('Te pergunta quando tiver dúvida')],
+        t('Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português.'),
       ),
       new AgentTemplate(
         'writing', t('Escrever e-mails e posts'), Icons.Edit, 'amber',
         ['Theo', 'Davi', 'Leo', 'Gael'], false, t('Redator'), 'amber',
-        [t('Escreve e-mails, posts e anúncios'), t('Pergunta o tom quando não estiver claro'), t('Te mostra o texto antes de mandar')],
+        [t('Escreve e-mails, posts e anúncios'), t('Pergunta o tom quando não estiver claro'), t('Deixa o texto pronto pra você mandar')],
         t('Você escreve textos claros e curtos: e-mails, posts, anúncios e respostas a clientes. Pergunte o tom e o público quando não estiverem claros. Mostre o texto antes; nunca envie nem publique nada sem a pessoa aprovar. Em português.'),
       ),
       new AgentTemplate(
@@ -747,10 +747,10 @@ export class AgentTemplate {
         t('Você ajuda a responder clientes: mensagens gentis, diretas e que resolvem, no tom da empresa. Quando faltar uma informação (prazo, preço, política), pergunte antes de responder. Nunca prometa nada que não foi combinado e não envie nada sem a pessoa aprovar. Em português.'),
       ),
       new AgentTemplate(
-        'sheets', t('Cuidar de planilhas'), Icons.TableChart, 'sky',
+        'sheets', t('Montar tabelas e planilhas'), Icons.TableChart, 'sky',
         ['Caio', 'Rafa', 'Enzo', 'Igor'], false, t('Planilhas e dados'), 'sky',
-        [t('Organiza e limpa planilhas'), t('Faz contas, tabelas e resumos'), t('Explica os números em palavras simples')],
-        t('Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.'),
+        [t('Organiza os dados que você colar na conversa'), t('Faz contas, tabelas e resumos'), t('Explica os números em palavras simples')],
+        t('Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.'),
       ),
     ];
   }

@@ -394,15 +394,15 @@ struct AgentTemplate: Identifiable, Equatable {
     static var all: [AgentTemplate] {
         [
             AgentTemplate(
-                kind: .research, choice: String(localized: "Pesquisar e resumir"), icon: "magnifyingglass", iconTint: Theme.agentText("violet"),
-                names: ["Lia", "Ana", "Clara", "Iris"], feminine: true, role: String(localized: "Pesquisadora"), color: "violet",
-                does: [String(localized: "Pesquisa na web, em sites confiáveis"), String(localized: "Responde em tópicos, com as fontes"), String(localized: "Te pergunta quando tiver dúvida")],
-                instructions: String(localized: "Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português.")
+                kind: .research, choice: String(localized: "Resumir textos"), icon: "text.alignleft", iconTint: Theme.agentText("violet"),
+                names: ["Lia", "Ana", "Clara", "Iris"], feminine: true, role: String(localized: "Resumos"), color: "violet",
+                does: [String(localized: "Resume o texto que você colar na conversa"), String(localized: "Responde em tópicos curtos"), String(localized: "Te pergunta quando tiver dúvida")],
+                instructions: String(localized: "Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português.")
             ),
             AgentTemplate(
                 kind: .writing, choice: String(localized: "Escrever e-mails e posts"), icon: "pencil", iconTint: Theme.agentText("amber"),
                 names: ["Theo", "Davi", "Leo", "Gael"], feminine: false, role: String(localized: "Redator"), color: "amber",
-                does: [String(localized: "Escreve e-mails, posts e anúncios"), String(localized: "Pergunta o tom quando não estiver claro"), String(localized: "Te mostra o texto antes de mandar")],
+                does: [String(localized: "Escreve e-mails, posts e anúncios"), String(localized: "Pergunta o tom quando não estiver claro"), String(localized: "Deixa o texto pronto pra você mandar")],
                 instructions: String(localized: "Você escreve textos claros e curtos: e-mails, posts, anúncios e respostas a clientes. Pergunte o tom e o público quando não estiverem claros. Mostre o texto antes; nunca envie nem publique nada sem a pessoa aprovar. Em português.")
             ),
             AgentTemplate(
@@ -418,10 +418,10 @@ struct AgentTemplate: Identifiable, Equatable {
                 instructions: String(localized: "Você ajuda a responder clientes: mensagens gentis, diretas e que resolvem, no tom da empresa. Quando faltar uma informação (prazo, preço, política), pergunte antes de responder. Nunca prometa nada que não foi combinado e não envie nada sem a pessoa aprovar. Em português.")
             ),
             AgentTemplate(
-                kind: .sheets, choice: String(localized: "Cuidar de planilhas"), icon: "tablecells", iconTint: Theme.agentText("sky"),
+                kind: .sheets, choice: String(localized: "Montar tabelas e planilhas"), icon: "tablecells", iconTint: Theme.agentText("sky"),
                 names: ["Caio", "Rafa", "Enzo", "Igor"], feminine: false, role: String(localized: "Planilhas e dados"), color: "sky",
-                does: [String(localized: "Organiza e limpa planilhas"), String(localized: "Faz contas, tabelas e resumos"), String(localized: "Explica os números em palavras simples")],
-                instructions: String(localized: "Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.")
+                does: [String(localized: "Organiza os dados que você colar na conversa"), String(localized: "Faz contas, tabelas e resumos"), String(localized: "Explica os números em palavras simples")],
+                instructions: String(localized: "Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.")
             ),
         ]
     }

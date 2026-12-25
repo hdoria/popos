@@ -86,6 +86,118 @@
     "Descartar envio?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Discard outgoing message?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Descartar envio?"}}}},
     "Versão": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Version"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Versão"}}}},
     "Atividade do time": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Team activity"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Atividade do time"}}}},
+    "Deixa o texto pronto pra você mandar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leaves the text ready for you to send"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deixa o texto pronto pra você mandar"
+          }
+        }
+      }
+    },
+    "Montar tabelas e planilhas": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build tables and spreadsheets"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Montar tabelas e planilhas"
+          }
+        }
+      }
+    },
+    "Organiza os dados que você colar na conversa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizes the data you paste in the conversation"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organiza os dados que você colar na conversa"
+          }
+        }
+      }
+    },
+    "Responde em tópicos curtos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers in short bullet points"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responde em tópicos curtos"
+          }
+        }
+      }
+    },
+    "Resume o texto que você colar na conversa": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarizes the text you paste in the conversation"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume o texto que você colar na conversa"
+          }
+        }
+      }
+    },
+    "Resumir textos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summarize texts"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumir textos"
+          }
+        }
+      }
+    },
+    "Resumos": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Summaries"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumos"
+          }
+        }
+      }
+    },
     "Sem registro": {
       "localizations": {
         "en": {
@@ -4463,22 +4575,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cuidadoso"
-          }
-        }
-      }
-    },
-    "Cuidar de planilhas": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Handle spreadsheets"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cuidar de planilhas"
           }
         }
       }
@@ -10155,6 +10251,22 @@
         }
       }
     },
+    "Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You take care of the data the person sends in the conversation: you organize it, clean it, check it, and do the math, tables and summaries. Explain the numbers in plain words and say where each one came from. When a piece of data is missing, ask instead of guessing. In English."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português."
+          }
+        }
+      }
+    },
     "Você pode anexar até 4 fotos por mensagem.": {
       "localizations": {
         "en": {
@@ -10807,22 +10919,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "OpenRouter, OmniRoute, Ollama… sem instalar nada. Configure em Configurações › Modelos, no computador ou no navegador."
-          }
-        }
-      }
-    },
-    "Organiza e limpa planilhas": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Organizes and cleans up spreadsheets"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Organiza e limpa planilhas"
           }
         }
       }
@@ -11532,22 +11628,6 @@
         }
       }
     },
-    "Pesquisa na web, em sites confiáveis": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Searches the web, on trusted sites"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pesquisa na web, em sites confiáveis"
-          }
-        }
-      }
-    },
     "Pesquisadora": {
       "localizations": {
         "en": {
@@ -11576,22 +11656,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pesquisando agora"
-          }
-        }
-      }
-    },
-    "Pesquisar e resumir": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Research and summarize"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pesquisar e resumir"
           }
         }
       }
@@ -12892,22 +12956,6 @@
         }
       }
     },
-    "Responde em tópicos, com as fontes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Answers in bullet points, with sources"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Responde em tópicos, com as fontes"
-          }
-        }
-      }
-    },
     "Responde esse cliente com educação": {
       "localizations": {
         "en": {
@@ -14136,22 +14184,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Também cria agentes"
-          }
-        }
-      }
-    },
-    "Te mostra o texto antes de mandar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shows you the text before sending"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Te mostra o texto antes de mandar"
           }
         }
       }
@@ -15498,22 +15530,6 @@
         }
       }
     },
-    "Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You handle spreadsheets and data: you organize, clean up, check, and do the math, tables, and summaries. Explain the numbers in plain words and say where each one came from. When a piece of data is missing, ask instead of guessing. In English."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português."
-          }
-        }
-      }
-    },
     "Você entra como admin": {
       "localizations": {
         "en": {
@@ -15626,18 +15642,18 @@
         }
       }
     },
-    "Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português.": {
+    "Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You search the web, on trusted sites, and answer with a short summary in bullet points, always with the sources. When the request isn't clear, ask before you start. Say when you can't find something instead of making it up. In English."
+            "value": "You summarize what the person sends in the conversation: a short summary, in bullet points, only with what is in the material. When the request isn’t clear or the text is missing, ask before starting. Say when something isn’t in the material instead of making it up. In English."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português."
+            "value": "Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português."
           }
         }
       }
