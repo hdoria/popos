@@ -438,8 +438,8 @@ struct TodayScreen: View {
     private var channels: [Conversation] {
         store.conversations.filter { c in c.isChannel && c.members.contains { id in store.team.contains { $0.id == id } } }
     }
-    /// With no agent and no channel, a request would go to the Tuca: only where there is one.
-    private var asks: Bool { !store.team.isEmpty || !channels.isEmpty || store.serves("ensureTuca") }
+    /// With no agent and no channel there is no one to ask.
+    private var asks: Bool { !store.team.isEmpty || !channels.isEmpty }
     private var requestTarget: RequestTarget {
         .resolve(ask, selected: selected, team: store.team, channels: channels)
     }
@@ -449,7 +449,6 @@ struct TodayScreen: View {
         case .invalid: return String(localized: "Menção inválida. Escolha o destino")
         case .agent(let id): name = store.agent(id)?.name ?? ""
         case .channel(let id): name = "#" + (store.conversation(id)?.name ?? "")
-        case .assistant: name = "Tuca"
         }
         return String(localized: "Enviar para \(name)")
     }
@@ -467,7 +466,6 @@ struct TodayScreen: View {
             guard let a = store.agent(id) else { return nil }
             return await store.dm(with: a)
         case .invalid: return nil
-        case .assistant: return try? await store.tuca()
         }
     }
 

@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import { AgentAccess } from './AgentAccess'
 import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
@@ -326,17 +327,9 @@ export class Agent {
   readonly computerKind: string | null
   readonly browser: boolean
   readonly kind: string | null
-  /** The agent it answers to (Org.ts): that one hands it work. */
-  readonly reportsTo: string | null
-  /** On a sector's head: the sector's name; unset: "Setor de <name>". */
-  readonly sectorName: string | null
-  /** On a sector's head: what the sector solves, in a line, read by the other heads. */
-  readonly sectorDoes: string | null
-  /** The person chose it as an entry point (Org.entries): over the sectors, in none. */
-  readonly entry: boolean
   /** A drawn character (open-bot-avatar), as its page draws it. */
   readonly avatar: JSON | null
-  /** Everything the server sent, kept so a save sends back the fields the app doesn't show. */
+  /** Everything the server sent: the form reads from it what no other screen shows. */
   readonly raw: Record<string, JSON>
 
   constructor(f: AgentInit) {
@@ -355,10 +348,6 @@ export class Agent {
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
     this.kind = f.kind ?? null
-    this.reportsTo = f.reportsTo ?? null
-    this.sectorName = f.sectorName ?? null
-    this.sectorDoes = f.sectorDoes ?? null
-    this.entry = f.entry ?? false
     this.avatar = f.avatar ?? null
     this.raw = f.raw ?? {}
   }
@@ -400,10 +389,6 @@ export class Agent {
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),
       kind: c.str('kind'),
-      reportsTo: c.str('reportsTo'),
-      sectorName: c.str('sectorName'),
-      sectorDoes: c.str('sectorDoes'),
-      entry: c.bool('entry', false),
       avatar: c.maybe('avatar', Decodable.json),
       raw: c.o,
     })
@@ -429,6 +414,10 @@ export class Conversation {
   readonly owner: string | null
   /** A channel's maker. */
   readonly createdBy: string | null
+  /** A channel only its own people read. */
+  readonly closed: boolean
+  /** A conversation between two people, with no agents of its own. */
+  readonly pair: boolean
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -440,6 +429,8 @@ export class Conversation {
     this.summary = f.summary ?? null
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
+    this.closed = f.closed ?? false
+    this.pair = f.pair ?? false
   }
 
   get isChannel(): boolean {
@@ -466,6 +457,8 @@ export class Conversation {
       summary: c.str('summary'),
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
+      closed: arr(at(c.o, 'people')) !== undefined,
+      pair: c.bool('pair', false),
     })
   }
 
@@ -759,8 +752,6 @@ export class Run {
   readonly replyTo: string | null
   /** Who answered its question. */
   readonly answeredBy: string | null
-  /** An agent the Tuca proposes, shown as a card. */
-  readonly agentDraft: AgentDraft | null
   /** Handed work this message belongs to (the request itself, or what came back from it). */
   readonly ask: AskRef | null
   /** What this reply handed to the agents below. */
@@ -781,7 +772,6 @@ export class Run {
     this.askedTo = f.askedTo ?? null
     this.replyTo = f.replyTo ?? null
     this.answeredBy = f.answeredBy ?? null
-    this.agentDraft = f.agentDraft ?? null
     this.ask = f.ask ?? null
     this.asks = f.asks ?? []
   }
@@ -840,7 +830,6 @@ export class Run {
       askedTo: c.str('askedTo'),
       replyTo: c.str('replyTo'),
       answeredBy: c.str('answeredBy'),
-      agentDraft: c.maybe('agentDraft', AgentDraft),
       ask: c.maybe('delegation', AskRef),
       asks: c.value('delegations', [], AskRef.list),
     })
@@ -1262,67 +1251,6 @@ export class ConnectorTool {
   static list: Decodable<ConnectorTool[]> = (json) => listOf(ConnectorTool)(json)
 }
 
-export type AgentDraftInit = Init<AgentDraft>
-
-/** An agent the Tuca proposes in its conversation: nothing exists until the person creates it. */
-export class AgentDraft {
-  readonly name: string
-  readonly role: string
-  readonly color: string
-  readonly instructions: string
-  readonly modelId: string
-  readonly effort: string
-  readonly web: boolean
-  readonly grants: Record<string, string>
-  readonly task: string | null
-  readonly reason: string | null
-  readonly state: string | null
-  readonly agentId: string | null
-
-  constructor(f: AgentDraftInit = {}) {
-    this.name = f.name ?? ''
-    this.role = f.role ?? ''
-    this.color = f.color ?? 'teal'
-    this.instructions = f.instructions ?? ''
-    this.modelId = f.modelId ?? ''
-    this.effort = f.effort ?? 'medium'
-    this.web = f.web ?? true
-    this.grants = f.grants ?? {}
-    this.task = f.task ?? null
-    this.reason = f.reason ?? null
-    this.state = f.state ?? null
-    this.agentId = f.agentId ?? null
-  }
-
-  copy(p: Partial<AgentDraftInit> = {}): AgentDraft {
-    return new AgentDraft({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): AgentDraft {
-    const c = keyed(json)
-    return new AgentDraft({
-      name: c.str('name', ''),
-      role: c.str('role', ''),
-      color: c.str('color', 'teal'),
-      instructions: c.str('instructions', ''),
-      modelId: c.str('modelId', ''),
-      effort: c.str('effort', 'medium'),
-      web: c.bool('web', true),
-      grants: c.value('grants', {}, dictOf(Decodable.string)),
-      task: c.str('task'),
-      reason: c.str('reason'),
-      state: c.str('state'),
-      agentId: c.str('agentId'),
-    })
-  }
-
-  static list: Decodable<AgentDraft[]> = (json) => listOf(AgentDraft)(json)
-}
-
 export type SkillInit = Init<Skill, 'id'>
 
 /** A recipe agents follow for a kind of task. One an agent proposes waits for the person. */
@@ -1584,10 +1512,10 @@ export class Snapshot {
   readonly inbox: Inbox | null
   /** Work handed down the tree, open or just ended; none from an older server. */
   readonly asks: Ask[]
-  /** This server knows who answers to whom: an older one sends no list at all. */
-  readonly org: boolean
   /** The methods it answers: an older server sends no list at all. */
   readonly served: Served
+  /** What this person may do with agents. */
+  readonly agentAccess: AgentAccess
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1610,8 +1538,8 @@ export class Snapshot {
     this.needsName = f.needsName ?? false
     this.inbox = f.inbox ?? null
     this.asks = f.asks ?? []
-    this.org = f.org ?? false
     this.served = f.served ?? new Served()
+    this.agentAccess = f.agentAccess ?? new AgentAccess()
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1646,8 +1574,8 @@ export class Snapshot {
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
       asks: c.value('delegations', [], Ask.list),
-      org: c.maybe('delegations', Ask.list) !== null,
       served: c.maybe('postgres', Served) ?? new Served(),
+      agentAccess: AgentAccess.decode(at(obj(at(c.o, 'postgres')), 'agents') ?? null),
     })
   }
 

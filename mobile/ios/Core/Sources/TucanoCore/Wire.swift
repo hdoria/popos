@@ -75,7 +75,8 @@ public enum Event: Sendable {
     case wiki
     case people([Person], former: [Person]) // someone joined, left or changed their name
     case inbox(Inbox) // what waits on this person changed
-    case asks([Ask]) // the work handed down the tree, as this person sees it now
+    case asks([Ask]) // the work agents handed one another, as this person sees it now
+    case agentAccess(AgentAccess) // what this person may do with agents changed
     case other(String)
 
     static func decode(_ json: JSON) -> Event? {
@@ -104,6 +105,7 @@ public enum Event: Sendable {
         case "wiki": return .wiki
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
         case "inbox": return .inbox(field("inbox", Inbox.self) ?? Inbox())
+        case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         default: return .other(type)
         }

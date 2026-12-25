@@ -13,7 +13,6 @@ import { describe, expect, it } from 'vitest'
 const EXCEPTIONS: Record<string, string[]> = {
   '#485 stop, retry and continue a reply': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
   '#486 invites': ['createInvite'],
-  '#487 agents': ['createFromDraft', 'engineModels', 'ensureTuca', 'saveAgent', 'setDelegation', 'settleDraft'],
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
   '#490 connectors': [

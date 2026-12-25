@@ -1,0 +1,22 @@
+import Foundation
+import Testing
+@testable import TucanoCore
+
+struct AgentAccessTests {
+    private func access(_ json: String) throws -> AgentAccess { try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8)).agentAccess }
+
+    @Test func theServerSaysWhoManagesAgents() throws {
+        #expect(try access(#"{"postgres":{"agents":{"service":"available","manage":true}}}"#) == AgentAccess(manage: true, answers: true))
+        #expect(try access(#"{"postgres":{"agents":{"service":"unavailable","manage":true}}}"#) == AgentAccess(manage: true, answers: false))
+    }
+
+    @Test func unsaidNothingIsOffered() throws {
+        for json in ["{}", #"{"postgres":{}}"#, #"{"postgres":{"agents":3}}"#, #"{"postgres":{"agents":{"manage":"true"}}}"#] { #expect(try access(json) == AgentAccess()) }
+    }
+
+    @Test func itChangesWhileTheAppIsOpen() throws {
+        let json = try JSONDecoder().decode(JSON.self, from: Data(#"{"type":"agent_access","access":{"service":"available","manage":true}}"#.utf8))
+        guard case .agentAccess(let access)? = Event.decode(json) else { Issue.record("not read as agent access"); return }
+        #expect(access == AgentAccess(manage: true, answers: true))
+    }
+}

@@ -177,7 +177,7 @@ struct PeopleScreen: View {
     }
 }
 
-/// The people, as soft cards: me (and who covers for me), the team, and leaving. Its own sheets and
+/// The people, as soft cards: me, the team, and leaving. Its own sheets and
 /// dialogs come with it, so a screen can show it inside its own scroll (the Team tab's Pessoas).
 struct PeopleContent: View {
     @Binding var inviting: Bool
@@ -185,7 +185,6 @@ struct PeopleContent: View {
     @Environment(Servers.self) private var servers
     @State private var leaving = false
     @State private var problem: String?
-    @State private var covering = false
     @State private var editingMe = false
     @State private var removing: Person?
 
@@ -210,26 +209,8 @@ struct PeopleContent: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Mudar seu nome")
-                    if store.serves("setDelegation") { Button { covering = true } label: {
-                        HStack(spacing: 12) {
-                            IconTile(systemImage: "person.2.badge.gearshape", size: 40)
-                            Text("Quem me cobre").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                            Spacer(minLength: 4)
-                            Text(coverLine(me)).font(.system(size: 14)).foregroundStyle(Theme.text3).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
-                        }
-                        .frame(minHeight: 52).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.people.count < 2)
-                    .opacity(store.people.count < 2 ? 0.5 : 1)
-                    .padding(.top, 6) }
                 }
                 .card()
-                if store.serves("setDelegation") {
-                    Text("Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
-                }
             }
 
             GroupLabel(text: String(localized: "No time")).padding(.top, 14)
@@ -321,59 +302,10 @@ struct PeopleContent: View {
             Text("O acesso acaba na hora, em todos os aparelhos dessa pessoa.")
         }
         .sheet(isPresented: $inviting) { InviteMaker() }
-        .sheet(isPresented: $covering) { CoverSheet() }
         .sheet(isPresented: $editingMe) { NameSheet() }
     }
 
     private func role(_ r: String) -> String? { ["owner": String(localized: "dono"), "admin": String(localized: "admin"), "member": String(localized: "membro")][r] }
-
-    private func coverLine(_ me: Person) -> String {
-        guard let to = me.covering(), let until = me.delegateUntil else { return String(localized: "ninguém") }
-        return String(localized: "\(store.name(ofPerson: to)) até \(Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.day().month(.abbreviated)))")
-    }
-}
-
-/// Someone answers and approves for me until a day; or no one.
-struct CoverSheet: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var who: String = ""
-    @State private var until = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
-    @State private var problem: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Picker("Quem", selection: $who) {
-                    Text("Ninguém").tag("")
-                    ForEach(store.people.filter { $0.id != store.you }) { p in Text(p.name).tag(p.id) }
-                }
-                if !who.isEmpty { DatePicker("Até", selection: $until, in: Date.now..., displayedComponents: .date) }
-                if let problem { Text(problem).foregroundStyle(Theme.danger) }
-            }
-            .navigationTitle("Quem me cobre").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Salvar") {
-                        Task {
-                            do {
-                                let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: until) ?? until
-                                try await store.delegate(to: who.isEmpty ? nil : who, until: who.isEmpty ? nil : end)
-                                dismiss()
-                            } catch { problem = error.localizedDescription }
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
-        }
-        .tint(Theme.accent)
-        .presentationDetents([.medium])
-        .onAppear {
-            if let me = store.me, let to = me.covering() { who = to; if let u = me.delegateUntil { until = Date(timeIntervalSince1970: u / 1000) } }
-        }
-    }
 }
 
 /// An admin invites someone: a link good once, for a week, to send however they like, or a QR

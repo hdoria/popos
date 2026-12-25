@@ -1,62 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
-import { Route } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
-import { at, deepEqual, obj, plain, randomUUID, type Agent, type JSON, type Message } from '../core/Models';
-import { Org } from '../core/Org';
+import { type AgentFields, AgentLimits, JobDraft, agentFields, handleFrom, handleProblem, newAgent, withAvatar, withColor } from '../core/AgentForm';
+import { type AiEntry, type AiOptions, choiceKey } from '../core/AiOptions';
+import { at, deepEqual, obj, plain, type Agent, type JSON } from '../core/Models';
+import aiCatalog from '../generated/ai-catalog.json';
 import { avatars } from '../generated/avatar';
 import { AvatarArt, LiveAvatar } from '../ui/Avatars';
-import { Icon, Icons, Pill, SoftButton, type IconName } from '../ui/Design';
-import { L10n, t } from '../ui/L10n';
+import { Icon, Icons } from '../ui/Design';
+import { t } from '../ui/L10n';
 import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
-import {
-  FormButton,
-  FormColumn,
-  FormField,
-  FormPicker,
-  FormRow,
-  FormSection,
-  FormSheet,
-  FormToggle,
-  rememberHaptics,
-} from './TeamKit';
+import { FormButton, FormColumn, FormField, FormPicker, FormSection, FormSheet, FormToggle, rememberHaptics } from './TeamKit';
 
-/** A model the app lists: its id, its name, a hint at what it's good for. (Models.Model) */
-class Model {
-  constructor(readonly id: string, readonly label: string, readonly hint: string) {}
-}
+const COLORS = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite'];
 
-/** The models the app lists (types.ts MODELS); an agent on another one keeps it. */
-export const Models = {
-  Model,
-
-  get all(): Model[] {
-    return [
-      new Model('sonnet', 'Claude Sonnet', t('Bom pra maioria')),
-      new Model('opus', 'Claude Opus', t('Tarefas longas e difíceis')),
-      new Model('haiku', 'Claude Haiku', t('Rápido, gasta pouco do plano')),
-      new Model('gpt-5.6-luna', 'GPT-5.6 Luna', t('Bom pra maioria')),
-      new Model('gpt-5.6-terra', 'GPT-5.6 Terra', t('Problemas difíceis')),
-      new Model('gpt-5.6-sol', 'GPT-5.6 Sol', t('O mais capaz, mais lento')),
-    ];
-  },
-
-  label(id: string): string {
-    const known = Models.all.find((m) => m.id === id);
-    if (known) return known.label;
-    if (id.length === 0) return t('padrão');
-    const parts = id.split(':');
-    return parts[parts.length - 1];
-  },
-
-  get efforts(): [string, string][] {
-    return [['low', t('Baixo')], ['medium', t('Médio')], ['high', t('Alto')], ['xhigh', t('Máximo')]];
-  },
-
-  colors: ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite'] as string[],
-};
+const EFFORTS = (): [string, string][] => [['low', t('Baixo')], ['medium', t('Médio')], ['high', t('Alto')]];
 
 /** The drawn characters an agent can take (Open Bot Avatar's starters and gallery, MIT), as the desktop offers them. */
 export const Characters = {
@@ -73,175 +33,101 @@ export const Characters = {
   },
 };
 
-/** A handle from a name: "Ana Lúcia" → "ana-lucia". (AgentEditor.slug) */
-export function agentSlug(s: string): string {
-  const flat = s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
-  let kept = '';
-  for (const ch of flat) kept += /[\p{L}\p{Nd}]/u.test(ch) ? ch : '-';
-  return kept.replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+/** What a draft says the job seems to need, by kind. It gives access to nothing. */
+function needs(kind: string, what: string): string {
+  if (kind === 'wiki') return t('Wiki: %@', what);
+  return kind === 'documents' ? t('Documentos: %@', what) : t('Conectores: %@', what);
 }
 
-/** Everything the form changes, to compare with how it opened. */
-type AgentFields = {
-  name: string; handle: string; role: string; color: string; instructions: string; modelId: string;
-  effort: string; computer: string; limit: string; avatar: JSON | null; web: boolean; browser: boolean;
-  channels: Set<string>; grants: Record<string, string>; boss: string;
-};
-
-/** Kotlin's String.toDoubleOrNull: Java's decimal grammar (an optional sign, a `d`/`f` at the end). */
-function toDoubleOrNull(s: string): number | null {
-  if (!/^[+-]?(NaN|Infinity|((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?)[fFdD]?)$/.test(s)) return null;
-  const v = Number(s.replace(/[fFdD]$/, ''));
-  return Number.isNaN(v) && !s.includes('NaN') ? null : v;
+function modelLabel(e: AiEntry): string {
+  if (e.value === null) return e.name.length === 0 ? t('Padrão') : t('Padrão (%@)', e.name);
+  return e.gone ? t('%@ · não conectado', e.name) : `${e.name} · ${e.from}`;
 }
 
-function withoutNone(grants: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(grants)) if (v !== 'none') out[k] = v;
-  return out;
-}
-
-/** Making an agent, or changing one: who it is, how it looks, what it runs on, what it may use, where it talks. (AgentEditor) */
-export function AgentEditor({ existing, onDismiss, created = () => {} }: { existing: Agent | null; onDismiss: () => void; created?: (id: string) => void }) {
+/**
+ * Making an agent, or changing one: who it is, how it looks, what it runs on, where it talks. Only
+ * what the server keeps of an agent, and only what changed is sent. (AgentEditor)
+ */
+export function AgentEditor({
+  existing,
+  job: said = '',
+  onDismiss,
+  created = () => {},
+}: {
+  existing: Agent | null;
+  /** What the person said the new agent will do: a draft is made of it at once. */
+  job?: string;
+  onDismiss: () => void;
+  created?: (id: string) => void;
+}) {
   const store = useStore();
   const T = useTheme();
   const haptics = rememberHaptics();
 
-  const [name, setName] = useState('');
-  const [handle, setHandle] = useState('');
-  const [handleTyped, setHandleTyped] = useState(false);
-  const [role, setRole] = useState('');
-  // Keep the original swatch selectable, even when it overrides the same named preset.
-  const custom = existing?.customColor && /^#[0-9a-f]{6}$/i.test(existing.customColor) ? existing.customColor : null;
-  const colors = custom ? [custom, ...Models.colors] : Models.colors;
-  const [color, setColor] = useState('teal');
-  const tint = color === custom ? color : Theme.hex(color);
-  const [avatar, setAvatar] = useState<JSON | null>(null);
-  const [instructions, setInstructions] = useState('');
-  const [modelId, setModelId] = useState('sonnet');
-  const [effort, setEffort] = useState('medium');
-  const [computer, setComputer] = useState('none');
-  const [web, setWeb] = useState(true);
-  const [browser, setBrowser] = useState(false);
-  const [limit, setLimit] = useState('20'); // millions of tokens, as typed: read on every keystroke
-  const [channels, setChannels] = useState<Set<string>>(new Set());
-  const [boss, setBoss] = useState(''); // the agent it answers to; empty: no one
-  const [grants, setGrants] = useState<Record<string, string>>({}); // connector → none, read, read_write
+  const [was] = useState<AgentFields>(() => (existing === null ? newAgent : agentFields(existing, store.conversations))); // as it opened, to know what changed
+  const [f, setF] = useState(was);
+  const set = (p: Partial<AgentFields>) => setF((now) => ({ ...now, ...p }));
+  const [handleTyped, setHandleTyped] = useState(existing !== null);
+  const [options, setOptions] = useState<AiOptions | null>(null);
+  const [job, setJob] = useState(said);
+  const [draft, setDraft] = useState<JobDraft | null>(null);
+  const [drafting, setDrafting] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [archiving, setArchiving] = useState(false);
-  const [start, setStart] = useState<AgentFields | null>(null); // as it opened, to know what changed
+  const alive = useRef(true);
 
-  const fields = (): AgentFields => ({ name, handle, role, color, instructions, modelId, effort, computer, limit, avatar, web, browser, channels, grants: withoutNone(grants), boss });
-  const now = useRef(fields());
-  now.current = fields();
+  const writeDraft = () => {
+    if (drafting || !JobDraft.takes(job)) return;
+    setDrafting(true);
+    store.launch(async () => {
+      try {
+        const d = await store.draftAgent(job, f.ai);
+        if (!alive.current) return;
+        setDraft(d);
+        set({ role: d.role, instructions: d.instructions });
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        if (alive.current) setError(e.why);
+      } finally {
+        if (alive.current) setDrafting(false);
+      }
+    });
+  };
 
-  // As it opens: the agent's own values, or a new one's.
   useEffect(() => {
-    let alive = true;
-    const shown = shownLimit(store.settings.defaultLimit);
-    setLimit(shown);
-    const a = existing;
-    if (a == null) {
-      const opened: AgentFields = { ...now.current, limit: shown };
-      setStart(opened);
-      // A new one runs on what this Tucano has signed in, not always Claude.
-      void store.everydayModel().then((m) => {
-        if (!alive) return;
-        if (now.current.modelId === 'sonnet') {
-          setModelId(m);
-          setStart({ ...now.current, modelId: m });
-        }
-      });
-      return () => { alive = false; };
+    alive.current = true;
+    if (store.serves('aiOptions')) {
+      // Without them the model stays as it is: the rest of the form doesn't wait.
+      void store.aiOptions().then((o) => { if (alive.current) setOptions(o); }, () => {});
     }
-    const w = at(a.raw, 'web');
-    const g: Record<string, string> = {};
-    for (const [k, v] of Object.entries(obj(at(a.raw, 'grants')) ?? {})) {
-      const p = plain(v);
-      if (p !== undefined) g[k] = p;
-    }
-    const f: AgentFields = {
-      name: a.name,
-      handle: a.handle,
-      role: a.role,
-      color: custom ?? a.color,
-      avatar: a.avatar,
-      instructions: plain(at(a.raw, 'instructions')) ?? '',
-      modelId: a.modelId.length === 0 ? 'sonnet' : a.modelId,
-      effort: plain(at(a.raw, 'effort')) ?? 'medium',
-      computer: a.computer ? (a.computerKind === 'linux' ? 'linux' : 'mac') : 'none',
-      web: w === undefined ? true : w !== false,
-      browser: a.browser,
-      limit: shownLimit(a.limit),
-      channels: new Set(store.conversations.filter((c) => c.isChannel && c.members.includes(a.id)).map((c) => c.id)),
-      grants: g,
-      boss: a.reportsTo ?? '',
-    };
-    setName(f.name); setHandle(f.handle); setHandleTyped(true); setRole(f.role); setColor(f.color); setAvatar(f.avatar);
-    setInstructions(f.instructions);
-    setModelId(f.modelId);
-    setEffort(f.effort);
-    setComputer(f.computer);
-    setWeb(f.web);
-    setBrowser(f.browser);
-    setLimit(f.limit);
-    setChannels(f.channels);
-    setGrants(f.grants);
-    setBoss(f.boss);
-    setStart({ ...f, grants: withoutNone(f.grants) });
-    return () => { alive = false; };
-  }, []);
+    if (store.draftsAgents) writeDraft();
+    return () => { alive.current = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleError: string | null =
-    handle.length === 0 ? null
-      : !/^[a-z0-9][a-z0-9_-]{1,31}$/.test(handle) ? t('Use 2 a 32 letras minúsculas, números, - ou _.')
-        : store.agents.some((x) => x.handle === handle && x.id !== existing?.id) ? t('@%@ já existe.', handle)
-          : null;
-  // The monthly limit typed, in millions of tokens; null when it isn't a number. 0 is no limit, as everywhere else.
-  const typed = toDoubleOrNull(limit.trim().replace(/,/g, '.'));
-  const limitMi: number | null = typed != null && Number.isFinite(typed) && typed >= 0 ? typed : null;
-  // Whom it may answer to: not itself, nor anyone below it, nor the Tuca.
-  const bosses: Agent[] = existing != null ? Org.bosses(existing.id, store.agents) : store.team;
-  const canSave = name.trim().length > 0 && handle.length > 0 && handleError == null && limitMi != null;
+  // Keep the original swatch selectable, even when it overrides the same named preset.
+  const custom = was.look.customColor ?? null;
+  const colors = custom !== null ? [custom, ...COLORS] : COLORS;
+  const color = f.look.customColor ?? f.look.color;
+  const tint = color === custom ? color : Theme.hex(color);
+  const avatar = f.look.avatar ?? null;
+
+  const wrong = f.handle.length === 0 ? null : handleProblem(f.handle, existing?.id ?? null, store.agents);
+  const handleError = wrong === null ? null : wrong === 'taken' ? t('@%@ já existe.', f.handle) : t('Use 2 a 32 letras minúsculas, números, - ou _.');
+  const canSave = f.name.trim().length > 0 && f.handle.length > 0 && wrong === null && !drafting;
 
   const save = () => {
     setBusy(true);
     store.launch(async () => {
       try {
-        const r: Record<string, JSON> = {
-          ...(existing?.raw ?? {
-            id: randomUUID().toLowerCase(), used: 0, grants: {},
-            memory: 'auto', maxRoutines: 10, archived: false,
-          }),
-        };
-        r.name = name.trim();
-        r.handle = handle;
-        r.role = role;
-        if (color !== custom) {
-          r.color = color;
-          delete r.customColor;
-        }
-        if (avatar == null) delete r.avatar;
-        else r.avatar = avatar;
-        r.instructions = instructions;
-        r.modelId = modelId;
-        r.effort = effort;
-        r.limit = Math.round((limitMi ?? 0) * 1_000_000);
-        r.computer = computer !== 'none';
-        if (computer !== 'none') r.computerKind = computer;
-        r.web = web;
-        r.browser = browser;
-        r.grants = withoutNone(grants);
-        if (boss.length === 0) delete r.reportsTo;
-        else r.reportsTo = boss;
-        await store.saveAgent(r, [...channels]);
+        let id: string | null = null;
+        if (existing === null) id = await store.createAgent(f, handleTyped);
+        else await store.updateAgent(existing, was, f);
         haptics.success();
         setBusy(false);
-        const id = plain(r.id) ?? null;
         onDismiss();
-        if (existing == null && id != null) created(id);
+        if (id !== null) created(id);
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
         setBusy(false);
@@ -250,25 +136,23 @@ export function AgentEditor({ existing, onDismiss, created = () => {} }: { exist
     });
   };
 
-  const managed = at(store.settings.raw, 'managedLlm') === true;
-  const models: [string, string][] = Models.all.filter((m) => !managed || !m.id.startsWith('gpt')).map((m) => [m.id, m.label]);
-  if (!Models.all.some((m) => m.id === modelId)) models.push([modelId, Models.label(modelId)]);
-  const computers: [string, string][] = [['none', t('Nenhum')], ['mac', t('Este computador')]];
-  if (store.isolatedComputers || computer === 'linux') computers.push(['linux', t('Linux isolado')]);
-  const levels: [string, string][] = [['none', t('Não usa')], ['read', t('Só lê')], ['read_write', t('Lê e escreve')]];
-  const all = store.conversations.filter((c) => c.isChannel).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
-  const bossOptions: [string, string][] = [['', t('Ninguém')]];
-  for (const b of bosses) bossOptions.push([b.id, b.role.length === 0 ? b.name : `${b.name} · ${b.role}`]);
-  if (boss.length > 0 && !bosses.some((b) => b.id === boss)) bossOptions.push([boss, store.agent(boss)?.name ?? t('Agente')]);
+  const entries = options?.entries(aiCatalog, was.ai) ?? [];
+  const takes = options?.efforts(aiCatalog, f.ai) ?? [];
+  const efforts = EFFORTS().filter(([id]) => takes.includes(id) || id === f.effort);
+  const channels = store.serves('setChannelMembers')
+    ? store.conversations.filter((c) => store.editsChannel(c)).sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
+    : [];
+  const drafts = existing === null && store.draftsAgents;
+  const needed = draft?.access.map((a) => needs(a.kind, a.what)) ?? [];
 
   return (
     <>
       <FormSheet
         onDismiss={onDismiss}
-        title={existing == null ? t('Novo agente') : t('Editar %@', existing.name)}
-        dirty={start != null && !deepEqual(fields(), start)}
+        title={existing === null ? t('Novo agente') : t('Editar %@', existing.name)}
+        dirty={!deepEqual(f, was) || job !== said}
         busy={busy}
-        confirm={existing == null ? t('Criar') : t('Salvar')}
+        confirm={existing === null ? t('Criar') : t('Salvar')}
         confirmEnabled={canSave}
         onConfirm={save}
       >
@@ -283,7 +167,7 @@ export function AgentEditor({ existing, onDismiss, created = () => {} }: { exist
                 return (
                   <Pressable
                     key={c}
-                    onPress={() => { setColor(c); haptics.selection(); }}
+                    onPress={() => { set({ look: withColor(f.look, c) }); haptics.selection(); }}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: on, checked: on }}
                     accessibilityLabel={c}
@@ -297,8 +181,11 @@ export function AgentEditor({ existing, onDismiss, created = () => {} }: { exist
           </View>
           <FormSection footer={handleError} footerColor={T.danger}>
             <FormField
-              value={name}
-              onValueChange={(v: string) => { setName(v); if (!handleTyped && existing == null) setHandle(agentSlug(v)); }}
+              value={f.name}
+              onValueChange={(v: string) => {
+                const name = v.slice(0, AgentLimits.name);
+                set(handleTyped ? { name } : { name, handle: handleFrom(name) });
+              }}
               placeholder={t('Nome')}
               style={body(17, 'semibold')}
               capitalization="words"
@@ -307,91 +194,104 @@ export function AgentEditor({ existing, onDismiss, created = () => {} }: { exist
               <Text style={[body(16), { color: T.text3 }]}>@</Text>
               <View style={{ flex: 1 }}>
                 <FormField
-                  value={handle}
-                  onValueChange={(v: string) => { setHandle(v.toLowerCase()); setHandleTyped(true); }}
+                  value={f.handle}
+                  onValueChange={(v: string) => { set({ handle: v.toLowerCase() }); setHandleTyped(true); }}
                   placeholder={t('apelido')}
                   capitalization="none"
                   autoCorrect={false}
                 />
               </View>
             </View>
-            <FormField value={role} onValueChange={setRole} placeholder={t('Papel (ex.: Revisora e QA)')} />
+            <FormField value={f.role} onValueChange={(v: string) => set({ role: v.slice(0, AgentLimits.role) })} placeholder={t('Papel (ex.: Revisora e QA)')} />
           </FormSection>
-          <FormSection header={t('Como trabalha')}>
-            <FormField value={instructions} onValueChange={setInstructions} placeholder={t('O que ele faz, como, o que evita…')} singleLine={false} minLines={6} />
-          </FormSection>
-          <FormSection header={t('Modelo')} footer={limitMi == null ? t('Use um número, ou 0 pra não ter limite.') : null} footerColor={T.danger}>
-            <FormPicker title={t('Modelo')} selected={modelId} options={models} onSelect={setModelId} />
-            <FormPicker title={t('Esforço')} selected={effort} options={Models.efforts} onSelect={setEffort} />
-            <FormRow>
-              <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Limite do mês')}</Text>
-              <View style={{ width: 80 }}>
-                <FormField
-                  value={limit}
-                  onValueChange={setLimit}
-                  placeholder="20"
-                  style={{ ...body(16), textAlign: 'right' }}
-                  keyboardType="decimal"
-                  autoCorrect={false}
-                />
-              </View>
-              <Text style={[body(16), { color: T.text3 }]}>{t('mi de tokens')}</Text>
-            </FormRow>
-          </FormSection>
-          <FormSection header={t('O que pode usar')} footer={t('Os conectores que ele pode usar e as pastas emprestadas se ajustam no Tucano completo.')}>
-            <FormPicker title={t('Computador')} selected={computer} options={computers} onSelect={setComputer} />
-            <FormToggle title={t('Pesquisa na web')} checked={web} onChange={setWeb} />
-            <FormToggle title={t('Navegador próprio')} checked={browser} onChange={setBrowser} />
-          </FormSection>
-          {store.connectors.length > 0 ? (
-            <FormSection header={t('Conectores')} footer={t('O que pede sua aprovação depende da autonomia do agente.')}>
-              {store.connectors.map((c) => (
-                <FormPicker key={c.id} title={c.name} selected={grants[c.id] ?? 'none'} options={levels} onSelect={(v: string) => setGrants((g) => ({ ...g, [c.id]: v }))} />
-              ))}
+          {drafts ? (
+            <FormSection
+              header={t('O que ele vai fazer')}
+              footer={
+                draft === null
+                  ? t('Uma IA escreve o papel e as instruções, e você ajusta antes de criar.')
+                  : [t('Outro rascunho troca o papel e as instruções abaixo.'), ...(needed.length > 0 ? [t('Parece precisar de acesso a:'), ...needed] : [])].join('\n')
+              }
+            >
+              <FormField
+                value={job}
+                onValueChange={(v: string) => setJob(v.slice(0, AgentLimits.jobMax))}
+                placeholder={t('Ex.: responder dúvidas de clientes sobre prazos e trocas')}
+                singleLine={false}
+                minLines={3}
+                enabled={!drafting}
+              />
+              <FormButton
+                title={drafting ? t('Escrevendo o rascunho…') : draft === null ? t('Escrever um rascunho') : t('Escrever outro rascunho')}
+                icon={Icons.AutoAwesome}
+                busy={drafting}
+                enabled={JobDraft.takes(job)}
+                onClick={writeDraft}
+              />
             </FormSection>
           ) : null}
-          {all.length > 0 ? (
+          <FormSection header={t('Como trabalha')}>
+            <FormField
+              value={f.instructions}
+              onValueChange={(v: string) => set({ instructions: v.slice(0, AgentLimits.instructions) })}
+              placeholder={t('O que ele faz, como, o que evita…')}
+              singleLine={false}
+              minLines={6}
+              enabled={!drafting}
+            />
+          </FormSection>
+          {options !== null && options.offers(was.ai) ? (
+            <FormSection
+              header={t('Modelo')}
+              footer={options.answersOne(f.ai) ? t('Essa assinatura responde só à pessoa dona dela. As outras ficam sem resposta deste agente.') : null}
+              footerColor={T.warn}
+            >
+              <FormPicker
+                title={t('Modelo')}
+                selected={choiceKey(f.ai)}
+                options={entries.map((e) => [e.key, modelLabel(e)])}
+                onSelect={(key) => { const e = entries.find((x) => x.key === key); if (e) set({ ai: e.value }); }}
+              />
+              {takes.length > 1 ? <FormPicker title={t('Esforço')} selected={f.effort} options={efforts} onSelect={(effort) => set({ effort })} /> : null}
+            </FormSection>
+          ) : null}
+          {existing !== null && store.isAdmin ? (
+            <FormSection header={t('O que pode usar')}>
+              <FormToggle title={t('Abrir páginas da web')} checked={f.web} onChange={(web) => set({ web })} />
+            </FormSection>
+          ) : null}
+          {channels.length > 0 ? (
             <FormSection header={t('Canais')}>
-              {all.map((c) => (
+              {channels.map((c) => (
                 <FormToggle
                   key={c.id}
                   title={`# ${c.name}`}
-                  checked={channels.has(c.id)}
-                  onChange={(on: boolean) => setChannels((s) => { const n = new Set(s); if (on) n.add(c.id); else n.delete(c.id); return n; })}
+                  checked={f.channels.has(c.id)}
+                  onChange={(on: boolean) => setF((now) => { const n = new Set(now.channels); if (on) n.add(c.id); else n.delete(c.id); return { ...now, channels: n }; })}
                 />
               ))}
             </FormSection>
           ) : null}
-          {store.org && (bosses.length > 0 || boss.length > 0) ? (
-            <FormSection header={t('Time')} footer={t('Quem está acima passa trabalho a ele e recebe a resposta de volta.')}>
-              <FormPicker title={t('Responde a')} selected={boss} options={bossOptions} onSelect={setBoss} />
-            </FormSection>
-          ) : null}
-          {existing != null ? (
-            <FormSection footer={!existing.archived ? t('Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.') : null}>
-              <FormButton
-                title={existing.archived ? t('Trazer de volta pro time') : t('Arquivar %@', existing.name)}
-                destructive={!existing.archived}
-                onClick={() => setArchiving(true)}
-              />
+          {existing !== null && store.serves('archiveAgent') ? (
+            <FormSection footer={t('Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.')}>
+              <FormButton title={t('Arquivar %@', existing.name)} destructive onClick={() => setArchiving(true)} />
             </FormSection>
           ) : null}
         </FormColumn>
       </FormSheet>
       {/* Here, not at the bottom of a long form: a save that didn't go through has to be seen. */}
       {error != null ? <Notice title={t('Não deu certo')} message={error} onDismiss={() => setError(null)} /> : null}
-      {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={setAvatar} onDismiss={() => setPicking(false)} /> : null}
-      {archiving && existing != null ? (
+      {picking ? <CharacterPicker color={tint} selected={avatar} onSelect={(a) => set({ look: withAvatar(f.look, a) })} onDismiss={() => setPicking(false)} /> : null}
+      {archiving && existing !== null ? (
         <Confirm
-          title={existing.archived ? t('Trazer de volta pro time') : t('Arquivar %@', existing.name)}
-          action={existing.archived ? t('Trazer de volta') : t('Arquivar')}
-          destructive={!existing.archived}
+          title={t('Arquivar %@', existing.name)}
+          action={t('Arquivar')}
+          destructive
           onDismiss={() => setArchiving(false)}
           onConfirm={() => {
-            const a = existing;
             store.launch(async () => {
               try {
-                await store.archiveAgent(a.id, !a.archived);
+                await store.archiveAgent(existing.id, true);
                 onDismiss();
               } catch (e) {
                 if (!(e instanceof Refusal)) throw e;
@@ -403,15 +303,6 @@ export function AgentEditor({ existing, onDismiss, created = () => {} }: { exist
       ) : null}
     </>
   );
-}
-
-function shownLimit(tokens: number): string {
-  const mi = Math.round((tokens / 1_000_000) * 10) / 10.0;
-  try {
-    return new Intl.NumberFormat(L10n.locale, { maximumFractionDigits: 1, useGrouping: false }).format(mi);
-  } catch {
-    return String(mi);
-  }
 }
 
 /** The character as it'll look, alive, on a wash of its color; a brush to pick another. */
@@ -529,104 +420,5 @@ function CharacterTile({ def, color, selected, onClick }: { def: JSON | null; co
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(11), { color: T.text2 }]}>{name}</Text>
     </Pressable>
-  );
-}
-
-/** An agent the Tuca proposes, as a card in its conversation: create it, or let it go. (DraftCard) */
-export function DraftCard({ message }: { message: Message }) {
-  const store = useStore();
-  const T = useTheme();
-  const haptics = rememberHaptics();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const draft = message.run?.agentDraft ?? null;
-  if (draft == null) return null;
-  const created = draft.agentId != null ? store.agent(draft.agentId) : null;
-  const replaced = store.timeline(message.conversationId).some((m) => m.at > message.at && m.run?.agentDraft != null);
-  const access = Object.entries(draft.grants)
-    .filter(([, level]) => level !== 'none')
-    .map(([id, level]) => `${store.connectors.find((c) => c.id === id)?.name ?? t('conector')} (${level === 'read_write' ? t('leitura e escrita') : t('leitura')})`)
-    .join(', ');
-
-  const create = () => {
-    setBusy(true);
-    store.launch(async () => {
-      try {
-        const c = await store.createFromDraft(message.id);
-        if (c != null) {
-          haptics.success();
-          const task = draft.task;
-          if (task != null && task.length > 0) await store.send(task, c);
-          store.go(Route.Chat(c));
-        }
-      } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        setError(e.why);
-      }
-      setBusy(false);
-    });
-  };
-
-  const effortWord = Models.efforts.find(([id]) => id === draft.effort)?.[1] ?? draft.effort;
-  const reason = draft.reason;
-  const task = draft.task;
-  return (
-    <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 20, borderWidth: 1.5, borderColor: alpha(T.accent, 0.5), padding: 14.5 /* 16 less the border */, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <SimpleFace tint={Theme.agent(draft.color)} side={44} corner={13} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[body(17, 'semibold'), { color: T.text }]}>{draft.name}</Text>
-          <Text style={[body(15), { color: T.text2 }]}>{draft.role.length === 0 ? t('Agente') : draft.role}</Text>
-        </View>
-        <Pill text={t('proposta da Tuca')} color={T.accent} />
-      </View>
-      <Pressable onPress={() => setOpen(!open)}>
-        <Text numberOfLines={open ? undefined : 4} ellipsizeMode="tail" style={[body(16), { color: T.text }]}>{draft.instructions}</Text>
-      </Pressable>
-      <View style={{ gap: 5 }}>
-        <DraftLine icon={Icons.AutoAwesome} text={`${Models.label(draft.modelId)} · ${effortWord}`} />
-        <DraftLine icon={Icons.Language} text={draft.web ? t('Web ligada') : t('Sem web')} />
-        <DraftLine icon={Icons.Extension} text={access.length === 0 ? t('Sem conectores') : access} />
-      </View>
-      {reason != null && reason.length > 0 ? <Text style={[body(12), { color: T.text3 }]}>{reason}</Text> : null}
-      {task != null && task.length > 0 ? <Text style={[body(12), { color: T.text3 }]}>{t('Primeira tarefa: “%@”', task)}</Text> : null}
-      {error != null ? <Text style={[body(12), { color: T.danger }]}>{error}</Text> : null}
-      {draft.state === 'created' ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ flex: 1, alignItems: 'flex-start' }}>
-            <Pill text={created != null ? t('%@ entrou no time', created.name) : t('criado')} color={T.good} />
-          </View>
-          {created != null ? (
-            <Pressable
-              onPress={() => store.launch(async () => { const c = await store.dm(created); if (c != null) store.go(Route.Chat(c)); })}
-              accessibilityRole="button"
-              style={{ borderRadius: 999, overflow: 'hidden', padding: 8 }}
-            >
-              <Text style={[body(15, 'semibold'), { color: T.actionText }]}>{t('Abrir conversa')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : draft.state === 'dismissed' ? (
-        <View style={{ flexDirection: 'row' }}><Pill text={t('descartado')} /></View>
-      ) : replaced ? (
-        <Text style={[body(12), { color: T.text3 }]}>{t('Trocada por uma proposta mais nova.')}</Text>
-      ) : (
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {store.serves('settleDraft') ? <SoftButton title={t('Descartar')} style={{ flex: 1 }} enabled={!busy} onClick={() => store.launch(() => store.dismissDraft(message.id))} /> : null}
-          {store.serves('createFromDraft') ? <SoftButton title={t('Criar %@', draft.name)} style={{ flex: 1 }} color={T.action} text="#ffffff" enabled={!busy} onClick={create} /> : null}
-        </View>
-      )}
-    </View>
-  );
-}
-
-function DraftLine({ icon, text }: { icon: IconName; text: string }) {
-  const T = useTheme();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <Icon name={icon} size={14} color={T.text2} />
-      <Text style={[body(12), { color: T.text2, flexShrink: 1 }]}>{text}</Text>
-    </View>
   );
 }

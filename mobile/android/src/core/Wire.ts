@@ -1,3 +1,4 @@
+import { AgentAccess } from './AgentAccess'
 import {
   type Decodable,
   type DecodableLike,
@@ -160,6 +161,8 @@ export type Event =
   | { readonly kind: 'inbox'; readonly inbox: InboxModel }
   /** The work handed down the tree, as this person sees it now. */
   | { readonly kind: 'asks'; readonly asks: Ask[] }
+  /** What this person may do with agents changed. */
+  | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   | { readonly kind: 'other'; readonly type: string }
 
 export const Event = {
@@ -253,6 +256,8 @@ export const Event = {
         return { kind: 'inbox', inbox: field('inbox', InboxModel) ?? new InboxModel() }
       case 'delegations':
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
+      case 'agent_access':
+        return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       default:
         return { kind: 'other', type }
     }

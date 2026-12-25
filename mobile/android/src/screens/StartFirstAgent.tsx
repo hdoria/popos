@@ -1,14 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Animated, BackHandler, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { randomUUID } from 'expo-crypto';
 import Svg, { Rect } from 'react-native-svg';
-import { delay } from '../core/L';
-import type { Agent, JSON } from '../core/Models';
-import { Route } from '../app/Nav';
-import { Refusal, useStore } from '../app/Store';
+import { AgentLimits, freeHandle, handleFrom, handleProblem, newAgent } from '../core/AgentForm';
+import type { Agent } from '../core/Models';
+import { useStore } from '../app/Store';
 import { BigButton, Field, Icon, Icons, QuietButton, type IconName } from '../ui/Design';
-import { L10n, t } from '../ui/L10n';
+import { t } from '../ui/L10n';
 import { alpha, body, display, lerp, useTheme, type Color, type Palette } from '../ui/Theme';
 import { AgentEditor } from './AgentEditor';
 import { AnimatedContent, ToucanTile, animate, shadow, type ContentTransform, type Motion } from './StartPieces';
@@ -72,9 +70,8 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
   const [born, setBorn] = useState<AgentPlan | null>(null); // a template, ready: the agent being born
   const [picked, setPicked] = useState<AgentTemplateKind | null>(null);
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [fromScratch, setFromScratch] = useState(false);
+  const [editing, setEditing] = useState<{ job: string } | null>(null); // the form, from what was said, or blank
   const [scratchFrom, setScratchFrom] = useState<ReadonlySet<string> | null>(null); // the agents before the editor, while it may still have made one
   const before = useRef<ReadonlySet<string>>(new Set());
   const dictation: Dictation = rememberDictation();
@@ -101,30 +98,14 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
     return () => clearTimeout(timer);
   }, [scratchFrom, store.agents]);
 
-  /** What doesn't fit a template goes to the Tuca: it asks what it needs and proposes the agent there. */
-  const tellTuca = (said: string) => {
-    if (busy) return;
-    setBusy(true);
+  /** What doesn't fit a template goes to the form, where a draft is made of what was said. */
+  const openForm = (job: string) => {
     dictation.stop();
-    // On the store's scope: the rest runs after this flow is gone (a sheet closing, or the tabs taking its place).
-    store.launch(async () => {
-      try {
-        const c = await store.tuca();
-        if (c == null) throw new Refusal(t('Não consegui falar com a Tuca.'));
-        await store.send(said, c);
-        setText('');
-        setBusy(false);
-        doneRef.current();
-        await delay(450);
-        store.go(Route.Chat(c));
-      } catch (e) {
-        setProblem(e instanceof Error ? e.message : null);
-        setBusy(false);
-      }
-    });
+    before.current = new Set(store.agents.map((it) => it.id));
+    setEditing({ job });
   };
 
-  // Android's back on the agent being born: back to the choices ("Ajustar com a Tuca"). Inside a
+  // Android's back on the agent being born: back to the choices. Inside a
   // Modal, through its owner (FirstAgentBack); elsewhere, the phone's back, ahead of the screen's.
   const hand = useContext(FirstAgentBack);
   const birth = born != null;
@@ -157,32 +138,27 @@ export function FirstAgentFlow({ done }: { done: () => void }) {
               picked={picked}
               text={text}
               onText={setText}
-              busy={busy}
               problem={problem}
               dictation={dictation}
               pick={(tpl) => {
                 setPicked(tpl.kind);
                 setBorn(AgentPlan.make(tpl, store.agents));
               }}
-              tell={tellTuca}
+              tell={openForm}
               later={() => {
                 dictation.stop();
                 doneRef.current();
-              }}
-              scratch={() => {
-                dictation.stop();
-                before.current = new Set(store.agents.map((it) => it.id));
-                setFromScratch(true);
               }}
             />
           )
         }
       </AnimatedContent>
-      {fromScratch ? (
+      {editing != null ? (
         <AgentEditor
           existing={null}
+          job={editing.job}
           onDismiss={() => {
-            setFromScratch(false);
+            setEditing(null);
             setScratchFrom(before.current);
           }}
         />
@@ -197,24 +173,21 @@ function Choosing({
   picked,
   text,
   onText,
-  busy,
   problem,
   dictation,
   pick,
   tell,
   later,
-  scratch,
 }: {
   picked: AgentTemplateKind | null;
   text: string;
   onText: (s: string) => void;
-  busy: boolean;
   problem: string | null;
   dictation: Dictation;
   pick: (t: AgentTemplate) => void;
+  /** The form, with what was said (empty: blank). */
   tell: (s: string) => void;
   later: () => void;
-  scratch: () => void;
 }) {
   const store = useStore();
   const T = useTheme();
@@ -287,8 +260,7 @@ function Choosing({
                     ring={null}
                     selected={false}
                     style={{ flex: 1 }}
-                    enabled={!busy}
-                    onClick={() => tell(t('Quero montar um agente pra outra coisa.'))}
+                    onClick={() => tell('')}
                   />
                 );
               })}
@@ -298,7 +270,7 @@ function Choosing({
         </View>
         {problem != null ? <Text style={[body(13), { color: T.danger, marginTop: 12 }]}>{problem}</Text> : null}
       </ScrollView>
-      <Composer text={text} onText={onText} busy={busy} dictation={dictation} tell={tell} scratch={scratch} />
+      <Composer text={text} onText={onText} drafts={store.draftsAgents} dictation={dictation} tell={tell} />
     </View>
   );
 }
@@ -365,32 +337,30 @@ function Tile({
   );
 }
 
-/** Or say it: a field (typed or dictated) that goes to the Tuca, and the form for who'd rather. */
+/** Or say it: a field (typed or dictated) a draft is made of, where an AI service writes one, and the form for who'd rather. */
 function Composer({
   text,
   onText,
-  busy,
+  drafts,
   dictation,
   tell,
-  scratch,
 }: {
   text: string;
   onText: (s: string) => void;
-  busy: boolean;
+  drafts: boolean;
   dictation: Dictation;
   tell: (s: string) => void;
-  scratch: () => void;
 }) {
   const T = useTheme();
   const said = text.trim();
   const send = () => {
     if (said.length > 0) tell(said);
   };
-  const label = t('Conte pra Tuca');
+  const label = t('Conte o que ele vai fazer');
   const listening = dictation.listening;
   return (
     <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, alignItems: 'center' }}>
-      <View
+      {drafts ? <View
         style={[
           {
             alignSelf: 'stretch',
@@ -432,18 +402,16 @@ function Composer({
         ) : (
           <Pressable
             onPress={send}
-            disabled={busy}
             accessibilityRole="button"
-            accessibilityLabel={t('Mandar pra Tuca')}
-            accessibilityState={{ disabled: busy }}
+            accessibilityLabel={t('Escrever um rascunho')}
             style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', backgroundColor: T.action, alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name={Icons.ArrowUpward} size={22} color="#ffffff" />
           </Pressable>
         )}
-      </View>
+      </View> : null}
       <Pressable
-        onPress={scratch}
+        onPress={() => tell('')}
         accessibilityRole="button"
         android_ripple={{ color: alpha(T.actionText, 0.12) }}
         style={{ minHeight: 44, marginTop: 4, borderRadius: 12, overflow: 'hidden', paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}
@@ -496,7 +464,7 @@ export class AgentPlan {
 
   static make(t: AgentTemplate, taken: readonly Agent[]): AgentPlan {
     const used = new Set(taken.flatMap((it) => [it.name.toLowerCase(), it.handle.toLowerCase()]));
-    let name = t.names.find((it) => !used.has(it.toLowerCase()) && !used.has(slug(it))) ?? null;
+    let name = t.names.find((it) => !used.has(it.toLowerCase()) && !used.has(handleFrom(it))) ?? null;
     if (name == null) {
       for (let n = 2; n <= 99; n++) {
         const candidate = `${t.names[0]} ${n}`;
@@ -508,32 +476,6 @@ export class AgentPlan {
     }
     return new AgentPlan(t, name ?? t.names[0], t.color);
   }
-}
-
-// Kotlin's Char.isLetterOrDigit (a letter of any script, a decimal digit), one UTF-16 unit at a time.
-let letterOrDigit: (c: string) => boolean;
-try {
-  const re = new RegExp('^[\\p{L}\\p{Nd}]$', 'u');
-  letterOrDigit = (c) => re.test(c);
-} catch {
-  letterOrDigit = (c) => (c >= '0' && c <= '9') || c.toLowerCase() !== c.toUpperCase();
-}
-let marks: RegExp;
-try {
-  marks = new RegExp('\\p{M}', 'gu');
-} catch {
-  marks = /[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]/g;
-}
-
-/** A handle from a name: plain letters and numbers, dashes between (AgentEditor.slug). */
-export function slug(s: string): string {
-  const plain = s.normalize('NFD').replace(marks, '').toLowerCase();
-  let kept = '';
-  for (let i = 0; i < plain.length; i++) {
-    const c = plain[i];
-    kept += letterOrDigit(c) ? c : '-';
-  }
-  return kept.replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
 }
 
 function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p: AgentPlan) => void; back: () => void; done: () => void }) {
@@ -553,46 +495,14 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
   const tpl = plan.template;
   const name = plan.name.trim();
 
-  // The handle from the name, free among the agents (lia, lia-2…).
-  const handle = (() => {
-    const base = slug(name);
-    if (base.length < 2) return base.length === 0 ? '' : `${base}-1`;
-    const used = new Set(store.agents.map((it) => it.handle));
-    if (!used.has(base)) return base;
-    for (let n = 2; n <= 99; n++) {
-      const h = `${base.slice(0, 29)}-${n}`;
-      if (!used.has(h)) return h;
-    }
-    return base;
-  })();
+  const handle = freeHandle(name, store.agents);
 
-  /** The agent, as AgentEditor makes a new one, with the template's job and the server's monthly limit. */
+  /** The agent, with the template's job. What isn't said here is the server's to fill in. */
   const call = () => {
     setBusy(true);
     void (async () => {
       try {
-        const model = await store.everydayModel();
-        if (!alive.current) return;
-        const r: Record<string, JSON> = {
-          id: randomUUID().toLowerCase(),
-          used: 0,
-          grants: {},
-          memory: 'auto',
-          maxRoutines: 10,
-          archived: false,
-          name,
-          handle,
-          role: tpl.role,
-          color: plan.color,
-          instructions: tpl.instructions,
-          modelId: model,
-          effort: 'medium',
-          limit: Math.round(store.settings.defaultLimit),
-          computer: false,
-          web: true,
-          browser: false,
-        };
-        await store.saveAgent(r, []);
+        await store.createAgent({ ...newAgent, name, handle, role: tpl.role, look: { color: plan.color }, instructions: tpl.instructions }, true);
         if (!alive.current) return;
         haptic('confirm');
         done();
@@ -625,17 +535,16 @@ function AgentBirth({ plan, change, back, done }: { plan: AgentPlan; change: (p:
           />
         </View>
         <BirthCard plan={plan} change={change} naming={naming} setNaming={setNaming} nameFocus={nameFocus} style={{ marginTop: 20 }} />
-        <Limit feminine={tpl.feminine} style={{ marginTop: 14 }} />
         {problem != null ? <Text style={[body(13), { color: T.danger, marginTop: 12, alignSelf: 'stretch' }]}>{problem}</Text> : null}
       </ScrollView>
       <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 6, gap: 4 }}>
         <BigButton
           title={tpl.feminine ? t('Chamar a %@ pro time', name) : t('Chamar o %@ pro time', name)}
-          enabled={!busy && name.length > 0 && handle.length > 0}
+          enabled={!busy && name.length > 0 && handleProblem(handle, null, store.agents) === null}
           busy={busy}
           onClick={call}
         />
-        <QuietButton title={t('Ajustar com a Tuca')} enabled={!busy} onClick={back} />
+        <QuietButton title={t('Escolher outro')} enabled={!busy} onClick={back} />
       </View>
     </View>
   );
@@ -675,7 +584,7 @@ function BirthCard({
         {naming ? (
           <Field
             value={plan.name}
-            onValueChange={(it) => change(plan.copy({ name: it }))}
+            onValueChange={(it) => change(plan.copy({ name: it.slice(0, AgentLimits.name) }))}
             singleLine
             textStyle={[display(32, 'black'), { textAlign: 'center' }]}
             capitalization="words"
@@ -738,38 +647,6 @@ function BirthCard({
         ))}
       </View>
     </Animated.View>
-  );
-}
-
-/** Java's NumberFormat with at most one decimal, in the app's language ("1,5" / "1.5"). */
-function oneDecimal(n: number): string {
-  const tag = L10n.isEnglish ? 'en' : 'pt-BR';
-  try {
-    return new Intl.NumberFormat(tag, { maximumFractionDigits: 1, minimumFractionDigits: 0 }).format(n);
-  } catch {
-    const r = Math.round(n * 10) / 10;
-    const [whole, frac] = String(r).split('.');
-    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, L10n.isEnglish ? ',' : '.');
-    return frac != null ? `${grouped}${L10n.isEnglish ? '.' : ','}${frac}` : grouped;
-  }
-}
-
-/** The monthly limit the agent gets, the server's default. */
-function Limit({ feminine, style }: { feminine: boolean; style?: StyleProp<ViewStyle> }) {
-  const store = useStore();
-  const T = useTheme();
-  const mi = oneDecimal(store.settings.defaultLimit / 1_000_000);
-  return (
-    <View
-      accessible
-      style={[{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }, style]}
-    >
-      <Icon name={Icons.MonitorHeart} size={22} color={T.text2} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('Até %@ mi de tokens por mês', mi)}</Text>
-        <Text style={[body(13), { color: T.text2 }]}>{feminine ? t('Dá pra mudar depois, no perfil dela') : t('Dá pra mudar depois, no perfil dele')}</Text>
-      </View>
-    </View>
   );
 }
 

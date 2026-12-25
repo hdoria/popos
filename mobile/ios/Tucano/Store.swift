@@ -55,6 +55,7 @@ final class Store {
     }
     var settings = Settings()
     private(set) var served = Served() // the methods this Tucano answers
+    private(set) var agentAccess = AgentAccess() // what this person may do with agents
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -68,8 +69,7 @@ final class Store {
     var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
-    var asks: [Ask] = [] // work handed down the tree (OrgScreen), open or just ended
-    var org = false // this Tucano knows who answers to whom (an older one doesn't: nothing of it shows)
+    var asks: [Ask] = [] // work agents handed one another (AskNotes), open or just ended
     var people: [Person] = []
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
@@ -261,6 +261,7 @@ final class Store {
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
             served = snap.served
+            agentAccess = snap.agentAccess
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
@@ -303,7 +304,6 @@ final class Store {
             needsName = snap.needsName
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
-            org = snap.org
             revision += 1
             loaded = true
             phase = .live
@@ -360,6 +360,7 @@ final class Store {
             if let me, !me.name.isEmpty { needsName = false }
         case .inbox(let i): inbox = i
         case .asks(let list): asks = list
+        case .agentAccess(let access): agentAccess = access
         case .other: break
         }
     }
@@ -382,6 +383,11 @@ final class Store {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+    /// May create agents and change them: the server says who, whatever their role.
+    var managesAgents: Bool { agentAccess.manage && serves("createAgent", "updateAgent") }
+    /// An AI service can write what a new agent does, from a few words.
+    var draftsAgents: Bool { managesAgents && agentAccess.answers && serves("draftAgent") }
+    func editsChannel(_ c: Conversation) -> Bool { c.edited(by: you, among: people) }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -613,12 +619,6 @@ final class Store {
         try await request("setMyName", ["name": .string(name), "about": .string(about)])
         needsName = false
     }
-    /// Someone answers and approves for me until then; nil ends it.
-    func delegate(to person: String?, until: Date?) async throws {
-        var p: [String: JSON] = ["to": person.map(JSON.string) ?? .null]
-        if let until { p["until"] = .number((until.timeIntervalSince1970 * 1000).rounded()) }
-        try await request("setDelegation", p)
-    }
     /// Leaving this Tucano for good: access ends, and what was mine alone (DMs, memories, my routines) goes now.
     func leave() async throws { try await request("leave") }
     func watch(_ r: Routine, _ on: Bool) async { await act("watchRoutine", ["id": .string(r.id), "on": .bool(on)], failed: String(localized: "Não consegui mudar o aviso.")) }
@@ -706,31 +706,29 @@ final class Store {
     }
 
     // agents
-    /// An agent's whole record, as the server keeps it, with the person's changes on top.
-    func saveAgent(_ agent: [String: JSON], channels: [String]) async throws {
-        try await request("saveAgent", ["agent": .object(agent), "channelIds": .array(channels.map(JSON.string))])
+    /// Makes the agent and puts it in its channels: its id. Made, it stays, even when a channel doesn't take it.
+    func createAgent(_ f: AgentFields, handleTyped: Bool) async throws -> String {
+        let made = try await request("createAgent", f.creation(handleTyped: handleTyped), as: Agent.self)
+        var left: [String] = []
+        for c in f.channelChanges(made.id, since: AgentFields(), in: conversations) {
+            do { try await setMembers(c.id, c.agentIds) } catch { left.append("#\(conversation(c.id)?.name ?? "")") }
+        }
+        if !left.isEmpty { problem = String(localized: "\(made.name) foi criado, mas não entrou em \(left.joined(separator: ", ")).") }
+        return made.id
     }
-    /// Whom an agent answers to (nil: no one), keeping everything else of it and its channels.
-    func setBoss(_ agent: Agent, _ boss: String?) async throws {
-        var r = agent.raw
-        r["reportsTo"] = boss.map(JSON.string)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves.
+    func updateAgent(_ id: String, from was: AgentFields, to now: AgentFields) async throws {
+        if let p = now.changes(id, since: was) { try await request("updateAgent", p) }
+        for c in now.channelChanges(id, since: was, in: conversations) { try await setMembers(c.id, c.agentIds) }
     }
-    /// Whether an agent is the person's entry point, over the sectors, keeping everything else of it.
-    func setEntry(_ agent: Agent, _ on: Bool) async throws {
-        var r = agent.raw
-        r["entry"] = .bool(on)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(agent.id) }.map(\.id))
+    /// What an agent for this job would be told. Nothing is saved.
+    func draftAgent(_ job: String, ai: AiChoice?) async throws -> JobDraft {
+        var p: [String: JSON] = ["job": .string(job.trimmingCharacters(in: .whitespacesAndNewlines))]
+        if let ai { p["ai"] = ai.json }
+        return try await request("draftAgent", p, as: JobDraft.self)
     }
-    /// A sector's name and what it solves, kept on its head (empty: none), with everything else of it as it was.
-    func setSector(_ head: Agent, name: String, does: String) async throws {
-        var r = head.raw
-        r["sectorName"] = .string(name)
-        r["sectorDoes"] = .string(does)
-        try await saveAgent(r, channels: conversations.filter { $0.isChannel && $0.members.contains(head.id) }.map(\.id))
-    }
-    /// The work handed down that is still out, between agents this person sees.
-    var openAsks: [Ask] { asks.filter { $0.isOpen && agent($0.from) != nil && agent($0.to) != nil } }
+    /// What is connected here for an agent to answer through.
+    func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
     /// Where a piece of handed work was delivered, as a list names it: "#dados", or "DM".
     func place(_ conversationId: String) -> String? {
         guard let c = conversation(conversationId) else { return nil }
@@ -744,16 +742,6 @@ final class Store {
         go(c.isChannel ? .thread(id, root) : .chat(id))
     }
     func archiveAgent(_ id: String, _ archived: Bool) async throws { try await request("archiveAgent", ["id": .string(id), "archived": .bool(archived)]) }
-    func createFromDraft(_ messageId: String) async throws -> String? {
-        guard case .object(let o)? = try await request("createFromDraft", ["messageId": .string(messageId)]) else { return nil }
-        return o["conversationId"]?.plain
-    }
-    func dismissDraft(_ messageId: String) async { await act("settleDraft", ["messageId": .string(messageId)], failed: String(localized: "Não consegui descartar.")) }
-    /// The Tuca's conversation: where agents get made by talking.
-    func tuca() async throws -> String? {
-        guard case .object(let o)? = try await request("ensureTuca") else { return nil }
-        return o["conversationId"]?.plain
-    }
 
     // channels
     func createChannel(_ name: String) async throws -> String? { try await request("createChannel", ["name": .string(name)])?.plain }

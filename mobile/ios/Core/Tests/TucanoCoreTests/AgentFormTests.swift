@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+@testable import TucanoCore
+
+struct AgentFormTests {
+    private func read<T: Decodable>(_ json: String, _ type: T.Type = T.self) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+
+    private func lia() throws -> Agent {
+        try read(#"""
+        {"id": "a1", "name": "Lia", "handle": "lia", "role": "Pesquisa", "color": "teal", "customColor": "#112233",
+         "avatar": {"id": "controller"}, "avatarFinish": "felt", "instructions": "Pesquise.", "effort": "medium", "web": true,
+         "ai": {"provider": "openai", "model": "gpt-6-luna", "account": "c1"}, "modelId": "", "limit": 0, "grants": {}}
+        """#)
+    }
+    private func channel(_ id: String, _ members: [String], _ more: String = "") throws -> Conversation {
+        try read(#"{"id":"\#(id)","kind":"channel","name":"\#(id)","members":[\#(members.map { "\"\($0)\"" }.joined(separator: ","))]\#(more)}"#)
+    }
+    private func opened() throws -> AgentFields {
+        AgentFields(try lia(), in: [try channel("geral", ["a1", "a2"]), try channel("vendas", ["a2"]), try read(#"{"id":"dm","kind":"dm","name":"a1","members":["a1"]}"#)])
+    }
+    private let controller = JSON.object(["id": .string("controller")])
+
+    @Test func anAgentOpensAsItIs() throws {
+        let f = try opened()
+        #expect([f.name, f.handle, f.role, f.instructions, f.effort] == ["Lia", "lia", "Pesquisa", "Pesquise.", "medium"])
+        #expect(f.web)
+        #expect(f.look == AgentLook(color: "teal", customColor: "#112233", avatar: controller, avatarFinish: "felt"))
+        #expect(f.ai == AiChoice(provider: "openai", model: "gpt-6-luna", account: "c1"))
+        #expect(f.channels == ["geral"])
+    }
+
+    @Test func nothingChangedNothingSent() throws {
+        let was = try opened()
+        #expect(was.changes("a1", since: was) == nil)
+        var now = was
+        now.name = " Lia "; now.handle = ""
+        #expect(now.changes("a1", since: was) == nil)
+    }
+
+    @Test func sendsOnlyWhatChanged() throws {
+        let was = try opened()
+        func sent(_ change: (inout AgentFields) -> Void) -> [String: JSON]? {
+            var now = was
+            change(&now)
+            return now.changes("a1", since: was)
+        }
+        #expect(sent { $0.name = "Ana " } == ["id": .string("a1"), "name": .string("Ana")])
+        #expect(sent { $0.handle = "ana" } == ["id": .string("a1"), "handle": .string("ana")])
+        #expect(sent { $0.role = "" } == ["id": .string("a1"), "role": .string("")])
+        #expect(sent { $0.instructions = "Outra coisa." } == ["id": .string("a1"), "instructions": .string("Outra coisa.")])
+        #expect(sent { $0.effort = "high" } == ["id": .string("a1"), "effort": .string("high")])
+        #expect(sent { $0.web = false } == ["id": .string("a1"), "web": .bool(false)])
+        #expect(sent { $0.ai = nil } == ["id": .string("a1"), "ai": .null])
+        #expect(sent { $0.ai = AiChoice(provider: "openai", model: "gpt-6-luna") } == ["id": .string("a1"), "ai": .object(["provider": .string("openai"), "model": .string("gpt-6-luna")])])
+        #expect(sent { $0.look.take(color: "rose") } == ["id": .string("a1"), "look": .object(["color": .string("rose"), "avatar": controller, "avatarFinish": .string("felt")])])
+        // The server refuses a finish with no character.
+        #expect(sent { $0.look.take(avatar: nil) } == ["id": .string("a1"), "look": .object(["color": .string("teal"), "customColor": .string("#112233")])])
+        let barbell = JSON.object(["id": .string("barbell")])
+        #expect(sent { $0.look.take(avatar: barbell) } == ["id": .string("a1"), "look": .object(["color": .string("teal"), "customColor": .string("#112233"), "avatar": barbell, "avatarFinish": .string("felt")])])
+    }
+
+    @Test func aNewAgentSaysOnlyWhatThePersonChose() {
+        var f = AgentFields()
+        f.name = " Ana "; f.handle = "ana"; f.instructions = "Escreva."
+        let look = JSON.object(["color": .string("teal")])
+        #expect(f.creation(handleTyped: false) == ["name": .string("Ana"), "look": look, "instructions": .string("Escreva.")])
+        f.role = "Redatora"; f.effort = "high"; f.ai = AiChoice(provider: "openai", model: "gpt-6-luna")
+        #expect(f.creation(handleTyped: true) == [
+            "name": .string("Ana"), "handle": .string("ana"), "look": look, "instructions": .string("Escreva."), "role": .string("Redatora"),
+            "effort": .string("high"), "ai": .object(["provider": .string("openai"), "model": .string("gpt-6-luna")]),
+        ])
+    }
+
+    @Test func aChannelKeepsItsOtherAgentsThoseThatCameInMeanwhileToo() throws {
+        let was = try opened()
+        var now = was
+        now.channels = ["vendas"]
+        #expect(now.channelChanges("a1", since: was, in: [try channel("geral", ["a1", "a2", "a3"]), try channel("vendas", ["a2", "a4"])])
+            == [ChannelChange(id: "geral", agentIds: ["a2", "a3"]), ChannelChange(id: "vendas", agentIds: ["a2", "a4", "a1"])])
+        // Asked again after half of it went through: only what is missing.
+        #expect(now.channelChanges("a1", since: was, in: [try channel("geral", ["a2"]), try channel("vendas", ["a2"])]) == [ChannelChange(id: "vendas", agentIds: ["a2", "a1"])])
+        // What the person didn't touch isn't theirs to put back.
+        #expect(was.channelChanges("a1", since: was, in: [try channel("geral", ["a2"])]).isEmpty)
+    }
+
+    @Test func aChannelIsChangedByItsMakerAndByAnAdministratorWhenOpenToEveryone() throws {
+        let people: [Person] = try read(#"[{"id":"o","role":"owner"},{"id":"adm","role":"admin"},{"id":"m","role":"member"}]"#)
+        func may(_ you: String, _ more: String) throws -> Bool { try channel("x", [], more).edited(by: you, among: people) }
+        #expect(try may("m", #","createdBy":"m""#))
+        #expect(try !may("m", #","createdBy":"o""#))
+        #expect(try may("adm", #","createdBy":"m""#))
+        #expect(try may("o", ""))
+        let closed = #","createdBy":"m","people":[{"id":"m","since":1}]"#
+        #expect(try !may("adm", closed))
+        #expect(try may("m", closed))
+        #expect(try !may("m", #","createdBy":"m","pair":true"#))
+    }
+
+    @Test func handlesComeFromTheNameFreeAndAreRefusedBeforeTheServerDoes() throws {
+        #expect(AgentHandle.from("Ana Lúcia (Vendas)") == "ana-lucia-vendas")
+        #expect(AgentHandle.from("日本") == "")
+        let team: [Agent] = [try lia(), try read(#"{"id":"a2","handle":"lia-2"}"#)]
+        #expect(AgentHandle.free("Lia", among: team) == "lia-3")
+        #expect(AgentHandle.free("Bia", among: team) == "bia")
+        #expect(AgentHandle.problem("lia", of: "a1", among: team) == nil)
+        #expect(AgentHandle.problem("lia", of: nil, among: team) == .taken)
+        #expect(AgentHandle.problem("L", of: nil, among: team) == .invalid)
+    }
+
+    @Test func aDraftFillsTheFormAndWhatCannotBeReadIsLeftOut() throws {
+        let draft: JobDraft = try read(#"{"role":"Pesquisa","instructions":"Pesquise.","access":[{"kind":"wiki","what":"preços"},{"kind":"wiki"},3]}"#)
+        #expect(draft == JobDraft(role: "Pesquisa", instructions: "Pesquise.", access: [.init(kind: "wiki", what: "preços")]))
+        #expect(try read("[]", JobDraft.self) == JobDraft())
+        #expect(["  curto  ", "responder clientes", String(repeating: "x", count: 2001)].map(JobDraft.takes) == [false, true, false])
+    }
+}
