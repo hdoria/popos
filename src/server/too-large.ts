@@ -10,10 +10,16 @@ import type {
   ServerResponse,
 } from "node:http";
 
+import { BASE_HEADERS, body } from "./guard";
+
 // Reading on without an end would let anyone keep the server busy. Our own page
 // sends no more than this in one call, and waits no longer for its answer
 // (index.ts). Past either, the connection is cut.
 const REST = { bytes: 64 * 1024 * 1024, ms: 120_000 };
+
+// The same for a form that anyone may send, before signing in. The longest of
+// ours is a few KB, so this is room to be wrong by a lot and still hear it.
+const FORM_REST = { bytes: 256 * 1024, ms: 10_000 };
 
 export function refuseTooLarge(
   req: IncomingMessage,
@@ -51,4 +57,20 @@ export function refuseTooLarge(
     clearTimeout(late);
     res.end();
   });
+}
+
+// What was sent in a form that anyone may send, up to `max` bytes. Undefined
+// past that: it is refused already, and there is nothing left to answer.
+export async function formText(
+  req: IncomingMessage,
+  res: ServerResponse,
+  max: number
+): Promise<string | undefined> {
+  try {
+    return await body(req, max);
+  } catch {
+    // Or whoever sent it is gone, and nobody hears this.
+    refuseTooLarge(req, res, BASE_HEADERS, FORM_REST);
+    return undefined;
+  }
 }

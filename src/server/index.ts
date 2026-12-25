@@ -14,7 +14,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { Socket } from 'node:net'
 import { homedir } from 'node:os'
 import { extname, join, normalize, sep } from 'node:path'
-import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
+import { BASE_HEADERS, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
@@ -85,6 +85,7 @@ import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
 import { serveComputers } from './postgres-computers'
 import { LastRequests } from './last-requests'
+import { formText } from './too-large'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
@@ -545,12 +546,11 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
   if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
   // An app (the phone) sends JSON and reads JSON: the key itself, never a cookie.
   const app = /application\/json/.test(String(req.headers['content-type'] ?? ''))
-  let fields: ReturnType<typeof joinFields>
-  try {
-    fields = joinFields(await body(req, 16 * 1024), req.headers['content-type'])
-  } catch {
-    return void res.writeHead(413, BASE_HEADERS).end()
+  const text = await formText(req, res, 16 * 1024)
+  if (text === undefined) {
+    return
   }
+  const fields = joinFields(text, req.headers['content-type'])
   const pick = pageLang(req, fields.lang)
   const again = async (error: string): Promise<void> => {
     await seePeople()

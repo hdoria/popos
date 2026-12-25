@@ -8,11 +8,12 @@
 //
 // POST /pair also takes the phone's (or a program's) JSON, as before: {code, name, platform} → {key}.
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { BASE_HEADERS, body, type Doors, sameOrigin } from './guard'
+import { BASE_HEADERS, type Doors, sameOrigin } from './guard'
 import { keyCookieAt } from './key-cookie'
 import { browserName, CODE_SHAPE, deviceLabel, type PairCodes } from './pair-codes'
 import { esc, PAGE_CSP, PAGE_STYLE } from './people'
 import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
+import { formText } from './too-large'
 
 export interface PairDoor {
   codes: Pick<PairCodes, 'peek' | 'spend'>
@@ -96,9 +97,12 @@ export async function pairPost(door: PairDoor, req: IncomingMessage, res: Server
   const form = /application\/x-www-form-urlencoded/.test(String(req.headers['content-type'] ?? ''))
   // A form from another site would sign this browser in as someone else's device.
   if (form && !sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
+  const text = await formText(req, res, 4 * 1024)
+  if (text === undefined) {
+    return
+  }
   let asked: { code?: unknown; name?: unknown; platform?: unknown } = {}
   try {
-    const text = await body(req, 4 * 1024)
     asked = form ? { code: new URLSearchParams(text).get('code') ?? '' } : (JSON.parse(text) as typeof asked)
   } catch {
     return void res.writeHead(400, BASE_HEADERS).end()

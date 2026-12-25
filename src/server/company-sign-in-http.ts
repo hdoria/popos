@@ -25,11 +25,12 @@ import type { Lang } from "../shared/lang";
 import type { PageBrand } from "./brand";
 import { companyPage, companyWay, STATUS } from "./company-sign-in-page";
 import type { CompanyAnswer } from "./company-sign-in-page";
-import { body, sameOrigin, WINDOW_MS } from "./guard";
+import { sameOrigin, WINDOW_MS } from "./guard";
 import type { Door, Doors } from "./guard";
 import { browserName, deviceLabel } from "./pair-codes";
 import { cookieFor, htmlPage, prefetching } from "./pair-http";
 import { back, cookie, empty, setCookie } from "./sign-in-http";
+import { formText } from "./too-large";
 
 const START = "/sign-in/company";
 // The one address the provider is told to send people back to.
@@ -260,12 +261,8 @@ async function fieldsOf(v: CompanyVisit): Promise<URLSearchParams | undefined> {
     empty(res, 403);
     return undefined;
   }
-  try {
-    return new URLSearchParams(await body(req, MAX_BODY));
-  } catch {
-    empty(res, 400);
-    return undefined;
-  }
+  const text = await formText(req, res, MAX_BODY);
+  return text === undefined ? undefined : new URLSearchParams(text);
 }
 
 // Yes, that account is mine.
