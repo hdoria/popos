@@ -17190,7 +17190,9 @@ button.agent-card__now:hover {
 .bd-help div span:last-child { display: flex; gap: 3px; }
 
 @media (max-width: 760px) {
-  .bd-top { padding-top: 14px; }
+  /* Below the menu button, which sits over the top left corner, and which an open card takes the place of. */
+  .bd-top { padding-top: calc(env(safe-area-inset-top) + 56px); }
+  .app:has(.bd-side) .mobile-nav { display: none; }
   .bd-head h1 { font-size: 28px; }
   .bd-field { width: 140px; }
   .bd-tally { display: none; }
