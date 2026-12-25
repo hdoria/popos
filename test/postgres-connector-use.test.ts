@@ -35,6 +35,7 @@ import { PersonalMemories } from "../src/core/postgres/memories";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
+import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
 import { PostgresWiki } from "../src/core/postgres/wiki";
@@ -1897,6 +1898,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await s.replies.retry(d.actor, first?.id ?? "");
       await d.settle();
       expect(s.sent[0]).not.toContain("service_");
+    }, 60_000);
+
+    it("uses no service in a routine's run, with nobody there to approve", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      await d.ask([say("Here I am")]);
+      expect(offered(s.sent[0])).toContain("service_read");
+      s.sent.length = 0;
+      const routine = await new PostgresRoutines(s.pool).save(d.actor, {
+        agentId: d.agent.id,
+        conversationId: d.dm.id,
+        enabled: true,
+        name: "Issues",
+        prompt: "Look at the issues",
+        schedule: { days: [1], time: "09:00" },
+      });
+      await s.chat.runRoutine({ id: d.actor }, routine.id);
+      await d.settle();
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).not.toContain("service_");
+      expect(s.sent[0]).not.toContain("Tracker");
+      expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
     // Signs in at the service's own page, and gives the connector's id.
