@@ -590,6 +590,16 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
   it("opens again on its own when the network loses a file of the app", async () => {
     const page = await signIn(DESKTOP);
     await page.locator(".sidebar").waitFor();
+    // The browser keeps the file that does it: it is asked for by its content,
+    // beside the page.
+    const reopens = await page
+      .locator('script[src*="lost-app"]')
+      .getAttribute("src");
+    expect(reopens).toMatch(/^\.\/lost-app\.js\?v=[0-9a-f]{16}$/u);
+    const kept = await page.request.get(new URL(reopens ?? "", url()).href);
+    expect(kept.headers()["cache-control"]).toBe(
+      "private, max-age=31536000, immutable"
+    );
     let opened = 0;
     page.on("request", (r) => {
       opened += r.isNavigationRequest() ? 1 : 0;
