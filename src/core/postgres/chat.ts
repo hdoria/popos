@@ -261,9 +261,11 @@ export class PostgresChat {
       await c.query('DELETE FROM conversation_people WHERE conversation_id = $1 AND NOT person_id = ANY($2)', [conv.id, next])
       // Everyone gets the same context boundary on closure. Only continuing readers keep earlier calls.
       const continuing = conv.people ? [] : readers(at, conv).map((q) => q.id)
+      // What an agent keeps and someone changed before this was for whoever read it then (agent-memories.ts), even when
+      // this was asked for first: nobody comes in at an earlier hour than that change.
       await c.query(
         `INSERT INTO conversation_people (conversation_id, person_id, joined_at, joined_after_seq, kept_access)
-         SELECT $1, member, $3, COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0), member = ANY($4::text[])
+         SELECT $1, member, GREATEST($3::bigint, (SELECT max(read_at) FROM agent_memories WHERE conversation_id = $1)), COALESCE((SELECT max(seq) FROM messages WHERE conversation_id = $1), 0), member = ANY($4::text[])
          FROM unnest($2::text[]) AS member
          ON CONFLICT DO NOTHING`,
         [conv.id, next, now, continuing]

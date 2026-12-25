@@ -25,7 +25,7 @@ globalThis.fetch = async (input, init = {}) => {
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'make_file', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)

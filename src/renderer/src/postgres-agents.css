@@ -342,6 +342,43 @@
   gap: 6px;
   min-width: 0;
 }
+
+/* What agents keep of a conversation (components/AgentMemories.tsx). */
+.agent-memories {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+}
+.agent-memory + .agent-memory {
+  border-top: 1px solid var(--border);
+}
+.agent-memory p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.agent-memory form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-memory textarea {
+  width: 100%;
+  resize: vertical;
+}
+.agent-memory__origin,
+.agent-memory__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
 /* An answer that was read while it was written is on the screen already: its message doesn't come in again. */
 .messages > .msg.is-settled,
 .messages > .msg.is-settled .md {

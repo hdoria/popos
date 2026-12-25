@@ -125,6 +125,9 @@ export const NEEDS: Record<Method, Need> = {
   retryAgentReply: 'anyone',
   continueAgentReply: 'anyone',
   agentReplies: 'anyone',
+  agentMemories: 'anyone',
+  editAgentMemory: 'anyone',
+  removeAgentMemory: 'anyone',
   // one's own to-dos on the board: each handler checks it's theirs
   tasks: 'anyone',
   saveTask: 'anyone',
