@@ -89,22 +89,24 @@ export const PICK = (ref: number, words: string): string => `(() => {
   return true
 })()`;
 
-// Whether what is typed now goes into a password field, what it shows, and
-// whether it is another field than the one looked at before. A field that was a
-// password still counts after "show password", and so does whatever this can't
-// see into, such as a sign-in in a frame of another site.
+// Whether what is typed now goes into a password field, what it shows, and which
+// place it is: the same as before while it is the same field, whether or not
+// that answer arrived. A field that was a password still counts after "show
+// password", and so does whatever this can't see into, such as a sign-in in a
+// frame of another site.
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
   const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.type === 'password') known.add(el); const inside = el.shadowRoot || el.contentDocument; if (inside) walk(inside) } }
   walk(document)
   let el = document.activeElement
   for (let inside = el; inside; inside = (el.shadowRoot || el.contentDocument || {}).activeElement) el = inside
-  const moved = globalThis.__focused !== el
-  globalThis.__focused = el
-  if (!el || !('value' in el)) return { moved, secret: !(el && el.isContentEditable), value: '' }
+  const seen = globalThis.__focused = globalThis.__focused || { count: 0, page: Math.random() }
+  if (seen.el !== el) { seen.el = el; seen.count += 1 }
+  const place = seen.page + ' ' + seen.count
+  if (!el || !('value' in el)) return { place, secret: !(el && el.isContentEditable), value: '' }
   const says = [el.autocomplete, el.name, el.id].join(' ')
   const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)
-  return { moved, secret, value: secret ? String(el.value).slice(0, ${CUT.url}) : '' }
+  return { place, secret, value: secret ? String(el.value).slice(0, ${CUT.url}) : '' }
 })()`;
 
 export const SIZE = "({ width: innerWidth, height: innerHeight })";

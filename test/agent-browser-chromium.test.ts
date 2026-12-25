@@ -399,6 +399,23 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     expect(page.title).toBe("Hi ••••");
   });
 
+  it("hides one that a page takes before it goes on to another", async () => {
+    // No other test types these: what one hid stays hidden in the next.
+    await open("/login-pin");
+    await take();
+    await write("8462");
+    await vi.waitFor(() => {
+      expect(site.arrived).toContain("typed 0");
+    }, SOON);
+    await write("margin5y");
+    await handBack();
+    for (const typed of ["8462", "margin5y"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after the other
+      const page = await open(`/welcome?password=${typed}`);
+      expect(page.title).toBe("Hi ••••");
+    }
+  });
+
   it("hides each of those a page takes one after the other", async () => {
     await open("/login-steps");
     await take();

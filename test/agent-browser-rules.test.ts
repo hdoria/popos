@@ -541,9 +541,9 @@ describe("what whoever watches sees", () => {
 });
 
 // What has the focus each time it is looked at: when they take the browser, and
-// before and after each text.
+// before and after each text. Undefined: the page didn't say.
 const typedInto = async (
-  fields: { moved: boolean; secret: boolean; value: string }[],
+  fields: ({ place: string; secret: boolean; value: string } | undefined)[],
   texts: string[],
   title: string
 ): Promise<string> => {
@@ -581,13 +581,14 @@ const typedInto = async (
 };
 
 describe("what a person types while the page moves on", () => {
-  const plain = { moved: false, secret: false, value: "" };
-  const password = { moved: false, secret: true, value: "" };
-  const other = { ...password, value: "other9876" };
+  const plain = { place: "other", secret: false, value: "" };
+  const password = { place: "first", secret: true, value: "" };
+  const next = { ...password, place: "next" };
+  const shown = { ...next, value: "other9876" };
 
   it("is hidden when it went into a password field after all", async () => {
     const title = await typedInto(
-      [plain, plain, { ...password, moved: true }],
+      [plain, plain, password],
       ["hunter2xyz"],
       "Hi hunter2xyz"
     );
@@ -595,30 +596,38 @@ describe("what a person types while the page moves on", () => {
   }, 30_000);
 
   it.each([
-    {
-      left: "a field of no password",
-      looks: [{ ...plain, moved: true }, plain, { ...other, moved: true }],
-    },
-    {
-      left: "another password at once",
-      looks: [{ ...password, moved: true }, password, other],
-    },
-    {
-      left: "another password later",
-      looks: [password, { ...password, moved: true }, other],
-    },
+    { left: "a field of no password", looks: [plain, plain, shown] },
+    { left: "another password at once", looks: [next, next, shown] },
+    { left: "another password later", looks: [password, next, shown] },
+    { left: "another it didn't tell of", looks: [undefined, next, shown] },
+    { left: "another told of late", looks: [undefined, undefined, shown] },
   ])(
     "leaves the password before it hidden, on to $left",
     async ({ looks }) => {
       const title = await typedInto(
-        [password, password, ...looks],
-        ["hunter2xyz", "other9876"],
+        [password, password, password, password, ...looks],
+        ["hunt", "er2xyz", "other9876"],
         "Hi hunter2xyz and other9876"
       );
       expect(title).toBe("Hi •••• and ••••");
     },
     30_000
   );
+
+  it("leaves hidden what a field showed before it went on", async () => {
+    const title = await typedInto(
+      [
+        password,
+        password,
+        { ...password, value: "hunter2xyz" },
+        password,
+        shown,
+      ],
+      ["Xhunter2xyz", "z"],
+      "Hi hunter2xyz"
+    );
+    expect(title).toBe("Hi ••••");
+  }, 30_000);
 });
 
 describe("a browser given back halfway", () => {

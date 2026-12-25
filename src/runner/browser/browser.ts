@@ -189,8 +189,8 @@ async function read(tab: Tab): Promise<Record<string, unknown>> {
 }
 
 interface Focused {
-  // To another field, since it was last looked at.
-  moved: boolean;
+  // Empty: the page didn't say, and it may be another by now.
+  place: string;
   secret: boolean;
   value: string;
 }
@@ -199,14 +199,14 @@ interface Focused {
 // counts as one.
 async function focused(tab: Tab): Promise<Focused> {
   try {
-    const { moved, secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
+    const { place, secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
     return {
-      moved: moved === true,
+      place: text(place),
       secret: secret !== false,
       value: text(value),
     };
   } catch {
-    return { moved: false, secret: true, value: "" };
+    return { place: "", secret: true, value: "" };
   }
 }
 
@@ -233,6 +233,8 @@ export class Browser {
   readonly #gate: WriteGate;
   readonly #screen = new Screen(SCREEN);
   readonly #secrets = new TypedSecrets();
+  // The field last seen with the focus.
+  #place = "";
   readonly #sites: readonly string[];
   readonly #tabs = new Map<string, Tab>();
   #agentName: Record<string, unknown> = {};
@@ -627,16 +629,13 @@ export class Browser {
   }
 
   async #input(tab: Tab, input: PersonInput): Promise<void> {
-    const { moved, secret } = await focused(tab);
-    // The page may have left the password by itself.
-    if (moved) {
-      this.#secrets.moved();
-    }
+    const before = await focused(tab);
+    this.#follow(before);
     if (input.kind === "text") {
       await write(tab, input.text);
       // The page may have moved to a password field in between.
       const after = await focused(tab);
-      if (secret || after.secret) {
+      if (before.secret || after.secret) {
         this.#secrets.typed(input.text);
         this.#shown(after);
       }
@@ -654,7 +653,7 @@ export class Browser {
       const after = await focused(tab);
       if (input.key === "backspace") {
         this.#secrets.erased();
-      } else if (input.key === "space" && (secret || after.secret)) {
+      } else if (input.key === "space" && (before.secret || after.secret)) {
         this.#secrets.typed(" ");
       }
       this.#shown(after);
@@ -673,10 +672,17 @@ export class Browser {
     await Promise.race([noted(), wait(FOCUS_MS)]);
   }
 
-  #shown({ moved, secret, value }: Focused): void {
-    if (moved) {
+  // The page may leave a password by itself.
+  #follow({ place }: Focused): void {
+    if (place === "" || place !== this.#place) {
       this.#secrets.moved();
     }
+    this.#place = place || this.#place;
+  }
+
+  #shown(after: Focused): void {
+    this.#follow(after);
+    const { secret, value } = after;
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }

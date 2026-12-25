@@ -118,6 +118,11 @@ const PAGES: Record<string, string> = {
   "/login": `<title>Sign in</title><form><input id="u" name="user" style="position:absolute;left:0;top:0;width:200px;height:40px"><input id="p" name="pass" type="password" style="position:absolute;left:0;top:60px;width:200px;height:40px"><button type="button" onclick="p.type='text'" style="position:absolute;left:0;top:120px;width:200px;height:40px">Show</button><button style="position:absolute;top:200px">Sign in</button></form><script>p.oninput=()=>{fetch('/typed?length='+p.value.length)};document.forms[0].onsubmit=(e)=>{e.preventDefault();document.cookie='in=yes;max-age=9999';sessionStorage.setItem('in','yes');location.href='/welcome?password='+encodeURIComponent(p.value)}</script>`,
   "/login-plain":
     '<form action="/welcome"><input name="password" type="password" autofocus></form>',
+  // Goes on to another page by itself.
+  "/login-pin":
+    "<input id=p type=password autofocus><script>p.oninput=()=>{if(p.value.length===4)location.href='/login-after'}</script>",
+  "/login-after":
+    "<input id=p type=password><script>p.focus();fetch('/typed?length=0')</script>",
   // Goes on to the next field by itself, as one for a code of a few digits.
   "/login-steps":
     "<input type=password maxlength=1><input type=password maxlength=1><input type=password maxlength=1><input type=password maxlength=1><input type=password maxlength=8><input type=password><script>const all=[...document.querySelectorAll('input')];all[0].focus();for(const el of all)el.oninput=()=>{if(el.value.length===el.maxLength)all[all.indexOf(el)+1].focus()}</script>",
