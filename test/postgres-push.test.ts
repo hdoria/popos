@@ -696,6 +696,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
+    // Apple's service refuses `localhost`, and takes a message without one.
+    it.each([
+      ["https://a.example/os", "https://a.example/os"],
+      ["http://localhost:7337", undefined],
+      ["http://127.0.0.1:7337", undefined],
+    ])("says to the service whose server it is: %s", async (site, sub) => {
+      const bia = await newcomer();
+      const phone = await enter(bia);
+      await phone.subscribe("all");
+      const channel = await room(bia);
+      const id = await say(boss, channel, "one");
+      const notes: string[] = [];
+      const other = startPush(pool, {
+        brand: "Pomar",
+        installationId: "one",
+        key: Buffer.alloc(32, 7),
+        request: async (_, init) => {
+          notes.push(new Headers(init?.headers).get("authorization") ?? "");
+          return await Promise.resolve(new Response(null, { status: 201 }));
+        },
+        site,
+      });
+      other.arrived({
+        message: { conversationId: channel, id },
+        viewing: () => false,
+      });
+      await other.idle();
+      await other.stop();
+      expect(notes).toHaveLength(1);
+      const [, claims = ""] = notes.join("").split(".");
+      const note = Buffer.from(claims, "base64url").toString("utf-8");
+      expect(JSON.parse(note)).toMatchObject({
+        aud: "https://fcm.googleapis.com",
+        ...(sub === undefined ? {} : { sub }),
+      });
+      expect(note.includes('"sub"')).toBe(sub !== undefined);
+    });
+
     it("tells of a message like the rest once its approval is decided", async () => {
       const name = `Bot${fresh()}`;
       const bot = await agents.create(FIXTURE.owner, {

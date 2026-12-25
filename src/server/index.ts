@@ -910,7 +910,7 @@ try {
     name: product,
     changed: () => postgresChat?.connectionsChanged()
   })
-  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: openSite(site) })
+  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
   postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
