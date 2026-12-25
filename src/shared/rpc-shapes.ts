@@ -145,7 +145,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   importHarnessMcp: { key: 's' },
   updateTool: { connectorId: 's', name: 's', patch: 'o' },
   shareComputer: { connectorId: 's', agentIds: 'S' },
-  decideApproval: { id: 's', decision: '[approved,refused]', reason: 's?', always: 'b?', askEach: 'b?' },
+  decideApproval: { id: 's', decision: '[approved,refused]', reason: 's?', always: 'b?', askEach: 'b?', texts: 'o?' },
   miniAppCall: { appId: 's', name: 's', args: 'o', confirmed: 'b?' },
   miniAppData: { appId: 's', op: 'o' },
   pinMiniApp: { id: 's', pinned: 'b' },

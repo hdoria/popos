@@ -143,7 +143,7 @@ export class PostgresAgentPages {
         async ({ person, params, now }) => {
           const p = checked('decideApproval', params)
           if (p.always || p.askEach) throw new Refusal(L('server.toolApprovals.onceOnly'))
-          await tools.decide(person.id, p.id, p.decision, now)
+          await tools.decide(person.id, p.id, p.decision, now, p.texts ?? undefined)
         }
       ]
     ]
