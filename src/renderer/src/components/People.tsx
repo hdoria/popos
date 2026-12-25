@@ -8,7 +8,7 @@ import { PRODUCT } from '../../../shared/product'
 import { folderOf } from '../../../shared/base-path'
 import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
-import { useReadAgain } from '../use-read-again'
+import { useMyDevices } from '../use-my-devices'
 import {
   accountEnabled,
   amAdmin,
@@ -18,14 +18,12 @@ import {
   initials,
   inviteFor,
   inviteLink,
-  myDevices,
   openDialog,
   pendingInvites,
   loadActivity,
   personById,
   purgePerson,
   removedPeople,
-  removeDevice,
   removePerson,
   roleLabel,
   setDelegation,
@@ -446,9 +444,9 @@ export function PhoneCard(): ReactNode {
 // One that never signed in was made by something that opened a pairing link before its person did
 // (a chat's preview, say). `lead`: the line above the list; `refresh`: fetch again when it changes.
 export function MyDevices({ count, lead, refresh }: { count: number; lead?: string; refresh?: unknown }): ReactNode {
-  const { found: list, retry: reload, said } = useReadAgain(myDevices, refresh ?? count)
+  const { devices: list, retry, disconnect: signOut } = useMyDevices(refresh ?? count)
   const disconnect = (d: Device): void => {
-    const go = (): void => void removeDevice(d.id).then(reload, (e: unknown) => toast(message(e)))
+    const go = (): void => void signOut(d.id).catch((e: unknown) => toast(message(e)))
     if (!d.current) return go()
     void confirmDialog({
       title: L('ui.people.disconnectThisBrowser'),
@@ -460,8 +458,8 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
   return (
     <>
       <p className="muted small">{lead ?? L('ui.people.youreSignedInOnCountDevices', { count })}</p>
-      {said && <LoadFailed retry={reload} />}
-      {!list && !said && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
+      {retry && <LoadFailed retry={retry} />}
+      {!list && !retry && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
       {list && list.length > 0 && (
         <div className="table">
           {list.map((d) => (
