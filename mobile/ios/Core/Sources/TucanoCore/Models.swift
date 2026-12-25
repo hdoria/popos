@@ -685,8 +685,9 @@ public struct Snapshot: Decodable, Sendable {
     public var inbox: Inbox?
     public var asks: [Ask] // work handed down the tree, open or just ended; none from an older server
     public var org: Bool // this server knows who answers to whom: an older one sends no list at all
+    public var served: Served // the methods it answers: an older one sends no list at all
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations" }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -711,6 +712,8 @@ public struct Snapshot: Decodable, Sendable {
         let listed: [Ask]? = c.maybe(.asks)
         asks = listed ?? []
         org = listed != nil
+        let postgres: JSON? = c.maybe(.postgres)
+        served = postgres.map { Served($0) } ?? Served()
     }
 }
 

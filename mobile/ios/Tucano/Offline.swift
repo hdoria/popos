@@ -122,12 +122,14 @@ final class Offline {
             return ["id": message.id, "at": message.at, "conversationId": message.conversationId,
                     "text": message.text, "author": author, "threadId": message.threadId as Any]
         }
-        let data: [String: Any] = [
+        var data: [String: Any] = [
             "messages": messages, "you": snap.you as Any,
             "people": snap.people.map { ["id": $0.id, "name": $0.name, "role": $0.role] },
             "agents": snap.agents.map { ["id": $0.id, "name": $0.name, "handle": $0.handle, "color": $0.color, "archived": $0.archived, "kind": $0.kind as Any] as [String: Any] },
             "conversations": snap.conversations.map { ["id": $0.id, "name": $0.name, "kind": $0.kind, "members": $0.members] as [String: Any] }
         ]
+        // What it answers: offline, the app offers what it did.
+        if let methods = snap.served.methods { data["postgres"] = ["methods": Array(methods)] }
         try write(JSONSerialization.data(withJSONObject: data), "recent")
     }
 }

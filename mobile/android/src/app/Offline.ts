@@ -160,6 +160,8 @@ export class Offline {
       agents: s.agents.map(({ id, name, handle, color, kind, archived }) => ({ id, name, handle, color, kind, archived })),
       conversations: s.conversations.map(({ id, name, kind, members }) => ({ id, name, kind, members })),
       messages,
+      // What it answers: offline, the app offers what it did.
+      ...(s.served.methods && { postgres: { methods: [...s.served.methods] } }),
     }
     this.write('recent', data)
   }

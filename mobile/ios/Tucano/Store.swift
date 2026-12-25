@@ -54,6 +54,7 @@ final class Store {
         }
     }
     var settings = Settings()
+    private(set) var served = Served() // the methods this Tucano answers
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -118,6 +119,7 @@ final class Store {
             conversations = cached.conversations
             people = cached.people
             you = cached.you
+            served = cached.served
             index = MessageIndex(Dictionary(cached.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
         }
     }
@@ -258,6 +260,7 @@ final class Store {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
+            served = snap.served
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
@@ -376,6 +379,9 @@ final class Store {
     /// an admin, or anyone on an older server, where the one person is the owner.
     var isAdmin: Bool { you == nil || me?.isAdmin == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+
+    /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
+    func serves(_ need: String...) -> Bool { served.all(need) }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -817,7 +823,7 @@ final class Store {
     }
 
     func registerPush(force: Bool = false) {
-        guard phase == .live, task != nil else { return }
+        guard phase == .live, task != nil, serves("setPush") else { return }
         let center = PushCenter.shared
         if force {
             registration.reset()

@@ -102,3 +102,12 @@ test('only the latest 300 messages are cached, without settings, run data or unr
   expect(box.recent()?.messages.find((m) => m.at === 1)).toBeUndefined()
   expect([...disk.values()].join('')).not.toContain('secret')
 })
+
+test('what the server answers is cached, so that offline the app offers what it did', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ postgres: { methods: ['send'] } }))
+  expect(box.recent()?.served.all('send')).toBe(true)
+  expect(box.recent()?.served.all('saveAgent')).toBe(false)
+  box.cache(Snapshot.decode({}))
+  expect(box.recent()?.served.all('saveAgent')).toBe(true)
+})
