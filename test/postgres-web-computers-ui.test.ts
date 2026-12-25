@@ -139,7 +139,7 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
       await dialog.getByRole("button", { name: "Remover" }).click();
       await card.getByText("Nenhum computador está conectado").waitFor();
       const answer = await fetch(`${server.url}/runner/next`, {
-        body: '{"boxes":[]}',
+        body: '{"boxes":[],"hold":[]}',
         headers: { authorization: `Bearer ${key}`, "x-popos-link": "x" },
         method: "POST",
       });

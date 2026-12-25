@@ -85,6 +85,8 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | Not isolated | Run the check above on that machine. It says what each box reaches |
 | An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
+When you update the server, build the images again from the same version and start the runner again. A server answers only a link that speaks as it does. To any other, the link's log says `The server doesn't answer. Trying again`.
+
 ## Who may use it
 
 An agent uses a computer only while all of these hold: a runner is connected, an administrator turned it on for that agent, the person who asked has the permission and may see the agent, and agents aren't paused. The server checks all of it in the transaction that hands each step to the runner, and again every 5 seconds while the environment is open, between steps too. When one stops being true, the environment ends with everything in it.

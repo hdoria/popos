@@ -27,6 +27,8 @@ const ANA_NEXT = "prado@pomar.example.com";
 const BIA = "bia@example.com";
 const CAIO = "caio@example.com";
 const DUDA = "duda@example.com";
+const EVA = "eva@example.com";
+const FABIO = "fabio@example.com";
 const NOBODY = "nobody@example.com";
 // Where people open the server, which here answers only on 127.0.0.1.
 const SITE = "https://popos.example.com";
@@ -179,6 +181,28 @@ const post = async (
     method: "POST",
     redirect: "manual",
   });
+
+// An invite from the owner, newer than the ones made with a smaller `at`.
+async function inviteAt(
+  at: number,
+  email: string,
+  role: "admin" | "member"
+): Promise<void> {
+  await server.admin.query(
+    `INSERT INTO invites (hash, role, created_by, created_at, expires_at, email)
+     SELECT $1, $2, id, $3, 9999999999999, $4 FROM people WHERE role = 'owner'`,
+    [`${email}-${at}`, role, at, email]
+  );
+}
+
+// The roles of whoever is here by this name.
+async function rolesOf(name: string): Promise<string[]> {
+  const { rows } = await server.admin.query<{ role: string }>(
+    "SELECT role FROM people WHERE name = $1",
+    [name]
+  );
+  return rows.map(({ role }) => role);
+}
 
 // The cookie an answer sets, as the next request sends it. Empty: none.
 const cookieOf = (answer: Response, name: string): string =>
@@ -560,11 +584,89 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       const proved = await post(proof, { cookie, origin });
       const own = cookieOf(proved, "popos-signin");
       expect(own).not.toBe(cookie);
-      const name = { do: "join", name: "Caio Alves" };
+      const asked = await fetch(origin, {
+        headers: { accept: "text/html", cookie: own },
+      });
+      const shown = /name="shown" value="(?<mark>[^"]+)"/u.exec(
+        await asked.text()
+      );
+      const name = {
+        do: "join",
+        name: "Caio Alves",
+        shown: shown?.groups?.mark ?? "",
+      };
       const taken = await post(name, { cookie, origin });
       expect(cookieOf(taken, "tucano")).toBe("");
       const joined = await post(name, { cookie: own, origin });
       expect(cookieOf(joined, "tucano")).not.toBe("");
+    },
+    LATE
+  );
+
+  it(
+    "brings nobody in by an invite its page didn't show",
+    async () => {
+      await inviteAt(1, EVA, "member");
+      const page = await newPage(390);
+      await signIn(page, EVA);
+      await page.getByText("Você entra como Membro").waitFor();
+      await shoot(page, "phone-join-role");
+      await inviteAt(2, EVA, "admin");
+      await page.locator("#name").fill("Eva Nunes");
+      await page.locator("#about").fill("Compras");
+      await page.keyboard.press("Enter");
+      const changed = page.getByRole("alert").getByText("O convite mudou");
+      await changed.waitFor();
+      await page.getByText("Você entra como Admin").waitFor();
+      await expect(rolesOf("Eva Nunes")).resolves.toStrictEqual([]);
+      await expect(page.locator("#name").inputValue()).resolves.toBe(
+        "Eva Nunes"
+      );
+      await expect(page.locator("#about").inputValue()).resolves.toBe(
+        "Compras"
+      );
+      await shoot(page, "phone-join-changed");
+      // A name that is someone's: what changed is still said.
+      await page.locator("#name").fill("Ana Prado");
+      await page.keyboard.press("Enter");
+      await page.locator("#err").waitFor();
+      await expect(changed.count()).resolves.toBe(1);
+      await expect(
+        page.getByText("Você entra como Admin").count()
+      ).resolves.toBe(1);
+      await shoot(page, "phone-join-changed-name");
+      await page.locator("#name").fill("Eva Nunes");
+      await page.keyboard.press("Enter");
+      await page.locator(APP).waitFor();
+      await expect(rolesOf("Eva Nunes")).resolves.toStrictEqual(["admin"]);
+      await page.context().close();
+    },
+    LATE
+  );
+
+  it(
+    "brings nobody in by an invite the desktop app didn't show, whatever its version",
+    async () => {
+      await inviteAt(1, FABIO, "member");
+      const { code, flow } = await appCode(FABIO);
+      const used = await app().use(flow, code, "pt");
+      if (used.status !== "join") {
+        throw new Error(`The code answered ${used.status}`);
+      }
+      expect(used.invite.joinsAs).toContain("Membro");
+      await inviteAt(2, FABIO, "admin");
+      const join = async (held: string) =>
+        await app().join(held, "Fabio Reis", "", "pt");
+      const other = await join(used.flow);
+      // An app from before this keeps what it had, and never gets past here.
+      await expect(join(used.flow)).resolves.toStrictEqual(other);
+      await expect(rolesOf("Fabio Reis")).resolves.toStrictEqual([]);
+      if (other.status !== "changed") {
+        throw new Error(`The name answered ${other.status}`);
+      }
+      expect(other.invite.joinsAs).toContain("Admin");
+      await expect(join(other.flow)).resolves.toMatchObject({ status: "in" });
+      await expect(rolesOf("Fabio Reis")).resolves.toStrictEqual(["admin"]);
     },
     LATE
   );
@@ -685,6 +787,8 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
       BIA,
       CAIO,
       DUDA,
+      EVA,
+      FABIO,
       NOBODY,
       "%40",
       "hush-hush",

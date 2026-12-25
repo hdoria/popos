@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   besidesFile,
   bothRefusals,
+  missesPage,
   onlyMemory,
   proposalRefusal,
   proposalRefusalNote,
@@ -14,6 +15,7 @@ import type { ProposalRefusal } from "../src/shared/proposal-refusals";
 import { routineRefusalNote } from "../src/shared/routine-refusals";
 import { TOOL_NAMES } from "../src/shared/tool-approvals";
 import type { ToolCall, ToolName } from "../src/shared/tool-approvals";
+import { wikiRefusalNote } from "../src/shared/wiki-refusals";
 
 const NOW = new Date(2026, 11, 24, 11, 5).getTime();
 const call = (name: string, args: unknown = {}): ToolCall => ({
@@ -29,6 +31,12 @@ const task = (due: string | null = null): ToolCall =>
   });
 const channel = call("create_channel", { name: "supplier", topic: null });
 const routine = call("create_routine", { times: ["9h"] });
+const page = call("create_wiki_page", { text: " ", title: "Pears" });
+const change = call("edit_wiki_page", {
+  new: "Friday",
+  old: "Monday",
+  page: "Orchard",
+});
 
 const why = (
   answer: { calls?: ToolCall[]; dropped?: string[]; text?: string },
@@ -36,9 +44,19 @@ const why = (
     dm = true,
     looked = false,
     offered = TOOL_NAMES,
-  }: { dm?: boolean; looked?: boolean; offered?: readonly ToolName[] } = {}
+    wiki = true,
+  }: {
+    dm?: boolean;
+    looked?: boolean;
+    offered?: readonly ToolName[];
+    wiki?: boolean;
+  } = {}
 ): ProposalRefusal | undefined =>
-  proposalRefusal({ text: "Done", ...answer }, { dm, looked, offered }, NOW);
+  proposalRefusal(
+    { text: "Done", ...answer },
+    { dm, looked, offered, wiki },
+    NOW
+  );
 
 const note = (refusal: ProposalRefusal): string =>
   proposalRefusalNote(refusal, NOW);
@@ -97,6 +115,32 @@ describe("a proposal that wasn't made", () => {
       why: "elsewhere",
     });
     expect(why({ calls: [routine] })).toMatchObject({ why: "unclear" });
+  });
+
+  it("keeps the reasons of a wiki page while it is the only thing missed", () => {
+    const unread = TOOL_NAMES.filter((name) => name !== "edit_wiki_page");
+    const remember = call("remember", { text: "Prefers PDF" });
+    for (const [calls, o, reason] of [
+      [[page], {}, "unclear"],
+      [[page], { offered: ["create_task"], wiki: false }, "access"],
+      [[page, call("wiki_read")], {}, "together"],
+      [[page, page], {}, "together"],
+      [[page, remember], {}, "together"],
+      // Once it read anything but the wiki, a page is offered no more.
+      [[page], { looked: true, offered: [] }, "together"],
+      [[change], { offered: unread }, "unread"],
+    ] as const) {
+      const refusal = why({ calls: [...calls] }, o);
+      expect(refusal).toMatchObject({ why: reason });
+      expect(refusal && missesPage(refusal)).toBeTruthy();
+      expect(refusal && note(refusal)).toBe(wikiRefusalNote(reason));
+    }
+    // With something else, the note tells of both.
+    expect(why({ calls: [page, task()] })).toStrictEqual({
+      called: ["create_wiki_page", "create_task"],
+      why: "together",
+    });
+    expect(missesPage({ called: ["create_task"], why: "cut" })).toBeFalsy();
   });
 
   it("counts the file, the action or the unknown tool it came with, and not a lookup or a question", () => {
@@ -191,6 +235,21 @@ describe("a proposal that wasn't made", () => {
     expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
       /^Nada foi mudado no serviço conectado\. A resposta /u
     );
+    // Only the database tells these two of a page (wiki-proposals.ts).
+    for (const reason of ["passage", "taken"] as const) {
+      expect(note({ called: ["edit_wiki_page"], why: reason })).toBe(
+        wikiRefusalNote(reason)
+      );
+      expect(
+        note({ called: ["edit_wiki_page", "create_routine"], why: reason })
+      ).toMatch(
+        /^Nada foi salvo na wiki\. Nenhuma rotina foi criada\. Não consegui /u
+      );
+    }
+    // One it would create and one it would change are told of once.
+    expect(
+      note({ called: ["create_wiki_page", "edit_wiki_page"], why: "cut" })
+    ).toMatch(/^Nada foi salvo na wiki\. A resposta /u);
     // Something with no words of its own says it for all.
     for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
       expect(note({ called, why: "cut" })).toMatch(

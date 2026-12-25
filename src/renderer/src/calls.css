@@ -274,6 +274,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.call-seat__state {
+  flex: none;
+  font-weight: 600;
+}
+.call-seat__state::before {
+  content: "· ";
+}
 
 /* The call alone on the page, until it is shrunk or the person goes elsewhere. */
 .call-stage.is-wide {
@@ -281,11 +288,28 @@
   min-height: 0;
   max-height: none;
 }
-.main:has(> .call-stage.is-wide) > :not(.call-stage) {
+:is(.main, .setup-page):has(> .call-stage.is-wide) > :not(.call-stage) {
   display: none;
 }
 .is-wide > .call-seats {
   grid-auto-rows: minmax(160px, 1fr);
+}
+
+/* The first setup, with the call over it as over any other page. */
+.setup-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.setup-page > .first-setup {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+/* The call is what the phone's own edge is over now. */
+.setup-page > .call-stage + .first-setup {
+  padding-top: 32px;
 }
 
 /* The window's own buttons, or the menu's on a phone, are over the page's first
@@ -304,7 +328,8 @@
   .call-stage {
     padding: calc(env(safe-area-inset-top) + 6px) 12px 10px;
   }
-  .call-stage__bar {
+  /* The first setup has no menu button to leave room for. */
+  .main > .call-stage > .call-stage__bar {
     flex-wrap: wrap;
     padding-left: 40px;
   }

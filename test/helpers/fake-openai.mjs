@@ -23,9 +23,10 @@ globalThis.fetch = async (input, init = {}) => {
   // Strict tools, several at once only where some just read. Only DMs may ask a question or propose a routine, and summaries have no tools.
   const names = (body.tools ?? []).map((t) => t.name)
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
+  const writes = ['create_wiki_page', 'edit_wiki_page']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads, ...writes].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)
@@ -66,9 +67,11 @@ globalThis.fetch = async (input, init = {}) => {
   if (asked === 'Procure meu documento') return call('docs_search', { query: 'fictício em pasta', folder: null }, 'call_notes')
   const last = body.input.at(-1)
   if (last?.type === 'function_call_output') {
-    if (names.some(name => name !== 'make_file' && !reads.includes(name))) throw new Error('Only reads and a file are allowed after a lookup')
+    const page = last.call_id === 'call_calendar'
+    const next = page ? [...reads, ...writes] : reads
+    if (names.some(name => name !== 'make_file' && !next.includes(name))) throw new Error('Only reads and a file are allowed after a lookup, and a wiki page after one of the wiki')
     const result = JSON.parse(last.output)
-    const text = last.call_id === 'call_calendar' ? result.text.trim() : result.documents[0].excerpt.trim()
+    const text = page ? result.text.trim() : result.documents[0].excerpt.trim()
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Encontrei: ' + text }] }] })
   }
   if (asked === 'Pergunte sobre o projeto') {

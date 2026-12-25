@@ -1,30 +1,31 @@
 // Tools an agent proposes on PostgreSQL and the decision of whoever asked (src/shared/tool-approvals.ts, migration
 // 0009): create_channel, a closed channel with only that person in it, create_task, a to-do on their board (tasks.ts,
 // migration 0077), create_routine, a routine of theirs in their conversation with the agent (routines.ts, migration
-// 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), and
-// service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
+// 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), create_wiki_page and
+// edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0093), and service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
 //   (create_channels; a board everyone has; routines, for whoever may call the agent; a memory of where they are
-//   talking), read in the call's own transaction (AgentReplies.run). A routine only in their own conversation with the
-//   agent, where it will answer.
+//   talking; a wiki page, for whoever calls an agent that reads the wiki), read in the call's own transaction
+//   (AgentReplies.run). A routine only in their own conversation with the agent, where it will answer.
 // - Proposed: an answer with one valid call leaves one pending proposal, written with the agent's message in its
 //   transaction, after it checked again that whoever called may still have the answer and still holds what it takes
 //   (insertProposal). Nothing runs then.
 // - Decided: only by whoever asked, with their sign-in (decide). In one transaction: the proposal locked, its time,
 //   whoever asked as they are now (here, reading the conversation it came from and the message that called, allowed
 //   to call the agent there, seeing the agent, holding what the tool takes), then what it makes by the rule of the
-//   screen that makes the same (makeChannel, addTask, saveRoutine, keepMemory) and the decision written with it. A decision already taken, a
+//   screen that makes the same (makeChannel, addTask, saveRoutine, keepMemory, the wiki's put) and the decision written with it. A decision already taken, a
 //   second click or a page racing another page, finds it decided and changes nothing: one of what it makes
 //   at most. Words they changed on the card (src/shared/proposal-edits.ts) are written with the decision, in place of
 //   the agent's, and are what runs; a decision that isn't taken keeps none of them.
 //   Events go out after the commit, to whoever asked only: the new channel (theirs alone) or their board, and their
-//   replies there. The team's history says who approved a to-do or a memory of which agent, never its words: no role
-//   reads a board, and a memory is for who reads its conversation.
+//   replies there. Every page hears of the wiki. The team's history says who approved a to-do, a memory or a wiki page of
+//   which agent, never its words: no role reads a board, and a memory is for who reads its conversation.
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
 // channel they read, a board that is full, an agent with all the routines it may run or that keeps no more of that
-// conversation, or a date that passed: failed, and nothing is made. Past its time: expired, written by a sweep
+// conversation, a wiki that is full or has that title, or a date that passed: failed, and nothing is made. A wiki page
+// that is no longer as the agent read it: changed, and it stays as it is. Past its time: expired, written by a sweep
 // (expire) or by whoever decides first.
 //
 // A service's call can't run inside the decision: the network is outside any transaction. The decision claims it as
@@ -40,6 +41,8 @@ import { momentOf, outcomeLine, type Proposal, type ProposalStatus, proposalView
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import type { KnowledgeRead } from './agent-knowledge'
+import { readsOnlyWiki } from './agent-knowledge'
 import { keepMemory } from './agent-memories'
 import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
@@ -55,12 +58,33 @@ import { saveRoutine } from './routines'
 import { agentReplies, agents, toolApprovals } from './schema'
 import { addTask } from './tasks'
 import { transaction } from './transaction'
+import { PAGE_CHANGED, WikiProposals } from './wiki-proposals'
 
-// The tools a call to the AI service may carry for this person now: none they couldn't run. dm: whether it is in their
-// own conversation with the agent.
-export async function offeredTools(c: PoolClient, personId: string, dm: boolean): Promise<ToolName[]> {
-  const makesChannels = (await permissionsIn(c, personId)).includes('create_channels')
-  return [...(makesChannels ? (['create_channel'] as const) : []), 'create_task', ...(dm ? (['create_routine'] as const) : []), 'remember']
+// The tools a call to the AI service may carry for this person now: none they couldn't run. A routine is theirs in their
+// own conversation with the agent. Everyone writes in the wiki, and an agent only proposes to if it reads it.
+export async function offeredTools(c: PoolClient, { agent, conversation, person }: Pick<Asked, 'agent' | 'conversation' | 'person'>): Promise<ToolName[]> {
+  const makesChannels = (await permissionsIn(c, person.id)).includes('create_channels')
+  return [
+    ...(makesChannels ? (['create_channel'] as const) : []),
+    'create_task',
+    ...(conversation.kind === 'dm' ? (['create_routine'] as const) : []),
+    ...(agent.wiki === 'read' ? (['create_wiki_page', 'edit_wiki_page'] as const) : []),
+    'remember'
+  ]
+}
+
+// How a proposal the screen's own rule refused ends: a wiki page that changed since the agent read it says so.
+const endedBy = ({ code }: Refusal): ProposalStatus => (code === PAGE_CHANGED ? 'changed' : 'failed')
+
+// What of those a round of an answer carries: all but a change to a page before it looks anything up, and after that only
+// the wiki's, while it read nothing but the wiki. A change, once it read a page. The last round proposes nothing.
+export function heldAfter(held: readonly ToolName[], { last, looked, results }: { last: boolean; looked: readonly string[]; results: readonly KnowledgeRead[] }): ToolName[] {
+  if (looked.length === 0) {
+    return held.filter((tool) => tool !== 'edit_wiki_page')
+  }
+  const wiki = !last && looked.length === results.length && readsOnlyWiki(results)
+  const read = results.some(({ call, pages }) => call.name === 'wiki_read' && pages !== undefined)
+  return held.filter((tool) => wiki && (tool === 'create_wiki_page' || (tool === 'edit_wiki_page' && read)))
 }
 
 // A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
@@ -116,6 +140,12 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   if ('schedule' in args) {
     return { args, tool: 'create_routine' }
   }
+  if ('before' in args) {
+    return { args, tool: 'edit_wiki_page' }
+  }
+  if ('body' in args) {
+    return { args, tool: 'create_wiki_page' }
+  }
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
 
@@ -144,6 +174,8 @@ export interface ToolApprovalsOptions {
   announce: (out: ChatDelivery[], conversationId?: string) => void
   // Told once a decision committed: whose replies changed and where (as AgentRepliesOptions.changed).
   changed?: (personId: string, conversationId: string) => void
+  // The same, of a page saved in the wiki, which everyone reads.
+  wikiChanged?: () => void
   limits?: Partial<ToolLimits>
   // What runs a call to a connected service. Unset: none is ever proposed, and one left over is revoked.
   services?: ConnectorUse
@@ -166,6 +198,7 @@ async function stillMay(c: PoolClient, row: Row, revision: number): Promise<Aske
 interface Made {
   channelId?: string
   events: ChatDelivery[]
+  wiki?: boolean
 }
 // A decision as it is written, with what it made or the call it lets go.
 interface Decided extends Partial<Made> {
@@ -175,8 +208,9 @@ interface Decided extends Partial<Made> {
 
 // What an approved proposal makes, in the decision's transaction: by createChannel's rule, a closed channel with only
 // whoever asked in it; by the board's, a to-do at the top of their list; by the editor's, a personal routine that the
-// agent answers in the conversation it was asked in, turned on; or what the agent keeps of that conversation.
-async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' }>, now: number): Promise<Made> {
+// agent answers in the conversation it was asked in, turned on; by the wiki's, a page of it; or what the agent keeps of
+// that conversation.
+async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' }>, wiki: WikiProposals, now: number): Promise<Made> {
   const who = row.requestedBy
   if (proposal.tool === 'create_channel') {
     const { events, id } = await makeChannel(c, { id: who }, { ...proposal.args, people: [] }, now)
@@ -190,6 +224,11 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
     await keepMemory(c, row, proposal.args.text, now)
     await said()
     return { events: [] }
+  }
+  if (proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') {
+    const changed = await wiki.keep(c, who, proposal, now)
+    await said()
+    return { events: [], wiki: changed }
   }
   if (proposal.tool === 'create_routine') {
     // The team's history gets the routine's own entry, which leaves the agent out as for any other.
@@ -207,11 +246,13 @@ export class ToolApprovals {
   // Calls to services running now.
   private readonly jobs = new Set<Promise<void>>()
   private stopping = new AbortController()
+  private readonly wiki: WikiProposals
 
   constructor(
     private readonly pool: Pool,
     private readonly o: ToolApprovalsOptions
   ) {
+    this.wiki = new WikiProposals(pool)
     this.limits = { ...TOOL_LIMITS, ...o.limits }
   }
 
@@ -316,22 +357,25 @@ export class ToolApprovals {
         await told(may)
         return { row: await end(may, { decidedBy: actorId }), events: [] }
       }
-      if (!asked || !(await offeredTools(c, actorId, asked.conversation.kind === 'dm')).includes(proposal.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
+      if (!asked || !(await offeredTools(c, asked)).includes(proposal.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
       // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full, one
-      // routine too many) leaves nothing of the attempt.
+      // routine too many, a wiki page that changed) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: Made
       try {
-        made = await make(c, row, proposal, now)
+        made = await make(c, row, proposal, this.wiki, now)
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
         await c.query('ROLLBACK TO SAVEPOINT tool_run')
-        return { row: await end('failed', { decidedBy: actorId }), events: [] }
+        return { row: await end(endedBy(error), { decidedBy: actorId }), events: [] }
       }
       await c.query('RELEASE SAVEPOINT tool_run')
       return { ...made, row: await end('done', { decidedBy: actorId, ...(made.channelId === undefined ? {} : { channelId: made.channelId }) }) }
     })
     if (out.events?.length) this.o.announce(out.events, out.channelId)
+    if (out.wiki === true) {
+      this.o.wikiChanged?.()
+    }
     if (out.call) {
       this.carryOut(out.row, out.call.action, out.call.revision)
     }

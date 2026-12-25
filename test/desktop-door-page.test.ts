@@ -82,6 +82,7 @@ test("draws the step main says and sends what was typed", async () => {
   expect(page.at("title").textContent).toBe("Sign in to PopOS");
   expect(page.at("host").textContent).toBe("popos.example.com");
   expect(page.at("err").hidden).toBeTruthy();
+  expect(page.at("note").hidden).toBeTruthy();
   page.at("email").value = "ana@example.com";
   await page.submit();
   expect(page.sent).toStrictEqual([{ do: "email", email: "ana@example.com" }]);
@@ -95,11 +96,13 @@ test("never makes markup of what a server said", async () => {
     go: { do: "email", label: said },
     host: said,
     links: [{ do: "change", label: said }],
+    note: said,
     text: said,
     title: said,
   }));
   await settled();
   expect(page.at("err").textContent).toBe(said);
+  expect(page.at("note").textContent).toBe(said);
   expect(page.at("email").getAttribute("aria-describedby")).toBe("err");
   expect(page.document.querySelector("img")).toBeNull();
 });

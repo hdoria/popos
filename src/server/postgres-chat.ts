@@ -205,7 +205,10 @@ export class PostgresChatPages {
       actionFailed: (e) => {
         this.log('service-action', e)
       },
-      changed: (personId, conversationId) => agentPages?.changed(personId, conversationId)
+      changed: (personId, conversationId) => agentPages?.changed(personId, conversationId),
+      wikiChanged: () => {
+        this.tell({ type: 'wiki' })
+      }
     })
     this.chat = built.chat
     serveReports(this, pool)
