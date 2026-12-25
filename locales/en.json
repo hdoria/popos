@@ -3698,7 +3698,7 @@
   "shared.signIn.emailText": "Type your email and we’ll send you a code.",
   "shared.signIn.enter": "Sign in",
   "shared.signIn.joinTitle": "What’s your name?",
-  "shared.signIn.late": "That code ran out. Ask for another one.",
+  "shared.signIn.late": "That code no longer works. Ask for another one.",
   "shared.signIn.limited": "Too many requests for now. Try again in {minutes, plural, one {# minute} other {# minutes}}.",
   "shared.signIn.noEmail": "To come in, open the invite someone sent you, or ask whoever runs this {product} for a link.",
   "shared.signIn.noTriesLeft": "That code isn’t right, and it had no tries left. Ask for another one.",
