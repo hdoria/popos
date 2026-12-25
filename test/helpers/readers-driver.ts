@@ -1,12 +1,12 @@
 // Runs inside the server's container for test/readers-docker.test.ts, in the server's place, and again as each reader it
-// starts: as many as may read at once, all of them taking the memory they can. Prints what each reading came to.
+// starts: more than may read at once, all of them taking most of the memory they may. Prints what the readings came to.
 import { documentReader, linkReader } from "../../src/server/document-reader";
 import { READER_LIMITS, readOne } from "../../src/server/reader-process";
 import { ANY_DESTINATION } from "../../src/shared/destinations";
 
 const PIECE = 16 * 1024 * 1024;
 
-// Less than ends one by its own count, and more than the container has for all of them.
+// Less than ends one by its own count.
 const hoard = (): string => {
   const most = READER_LIMITS.memoryMb * 1024 * 1024 * 0.7;
   const kept = Array.from({ length: Math.floor(most / PIECE) }, () =>

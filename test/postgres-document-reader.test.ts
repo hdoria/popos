@@ -115,6 +115,33 @@ test('says where the page reader was stopped, and nothing else of it', async () 
   await expect(replying({ blocked: 42 })(url, ANY_DESTINATION)).resolves.toBeUndefined()
 })
 
+// Answers with when it began and when it ended.
+const times = 'JSON.stringify([start, Date.now()])'
+const timed = (said: string): URL =>
+  reader(`const start = Date.now(); process.once('message', () => setTimeout(() => process.send(${said}), 200))`)
+
+test('reads two at a time in the whole server, and the others wait for their turn', async () => {
+  const link = linkReader(timed(`{ title: 'Times', text: ${times} }`))
+  const page = async (): Promise<string> => {
+    const read = await link('https://example.com/', ANY_DESTINATION)
+    return read && 'text' in read ? read.text : ''
+  }
+  const wiki = documentReader(timed(times))
+  const documents = documentReader(timed(times))
+  const said = await Promise.all([
+    page(),
+    page(),
+    wiki('a.pdf', bytes),
+    wiki('b.pdf', bytes),
+    documents('a.pdf', bytes),
+    documents('b.pdf', bytes)
+  ])
+  const spans = said.map((one) => one.match(/\d+/gu)?.map(Number) ?? [])
+  expect(spans.map((span) => span.length)).toStrictEqual([2, 2, 2, 2, 2, 2])
+  const together = spans.map(([start = 0]) => spans.filter(([from = 0, to = 0]) => from <= start && start < to).length)
+  expect(Math.max(...together)).toBe(2)
+})
+
 it('limits each link reader to two processes and frees their slots after a timeout', async () => {
   const stalled = linkReader(reader('setInterval(() => {}, 1000)'), 100)
   const other = linkReader(answering("{ title: 'Example', text: 'Body' }"))

@@ -11,6 +11,33 @@ import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
 import { READER_LIMITS } from './reader-process'
 
+// Of all the readers here, links and files alike: what these may hold together, the server's container can spare.
+const AT_ONCE = 2
+let reading = 0
+const waiting: (() => void)[] = []
+
+async function inTurn<T>(read: () => Promise<T>): Promise<T> {
+  if (reading < AT_ONCE) {
+    reading += 1
+  } else {
+    // oxlint-disable-next-line promise/avoid-new -- whoever ends calls the one who waits
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve)
+    })
+  }
+  try {
+    return await read()
+  } finally {
+    // Whoever waits first takes this place.
+    const first = waiting.shift()
+    if (first === undefined) {
+      reading -= 1
+    } else {
+      first()
+    }
+  }
+}
+
 export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
 
 export function documentReader(entry?: string | URL, timeout?: number) {
@@ -40,7 +67,7 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
     if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
-      return await readOnce(entry, request, timeout)
+      return await inTurn(async () => await readOnce(entry, request, timeout))
     } catch {
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
@@ -83,9 +110,10 @@ async function readOnce(entry: string | URL, request: ReadRequest, timeout: numb
     })
   } finally {
     clearTimeout(timer)
-    reader.kill('SIGKILL')
-    // One that never started has nothing to wait for.
+    // One that never started has nothing to wait for, and may not be killed: with no more files to open, Node would send
+    // the signal to process 0, which is the server and all it started.
     if (reader.pid !== undefined) {
+      reader.kill('SIGKILL')
       await ended
     }
   }
