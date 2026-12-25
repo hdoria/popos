@@ -51,7 +51,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
   }, [])
 
   const out = Icons.AutoMirrored.Rounded.OpenInNew
-  const approvals = store.pendingApprovals.length + store.proposedMemories().length
+  const approvals = store.pendingApprovals.length + store.proposals().length
   const skillsPending = store.serves('decideSkill') ? store.skills.filter((s) => s.state === 'pending').length : 0
 
   return (
