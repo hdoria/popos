@@ -84,6 +84,7 @@ import { CONNECTOR_CALLBACK, signInReturnLink } from '../shared/sign-in-return'
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
 import { serveComputers } from './postgres-computers'
+import { EarlyAnswers } from './early-answer'
 import { LastRequests } from './last-requests'
 import { formText } from './too-large'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
@@ -436,6 +437,7 @@ const server = createServer((req, res) => {
   }
 })
 const lastRequests = new LastRequests(server)
+const earlyAnswers = new EarlyAnswers(server)
 
 // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
@@ -450,7 +452,14 @@ function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): bool
   if (!here || !isRunnerPath(url.pathname)) {
     return false
   }
-  const door = { runnerOf: async (offered: string) => await here.runnerOf(offered), runners }
+  const runnerOf = async (offered: string): Promise<string | undefined> => {
+    const runner = await here.runnerOf(offered)
+    if (runner !== undefined) {
+      earlyAnswers.known(req)
+    }
+    return runner
+  }
+  const door = { runnerOf, runners }
   answerRunner(door, req, res, url).catch(unavailable(req, res))
   return true
 }
@@ -486,6 +495,9 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   const lookup = (key: string) => ask<Person | { removed: true }>({ type: 'auth', key }).then((found) => (found && 'removed' in found ? { removed: true } : found ? { person: found } : undefined))
   void signIn({ cookie: cookieKey(req), offered: url.searchParams.get('token') ?? undefined, ip, doors, lookup })
     .then(async (r) => {
+      if (r.status === 'person') {
+        earlyAnswers.known(req)
+      }
       if (r.status === 'person' && folderKeys !== undefined) {
         await changeFolderKey(folderKeys, req, res, url.pathname)
       }

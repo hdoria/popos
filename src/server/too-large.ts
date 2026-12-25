@@ -12,20 +12,22 @@ import type {
 
 import { BASE_HEADERS, body } from "./guard";
 
+export type Rest = Readonly<{ bytes: number; ms: number }>;
+
 // Reading on without an end would let anyone keep the server busy. Our own page
 // sends no more than this in one call, and waits no longer for its answer
 // (index.ts). Past either, the connection is cut.
-const REST = { bytes: 64 * 1024 * 1024, ms: 120_000 };
+export const REST: Rest = { bytes: 64 * 1024 * 1024, ms: 120_000 };
 
 // The same for a form that anyone may send, before signing in. The longest of
 // ours is a few KB, so this is room to be wrong by a lot and still hear it.
-const FORM_REST = { bytes: 256 * 1024, ms: 10_000 };
+export const FORM_REST: Rest = { bytes: 256 * 1024, ms: 10_000 };
 
 export function refuseTooLarge(
   req: IncomingMessage,
   res: ServerResponse,
   headers: OutgoingHttpHeaders,
-  rest: Readonly<{ bytes: number; ms: number }> = REST
+  rest: Rest = REST
 ): void {
   if (res.headersSent) {
     return;
