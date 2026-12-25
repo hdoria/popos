@@ -8,7 +8,7 @@ import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../..
 import { dayLabel, midnight } from '../approval-history'
 import { plainText } from '../plain'
 import { onPostgres, serves } from '../served'
-import { readNoticesSeen, writeNoticesSeen } from '../session'
+import { noticesKey, readNoticesSeen, writeNoticesSeen } from '../session'
 import { agentById, amAdmin, canSaveArtifact, conversationTitle, navigate, openPanel, openThread, saveArtifact, saveLabel, useStore, type State } from '../store'
 import { used } from '../usage'
 import { RailButton } from './RailButton'
@@ -227,17 +227,16 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
 }
 
 // The number of what waits is beside "Pra você"; here a dot says there is something to look at.
-export function NoticesButton(): ReactNode {
+function Bell({ seenKey }: { seenKey: string }): ReactNode {
   const [open, setOpen] = useState(false)
   useEffect(() => void (open && used('notices_open')), [open])
-  const you = useStore((s) => s.you)
   // Never opened: what was said before the bell was first here is no news.
-  const [seen, setSeen] = useState(() => readNoticesSeen(you) ?? Date.now())
+  const [seen, setSeen] = useState(() => readNoticesSeen(seenKey) ?? Date.now())
   useEffect(() => {
-    if (readNoticesSeen(you) === undefined) {
-      writeNoticesSeen(you, seen)
+    if (readNoticesSeen(seenKey) === undefined) {
+      writeNoticesSeen(seenKey, seen)
     }
-  }, [you, seen])
+  }, [seenKey, seen])
   const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0))
   const fresh = useStore((s) => hasNews(s, seen))
   useEffect(() => {
@@ -249,7 +248,7 @@ export function NoticesButton(): ReactNode {
     const now = Date.now()
     setOpen(false)
     setSeen(now)
-    writeNoticesSeen(you, now)
+    writeNoticesSeen(seenKey, now)
   }
   const label = waiting ? L('ui.notices.notificationsNWaiting', { n: waiting }) : L('ui.notices.notifications')
   return (
@@ -261,4 +260,10 @@ export function NoticesButton(): ReactNode {
       {open && <Notices seen={seen} onClose={close} />}
     </>
   )
+}
+
+// Another person, or another workspace, on the same page has a bell of their own.
+export function NoticesButton(): ReactNode {
+  const seenKey = useStore((s) => noticesKey(s.you))
+  return <Bell key={seenKey} seenKey={seenKey} />
 }

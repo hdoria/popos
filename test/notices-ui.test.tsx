@@ -184,10 +184,16 @@ describe('the bell', () => {
     vi.setSystemTime(NOW + 4 * H)
     await draw(later(NOW + 3 * H))
     expect(bell().querySelector('i')).not.toBeNull()
-    // Someone else who signs in at the same address starts on their own.
-    scopeSession(workspace, 'bia')
-    await draw({ ...later(NOW + 3 * H), you: 'bia' })
-    expect(bell().querySelector('i')).toBeNull()
+    // Someone else on the same page, without a reload, starts on their own, and back it is as it was.
+    const page = async (you: string): Promise<boolean> => {
+      scopeSession(workspace, you)
+      fake = { ...later(NOW + 3 * H), you }
+      await act(async () => {
+        root.render(<NoticesButton key="page" />)
+      })
+      return bell().querySelector('i') !== null
+    }
+    expect([await page('ana'), await page('bia'), await page('ana')]).toStrictEqual([true, false, true])
   })
 
   it('lists three of what waits, the rest at a press, and goes to the message', async () => {

@@ -16,17 +16,17 @@ export function writeSession(key: string, value: string): void {
 }
 
 // When the bell's list was last open. Kept on a server's page too, where the address is the workspace.
-const noticesKey = (viewer: string): string => `${scope || JSON.stringify(['', viewer])}notices`
-export function readNoticesSeen(viewer: string): number | undefined {
+export const noticesKey = (viewer: string): string => `${scope || JSON.stringify(['', viewer])}notices`
+export function readNoticesSeen(key: string): number | undefined {
   try {
-    return Number(localStorage.getItem(noticesKey(viewer))) || undefined
+    return Number(localStorage.getItem(key)) || undefined
   } catch {
     return undefined
   }
 }
-export function writeNoticesSeen(viewer: string, at: number): void {
+export function writeNoticesSeen(key: string, at: number): void {
   try {
-    localStorage.setItem(noticesKey(viewer), String(at))
+    localStorage.setItem(key, String(at))
   } catch {
     // Storage may be disabled or full.
   }
