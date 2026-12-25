@@ -917,6 +917,12 @@ describe("what to look at before sharing", () => {
     expect(found[0]?.[1]).not.toMatch(/tuc|ano|azul|\d/u);
   });
 
+  it("shows a password with signs of a cell in it as one", () => {
+    expect(kinds("| Senha | tuc|ano|azul9 | Loja | Centro |")).toStrictEqual([
+      ["secret", "| Senha | •••• | Loja | Centro |"],
+    ]);
+  });
+
   it("takes no label for the rest of a password, in a row with more cells", () => {
     expect(
       kinds(
@@ -937,6 +943,32 @@ describe("what to look at before sharing", () => {
     ],
   ])("reads the table in the quotation %j", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each(["", "> "])(
+    "finds the password in the first row of a table after %j",
+    (sign) => {
+      for (const value of [
+        "tucano@example.com",
+        "11912345678",
+        "https://example.com/join/tucano",
+      ]) {
+        expect(
+          kinds(
+            `${sign}| Senha | ${value} |\n${sign}|---|---|\n${sign}| Rede | x |`
+          )
+        ).toStrictEqual([
+          ["secret", `${sign}| Senha | •••• |`],
+          ["secret", `${sign}| •••• | x |`],
+        ]);
+      }
+    }
+  );
+
+  it("takes no line out of a quotation for the title of the table in it", () => {
+    expect(kinds("| Senha | tucano azul claro |\n> |---|---|")).toStrictEqual([
+      ["secret", "| Senha | •••• |"],
+    ]);
   });
 
   it.each([
@@ -987,6 +1019,9 @@ describe("what to look at before sharing", () => {
       "Senhas: ••••",
     ],
     ["Senhas\n- Portão: 11912345678", "Senhas ••••"],
+    ["Senhas:\r\n• Wi-Fi: x9\r\n• Portão: 11912345678", "Senhas: ••••"],
+    ["Senhas:\n– Wi-Fi: x9\n– Portão: 11912345678", "Senhas: ••••"],
+    ["Senhas:\na) Wi-Fi: x9\nb) Portão: 11912345678", "Senhas: ••••"],
   ])("shows none of the passwords in the list %j", (text, shown) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
   });
@@ -1017,6 +1052,15 @@ describe("what to look at before sharing", () => {
     ).toStrictEqual([
       ["secret", "Senhas: ••••"],
       ["number", "11987654321"],
+    ]);
+  });
+
+  it("still finds the address that an item sends to", () => {
+    expect(
+      kinds("Senhas:\n- Wi-Fi: x9\n- Peça a vendas@example.com")
+    ).toStrictEqual([
+      ["secret", "Senhas: ••••"],
+      ["email", "vendas@example.com"],
     ]);
   });
 
@@ -1122,6 +1166,7 @@ describe("what to look at before sharing", () => {
   it.each([
     "O token é OAuth2",
     "O token é OAuth2 do Google.",
+    "- A **Senha** - mínimo 8 caracteres",
     "Senha - mínimo 8 caracteres",
     "Password - at least 12 characters.\n\nAsk for a new one when it is old.",
     "Pass: 80% ou mais",
@@ -1138,6 +1183,16 @@ describe("what to look at before sharing", () => {
     ["Pass: 80%", "Pass: ••••"],
     ["Pass: 80% ou mais\ntucano2024", "Pass: ••••"],
     ["Pass: 80% ou mais\ntucano azul bem forte mesmo", "Pass: ••••"],
+    // Before it on the line, and further below.
+    ["A senha é tucano e o token é OAuth2 do Google", "A senha é ••••"],
+    ["senha tucano token - OAuth2 do Google", "senha ••••"],
+    ["Senha - mínimo 8 caracteres\n\n\ntucano azul", "Senha - ••••"],
+    ["Senha - mínimo 8 caracteres\nA senha é tucano", "Senha - ••••"],
+    ["Senha - mínimo 8 caracteres\nUse tucano.", "Senha - ••••"],
+    [
+      "Senha - mínimo 8 caracteres\nA nossa senha da loja nova fica sendo tucano",
+      "Senha - ••••",
+    ],
   ])("still warns of %j, which may be one", (text, shown) => {
     expect(kinds(text)).toStrictEqual([["secret", shown]]);
   });
@@ -1521,6 +1576,31 @@ describe("what to look at before sharing", () => {
         findingsIn([{ text: ORDINARY, where: "Faro" }], ["Bia Souza"]);
       }, 5);
       expect(reading / hiding).toBeLessThan(3);
+    },
+    SLOW
+  );
+
+  it(
+    "answers fast to a password with very many signs of a cell",
+    () => {
+      const text = `| senha | ${filled("ab|")}`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(15);
+    },
+    SLOW
+  );
+
+  it(
+    "answers fast to very many labels over a very long line",
+    () => {
+      const half = AGENT_FILE.text / 2;
+      const text = `${filled("pin: x9 ").slice(0, half)}\n${" ".repeat(half)}a`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
     },
     SLOW
   );

@@ -210,33 +210,21 @@ const FEW = /^(?!#{1,6}\s)\S{2,64}(?:\s\S{1,64}){0,3}(?<![.:?])$/u;
 const SAYS =
   /^(?:a|an|the|your|its|same|see|ask|use|not?|yes|none|null|true|false|string|text|number|boolean|required|optional|hidden|secret|o|os|as|um|uma|seu|sua|mesma?|veja|peça|não|nao|sim|texto|obrigat[óo]ri[ao]|opcional|nenhuma?|el|la|su|una?|misma?|vea|pida|sí|ninguna?|zorunlu|yok|evet|hayır)(?![\p{L}\p{N}])/iu;
 
-// What a password has to be, or what kind of thing a token is, "OAuth2 do Google", and
-// nothing after that but plain words.
+const ARTICLE = /^[*_`]{0,3}(?:(?:[ao]s?|the|la|el)(?:\s|$))?/iu;
+// What a password has to be, or what kind of thing a token is, "OAuth2 do Google", when
+// that is all that the line says.
 const KIND =
   /(?:(?:n[oa]\s)?(?:m[íi]nimo|m[áa]ximo|minimum|maximum|at least|at most|pelo menos|al menos|até)\s(?:de\s|of\s)?\d{1,3}\s(?:caracteres|characters|d[íi]gitos|digits|letras|letters)|\d{1,3}\s?%\s(?:ou mais|ou menos|o más|o menos|or more|or less))[.!…]?\s{0,9}$/iuy;
-const STANDARD = new RegExp(
-  String.raw`(?:oauth ?\d(?:\.\d)?|jwt)(?:(?=[\s,]{1,3}(?:d[aeo]s?|del|of|from|for|com|con|with|que|that|para|pra|por|by|sem|via)\s)(?:[\s,]{1,3}(?!${OTHER}|(?:e|y|and)\s)\p{L}[\p{L}\p{M}'’-]{0,19}){1,2})?[.!…]?\s{0,9}$`,
-  "iuy"
-);
-
-// Unless the line below, `next`, may be the password itself.
-const isKind = (
-  text: string,
-  at: number,
-  sure: boolean,
-  next: string
-): boolean => {
-  const kind = sure ? KIND : STANDARD;
-  kind.lastIndex = at;
-  const below = unmarked(next);
-  return kind.test(text) && !looksGiven(below, true) && !isPhrase(below);
-};
-
-const ARTICLE = /^[*_`]{0,3}(?:(?:[ao]s?|the|la|el)(?:\s|$))?/iu;
+const STANDARD =
+  /(?:[Oo][Aa]uth ?\d(?:\.\d)?|JWT|jwt)(?:\s(?:d[aeo]s?|del|of|from|by)\s\p{Lu}[\p{L}\p{N}]{1,20})?[.!…]?\s{0,9}$/uy;
+// A line of so many plain words is no password.
+const PROSE = /^(?!.{0,400}\d)(?:\S{1,40}\s{1,3}){6}\S/u;
 // A fence or a rule, of a line without the spaces around it.
 const NOTHING = /^(?:[`~]{3,}\s*\w*|[*_=-]+)$/u;
 const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
-const ITEM = /^(?<indent>\s*)(?<mark>(?:[*+-]|\d{1,3}[.)])\s+)?/u;
+// The same as people write it, for the items of a list of passwords: "• Wi-Fi", "a) Wi-Fi".
+const ITEM =
+  /^(?<indent>\s*)(?<mark>(?:[*+\u2022\u25E6\u25AA\u00B7\u2013\u2014-]|\d{1,3}[.)]|\p{L}\))\s+)?/u;
 const LINE = /\r\n?|[\n\u2028\u2029]/u;
 const ADDRESS = /^\d{1,3}(?:\.\d{1,3}){3}$/u;
 // Most lines have none of these, and nothing above reads them: a long text of short
@@ -382,18 +370,33 @@ interface Loose {
   sure: boolean;
 }
 
-const looseIn = (text: string, next: string): Loose[] => {
+// Whether that is all the line says after a label, and the line `below`, the next one
+// that says something, is no password either.
+const isKind = (text: string, kind: RegExp, below: () => string): boolean => {
+  if (!kind.test(text)) {
+    return false;
+  }
+  const said = unmarked(below().slice(0, 500));
+  return said === "" || (PROSE.test(said) && !LABELED.test(said));
+};
+
+const looseIn = (text: string, below: () => string): Loose[] => {
   const spots: Loose[] = [];
   for (const found of foundIn(LOOSE, text)) {
     const { sure, value = "", verb } = found.groups ?? {};
-    const first = QUOTE.exec(text)?.[0].length === found.index;
+    const start = QUOTE.exec(text)?.[0].length ?? 0;
+    const first = start === found.index;
+    const before = text.slice(start, Math.min(found.index, start + 9));
+    const starts = before.replace(ARTICLE, "") === "";
     const signed = /[:=]/u.test(found[0]);
     const known = sure !== undefined && verb === undefined && (first || signed);
     const spot = found.index + found[0].length;
+    const kind = sure === undefined ? STANDARD : KIND;
+    kind.lastIndex = spot;
     if (
       (known || !signed) &&
       looksGiven(value.trim(), known) &&
-      !isKind(text, spot, sure !== undefined, next)
+      !(starts && isKind(text, kind, below))
     ) {
       spots.push({
         from: found.index,
@@ -471,17 +474,19 @@ const isRule = (row: string): boolean =>
 const uncited = (line: string): string =>
   line.slice(CITED.exec(line)?.[0].length ?? 0);
 
+interface Said {
+  labels: (boolean | null)[];
+  // It is the rest of the cell before.
+  rest: boolean;
+}
+
 // What the labels say of each cell of a row, by its place: the title over it and the
 // label before it. A "|" inside a password, with no space around it or in a row with
 // more cells than the title, ends no cell: what follows is still the same.
-const saysOf = (
-  cells: string[],
-  over: Columns,
-  labels: Labels
-): (boolean | null)[][] => {
+const saysOf = (cells: string[], over: Columns, labels: Labels): Said[] => {
   const spaced = cells.some((cell) => /^\s+\S|\S\s+$/u.test(cell));
   const extra = over.width > 0 ? cells.length - over.width : 0;
-  const says: (boolean | null)[][] = [];
+  const says: Said[] = [];
   let last = -Infinity;
   for (const [at, cell] of cells.entries()) {
     if (over.labels.has(at)) {
@@ -493,9 +498,99 @@ const saysOf = (
     );
     const tight =
       spaced && /\S$/u.test(cells[at - 1] ?? "") && /^\S/u.test(cell);
-    says.push(own.length === 0 && tight ? (says[at - 1] ?? []) : own);
+    const rest = own.length === 0 && tight;
+    says.push({ labels: rest ? (says[at - 1]?.labels ?? []) : own, rest });
   }
   return says;
+};
+
+// The cells of a row, some of them hidden. `rest`: with the one before, which is hidden
+// too, it makes one.
+const hiddenIn = (cells: string[]) => {
+  const out: (string | null)[] = [...cells];
+  let last = -Infinity;
+  return {
+    hide: (at: number, rest: boolean): void => {
+      out[at] = rest && last === at - 1 ? null : hiddenCell(cells[at] ?? "");
+      last = at;
+    },
+    text: (): string => out.filter((cell) => cell !== null).join("|"),
+  };
+};
+
+const cited = (written: string, row: string): string =>
+  written.slice(0, written.length - row.length);
+
+// The labels in the cells of a row, and which of those cells say nothing else.
+const labelsIn = (
+  cells: string[]
+): { alone: ReadonlySet<number>; labels: Labels } => {
+  const labels = new Map<number, boolean | null>();
+  const alone = new Set<number>();
+  for (const [at, cell] of cells.entries()) {
+    const label = labelOf(cell);
+    if (label) {
+      labels.set(at, label.sure);
+      if (label.plain) {
+        alone.add(at);
+      }
+    }
+  }
+  return { alone, labels };
+};
+
+// The row that names the columns. A code beside a label is no name.
+const titleRow = (written: string, row: string): Table => {
+  const cells = row.split(BAR);
+  const { labels } = labelsIn(cells);
+  const out = hiddenIn(cells);
+  let known = false;
+  for (const [at, cell] of cells.entries()) {
+    const sure = labels.get(at - 1) ?? null;
+    if (sure !== null && !labels.has(at) && CODE.test(cell.trim())) {
+      out.hide(at, false);
+      known ||= sure;
+    }
+  }
+  const shown = cited(written, row) + out.text();
+  return {
+    all: shown,
+    columns: { labels, width: cells.length },
+    row: shown,
+    sure: known,
+  };
+};
+
+const bodyRow = (written: string, row: string, over: Columns): Table => {
+  const cells = row.split(BAR);
+  const { alone, labels } = labelsIn(cells);
+  // By cell: a row may have few, under a title with a great many.
+  const all = hiddenIn(cells);
+  const hiding = hiddenIn(cells);
+  let known = false;
+  for (const [at, says] of saysOf(cells, over, labels).entries()) {
+    const { labels: sure, rest } = says;
+    const cell = (cells[at] ?? "").trim();
+    if (sure.length > 0 && cell !== "") {
+      const hide =
+        (sure.some((label) => label !== null) &&
+          looksGiven(cell, sure.includes(true))) ||
+        (over.labels.get(at) === true && isPhrase(cell));
+      if (hide) {
+        hiding.hide(at, rest);
+        known ||= sure.includes(true);
+      }
+      if (hide || over.labels.has(at) || !alone.has(at)) {
+        all.hide(at, rest);
+      }
+    }
+  }
+  return {
+    all: cited(written, row) + all.text(),
+    columns: over,
+    row: cited(written, row) + hiding.text(),
+    sure: known,
+  };
 };
 
 // In a table, a password is beside its label, or in the column under it.
@@ -508,48 +603,12 @@ const tableRow = (written: string, next: string, over: Columns): Table => {
   if (RULE.test(row)) {
     return plain;
   }
-  const cells = row.split(BAR);
-  const labels = new Map<number, boolean | null>();
-  const alone = new Set<number>();
-  for (const [at, cell] of cells.entries()) {
-    const label = labelOf(cell);
-    if (label) {
-      labels.set(at, label.sure);
-      if (label.plain) {
-        alone.add(at);
-      }
-    }
+  // A line out of the quotation isn't the title of the table in it.
+  if (isRule(row === written ? next : uncited(next))) {
+    return titleRow(written, row);
   }
-  if (isRule(uncited(next))) {
-    return { ...plain, columns: { labels, width: cells.length } };
-  }
-  // By cell: a row may have few, under a title with a great many.
-  const all = [...cells];
-  const hiding = [...cells];
-  let known = false;
-  for (const [at, sure] of saysOf(cells, over, labels).entries()) {
-    const cell = cells[at] ?? "";
-    if (sure.length > 0 && cell.trim() !== "") {
-      const hide =
-        (sure.some((label) => label !== null) &&
-          looksGiven(cell.trim(), sure.includes(true))) ||
-        (over.labels.get(at) === true && isPhrase(cell.trim()));
-      if (hide) {
-        hiding[at] = hiddenCell(cell);
-        known ||= sure.includes(true);
-      }
-      if (hide || over.labels.has(at) || !alone.has(at)) {
-        all[at] = hiddenCell(cell);
-      }
-    }
-  }
-  const cited = written.slice(0, written.length - row.length);
-  return {
-    all: cited + all.join("|"),
-    columns: over,
-    row: cited + hiding.join("|"),
-    sure: known,
-  };
+  // Out of a table, a line in a quotation may just have the sign.
+  return bodyRow(written, over.labels.size > 0 ? row : written, over);
 };
 
 // Whether a line says what a password is in so many words, with a sign or by the shape
@@ -657,9 +716,13 @@ interface Spots {
   sure: boolean;
 }
 
-const spotsIn = (safe: string, labeled: boolean, next: string): Spots => {
+const spotsIn = (
+  safe: string,
+  labeled: boolean,
+  below: () => string
+): Spots => {
   const held = safe.includes(MASK) ? heldIn(safe) : [];
-  const loose = labeled ? looseIn(safe, next) : [];
+  const loose = labeled ? looseIn(safe, below) : [];
   const label = labeled ? PASSWORD.exec(safe) : null;
   return {
     from: Math.min(label?.index ?? Infinity, loose[0]?.from ?? Infinity),
@@ -702,18 +765,30 @@ const namedIn = (safe: string, from: number, spot: number): Line["open"] => {
   return null;
 };
 
-const readLine = (written: string, next: string, over: Columns): Line => {
+// The next line that says something.
+const saidAfter = (lines: string[], at: number): string => {
+  let next = at + 1;
+  while (lines[next]?.trim() === "") {
+    next += 1;
+  }
+  return lines[next]?.trim() ?? "";
+};
+
+const readLine = (lines: string[], at: number, over: Columns): Line => {
+  const written = lines[at] ?? "";
+  const next = lines[at + 1] ?? "";
+  const below = (): string => saidAfter(lines, at);
   const labeled = LABELED.test(written);
   const kept = hidden(written);
   const { all, columns, row, sure } =
     labeled || over.labels.size > 0
       ? tableRow(kept, next, over)
       : { all: kept, columns: over, row: kept, sure: false };
-  const found = spotsIn(row, labeled, next);
+  const found = spotsIn(row, labeled, below);
   const named = kept !== written || found.label !== null;
   const holds = named || row !== kept || found.spots.length > 0;
   const safe = holds ? all : row;
-  const there = safe === row ? found : spotsIn(safe, labeled, next);
+  const there = safe === row ? found : spotsIn(safe, labeled, below);
   return {
     columns,
     label: there.label,
@@ -829,8 +904,11 @@ interface Under {
 
 const placeOf = (line: string): { indent: number; mark: string } => {
   const { indent = "", mark = "" } = ITEM.exec(uncited(line))?.groups ?? {};
-  // Every number is the same mark.
-  return { indent: indent.length, mark: mark.trim().replace(/^\d+/u, "1") };
+  // Every number is the same mark, and every letter.
+  return {
+    indent: indent.length,
+    mark: mark.trim().replace(/^[\p{L}\d]+/u, "1"),
+  };
 };
 
 // An item is a password unless it is a sentence that names nothing. Under a title, which
@@ -841,7 +919,10 @@ const isItem = (item: string, signed: boolean): boolean => {
   const value = last ? text.slice(last.index + last[0].length) : text;
   return (
     CODE.test(value) ||
-    (signed && (last !== undefined || FEW.test(text) || /\d/u.test(text)))
+    (signed &&
+      (last !== undefined ||
+        (FEW.test(text) && !SAYS.test(text)) ||
+        /\d/u.test(text)))
   );
 };
 
@@ -1008,7 +1089,7 @@ const masked = (text: string): Masked => {
     }
     under = stillUnder(under, written);
     const above: Announced | null = head ?? under?.head ?? null;
-    const line = readLine(written, lines[at + 1] ?? "", columns);
+    const line = readLine(lines, at, columns);
     ({ columns } = line);
     const { safe } = line;
     const given = isGiven(line);
