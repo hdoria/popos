@@ -9634,7 +9634,7 @@
   "ui.toolApprovals.documentReaders": "Whoever sees this folder can read it. Nothing is saved until you approve.",
   "ui.toolApprovals.documentDone": "It is in the folder.",
   "ui.toolApprovals.documentFailed": "Nothing was saved: there’s no room for one more file, or the folder didn’t take it.",
-  "ui.toolApprovals.documentChanged": "Nothing was saved: after the agent proposed it, the folder was moved, renamed or deleted, or who sees it changed. Ask again.",
+  "ui.toolApprovals.documentChanged": "Nothing was saved: after the agent proposed it, the folder was moved, renamed or deleted, or who sees it, who may change it or which agents read it changed. Ask again.",
   "ui.toolApprovals.openFolder": "Open the folder",
   "ui.toolApprovals.runInService": "Run in {service}",
   "ui.toolApprovals.serviceExactly": "This is exactly what goes to the service, once, and only if you approve.",

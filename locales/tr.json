@@ -8720,7 +8720,7 @@
   "ui.toolApprovals.documentReaders": "Bu klasörü görenler belgeyi okuyabilir. Sen onaylamadan hiçbir şey kaydedilmez.",
   "ui.toolApprovals.documentDone": "Klasörde.",
   "ui.toolApprovals.documentFailed": "Hiçbir şey kaydedilmedi: bir dosya için daha yer yok ya da klasör bunu kabul etmedi.",
-  "ui.toolApprovals.documentChanged": "Hiçbir şey kaydedilmedi: öneriden sonra klasör taşındı, yeniden adlandırıldı ya da silindi veya onu görenler değişti. Yeniden iste.",
+  "ui.toolApprovals.documentChanged": "Hiçbir şey kaydedilmedi: öneriden sonra klasör taşındı, yeniden adlandırıldı ya da silindi veya onu görenler, değiştirebilenler ya da okuyan ajanlar değişti. Yeniden iste.",
   "ui.toolApprovals.openFolder": "Klasörü aç",
   "ui.traces.address": "Adres",
   "ui.traces.backendAnsweredHttpStatus": "Arka uç HTTP {status} yanıtı verdi.",

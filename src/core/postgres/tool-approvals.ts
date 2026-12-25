@@ -400,7 +400,8 @@ export class ToolApprovals {
         await told(may)
         return { row: await end(may, { decidedBy: actorId }), events: [] }
       }
-      if (!asked || !(await stillOffered(c, asked, proposal.tool, reply.personal))) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
+      // A document's folder is looked at when it is saved, and the card then says that it changed.
+      if (!asked || !(proposal.tool === 'create_document' || (await stillOffered(c, asked, proposal.tool, reply.personal)))) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
       // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full, one
       // routine too many, a wiki page or a folder that changed) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')

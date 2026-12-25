@@ -9634,7 +9634,7 @@
   "ui.toolApprovals.documentReaders": "Quem vê essa pasta pode ler o documento. Nada é salvo antes da sua aprovação.",
   "ui.toolApprovals.documentDone": "Está na pasta.",
   "ui.toolApprovals.documentFailed": "Nada foi salvo: não há espaço para mais um arquivo, ou a pasta não aceitou este.",
-  "ui.toolApprovals.documentChanged": "Nada foi salvo: depois da proposta, a pasta foi movida, renomeada ou apagada, ou mudou quem a vê. Peça de novo.",
+  "ui.toolApprovals.documentChanged": "Nada foi salvo: depois da proposta, a pasta foi movida, renomeada ou apagada, ou mudou quem a vê, quem pode mudá-la ou quais agentes a leem. Peça de novo.",
   "ui.toolApprovals.openFolder": "Abrir a pasta",
   "ui.toolApprovals.runInService": "Executar em {service}",
   "ui.toolApprovals.serviceExactly": "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.",

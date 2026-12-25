@@ -27,7 +27,7 @@ import { readableFolders } from "./agent-knowledge";
 import { presentPerson } from "./agents";
 import { loadWorld, may, seen, viewersOf } from "./document-access";
 import type { World } from "./document-access";
-import { lockDocs, PostgresDocuments } from "./documents";
+import { keepPersonalRoot, lockDocs, PostgresDocuments } from "./documents";
 import { cleanFileName, sha256 } from "./documents-rules";
 import { drizzleOn } from "./drizzle";
 import { NAME_LOCK } from "./person-names";
@@ -56,12 +56,15 @@ async function openTo(
 }
 
 // The paths the agent is told, as docs_list would show them. Two folders it reads by the same path are left out, since
-// that path names neither.
+// that path names neither. Somebody who never opened Documentos has their personal folder made here, as the screen would.
 export async function placesFor(
   c: PoolClient,
   a: Asked,
   personal: boolean
 ): Promise<string[]> {
+  if (personal && a.conversation.kind === "dm") {
+    await keepPersonalRoot(drizzleOn(c), a.person.id, Date.now());
+  }
   const open = await openTo(c, a, personal);
   if (open === undefined) {
     return [];
@@ -77,6 +80,28 @@ export async function placesFor(
     .flatMap((same) => (same.length === 1 ? same : []))
     .flatMap(({ id, path }) => (ids.has(id) ? path : []))
     .toSorted((x, y) => x.localeCompare(y));
+}
+
+const namesIn = (paths: Iterable<string>): string[] =>
+  [...paths].flatMap((one) => one.split("/"));
+const spoken = (words: string): string => displayKey(words).toLowerCase();
+
+// Whether these words have the name of a folder the agent was told of and that it would no longer be told of there:
+// somebody who came in, or whoever asked, may not see it now.
+export async function namesLost(
+  c: PoolClient,
+  a: Asked,
+  personal: boolean,
+  told: Iterable<string>,
+  words: string
+): Promise<boolean> {
+  const all = spoken(words);
+  const named = namesIn(told).filter((name) => all.includes(spoken(name)));
+  if (named.length === 0) {
+    return false;
+  }
+  const now = new Set(namesIn(await placesFor(c, a, personal)));
+  return named.some((name) => !now.has(name));
 }
 
 // Where a folder is, who sees it and which agents read it.
@@ -128,8 +153,9 @@ export async function foldersShown(
 export const PLACE_CHANGED = "place-changed";
 
 export class DocumentProposals extends PostgresDocuments {
-  // The call tied to the folder it names, as that folder is, under the name the file would have there. A path that names
-  // none it may use reads the same whether or not there is one.
+  // The call tied to the folder it names, as that folder is, under the name the file would have there. The path is the one
+  // the agent reads or, where it was told none, the one the person sees, which begins at folders the agent may not read.
+  // One that names none it may use reads the same whether or not there is one.
   async placed(
     c: PoolClient,
     a: Asked,
@@ -137,15 +163,14 @@ export class DocumentProposals extends PostgresDocuments {
     p: DocumentProposal
   ): Promise<DocumentProposal | DocumentRefusal> {
     const open = await openTo(c, a, personal);
-    const found =
-      open &&
-      resolveDocFolder(
-        p.args.folder,
-        open.ids,
-        open.world.folders,
-        open.readable
-      );
-    if (open === undefined || found === undefined || found === "ambiguous") {
+    if (open === undefined) {
+      return "folder";
+    }
+    const { ids, readable, world } = open;
+    const by = (paths: Set<string>) =>
+      resolveDocFolder(p.args.folder, ids, world.folders, paths);
+    const found = by(readable) ?? by(seen(world));
+    if (found === undefined || found === "ambiguous") {
       return "folder";
     }
     const wanted = fileName(p.args.name);
@@ -153,7 +178,7 @@ export class DocumentProposals extends PostgresDocuments {
       return "unclear";
     }
     const { id: folder } = found;
-    const place = placeOf(open.world, folder);
+    const place = placeOf(world, folder);
     try {
       const name = await this.freeName(drizzleOn(c), folder, wanted);
       return { ...p, args: { content: p.args.content, folder, name, place } };

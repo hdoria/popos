@@ -1458,7 +1458,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const fake = await service();
       const s = await server();
       const d = await desk(s, { fake });
-      const FOLDER = "Payroll 2026";
+      const FOLDER = "Minutes 2026";
       await new PostgresDocuments(s.pool).saveFolder(owner, {
         access: {
           agents: { [d.agent.id]: "read" },

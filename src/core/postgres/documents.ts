@@ -57,6 +57,15 @@ export const lockDocs = async (c: PoolClient): Promise<void> => void (await c.qu
 export const shareDocsLock = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock_shared($1, 0)', [DOCS_LOCK]))
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
+// The top folder of somebody's personal ones, made the first time anything needs it. The caller holds the shared
+// administration lock and knows that they are here.
+export const keepPersonalRoot = async (db: Tx, owner: string, now: number, rule: number = DOC_LIMITS.rule): Promise<void> => {
+  await db
+    .insert(documentFolders)
+    .values({ id: randomUUID(), owner, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), rule), createdAt: now, createdBy: owner })
+    .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
+}
+
 // A file's row without its bytes or its text: what every list and every write reads.
 const META = {
   id: documents.id,
@@ -243,10 +252,7 @@ export class PostgresDocuments {
     await transaction(this.pool, async (c) => {
       await shareAdministration(c)
       const actor = await this.actor(c, actorId)
-      await drizzleOn(c)
-        .insert(documentFolders)
-        .values({ id: randomUUID(), owner: actor.id, parentId: null, name: cleanName(L('core.docs.onlyMine')) || 'Personal', rule: cleanText(L('core.docs.yourPersonalFilesOnlyYou'), this.limits.rule), createdAt: now, createdBy: actor.id })
-        .onConflictDoNothing({ target: documentFolders.owner, where: isNull(documentFolders.parentId) })
+      await keepPersonalRoot(drizzleOn(c), actor.id, now, this.limits.rule)
     })
   }
 

@@ -22,6 +22,7 @@ import type {
   ReplyRequest,
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { lockDocs } from "../src/core/postgres/documents";
 import { DOC_LIMITS } from "../src/core/postgres/documents-rules";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { serveChannels } from "../src/server/postgres-channels";
@@ -64,7 +65,10 @@ const owner = person(FIXTURE.owner, "Ana", "owner");
 const member = person(FIXTURE.member, "Bia", "member");
 const other = person("person-other", "Caio", "member");
 const leaver = person("person-leaver", "Davi", "member");
-const PEOPLE = new Map([owner, member, other, leaver].map((p) => [p.id, p]));
+const newcomer = person("person-newcomer", "Eva", "member");
+const PEOPLE = new Map(
+  [owner, member, other, leaver, newcomer].map((p) => [p.id, p])
+);
 
 const TEXT = "# Monday\n\nWe **agreed** on pears.";
 
@@ -370,7 +374,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       alpha = first;
       sql = new Pool(connection(alpha, "admin"));
       sql.on("error", () => {});
-      for (const one of [other, leaver]) {
+      for (const one of [other, leaver, newcomer]) {
         await sql.query(
           "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 1)",
           [one.id, one.name]
@@ -610,6 +614,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("saves nothing once the folder is no longer the one on the card, and says so", async () => {
       const d = await setup();
       const { boss, change, dm, page } = d;
+      const another = await boss.call<Agent>("createAgent", {
+        handle: `reader-${serial}`,
+        name: `Reader ${serial}`,
+      });
       // Another they may use all along: what ends the proposal is its own folder.
       const both = { [member.id]: "edit", [other.id]: "view" } as const;
       const cases: [
@@ -640,6 +648,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           "read by one more",
           async (f) => {
             await change(f, { access: d.accessOf(both, true) });
+          },
+          true,
+        ],
+        [
+          "read by one more agent",
+          async (f) => {
+            await change(f, {
+              access: {
+                agents: { [another.id]: "read", [d.agent.id]: "read" },
+                allAgents: null,
+                everyone: null,
+                people: { [member.id]: "edit" },
+              },
+            });
           },
           true,
         ],
@@ -687,10 +709,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       d.steps.length = 0;
       await d.say(page, dm);
       expect(d.sent.at(-1)?.instructions).toContain(
-        "or who sees it had changed. Nothing was saved."
+        "or which agents read it had changed. Nothing was saved."
       );
 
-      // Losing the agent, or every folder it had there, ends it as well.
+      // Nor inside another that was renamed: the path on the card is no longer the folder's.
+      const above = await d.folder("Above");
+      const inside = await d.folder("Inside", { parentId: above.id });
+      d.steps.push(document("Above/Inside"));
+      const deep = cardOf(await d.say(page, dm));
+      expect(deep).toMatchObject({
+        folder: "Above › Inside",
+        folderId: inside.id,
+      });
+      await change(above, { name: "Over" });
+      await decide(page, deep.id);
+      await expect(status(deep.id)).resolves.toBe("changed");
+
+      // Nor when it was the only one: the card says that it changed, not that somebody lost the agent.
       const only = await setup([], leaver);
       only.steps.push(document(only.minutes.name));
       const card = cardOf(await only.say(only.page, only.dm));
@@ -698,7 +733,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         access: only.accessOf({ [leaver.id]: "edit" }, false),
       });
       await decide(only.page, card.id);
-      await expect(status(card.id)).resolves.toBe("revoked");
+      await expect(status(card.id)).resolves.toBe("changed");
       // The team's history says nothing of what was never saved.
       const { rows } = await sql.query(
         "SELECT 1 FROM activity WHERE kind = 'agent.proposal' AND (detail LIKE '%' || $1 || '%' OR detail LIKE '%' || $2 || '%')",
@@ -707,6 +742,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([]);
       await expect(saved()).resolves.toStrictEqual([]);
     }, 120_000);
+
+    it("waits for a change of the folder that began before the approval, and then saves nothing", async () => {
+      const { dm, minutes, page, say } = await setup([]).then((d) => {
+        d.steps.push(document(d.minutes.name));
+        return d;
+      });
+      const card = cardOf(await say(page, dm));
+      const c = await sql.connect();
+      try {
+        await c.query("BEGIN");
+        await lockDocs(c);
+        await c.query("UPDATE document_folders SET name = $2 WHERE id = $1", [
+          minutes.id,
+          `${minutes.name} new`,
+        ]);
+        const deciding = decide(page, card.id);
+        await waitFor("the approval waits", async () => {
+          const { rowCount } = await sql.query(
+            "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+          );
+          return rowCount === 1;
+        });
+        await c.query("COMMIT");
+        await expect(deciding).resolves.toBe("ok");
+      } finally {
+        c.release();
+      }
+      await expect(status(card.id)).resolves.toBe("changed");
+      await expect(saved()).resolves.toStrictEqual([]);
+    }, 90_000);
+
+    it("publishes no name of a folder that whoever reads the answer lost while the agent wrote", async () => {
+      const d = await setup();
+      const { change, dm, minutes, page } = d;
+      const kept = await d.folder(`Kept ${serial}`);
+      const loses =
+        (then: Step): Step =>
+        async (request) => {
+          await change(minutes, { access: d.accessOf({}, true) });
+          const answer = await then(request);
+          return answer;
+        };
+      const back = async (): Promise<void> => {
+        await change(minutes, {
+          access: d.accessOf({ [member.id]: "edit" }, true),
+        });
+      };
+      d.steps.push(loses(inWords(`In ${minutes.name.toUpperCase()}, yes`)));
+      await d.say(page, dm);
+      expect(JSON.stringify(d.sent[0]?.tools)).toContain(minutes.name);
+      await expect(said(dm)).resolves.toBe("");
+      // In a question as well.
+      await back();
+      const question = {
+        choices: [minutes.name, kept.name],
+        question: "Which folder?",
+      };
+      d.steps.push(loses(calling(["ask_question", question])));
+      await d.say(page, dm);
+      await expect(said(dm)).resolves.toBe("");
+      // One that names no folder, or one that is still theirs, goes out.
+      await back();
+      d.steps.push(loses(inWords(`In ${kept.name}, yes`)));
+      await d.say(page, dm);
+      await expect(said(dm)).resolves.toBe(`In ${kept.name}, yes`);
+    }, 90_000);
 
     it("saves nothing where there is no room, and leaves the documents as they were", async () => {
       const d = await setup([]);
@@ -853,6 +954,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.say(page, dm);
       expect(offeredIn(d.sent[1])).not.toContain("web_read");
       expect(JSON.stringify(d.sent[1]?.tools)).toContain(minutes.name);
+
+      // The path they see begins at a folder the agent doesn't read: written whole, it is that folder all the same.
+      const above = await d.folder("Clients", { reads: false });
+      const inside = await d.folder("Acme", { parentId: above.id });
+      const access = {
+        agents: { [agent.id]: "read" },
+        allAgents: null,
+        everyone: null,
+        people: { [member.id]: "edit" },
+      };
+      await d.change(inside, { access });
+      d.steps.push(document("Clients/Acme"), document("Clients"));
+      const deep = cardOf(await d.say(page, dm, { text }));
+      expect(deep).toMatchObject({
+        folder: "Clients › Acme",
+        folderId: inside.id,
+      });
+      // The one above stays closed to it.
+      await expect(d.say(page, dm, { text })).resolves.toBeUndefined();
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.documentFolder")
+      );
+    }, 90_000);
+
+    it("has a personal folder for somebody who never opened the documents", async () => {
+      const d = await setup([], newcomer);
+      const { dm, page } = d;
+      const own = async (): Promise<string | undefined> => {
+        const { rows } = await sql.query<{ name: string }>(
+          "SELECT name FROM document_folders WHERE owner = $1 AND NOT team",
+          [newcomer.id]
+        );
+        return rows[0]?.name;
+      };
+      await d.say(page, dm);
+      await expect(own()).resolves.toBeUndefined();
+      const name = L("core.docs.onlyMine");
+      d.steps.push(document(name));
+      const card = cardOf(await d.say(page, dm, { sharePersonalDocs: true }));
+      expect(card.folder).toBe(name);
+      await expect(own()).resolves.toBe(name);
+      await decide(page, card.id);
+      await expect(status(card.id)).resolves.toBe("done");
     }, 90_000);
 
     it("loses the words of one never saved with its message or its agent, however it ended, and keeps the file that was", async () => {
@@ -874,9 +1018,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
         refused: async (d, id) => await decide(d.page, id, "refused"),
         revoked: async (d, id) => {
-          const access = { [member.id]: "edit" } as const;
-          await d.change(d.minutes, { access: d.accessOf(access, false) });
+          const { id: gone } = d.agent;
+          await d.boss.call("archiveAgent", { archived: true, id: gone });
           await decide(d.page, id);
+          await d.boss.call("archiveAgent", { archived: false, id: gone });
         },
       };
       for (const way of ["message", "agent"]) {

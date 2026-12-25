@@ -143,7 +143,7 @@ import type { ConnectorUse, Served, ServiceUse } from './connector-use'
 import { ComputerUse } from './computer-use'
 import type { ComputerFile } from './computer-use'
 import type { PostgresComputers } from './computers'
-import { DocumentProposals, placesFor } from './document-proposals'
+import { DocumentProposals, namesLost, placesFor } from './document-proposals'
 import { drizzleOn } from './drizzle'
 import { everyReaderSees } from './message-readers'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
@@ -230,8 +230,9 @@ interface Reading {
   // and words changed: it is made up again.
   left?: number
   again?: boolean
-  // The folders it is told a document may go in.
+  // The folders it is told a document may go in, and all it was told of so far.
   places?: readonly string[]
+  named?: readonly string[]
   notes?: ReplyNotes
   // What the agent remembers here, as the first round took it.
   recalled?: readonly Recalled[]
@@ -410,15 +411,23 @@ const viewFor = (person: Asked['person'], r: ReplyRow): AgentReplyView | undefin
   return r.picked === 'choosing' ? { ...toView(r), agentId: '' } : undefined
 }
 
+// All a question says, with its choices.
+const wordsOf = (q?: Question): string[] =>
+  q ? [q.question, ...q.choices, ...(q.decisions ?? []).flatMap((d) => [d.question, ...(d.options ?? []).flatMap((o) => [o.label, o.description ?? ''])])] : []
+
 // Whether what an answer was built from may still go to whoever will read it: what the agent remembers here, what it
 // looked up and the services and web pages it read. All of it, all but a wiki page edited meanwhile, or some of it is gone.
-async function sourcesNow(c: PoolClient, row: ReplyRow, a: Asked, from: { pages?: readonly string[] | undefined; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[] }): Promise<'same' | 'edited' | 'gone'> {
-  const { pages = [], reads = [], recalled = [], uses = [] } = from
+async function sourcesNow(c: PoolClient, row: ReplyRow, a: Asked, from: { named?: readonly string[] | undefined; pages?: readonly string[] | undefined; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; words?: string }): Promise<'same' | 'edited' | 'gone'> {
+  const { named = [], pages = [], reads = [], recalled = [], uses = [], words = '' } = from
   if (pages.length > 0 && a.agent.web !== true) {
     return 'gone'
   }
   const personal = row.shares_personal_docs
   if ((await recall(c, a, 0, recalled)) === undefined) {
+    return 'gone'
+  }
+  // The names of folders came with a tool, not from a lookup: only its words tell whether the answer used one.
+  if (await namesLost(c, a, personal, named, words)) {
     return 'gone'
   }
   const known = reads.length === 0 || (await knowledgeFor(c, a, personal, reads)) !== undefined
@@ -1038,6 +1047,7 @@ export class AgentReplies implements ChatAgents {
       // Nor the names of folders: there, the agent gives the path as the person wrote it. A round with them reads no service.
       const folders = web ? [] : places
       state.places = folders
+      state.named = [...(state.named ?? []), ...folders]
       state.told = state.told === true || personal !== undefined || folders.length > 0
       const services = offerServices(alone || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined || folders.length > 0 })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
@@ -1688,7 +1698,7 @@ export class AgentReplies implements ChatAgents {
         return
       }
       // What it says next to a question may call done what it was turned back over.
-      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, recalled })
+      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, named: state.named, recalled })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
@@ -1798,9 +1808,10 @@ export class AgentReplies implements ChatAgents {
   // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
+    const told = { ...carries, named: carries.named ?? state?.named, words: [text, ...wordsOf(question)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
@@ -1817,7 +1828,7 @@ export class AgentReplies implements ChatAgents {
         if (row.shares_files && status === 'done' && !(await everyReaderSees(c, a.conversation, row.request_id))) {
           return false
         }
-        const sources = await sourcesNow(c, row, a, { ...carries, pages: state?.pages })
+        const sources = await sourcesNow(c, row, a, { ...told, pages: state?.pages })
         if (state) {
           state.edited = sources === 'edited'
         }

@@ -695,7 +695,7 @@ const PAGE_OUTCOMES: Partial<Record<ProposalStatus, string>> = {
 // The same of a document, without its folder: where the file went since is in the documents, which the agent may read.
 const DOCUMENT_OUTCOMES: Partial<Record<ProposalStatus, string>> = {
   ...PAGE_OUTCOMES,
-  changed: 'they approved it, but the folder had been moved, renamed or deleted, or who sees it had changed. Nothing was saved.',
+  changed: 'they approved it, but the folder had been moved, renamed or deleted, or who sees it, who may change it or which agents read it had changed. Nothing was saved.',
   done: 'they approved it and it was saved.',
   failed: 'they approved it, but there was no room for one more file. Nothing was saved.'
 }
