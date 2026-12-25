@@ -211,6 +211,33 @@ describe("a large answer in the outbox", () => {
     expect(ready).toBe(1);
   });
 
+  it("keeps a slow line for as long as some of its pieces leave", async () => {
+    // Only the clock: the system's threads still answer for real.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const { got, socket, take } = socketThatWaits();
+      const out = outbox(socket, { stallMs: () => STALL });
+      out.pack(large);
+      // Ten pieces, each just inside the limit. The count does not change
+      // before the last piece left, so only the pieces show that it moves.
+      for (let piece = 1; piece <= 10; piece += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one piece after another, as a socket takes them
+        await expect.poll(() => got.length).toBe(piece);
+        vi.advanceTimersByTime(STALL - 100);
+        expect(socket.destroyed).toBeFalsy();
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await take();
+      }
+      expect(out.unsent()).toBeGreaterThan(0);
+
+      // Then none leaves: it ends like any other line.
+      vi.advanceTimersByTime(STALL);
+      expect(socket.destroyed).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps what was written before and after it in order", async () => {
     const { got, socket, take } = socketThatWaits();
     const out = outbox(socket, {});

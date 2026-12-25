@@ -24,7 +24,9 @@ export const OPENING_ROOM: Room = {
   // Measured in the default container (1 CPU, 1 GB): reading two openings at
   // once peaks near 480 MB, and each line that sleeps keeps about 4 MB more in
   // the system's own buffers, which nothing here can count. 256 MB of unsent
-  // bytes on top of the first leaves about 280 MB for the second.
+  // bytes on top of the first leaves about 280 MB for the second, and nothing
+  // for the processes that read pages and files (reader-process.ts, up to
+  // 384 MB each, two at once), which these numbers do not take into account.
   hardBytes: 256 * MB,
   shares: 8,
   softBytes: 128 * MB,
