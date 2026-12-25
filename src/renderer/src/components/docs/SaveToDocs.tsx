@@ -82,7 +82,7 @@ function KeepFile({ artifact }: { artifact: Artifact }): ReactNode {
         <>
           {!pg && <span className="chip chip--ok dc-saved"><Icon name="check" size={12} /> {L('ui.docs.saveToDocs.kept')}</span>}
           <button className={pg ? 'btn btn--sm dc-saved' : 'btn btn--sm'} title={open} aria-label={open} onClick={() => navigate({ kind: 'documents', folder: saved.folderId, doc: saved.docId })}>
-            {pg && <Icon name="check" size={13} />} {open}
+            <Icon name={pg ? 'check' : 'folder'} size={13} /> {open}
           </button>
         </>
       )}
