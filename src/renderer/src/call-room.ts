@@ -351,6 +351,7 @@ export async function openedCalls(
   you: string
 ): Promise<void> {
   openedWithCalls(calls);
+  const { signal } = open;
   const kept = takeKept();
   if (kept === undefined) {
     return;
@@ -370,7 +371,7 @@ export async function openedCalls(
     return;
   }
   try {
-    await enterCall({ callId }, wants);
+    await enterCall({ callId }, wants, signal);
   } catch (error) {
     over.set(
       error instanceof Error ? { because: error.message } : { why: "over" }

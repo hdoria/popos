@@ -117,10 +117,11 @@ vi.stubGlobal("navigator", {
 });
 // What the server says of an entry the media client lost.
 let validate = 503;
-vi.stubGlobal(
-  "fetch",
-  async () => await Promise.resolve(new Response(null, { status: validate }))
-);
+let checking: Promise<void> | undefined;
+vi.stubGlobal("fetch", async () => {
+  await checking;
+  return new Response(null, { status: validate });
+});
 
 const asked: [Method, unknown][] = [];
 let answers: { [M in Method]?: () => Result<M> | Promise<Result<M>> } = {};
@@ -401,6 +402,7 @@ describe("the screens of a call", () => {
     allowing = undefined;
     permitting = undefined;
     reaching = undefined;
+    checking = undefined;
     open = 0;
     reached = true;
     validate = 503;
@@ -927,6 +929,24 @@ describe("the screens of a call", () => {
       "leaveCall",
       { callId: "call-sales", entry: "entry-1" },
     ]);
+  });
+
+  it("doesn't come back after a reload that ends signed out", async () => {
+    closeWithAccess(root);
+    opening.type = "reload";
+    kept.set(
+      "tucano.inCall",
+      '{"callId":"call-sales","entry":"entry-0","microphone":true}'
+    );
+    const held = latch();
+    checking = held.opened;
+    await show(SALES, {
+      calls: [callIn(SALES, [joined("ana"), joined("me")])],
+    });
+    await signOut();
+    await settle(held.open);
+    expect(methods()).toStrictEqual([]);
+    expect(media).toStrictEqual([]);
   });
 
   it("leaves the media that opens only after they left", async () => {
