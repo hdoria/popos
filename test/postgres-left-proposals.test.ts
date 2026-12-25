@@ -21,6 +21,8 @@ import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import type { Permission } from "../src/shared/administration";
 import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
@@ -264,11 +266,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.n ?? 0;
     };
-    const suspended = async (ids: string[], on: boolean): Promise<void> => {
-      await sql.query(
-        "UPDATE people SET suspended_at = $2 WHERE id = ANY($1)",
-        [ids, on ? 1 : null]
-      );
+    // What every member may do from then on.
+    const allowed = async (...permissions: Permission[]): Promise<void> => {
+      await sql.query("UPDATE member_permissions SET permissions = $1", [
+        permissions,
+      ]);
+    };
+    // Everyone but the owner away, or back.
+    const alone = async (on: boolean): Promise<void> => {
+      await sql.query("UPDATE people SET suspended_at = $2 WHERE id <> $1", [
+        owner.id,
+        on ? 1 : null,
+      ]);
     };
 
     // So many things in the database wait for another to end.
@@ -321,7 +330,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 300_000);
 
     afterEach(async () => {
-      await suspended([admin.id, member.id], false);
+      await alone(false);
+      await allowed(...MEMBER_DEFAULTS);
       await settle();
       for (const page of open.splice(0)) {
         page.close();
@@ -424,15 +434,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await members(boss, id, stays);
       await expect(stored(chosen)).resolves.toStrictEqual(REVOKED);
 
-      await suspended([admin.id, member.id], true);
+      await alone(true);
       id = await room(boss, [gone], null);
-      const alone = await proposed(boss, id, "Abre um canal?");
+      const only = await proposed(boss, id, "Abre um canal?");
       // Nobody leaves when another comes, and who answers from then on is still to be chosen.
       await members(boss, id, gone, stays);
-      await expect(stored(alone)).resolves.toStrictEqual(PENDING);
+      await expect(stored(only)).resolves.toStrictEqual(PENDING);
       await members(boss, id, gone);
       await members(boss, id);
-      await expect(stored(alone)).resolves.toStrictEqual(REVOKED);
+      await expect(stored(only)).resolves.toStrictEqual(REVOKED);
     });
 
     it("leaves what may still be approved: called with an @, elsewhere, or by another agent", async () => {
@@ -485,16 +495,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM tool_approvals WHERE id = $1", [runs]);
     });
 
-    it("leaves what somebody suspended may approve once they are back", async () => {
+    it("leaves what somebody may approve once their role calls agents again", async () => {
       const boss = await pageOf(owner);
       const bia = await pageOf(member);
       const gone = await make(boss);
       const id = await room(boss, [gone]);
       const one = await proposed(bia, id, `@${gone.handle} abre um canal?`);
-      await suspended([member.id], true);
+      await allowed("post");
       await members(boss, id);
       await expect(stored(one)).resolves.toStrictEqual(PENDING);
-      await suspended([member.id], false);
+      await allowed(...MEMBER_DEFAULTS);
       await approved(bia, one);
     });
 

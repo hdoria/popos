@@ -1,8 +1,8 @@
 // Whether what an agent proposed (tool-approvals.ts) may still be approved, as far as whoever asked, the place, their
 // message and the agent go. One rule for the approval, for the call that leaves after it and for a change of who is in
 // a channel or answers there (channels.ts): what could be approved until that change, and no longer can, ends with it,
-// as when the agent is archived. What could be approved neither before nor after isn't its doing: somebody suspended
-// may be back, and an @ called that agent from outside the channel too. It waits, within its time.
+// as when the agent is archived. What could be approved neither before nor after isn't its doing: whoever asked
+// may call agents again by then, and an @ called that one from outside the channel too. It waits, within its time.
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
