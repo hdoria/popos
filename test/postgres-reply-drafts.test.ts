@@ -416,7 +416,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const channels = new PostgresChannels(pool, site.chat);
       const agent = await site.agents.create(owner, {
         handle: "draft-lead-reader",
-        name: "Lead",
+        name: "Lead reader",
         wiki: "read",
       });
       const room = await channels.createChannel(
