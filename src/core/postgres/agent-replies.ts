@@ -1370,18 +1370,14 @@ export class AgentReplies implements ChatAgents {
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
       const missedNow = proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
-      const cutAt = missedNow?.why === 'cut' && !onlyMemory(missedNow)
-      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
-      // Cut at something it was making, what it says may call that done.
-      const leadFound = row.picked !== null && state.looked.length > 0 && !cutAt
       // A memory goes along with what it says, which may call the rest done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const turnedBack = state.refused !== undefined
       const both = bothRefusals(state.refused, missedNow)
       const refused = both && (file !== undefined || state.file !== undefined) ? besidesFile(both) : both
-      // Nor does anyone hear of a memory a lead would keep, or of one it proposes now.
+      // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
-      state.refused = instead || leadFound || settled ? undefined : refused
+      state.refused = instead || settled ? undefined : refused
       const missed = state.refused ? proposalRefusalNote(state.refused) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
@@ -1477,12 +1473,17 @@ export class AgentReplies implements ChatAgents {
   // whatever the model says of it. Its words stand only next to that, and only with something it looked up, or as the
   // answer a memory goes along with.
   private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
+    const words = said?.text.trim() ?? ''
+    const found = state.looked.length > 0 || (state.refused !== undefined && onlyMemory(state.refused)) ? words : ''
     if (row.picked) {
-      // Nobody called a channel's lead: no notice goes there. A call with no words isn't its silence.
-      await (said !== undefined && said.text.trim() !== '' && unasked(row) && nothingToAdd(said.text) ? this.end(row, 'done') : this.fail(row, 'incomplete'))
-      return
+      // Nobody called a channel's lead: a note never makes it speak, and only goes with what it found and says anyway.
+      // Cut at something it was making, that may call it done. A call with no words isn't its silence.
+      const silent = words !== '' && unasked(row) && nothingToAdd(words)
+      if (silent || found === '' || state.refused?.why === 'cut') {
+        await (silent ? this.end(row, 'done') : this.fail(row, 'incomplete'))
+        return
+      }
     }
-    const found = said !== undefined && (state.looked.length > 0 || (state.refused !== undefined && onlyMemory(state.refused))) ? said.text.trim() : ''
     const room = this.limits.answer - note.length - 2
     const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
     const truncated = text !== '' && (said?.cut === true || found.length > room)

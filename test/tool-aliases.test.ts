@@ -57,7 +57,8 @@ describe('a call under an old name', () => {
       expect(upgradeCall(name, { a: 1 })).toStrictEqual({ name, args: { a: 1 } })
       expect(toolName(name)).toBe(name)
     }
-    expect(upgradeCall('lembrar', { constructor: 'x', about: 'toString' }).args).toStrictEqual({ constructor: 'x', about: 'toString' })
+    const args = Object.fromEntries<unknown>([['constructor', 'x'], ['about', 'toString'], ['__proto__', { text: 'x' }]])
+    expect(upgradeCall('lembrar', args).args).toStrictEqual({ constructor: 'x', about: 'toString' })
   })
 
   it('leaves a call under today’s name alone, even with a word that looks Portuguese', () => {

@@ -64,17 +64,24 @@ export function proposalRefusal(
     return { called: [...new Set(lost)], why: "cut" };
   }
   const names = [...new Set(calls.map((c) => c.name))];
-  if (text.trim() !== "" && names.length > 0 && !names.some(exists)) {
-    // Only tools there are none of: what it says next to them may call that done too.
-    return { called: names, why: "unavailable" };
+  const called = names.filter((name) => missable(name));
+  if (called.length > 0 && !called.some(exists)) {
+    // Only tools there are none of: what it says next to them, or once it has what it looked up with them, may call
+    // that done too.
+    return text.trim() !== "" || names.length > called.length
+      ? { called, why: "unavailable" }
+      : undefined;
   }
+  // A file or an action in a service is made when it comes alone, or ends the answer. Next to another call, never.
+  const alone =
+    calls.length === 1 && !called.some((name) => PROPOSES.has(name));
   if (
-    !names.some((name) => PROPOSES.has(name)) ||
+    called.length === 0 ||
+    alone ||
     proposalOf(calls, o.offered, now) !== undefined
   ) {
     return undefined;
   }
-  const called = names.filter((name) => missable(name));
   // Alone, one of them could have been made.
   const offered = called.some(
     (name) =>
@@ -131,6 +138,10 @@ const NOTHING: Readonly<Record<string, string>> = {
   create_task: "shared.toolApprovals.noTask",
   service_propose: "shared.toolApprovals.noServiceAction",
 };
+// The model may call for a name that every object has.
+const nothingOf = (name: string): string =>
+  (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ??
+  "shared.toolApprovals.nothingDone";
 const WHY: Record<ProposalRefusal["why"], string> = {
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
@@ -153,9 +164,7 @@ export function proposalRefusalNote(
   if (onlyRoutine(refusal) && why !== "cut" && why !== "unavailable") {
     return routineRefusalNote(why, now);
   }
-  const missed = called
-    .filter((name) => name !== "remember")
-    .map((name) => NOTHING[name] ?? "shared.toolApprovals.nothingDone");
+  const missed = called.filter((name) => name !== "remember").map(nothingOf);
   const said = missed.includes("shared.toolApprovals.nothingDone")
     ? ["shared.toolApprovals.nothingDone"]
     : missed;
