@@ -78,15 +78,14 @@ export function checkZip(data: Buffer): void {
 }
 
 // A spreadsheet's cell as it reads in the sheet. ExcelJS gives an object for formatted text, a link, an error and a
-// formula, one inside the other at times. A formula with nothing kept reads as empty: ExcelJS doesn't say whether it
-// was never calculated or gave an empty text.
+// formula, one inside the other at times. A formula with nothing kept reads as blank, and noResult counts it.
 function cellText(v: CellValue): string {
   if (v === null || v === undefined) {
     return ''
   }
   // A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC.
   if (v instanceof Date) {
-    return v.toLocaleDateString(locale(), { timeZone: 'UTC' })
+    return Number.isNaN(v.getTime()) ? '' : v.toLocaleDateString(locale(), { timeZone: 'UTC' })
   }
   if (typeof v !== 'object') {
     return String(v)
@@ -99,6 +98,11 @@ function cellText(v: CellValue): string {
   }
   return cellText('text' in v ? v.text : v.result)
 }
+
+// A formula whose result isn't in the file: never calculated, or an empty text, which ExcelJS doesn't tell apart. In a
+// cell formatted as a date, an error or a text comes as a date that isn't one.
+const noResult = (v: CellValue): boolean =>
+  typeof v === 'object' && v !== null && ('formula' in v || 'sharedFormula' in v) && (v.result === undefined || (v.result instanceof Date && Number.isNaN(v.result.getTime())))
 
 export async function extractFile(name: string, data: Buffer): Promise<string> {
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
@@ -126,11 +130,15 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
     const parts: string[] = []
     book.eachSheet((sheet) => {
       const rows: string[][] = []
+      let blank = 0
       sheet.eachRow({ includeEmpty: false }, (row) => {
         const values = (row.values as CellValue[]).slice(1)
         rows.push(values.map(cellText))
+        blank += values.filter(noResult).length
       })
-      if (rows.length) parts.push(`## ${sheet.name}\n\n${table(rows)}`)
+      // Over the table, so it stays when a long text is cut.
+      const note = blank ? `${L('core.wikiExtract.formulasWithoutAResult', { n: blank })}\n\n` : ''
+      if (rows.length) parts.push(`## ${sheet.name}\n\n${note}${table(rows)}`)
     })
     return clip(parts.join('\n\n'))
   }

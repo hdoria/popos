@@ -50,6 +50,19 @@ describe('reading files and links', () => {
       '| Nosso site | #REF! | #N/A | 2 |  | loja | 05/01/2026 |',
       '| Nosso site |  |  |  |  |  | 05/01/2026 |'
     ])
+    expect(text).toContain('(1 fórmula desta planilha está sem resultado salvo')
+  })
+
+  it('says how many formulas have no result to read, a date that is not one included', async () => {
+    const book = new ExcelJS.Workbook()
+    const sheet = book.addWorksheet('Gastos')
+    sheet.addRows([['a', 10], ['b', { formula: 'B1*3' }], ['Total', { formula: 'SUM(B1:B2)' }], ['Quando', { formula: 'NA()', result: { error: '#N/A' } }]])
+    sheet.getCell('B4').numFmt = 'dd/mm/yyyy'
+    book.addWorksheet('Certa').addRow([{ formula: '1+1', result: 2 }])
+    const text = await extractFile('gastos.xlsx', Buffer.from(await book.xlsx.writeBuffer()))
+    const [first, second] = text.split('## Certa')
+    expect(first).toBe('## Gastos\n\n(3 fórmulas desta planilha estão sem resultado salvo, ou com resultado vazio: a célula aparece em branco aqui, e pode faltar um total)\n\n| a | 10 |\n| --- | --- |\n| b |  |\n| Total |  |\n| Quando |  |\n\n')
+    expect(second).toBe('\n\n| 2 |\n| --- |')
   })
 
   it('splits CSV with quotes, commas and line breaks inside', () => {
