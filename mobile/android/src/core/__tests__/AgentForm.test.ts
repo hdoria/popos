@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import {
-  type AgentFields, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
+  type AgentFields, AgentLimits, JobDraft, agentFields, askDraft, changes, channelChanges, clip, creation, dropDraft, editsChannel, formProblem, freeHandle, handleFrom, handleProblem,
   inTest, madeAfterAll, newAgent, openForm, overwrites, savesForm, takeDraft, withAvatar, withColor,
 } from '../AgentForm'
 import { Agent, Conversation, Person, parseJSON } from '../Models'
@@ -89,6 +90,11 @@ test('a draft fills the form, and what can not be read is left out', () => {
   expect(draft).toEqual(new JobDraft('Pesquisa', 'Pesquise.', [{ kind: 'wiki', what: 'preços' }]))
   expect(JobDraft.decode(parseJSON('[]'))).toEqual(new JobDraft('', '', []))
   expect(['  curto  ', 'responder clientes', 'x'.repeat(2001)].map(JobDraft.takes)).toEqual([false, true, false])
+})
+
+test('a field takes as much as the server does', () => {
+  // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
+  expect(AgentLimits).toEqual(JSON.parse(readFileSync(new URL('../../../../../test/fixtures/agent-limits.json', import.meta.url), 'utf8')))
 })
 
 test('an agent in test says so', () => {

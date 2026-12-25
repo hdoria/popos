@@ -114,6 +114,16 @@ struct AgentFormTests {
         #expect(["  curto  ", "responder clientes", String(repeating: "x", count: 2001)].map(JobDraft.takes) == [false, true, false])
     }
 
+    @Test func aFieldTakesAsMuchAsTheServerDoes() throws {
+        // test/mobile-agent-limits.test.ts, at the root, holds the file to the server.
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../../test/fixtures/agent-limits.json").standardizedFileURL
+        let limits = try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: file))
+        #expect(limits == [
+            "name": AgentLimits.name, "role": AgentLimits.role, "handle": AgentLimits.handle, "instructions": AgentLimits.instructions,
+            "jobMin": AgentLimits.job.lowerBound, "jobMax": AgentLimits.job.upperBound,
+        ])
+    }
+
     @Test func anAgentInTestSaysSo() throws {
         let agents: [Agent] = [try lia(), try read(#"{"id":"a","testing":true}"#), try read(#"{"id":"a","testing":"true"}"#)]
         #expect(agents.map(\.inTest) == [false, true, false])
