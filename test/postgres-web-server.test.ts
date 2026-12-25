@@ -79,10 +79,16 @@ async function serve(dir: string, settings: Record<string, string>, args: string
   child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
   child.stderr!.on('data', (d: Buffer) => (out += d.toString()))
   const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
+  // Once nobody writes to its output any more. On Linux npx goes first, and the server holds the database until it goes too.
+  const gone = new Promise<void>((resolve) => {
+    child.once('close', () => {
+      resolve()
+    })
+  })
   const stop = async (): Promise<void> => {
     if (child.exitCode !== null || child.signalCode !== null) return
     process.kill(-child.pid!, 'SIGTERM')
-    await exited
+    await gone
   }
   return { port, output: () => out, exited, stop }
 }
