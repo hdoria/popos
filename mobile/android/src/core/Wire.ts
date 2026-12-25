@@ -6,7 +6,6 @@ import {
   Agent as AgentModel,
   Approval as ApprovalModel,
   Artifact as ArtifactModel,
-  Ask,
   at,
   BrowserView,
   ComputerInfo,
@@ -136,8 +135,6 @@ export const Incoming = {
 /** The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as `other`. */
 export type Event =
   | { readonly kind: 'message'; readonly message: MessageModel }
-  /** Appended to a reply while it's being written. */
-  | { readonly kind: 'delta'; readonly id: string; readonly text: string }
   | { readonly kind: 'agent'; readonly agent: AgentModel }
   | { readonly kind: 'conversation'; readonly conversation: ConversationModel }
   | { readonly kind: 'conversationRemoved'; readonly id: string }
@@ -158,11 +155,12 @@ export type Event =
   | { readonly kind: 'wiki' }
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
+  /** An invite was made, taken back, renewed or used. */
+  | { readonly kind: 'invites' }
   /** What waits on this person changed. */
   /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
-  | { readonly kind: 'asks'; readonly asks: Ask[] }
   /** What this person may do with agents changed. */
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   /** What is connected for agents to answer through changed (`aiOptions`). */
@@ -171,6 +169,8 @@ export type Event =
   | { readonly kind: 'connections' }
   /** The replies this person asked for in a conversation, all of them again. */
   | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
+  /** All the words so far of a reply being written, in place of the ones before. */
+  | { readonly kind: 'agentDraft'; readonly conversationId: string; readonly replyId: string; readonly draft: string }
   | { readonly kind: 'agentsPaused'; readonly paused: boolean }
   | { readonly kind: 'other'; readonly type: string }
 
@@ -199,8 +199,6 @@ export const Event = {
         const message = field('message', MessageModel)
         return message === null ? null : { kind: 'message', message }
       }
-      case 'delta':
-        return { kind: 'delta', id: id(), text: plain(at(o, 'text')) ?? '' }
       case 'agent': {
         const agent = field('agent', AgentModel)
         return agent === null ? null : { kind: 'agent', agent }
@@ -259,12 +257,12 @@ export const Event = {
       }
       case 'wiki':
         return { kind: 'wiki' }
+      case 'invites':
+        return { kind: 'invites' }
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'inbox':
         return { kind: 'inbox', inbox: field('inbox', InboxModel) }
-      case 'delegations':
-        return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
       case 'agent_access':
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       case 'ai':
@@ -274,6 +272,11 @@ export const Event = {
       case 'agent_replies': {
         const replies = field('replies', AgentReply.list)
         return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
+      }
+      case 'agent_draft': {
+        const [conversationId, replyId, draft] = [at(o, 'conversationId'), at(o, 'replyId'), at(o, 'draft')]
+        if (typeof conversationId !== 'string' || typeof replyId !== 'string' || typeof draft !== 'string') return null
+        return { kind: 'agentDraft', conversationId, replyId, draft }
       }
       case 'agents_paused':
         return { kind: 'agentsPaused', paused: at(o, 'paused') === true }

@@ -189,6 +189,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   folderAction: { agentId: 's', name: 's', action: '[read_only,read_write,return]' },
   openExternal: { url: 's' },
   listRoutines: {},
+  routineSources: { id: 's' },
   listSkills: {},
   saveRoutine: { routine: 'o' },
   setJevKey: { key: 's|null' },

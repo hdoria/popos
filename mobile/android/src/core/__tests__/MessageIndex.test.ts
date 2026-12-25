@@ -1,25 +1,20 @@
 import { expect, test } from 'vitest'
 import { MessageIndex } from '../MessageIndex'
-import { Author, Message, Run } from '../Models'
+import { Author, Message } from '../Models'
 
-test('snapshot, history and streaming', () => {
+test('snapshot, history and changes', () => {
   const root = new Message({ id: 'r', conversationId: 'c', at: 2 })
-  let reply = new Message({ id: 'a', conversationId: 'c', at: 4, threadId: 'r', author: Author.Agent('bot'), run: new Run({ status: 'working' }) })
+  let reply = new Message({ id: 'a', conversationId: 'c', at: 4, threadId: 'r', author: Author.Agent('bot') })
   const index = new MessageIndex(new Map([[root.id, root], [reply.id, reply]]))
   index.put(new Message({ id: 'b', conversationId: 'c', at: 3, threadId: 'r' }))
   index.put(new Message({ id: 'old', conversationId: 'c', at: 1 }))
   expect(index.timeline('c', false).map((m) => m.id)).toEqual(['old', 'r'])
   expect(index.timeline('c', true).map((m) => m.id)).toEqual(['old', 'r', 'b', 'a'])
   expect(index.thread('r').map((m) => m.id)).toEqual(['b', 'a'])
-  expect(index.isWorking('bot')).toBe(true)
-  reply = reply.copy({ text: 'stream' })
+  reply = reply.copy({ text: 'edited' })
   index.put(reply)
-  expect(index.working).toEqual([reply])
   expect(index.last('c')).toEqual(reply)
   expect(index.lastReply('r')).toEqual(reply)
-  reply = reply.copy({ run: new Run({ status: 'done' }) })
-  index.put(reply)
-  expect(index.isWorking('bot')).toBe(false)
   expect(index.replies('r')).toBe(2)
   reply = reply.copy({ at: 2.5 })
   index.put(reply)

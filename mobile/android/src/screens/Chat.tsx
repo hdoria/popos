@@ -24,25 +24,23 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine, type Run } from '../core/Models';
+import { FollowsEnd } from '../core/FollowsEnd';
+import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine } from '../core/Models';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
-import { Refusal, useLive, useStore, type Store } from '../app/Store';
+import { Refusal, useStore, type Store } from '../app/Store';
 import { AgentFace, GroupFace, PersonFace, inline, useOpenUrl } from '../ui/Components';
-import { BubbleShape, Flow, Icon, Icons, PillButton, TypingBubble, WorkingDots, type IconName } from '../ui/Design';
+import { BubbleShape, Flow, Icon, Icons, type IconName } from '../ui/Design';
 import { t, tp } from '../ui/L10n';
-import { Activity, Greeting, Sources, Suggestions, activeRun } from '../ui/Presence';
+import { Activity, Greeting, Sources, Suggestions } from '../ui/Presence';
 import { Sheet, TopBar } from '../ui/Scaffolds';
 import { alpha, body, useTheme, type Color } from '../ui/Theme';
 import { When } from '../ui/When';
 import { ChannelSettings } from './Channels';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
-import { ReplyQuestionCard } from './Decisions';
 import { GoingReplies, ReplyAttempts } from './Replies';
-import { ApprovalCard } from './Approvals';
 import { ArtifactStrip, CitedFiles } from './Artifacts';
-import { AskNotes, ReturnedLine, cameBack, shownText } from './AskNotes';
 import { SummarySheet } from './AgentPanels';
 
 // A conversation (Chat.swift): its messages, live as the agents write, and the field to talk to
@@ -129,17 +127,6 @@ export function AnimatedVisibility({ visible, kind, style, children }: { visible
       {children}
     </Animated.View>
   );
-}
-
-/** Compose's Crossfade over a line of text: the new one fades in. */
-function FadeIn({ children }: { children?: ReactNode }) {
-  const a = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const anim = Animated.timing(a, { toValue: 1, duration: 300, easing: standard, useNativeDriver: true });
-    anim.start();
-    return () => anim.stop();
-  }, [a]);
-  return <Animated.View style={{ opacity: a, flexShrink: 1 }}>{children}</Animated.View>;
 }
 
 /** Where a menu opens from: a view (its corner), or a point on the screen (a long press). */
@@ -254,9 +241,9 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
   const [favorites, showFavorites] = useState(false);
   const [summary, setSummary] = useState(false);
 
-  // The thread's first message as it is now (its run goes on while the thread is open).
+  // The thread's first message as it is now.
   const threadRoot = threadRootId != null ? store.messageById(threadRootId) : null;
-  const all = shown(threadRoot != null ? [threadRoot, ...store.thread(threadRoot.id)] : store.timeline(conversationId));
+  const all = threadRoot != null ? [threadRoot, ...store.thread(threadRoot.id)] : store.timeline(conversationId);
   const conversation = store.conversation(conversationId);
 
   // On screen: its notifications quiet, read on the server. (Every screen stays alive here: only
@@ -277,17 +264,11 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
     existed.current = conversation != null;
   }, [conversation == null, shownNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A soft tap when a message arrives, a success one when a reply is done (only on screen).
+  // A soft tap when a message arrives, a success one when it's an agent's answer (only on screen).
   const haptic = useHapticFeedback();
-  const lastStatus = all[all.length - 1]?.run?.status ?? null;
-  const seenStatus = useRef(lastStatus);
-  useEffect(() => {
-    if (shownNow && seenStatus.current != null && seenStatus.current !== 'done' && lastStatus === 'done') haptic.performHapticFeedback('confirm');
-    seenStatus.current = lastStatus;
-  }, [lastStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   const seenCount = useRef(all.length);
   useEffect(() => {
-    if (shownNow && all.length > seenCount.current) haptic.performHapticFeedback('contextClick');
+    if (shownNow && all.length > seenCount.current) haptic.performHapticFeedback(all[all.length - 1]?.isAnswer === true ? 'confirm' : 'contextClick');
     seenCount.current = all.length;
   }, [all.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -339,20 +320,6 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
 }
 
 /**
- * The message that sent a question card's answers says nothing the card doesn't: it's left out
- * here, unless something was written in the field beyond them (then it stays, whole). Found by the
- * link the card keeps (run.answerMessage), never by the text. Everywhere else it stays.
- */
-function shown(messages: Message[]): Message[] {
-  const bare = new Set<string>();
-  for (const m of messages) {
-    const run = m.run;
-    if (run != null && (run.answerTyped == null || run.answerTyped.trim().length === 0) && run.answerMessage != null) bare.add(run.answerMessage);
-  }
-  return bare.size === 0 ? messages : messages.filter((m) => !bare.has(m.id) || !Author.isHuman(m.author));
-}
-
-/**
  * The messages: a list, the latest 50 (more on demand), opened at the end and following it while
  * the person is there. A FlatList (the window it draws stays light), its rows all drawn at first, so
  * it opens exactly at the end; earlier ones come in above without moving what's on screen.
@@ -366,11 +333,9 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const scrollRetries = useRef(0)
   const [highlight,setHighlight] = useState<string | null>(null)
   const [shownCount, setShownCount] = useState(50); // the latest ones; earlier ones on demand
-  const atBottom = useRef(true); // the end of the conversation is on screen
   const [placed, setPlaced] = useState(false); // opened at the end: shown only once it's there
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const metrics = useRef({ content: 0, viewport: 0, offset: 0 });
   const dragging = useRef(false);
   const lastY = useRef(0);
 
@@ -379,12 +344,13 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const more = all.length > messages.length || (threadRootId == null && !store.wholeHistory.has(conversationId) && all.length >= 50);
 
   const toEnd = (animated: boolean) => list.current?.scrollToEnd({ animated });
+  const [follow] = useState(() => new FollowsEnd(() => list.current?.scrollToEnd({ animated: false }), requestAnimationFrame));
   useEffect(() => {
     if (!focus || !placed) return
     const index = all.findIndex(m => m.id === focus)
     if (index < 0) return
     if (all.length - index > shownCount) { setShownCount(all.length - index); return }
-    atBottom.current = false
+    follow.atEnd = false
     scrollRetries.current = 0
     setHighlight(focus)
     const timer = setTimeout(() => {
@@ -393,8 +359,6 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
     }, 240)
     return () => clearTimeout(timer)
   },[focus,placed,shownCount,all.length,store])
-  const threshold = 60;
-  const maxOffset = () => Math.max(0, metrics.current.content - metrics.current.viewport);
 
   // A new last message: down to it when the person is at the end, or when they sent it.
   const last = all.length > 0 ? all[all.length - 1] : null;
@@ -402,22 +366,13 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   useEffect(() => {
     if (last == null || last.id === seenLast.current) return;
     seenLast.current = last.id;
-    if (atBottom.current || store.isMine(last.author)) requestAnimationFrame(() => toEnd(true));
+    if (follow.atEnd || store.isMine(last.author)) requestAnimationFrame(() => toEnd(true));
   }, [last?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Takes the view along while the reply being written grows, only when the person is at the end. Only this follows the words.
-  const tail = [...all].reverse().find((m) => m.run?.isWorking === true) ?? last;
-  useEffect(() => {
-    if (tail == null) return;
-    return store.live(tail).subscribe(() => {
-      if (atBottom.current) requestAnimationFrame(() => toEnd(false));
-    });
-  }, [tail?.id, store]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Fifty more from what's here, or from the server once what's here is all shown; the view keeps its place. */
   const earlier = () => {
     const grow = () => {
-      atBottom.current = false;
+      follow.atEnd = false;
       setShownCount((n) => n + 50);
     };
     if (all.length > messages.length) { grow(); return; }
@@ -434,9 +389,7 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     const y = contentOffset.y;
-    metrics.current = { content: contentSize.height, viewport: layoutMeasurement.height, offset: y };
-    // Whether the end of the conversation is on screen, from where the scroll is.
-    atBottom.current = y >= contentSize.height - layoutMeasurement.height - threshold;
+    follow.scrolled(contentSize.height, layoutMeasurement.height, y);
     // Dragging the list down puts the keyboard away, as the iPhone's does.
     if (dragging.current && lastY.current - y > 6) Keyboard.dismiss();
     lastY.current = y;
@@ -515,15 +468,10 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
       onScroll={onScroll}
       onScrollBeginDrag={(e) => { dragging.current = true; lastY.current = e.nativeEvent.contentOffset.y; }}
       onScrollEndDrag={() => { dragging.current = false; }}
-      onLayout={(e) => {
-        metrics.current.viewport = e.nativeEvent.layout.height;
-        // Less room (the keyboard came up): the end stays on screen.
-        if (atBottom.current) requestAnimationFrame(() => toEnd(false));
-      }}
-      // The view kept at the end while what's below grows (a reply, a picture that loads). The first time, it goes to the end.
+      onLayout={(e) => follow.resized(e.nativeEvent.layout.height)}
+      // The first time, it goes to the end.
       onContentSizeChange={(_w, h) => {
-        metrics.current.content = h;
-        if (atBottom.current && metrics.current.offset < maxOffset()) toEnd(false);
+        follow.grew(h);
         if (!placed) requestAnimationFrame(() => setPlaced(true));
       }}
       refreshControl={
@@ -550,7 +498,7 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
 
 /** One after the other from the same author, close in time: one group, one name over it. */
 function together(a: Message, b: Message): boolean {
-  return deepEqual(a.author, b.author) && b.at - a.at < 5 * 60_000 && a.run?.isWorking !== true;
+  return deepEqual(a.author, b.author) && b.at - a.at < 5 * 60_000;
 }
 
 /** Who you're talking to, in the bar: a channel's faces and who's working, or the agent and what it's doing. */
@@ -560,7 +508,7 @@ function ChatHeader({ c, openChannel }: { c: Conversation; openChannel: () => vo
   const T = useTheme();
   if (c.isChannel) {
     const members = c.members.map((id) => store.agent(id)).filter((a): a is Agent => a != null);
-    const busy = members.filter((a) => store.isWorking(a.id));
+    const busy = store.workingIn(c.id).map((id) => store.agent(id)).filter((a): a is Agent => a != null);
     const hint = t('Abre o canal');
     return (
       <Pressable
@@ -581,7 +529,8 @@ function ChatHeader({ c, openChannel }: { c: Conversation; openChannel: () => vo
   }
   const a = store.agent(c.name);
   if (a == null) return null;
-  const working = store.isWorking(a.id);
+  const work = store.working.find((w) => w.conversationId === c.id);
+  const working = work !== undefined;
   const hint = t('Abre a página de %@', a.name);
   return (
     <Pressable
@@ -598,7 +547,7 @@ function ChatHeader({ c, openChannel }: { c: Conversation; openChannel: () => vo
           ellipsizeMode="tail"
           style={[body(13, working ? 'semibold' : 'normal'), { color: working ? T.actionText : T.agentText(a.color, a.customColor) }]}
         >
-          {working ? Activity.word(activeRun(store, a.id)) : a.role}
+          {work !== undefined ? Activity.word(work) : a.role}
         </Text>
       </View>
     </Pressable>
@@ -684,15 +633,12 @@ function Hello({ agent, conversationId }: { agent: Agent; conversationId: string
   );
 }
 
-/** One message: who, when, what, and for an agent's reply, how it's going. A long press: copy it, keep it in the wiki, report it. */
+/** One message: who, when, what. A long press: copy it, keep it in the wiki, report it. */
 function MessageRow({ message, grouped, tail, inThread, openThread }: { message: Message; grouped: boolean; tail: boolean; inThread: boolean; openThread: () => void }) {
   const store = useStore();
   const T = useTheme();
   const haptic = useHapticFeedback();
-  // The text as it streams in (Store.live): only this row redraws while an agent writes. A request
-  // written before what counts as finished left the conversation still carries that line: not shown.
-  const said = useLive(store.live(message));
-  const text = shownText(message, said);
+  const text = message.text;
   const mine = store.isMine(message.author);
   // Who said it, when it's someone else's words: an agent's reply or a teammate's message.
   const agentId = Author.agentId(message.author);
@@ -719,10 +665,8 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
     case 'system':
       content = <SystemLine text={text} />;
       break;
-    default: {
-      const ref = cameBack(message);
-      content = ref != null ? <ReturnedLine askRef={ref} text={text} /> : <Theirs message={message} text={text} grouped={grouped} tail={tail} inThread={inThread} openThread={openThread} />;
-    }
+    default:
+      content = <Theirs message={message} text={text} grouped={grouped} tail={tail} inThread={inThread} openThread={openThread} />;
   }
 
   return (
@@ -775,7 +719,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
 }
 
 /** Hands a message to the wiki's curator, and says what came of it. */
-export function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
+function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
       const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));
@@ -866,15 +810,9 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
   // The routine that posted it, when one did.
   const author = message.author;
   const routine: Routine | null = author.kind === 'routine' ? (store.routines.find((r) => r.id === author.id) ?? null) : null;
-  const working = message.run?.isWorking === true;
   const color = routine == null ? T.agentText(agent?.color ?? 'graphite', agent?.customColor ?? null) : T.actionText;
   const inChannel = store.conversation(message.conversationId)?.isChannel === true;
   const named = inChannel || routine != null;
-  // A reply that only handed work on (Tucano 0.2.34): the chip under it says what's going on, and
-  // whatever it wrote anyway waits behind a link; the agent speaks when the work comes back.
-  const run = message.run;
-  const quiet = run != null && run.asks.length > 0 && run.status === 'done' && run.question == null && run.questions.length === 0;
-  const [showSaid, setShowSaid] = useState(false);
   const made = store.artifactsOf(message.id);
   return (
     // Without a bubble, one more of a group needs a little air to read as its own message.
@@ -886,45 +824,24 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
               <Icon name={Icons.History} size={14} color={T.actionText} />
             </View>
           ) : (
-            <AgentFace agent={agent} size={24} working={working} />
+            <AgentFace agent={agent} size={24} />
           )}
           <Text style={[body(15, 'bold'), { color }]}>{routine != null ? t('Rotina · %@', routine.name) : (agent?.name ?? t('Agente'))}</Text>
           <Text style={[body(12), { color: T.text3 }]}>{When.ago(message.at)}</Text>
         </View>
       ) : null}
-      {text.length === 0 && working ? (
-        <TypingBubble label={currentStep(message.run)} />
-      ) : (
-        <>
-          {run != null && (run.isWorking || run.steps.length > 0) ? <RunHeader run={run} /> : null}
-          {text.length > 0 && quiet && !showSaid ? (
-            <Pressable onPress={() => setShowSaid(true)} accessibilityRole="button">
-              <Text style={[body(12, 'semibold'), { color: T.actionText }]}>{t('Ver o que escreveu')}</Text>
-            </Pressable>
-          ) : text.length > 0 ? (
-            <View style={{ alignSelf: 'stretch', gap: 12 }}>
-              {/* Tables and code sit on the panel: the page itself is the chat's background. */}
-              <TalkText text={text} size={16} boxes={T.panel} />
-              {!working ? <SourceChips text={text} /> : null}
-            </View>
-          ) : null}
-        </>
-      )}
+      {text.length > 0 ? (
+        <View style={{ alignSelf: 'stretch', gap: 12 }}>
+          {/* Tables and code sit on the panel: the page itself is the chat's background. */}
+          <TalkText text={text} size={16} boxes={T.panel} />
+          <SourceChips text={text} />
+        </View>
+      ) : null}
       {made.length > 0 ? <ArtifactStrip artifacts={made} /> : null}
       {text.includes('`/') ? <CitedFiles message={message} /> : null}
-      {run != null ? <RunFooter message={message} run={run} /> : null}
-      {run != null && (run.ask != null || run.asks.length > 0) ? <AskNotes message={message} run={run} /> : null}
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>
   );
-}
-
-/** What it's doing now, for the typing bubble: "Leu · relatorio.md". */
-function currentStep(run: Run | null | undefined): string {
-  const steps = run?.steps ?? [];
-  const s = [...steps].reverse().find((x) => x.status === 'running') ?? steps[steps.length - 1];
-  if (s == null) return t('pensando…');
-  return [s.label, s.detail].filter((x): x is string => x != null && x.length > 0).join(' · ');
 }
 
 /** The sites the reply cites, as small chips: two, and how many more (a tap shows them all). */
@@ -975,10 +892,10 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
   if (last != null) {
     const who = store.agent(Author.agentId(last.author));
     const personId = Author.personId(last.author);
-    const lastWorking = last.run?.isWorking === true;
+    const work = store.working.find((w) => w.threadId === message.id);
     let line: string;
-    if (lastWorking) {
-      line = t('%@ está respondendo…', who?.name ?? t('Agente'));
+    if (work !== undefined) {
+      line = t('%@ está respondendo…', store.agent(work.agentId)?.name ?? t('Agente'));
     } else {
       const name = Author.isHuman(last.author) ? store.name(personId ?? store.you) : (who?.name ?? t('Agente'));
       line = `${name}: ` + last.text.replace(/[*_`#>]/g, '');
@@ -989,12 +906,14 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
         accessibilityRole="button"
         style={{ maxWidth: 300, borderRadius: 16, overflow: 'hidden', backgroundColor: T.panel, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}
       >
-        {personId != null && !store.isMine(last.author) ? (
+        {work !== undefined ? (
+          <AgentFace agent={store.agent(work.agentId)} size={18} working />
+        ) : personId != null && !store.isMine(last.author) ? (
           <PersonFace person={store.person(personId)} size={18} />
         ) : Author.isHuman(last.author) ? (
           <Icon name={Icons.Person} size={14} color={T.text2} />
         ) : (
-          <AgentFace agent={who} size={18} working={lastWorking} />
+          <AgentFace agent={who} size={18} />
         )}
         <View style={{ flexShrink: 1, gap: 1 }}>
           <Text style={[body(11, 'semibold'), { color: T.actionText }]}>
@@ -1008,7 +927,7 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
   }
   const agentId = Author.agentId(message.author);
   const personId = Author.personId(message.author);
-  if (!inThread && inChannel && (agentId != null || (personId != null && !store.isMine(message.author))) && message.run?.isWorking !== true) {
+  if (!inThread && inChannel && (agentId != null || (personId != null && !store.isMine(message.author)))) {
     return (
       <Pressable onPress={openThread} accessibilityRole="button" style={{ minHeight: 28, justifyContent: 'center' }}>
         <Text style={[body(12), { color: T.text3 }]}>{t('Responder em thread')}</Text>
@@ -1016,92 +935,6 @@ function ThreadChip({ message, inThread, openThread }: { message: Message; inThr
     );
   }
   return null;
-}
-
-/** While it works: what it's doing now. After: what it did, in a pill ("Leu 12 sites em 48 s"); a tap opens the steps it took. */
-function RunHeader({ run }: { run: Run }) {
-  const T = useTheme();
-  const haptic = useHapticFeedback();
-  const [open, setOpen] = useState(false);
-  const turn = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const anim = Animated.timing(turn, { toValue: open ? 1 : 0, duration: 200, easing: standard, useNativeDriver: true });
-    anim.start();
-    return () => anim.stop();
-  }, [open, turn]);
-  let current: string | null = null;
-  if (run.isWorking) {
-    const s = [...run.steps].reverse().find((x) => x.status === 'running') ?? run.steps[run.steps.length - 1];
-    current = s != null ? [s.label, s.detail].filter((x): x is string => x != null && x.length > 0).join(' · ') : t('Pensando…');
-  }
-  const hint = open ? t('Esconde os passos') : t('Mostra os passos');
-  const icon = run.isWorking ? Icons.MoreHoriz : run.steps.some((s) => s.status === 'error') ? Icons.PriorityHigh : Icons.Check;
-  return (
-    <View style={{ gap: 8, alignItems: 'flex-start' }}>
-      {current != null ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <WorkingDots />
-          <FadeIn key={current}>
-            <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15), { color: T.text2 }]}>{current}</Text>
-          </FadeIn>
-        </View>
-      ) : null}
-      {run.steps.length > 0 ? (
-        <>
-          <Pressable
-            onPress={() => { haptic.performHapticFeedback('segmentTick'); setOpen(!open); }}
-            accessibilityRole="button"
-            accessibilityHint={hint}
-            style={{ minHeight: 34, borderRadius: 17, overflow: 'hidden', backgroundColor: T.sunk, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-          >
-            <Icon name={icon} size={14} color={T.text2} />
-            <Text numberOfLines={1} style={[body(13, 'semibold'), { color: T.text2 }]}>
-              {run.isWorking ? (run.steps.length === 1 ? t('1 passo') : t('%lld passos', run.steps.length)) : Activity.summary(run)}
-            </Text>
-            <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }) }] }}>
-              <Icon name={Icons.AutoMirrored.Rounded.KeyboardArrowRight} size={14} color={T.text2} />
-            </Animated.View>
-          </Pressable>
-          <AnimatedVisibility visible={open} kind="expand">
-            <View style={{ maxWidth: 330, backgroundColor: alpha(T.panel, 0.7), borderRadius: 18, padding: 14, gap: 10 }}>
-              {run.steps.map((s, i) => {
-                const [stepIcon, tint] = s.status === 'error' ? [Icons.Cancel, T.danger] : s.status === 'running' ? [Icons.TripOrigin, T.actionText] : [Icons.CheckCircle, T.good];
-                return (
-                  <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                    <View style={{ paddingTop: 1 }}>
-                      <Icon name={stepIcon} size={15} color={tint} />
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[body(13, 'medium'), { color: T.text }]}>{s.label}</Text>
-                      {s.detail != null && s.detail.length > 0 ? (
-                        <Text numberOfLines={2} ellipsizeMode="tail" style={[body(12), { color: T.text3 }]}>{s.detail}</Text>
-                      ) : null}
-                    </View>
-                    {s.ms != null ? <Text style={[body(11), { color: T.text3, fontVariant: ['tabular-nums'] }]}>{When.duration(s.ms)}</Text> : null}
-                  </View>
-                );
-              })}
-            </View>
-          </AnimatedVisibility>
-        </>
-      ) : null}
-    </View>
-  );
-}
-
-/** How it ended, when it needs something: a question (and what was answered), an approval, a failure. */
-function RunFooter({ message, run }: { message: Message; run: Run }) {
-  const store = useStore();
-  const T = useTheme();
-  const approval = run.approvalId != null ? (store.approvals.find((a) => a.id === run.approvalId) ?? null) : null;
-  return (
-    <View style={{ gap: 8, alignItems: 'flex-start' }}>
-      {/* The question it asked (ask_user), as a card: answered there, or what was answered. */}
-      <ReplyQuestionCard message={message} run={run} />
-      {run.status === 'waiting_approval' && approval != null && approval.isPending ? <ApprovalCard approval={approval} /> : null}
-      {['failed', 'interrupted', 'stopped', 'limit_reached'].includes(run.status) && run.error != null ? <Text style={[body(16), { color: T.danger }]}>{run.error}</Text> : null}
-    </View>
-  );
 }
 
 function GalleryPanel({ chat, close }: { chat: string; close: () => void }) {

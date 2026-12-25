@@ -12,6 +12,7 @@ import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
 import { advancedSections } from './Advanced';
+import { startsInvites } from './Invites';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
 
@@ -148,7 +149,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'task':
         return store.team.length > 0 || store.managesAgents;
       case 'invite':
-        return store.you != null;
+        return startsInvites(store);
       case 'tool':
         return store.managesConnections && store.serves('connectService');
       case 'alerts':

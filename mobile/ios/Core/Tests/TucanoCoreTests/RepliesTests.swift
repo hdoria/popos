@@ -15,6 +15,9 @@ struct RepliesTests {
         return b
     }
     private func none(_: String) -> Bool { false }
+    private func message(_ text: String, agent: String = "a", _ more: String = "") throws -> Message {
+        try JSONDecoder().decode(Message.self, from: Data(#"{"id":"m9","conversationId":"c","author":{"kind":"agent","id":"\#(agent)"},"text":"\#(text)","at":9\#(more.isEmpty ? "" : "," + more)}"#.utf8))
+    }
 
     @Test("one waiting or being written can be stopped, the latest last; one that ended cannot")
     func going() throws {
@@ -235,5 +238,202 @@ struct RepliesTests {
         if case .event(.agentsPaused(let paused))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agents_paused","paused":true}}"#) {
             #expect(paused)
         } else { Issue.record("agents_paused") }
+    }
+
+    @Test("the words show as they are written, each time all of them so far")
+    func words() throws {
+        var b = book(try reply("r1", "running", #""draft":"Bom""#))
+        #expect(b.words("c", "r1") == "Bom")
+        let shown1 = b.wrote("c", "r1", "Bom dia")
+        #expect(shown1)
+        let shown2 = b.wrote("c", "r1", "Bom dia, Ana")
+        #expect(shown2)
+        #expect(b.words("c", "r1") == "Bom dia, Ana")
+        // The model was asked again from the start.
+        let shown3 = b.wrote("c", "r1", "")
+        #expect(shown3)
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("news of the replies keeps the last words heard, over the older ones it brings")
+    func newsKeepsWords() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom dia, Ana")
+        b.heard("c", [try reply("r1", "running", #""draft":"Bom","step":{"kind":"web"}"#)])
+        #expect(b.words("c", "r1") == "Bom dia, Ana")
+        // Read without words: they may not be this person's to read any more.
+        b.heard("c", [try reply("r1", "running")])
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("words heard before their reply is known wait for the read that brings it")
+    func earlyWords() throws {
+        var b = ReplyBook()
+        b.open(ReplyAccess(available: true, paused: false))
+        let since = b.reading()
+        let shown4 = b.wrote("c", "r1", "Bom dia, Ana")
+        #expect(!shown4)
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom""#)])
+        #expect(b.words("c", "r1") == "Bom dia, Ana")
+    }
+
+    @Test("after a lost connection the words are the ones the server reads back, whole")
+    func reconnected() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom")
+        b.open(ReplyAccess(available: true, paused: false))
+        #expect(b.going("c", thread: nil).isEmpty && b.words("c", "r1").isEmpty)
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia, Ana. Tudo""#)])
+        _ = b.wrote("c", "r1", "Bom dia, Ana. Tudo certo?")
+        #expect(b.words("c", "r1") == "Bom dia, Ana. Tudo certo?")
+    }
+
+    @Test("one that ended while the connection was down is at work nowhere")
+    func endedAway() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom")
+        b.open(ReplyAccess(available: true, paused: false), [])
+        #expect(b.working.isEmpty)
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "done")])
+        let shown5 = b.wrote("c", "r1", "Bom dia")
+        #expect(!shown5)
+        #expect(b.going("c", thread: nil).isEmpty && b.working.isEmpty)
+    }
+
+    @Test("the agent's message takes the place of the reply it ends, before the news of it")
+    func answered() throws {
+        var b = book(try reply("r2", "running"), try reply("r1", "running", #""threadId":"t""#))
+        _ = b.wrote("c", "r2", "Bom dia ")
+        let early = b.reading()
+        let went6 = try b.answered(message("Bom dia, Ana."))
+        #expect(went6)
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        // What was asked before the message came would bring it back.
+        b.read("c", since: early, [try reply("r2", "running", #""draft":"Bom""#)])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        // Late words of it don't either.
+        let shown7 = b.wrote("c", "r2", "Bom dia, Ana")
+        #expect(!shown7)
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+    }
+
+    @Test("a message that isn't its answer leaves the reply going")
+    func notItsAnswer() throws {
+        func writing() throws -> ReplyBook {
+            var b = book(try reply("r1", "running", #""threadId":"t""#))
+            _ = b.wrote("c", "r1", "Bom dia")
+            return b
+        }
+        var b = try writing()
+        let went8 = try b.answered(message("Outra coisa", #""threadId":"t""#))
+        #expect(!went8)
+        let went9 = try b.answered(message("Bom dia, Ana."))
+        #expect(!went9)
+        let went10 = try b.answered(message("Bom dia, Ana.", agent: "b", #""threadId":"t""#))
+        #expect(!went10)
+        let went11 = try b.answered(message("Bom dia, Ana.", #""threadId":"t""#))
+        #expect(went11)
+        var choosing = book(try reply("r1", "running", #""picked":"choosing""#))
+        let went12 = try choosing.answered(message("Oi"))
+        #expect(!went12)
+        var empty = ReplyBook()
+        let went13 = try empty.answered(message("Oi"))
+        #expect(!went13)
+    }
+
+    @Test("with two at work, the message ends the one whose words it goes on from")
+    func answeredAmongTwo() throws {
+        var b = book(try reply("r3", "running"), try reply("r2", "running"), try reply("r1", "pending"))
+        _ = b.wrote("c", "r3", "Bom")
+        let went14 = try b.answered(message("Bom dia"))
+        #expect(went14)
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1", "r2"])
+        let went15 = try b.answered(message("Já vi"))
+        #expect(went15)
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+    }
+
+    @Test("the words that became a message are not shown again, even if their reply is still at work")
+    func wordsGone() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom dia")
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        // It answered someone else: this one goes on.
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia""#)])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("the message ends a reply still said to be waiting")
+    func answeredWaiting() throws {
+        var b = book(try reply("r1", "pending"))
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("words of a conversation this person left are not kept for when they come back")
+    func wordsLeft() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "De antes")
+        b.forget("c")
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"De agora""#)])
+        #expect(b.words("c", "r1") == "De agora")
+    }
+
+    @Test("who is at work, wherever it is: from the opening, then from the news")
+    func working() throws {
+        let opening = try JSONDecoder().decode(Snapshot.self, from: Data(#"""
+        {"conversations":[{"id":"dm","kind":"dm","name":"z"},{"id":"dm2","kind":"dm","name":"y"}],
+         "postgres":{"methods":[],"agents":{"service":"available","manage":false},"pendingDms":["dm","dm2","gone"],
+          "boardReplies":[
+            {"conversationId":"c","requestId":"m1","agentId":"a","status":"running","threadId":"t"},
+            {"conversationId":"c","requestId":"m1","agentId":"b","status":"done"},
+            {"conversationId":"c","requestId":"m2","agentId":"c","status":"pending","picked":"choosing"},
+            {"conversationId":"dm2","requestId":"m3","agentId":"y","status":"pending","threadId":null}]}}
+        """#.utf8))
+        var b = ReplyBook()
+        b.open(opening.replies, opening.atWork)
+        func at() -> [[String?]] { b.working.map { [$0.conversationId, $0.threadId, $0.agentId] } }
+        #expect(at() == [["c", "t", "a"], ["dm2", nil, "y"], ["dm", nil, "z"]])
+        b.heard("c", [try reply("r2", "running", #""step":{"kind":"web"}"#), try reply("r1", "done")])
+        #expect(Set(at()) == [["c", nil, "a"], ["dm2", nil, "y"], ["dm", nil, "z"]])
+        #expect(b.working.first { $0.conversationId == "c" }?.searching == true)
+        b.heard("c", [try reply("r2", "done")])
+        b.heard("dm", [])
+        b.forget("dm2")
+        #expect(b.working.isEmpty)
+    }
+
+    @Test("one that may still say nothing is not at work, nor is any while agents are paused or out")
+    func notWorking() throws {
+        var b = book(try reply("r3", "running", #""picked":"choosing""#), try reply("r2", "running", #""picked":"lead","reading":true"#), try reply("r1", "pending"))
+        #expect(b.working.count == 1)
+        b.access.paused = true
+        #expect(b.working.isEmpty)
+        b.access = ReplyAccess(available: false, paused: false)
+        #expect(b.working.isEmpty)
+    }
+
+    @Test("the words come down the stream")
+    func draftEvent() {
+        if case .event(.agentDraft(let c, let r, let draft))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_draft","conversationId":"c","replyId":"r","draft":"Bom dia"}}"#) {
+            #expect(c == "c" && r == "r" && draft == "Bom dia")
+        } else { Issue.record("agent_draft") }
+        if case .event? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_draft","conversationId":"c","replyId":"r"}}"#) { Issue.record("a draft without words") }
+    }
+
+    @Test("a whole answer is not the note left in place of one, nor a question")
+    func isAnswer() throws {
+        #expect(try message("Pronto.").isAnswer)
+        #expect(try !message("Não consegui.", #""failed":true"#).isAnswer)
+        #expect(try !message("Qual prazo?", #""asked":true"#).isAnswer)
+        #expect(try !message("").isAnswer)
+        #expect(try !JSONDecoder().decode(Message.self, from: Data(#"{"id":"m","author":{"kind":"person","id":"p"},"text":"Oi"}"#.utf8)).isAnswer)
     }
 }

@@ -31,12 +31,11 @@ import { Route, useNav } from '../app/Nav'
 import { Notifications } from '../app/Notifications'
 import { Refusal, useStore, type Store } from '../app/Store'
 import { emphasized, markdownSafe } from '../app/TabBar'
-import { Agent, Approval, Author, Message, Question, Routine, WaitingDocument } from '../core/Models'
+import { Agent, Approval, Question, Routine, WaitingDocument } from '../core/Models'
 import { DocumentReview } from './Documents'
 import { AgentFace } from '../ui/Components'
 import { card, Field, Icon, IconTile, Icons, Pill } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
-import { Activity, activeRun } from '../ui/Presence'
 import { Screen } from '../ui/Scaffolds'
 import { alpha, body, display, softShadow, useTheme, type Color } from '../ui/Theme'
 import { When } from '../ui/When'
@@ -54,15 +53,12 @@ import { rememberDictation, type Dictation } from './TalkDictation'
 type Need =
   | { readonly kind: 'ask'; readonly q: Question }
   | { readonly kind: 'approve'; readonly a: Approval }
-  | { readonly kind: 'legacy'; readonly m: Message }
   | { readonly kind: 'document'; readonly d: WaitingDocument }
 
 function needId(n: Need): string {
   switch (n.kind) {
     case 'approve':
       return 'a' + n.a.id
-    case 'legacy':
-      return 'q' + n.m.id
     case 'ask':
       return 'k' + n.q.id
     case 'document':
@@ -96,7 +92,6 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
   const needs: Need[] = [
     ...store.asked.map((q): Need => ({ kind: 'ask', q })),
     ...store.pendingApprovals.map((a): Need => ({ kind: 'approve', a })),
-    ...store.questions.map((m): Need => ({ kind: 'legacy', m })),
     ...store.waitingDocuments.map((d): Need => ({ kind: 'document', d })),
   ]
   const anyoneWorking = store.team.some((a) => store.isWorking(a.id))
@@ -230,9 +225,9 @@ function TeamLine({ openConversation }: { openConversation: (id: string) => void
   // Into whoever's working (where they're working), or the first one's conversation.
   const open = () => {
     const a = busy[0] ?? null
-    const m = a != null ? store.working.find((x) => Author.agentId(x.author) === a.id) : undefined
-    if (m != null) {
-      openConversation(m.conversationId)
+    const work = a != null ? store.working.find((w) => w.agentId === a.id) : undefined
+    if (work !== undefined) {
+      openConversation(work.conversationId)
       return
     }
     const first = team[0]
@@ -285,30 +280,14 @@ function teamSentence(store: Store, busy: Agent[]): string {
   switch (busy.length) {
     case 0:
       return t('Seu time está livre')
-    case 1: {
-      if (Activity.searching(activeRun(store, busy[0].id))) return t('**%@** está pesquisando na web', names[0])
-      const step = currentStep(store, busy[0])
-      if (step != null) return t('**%@** está trabalhando · %@', names[0], step)
+    case 1:
+      if (store.working.some((w) => w.agentId === busy[0].id && w.searching)) return t('**%@** está pesquisando na web', names[0])
       return t('**%@** está trabalhando', names[0])
-    }
     case 2:
       return t('**%@** e **%@** estão trabalhando', names[0], names[1])
     default:
       return t('**%@**, **%@** e mais %lld estão trabalhando', names[0], names[1], busy.length - 2)
   }
-}
-
-/** What it's doing now, as its reply's steps say it ("leu relatorio.md"), when it says something. */
-function currentStep(store: Store, agent: Agent): string | null {
-  const run = store.working.find((m) => Author.agentId(m.author) === agent.id)?.run
-  if (run == null) return null
-  const s = [...run.steps].reverse().find((x) => x.status === 'running') ?? run.steps[run.steps.length - 1]
-  if (s == null) return null
-  if (s.label.length === 0 || s.label.includes('_') || s.label === 'Pensando' || s.label === 'Thinking') return null
-  const label = s.label.slice(0, 1).toLowerCase() + s.label.slice(1)
-  const detail = s.detail?.split('\n').join(' ') ?? null
-  if (detail == null || detail.length === 0 || detail.length > 40) return markdownSafe(label)
-  return markdownSafe(`${label} ${detail}`)
 }
 
 // MARK: notifications
@@ -519,8 +498,6 @@ function NeedsYou({
             >
               {n.kind === 'ask' ? (
                 <QuestionCard q={n.q} openConversation={openConversation} answer={answer} />
-              ) : n.kind === 'legacy' ? (
-                <LegacyQuestionCard m={n.m} openConversation={openConversation} />
               ) : n.kind === 'document' ? (
                 <DocumentReview document={n.d} big />
               ) : (
@@ -645,7 +622,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
       <>
         {who}
         <View style={{ paddingTop: 14 }}>
-          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} mode="answer" badge={null} fill="transparent" padding={0} />
+          <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} />
           <View style={{ paddingTop: 8 }}>
             <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
           </View>
@@ -673,20 +650,6 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
           </>
         )}
         <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
-      </View>
-    </>
-  )
-}
-
-function LegacyQuestionCard({ m, openConversation }: { m: Message; openConversation: (id: string) => void }) {
-  const store = useStore()
-  const agentId = Author.agentId(m.author)
-  return (
-    <>
-      <Who agentId={agentId} sentence={t('**%@** pergunta', agentName(store, agentId))} />
-      <Big text={plain(m.run?.question ?? m.text)} />
-      <View style={{ paddingTop: 18 }}>
-        <InkButton title={t('Responder')} onClick={() => openConversation(m.conversationId)} />
       </View>
     </>
   )
@@ -963,26 +926,6 @@ export function InboxScreen() {
             <DocumentReview document={d} />
           </View>
         ))}
-        {store.questions.map((m) => {
-          const a = store.agent(Author.agentId(m.author))
-          return (
-            <Pressable
-              key={'q' + m.id}
-              onPress={() => nav.open(Route.Chat(m.conversationId))}
-              accessibilityRole="button"
-              style={[{ alignSelf: 'stretch', overflow: 'hidden', flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, card(T)]}
-            >
-              <AgentFace agent={a} size={32} />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('%@ perguntou', a?.name ?? t('Um agente'))}</Text>
-                <Text numberOfLines={5} ellipsizeMode="tail" style={[body(16), { color: T.text }]}>
-                  {m.run?.question ?? m.text}
-                </Text>
-                <Text style={[body(12, 'semibold'), { color: T.accent }]}>{t('Responder')}</Text>
-              </View>
-            </Pressable>
-          )
-        })}
         <View style={{ height: 12 }} />
       </ScrollView>
       {answering != null ? <AnswerSheet question={answering} openConversation={(id: string) => store.go(Route.Chat(id))} onDismiss={() => setAnswering(null)} /> : null}
