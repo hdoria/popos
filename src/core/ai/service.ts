@@ -322,12 +322,9 @@ const failed = (reason: ServiceFailure, status: number): ReplyOutcome => ({
   ...(FAILED_OUTRIGHT.has(status) ? { unbilled: true } : {}),
 });
 
-// Turned away for asking for parts, which OpenAI does to an organization it
+// A 400 for asking for parts, which OpenAI does to an organization it
 // hasn't verified, on some models. Nothing ran.
 async function refusedParts(answer: HttpAnswer): Promise<boolean> {
-  if (answer.status !== 400) {
-    return false;
-  }
   try {
     const body = await answer.json();
     return (
@@ -363,11 +360,14 @@ export async function exchange(
       ...(neverArrived(error) ? { unsent: true } : {}),
     };
   }
-  if (inParts !== undefined && (await refusedParts(answer))) {
+  if (inParts !== undefined && answer.status === 400) {
+    const refused = await refusedParts(answer);
     if (signal.aborted) {
       return { ok: false, reason: "timeout", unsent: true };
     }
-    return await exchange(transport, { body, headers, url }, signal, read);
+    if (refused) {
+      return await exchange(transport, { body, headers, url }, signal, read);
+    }
   }
   const failure = failureOf(answer.status);
   if (failure !== undefined) {

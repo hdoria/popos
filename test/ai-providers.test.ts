@@ -996,6 +996,9 @@ describe("an answer in parts", () => {
       ["openrouter", openrouterFails, "429", 429],
       ["openrouter", openrouterFails, "502", 502],
       ["openrouter", openrouterFails, "503", 503],
+      ["anthropic", anthropicFails, "billing_error", 402],
+      ["gemini", geminiFails, "quota_exceeded", 429],
+      ["gemini", geminiFails, "permission_denied", 403],
       ["gemini", geminiFails, "service_unavailable", 503],
       ["gemini", geminiFails, "too_many_requests", 429],
       ["gemini", geminiFails, "gateway_timeout", 504],
@@ -1157,18 +1160,23 @@ describe("an answer in parts", () => {
       undefined,
     ]);
     // Stopped meanwhile, it isn't asked for again, and used nothing.
-    const stop = new AbortController();
-    const stopped = serving("openai", () => ({
-      json: async () => {
-        stop.abort();
-        return { error: { param: "stream" } };
-      },
-      status: 400,
-    }));
-    await expect(
-      stopped.ask({ wrote: () => {} }, stop.signal)
-    ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
-    expect(stopped.sent).toHaveLength(1);
+    for (const body of ["whole", "cut"]) {
+      const stop = new AbortController();
+      const stopped = serving("openai", () => ({
+        json: async () => {
+          stop.abort();
+          if (body === "cut") {
+            throw new Error("aborted");
+          }
+          return { error: { param: "stream" } };
+        },
+        status: 400,
+      }));
+      await expect(
+        stopped.ask({ wrote: () => {} }, stop.signal)
+      ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+      expect(stopped.sent).toHaveLength(1);
+    }
     // Anything else it turns away is asked for once.
     const model = refusing("model");
     await expect(model.ask({ wrote: () => {} })).resolves.toStrictEqual({
