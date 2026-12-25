@@ -28,7 +28,7 @@ O serviço de voz precisa perguntar coisas ao PopOS. Ele usa rotas próprias, em
 
 Cada pedido traz uma credencial da instalação, comparada em tempo constante. Ela é outra, diferente da que o PopOS usa para mandar no serviço. Sem ela configurada, as rotas não existem.
 
-A credencial sozinha não abre conversa nenhuma. A cada pedido, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
+A credencial sozinha não abre conversa nenhuma. A cada pedido de contexto, resposta ou trabalho, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As falas (`/events`) têm uma folga, porque a última chega depois que a pessoa sai: valem também enquanto a sala está sendo fechada, só para as duas pontas daquela chamada e só se a pessoa ainda puder falar com o agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
 
 ## Conversa e trabalho
 
@@ -36,18 +36,19 @@ A credencial sozinha não abre conversa nenhuma. A cada pedido, o banco confere 
 
 **O que exige trabalho vira um pedido comum.** Quando o agente percebe que precisa consultar ou fazer algo, a fala da pessoa entra na mesma fila de uma mensagem escrita. Valem os mesmos limites, ferramentas e cartões de aprovação. O resultado aparece na conversa, e o agente fala um resumo curto. Se faltar uma aprovação ou uma resposta, ele avisa que o cartão está na conversa.
 
-Dizer "aprovado" em voz alta não aprova nada. Uma transcrição errada não pode autorizar uma ação.
+Dizer "aprovado" em voz alta não aprova nada. Uma transcrição errada não pode autorizar uma ação. Pelo mesmo motivo, um endereço falado não abre página: o agente só abre os que a pessoa escreveu.
 
 ## O que fica guardado
 
 - Cada fala terminada vira uma mensagem da conversa, marcada como falada. Ela fica pelo mesmo tempo das outras e é apagada pelas mesmas regras. O agente a lê depois como lê qualquer mensagem.
 - Uma resposta interrompida fica só até a palavra que a pessoa ouviu.
 - A mesma fala enviada duas vezes grava uma mensagem só.
+- As mensagens ficam na ordem em que as falas chegam, que pode não ser a ordem em que começaram.
 - O áudio passa pelo serviço de voz e pela Deepgram, e ninguém daqui o grava.
-- **Deepgram.** Os pedidos levam `mip_opt_out=true`. Com isso, ela diz guardar o áudio só enquanto processa. Sem isso, pode usá-lo para melhorar os modelos dela ([página da Deepgram](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)).
-- **ElevenLabs.** Recebe o texto do que o agente fala. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
+- **Deepgram.** Recebe a voz da pessoa e os nomes dela e do agente, para acertar os nomes. Os pedidos levam `mip_opt_out=true`. Com isso, ela diz guardar o áudio só enquanto processa. Sem isso, pode usá-lo para melhorar os modelos dela ([página da Deepgram](https://developers.deepgram.com/docs/the-deepgram-model-improvement-partnership-program)).
+- **ElevenLabs.** Recebe o texto do que o agente fala. Isso inclui até 600 caracteres da resposta de um trabalho pronto, que pode ter vindo de documentos e de serviços conectados. A retenção zero existe só no plano para empresas ([página da ElevenLabs](https://elevenlabs.io/docs/developers/resources/zero-retention-mode)). Nos outros, o texto pode ficar guardado lá.
 
-A tela diz, antes de a pessoa ligar, que a voz dela é transcrita por um serviço externo.
+A tela diz, antes de a pessoa ligar, que a voz dela é transcrita por um serviço externo. O aviso entra junto com a tela da chamada. Até lá, `TUCANO_VOICE_BRIDGE_TOKEN` fica sem valor em toda instalação, porque o servidor já aceita a chamada de qualquer cliente.
 
 ## Quem pode ligar e quando acaba
 
