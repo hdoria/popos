@@ -73,7 +73,7 @@ import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
 import { serveReports } from './postgres-reports'
 import { RoutineClock, serveRoutines } from './postgres-routines'
-import { restricted } from '../shared/access'
+import { restricted, seesAgent } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
@@ -125,6 +125,19 @@ const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', '
 
 // Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing.
 const ADDS_TO_OWN: ReadonlySet<string> = new Set<Method>(['createChannel', 'importAgentFile'])
+
+// Whose own access a call changed, for their page says who sees each agent, themself among them: an import adds to the
+// caller's, and a release gives the agent back to whoever imported it and no longer manages agents.
+function ownAccess(method: string, person: Person, params: unknown): ((viewer: Person) => boolean) | undefined {
+  if (method === 'importAgentFile') {
+    return (viewer) => viewer.id === person.id
+  }
+  if (method !== 'releaseAgent' || typeof params !== 'object' || params === null || !('id' in params)) {
+    return undefined
+  }
+  const { id } = params
+  return (viewer) => typeof id === 'string' && restricted(viewer) && seesAgent(viewer, [], id)
+}
 
 // Calls after which someone may read what a person without access left there, and so need their name.
 const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', 'docFolderSave', 'docFolderRemove', 'docMove'])
@@ -405,8 +418,8 @@ export class PostgresChatPages {
   // What teams give changed with an agent or a channel, and nobody's rights did: only the pages of whoever reads teams
   // hear the people again. Everyone else hears of the agent or the channel itself, when they see it, and the people only
   // when it shows them something of someone who no longer has access. `toReaders`: false when nothing teams give changed.
-  // `own`: whose own selection changed, whose pages hear it too.
-  private teamsChanged(toReaders = true, own?: string): Promise<void> {
+  // `own`: whose own access changed, whose pages hear it too.
+  private teamsChanged(toReaders = true, own?: (viewer: Person) => boolean): Promise<void> {
     return (this.teamNews = this.teamNews.then(async () => {
       // After any news of access under way, which may have read before this change.
       for (let news; news !== this.accessNews; ) await (news = this.accessNews)
@@ -419,7 +432,7 @@ export class PostgresChatPages {
         const viewer = everyone.find((p) => p.id === line.person)
         if (!viewer) continue
         const former = formerFor(viewer)
-        if (readers.has(line.person) || line.person === own || idsOf(former) !== line.former) tellPeople(line, rosterFor(viewer), former)
+        if (readers.has(line.person) || own?.(viewer) === true || idsOf(former) !== line.former) tellPeople(line, rosterFor(viewer), former)
       }
     }).catch((error: unknown) => this.log('people', error)))
   }
@@ -690,8 +703,7 @@ export class PostgresChatPages {
     try {
       const result = await pending
       const changesWhoSees = CHANGES_WHO_SEES.has(method) && (!ADDS_TO_OWN.has(method) || restricted(person))
-      // The page of whoever brought agents in says who sees each one, themself among them.
-      if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees, method === 'importAgentFile' ? person.id : undefined)
+      if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees, ownAccess(method, person, params))
       return result
     } finally {
       this.active.delete(pending)

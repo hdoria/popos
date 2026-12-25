@@ -57,7 +57,7 @@ Um convite de membro pode levar equipes. Quem aceita já entra nelas, na mesma t
 
 `effectiveAccess(personId)` lista cada agente e canal aberto com todas as origens: `role` para dono e administradores, `all`, `direct` ou `team` com o id e o nome da equipe.
 
-A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_members` leem o de qualquer um. O gestor lê só o que as equipes que ele gere concedem à pessoa, sem aviso de que há outras origens. Os canais fechados e as conversas particulares de que a pessoa participa ficam de fora, inclusive na leitura feita por administradores.
+A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_members` leem o de qualquer um. O gestor lê só o que as equipes que ele gere concedem à pessoa, sem aviso de que há outras origens. Os canais fechados, as conversas particulares de que a pessoa participa e os agentes em teste ficam de fora, inclusive na leitura feita por administradores.
 
 ## RPC
 

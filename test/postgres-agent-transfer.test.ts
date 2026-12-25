@@ -594,8 +594,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [faro.id, ...ids].toSorted()
       );
       await manages(narrow, false);
+      const waiting = await pageOf(narrow);
       await boss.call("releaseAgent", { id: lia });
-      await expect(listed(await pageOf(narrow))).resolves.toStrictEqual(
+      await waitFor("the release, on a page already open", () => {
+        const seen = heardOf(waiting, narrow)?.access?.agents;
+        return seen?.includes(lia) === true && seen.length === 2;
+      });
+      await expect(listed(waiting)).resolves.toStrictEqual(
         [faro.id, lia].toSorted()
       );
       await waitFor(
