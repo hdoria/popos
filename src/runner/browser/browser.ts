@@ -90,13 +90,14 @@ interface Options {
 }
 
 // The page is still as a person had it, until it is opened again. given: they
-// gave it back, and may have it again as it is. left: it is nobody's now, and
-// nobody sees it.
+// gave it back, and in the turn right after may have it again as it is. Any
+// later it was freed in between, and may be someone else's. left: it is nobody's
+// now, and nobody sees it.
 type Remains = "given" | "left";
 
 function remaining(
   how: "begin" | "handBack" | "take",
-  { person, was }: { person: boolean; was?: Remains }
+  { next, person, was }: { next: boolean; person: boolean; was?: Remains }
 ): Remains | undefined {
   if (was === "left") {
     return "left";
@@ -104,7 +105,7 @@ function remaining(
   if (person) {
     return how === "handBack" ? "given" : "left";
   }
-  return was !== undefined && how === "begin" ? "left" : undefined;
+  return was === undefined || (how === "take" && next) ? undefined : "left";
 }
 
 const addressOf = (url: string): URL => {
@@ -574,6 +575,7 @@ export class Browser {
       throw new RefusalError("turn");
     }
     this.#remains = remaining(how, {
+      next: turn === this.#turn + 1,
       person: this.#person,
       was: this.#remains,
     });

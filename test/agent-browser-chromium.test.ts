@@ -683,6 +683,30 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     expect(view.url).toBe(site.url("/?q=mine"));
   });
 
+  it("shows the next person nothing though the giving back stopped halfway", async () => {
+    for (const after of [0, 200, 500]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await drafted();
+      const giving = codeOf(handBack());
+      await wait(after);
+      // It was freed in between, so the turn right after was nobody's.
+      turn += 2;
+      person = true;
+      const taking = opened.browser.take(turn);
+      await expect(giving).resolves.toBe("turn");
+      await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+      await taking;
+      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await point(60, 20);
+      await write("mine");
+      await press("enter");
+      await wait(1000);
+      const view = await handBack();
+      expect(view.url).toBe(site.url("/?q=mine"));
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
   it("begins for the agent without what a person left in the page", async () => {
     await drafted();
     turn += 1;

@@ -35,7 +35,7 @@ A pessoa também precisa poder chamar o agente na conversa direta com ele. Quem 
 | O agente, trabalhando para uma pessoa | Essa pessoa assiste e pode assumir. As outras veem só que está ocupado |
 | A pessoa | Só ela vê e mexe. O agente espera |
 
-Cada troca aumenta o número do **turno**. Um pedido de um turno que passou é recusado.
+Cada troca aumenta o número do **turno**. Um pedido de um turno que passou é recusado. Ficar livre também é uma troca, mesmo quando o tempo acaba sem ninguém avisar: só quem recebe da mão do outro fica com o turno logo depois.
 
 O tempo de cada um acaba sozinho:
 

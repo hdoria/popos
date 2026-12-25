@@ -49,10 +49,13 @@ describe("who has an agent's browser", () => {
     expect(take(agent, "bia", NOW)).toBe("busy");
     const late = NOW + AGENT_MS;
     expect(holdNow(agent, late)).toBeUndefined();
-    expect(given(take(agent, "bia", late))).toMatchObject({
-      hold: { by: "person", personId: "bia" },
-      turn: 6,
-    });
+    // Two turns after: only what goes from hand to hand comes right after.
+    for (const change of [take, begin]) {
+      expect(given(change(agent, "bia", late))).toMatchObject({
+        hold: { personId: "bia" },
+        turn: 7,
+      });
+    }
   });
 
   it("isn't had by the time of a clock that was ahead", () => {
@@ -64,7 +67,7 @@ describe("who has an agent's browser", () => {
       expect(holdNow(hold, NOW)).toBeUndefined();
       expect(given(take(hold, "bia", NOW))).toMatchObject({
         hold: { personId: "bia", until: NOW + PERSON_MS },
-        turn: 6,
+        turn: 7,
       });
       // Asked a moment before, it is still had.
       expect(holdNow(hold, ahead - 1000)?.until).toBe(ahead + lasts);

@@ -44,15 +44,21 @@ export const holdNow = ({ hold }: Control, now: number): Hold | undefined =>
     ? hold
     : undefined;
 
+export const freed = ({ turn }: Control): Control => ({ turn: turn + 1 });
+
+// One whose time ended with nobody saying so is freed first, in a turn of its
+// own. Only what goes from hand to hand comes in the turn right after, and by
+// that the browser knows that it is still the same person's (src/runner/browser).
 const given = (
-  { turn }: Control,
+  control: Control,
   by: BrowserHands,
   personId: string,
   now: number
-): Control => ({
-  hold: { by, personId, until: now + lasts[by] },
-  turn: turn + 1,
-});
+): Control => {
+  const ended = control.hold !== undefined && !holdNow(control, now);
+  const { turn } = ended ? freed(control) : control;
+  return { hold: { by, personId, until: now + lasts[by] }, turn: turn + 1 };
+};
 
 // The agent begins to work for someone. Again, for the same person, it is
 // another turn: the answer that began last is the one that has it.
@@ -111,8 +117,6 @@ export function handBack(
     ? given(control, "agent", asked.personId, now)
     : "turn";
 }
-
-export const freed = ({ turn }: Control): Control => ({ turn: turn + 1 });
 
 // Until when it lasts now that it was used again. Undefined: it was written so
 // recently that it isn't worth writing at every picture.
