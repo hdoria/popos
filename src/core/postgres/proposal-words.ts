@@ -1,9 +1,9 @@
 // The words of a channel, a to-do, a routine or a wiki page an agent proposed that was never made: refused, past its time,
-// taken back, approved and turned down by the screen's own rule, or a page that had changed. They are kept nowhere else,
-// so they go for good with the message that asked for them, and with the agent. The row stays, with when it was proposed,
-// by which agent and how it ended: what an agent looks up tells its answers by it (src/core/postgres/thread-lookups.ts).
-// One still waiting is closed by what takes its message (message-edits.ts), and one that was approved and made stays
-// whole, as the record of what that person allowed.
+// taken back, approved and turned down by the screen's own rule, or a page that had changed. But for the name that the
+// agent's message in a DM may say, they are kept nowhere else, so they go for good with the message that asked for them,
+// and with the agent. The row stays, with when it was proposed, by which agent and how it ended: what an agent looks up
+// tells its answers by it (src/core/postgres/thread-lookups.ts). One still waiting is closed by what takes its message
+// (message-edits.ts), and one that was approved and made stays whole, as the record of what that person allowed.
 //
 // Each of these is made in the transaction of its decision, which undoes it before it writes any of these ends
 // (ToolApprovals.decide): nothing was done. A tool goes in this list only if that is so of it. A call to a connected
@@ -14,8 +14,8 @@ import type { PoolClient } from "pg";
 const NOT_MADE = `t.tool IN ('create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page')
   AND t.status IN ('refused', 'expired', 'revoked', 'failed', 'changed') AND t.args <> '{}'`;
 
-// Of what this message asked for. Asked after the ones still waiting are closed: one may expire, or be taken back with
-// its agent, just before. Returns the replies whose person has news of it.
+// Of what this message asked for. Asked after the ones still waiting are closed: one may expire just before. Returns the
+// replies whose person has news of it.
 export async function forgetWordsAskedIn(
   c: PoolClient,
   messageId: string
