@@ -317,6 +317,11 @@ async function granted(c: PoolClient, a: Asked): Promise<Service[]> {
   }));
 }
 
+// What the team's history says of a run: nobody asked for it, though it was
+// for someone.
+const inRoutine = (a: Asked): { routine?: "yes" } =>
+  a.routine === undefined ? {} : { routine: "yes" };
+
 async function offers(
   c: PoolClient,
   connectorId: string,
@@ -511,7 +516,11 @@ export class ConnectorUse {
         const output = failure("unknown_service", { services: names });
         return turnedDown(call, "unavailable", { output });
       }
-      const by = { actor: a.person.id, agent: a.agent.name };
+      const by = {
+        actor: a.person.id,
+        agent: a.agent.name,
+        ...inRoutine(a),
+      };
       const place = await blockedPlace(c, service.row.origin);
       if (place !== undefined) {
         await tellBlocked(drizzleOn(c), {
@@ -565,7 +574,7 @@ export class ConnectorUse {
   private async read(
     wanted: {
       args: Record<string, unknown>;
-      by: { actor: string; agent: string };
+      by: { actor: string; agent: string; routine?: "yes" };
       service: Service;
       tool: string;
     },
@@ -616,6 +625,7 @@ export class ConnectorUse {
                     detail: {
                       agent: a.agent.name,
                       name: service.name,
+                      ...inRoutine(a),
                       tool: tool.name,
                     },
                     kind: "connector.used",

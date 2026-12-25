@@ -98,7 +98,7 @@ Each entry is a whole origin, without a path. The server doesn't start with one 
 
 ## What is stored
 
-What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, or whom the routine ran for, the agent, the connector, the tool and the outcome. The owner and administrators see these for private conversations too, without anything that was said.
+What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome. A reading in a routine's run says so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
 
 The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The results of a reading are in memory for that answer only. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
 

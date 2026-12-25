@@ -2045,15 +2045,75 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[0]).toContain('"wiki_read"');
       expect(s.sent[2]).not.toContain('"wiki_read"');
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
-      await expect(history("connector.used")).resolves.toMatchObject([
-        { actor: d.actor, detail: { name: "Tracker", tool: READ.name } },
-      ]);
 
       // On its schedule too.
       await expect(
         run([read(), say("Two pears")], d.actor, true)
       ).resolves.toMatchObject({ status: "done", text: "Two pears" });
       expect(fake.calls).toHaveLength(2);
+
+      // The history says that a routine read, and only then.
+      await d.ask([read(), say("Two pears")]);
+      const asked = {
+        actor: d.actor,
+        detail: { agent: d.agent.name, name: "Tracker", tool: READ.name },
+      };
+      const ran = { ...asked, detail: { ...asked.detail, routine: "yes" } };
+      await expect(history("connector.used")).resolves.toStrictEqual([
+        ran,
+        ran,
+        asked,
+      ]);
+    }, 60_000);
+
+    it("says in the history that a routine was what the server kept from a service", async () => {
+      const fake = await service();
+      const held = new EventTarget();
+      let waiting = false;
+      const s = await server({
+        fetch: (real) => async (url, init) => {
+          const { body } = init ?? {};
+          if (typeof body === "string" && body.includes('"tools/call"')) {
+            waiting = true;
+            await once(held, "found");
+          }
+          return await real(url, init);
+        },
+      });
+      const d = await desk(s, { fake });
+      const destination = new URL(fake.origin).host;
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const told = {
+        actor: d.actor,
+        detail: {
+          agent: d.agent.name,
+          destination,
+          name: "Tracker",
+          routine: "yes",
+        },
+      };
+      await allow(s, []);
+      await run([read(), say("It is not allowed")]);
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        told,
+      ]);
+
+      // Left out while the reading was on its way.
+      await allow(s, [destination]);
+      const late = run([read(), say("It is not allowed")]);
+      await until(() => waiting);
+      await allow(s, []);
+      held.dispatchEvent(new Event("found"));
+      await expect(late).resolves.toMatchObject({ status: "done" });
+      await expect(history("destination.refused")).resolves.toStrictEqual([
+        told,
+        told,
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+      await expect(history("connector.used")).resolves.toStrictEqual([]);
     }, 60_000);
 
     it("changes nothing and leaves no request when a routine's run asks for a change all the same", async () => {

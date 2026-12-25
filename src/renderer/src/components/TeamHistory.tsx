@@ -38,7 +38,7 @@ const APPROVED: Record<string, string> = {
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
-function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; routine: string; tool: string; was: string }): string {
   switch (kind) {
     case 'connector.connected': {
       return L('ui.teamHistory.connectedService', { name })
@@ -56,7 +56,7 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
       return L('ui.teamHistory.removedService', { name })
     }
     case 'connector.used': {
-      return L('ui.teamHistory.usedService', { agent: d.agent, name, tool: d.tool })
+      return L(d.routine === '' ? 'ui.teamHistory.usedService' : 'ui.teamHistory.routineUsedService', { agent: d.agent, name, tool: d.tool })
     }
     case 'connector.action': {
       const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
@@ -261,7 +261,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.access':
     case 'connector.used':
     case 'connector.action': {
-      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', routine: text('routine') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
     }
     case 'computer.connected':
     case 'computer.removed':
@@ -275,7 +275,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'destination.refused': {
       const [agent, destination] = [text('agent'), text('destination')]
-      return destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.destinationRefused', { agent: agent ?? '', by: agent === undefined ? 'person' : 'agent', destination, hasService: name !== undefined, service: name ?? '' })
+      const inAnswer = text('routine') === undefined ? 'agent' : 'routine'
+      return destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.destinationRefused', { agent: agent ?? '', by: agent === undefined ? 'person' : inAnswer, destination, hasService: name !== undefined, service: name ?? '' })
     }
     case 'web.read': {
       const [agent, destination] = [text('agent'), text('destination')]
