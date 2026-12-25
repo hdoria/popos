@@ -19,7 +19,13 @@ import {
   refuse,
 } from "./administration";
 import { activeAgent } from "./agents";
-import { controlOf, listedFor, mayUse, putControl } from "./browser-holds";
+import {
+  controlOf,
+  listedFor,
+  mayUse,
+  putControl,
+  tellFreed,
+} from "./browser-holds";
 import type { BrowserRow } from "./browser-holds";
 import { noteBrowser } from "./browser-sessions";
 import { drizzleOn } from "./drizzle";
@@ -176,6 +182,7 @@ async function takeBack(
       (await mayUse(c, { ...was, personId }, permissionsIn)));
   if (!stays) {
     await putControl(drizzleOn(c), was.id, freed(controlOf(was)));
+    await tellFreed(c);
   }
 }
 
@@ -310,6 +317,7 @@ export class PostgresBrowserSetups {
       const row = await rowOf(db, id);
       await noteBrowser(c, "browser.removed", row, { actor: actorId, at: now });
       await db.delete(browserSessions).where(eq(browserSessions.id, row.id));
+      await tellFreed(c);
     });
   }
 

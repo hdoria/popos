@@ -8,7 +8,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { AGENT_MS, PERSON_MS } from "../src/core/browser-control";
 import {
@@ -18,6 +27,7 @@ import {
 import { retireAgent } from "../src/core/postgres/agent-deletion";
 import { setPaused } from "../src/core/postgres/agent-pause";
 import { PostgresAgents } from "../src/core/postgres/agents";
+import { BROWSERS_FREED } from "../src/core/postgres/browser-holds";
 import { PostgresBrowserSessions } from "../src/core/postgres/browser-sessions";
 import type { BrowserUse } from "../src/core/postgres/browser-sessions";
 import { PostgresBrowserSetups } from "../src/core/postgres/browser-setups";
@@ -198,6 +208,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       setups = new PostgresBrowserSetups(pool);
       teams = new PostgresTeams(pool);
     }, 300_000);
+
+    // What takes browsers back goes by the server's own clock.
+    beforeEach(() => {
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
     afterAll(async () => {
       await pool?.end();
@@ -643,6 +662,81 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const key = { ...use, by: "person", turn } as const;
       await expect(sessions.inTurn(key, NOW)).resolves.toMatchObject({ turn });
       await expect(ends(use, NOW)).resolves.toBeFalsy();
+    });
+
+    it("frees one whose time ended with any change, whoever had it", async () => {
+      const use = await given();
+      const { turn } = await sessions.begin(use, NOW - AGENT_MS);
+      await administration.changeMemberPermissions(
+        OWNER,
+        { add: [], remove: [] },
+        NOW
+      );
+      const { rows } = await sql.query(
+        "SELECT held_by, turn::int FROM browser_sessions WHERE id = $1",
+        [use.id]
+      );
+      expect(rows).toStrictEqual([{ held_by: null, turn: turn + 1 }]);
+    });
+
+    it("tells whoever runs the browsers of each one taken back", async () => {
+      const heard: string[] = [];
+      const listening = await sql.connect();
+      listening.on("notification", ({ channel }) => {
+        heard.push(channel);
+      });
+      // What was told before an answer comes with it.
+      const told = async (): Promise<number> => {
+        await listening.query("SELECT 1");
+        return heard.splice(0).length;
+      };
+      try {
+        await listening.query(`LISTEN ${BROWSERS_FREED}`);
+        const losing: ((
+          use: BrowserUse & { agentId: string }
+        ) => Promise<unknown>)[] = [
+          async (use) => {
+            await resave(use, { people: [] });
+          },
+          async (use) => {
+            await setups.remove(OWNER, use.id, NOW);
+          },
+          async ({ personId }) =>
+            await administration.suspendPerson(OWNER, personId, NOW),
+          async ({ agentId }) =>
+            await agents.archive(OWNER, agentId, true, NOW),
+          async ({ agentId }) =>
+            await transaction(
+              pool,
+              async (c) => await retireAgent(c, agentId, NOW)
+            ),
+          async () => {
+            await pause(true);
+            await pause(false);
+          },
+        ];
+        for (const lose of losing) {
+          // oxlint-disable no-await-in-loop -- one after the other, by design
+          const use = await given();
+          await sessions.begin(use, NOW);
+          await expect(told()).resolves.toBe(0);
+          await lose(use);
+          await expect(told()).resolves.toBeGreaterThan(0);
+          // oxlint-enable no-await-in-loop
+        }
+        const kept = await given();
+        await sessions.begin(kept, NOW);
+        await refusal(
+          transaction(pool, async (c) => {
+            await setPaused(c, true, NOW);
+            throw new Error("Undone");
+          })
+        );
+        await agents.archive(OWNER, await newAgent(), true, NOW);
+        await expect(told()).resolves.toBe(0);
+      } finally {
+        listening.release(true);
+      }
     });
 
     it("doesn't keep who had it once they are removed", async () => {
