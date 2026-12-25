@@ -894,6 +894,37 @@ describe("the screens of a call", () => {
     expect(awake).toBe(0);
   });
 
+  it("takes the keyboard's place only when nothing else has it", async () => {
+    const writing = document.createElement("textarea");
+    let at: Element = writing;
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      get: () => at,
+    });
+    const focus = vi.spyOn(window.HTMLElement.prototype, "focus");
+    const taken = () =>
+      focus.mock.contexts.filter(
+        (one) => one === document.querySelector(".call-stage")
+      ).length;
+    try {
+      await enter(SALES);
+      await settle(() => {
+        hear({ line: "lost" });
+      });
+      expect(taken()).toBe(0);
+      // The button they used went with the call's buttons.
+      at = document.body;
+      await click("Join again");
+      await settle(() => {
+        hear({ line: "on" });
+      });
+      expect(taken()).toBe(1);
+    } finally {
+      focus.mockRestore();
+      Reflect.deleteProperty(document, "activeElement");
+    }
+  });
+
   it("tells whoever doesn't see it who came in, who left and who speaks", async () => {
     const news = (): string =>
       [...document.querySelectorAll(".call-stage .sr-only[role=status]")]

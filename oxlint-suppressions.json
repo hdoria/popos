@@ -27705,7 +27705,7 @@
   },
   "src/server/index.ts": {
     "curly": {
-      "count": 37
+      "count": 36
     },
     "import/consistent-type-specifier-style": {
       "count": 6

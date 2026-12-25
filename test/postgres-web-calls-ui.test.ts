@@ -272,6 +272,11 @@ const seen = async (one: Someone, name: string): Promise<void> => {
   });
 };
 
+const shownOf = async (all: Locator): Promise<boolean[]> => {
+  const each = await all.all();
+  return await Promise.all(each.map(async (one) => await one.isVisible()));
+};
+
 const ready =
   builtServerReady &&
   (process.env.GITHUB_ACTIONS === "true" ||
@@ -500,6 +505,21 @@ describe.skipIf(!ready)("calls on the page", () => {
     await bia.tab.getByText(topic).waitFor({ state: "attached" });
     await shot(bia, "13-channel-narrow");
     await expect(widthOf(name)).resolves.toBeGreaterThan(70);
+    // Where there is no such button, as on a server without calls, the header is
+    // what it always was.
+    const beside = bia.tab.locator(
+      ".topbar__title > :is(.topbar__topic, button.tag)"
+    );
+    const start = button(bia, "Reunião");
+    await expect(beside.count()).resolves.toBe(2);
+    await expect(shownOf(beside)).resolves.toStrictEqual([false, false]);
+    await start.evaluate((one) => {
+      one.classList.remove("topbar__call");
+    });
+    await expect(shownOf(beside)).resolves.toStrictEqual([true, true]);
+    await start.evaluate((one) => {
+      one.classList.add("topbar__call");
+    });
     // In the call, and never in its media.
     const { entry, id: callId } = await ask<EnteredCall>(ana, "startCall", {
       conversationId: id,
@@ -509,6 +529,20 @@ describe.skipIf(!ready)("calls on the page", () => {
     const waited = seat(bia, "Ana Prado");
     await waited.getByText("Sem conexão").waitFor();
     await shot(bia, "14-seats-narrow");
+    // The menu's button is over the call now, and leaves its header the room for
+    // the whole name.
+    await expect(
+      name.evaluate((h1) => h1.scrollWidth - h1.clientWidth)
+    ).resolves.toBeLessThanOrEqual(0);
+    await expect(
+      bia.tab.locator(".conversation .topbar").evaluate((bar) => {
+        const actions = bar.querySelector(".topbar__actions");
+        const edge = actions?.getBoundingClientRect().left ?? 0;
+        return [...bar.querySelectorAll(".topbar__title > *")].every(
+          (one) => one.getBoundingClientRect().right <= edge
+        );
+      })
+    ).resolves.toBeTruthy();
     // The whole name, over what is wrong.
     await expect(
       waited

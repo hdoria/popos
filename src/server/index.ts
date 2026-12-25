@@ -91,7 +91,7 @@ import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
-import { invitePage, joinFields, joinRequest, noAccessPage, signinOf, unauthorizedText } from './people'
+import { invitePage, joinFields, joinRequest, noAccessPage, roleLine, signinOf, unauthorizedText } from './people'
 import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
@@ -515,14 +515,20 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 
 // The invite's page, in the language asked (?lang=, the page's own switch) or the browser's, and nothing about
 // the team for a code that lets no one in now (counted as a guess: opening the page never spends a code).
-// An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows.
+// An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows,
+// with what they come in as in the language it asked for.
 async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
   const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
   await seePeople()
   const info = await inviteInfo(code)
   if (!info.role) doors.fail('join', ip)
-  if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
-  const pick = pageLang(req, url.searchParams.get('lang'))
+  const picked = url.searchParams.get('lang')
+  if (wantsJson(req)) {
+    // Only for an app that says its language: an older one would show another's words.
+    const joinsAs = info.role && isLang(picked) ? inLang(picked, () => roleLine(info, brand.page.name)) : undefined
+    return json(res, 200, { owner: ownerName, ...info, ...(joinsAs === undefined ? {} : { joinsAs }) })
+  }
+  const pick = pageLang(req, picked)
   const byCompany = await companyOffered()
   htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName, brand: brand.page, appLink: inviteLink(publicUrl, code), company: byCompany })), info.role ? 200 : 410)
 }

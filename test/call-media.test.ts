@@ -6,6 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaNews } from "../src/renderer/src/call-media";
 import { latch } from "./helpers/latch";
 
+// What arrives of the connection itself, more at each look: LiveKit reports on
+// every microphone, even one that sends nothing.
+let line = (): number | null => performance.now();
+// The same of what this page sends by, when it is another connection.
+let ownLine: typeof line | undefined;
+const ownReport = async (): Promise<Map<string, object>> =>
+  await Promise.resolve(
+    new Map([["b", { bytesReceived: (ownLine ?? line)(), type: "transport" }]])
+  );
+
 class Track {
   isMuted = false;
   stopped = false;
@@ -19,6 +29,7 @@ class Track {
       this.stopped = true;
     },
   };
+  readonly getRTCStatsReport = ownReport;
   async mute(): Promise<void> {
     await Promise.resolve();
     this.isMuted = true;
@@ -52,9 +63,6 @@ let unmuting: Promise<void> = Promise.resolve();
 let saysItLeft = true;
 // The browser, while it counts what arrived.
 let counting: Promise<void> = Promise.resolve();
-// What arrives of the connection itself, more at each look: LiveKit reports on
-// every microphone, even one that sends nothing.
-let line = (): number | null => performance.now();
 // The others in the call, and what the browser says arrived of each one's sound.
 const others = new Map<string, object>();
 const other = (id: string, bytes: () => number | null) => {
@@ -86,6 +94,15 @@ const other = (id: string, bytes: () => number | null) => {
   };
   others.set(id, one);
   return one;
+};
+// LiveKit says that the microphone is on, and nothing of it ever got here.
+const unarrived = (id: string): void => {
+  others.set(id, {
+    getTrackPublication: vi.fn<() => undefined>(),
+    identity: `u:${id}`,
+    isMicrophoneEnabled: true,
+    isSpeaking: false,
+  });
 };
 
 // oxlint-disable-next-line vitest/prefer-import-in-mock -- its types would ask for the whole client
@@ -358,6 +375,39 @@ describe("the devices of a call", () => {
     }
   });
 
+  it.each([
+    ["who left", "leave"],
+    ["who has it on again", "unmute"],
+  ])("says nothing of a microphone that went off to %s", async (_, then) => {
+    const looked = latch();
+    vi.stubGlobal("window", { isSecureContext: true });
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        enumerateDevices: async () => {
+          await looked.opened;
+          return [];
+        },
+      },
+    });
+    try {
+      const media = await come();
+      await media.turn("microphone", true);
+      await made[0]?.mute();
+      if (then === "leave") {
+        media.leave();
+      } else {
+        await media.turn("microphone", true);
+      }
+      looked.open();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
+      expect(dropped).toStrictEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says that a device worked and didn't reach the call, and lets go of it", async () => {
     publishing = async () => {
       await Promise.reject(new Error("engine not connected"));
@@ -388,6 +438,7 @@ describe("the sound of the others in a call", () => {
     others.clear();
     counting = Promise.resolve();
     line = () => performance.now();
+    ownLine = undefined;
     vi.useFakeTimers();
   });
   afterEach(() => {
@@ -458,7 +509,8 @@ describe("the sound of the others in a call", () => {
     await looks(1);
     bytes = 90;
     await looks(1);
-    line = () => 5;
+    const stopped = performance.now() + 1;
+    line = () => stopped;
     await looks(10);
     expect(news?.line).toBe("on");
     expect(unheard()).toBeFalsy();
@@ -468,6 +520,73 @@ describe("the sound of the others in a call", () => {
     await looks(1);
     expect(unheard()).toBeFalsy();
     await looks(1);
+    expect(unheard()).toBeTruthy();
+  });
+
+  // LiveKit says who came and who turned the microphone on while the media is
+  // dead: what is new comes by nothing, and has nothing to compare with.
+  it("blames nobody who came, or turned the microphone on, with the media dead", async () => {
+    other("ana", () => 90);
+    media = await come();
+    await looks(1);
+    line = () => 5;
+    await looks(1);
+    // LiveKit's word came, and the sound has no way to.
+    unarrived("bia");
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+    expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+    line = () => performance.now();
+    await looks(3);
+    expect(news?.seats.get("bia")?.unheard).toBeTruthy();
+  });
+
+  it("knows its own dead line by whoever is muted, or by what it sends", async () => {
+    const ana = other("ana", () => 90);
+    ana.isMicrophoneEnabled = false;
+    media = await come();
+    line = () => 5;
+    await looks(2);
+    unarrived("bia");
+    await looks(10);
+    expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+    // Alone until now, with a microphone of its own.
+    others.delete("ana");
+    await media.turn("microphone", true);
+    await looks(10);
+    expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+    line = () => performance.now();
+    await looks(4);
+    expect(news?.seats.get("bia")?.unheard).toBeTruthy();
+  });
+
+  it("takes no sign from what it sends by while everyone it hears stands still", async () => {
+    const ana = other("ana", () => 90);
+    ana.isMicrophoneEnabled = false;
+    media = await come();
+    await media.turn("microphone", true);
+    line = () => 5;
+    // Another connection, and that one lives.
+    ownLine = () => performance.now();
+    await looks(2);
+    unarrived("bia");
+    await looks(10);
+    expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+  });
+
+  it("takes no count that falls for a sign of life", async () => {
+    let left = 1_000_000;
+    other("ana", () => 90);
+    line = () => {
+      left -= 1000;
+      return left;
+    };
+    media = await come();
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+    // The count goes on from where it fell to.
+    line = () => performance.now();
+    await looks(4);
     expect(unheard()).toBeTruthy();
   });
 
@@ -569,12 +688,7 @@ describe("the sound of the others in a call", () => {
   });
 
   it("says so of a microphone that never got here at all", async () => {
-    others.set("ana", {
-      getTrackPublication: vi.fn<() => undefined>(),
-      identity: "u:ana",
-      isMicrophoneEnabled: true,
-      isSpeaking: false,
-    });
+    unarrived("ana");
     media = await come();
     await looks(4);
     expect(unheard()).toBeTruthy();
