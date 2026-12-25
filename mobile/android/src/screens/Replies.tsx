@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Route } from '../app/Nav';
-import { Refusal, useStore, type Store } from '../app/Store';
+import { Refusal, useLive, useStore, type Store } from '../app/Store';
 import type { AgentReply } from '../core/Replies';
 import { AgentFace } from '../ui/Components';
 import { Field, Icon, Icons, PillButton, WorkingDots } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, useTheme } from '../ui/Theme';
+import { TalkText } from './TalkText';
 
 // The replies this person asked for (Replies.swift): what is being written, with Stop, at the end of
 // the messages; what failed, was stopped or was cut short, with another go, over the field. Which of
@@ -33,6 +34,14 @@ function endedText(store: Store, reply: AgentReply): string {
   return reply.choosing ? t('Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.') : t('%@ não conseguiu responder.', nameOf(store, reply));
 }
 
+/** The words so far: only this redraws as they arrive. */
+function Words({ reply }: { reply: AgentReply }) {
+  const store = useStore();
+  const T = useTheme();
+  const text = useLive(store.live(reply));
+  return text.trim().length > 0 ? <TalkText text={text} size={16} boxes={T.panel} /> : null;
+}
+
 /** What is waiting or being written, each with its Stop. */
 export function GoingReplies({ conversationId, threadRootId }: { conversationId: string; threadRootId: string | null }) {
   const store = useStore();
@@ -56,6 +65,8 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
             <WorkingDots />
             <Text style={[body(15), { color: T.text2, flexShrink: 1 }]}>{goingText(store, reply)}</Text>
           </View>
+          {/* In a channel, an answer that goes to a thread is read there. */}
+          {inChannel && threadId != null ? null : <Words reply={reply} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             <PillButton title={t('Parar')} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
             {inChannel && threadId != null ? (

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
-import { Route } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
-import { at, deepEqual, obj, plain, randomUUID, type Agent, type JSON, type Message } from '../core/Models';
+import { at, deepEqual, obj, plain, randomUUID, type Agent, type JSON } from '../core/Models';
 import { Org } from '../core/Org';
 import { avatars } from '../generated/avatar';
 import { AvatarArt, LiveAvatar } from '../ui/Avatars';
-import { Icon, Icons, Pill, SoftButton, type IconName } from '../ui/Design';
+import { Icon, Icons } from '../ui/Design';
 import { L10n, t } from '../ui/L10n';
 import { Confirm, Notice, Sheet } from '../ui/Scaffolds';
 import { Theme, alpha, body, useTheme, type Color } from '../ui/Theme';
@@ -529,104 +528,5 @@ function CharacterTile({ def, color, selected, onClick }: { def: JSON | null; co
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(11), { color: T.text2 }]}>{name}</Text>
     </Pressable>
-  );
-}
-
-/** An agent the Tuca proposes, as a card in its conversation: create it, or let it go. (DraftCard) */
-export function DraftCard({ message }: { message: Message }) {
-  const store = useStore();
-  const T = useTheme();
-  const haptics = rememberHaptics();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const draft = message.run?.agentDraft ?? null;
-  if (draft == null) return null;
-  const created = draft.agentId != null ? store.agent(draft.agentId) : null;
-  const replaced = store.timeline(message.conversationId).some((m) => m.at > message.at && m.run?.agentDraft != null);
-  const access = Object.entries(draft.grants)
-    .filter(([, level]) => level !== 'none')
-    .map(([id, level]) => `${store.connectors.find((c) => c.id === id)?.name ?? t('conector')} (${level === 'read_write' ? t('leitura e escrita') : t('leitura')})`)
-    .join(', ');
-
-  const create = () => {
-    setBusy(true);
-    store.launch(async () => {
-      try {
-        const c = await store.createFromDraft(message.id);
-        if (c != null) {
-          haptics.success();
-          const task = draft.task;
-          if (task != null && task.length > 0) await store.send(task, c);
-          store.go(Route.Chat(c));
-        }
-      } catch (e) {
-        if (!(e instanceof Refusal)) throw e;
-        setError(e.why);
-      }
-      setBusy(false);
-    });
-  };
-
-  const effortWord = Models.efforts.find(([id]) => id === draft.effort)?.[1] ?? draft.effort;
-  const reason = draft.reason;
-  const task = draft.task;
-  return (
-    <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 20, borderWidth: 1.5, borderColor: alpha(T.accent, 0.5), padding: 14.5 /* 16 less the border */, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <SimpleFace tint={Theme.agent(draft.color)} side={44} corner={13} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={[body(17, 'semibold'), { color: T.text }]}>{draft.name}</Text>
-          <Text style={[body(15), { color: T.text2 }]}>{draft.role.length === 0 ? t('Agente') : draft.role}</Text>
-        </View>
-        <Pill text={t('proposta da Tuca')} color={T.accent} />
-      </View>
-      <Pressable onPress={() => setOpen(!open)}>
-        <Text numberOfLines={open ? undefined : 4} ellipsizeMode="tail" style={[body(16), { color: T.text }]}>{draft.instructions}</Text>
-      </Pressable>
-      <View style={{ gap: 5 }}>
-        <DraftLine icon={Icons.AutoAwesome} text={`${Models.label(draft.modelId)} · ${effortWord}`} />
-        <DraftLine icon={Icons.Language} text={draft.web ? t('Web ligada') : t('Sem web')} />
-        <DraftLine icon={Icons.Extension} text={access.length === 0 ? t('Sem conectores') : access} />
-      </View>
-      {reason != null && reason.length > 0 ? <Text style={[body(12), { color: T.text3 }]}>{reason}</Text> : null}
-      {task != null && task.length > 0 ? <Text style={[body(12), { color: T.text3 }]}>{t('Primeira tarefa: “%@”', task)}</Text> : null}
-      {error != null ? <Text style={[body(12), { color: T.danger }]}>{error}</Text> : null}
-      {draft.state === 'created' ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ flex: 1, alignItems: 'flex-start' }}>
-            <Pill text={created != null ? t('%@ entrou no time', created.name) : t('criado')} color={T.good} />
-          </View>
-          {created != null ? (
-            <Pressable
-              onPress={() => store.launch(async () => { const c = await store.dm(created); if (c != null) store.go(Route.Chat(c)); })}
-              accessibilityRole="button"
-              style={{ borderRadius: 999, overflow: 'hidden', padding: 8 }}
-            >
-              <Text style={[body(15, 'semibold'), { color: T.actionText }]}>{t('Abrir conversa')}</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : draft.state === 'dismissed' ? (
-        <View style={{ flexDirection: 'row' }}><Pill text={t('descartado')} /></View>
-      ) : replaced ? (
-        <Text style={[body(12), { color: T.text3 }]}>{t('Trocada por uma proposta mais nova.')}</Text>
-      ) : (
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <SoftButton title={t('Descartar')} style={{ flex: 1 }} enabled={!busy} onClick={() => store.launch(() => store.dismissDraft(message.id))} />
-          <SoftButton title={t('Criar %@', draft.name)} style={{ flex: 1 }} color={T.action} text="#ffffff" enabled={!busy} onClick={create} />
-        </View>
-      )}
-    </View>
-  );
-}
-
-function DraftLine({ icon, text }: { icon: IconName; text: string }) {
-  const T = useTheme();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      <Icon name={icon} size={14} color={T.text2} />
-      <Text style={[body(12), { color: T.text2, flexShrink: 1 }]}>{text}</Text>
-    </View>
   );
 }

@@ -266,7 +266,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
   if (autonomy) {
     return <AutonomyScreen agentId={a.id} onBack={() => setAutonomy(false)} />;
   }
-  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.run?.status === 'done' && m.text.length)
+  const latest = Array.from(store.messages.values()).filter(m => Author.agentId(m.author) === a.id && m.isAnswer)
     .sort((u,v) => v.at - u.at)[0];
   const editLabel = t('Editar %@', a.name);
   return (
@@ -387,7 +387,7 @@ function AgentMonth({ store, a }: { store: Store; a: Agent }) {
   const now = new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   let replies = 0;
-  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.run != null && m.at >= start) replies++;
+  for (const m of store.messages.values()) if (Author.agentId(m.author) === a.id && m.isAnswer && m.at >= start) replies++;
   const share = a.limit > 0 ? Math.min(a.used / a.limit, 1.0) : 0.0;
   const panel: ViewStyle = { flex: 1, backgroundColor: T.panel, borderRadius: 20, padding: 14 };
   return (

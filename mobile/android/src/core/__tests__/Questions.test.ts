@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { Inbox, Message, parseJSON } from '../Models'
+import { Inbox, parseJSON } from '../Models'
 import { Answer, AnswerDraft, Decision, DecisionOption, Decisions } from '../Questions'
 import { encodeJSON } from '../Models'
 
@@ -17,43 +17,15 @@ describe('QuestionsTests', () => {
   })
   const note = new Decision({ question: 'Algo mais?', kind: 'text' })
 
-  const message = (run: string) =>
-    Message.decode(parseJSON(`{"id":"m1","conversationId":"c1","author":{"kind":"agent","id":"a1"},"text":"Pronto.","at":1,"run":${run}}`))
-
-  test('reads the decisions, the answers saved so far and whether it was answered in text', () => {
-    const m = message(
-      `{"status":"waiting_input","question":"1. Aprova publicar a divisão? (Aprovar divisão | Revisar divisão)",
-         "questions":[{"question":"Aprova publicar a divisão?","kind":"single","options":[{"label":"Aprovar divisão"},{"label":"Revisar divisão","description":"Volto pra ajustar"}]},
-                      {"question":"Onde publicar?","kind":"multiple","options":[{"label":"Blog"},{"label":"LinkedIn"},{"label":"X"}]},
-                      {"question":"Algo mais?","kind":"text"}],
-         "answers":[{"chosen":[0]},null,{"text":"não"}],"answeredInText":true,"askedTo":"p2"}`,
-    )
-    const run = m.run!
-    expect(run.questions).toEqual([split, channels, note])
-    expect(run.answers).toEqual([new Answer({ chosen: [0] }), null, new Answer({ text: 'não' })])
-    expect(run.answeredInText).toBe(true)
-    expect(run.askedTo).toBe('p2')
-    expect(Decisions.of(run)).toEqual(run.questions)
-  })
-
-  test('a message from before decisions reads as one text decision, and one without a question has none', () => {
-    const old = message('{"status":"waiting_input","question":"Qual o prazo?"}').run!
-    expect(old.questions.length === 0 && old.answers === null && !old.answeredInText).toBe(true)
-    expect(Decisions.of(old)).toEqual([new Decision({ question: 'Qual o prazo?', kind: 'text' })])
-    expect(Decisions.of(message('{"status":"done"}').run).length).toBe(0)
-    expect(Decisions.of(null).length).toBe(0)
-  })
-
   test("reads leniently what it doesn't expect", () => {
-    const run = message(
-      `{"status":"waiting_input","questions":[{"question":"Qual?","kind":"weird","options":[{"label":"A"}]},{"question":"Sem opções","kind":"single"},{"question":"Escreva","kind":"text","options":[{"label":"ignored"}]}],
-         "answers":[{"chosen":["x"]},42,{"skipped":true}]}`,
-    ).run!
-    expect(run.questions[0].kind).toBe('text') // an unknown kind: a text, its options dropped
-    expect(run.questions[0].isText && run.questions[0].options === null).toBe(true)
-    expect(run.questions[1].isText).toBe(true) // a choice without options can only be written
-    expect(run.questions[2].options).toBeNull()
-    expect(run.answers).toEqual([new Answer(), null, new Answer({ skipped: true })])
+    const [weird, bare, written] = Decision.list(
+      parseJSON('[{"question":"Qual?","kind":"weird","options":[{"label":"A"}]},{"question":"Sem opções","kind":"single"},{"question":"Escreva","kind":"text","options":[{"label":"ignored"}]}]'),
+    )
+    expect(weird.kind).toBe('text') // an unknown kind: a text, its options dropped
+    expect(weird.isText && weird.options === null).toBe(true)
+    expect(bare.isText).toBe(true) // a choice without options can only be written
+    expect(written.options).toBeNull()
+    expect(Answer.slots(parseJSON('[{"chosen":["x"]},42,{"skipped":true}]'))).toEqual([new Answer(), null, new Answer({ skipped: true })])
   })
 
   test("the inbox's question carries its decisions and answers", () => {

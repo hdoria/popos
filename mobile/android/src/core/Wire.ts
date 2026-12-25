@@ -135,8 +135,6 @@ export const Incoming = {
 /** The core's events the app follows (src/shared/rpc.ts CoreEvent); the rest come as `other`. */
 export type Event =
   | { readonly kind: 'message'; readonly message: MessageModel }
-  /** Appended to a reply while it's being written. */
-  | { readonly kind: 'delta'; readonly id: string; readonly text: string }
   | { readonly kind: 'agent'; readonly agent: AgentModel }
   | { readonly kind: 'conversation'; readonly conversation: ConversationModel }
   | { readonly kind: 'conversationRemoved'; readonly id: string }
@@ -163,6 +161,8 @@ export type Event =
   | { readonly kind: 'asks'; readonly asks: Ask[] }
   /** The replies this person asked for in a conversation, all of them again. */
   | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
+  /** All the words so far of a reply being written, in place of the ones before. */
+  | { readonly kind: 'agentDraft'; readonly conversationId: string; readonly replyId: string; readonly draft: string }
   | { readonly kind: 'agentAccess'; readonly available: boolean }
   | { readonly kind: 'agentsPaused'; readonly paused: boolean }
   | { readonly kind: 'other'; readonly type: string }
@@ -192,8 +192,6 @@ export const Event = {
         const message = field('message', MessageModel)
         return message === null ? null : { kind: 'message', message }
       }
-      case 'delta':
-        return { kind: 'delta', id: id(), text: plain(at(o, 'text')) ?? '' }
       case 'agent': {
         const agent = field('agent', AgentModel)
         return agent === null ? null : { kind: 'agent', agent }
@@ -261,6 +259,11 @@ export const Event = {
       case 'agent_replies': {
         const replies = field('replies', AgentReply.list)
         return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
+      }
+      case 'agent_draft': {
+        const [conversationId, replyId, draft] = [at(o, 'conversationId'), at(o, 'replyId'), at(o, 'draft')]
+        if (typeof conversationId !== 'string' || typeof replyId !== 'string' || typeof draft !== 'string') return null
+        return { kind: 'agentDraft', conversationId, replyId, draft }
       }
       case 'agent_access':
         return { kind: 'agentAccess', available: at(obj(at(o, 'access')), 'service') === 'available' }

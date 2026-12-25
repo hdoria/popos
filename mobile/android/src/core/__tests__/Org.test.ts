@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { Agent, type DecodableLike, Message, Run, Snapshot, decodeWith, parseJSON } from '../Models'
+import { Agent, type DecodableLike, Snapshot, decodeWith, parseJSON } from '../Models'
 import { Org } from '../Org'
 import { Incoming } from '../Wire'
 
@@ -142,11 +142,6 @@ describe('OrgTests', () => {
     expect(agent.sectorName).toBe('Dados')
     expect(agent.sectorDoes).toBe('Relatórios')
     expect(agent.raw['reportsTo']).toBe('lia')
-    const m = decode('{"id":"m","conversationId":"dm","author":{"kind":"agent","id":"lia"},"text":"Pedi.","at":1,"run":{"status":"done","steps":[],"delegations":[{"id":"d1","to":"theo","conversationId":"dados","rootId":"r1"}]}}', Message)
-    expect(m.run?.asks[0]?.rootId).toBe('r1')
-    expect(m.run?.ask).toBeNull()
-    const back = decode('{"id":"m2","conversationId":"dm","author":{"kind":"agent","id":"theo"},"text":"Sobre o pedido em #dados:\\n\\nFeito.","at":2,"run":{"status":"done","steps":[],"delegation":{"id":"d1","to":"theo","conversationId":"dados","rootId":"r1","back":"result"}}}', Message)
-    expect(back.run?.ask?.back).toBe('result')
     const event = '{"event":{"type":"delegations","delegations":[{"id":"d1","from":"lia","to":"theo","conversationId":"dados","rootId":"r1","text":"veja a conversão","state":"open","createdAt":5,"asking":"m9"}]}}'
     const parsed = Incoming.parse('message', event)
     const list = parsed?.kind === 'event' && parsed.event.kind === 'asks' ? parsed.event.asks : null
@@ -157,9 +152,7 @@ describe('OrgTests', () => {
     expect(list[0].from).toBe('lia')
     const old = decode('{}', Snapshot)
     expect(old.asks.length).toBe(0)
-    // An older server: an agent with no one above it, a reply that handed nothing.
+    // An older server: an agent with no one above it.
     expect(decode('{"id":"a","name":"Theo"}', Agent).reportsTo).toBeNull()
-    const r = decode('{"status":"done","steps":[]}', Run)
-    expect(r.ask === null && r.asks.length === 0).toBe(true)
   })
 })

@@ -213,7 +213,7 @@ function SearchField({
 /** Who's writing in a channel: "Lia", or "Lia e mais 2". */
 function writer(store: Store, c: Conversation): string | null {
   if (!c.isChannel) return store.agent(c.name)?.name ?? null;
-  const busy = c.members.filter((id) => store.isWorking(id)).map((id) => store.agent(id)?.name).filter((n): n is string => n != null);
+  const busy = store.workingIn(c.id).map((id) => store.agent(id)?.name).filter((n): n is string => n != null);
   return busy.length > 1 ? t('%@ e mais %lld', busy[0], busy.length - 1) : (busy[0] ?? null);
 }
 
@@ -221,12 +221,12 @@ function ChatRow({ store, c, open }: { store: Store; c: Conversation; open: () =
   const T = useTheme();
   const last = store.last(c.id);
   const author = last != null ? store.agent(Author.agentId(last.author)) : null;
-  const busy = c.isChannel ? c.members.some((id) => store.isWorking(id)) : store.isWorking(c.name);
-  const run = store.working.find((m) => m.conversationId === c.id)?.run ?? null;
+  const work = store.working.find((w) => w.conversationId === c.id);
+  const busy = work !== undefined;
   const unreadLabel = t('%lld novas', c.unread);
   let line: ReactNode;
-  if (busy) {
-    const word = Activity.word(run);
+  if (work !== undefined) {
+    const word = Activity.word(work);
     const who = c.isChannel ? writer(store, c) : null;
     line = (
       <Text numberOfLines={1} ellipsizeMode="tail" style={[body(15, 'semibold'), { color: T.actionText, flex: 1 }]}>
@@ -294,7 +294,7 @@ function preview(store: Store, m: Message | null, author: Agent | null, ink: str
   const personId = Author.personId(m.author);
   const who = store.isMine(m.author) ? t('Você') : personId != null ? store.name(personId) : inChannel ? (author?.name ?? null) : null;
   const text = m.text.replace(/[*_`#>]/g, '').replace(/\n/g, ' ').trim();
-  const shown = text.length === 0 ? (m.run?.isWorking === true ? t('trabalhando…') : '…') : text;
+  const shown = text.length === 0 ? '…' : text;
   if (who == null) return shown;
   return (
     <>

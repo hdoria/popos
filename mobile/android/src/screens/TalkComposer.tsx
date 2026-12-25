@@ -7,7 +7,6 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { stopReading } from '../app/ReadAloud';
 import { Attach } from '../core/Attach';
-import { Author } from '../core/Models';
 import { useTabShown } from '../app/Nav';
 import { Refusal, useStore } from '../app/Store';
 import { AgentFace, PersonFace } from '../ui/Components';
@@ -173,11 +172,11 @@ export function Composer({ conversationId, thread }: { conversationId: string; t
     store.keepDraft('',conversationId,thread);
   };
 
-  // The conversation's last word, when it's an agent's finished reply nobody kept yet.
+  // The conversation's last word, when it's an agent's answer nobody kept yet.
   let keepable = null;
   if (thread == null && text.length === 0 && images.length === 0 && docs.length === 0) {
     const m = store.last(conversationId);
-    if (m != null && Author.agentId(m.author) != null && m.run?.status === 'done' && m.text.length > 0 && !kept.has(m.id)) keepable = m;
+    if (m?.isAnswer === true && !kept.has(m.id)) keepable = m;
   }
 
   // What's typed after the last @, while it's being typed.

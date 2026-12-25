@@ -12,7 +12,6 @@ import {
   WaitingDocument,
   Artifact,
   Ask,
-  AskRef,
   Author,
   BrowserView,
   ComputerInfo,
@@ -43,7 +42,7 @@ import {
   str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
-import { AgentReply, ReplyBook } from '../core/Replies'
+import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -58,7 +57,7 @@ export class Refusal extends Error {
   }
 }
 
-/** One message's text while it streams in: a row that shows it follows this, and nothing else redraws. */
+/** One reply's words while it is written: the row that shows them follows this, and nothing else redraws. */
 export class LiveText {
   private _text: string
   private listeners = new Set<() => void>()
@@ -80,7 +79,7 @@ export class LiveText {
   getText = (): string => this._text
 }
 
-/** The current text of a streaming message (only this component redraws as words arrive). */
+/** The words so far of a reply being written (only this component redraws as they arrive). */
 export function useLive(live: LiveText): string {
   return useSyncExternalStore(live.subscribe, live.getText)
 }
@@ -106,7 +105,7 @@ function isCancel(e: unknown): boolean {
  * Everything the screens show comes from here, and every action goes through here. (Store.swift)
  *
  * Observable: `useStore()` re-renders a component when anything here changes, as Compose state
- * does; a reply streaming in word by word changes only its own LiveText (`useLive`).
+ * does; the words of a reply being written change only its own LiveText (`useLive`).
  */
 export class Store {
   static readonly Phase = { Connecting: 'connecting', Live: 'live', Offline: 'offline', SignedOut: 'signedOut' } as const
@@ -249,22 +248,19 @@ export class Store {
   /** Conversations whose whole history is here (the snapshot brings only the latest). */
   private cursors = new Map<string, number>()
   get wholeHistory(): ReadonlySet<string> { return this.s.wholeHistory }
-  /** Bumped when messages change (not while one streams: that's its LiveText). */
+  /** Bumped when messages change (not while a reply is written: that's its LiveText). */
   get revision(): number { return this.s.revision }
   private bumpRevision(): void { this.set('revision', this.s.revision + 1) }
 
-  // The messages, read only through `revision`: a reply streaming in word by word changes its own
+  // The messages, read only through `revision`: a reply being written changes its own
   // LiveText, not every screen that lists messages; the other changes come together at most ten
   // times a second (bump). The screens stay still while agents write.
   private index = new MessageIndex()
   private get stored(): ReadonlyMap<string, Message> { return this.index.messages }
   get messages(): ReadonlyMap<string, Message> { return this.stored }
-  private lives = new Map<string, LiveText>()
-  private pendingText = new Map<string, string>()
-  private flushing = false
+  private lives = new Map<string, { readonly conversationId: string; readonly words: LiveText }>()
   private bumping = false
   private lastBump = 0
-  private syncing = false // a snapshot is on its way: text chunks before it are in it
   /** The snapshot on its way, if there is one. */
   private reloading: Promise<void> | null = null
   private loaded = false
@@ -485,7 +481,8 @@ export class Store {
       case 'response':
         break
       case 'synced':
-        this.syncing = false
+        // What comes behind the snapshot is newer than it: it waits for the snapshot to be in place.
+        await this.reloading
         break
     }
   }
@@ -506,8 +503,6 @@ export class Store {
   }
 
   private async takeSnapshot(): Promise<void> {
-    // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
-    this.syncing = true
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
@@ -542,8 +537,6 @@ export class Store {
       this.cursors = bounds
       this.s.wholeHistory = complete
       this.index = new MessageIndex(fresh)
-      this.pendingText.clear()
-      for (const [id, live] of this.lives) live.text = this.stored.get(id)?.text ?? live.text
       this.s.people = snap.people
       this.s.former = snap.former
       this.s.you = snap.you
@@ -551,7 +544,8 @@ export class Store {
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
       this.s.org = snap.org
-      this.replyBook.open(snap.replies)
+      this.replyBook.open(snap.replies, snap.atWork)
+      this.lives.clear()
       this.s.revision++
       this.loaded = true
       this.s.phase = 'live'
@@ -561,7 +555,6 @@ export class Store {
       void this.flushQueue()
       this.registerPush()
     } catch (e) {
-      this.syncing = false
       if (e instanceof Link.Failure.SignedOut) {
         this.phase = 'signedOut'
         return
@@ -575,19 +568,14 @@ export class Store {
     switch (e.kind) {
       case 'message': {
         const m = e.message
-        this.pendingText.delete(m.id)
         this.index.put(m)
-        const live = this.lives.get(m.id)
-        if (live) live.text = m.text
         this.bump()
+        if (this.replyBook.answered(m)) {
+          this.repliesChanged(m.conversationId)
+          void this.loadReplies(m.conversationId)
+        }
         break
       }
-      case 'delta':
-        // Before the snapshot's answer: already in it.
-        if (!this.stored.has(e.id) || this.syncing) return
-        this.pendingText.set(e.id, (this.pendingText.get(e.id) ?? '') + e.text)
-        this.flushText()
-        break
       case 'agent': {
         const before = this.agent(e.agent.id)
         this.agents = upsert(this.agents, e.agent, (x) => x.id)
@@ -606,7 +594,6 @@ export class Store {
         this.replyBook.forget(e.id)
         break
       case 'messagesRemoved':
-        for (const id of e.ids) this.pendingText.delete(id)
         this.index.remove(e.ids)
         this.bump()
         break
@@ -631,7 +618,11 @@ export class Store {
         break
       case 'inbox': this.inbox = e.inbox; break
       case 'asks': this.asks = e.asks; break
-      case 'agentReplies': this.replyBook.heard(e.conversationId, e.replies); this.changed(); break
+      case 'agentReplies': this.replyBook.heard(e.conversationId, e.replies); this.repliesChanged(e.conversationId); break
+      case 'agentDraft':
+        // Only the row that shows the words redraws.
+        if (this.replyBook.wrote(e.conversationId, e.replyId, e.draft)) this.showWords(e.conversationId)
+        break
       case 'agentAccess':
         this.replyBook.available(e.available)
         this.changed()
@@ -679,35 +670,6 @@ export class Store {
   }
   conversation(id: string): Conversation | null { return this.conversations.find((c) => c.id === id) ?? null }
   messageById(id: string): Message | null { return this.stored.get(id) ?? null }
-
-  /** A message's text as it streams in: only the views that show it follow it (`useLive`). */
-  live(m: Message): LiveText {
-    let l = this.lives.get(m.id)
-    if (!l) {
-      l = new LiveText(this.stored.get(m.id)?.text ?? m.text)
-      this.lives.set(m.id, l)
-    }
-    return l
-  }
-
-  /** The words that arrived, onto their messages, about ten times a second. */
-  private flushText(): void {
-    if (this.flushing) return
-    this.flushing = true
-    setTimeout(() => {
-      this.flushing = false
-      const pending = new Map(this.pendingText)
-      this.pendingText.clear()
-      for (const [id, text] of pending) {
-        const m = this.stored.get(id)
-        if (!m) continue
-        const updated = m.copy({ text: m.text + text })
-        this.index.put(updated)
-        const live = this.lives.get(id)
-        if (live) live.text = updated.text
-      }
-    }, 80)
-  }
 
   /** The lists, told that messages changed: at once when it's been a while, else once the burst settles. */
   private bump(): void {
@@ -766,27 +728,22 @@ export class Store {
     return (this.inbox?.questions ?? []).filter((q) => q.state === 'open').sort((a, b) => b.createdAt - a.createdAt)
   }
 
-  /** On an older server: replies waiting for an answer of mine. */
-  get questions(): Message[] {
-    if (this.inbox !== null) return []
-    return [...this.stored.values()].filter((m) => m.run?.status === 'waiting_input').sort((a, b) => b.at - a.at)
-  }
-
   /** Documents waiting for this person's yes (servers from 0.2.49), oldest first: the longest waiting. */
   get waitingDocuments(): WaitingDocument[] {
     return [...(this.inbox?.documents ?? [])].sort((a, b) => a.updatedAt - b.updatedAt)
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.questions.length + this.waitingDocuments.length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length }
 
-  get working(): Message[] {
-    return this.index.working
+  /** Who is at work on what this person asked. Without the line, nobody knows. */
+  get working(): AtWork[] {
+    return this.phase === 'live' ? this.replyBook.working : []
   }
 
-  /** What the team finished lately, newest first. */
-  finished(limit: number): Message[] {
-    return [...this.stored.values()].filter((m) => m.run?.status === 'done' && m.text.length > 0).sort((a, b) => b.at - a.at).slice(0, limit)
+  /** The agents at work in a conversation, each one once. */
+  workingIn(conversationId: string): string[] {
+    return [...new Set(this.working.filter((w) => w.conversationId === conversationId).map((w) => w.agentId))]
   }
 
   get upcomingRoutines(): Routine[] {
@@ -794,7 +751,7 @@ export class Store {
   }
 
   isWorking(agentId: string): boolean {
-    return this.index.isWorking(agentId)
+    return this.working.some((w) => w.agentId === agentId)
   }
 
   // MARK: actions
@@ -862,12 +819,31 @@ export class Store {
     return this.phase === 'live' ? this.replyBook.attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true) : []
   }
 
+  /** The words of a reply being written: only the views that show them follow them (`useLive`). */
+  live(reply: AgentReply): LiveText {
+    let l = this.lives.get(reply.id)
+    if (!l) {
+      l = { conversationId: reply.conversationId, words: new LiveText(this.replyBook.words(reply.conversationId, reply.id)) }
+      this.lives.set(reply.id, l)
+    }
+    return l.words
+  }
+
+  private showWords(conversationId: string): void {
+    for (const [id, l] of this.lives) if (l.conversationId === conversationId) l.words.text = this.replyBook.words(conversationId, id)
+  }
+
+  private repliesChanged(conversationId: string): void {
+    this.showWords(conversationId)
+    this.changed()
+  }
+
   private async loadReplies(conversationId: string): Promise<void> {
     if (this.phase !== 'live' || !this.replyBook.answers) return
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
-      if (this.replyBook.read(conversationId, since, list)) this.changed()
+      if (this.replyBook.read(conversationId, since, list)) this.repliesChanged(conversationId)
     } catch { /* The news of each reply still comes down the stream. */ }
   }
 
@@ -1078,17 +1054,18 @@ export class Store {
     return c.isChannel ? `#${c.name}` : t('DM')
   }
   /** Opens a request where it lives: its thread in a channel, or the direct conversation it is in. */
-  open(ref: AskRef | Ask): void { this.openAt(ref.conversationId, ref.workThread) }
+  open(ref: Ask): void { this.openAt(ref.conversationId, ref.workThread) }
+  /** Opens where an agent is at work. */
+  openWork(w: AtWork): void {
+    if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)
+    else this.go(Route.Chat(w.conversationId))
+  }
   private openAt(conversationId: string, root: string): void {
     const c = this.conversation(conversationId)
     if (!c) return
     this.go(c.isChannel ? Route.Thread(conversationId, root) : Route.Chat(conversationId))
   }
   async archiveAgent(id: string, archived: boolean): Promise<void> { await this.request('archiveAgent', { id, archived }) }
-  async createFromDraft(messageId: string): Promise<string | null> {
-    return plain(obj(await this.request('createFromDraft', { messageId }))?.conversationId) ?? null
-  }
-  dismissDraft(messageId: string): Promise<void> { return this.act('settleDraft', { messageId }, t('Não consegui descartar.')) }
   /** The Tuca's conversation: where agents get made by talking. */
   async tuca(): Promise<string | null> { return plain(obj(await this.request('ensureTuca'))?.conversationId) ?? null }
 
