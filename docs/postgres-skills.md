@@ -12,7 +12,7 @@ Every change to an existing recipe requires the revision the editor saw in `expe
 
 ## Agent access
 
-An agent can request an assigned recipe while answering a person. A routine or a retry cannot use it. For a channel, the server checks all current readers, including offline members. A recipe limited to selected agents can be used in that channel only when all readers can see the responding agent.
+An agent can request an assigned recipe while answering a person or running a [routine](postgres-routines.md#what-a-run-looks-up). A retry cannot use it. For a channel, the server checks all current readers, including offline members. A recipe limited to selected agents can be used in that channel only when all readers can see the responding agent.
 
 - `list_skills` looks for names and descriptions. An empty query lists up to 16 active matches, with descriptions up to 240 characters.
 - `read_skill` accepts an exact normalized name. The result carries the first 12,000 characters and whether the recipe continues. The service can receive the full text of a short recipe.

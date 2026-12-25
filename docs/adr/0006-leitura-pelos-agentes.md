@@ -10,6 +10,8 @@ A instalação começa com a leitura da wiki desligada para os agentes. O respon
 
 Uma autorização do agente também exige que a pessoa veja a pasta. Em um canal o servidor verifica todos os leitores da resposta, inclusive quem não está conectado. Um canal sem leitores não autoriza nenhuma consulta. Uma pasta pessoal só entra em uma conversa privada da própria pessoa com o agente e exige consentimento para aquele pedido.
 
+**Rotinas, desde 25/12/2026.** Uma rotina consulta sozinha as mesmas fontes, pelas mesmas regras, sem pasta pessoal, nota nem memória. Uma rotina de canal tem duas pessoas: quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. O que ela lê precisa estar ao alcance das duas, senão alguém escreveria um pedido para ler o que só a outra tem. No canal, quem roda já está entre os leitores. Quem escreveu pode ter saído, e aí a rotina não consulta nada até alguém revisar e salvar de novo. O pedido de uma rotina continua sendo só leitura: ninguém está ali para aprovar uma escrita.
+
 Antes de pesquisar, selecione a versão que o agente pode ler. Quando há um rascunho ou uma revisão pendente, o agente pode usar a última versão oficial. Se não há versão oficial, omita o arquivo. Se a versão autorizada está no histórico, use seu texto e seu resumo para todas as operações. Nunca recupere uma revisão marcada como pessoal no histórico de um documento da equipe.
 
 ## Execução
