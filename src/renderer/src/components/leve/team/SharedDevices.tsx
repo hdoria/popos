@@ -1,9 +1,10 @@
 // "Seus aparelhos": where I am signed in to this Tucano (this computer, a phone, a browser), and "Tirar"
 // for each one that isn't the one I am on: it signs out right then.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Device } from '../../../../../shared/types'
 import { myDevices, removeDevice, toast } from '../../../store'
+import { useReadAgain } from '../../../use-read-again'
 import { message as errorText } from '../../Invite'
 import { Icon } from '../../ui'
 import { useNow } from '../hooks'
@@ -13,15 +14,30 @@ import { Sheet } from './bits'
 // A device by the name it was given; the one an invite's link made has none of its own.
 export const deviceName = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L('ui.leve.team.sharedDevices.browserFromTheInvite') : d.label)
 
-// My devices, read once and again after one is taken out. Null until the first answer.
-export function useDevices(): { devices: Device[] | null; reload: () => void } {
-  const [devices, setDevices] = useState<Device[] | null>(null)
-  const reload = (): void => void myDevices().then(setDevices, () => setDevices((cur) => cur ?? []))
-  useEffect(reload, [])
-  return { devices, reload }
+interface DeviceList {
+  // Undefined until the list is read, which is not the same as empty.
+  devices: Device[] | undefined
+  // Only while the list couldn't be read: asks for it again.
+  retry: (() => void) | undefined
+  // After one is taken out: it leaves the list at once, even if the next read is lost.
+  taken: (id: string) => void
 }
 
-export function SharedDevicesSheet({ devices, reload, onClose }: { devices: Device[]; reload: () => void; onClose: () => void }): ReactNode {
+// My devices, read when the settings open and again after one is taken out.
+export function useDevices(): DeviceList {
+  const { found, retry, said } = useReadAgain(myDevices, null)
+  const [out, setOut] = useState<string[]>([])
+  return {
+    devices: found?.filter((d) => !out.includes(d.id)),
+    retry: said ? retry : undefined,
+    taken: (id) => {
+      setOut((ids) => [...ids, id])
+      retry()
+    }
+  }
+}
+
+export function SharedDevicesSheet({ devices, retry, taken, onClose }: DeviceList & { onClose: () => void }): ReactNode {
   const now = useNow()
   const [busy, setBusy] = useState<string | null>(null)
   const take = (d: Device): void => {
@@ -30,7 +46,7 @@ export function SharedDevicesSheet({ devices, reload, onClose }: { devices: Devi
       () => {
         toast(L('ui.leve.team.sharedDevices.devicenameIsSignedOutOfYour', { deviceName: deviceName(d) }))
         setBusy(null)
-        reload()
+        taken(d.id)
       },
       (e: unknown) => {
         toast(errorText(e))
@@ -40,9 +56,17 @@ export function SharedDevicesSheet({ devices, reload, onClose }: { devices: Devi
   }
   return (
     <Sheet id="lvt-devices" title={L('ui.leve.team.sharedDevices.yourDevices')} lead={L('ui.leve.team.sharedDevices.whereYouAreSignedInADevice')} onClose={onClose}>
-      {devices.length === 0 ? (
-        <p className="lvt-sheet__hint">{L('ui.leve.team.sharedDevices.youAreOnlyOnThisDevice')}</p>
-      ) : (
+      {retry && (
+        <p role="alert" className="lvt-sheet__hint">
+          {L('ui.peopleRoles.couldntLoad')}{' '}
+          <button type="button" className="lv-link" onClick={retry}>
+            {L('ui.peopleRoles.tryAgain')}
+          </button>
+        </p>
+      )}
+      {!devices && !retry && <p role="status" className="lvt-sheet__hint">{L('ui.account.loading')}</p>}
+      {devices?.length === 0 && !retry && <p className="lvt-sheet__hint">{L('ui.leve.team.sharedDevices.youAreOnlyOnThisDevice')}</p>}
+      {devices && devices.length > 0 && (
         <div className="lvt-acc__list">
           {devices.map((d) => (
             <div key={d.id} className="lvt-acc__row">
