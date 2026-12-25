@@ -165,7 +165,7 @@ describe.skipIf(process.env.CALLS_HOST_PROOF !== "1")(
         identity: `u:${who}`,
         kind: "person",
         name: who,
-        publish: { audio: true, screen: false, video: true },
+        publish: { audio: true, screen: true, video: true },
         reopen: false,
         ttlSeconds: 600,
       });

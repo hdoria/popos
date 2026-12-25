@@ -117,14 +117,21 @@ the server kept when the sign-in started. An app from before this link says that
   connected server's page gets the others' addresses, names and pictures. Main takes a name of up to 80 characters and
   an inline image of up to 32,000, never an image's address, tells the other pages at most four times a
   second, and keeps them in memory only. The page never gets
-  the connection page's bridge. Its session grants notifications, clipboard writes, the microphone, full screen and
-  the camera, and nothing else.
+  the connection page's bridge. Its session grants notifications, clipboard writes, the microphone, full screen,
+  the camera and the screen the person picks, and nothing else.
 - The camera goes only to the page itself, in the window's main frame: never to a frame inside it, an agent's page or a
   file in a window of its own (`src/shared/server-media.ts`). The first time, the app asks the person in a dialog of its
   own, with the server's address, whether that server may use it. A yes is kept in `servers.json` until the server is
   forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. A server
   that isn't on screen can't bring the question up. On a Mac the system then asks for the app as a whole, for the
-  microphone too, and a refusal there reaches the page as one (`src/main/server-media.ts`). The page can't ask for the screen.
+  microphone too, and a refusal there reaches the page as one (`src/main/server-media.ts`).
+- The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
+  The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
+  gets what was picked, never the list, a window's title or its picture, and never the computer's sound. On Linux with Wayland
+  the system's own window asks instead. A Mac that doesn't let the app see the screen gets a message with a way to the
+  system's settings, and the app has to open again after it is allowed.
+- Chromium has an older way to capture the screen that brings up no choice, and Electron asks for it in the same words.
+  A page that uses it is closed before it gets anything, and the log says so.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose
   workspace menu is on screen (`server:own`) fills the window, and the window's buttons go in its header. A page that doesn't send `server:face` is from an older
   server, without a way to the connection page of its own, and keeps the bar. The address is
@@ -162,9 +169,10 @@ the server kept when the sign-in started. An app from before this link says that
 - `test/sign-in-return.test.ts` checks the link of a service's sign-in and what the app does with one.
 - `test/postgres-connector-desktop.test.ts` connects a service from the built app, through a browser no one is signed
   in on. It needs a screen, so CI skips it.
-- `test/server-media.test.ts` checks who gets the camera and when the app asks. `test/postgres-calls-desktop.test.ts` has
-  a call between the built app and a browser, over a real LiveKit, with Chromium's fake devices. It needs a screen, so CI
-  skips it.
+- `test/server-media.test.ts` checks who gets the camera and the screen, and when the app asks.
+  `test/postgres-calls-desktop.test.ts` has a call between the built app and a browser, over a real LiveKit, with
+  Chromium's fake devices and a real window shared. It needs a screen that is on and unlocked, and a Mac has to let the
+  program that runs it see the screen. CI skips it.
 - `test/desktop-client.e2e.mjs` drives the built app with Playwright against a stand-in server on `127.0.0.1`, in a
   temporary data folder, with `--use-mock-keychain` so the system's keychain is not touched. It covers start-up without
   a core, pairing and the spent code, the bar, isolation, the sealed key, reconnecting, restart, forgetting, the logs

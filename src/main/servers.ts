@@ -15,11 +15,13 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
-import { mediaGiven } from '../shared/server-media'
+import { mayAskForScreen, mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { finishSignIn } from './finish-sign-in'
 import { askForCamera, giveMedia } from './server-media'
+import { chooseScreen, screenGate } from './server-screen'
+import type { Shown } from './server-screen'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -74,19 +76,26 @@ export interface ServersDeps {
 }
 
 // What a server's page may ask for: notifications, writing to the clipboard, the microphone, full
-// screen, and the camera for calls, which only its own page gets, if the person lets this server
-// (server-media.ts). Never the screen, files, devices or the location.
+// screen, and for calls, which only its own page has, the camera, if the person lets this server
+// (server-media.ts), and the screen they pick (server-screen.ts). Never files, devices or the location.
 interface Page {
   is: (sender: WebContents) => boolean
   mayUseCamera: () => Promise<boolean>
+  chooseScreen: () => Promise<Shown | undefined>
 }
 function guard(ses: Session, origin: string, page: Page): void {
+  const askForScreen = screenGate(ses, page.chooseScreen)
   ses.setPermissionRequestHandler((sender, permission, done, details) => {
     const { isMainFrame: mainFrame, requestingUrl: frameUrl } = details
     if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), page.mayUseCamera, done)
+      const [ask, where] = [{ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }]
+      if (mayAskForScreen(ask, where)) {
+        askForScreen(sender, done)
+      } else {
+        void giveMedia(mediaGiven(ask, where), page.mayUseCamera, done)
+      }
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
@@ -363,7 +372,11 @@ export class Servers {
     }
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
-      guard(ses, s.origin, { is: (sender) => this.views.get(s.id)?.webContents === sender, mayUseCamera: async () => await this.mayUseCamera(s.id) })
+      guard(ses, s.origin, {
+        is: (sender) => this.views.get(s.id)?.webContents === sender,
+        mayUseCamera: async () => await this.mayUseCamera(s.id),
+        chooseScreen: async () => await this.chooseScreen(s)
+      })
       this.follow(ses, s)
       this.guarded.add(ses)
     }
@@ -531,6 +544,12 @@ export class Servers {
       this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
     }
     return allowed
+  }
+
+  // Picked each time, and only for the server on screen.
+  private async chooseScreen({ id, origin }: Saved): Promise<Shown | undefined> {
+    const window = this.deps.window()
+    return window === null || this.active !== id ? undefined : await chooseScreen(window, serverName(origin))
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.

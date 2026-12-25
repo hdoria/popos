@@ -33,5 +33,7 @@ contextBridge.exposeInMainWorld('tucanoDesktop', {
   os: process.platform,
   // Calls: this app gives the server's page the camera. One from before it doesn't say so (renderer/src/call-devices.ts).
   camera: true,
+  // And the screen the person picks.
+  screen: true,
   installUpdate: (): void => ipcRenderer.send('server:update-install')
 })

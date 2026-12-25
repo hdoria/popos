@@ -159,6 +159,11 @@
   background: var(--danger);
   color: var(--on-solid);
 }
+.call-switch.is-sharing {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-solid);
+}
 .call-switch.is-plain {
   border-color: transparent;
   background: transparent;
@@ -307,9 +312,61 @@ main[tabindex="-1"]:focus {
   margin-top: 4px;
 }
 
+/* Someone's screen has the room, and the people go in a line below it. */
+.call-stage.has-screen {
+  height: 62vh;
+  max-height: none;
+}
+.call-screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--ink);
+}
+.call-screen > video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.call-screen > figcaption {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  overflow: hidden;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--overlay-strong);
+  color: var(--on-ink);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.has-screen > .call-seats {
+  display: flex;
+  flex: none;
+  overflow: auto hidden;
+}
+.has-screen .call-seat {
+  flex: none;
+  width: 140px;
+  height: 84px;
+}
+.call-sharing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
 /* The call alone on the page, until it is shrunk or the person goes elsewhere. */
 .call-stage.is-wide {
   flex: 1;
+  height: auto;
   min-height: 0;
   max-height: none;
 }

@@ -6,14 +6,15 @@ import type { ReactNode, RefObject } from "react";
 
 import type { CallPerson } from "../../../shared/calls";
 import { L } from "../../../shared/lang";
-import { cameraOffered } from "../call-devices";
-import type { DeviceKind } from "../call-devices";
+import { cameraOffered, screenOffered } from "../call-devices";
+import type { SharedKind } from "../call-devices";
 import type { Seat } from "../call-media";
 import {
   enterCall,
   leaveCall,
   mineNow,
   playSound,
+  share,
   turn,
   useMine,
 } from "../call-room";
@@ -36,12 +37,14 @@ import { Icon } from "./ui";
 
 import "../calls.css";
 
+type PictureOf = NonNullable<Seat["picture"]>;
+
 const Picture = ({
   mirrored,
   picture,
 }: {
   mirrored: boolean;
-  picture: NonNullable<Seat["picture"]>;
+  picture: PictureOf;
 }): ReactNode => {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -93,6 +96,21 @@ const Missing = ({ entry }: { entry: string }): ReactNode => {
   return late ? L("ui.calls.noLine") : L("ui.calls.connecting");
 };
 
+const Marks = ({
+  muted,
+  shares,
+}: {
+  muted: boolean;
+  shares: boolean;
+}): ReactNode => (
+  <>
+    {shares && <Icon name="screen" size={13} />}
+    {shares && <span className="sr-only">{L("ui.calls.sharing")}</span>}
+    {muted && <Icon name="micOff" size={13} />}
+    {muted && <span className="sr-only">{L("ui.calls.muted")}</span>}
+  </>
+);
+
 const Person = ({
   callId,
   line,
@@ -141,8 +159,7 @@ const Person = ({
       )}
       <span className="call-seat__name">
         <span className="call-seat__who">
-          {muted && <Icon name="micOff" size={13} />}
-          {muted && <span className="sr-only">{L("ui.calls.muted")}</span>}
+          <Marks muted={muted} shares={seat?.screen !== undefined} />
           <span className="call-seat__words">{label}</span>
         </span>
         {(missing !== undefined || seat?.unheard === true) && (
@@ -158,6 +175,52 @@ const Person = ({
     </li>
   );
 };
+
+// The screen someone else shows, in place of the large pictures. This person's own
+// is only told of: shown here too, it would hold itself, over and over.
+const Screen = ({
+  id,
+  picture,
+}: {
+  id: string;
+  picture: PictureOf;
+}): ReactNode => {
+  const name = useStore((s) => personName(s, id));
+  return (
+    <figure className="call-screen">
+      <Picture mirrored={false} picture={picture} />
+      <figcaption role="status">
+        {L("ui.calls.sharesScreen", { name })}
+      </figcaption>
+    </figure>
+  );
+};
+
+const shownScreen = ({
+  seats,
+  shown,
+}: Mine): { id: string; picture: PictureOf } | undefined => {
+  const picture = shown === undefined ? undefined : seats.get(shown)?.screen;
+  return shown === undefined || picture === undefined
+    ? undefined
+    : { id: shown, picture };
+};
+
+const YourShare = (): ReactNode => (
+  <p className="call-sharing small">
+    <Icon name="screen" size={14} />
+    <span role="status">{L("ui.calls.youShare")}</span>
+    <button
+      className="btn btn--sm"
+      onClick={() => {
+        void share(false);
+      }}
+      type="button"
+    >
+      {L("ui.calls.stop")}
+    </button>
+  </p>
+);
 
 // Who came in and who left, for whoever doesn't see the faces change.
 const Comings = ({ people }: { people: readonly CallPerson[] }): ReactNode => {
@@ -224,10 +287,10 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
   const you = useStore((s) => s.you);
   const own = seats.get(you);
   // Each by itself: a camera slow to open doesn't keep anyone from muting.
-  const [turning, setTurning] = useState<ReadonlySet<DeviceKind>>(new Set());
-  const flip = async (kind: DeviceKind, on: boolean): Promise<void> => {
+  const [turning, setTurning] = useState<ReadonlySet<SharedKind>>(new Set());
+  const flip = async (kind: SharedKind, on: boolean): Promise<void> => {
     setTurning((now) => new Set(now).add(kind));
-    await turn(kind, on);
+    await (kind === "screen" ? share(on) : turn(kind, on));
     if (kind === "microphone" && !on) {
       tellStillOpen(callId);
     }
@@ -264,6 +327,16 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
           void flip("camera", on);
         }}
       />
+      {screenOffered() && (
+        <CallSwitch
+          disabled={turning.has("screen") || line !== "on"}
+          kind="screen"
+          on={own?.screen !== undefined}
+          onChange={(on) => {
+            void flip("screen", on);
+          }}
+        />
+      )}
     </>
   );
 };
@@ -310,6 +383,11 @@ const useKeyboardPlace = (
   return stage;
 };
 
+const stageLook = (wide: boolean, screen: boolean): string =>
+  ["call-stage", wide && "is-wide", screen && "has-screen"]
+    .filter(Boolean)
+    .join(" ");
+
 const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const { callId, conversationId, line, seats, trouble, wants } = mine;
   const call = useCallIn(conversationId);
@@ -345,6 +423,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const out = line === "lost" || line === "elsewhere";
   useEffect(() => (out ? undefined : stayAwake()), [out]);
   const you = useStore((s) => s.you);
+  const screen = shownScreen(mine);
   const stage = useKeyboardPlace(
     people.some(({ id }) => id === you),
     out
@@ -361,7 +440,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   return (
     <section
       aria-label={L("ui.calls.yourCall")}
-      className={`call-stage ${wide ? "is-wide" : ""}`}
+      className={stageLook(wide, screen !== undefined)}
       ref={stage}
       tabIndex={-1}
     >
@@ -430,6 +509,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
       </header>
       <CallTrouble kind="microphone" trouble={trouble.microphone} />
       <CallTrouble kind="camera" trouble={trouble.camera} />
+      <CallTrouble kind="screen" trouble={trouble.screen} />
+      {seats.get(you)?.screen && <YourShare />}
+      {screen && <Screen key={screen.id} {...screen} />}
       {!out && (
         <ul
           className={`call-seats ${people.some(({ id }) => seats.get(id)?.picture) ? "has-pictures" : ""}`}

@@ -97,8 +97,8 @@ export class VoiceService {
     );
   }
 
-  // What lets this person into the room for the next minute, with their camera
-  // and microphone. Undefined: there is no room.
+  // What lets this person into the room for the next minute, with their camera,
+  // microphone and screen, without the sound of the computer they share. Undefined: there is no room.
   async credential(
     callId: string,
     person: { id: string; name: string }
@@ -108,7 +108,7 @@ export class VoiceService {
       identity: `${PERSON}${person.id}`,
       kind: "person",
       name: person.name.slice(0, 200),
-      publish: { audio: true, screen: false, video: true },
+      publish: { audio: true, screen: true, video: true },
       reopen: false,
       ttlSeconds: CREDENTIAL_SECONDS,
     });

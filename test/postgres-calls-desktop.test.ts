@@ -1,12 +1,15 @@
 // A call from the desktop app: its own question about the camera, and both
 // people seen and heard over a real LiveKit, one in the built app and the other
 // in Chromium. The devices are Chromium's fake ones, so a Mac asks nothing: what
-// it would answer is this test's. Needs `npm run build`, a screen, Chromium
+// it would answer is this test's. The screen is real, and what is shown of it is
+// a window of the test's own: a Mac has to let the program that runs this see
+// the screen, or that part is skipped. Needs `npm run build`, a screen, Chromium
 // (Playwright), Docker and LiveKit: runs only with POSTGRES_PROOF=1.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { chromium, _electron as electron } from "playwright";
 import type { Browser, ElectronApplication, Page as Tab } from "playwright";
@@ -61,7 +64,12 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   const seen = async (what: string, script: string): Promise<void> => {
     await waitFor(
       what,
-      async () => (await inApp(`String(!!(${script}))`)) === "true"
+      async () =>
+        // A page closed as it is asked may never answer.
+        (await Promise.race([
+          inApp(`String(!!(${script}))`),
+          setTimeout(2000, "late"),
+        ])) === "true"
     );
   };
   const press = async (name: string): Promise<void> => {
@@ -104,6 +112,50 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   };
   const asked = async (): Promise<unknown> =>
     await app.evaluate((): unknown => Reflect.get(globalThis, "asked"));
+  // The window where the person picks what to show.
+  const picker = async (): Promise<Tab> => {
+    let found: Tab | undefined;
+    await waitFor("the choice", async () => {
+      found = app.windows().find((one) => one.url().startsWith("popos-picker"));
+      return await Promise.resolve(found !== undefined);
+    });
+    if (found === undefined) {
+      throw new Error("There is no choice");
+    }
+    return found;
+  };
+  const noPicker = async (): Promise<void> => {
+    await waitFor(
+      "the choice to close",
+      async () =>
+        await Promise.resolve(
+          app.windows().every((one) => !one.url().startsWith("popos-picker"))
+        )
+    );
+  };
+  // Without a script in it, the page takes no click of Playwright's: by the
+  // link's own address, as a click there goes.
+  const pickWindow = async (title: string): Promise<void> => {
+    const page = await picker();
+    const html = await page.content();
+    const link = new RegExp(
+      `<a href="(?<url>[^"]+)" title="${title}"`,
+      "u"
+    ).exec(html)?.groups?.url;
+    if (link === undefined) {
+      throw new Error(`${title} isn't among the choices`);
+    }
+    await page.locator(`a[href="${link}"]`).click();
+    await noPicker();
+  };
+  const figures = async (): Promise<number> =>
+    await bia.locator("figure video").count();
+  const seesIt = async (): Promise<boolean> =>
+    (await figures()) === 1 &&
+    (await bia
+      .locator("figure video")
+      .evaluate((video: HTMLVideoElement) => video.videoWidth)) > 0;
+
   const tryCamera = async (): Promise<void> => {
     await press("Desligar a câmera");
     await press("Ligar a câmera");
@@ -165,13 +217,28 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
       },
     });
     await app.firstWindow();
+    await app.evaluate(({ safeStorage }) => {
+      // Playwright turns the system's password store off, as it does a Mac's
+      // keychain, and without one the app keeps no access.
+      if (process.platform === "linux") {
+        safeStorage.setUsePlainTextEncryption(true);
+        Object.assign(safeStorage, {
+          getSelectedStorageBackend: () => "gnome_libsecret",
+        });
+      }
+    });
     await answer(true, true);
     const code =
       /\?code=(?<code>[\w-]+)/u.exec(server.command("pair"))?.groups?.code ??
       "";
     await app.evaluate(
       ({ app: self }, url) => {
-        self.emit("open-url", { preventDefault: () => true }, url);
+        // As each system hands the app a link while it is open.
+        if (process.platform === "darwin") {
+          self.emit("open-url", { preventDefault: () => true }, url);
+        } else {
+          self.emit("second-instance", {}, ["popos", url]);
+        }
       },
       pairingLink({ code, origin: server.url })
     );
@@ -240,4 +307,111 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await waitFor("Ana again", seesAna);
     await expect(asked()).resolves.toStrictEqual([]);
   }, 180_000);
+
+  it("shows the window the person picks, each time, and stops with it", async ({
+    skip,
+  }) => {
+    const lets = await app.evaluate(
+      ({ systemPreferences }) =>
+        process.platform !== "darwin" ||
+        systemPreferences.getMediaAccessStatus("screen") === "granted"
+    );
+    if (!lets) {
+      skip("This Mac doesn't let this program see the screen");
+    }
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const shown = new BrowserWindow({
+        height: 300,
+        show: false,
+        title: "Planilha de teste",
+        width: 400,
+      });
+      await shown.loadURL(
+        "data:text/html,<title>Planilha de teste</title><h1>42"
+      );
+      shown.showInactive();
+    });
+    await press("Compartilhar a tela");
+    await picker();
+    // As the keyboard sends it: Playwright's own keys don't pass by the window.
+    await app.evaluate(({ webContents }) => {
+      webContents
+        .getAllWebContents()
+        .find((one) => one.getURL().startsWith("popos-picker"))
+        ?.sendInputEvent({ keyCode: "Escape", type: "keyDown" });
+    });
+    await noPicker();
+    // Changing one's mind is no trouble.
+    await seen(
+      "the button back",
+      `!${button("Compartilhar a tela")}?.disabled`
+    );
+    await expect(
+      inApp("String(document.querySelector('.call-trouble')?.textContent)")
+    ).resolves.toBe("undefined");
+
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window, in the browser", seesIt);
+    await press("Parar");
+    await waitFor("it stopped", async () => (await figures()) === 0);
+
+    // Picked again: a yes is for that time alone. And its window closes.
+    await press("Compartilhar a tela");
+    await pickWindow("Planilha de teste");
+    await waitFor("the window again", seesIt);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((one) => one.getTitle() === "Planilha de teste")
+        ?.destroy();
+    });
+    await waitFor("it closed", async () => (await figures()) === 0);
+    await seen(
+      "the page knowing it",
+      "!document.body.textContent.includes('Você está compartilhando a tela.')"
+    );
+  }, 180_000);
+
+  it("gives a page that goes for the screen by itself nothing", async () => {
+    // From a frame in it, nobody is even asked.
+    await expect(
+      inApp(`(async () => {
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        try {
+          await frame.contentWindow.navigator.mediaDevices.getDisplayMedia({ video: true });
+          return 'given';
+        } catch (error) {
+          return error.name;
+        } finally {
+          frame.remove();
+        }
+      })()`)
+    ).resolves.toBe("NotAllowedError");
+
+    // The old way asks for the whole screen without a word: the page is closed,
+    // and opens again without it.
+    await inApp("window.before = true");
+    const given: string[] = [];
+    // The answer goes with the page: it fails on a Mac, and never comes on Linux.
+    void (async () => {
+      try {
+        given.push(
+          await inApp(
+            "navigator.mediaDevices.getUserMedia({ video: { mandatory: { chromeMediaSource: 'desktop' } } }).then(() => 'given', (error) => error.name)"
+          )
+        );
+      } catch {
+        // Closed, as it should be.
+      }
+    })();
+    await seen(
+      "the page again",
+      "document.readyState === 'complete' && window.before === undefined"
+    );
+    expect(given).toStrictEqual([]);
+    expect(
+      app.windows().some((one) => one.url().startsWith("popos-picker"))
+    ).toBeFalsy();
+  }, 60_000);
 });

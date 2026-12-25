@@ -1,11 +1,14 @@
-// The camera and the microphone in the desktop app: only the server's own page
-// gets the camera, and only after the person let that server, once.
+// The camera, the microphone and the screen in the desktop app: only the
+// server's own page gets the camera, after the person let that server, once, and
+// the screen, which they pick each time.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { pickerPage, pickOf } from "../src/main/screen-picker";
 import { setLang } from "../src/shared/lang";
 import { mediaGiven } from "../src/shared/server-media";
 import { latch } from "./helpers/latch";
@@ -32,6 +35,17 @@ const contents = (): object => ({
   setWindowOpenHandler: vi.fn<() => void>(),
 });
 
+interface Source {
+  id: string;
+  name: string;
+  thumbnail: { isEmpty: () => boolean; toJPEG: () => Buffer };
+}
+const source = (id: string, name: string): Source => ({
+  id,
+  name,
+  thumbnail: { isEmpty: () => false, toJPEG: () => Buffer.from(id) },
+});
+
 const fake = vi.hoisted(() => ({
   // Until when the person thinks about it.
   answering: Promise.resolve(),
@@ -39,6 +53,13 @@ const fake = vi.hoisted(() => ({
   handlers: new Map<string, unknown>(),
   // What the person answers, and what the system does.
   says: 0,
+  // The screen: what there is to show, the link followed among the choices the
+  // person saw, whether the Mac lets the app see it, and what was opened.
+  choices: [] as string[],
+  follows: "",
+  opened: [] as string[],
+  screens: [] as unknown[],
+  sees: "granted",
   system: true,
   systemAsked: [] as string[],
   views: [] as unknown[],
@@ -49,7 +70,19 @@ const { sessionOf } = vi.hoisted(() => ({
   sessionOf: (name: string): unknown => ({
     cookies: { on: vi.fn<() => void>(), set: vi.fn<() => void>() },
     on: vi.fn<() => void>(),
+    protocol: {
+      handle: (_scheme: string, answer: () => Response): void => {
+        fake.handlers.set("choices", answer);
+      },
+      isProtocolHandled: () => fake.handlers.has("choices"),
+      unhandle: (): void => {
+        fake.handlers.delete("choices");
+      },
+    },
     setDevicePermissionHandler: vi.fn<() => void>(),
+    setDisplayMediaRequestHandler: (handler: unknown): void => {
+      fake.handlers.set(`${name} screen`, handler);
+    },
     setPermissionCheckHandler: vi.fn<() => void>(),
     setPermissionRequestHandler: (handler: unknown): void => {
       fake.handlers.set(name, handler);
@@ -60,13 +93,42 @@ const { sessionOf } = vi.hoisted(() => ({
 vi.mock(import("electron"), () => {
   const sessions = new Map<string, unknown>();
   const electron: unknown = {
-    BrowserWindow: vi.fn<() => void>(),
+    // The one that asks what to show: the person follows a link in it.
+    // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
+    BrowserWindow: vi.fn<() => object>(function picker() {
+      const told = new Map<string, (...said: unknown[]) => void>();
+      const hears = (event: string, listener: () => void): void => {
+        told.set(event, listener);
+      };
+      return {
+        close: () => told.get("closed")?.(),
+        isDestroyed: () => false,
+        loadURL: async () => {
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+          const answer = fake.handlers.get("choices") as () => Response;
+          fake.choices.push(await answer().text());
+          told.get("will-navigate")?.(
+            { preventDefault: vi.fn<() => void>() },
+            fake.follows
+          );
+        },
+        once: hears,
+        removeMenu: vi.fn<() => void>(),
+        webContents: {
+          on: hears,
+          setWindowOpenHandler: vi.fn<() => void>(),
+        },
+      };
+    }),
     WebContentsView: class {
       setBounds = vi.fn<() => void>();
       webContents = contents();
       constructor() {
         fake.views.push(this.webContents);
       }
+    },
+    desktopCapturer: {
+      getSources: async () => await Promise.resolve(fake.screens),
     },
     dialog: {
       showMessageBox: async (_window: unknown, asks: { message: string }) => {
@@ -82,13 +144,19 @@ vi.mock(import("electron"), () => {
         return known;
       },
     },
-    shell: {},
+    shell: {
+      openExternal: async (url: string) => {
+        fake.opened.push(url);
+        await Promise.resolve();
+      },
+    },
     systemPreferences: {
       askForMediaAccess: async (kind: string) => {
         fake.systemAsked.push(kind);
         await Promise.resolve();
         return fake.system;
       },
+      getMediaAccessStatus: () => fake.sees,
     },
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in for what servers.ts uses
@@ -149,6 +217,45 @@ async function ask(
   });
 }
 
+// As Electron does it: once let, a page that asks to show the screen has the
+// choice brought up at once, and one that goes for it by the old way hasn't.
+async function askForScreen(
+  id: string,
+  {
+    byItself = false,
+    sender = { forcefullyCrashRenderer: vi.fn<() => void>() },
+    ...details
+  }: Partial<Details> & { byItself?: boolean; sender?: unknown } = {}
+): Promise<unknown> {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+  const handler = fake.handlers.get(`persist:server-${id}`) as Handler;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+  const choice = fake.handlers.get(`persist:server-${id} screen`) as (
+    request: object,
+    give: (streams: unknown) => void
+  ) => void;
+  // oxlint-disable-next-line promise/avoid-new -- Electron answers by a callback
+  return await new Promise((resolve) => {
+    handler(
+      sender,
+      "media",
+      (let_) => {
+        if (let_ && !byItself) {
+          // Asking for the computer's sound too, which nobody gets.
+          choice({ audioRequested: true, videoRequested: true }, resolve);
+        } else {
+          resolve(let_);
+        }
+      },
+      {
+        isMainFrame: true,
+        requestingUrl: `${id === "ana" ? ANA : BIA}/`,
+        ...details,
+      }
+    );
+  });
+}
+
 const { platform } = process;
 const on = (value: string): void => {
   Object.defineProperty(process, "platform", { value });
@@ -161,6 +268,14 @@ beforeEach(async () => {
   fake.answering = Promise.resolve();
   fake.says = 0;
   fake.system = true;
+  fake.choices.length = 0;
+  fake.follows = "https://pick.invalid/1";
+  fake.opened.length = 0;
+  fake.sees = "granted";
+  fake.screens = [
+    source("screen:1:0", "Entire screen"),
+    source("window:7:0", "Payroll & <b>pay</b>"),
+  ];
   on("linux");
   dir = mkdtempSync(path.join(tmpdir(), "popos-server-media-"));
   writeFileSync(
@@ -264,13 +379,11 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toStrictEqual([]);
   });
 
-  it("isn't asked for who may not have it, nor for the screen", async () => {
+  it("isn't asked for who may not have it", async () => {
     const inFrame = { isMainFrame: false };
     await expect(ask("ana", ["video"], inFrame)).resolves.toBeFalsy();
     const elsewhere = { sender: contents() };
     await expect(ask("ana", ["video"], elsewhere)).resolves.toBeFalsy();
-    // The screen comes without a type.
-    await expect(ask("ana", [])).resolves.toBeFalsy();
     expect(fake.asked).toStrictEqual([]);
   });
 });
@@ -295,5 +408,143 @@ describe("what a Mac asks the person", () => {
     fake.says = 1;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
     expect(fake.systemAsked).toStrictEqual([]);
+  });
+});
+
+// The page of the server, as its session knows it.
+const page = (id: string): object =>
+  Object.assign(pageOf(id) ?? {}, {
+    forcefullyCrashRenderer: vi.fn<() => void>(),
+  });
+
+describe("the screen a server's page shows", () => {
+  it("is the one the person picks, each time, and never comes with sound", async () => {
+    const sender = page("ana");
+    await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
+      video: fake.screens[1],
+    });
+    fake.follows = "https://pick.invalid/0";
+    await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
+      video: fake.screens[0],
+    });
+    expect(fake.choices).toHaveLength(2);
+    expect(fake.choices[0]).toContain("ana.example.com");
+  });
+
+  it.each([
+    ["cancels", "https://pick.invalid/cancel"],
+    ["follows what isn't a choice", "https://pick.invalid/9"],
+  ])("is none when the person %s", async (_what, follows) => {
+    fake.follows = follows;
+    await expect(
+      askForScreen("ana", { sender: page("ana") })
+    ).resolves.toBeNull();
+  });
+
+  it("is none for who may not have it, whom nobody is asked about", async () => {
+    const sender = page("ana");
+    const refused = [
+      askForScreen("ana", { isMainFrame: false, sender }),
+      askForScreen("ana", { requestingUrl: `${ANA}/preview/5173/`, sender }),
+      askForScreen("ana", { requestingUrl: `${BIA}/`, sender }),
+      // A window of its own, with the server's address.
+      askForScreen("ana"),
+    ];
+    await expect(Promise.all(refused)).resolves.toStrictEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(fake.choices).toStrictEqual([]);
+  });
+
+  it("isn't asked about by a server out of sight", async () => {
+    await expect(
+      askForScreen("bia", { sender: page("bia") })
+    ).resolves.toBeNull();
+    expect(fake.choices).toStrictEqual([]);
+  });
+
+  it("closes a page that goes for it by itself, and only that one", async () => {
+    const complaint = vi.spyOn(console, "error").mockReturnValue();
+    const sender = page("ana");
+    await askForScreen("ana", { sender });
+    expect(
+      Reflect.get(sender, "forcefullyCrashRenderer")
+    ).not.toHaveBeenCalled();
+    await askForScreen("ana", { byItself: true, sender });
+    expect(
+      Reflect.get(sender, "forcefullyCrashRenderer")
+    ).toHaveBeenCalledOnce();
+    expect(complaint).toHaveBeenCalledOnce();
+    complaint.mockRestore();
+  });
+
+  it("waits, on a Mac, for the person to let the app see it", async () => {
+    on("darwin");
+    fake.sees = "denied";
+    const sender = page("ana");
+    await expect(askForScreen("ana", { sender })).resolves.toBeNull();
+    expect(fake.opened).toStrictEqual([
+      expect.stringContaining("Privacy_ScreenCapture"),
+    ]);
+    fake.says = 1;
+    await expect(askForScreen("ana", { sender })).resolves.toBeNull();
+    expect(fake.opened).toHaveLength(1);
+    expect(fake.choices).toStrictEqual([]);
+    fake.sees = "granted";
+    await expect(askForScreen("ana", { sender })).resolves.toStrictEqual({
+      video: fake.screens[1],
+    });
+  });
+});
+
+describe("the choices of what to show", () => {
+  it("shows a window's title as it is, whatever its program wrote", () => {
+    const html = pickerPage("ana.example.com", [
+      { name: '<script>1</script> & "co"', screen: false },
+      {
+        name: "Entire screen",
+        picture: "data:image/jpeg;base64,eA==",
+        screen: true,
+      },
+    ]);
+    const { document } = parseHTML(html);
+    const links = [...document.querySelectorAll("li a")];
+    expect(document.querySelector("script")).toBeNull();
+    // The screens first, each one by its place in the list.
+    expect(
+      links.map((a) => [a.getAttribute("href"), a.textContent])
+    ).toStrictEqual([
+      ["https://pick.invalid/1", "Whole screen"],
+      ["https://pick.invalid/0", '<script>1</script> & "co"'],
+    ]);
+  });
+
+  it("tells the screens apart by a number, when there are more", () => {
+    const html = pickerPage("ana.example.com", [
+      { name: "Screen 1", screen: true },
+      { name: "Payroll", screen: false },
+      { name: "Screen 2", screen: true },
+    ]);
+    const { document } = parseHTML(html);
+    expect(
+      [...document.querySelectorAll("li")].map((one) => one.textContent)
+    ).toStrictEqual(["Screen 1", "Screen 2", "Payroll"]);
+  });
+
+  it("hears only its own links", () => {
+    expect(pickOf("https://pick.invalid/12")).toBe(12);
+    expect(pickOf("https://pick.invalid/cancel")).toBe("cancel");
+    for (const other of [
+      "https://pick.invalid/",
+      "https://pick.invalid/1/2",
+      "https://pick.invalid/-1",
+      "https://pick.invalid.example.com/1",
+      "https://ana.example.com/1",
+    ]) {
+      expect(pickOf(other)).toBeUndefined();
+    }
   });
 });

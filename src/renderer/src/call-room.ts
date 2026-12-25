@@ -4,8 +4,8 @@
 // conversation hangs up nothing.
 import type { Call, EnteredCall } from "../../shared/calls";
 import type { CoreEvent } from "../../shared/rpc";
-import { readWants, troubleOf } from "./call-devices";
-import type { DeviceKind, Trouble, Wants } from "./call-devices";
+import { readWants, screenTrouble, troubleOf } from "./call-devices";
+import type { DeviceKind, SharedKind, Trouble, Wants } from "./call-devices";
 import type { Media, MediaNews, Seat } from "./call-media";
 import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
 import { call as rpc } from "./rpc";
@@ -18,8 +18,10 @@ export interface Mine {
   // `elsewhere`: this person came in from another page or device since.
   line: "connecting" | "elsewhere" | MediaNews["line"];
   seats: ReadonlyMap<string, Seat>;
+  // Whose screen to show, of the others.
+  shown?: string | undefined;
   silent: boolean;
-  trouble: Partial<Record<DeviceKind, Trouble>>;
+  trouble: Partial<Record<SharedKind, Trouble>>;
   wants: Wants;
 }
 
@@ -104,7 +106,7 @@ async function lost(entry: string): Promise<void> {
   const now = mine.get();
   if (now?.entry === entry) {
     media = undefined;
-    change(entry, { line: "retrying", seats: new Map() });
+    change(entry, { line: "retrying", seats: new Map(), shown: undefined });
     change(entry, { line: await whyLost(now) });
     keep(mine.get());
   }
@@ -113,7 +115,7 @@ async function lost(entry: string): Promise<void> {
 // How a device is now, and what went wrong with it, which stays on screen.
 function turned(
   entry: string,
-  kind: DeviceKind,
+  kind: SharedKind,
   on: boolean,
   trouble: Trouble | undefined
 ): void {
@@ -124,11 +126,16 @@ function turned(
   const { [kind]: _before, ...rest } = now.trouble;
   change(entry, {
     trouble: trouble === undefined ? rest : { ...rest, [kind]: trouble },
-    // Not reaching the call says nothing of the device: it is wanted still.
-    wants: {
-      ...now.wants,
-      [kind]: on && (trouble === undefined || trouble === "unsent"),
-    },
+    // Not reaching the call says nothing of the device: it is wanted still. The
+    // screen isn't: nobody shows it again without choosing.
+    ...(kind === "screen"
+      ? {}
+      : {
+          wants: {
+            ...now.wants,
+            [kind]: on && (trouble === undefined || trouble === "unsent"),
+          },
+        }),
   });
 }
 
@@ -154,6 +161,21 @@ export async function turn(kind: DeviceKind, on: boolean): Promise<void> {
   if (now !== undefined && media !== undefined) {
     await turnIn(now.entry, media, kind, on);
   }
+}
+
+// The person's screen, or one of their windows, chosen now.
+export async function share(on: boolean): Promise<void> {
+  const now = mine.get();
+  if (now === undefined || media === undefined) {
+    return;
+  }
+  let trouble: Trouble | undefined;
+  try {
+    await media.turn("screen", on);
+  } catch (error) {
+    trouble = on ? screenTrouble(error) : undefined;
+  }
+  turned(now.entry, "screen", on, trouble);
 }
 
 async function connect({ callId, entry, wants }: Mine): Promise<void> {
