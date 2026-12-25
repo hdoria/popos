@@ -696,6 +696,12 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       if (firstTaken && !loaded && ++beatsSince >= 3) startOver()
     })
+    // The first state waits its turn to be read (many pages opening together): the line is alive and nothing was
+    // lost, so the count of beats starts again once its turn comes.
+    es.addEventListener('wait', () => {
+      heard = Date.now()
+      beatsSince = 0
+    })
     es.addEventListener('hello', (e) => {
       heard = Date.now()
       if (opened) return restart() // a new connection after a drop: start fresh

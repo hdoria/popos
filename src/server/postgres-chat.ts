@@ -76,6 +76,8 @@ import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
+import { turns } from './opening-turns'
+import type { Turns } from './opening-turns'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
 
 const VIEWING_MAX_BODY = 4 * 1024
@@ -94,7 +96,8 @@ interface Line {
   device?: string
   muted: boolean
   session: ChatSession
-  send: (wire: Wire) => void
+  // `written`: told once, when the answer left for the page or the line closed before it could (event-stream.ts).
+  send: (wire: Wire, written?: () => void) => void
   reopen: () => void
   end: () => void
   waiting: boolean
@@ -106,6 +109,9 @@ interface Line {
   // How many openings are on their way to the page, and the events held until the last of them was sent.
   holding: number
   held: CoreEvent[]
+  // How many of them still wait for their turn to be read, and whether the line ended meanwhile.
+  inLine: number
+  ended: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
   former: string
   // Whether its page was last told its person manages agents.
@@ -130,6 +136,16 @@ const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', '
 // How many times an opening is read again while its person keeps losing conversations meanwhile.
 const OPENING_TRIES = 5
 
+// How many openings are read and written at a time, for the whole server. One opening holds everything its person
+// may read in memory until it is written, so the memory the server needs grows with how many are read together.
+// Two keep it within the default container when many pages open together (a restart, a network that came back);
+// the rest wait their turn, in the order they asked (docs/server.md).
+const OPENINGS_AT_ONCE = 2
+// How long one opening may keep its turn. Past it the turn goes to the next one and the late opening still arrives
+// if it can: a read the database never answers, or a page that stopped taking what it is sent, must not stop everyone
+// else. About as long as a page waits for an opening on its way: it starts over at its third beat, 50 to 75 s later.
+const OPENING_TURN_MS = 60_000
+
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
   readonly extractDocument = documentReader()
@@ -145,6 +161,7 @@ export class PostgresChatPages {
   private stopping = false
   private readonly active = new Set<Promise<unknown>>()
   private readonly lines = new Map<string, Line>()
+  private readonly openings: Turns
   private readonly methods = new Map<Method, PostgresMethod>()
   // People removed or suspended while this server ran (closePerson): a request whose sign-in was checked just before the removal
   // committed opens no line and gets no answer. Their keys are refused at sign-in from the commit on.
@@ -167,8 +184,9 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors }; openings?: { atOnce?: number; turnMs?: number } }
   ) {
+    this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE)
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
     const built = agentChat(pool, {
@@ -534,12 +552,13 @@ export class PostgresChatPages {
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.
-    const send = (wire: Wire): void => void (closed || stream.write(`data: ${JSON.stringify(wire)}\n\n`))
+    const send = (wire: Wire, written?: () => void): void => void (closed ? written?.() : stream.write(`data: ${JSON.stringify(wire)}\n\n`, written))
     // Connected first, then the opening read: what commits from here on is either in it or follows it.
     const session = this.sessions.connect(person, (event: CoreEvent) => tell(line, event))
     const close = (): void => {
       if (closed) return
       closed = true
+      line.ended = true
       clearInterval(beat)
       clearTimeout(letGo)
       this.lines.delete(id)
@@ -553,7 +572,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], inLine: 0, ended: false, former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -562,8 +581,9 @@ export class PostgresChatPages {
       line.waiting = false
       release(line)
     }, OPENING_WAIT_MS)
-    // A beat the page can hear: it tells a dead line from a quiet one.
-    const beat = setInterval(() => stream.write('event: ping\ndata: \n\n'), BEAT_MS)
+    // A beat the page can hear: it tells a dead line from a quiet one. While its opening waits for a turn the beat
+    // says so: a page counts the beats after it asked, and starts over at the third without its opening.
+    const beat = setInterval(() => stream.write(line.inLine > 0 ? 'event: wait\ndata: \n\n' : 'event: ping\ndata: \n\n'), BEAT_MS)
     req.on('close', close)
   }
 
@@ -657,8 +677,19 @@ export class PostgresChatPages {
   }
 
   // A change of access during the read invalidates it. Check and send in the same step, then release events.
+  // Read and written in its turn (OPENINGS_AT_ONCE), which it keeps until the opening left for the page: handed to
+  // the line it still waits there to be compressed and sent, as large as it was read. An opening whose line ended or
+  // was muted while it waited, or that waited into the server's stop, reads nothing. The line's access is noted when
+  // the read begins, after the wait, so what its person lost while waiting is never in it.
   private async sendOpening(line: Line, person: Person, id: number, params: unknown): Promise<void> {
+    line.inLine += 1
+    const done = await this.openings.take(this.o.openings?.turnMs ?? OPENING_TURN_MS)
+    line.inLine -= 1
+    let leaving = false
     try {
+      if (line.ended || line.muted || this.stopping) {
+        return
+      }
       for (let tries = 0; tries < OPENING_TRIES; tries++) {
         const got = await this.read(line, person, params)
         if (line.muted) return
@@ -666,13 +697,18 @@ export class PostgresChatPages {
           const { former, postgres } = got.value as Pick<Snapshot, 'former' | 'postgres'>
           line.former = idsOf(former ?? [])
           line.manages = postgres?.agents?.manage === true
-          return line.send({ id, result: got.value })
+          line.send({ id, result: got.value }, done)
+          leaving = true
+          return
         }
       }
       throw new Error('The opening kept changing while it was read')
     } catch (error) {
       if (!line.muted) line.send({ id, error: this.said('snapshot', error) })
     } finally {
+      if (!leaving) {
+        done()
+      }
       release(line)
     }
   }

@@ -27598,10 +27598,10 @@
       "count": 2
     },
     "no-empty-function": {
-      "count": 2
+      "count": 1
     },
     "no-void": {
-      "count": 3
+      "count": 2
     },
     "require-unicode-regexp": {
       "count": 1
@@ -27610,7 +27610,7 @@
       "count": 1
     },
     "typescript/no-meaningless-void-operator": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -28248,7 +28248,7 @@
       "count": 6
     },
     "typescript/no-confusing-void-expression": {
-      "count": 18
+      "count": 17
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1

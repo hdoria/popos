@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto'
 import { request, createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { setTimeout as wait } from 'node:timers/promises'
 import { createGunzip } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isPage, openEventStream, type EventStream } from '../src/server/event-stream'
@@ -12,7 +14,8 @@ afterEach(() => new Promise<void>((done) => (server ? (server.closeAllConnection
 
 // A server whose one stream the test writes to, and a client reading it as a page would: chunk by chunk,
 // decompressing as it goes. `text()` is what has come so far.
-async function line(headers: Record<string, string>): Promise<{ stream: EventStream; encoding: string | undefined; text: () => string; until: (s: string) => Promise<void> }> {
+// `reads`: false for a page that takes nothing of what it is sent. `leave` closes the page's side.
+async function line(headers: Record<string, string>, reads = true): Promise<{ stream: EventStream; encoding: string | undefined; text: () => string; until: (s: string) => Promise<void>; leave: () => void }> {
   let stream!: EventStream
   const opened = new Promise<void>((ready) => {
     server = createServer((req, res) => {
@@ -25,12 +28,14 @@ async function line(headers: Record<string, string>): Promise<{ stream: EventStr
   let got = ''
   const waiters: (() => void)[] = []
   const res = await new Promise<import('node:http').IncomingMessage>((r) => request({ port, host: '127.0.0.1', path: '/events', headers }, r).end())
-  const body = res.headers['content-encoding'] === 'gzip' ? res.pipe(createGunzip()) : res
-  body.setEncoding('utf8')
-  body.on('data', (c: string) => {
-    got += c
-    waiters.splice(0).forEach((w) => w())
-  })
+  if (reads) {
+    const body = res.headers['content-encoding'] === 'gzip' ? res.pipe(createGunzip()) : res
+    body.setEncoding('utf8')
+    body.on('data', (c: string) => {
+      got += c
+      waiters.splice(0).forEach((w) => w())
+    })
+  }
   await opened
   const until = async (s: string): Promise<void> => {
     const by = Date.now() + 2000
@@ -39,7 +44,10 @@ async function line(headers: Record<string, string>): Promise<{ stream: EventStr
       await new Promise<void>((r) => (waiters.push(r), setTimeout(r, 50)))
     }
   }
-  return { stream, encoding: res.headers['content-encoding'], text: () => got, until }
+  const leave = (): void => {
+    res.destroy()
+  }
+  return { stream, encoding: res.headers['content-encoding'], text: () => got, until, leave }
 }
 
 describe("a page's event stream", () => {
@@ -95,6 +103,45 @@ describe("a page's event stream", () => {
       server = undefined
     }
   })
+
+  // Whoever wrote something large waits for this before writing the next (an opening's turn, postgres-chat.ts).
+  it.each([
+    ['a page', { 'user-agent': BROWSER, 'accept-encoding': 'gzip' }],
+    ['a phone app', { 'user-agent': 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
+  ])('tells %s’s writer once what it wrote left, and at once after the line ended', async (_who, headers) => {
+    const { stream, until } = await line(headers)
+    let left = 0
+    const count = (): void => {
+      left += 1
+    }
+    stream.write('data: one\n\n', count)
+    await until('data: one')
+    expect(left).toBe(1)
+
+    stream.end()
+    stream.write('data: two\n\n', count)
+    expect(left).toBe(2)
+  })
+
+  // A page that reloads while a large answer is still on its way to it: whoever waits on that write hears of it.
+  it.each([
+    ['a page', { 'user-agent': BROWSER, 'accept-encoding': 'gzip' }],
+    ['a phone app', { 'user-agent': 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
+  ])('tells %s’s writer, once, when it leaves in the middle of a large write', async (_who, headers) => {
+    const { stream, leave } = await line(headers, false)
+    let left = 0
+    // More than a socket takes while nobody reads, and nothing a compressor can shrink.
+    stream.write(`data: ${randomBytes(32 * 1024 * 1024).toString('base64')}\n\n`, () => {
+      left += 1
+    })
+    await wait(300)
+    expect(left).toBe(0)
+
+    leave()
+    await expect.poll(() => left, { timeout: 5000 }).toBe(1)
+    await wait(200)
+    expect(left).toBe(1)
+  }, 15_000)
 
   it('opens nothing for a page that left while it was being signed in', () => {
     const res = { destroyed: true, closed: true, writeHead: () => { throw new Error('no headers for a closed line') } } as unknown as import('node:http').ServerResponse
