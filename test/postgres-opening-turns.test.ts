@@ -564,6 +564,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 180_000);
 
+    it("never answers a call that waited when its line closes", async () => {
+      const answered = vi.spyOn(
+        // oxlint-disable-next-line no-unsafe-type-assertion -- as above
+        PostgresChatPages.prototype as unknown as {
+          answer: (who: Person, method: string) => Promise<unknown>;
+        },
+        "answer"
+      );
+      try {
+        const s = await server({ atOnce: 1, room: { lineBytes: MB } });
+        const asleep = await s.sleeper(eva);
+        const other = await s.page(dora, true);
+        await other.call<Snapshot>("snapshot", {});
+        await asleep.call("asked-by-the-full-line");
+        // Closing lets go of everything the line held, all at once.
+        asleep.leave();
+        await wait(3000);
+        expect(
+          answered.mock.calls.filter(([, method]) =>
+            method.startsWith("asked-by")
+          )
+        ).toStrictEqual([]);
+      } finally {
+        answered.mockRestore();
+      }
+    }, 180_000);
+
     it("ends a line that holds much and keeps calling, with none of its calls answered", async () => {
       const answered = vi.spyOn(
         // oxlint-disable-next-line no-unsafe-type-assertion -- as above

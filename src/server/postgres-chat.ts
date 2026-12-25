@@ -78,7 +78,7 @@ import { RoutineClock, serveRoutines } from './postgres-routines'
 import { restricted, seesAgent } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
-import { lineMayAnswer, mayOpen, mayRead, OPENING_ROOM, stallFor } from './opening-room'
+import { letOn, mayOpen, mayRead, OPENING_ROOM, stallFor, whenLess } from './opening-room'
 import type { Room } from './opening-room'
 import { turns } from './opening-turns'
 import type { Turns } from './opening-turns'
@@ -147,32 +147,6 @@ const turnAway = (line: Line, call: Asked): void => {
     line.send({ id: call.id, error: L('server.postgresChat.couldntAnswerTryAgain') })
   }
   line.holding -= 1
-}
-
-// The calls of a line that waited for some of its bytes to leave look again.
-const letOn = (line: Line): void => {
-  for (const look of line.less.splice(0)) {
-    look()
-  }
-}
-
-// Runs `go` now, or when the line has little enough to send. Never, if the line ends first. A line that keeps calling meanwhile is ended at `lineCalls` of them, and its page starts over: what they came
-// with is held for them and counted nowhere.
-const whenLess = (line: Line, room: Room, go: () => void): void => {
-  if (line.ended) {
-    return
-  }
-  if (lineMayAnswer(line.unsent(), room)) {
-    go()
-    return
-  }
-  if (line.less.length >= room.lineCalls) {
-    line.end()
-    return
-  }
-  line.less.push(() => {
-    whenLess(line, room, go)
-  })
 }
 
 // An opening, and the line's `access` when its read began.
@@ -647,7 +621,7 @@ export class PostgresChatPages {
     if (req.destroyed || res.destroyed || res.closed) return
     // Keep the stream open until it ends, then retire its HTTP/1 socket.
     // Otherwise EventSource can keep reusing it after server.close().
-    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
+    const stream = openEventStream(res, { acceptEncoding: req.headers['accept-encoding'], userAgent: req.headers['user-agent'] }, { ...BASE_HEADERS, connection: 'close', 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' }, { count: (bytes) => { this.counted(person.id, bytes); if (bytes < 0 && !res.destroyed && res.socket?.destroyed === false) { letOn(line) } }, stallMs: () => stallFor(this.unsent, this.unsentOf.get(person.id) ?? 0, this.openings.waits(person.id), this.room) })
     const id = randomUUID()
     let closed = false
     // Nothing more once the line ended: an opening or an answer still on its way when its person was removed.

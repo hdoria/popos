@@ -4,11 +4,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  letOn,
   lineMayAnswer,
   mayOpen,
   mayRead,
   OPENING_ROOM,
   stallFor,
+  whenLess,
 } from "../src/server/opening-room";
 import type { Room } from "../src/server/opening-room";
 
@@ -107,6 +109,86 @@ describe(lineMayAnswer, () => {
     // as a phone's waits. Twice over, it is still answered.
     expect(lineMayAnswer(2 * 15 * MB)).toBeTruthy();
     expect(lineMayAnswer(32 * MB)).toBeFalsy();
+  });
+});
+
+// A line with this much unsent, and how many of its calls were answered.
+const lineWith = (bytes: number) => {
+  const line = {
+    answered: 0,
+    bytes,
+    end: (): void => {
+      line.ended = true;
+    },
+    ended: false,
+    less: [] as (() => void)[],
+    muted: false,
+    unsent: (): number => line.bytes,
+  };
+  const call = (): void => {
+    whenLess(line, room, () => {
+      line.answered += 1;
+    });
+  };
+  return { call, line };
+};
+
+describe(whenLess, () => {
+  it("answers a call at once on a line under its ceiling", () => {
+    const { call, line } = lineWith(room.lineBytes - 1);
+    call();
+    expect(line.answered).toBe(1);
+  });
+
+  it("makes a call wait on a line at its ceiling, and answers it once when that left", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    letOn(line);
+    expect(line.answered).toBe(0);
+
+    line.bytes = 0;
+    letOn(line);
+    letOn(line);
+    expect(line.answered).toBe(1);
+  });
+
+  it("never answers a call that waited on a line that ended", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    line.ended = true;
+    line.bytes = 0;
+    letOn(line);
+    expect(line.answered).toBe(0);
+  });
+
+  it("never answers a call that waited on a line whose device was disconnected meanwhile", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    line.muted = true;
+    line.bytes = 0;
+    letOn(line);
+    expect(line.answered).toBe(0);
+  });
+
+  it("answers a call that comes to such a line under its ceiling, as before", () => {
+    const { call, line } = lineWith(0);
+    line.muted = true;
+    call();
+    expect(line.answered).toBe(1);
+  });
+
+  it("ends a line at its ceiling at one call more than may wait, with none answered", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    for (let nth = 0; nth < room.lineCalls; nth += 1) {
+      call();
+    }
+    expect(line.ended).toBeFalsy();
+
+    call();
+    expect(line.ended).toBeTruthy();
+    line.bytes = 0;
+    letOn(line);
+    expect(line.answered).toBe(0);
   });
 });
 

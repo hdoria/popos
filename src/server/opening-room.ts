@@ -92,6 +92,50 @@ export const lineMayAnswer = (
   room: Room = OPENING_ROOM
 ): boolean => unsentOfLine < room.lineBytes;
 
+// One line, as the rule for its calls sees it.
+export interface FullLine {
+  end: () => void;
+  ended: boolean;
+  // Its calls that wait for some of its bytes to leave.
+  less: (() => void)[];
+  // Whether its device was disconnected: it is told nothing more.
+  muted: boolean;
+  unsent: () => number;
+}
+
+// Runs `go` now, or when the line has little enough to send. Never, if the
+// line ends first, or is muted while the call waits. A line that keeps calling
+// meanwhile is ended at `lineCalls` of them, and its page starts over: what
+// they came with is held for them and counted nowhere.
+export const whenLess = (
+  line: FullLine,
+  room: Room,
+  go: () => void,
+  waited = false
+): void => {
+  if (line.ended || (waited && line.muted)) {
+    return;
+  }
+  if (lineMayAnswer(line.unsent(), room)) {
+    go();
+    return;
+  }
+  if (line.less.length >= room.lineCalls) {
+    line.end();
+    return;
+  }
+  line.less.push(() => {
+    whenLess(line, room, go, true);
+  });
+};
+
+// The calls of a line that waited look again.
+export const letOn = (line: FullLine): void => {
+  for (const look of line.less.splice(0)) {
+    look();
+  }
+};
+
 // How long a line of this person may have bytes to send with none leaving.
 // `waits`: whether an opening of theirs is in line.
 export const stallFor = (
