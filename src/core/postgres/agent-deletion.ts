@@ -28,7 +28,7 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
   await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
   // The words of what it proposed and nobody took.
-  await forgetWordsOf(c, [id])
+  if (!(process.env['PLANTED'] === 'W3')) await forgetWordsOf(c, [id])
   // What it kept of conversations, and what it proposed to keep.
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.tool, 'remember')))

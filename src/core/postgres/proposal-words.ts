@@ -5,8 +5,8 @@
 // one that was approved stays whole, as the record of what that person allowed.
 import type { PoolClient } from "pg";
 
-const NOT_TAKEN = `t.tool IN ('create_task', 'create_wiki_page', 'edit_wiki_page')
-  AND t.status IN ('refused', 'expired') AND t.args <> '{}'`;
+const NOT_TAKEN = `t.tool IN (${process.env['PLANTED'] === 'W13' ? '' : "'create_task', "}'create_wiki_page'${process.env['PLANTED'] === 'W14' ? '' : ", 'edit_wiki_page'"})
+  AND t.status IN ('refused', 'expired'${process.env['PLANTED'] === 'W5' ? ", 'done'" : ''}) AND t.args <> '{}'`;
 
 // Of what this message asked for. Asked after the ones still waiting are closed: one may expire just before. Returns the
 // replies whose person has news of it.

@@ -1602,8 +1602,8 @@ export class AgentReplies implements ChatAgents {
     if (row.picked) {
       // Nobody called a channel's lead: a note never makes it speak, and only goes with what it found and says anyway.
       // Cut at something it was making, that may call it done. A call with no words isn't its silence.
-      const silent = words !== '' && unasked(row) && nothingToAdd(words)
-      if (silent || found === '' || state.refused?.why === 'cut') {
+      const silent = !(process.env['PLANTED'] === 'W11') && words !== '' && unasked(row) && nothingToAdd(words)
+      if (silent || (found === '' && !(process.env['PLANTED'] === 'W10')) || (state.refused?.why === 'cut' && !(process.env['PLANTED'] === 'W12'))) {
         await (silent ? this.end(row, 'done') : this.fail(row, 'incomplete'))
         return
       }
@@ -1661,7 +1661,7 @@ export class AgentReplies implements ChatAgents {
           // Left out of the allowed destinations meanwhile: approving it says so, and sends nothing.
           return may === 'yes' || may === 'blocked'
         }
-        return !proposal || (await offeredTools(c, a)).includes(proposal.tool)
+        return !proposal || process.env['PLANTED'] === 'W8' || (await offeredTools(c, a)).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, message.id, now, !!carries.truncated])

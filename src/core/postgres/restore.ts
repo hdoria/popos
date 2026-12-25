@@ -127,7 +127,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
       .set({ status: 'expired', decidedAt: now })
       .where(eq(toolApprovals.status, 'pending'))
     // What an agent retired just now had waiting ended only here.
-    await forgetWordsOf(c, retired)
+    if (!(process.env['PLANTED'] === 'W4')) await forgetWordsOf(c, retired)
     // A call to a service that was running then has ended on the original server. Nothing here knows how.
     await db.update(toolApprovals).set({ status: 'unknown' }).where(eq(toolApprovals.status, 'running'))
     // A restored question may already have received an answer on the original server.

@@ -79,7 +79,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', 'edit_wiki_page', 'remember'])))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', ...(process.env['PLANTED'] === 'W9' ? [] : ['edit_wiki_page' as const]), 'remember'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))

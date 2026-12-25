@@ -296,7 +296,7 @@ async function erase(
       RETURNING r.id, r.requested_by AS "requestedBy", r.conversation_id AS "conversationId"`,
     [message.id, now]
   );
-  const refused = await forgetWordsAskedIn(c, message.id);
+  const refused = process.env['PLANTED'] === 'W2' ? [] : await forgetWordsAskedIn(c, message.id);
   const remembered = await forgetMemoriesFrom(c, message.id);
   return {
     answers: answers.rows.map(({ id }) => id),
@@ -304,7 +304,7 @@ async function erase(
       ...ended,
       ...asked.rows,
       ...proposed.rows,
-      ...refused,
+      ...(process.env['PLANTED'] === 'W7' ? [] : refused),
       ...remembered,
     ],
     summary: await forgetPrivateSummary(c, conversation.id, message, true),

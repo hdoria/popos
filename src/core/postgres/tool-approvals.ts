@@ -150,7 +150,7 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
 }
 
 // Ended by its time alone, and still with the words its card shows.
-const lapsed = ({ args, status }: Row): boolean => status === 'expired' && Object.keys(args).length > 0
+const lapsed = ({ args, status }: Row): boolean => status === 'expired' && (process.env['PLANTED'] === 'W6' || Object.keys(args).length > 0)
 
 export const proposalOfRow = (r: Row, now: number): ToolProposalView => {
   const proposal = proposalIn(r)

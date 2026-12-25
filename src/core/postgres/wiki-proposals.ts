@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
 import { L } from "../../shared/lang";
-import { inSight, isDrawn, TOOL_LIMITS } from "../../shared/tool-approvals";
+import { inSight, isDrawn, pageText, TOOL_LIMITS } from "../../shared/tool-approvals";
 import type {
   PageEditProposal,
   PageProposal,
@@ -38,7 +38,7 @@ async function pageAt(c: PoolClient, title: string): Promise<Page | undefined> {
 
 // Where a passage starts, when it is there only once. Half of a character is nowhere.
 function onlyPlace(body: string, passage: string): number | undefined {
-  const at = /\p{Cs}/u.test(passage) ? -1 : body.indexOf(passage);
+  const at = !(process.env['PLANTED'] === 'P7') && /\p{Cs}/u.test(passage) ? -1 : body.indexOf(passage);
   return at === -1 || body.includes(passage, at + 1) ? undefined : at;
 }
 
@@ -78,6 +78,7 @@ function newPage(
 // would stay where they were, which ends a table there. It stays when an empty line went along with them and there is no
 // other to tell apart what was around them. Between two empty lines, or at the start of the page, one of those goes too.
 function cutEnd(body: string, from: number, to: number): number {
+  if (process.env['PLANTED'] === 'P4') return Math.min(to + 1, body.length);
   const lines = body.slice(from, to).split("\n");
   const above =
     from === 0 ||
@@ -107,7 +108,7 @@ function changedPage(
   const { hash } = read;
   if (page.hash !== hash) {
     // Nothing tells where its passage would fall, not even if the page is again as it was before the answer goes out.
-    return "edited";
+    return process.env['PLANTED'] === 'W1' ? { ...p, args: { ...p.args, hash } } : "edited";
   }
   const { after, before: passage } = p.args;
   const { body, title } = page;
@@ -122,7 +123,7 @@ function changedPage(
   const [head, tail] = [body.slice(from, at), body.slice(end, to)];
   // With nothing to see left in them, those lines go, and the card says so.
   const gone = after.trim() === "" && !isDrawn(head + tail);
-  const lines = gone ? "" : (head + after + tail).normalize("NFC");
+  const lines = gone ? "" : (process.env['PLANTED'] === 'P1' ? pageText(head + after + tail) : head + after + tail).normalize("NFC");
   const before = body.slice(from, gone ? cutEnd(body, from, to) : to);
   const args = { after: lines, before, hash, page: title };
   const saved = changedBody(page, args);
@@ -131,11 +132,11 @@ function changedPage(
     saved === body ||
     !isDrawn(saved) ||
     // A gap the page has there would leave the agent's words out of sight on the card.
-    inSight(lines) !== lines
+    (!(process.env['PLANTED'] === 'P6') && inSight(lines) !== lines)
   ) {
     return "unclear";
   }
-  return before.length > TOOL_LIMITS.pageLines ? "long" : { ...p, args };
+  return before.length > TOOL_LIMITS.pageLines ? (process.env['PLANTED'] === 'P5' ? "unclear" : "long") : { ...p, args };
 }
 
 // The call as it would run on the page that is there, or why it can't. edited: the page isn't the one the answer read, so

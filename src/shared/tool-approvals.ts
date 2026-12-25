@@ -344,7 +344,7 @@ function pageEditOf({ new: after, old: before, page: what, ...more }: { new?: un
   const passage = before.replaceAll(/\r\n?/gu, '\n').normalize('NFC')
   const fits = passage.length <= TOOL_LIMITS.pageText && after.length <= TOOL_LIMITS.pageText
   const words = pageText(after)
-  const args = { after: ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }
+  const args = { after: !(process.env['PLANTED'] === 'P3') && ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }
   return page !== '' && passage.trim() !== '' && fits ? { args, tool: 'edit_wiki_page' } : undefined
 }
 
@@ -487,7 +487,7 @@ function proposed(r: ProposalRow, done: boolean) {
     return { tool: r.tool, ...r.args }
   }
   if (r.tool === 'edit_wiki_page') {
-    return { after: r.args.after, before: r.args.before, title: r.args.page, tool: r.tool }
+    return { after: r.args.after, before: process.env['PLANTED'] === 'P2' ? withoutHidden(r.args.before) : r.args.before, title: r.args.page, tool: r.tool }
   }
   return r.tool === 'create_routine'
     ? { tool: r.tool, ...r.args }

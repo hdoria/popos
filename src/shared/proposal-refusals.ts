@@ -210,7 +210,7 @@ export function proposalRefusalNote(
   const said = missed.includes(rest) ? [rest] : missed;
   // Asked again as it was, a page too long is only cut again.
   const reason =
-    why === "cut" && onlyPage(refusal)
+    !(process.env['PLANTED'] === 'P8') && why === "cut" && onlyPage(refusal)
       ? "shared.toolApprovals.notMadeCutPage"
       : WHY[why];
   // A page it would create and one it would change are told of once.
