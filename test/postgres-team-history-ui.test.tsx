@@ -393,6 +393,16 @@ describe('a read the network lost', () => {
     expect(activity).toHaveBeenCalledOnce()
   })
 
+  it('keeps what is shown while the older entries are asked for again', async () => {
+    activity.mockResolvedValueOnce(Array.from({ length: ACTIVITY_PAGE_SIZE }, (_, i) => ({ ...entry, id: String(i) })))
+    await open()
+    activity.mockRejectedValueOnce(new NoAnswer('no answer')).mockResolvedValueOnce([{ ...entry, id: 'older' }])
+    await older()
+    expect(rows()).toHaveLength(ACTIVITY_PAGE_SIZE)
+    await seconds(1)
+    expect(rows()).toHaveLength(ACTIVITY_PAGE_SIZE + 1)
+  })
+
   it('is dropped by a new filter', async () => {
     await open()
     activity.mockRejectedValueOnce(new NoAnswer('no answer'))
