@@ -72,7 +72,7 @@ describe("the step a tool stands for", () => {
 
   it("says that it runs code, never which", () => {
     expect(
-      stepOf({ name: "run_code", script: "cat secret.csv" }, [])
+      stepOf({ attach: [], name: "run_code", script: "cat secret.csv" }, [])
     ).toStrictEqual({ kind: "computer" });
   });
 

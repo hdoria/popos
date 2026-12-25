@@ -74,7 +74,7 @@
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, eq, isNull, not, sql } from 'drizzle-orm'
+import { and, eq, isNull, not, notInArray, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
@@ -88,7 +88,8 @@ import {
   mentionedHandles,
   refuseAgent,
   type ReplyFailure,
-  type ReplyStatus
+  type ReplyStatus,
+  routineFailureNote
 } from '../../shared/agents'
 import { EFFORT_NEEDS, effortWith } from '../../shared/effort'
 import type { AgentEffort } from '../../shared/effort'
@@ -103,7 +104,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
+import { actionBack, besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, routineRunNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -146,6 +147,7 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
+import { BY_ROUTINE } from './routine-runs'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
@@ -295,6 +297,11 @@ const privately = (memory: string, said: { text: string } | undefined): { backgr
   return text === '' ? {} : { background: { role: 'user', text } }
 }
 
+// What is read of what it called for and nobody got, in the conversation: by whoever asked, or after a routine's run by
+// whoever comes by.
+const notDone = (row: ReplyRow, refused: ProposalRefusal, found?: boolean): string =>
+  row.by_routine ? routineRunNote(refused, found) : proposalRefusalNote(refused, Date.now(), found)
+
 const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
 interface ReplyRow {
@@ -317,9 +324,11 @@ interface ReplyRow {
   picked_why: string | null
   finished_at: string | null
   created_at: string
+  // A routine's run (routine-runs.ts), which nobody waits for.
+  by_routine: boolean
 }
 
-const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, picked, picked_why, finished_at, created_at'
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'not-called': 'core.postgresAgentFiles.notCalled',
@@ -422,6 +431,8 @@ export class AgentReplies implements ChatAgents {
   // the answer. One message at a time is read so, however much room there is: what someone asks for never waits behind
   // several of those, here or for a turn at the subscription they share.
   private reading: string | undefined
+  // Those that are routines' runs, `limits.routines` at most: the other places are for what people write.
+  private readonly routines = new Set<string>()
   // What each of those went to read last, for whoever asked.
   private readonly steps = new ReplySteps()
   // And their words so far, where they may show.
@@ -500,7 +511,8 @@ export class AgentReplies implements ChatAgents {
     // A file without a prompt stays in the chat even when a service is available. While agents are paused the message
     // stands and nothing is queued, now or later.
     if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) return
-    if (!(await this.hasRoom(c, s.person.id, agents.length, now, own !== undefined))) {
+    const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
+    if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
       if (own) {
         return
@@ -517,12 +529,14 @@ export class AgentReplies implements ChatAgents {
   }
 
   // A DM and a channel have different locks but share this person's allowance. What agents took up by themselves leaves
-  // it whole for the ones this person calls, and only holds back another of its kind.
-  private async hasRoom(c: PoolClient, person: string, count: number, now: number, own = false): Promise<boolean> {
+  // it whole for the ones this person calls, and only holds back another of its kind. Runs of their routines have an
+  // allowance of their own, as large, and neither takes from the other.
+  private async hasRoom(c: PoolClient, person: string, count: number, now: number, kind: 'asked' | 'routine' | 'unasked' = 'asked'): Promise<boolean> {
     await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [person])
     // If the last status update failed during an outage, even a person at the limit can try again.
     if (this.interrupted.size) await this.releaseInterrupted(c, now)
-    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')${own ? '' : ` AND NOT ${UNASKED}`}`, [person])).rows[0]!.n)
+    const counted = { asked: `NOT ${UNASKED} AND NOT ${BY_ROUTINE}`, routine: BY_ROUTINE, unasked: `NOT ${BY_ROUTINE}` }[kind]
+    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running') AND ${counted}`, [person])).rows[0]!.n)
     return open + count <= this.limits.pendingPerPerson
   }
 
@@ -818,7 +832,8 @@ export class AgentReplies implements ChatAgents {
     while (this.filling || this.jobs.size) await Promise.all([this.filling, ...this.jobs])
   }
 
-  // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last.
+  // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
+  // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
     // A running job calls kick again when it frees its slot. At capacity there would be
     // no await in the loop below, leaving a resolved promise in filling after finally.
@@ -840,6 +855,9 @@ export class AgentReplies implements ChatAgents {
             if (unasked(row)) {
               this.reading = row.id
             }
+            if (row.by_routine) {
+              this.routines.add(row.id)
+            }
             const job = this.run(row, call)
               .catch(async () => {
                 call.abort()
@@ -854,6 +872,7 @@ export class AgentReplies implements ChatAgents {
               })
               .finally(() => {
                 this.running.delete(row.id)
+                this.routines.delete(row.id)
                 if (this.reading === row.id) {
                   this.reading = undefined
                 }
@@ -888,9 +907,10 @@ export class AgentReplies implements ChatAgents {
 
   private async claim(now = Date.now()): Promise<ReplyRow | undefined> {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
+    const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
-        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${this.reading === undefined ? '' : ` AND NOT ${UNASKED}`} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${full.map((kind) => ` AND NOT ${kind}`).join('')} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING ${COLUMNS}`,
       [now]
     )
@@ -983,7 +1003,8 @@ export class AgentReplies implements ChatAgents {
       state.scripting = runs
       const over = state.computer && !runs && !writing && (row.shares_any_file || state.computer.used) ? RUN_OVER : ''
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
-      const files = !alone && !writing && !this.late(state)
+      // An answer that carries files of its computer writes none here.
+      const files = !alone && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
       const tools = [...toolSpecs(offered, state.contextAt), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [RUN_SPEC] : []), ...(files ? [FILE_SPEC] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const instructions = services.instructions + (reads.length || state.results.length
@@ -1239,7 +1260,7 @@ export class AgentReplies implements ChatAgents {
       }
       begun = true
       // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
-      lookup.output = await state.computer.run(lookup.ask.script, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
+      lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
     }
   }
 
@@ -1283,7 +1304,7 @@ export class AgentReplies implements ChatAgents {
         return true
       }
       // After the last round the model has no other try at a request that was not taken: only the person hears why.
-      await (state.refused ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, 'incomplete'))
+      await (state.refused ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, 'incomplete'))
       return state.edited === true && await this.startOver(row, state)
     }
     return false
@@ -1511,7 +1532,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, notDone(row, state.refused, state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1541,7 +1562,7 @@ export class AgentReplies implements ChatAgents {
       // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || settled ? undefined : refused
-      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.found) : ''
+      const missed = state.refused ? notDone(row, state.refused, state.found) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       // What a lead says before it is done is no answer of its own.
@@ -1674,7 +1695,7 @@ export class AgentReplies implements ChatAgents {
     if (row.picked) {
       return this.end(row, 'failed', reason, now)
     }
-    return this.answer(row, failureNote(reason, until), 'failed', reason, now)
+    return this.answer(row, (row.by_routine ? routineFailureNote : failureNote)(reason, until), 'failed', reason, now)
   }
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
@@ -1683,6 +1704,7 @@ export class AgentReplies implements ChatAgents {
   // an edited wiki page keeps from going out says so there and goes on, for startOver.
   private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
+    const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
@@ -1717,7 +1739,7 @@ export class AgentReplies implements ChatAgents {
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }
-    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)
+    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)
     if (!written && state?.edited === true) {
       return
     }
@@ -1726,13 +1748,13 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile
-  // whoever wrote is told.
+  // whoever wrote is told. `row` may be from before the choice (kick): which agent it has now is read where it is written.
   private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
-    if (status !== 'done' && row.picked === 'auto') {
+    if (status !== 'done' && (row.picked === 'auto' || row.picked === 'choosing')) {
       await transaction(this.pool, async (c) => {
         const left = await candidatesFor(c, row)
-        if (left?.some((a) => a.id === row.agent_id) === false) {
-          await endUnfinished(drizzleOn(c), eq(agentReplies.id, row.id), now)
+        if (left) {
+          await endUnfinished(drizzleOn(c), sql`${eq(agentReplies.id, row.id)} AND ${notInArray(agentReplies.agentId, left.map((a) => a.id))}`, now)
         }
       })
     }

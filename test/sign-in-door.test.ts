@@ -245,6 +245,23 @@ test.each(FORMS)(
   }
 );
 
+// The request is read after the answer: a refusal of one already used ends it, and
+// there is no code of it left to ask for.
+test("starts at the address when the name is refused on a request that is over", async () => {
+  join.mockImplementation(async () => {
+    flowOf.mockResolvedValue(undefined);
+    return await Promise.resolve({ error: "gone" });
+  });
+  const answer = await sendsForm(
+    { do: "join", name: "Caio Reis", shown: BIAS.shown },
+    cookie
+  );
+  expect(answer.status).toBe(400);
+  const html = await answer.text();
+  expect(html).toContain('name="email"');
+  expect(html).not.toContain('name="code"');
+});
+
 const app = (): ServerDoor =>
   new ServerDoor(origin, { name: "Mac", platform: "macos" });
 

@@ -15,7 +15,9 @@ import type { PostgresChatPages } from './postgres-chat'
 type ChannelMethod = 'deleteConversation' | 'createChannel' | 'renameChannel' | 'setTopic' | 'setThreads' | 'setChannelMembers' | 'leaveChannel' | 'passChannel' | 'restoreChannel' | 'openPair'
 
 export function serveChannels(pages: PostgresChatPages, pool: Pool): PostgresChannels {
-  const channels = new PostgresChannels(pool, pages.chat, (ids) => pages.replies.deleted(ids))
+  const channels = new PostgresChannels(pool, pages.chat, (ids) => pages.replies.deleted(ids), (ended) => {
+    pages.replies.archived(ended)
+  })
   pages.register('deleteConversation', async ({ person, params, now }) => {
     checked('deleteConversation', params)
     await channels.deleteConversation(person, params as Params<'deleteConversation'>, now)

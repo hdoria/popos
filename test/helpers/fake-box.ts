@@ -59,10 +59,14 @@ export class FakeBox implements AnyBox {
   leak: Record<string, unknown> = {};
   // Set, the probe gives no answer in time.
   slow = false;
+  // Set, it gives a file whole, however little was asked for.
+  careless = false;
   // What it was asked to run, in order, its probe apart.
   readonly ran: string[] = [];
   // What every command writes. Its own words, unless a test says otherwise.
   writes: string | undefined;
+  // What its commands leave there, by where each is.
+  readonly makes = new Map<string, Uint8Array>();
   env: string | undefined;
   private readonly files = new Map<string, Uint8Array>();
   private readonly ended = new Set<() => void>();
@@ -117,12 +121,19 @@ export class FakeBox implements AnyBox {
     await setTimeout(0);
   }
 
-  async get(env: string, from: string): Promise<Buffer<ArrayBuffer>> {
+  async get(
+    env: string,
+    from: string,
+    most = Number.POSITIVE_INFINITY
+  ): Promise<Buffer<ArrayBuffer>> {
     this.mine(env);
     await setTimeout(0);
-    const file = this.files.get(from);
+    const file = this.files.get(from) ?? this.makes.get(from);
     if (file === undefined) {
       throw new BoxError("missing");
+    }
+    if (file.length > most && !this.careless) {
+      throw new BoxError("too-big");
     }
     return Buffer.from(file);
   }

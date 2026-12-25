@@ -7,7 +7,7 @@ import { toRecord } from '../src/core/postgres/agent-rows'
 import { MIGRATIONS_DIR } from '../src/core/postgres/migrations'
 import { DEFAULT_OPENAI_MODEL, type HttpAnswer, OPENAI_RESPONSES_URL, openAiService, type ReplyRequest, type Transport } from '../src/core/postgres/openai-responses'
 import { MEMBER_DEFAULTS } from '../src/shared/administration'
-import { agentsMentioned, failureNote, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, toAgent } from '../src/shared/agents'
+import { agentsMentioned, failureNote, handleFrom, INVOKE_NEEDS, mentionedHandles, missingFor, REPLY_FAILURES, routineFailureNote, toAgent } from '../src/shared/agents'
 import { FACE } from '../src/shared/felt'
 import { inLang, LANGS } from '../src/shared/lang'
 
@@ -110,6 +110,24 @@ describe('an agent as a page reads it', () => {
     expect(new Set(all).size).toBe(seen.length * LANGS.length)
     for (const note of all) expect(note).not.toMatch(/^core\.|openai|api key|http|status|\d{3}/i)
     expect(inLang('pt', () => failureNote('timeout'))).toContain('Não consegui responder')
+  })
+
+  it('tells nobody to ask again after a routine, but how the routine runs again', () => {
+    const asks = /ask again|try asking|send your|answer you:|pergunte|tente|mande|a você|yeniden sor|tekrar sor|sormayı|yeniden gönder|sana /iu
+    const seen = REPLY_FAILURES.filter((r) => r !== 'revoked')
+    for (const code of LANGS) {
+      const asking = (note: typeof failureNote) => inLang(code, () => seen.filter((r) => asks.test(note(r))))
+      // The words are found where they are said to a person.
+      expect(asking(failureNote)).toStrictEqual(['timeout', 'rate-limited', 'incomplete', 'empty', 'network', 'interrupted', 'plan-limit', 'account-private', 'page-edited'])
+      expect(asking(routineFailureNote)).toStrictEqual([])
+      expect(new Set(inLang(code, () => seen.map((r) => routineFailureNote(r)))).size).toBe(seen.length)
+    }
+    inLang('pt', () => {
+      expect(routineFailureNote('page-edited')).toBe('Não consegui terminar esta resposta: uma página da wiki que eu estava lendo foi editada enquanto eu escrevia. A rotina roda de novo no próximo horário, se houver, ou por Rodar agora.')
+      // What waits for someone to see to it says so, as anywhere.
+      expect(routineFailureNote('signed-out')).toBe(failureNote('signed-out'))
+      expect(routineFailureNote('plan-limit', 1)).toBe(failureNote('plan-limit', 1))
+    })
   })
 })
 

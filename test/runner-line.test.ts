@@ -218,6 +218,9 @@ describe("a runner connected to a server", () => {
 
   it("refuses a file longer than was asked for", async () => {
     start();
+    for (const box of boxes) {
+      box.careless = true;
+    }
     const line = await connected();
     await ask(line, open("one"));
     const file = Buffer.alloc(50);

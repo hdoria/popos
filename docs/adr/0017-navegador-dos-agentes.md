@@ -16,11 +16,14 @@ O Chrome roda numa caixa própria do [executor](https://github.com/hdoria/popos/
 
 ## Quem está no controle
 
-O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o número do **turno**. Um pedido de um turno que já passou é recusado, mesmo que esteja no meio.
+O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o número do **turno**. Um pedido de um turno que já passou é recusado, mesmo que esteja no meio. O turno também sobe sem troca de mãos, quando o agente começa outra resposta ou outra pessoa assume. O servidor é quem conta os turnos e diz em qual o navegador abre. O navegador só aceita número inteiro e maior que o anterior.
 
 - **Ao assumir**, o que o agente fazia para na hora, mesmo numa página travada, e o que esperava aprovação é cancelado. Até a pessoa clicar, digitar ou rolar, a página onde o agente mexeu continua sem enviar nada. Muitas páginas tentam de novo quando um envio falha, e quem assume para impedir uma compra não pode causá-la.
 - **Com a pessoa no controle**, o agente não lê nem age, e nada do que ela envia é retido.
-- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela, talvez já na página vazia. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
+- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, no turno logo depois, ele continua aberto e é dela, talvez já na página vazia. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
+- **Quando o agente começa outra resposta**, a anterior para e o que ela tinha retido é cancelado. A página fica onde estava.
+- **Se quem estava com o navegador saiu sem devolver**, a próxima pessoa ou o agente recebe a página aberta de novo, como na devolução. Até lá ninguém a vê.
+- **Se um turno foi pulado**, o navegador ficou livre no intervalo e quem chega pode ser outra pessoa. A página é aberta de novo antes, também quando quem estava com ela era o agente.
 
 ## Como o servidor reconhece um envio
 
@@ -35,6 +38,8 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 | Envio para site fora da lista, ou aviso que ninguém espera (_beacon_, `ping`) | Descartado |
 
 **O que espera é o próprio pedido, parado dentro do Chrome.** Com o sim, o navegador solta aquele, uma vez só, sem clicar de novo. Se a página desistiu dele, mudou ou passaram 10 minutos, não há o que enviar, e o agente precisa refazer. Enquanto algo espera, o agente só lê.
+
+**Às vezes não dá para saber se foi.** Se o Chrome recebeu a ordem de soltar o pedido e não confirmou, por travar ou fechar, a resposta separa esse caso (`unsure`) do que não foi enviado. O agente não pode repetir por conta própria: pede à pessoa que confira no site.
 
 A pessoa vê o site, o método, os nomes dos campos e a tela. Os valores dos campos não saem do navegador.
 
@@ -60,12 +65,12 @@ A pessoa digita direto na página. O que ela digita não vai para registro nem b
 Esconder só o campo de senha não basta. No protótipo, ela apareceu para o agente depois de “mostrar senha” e no título da página. Por isso são três proteções:
 
 1. A página é aberta de novo ao devolver.
-2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com outras maiúsculas, espaços e acentos ou com as letras escritas como num endereço (`%21`). Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha.
+2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com outras maiúsculas, espaços e acentos ou com as letras escritas como num endereço (`%21`). Conta como campo de senha o que o site marca assim, o que esconde as letras e o que tem nome de senha, PIN, token ou código de acesso. O que a própria página escreve num desses campos, como uma senha sugerida, também é escondido. Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha. Se o Chrome falha e não diz se uma tecla entrou, as duas possibilidades são escondidas. Depois de seis falhas assim, o navegador recusa o que é digitado até a pessoa clicar em outro lugar ou devolver.
 3. O agente recebe texto, nunca a imagem.
 
 ## A imagem ao vivo
 
-A tela pede uma imagem por vez e recebe a mais nova. Nada é gravado. Cada pedido permite conferir de novo o acesso de quem vê.
+A tela pede uma imagem por vez e recebe a mais nova. Nada é gravado. Cada pedido permite conferir de novo o acesso de quem vê. O pedido diz o turno, e uma espera termina recusada assim que o navegador muda de mãos.
 
 Medimos com atraso simulado de 80 ms e 8 Mbit/s: a imagem chegou com cerca de 0,1 s de idade. Numa resposta contínua, os quadros se acumularam no caminho e a idade passou de 1 s. Com 2 Mbit/s foram 0,3 s contra mais de 3 s.
 
@@ -73,7 +78,13 @@ Medimos com atraso simulado de 80 ms e 8 Mbit/s: a imagem chegou com cerca de 0,
 
 Este módulo não consegue garantir sozinho:
 
-- Só vê a imagem quem tem acesso à conversa e à sessão, conferido a cada imagem. Com uma pessoa no controle, só ela vê.
+- **O processo do Chrome é de quem o iniciou, que também o encerra.** Isso vale quando `closed` se resolve, porque a linha com o Chrome pode acabar com ele ainda vivo, e quando `Browser.open` falha.
+- **Nunca há dois Chromes no mesmo perfil.**
+- O navegador recebe os turnos como o banco os contou, sem pular nem refazer a conta. É pelo turno pulado que ele sabe que ficou livre.
+- Quando o navegador fica com ninguém ou os sites mudam, o Chrome daquela sessão fecha antes de a próxima pessoa começar. Quando o servidor liga ou o banco é restaurado, fecham todos. Um banco restaurado conta os turnos de um ponto anterior, e um navegador que ficasse aberto nunca pareceria atrasado.
+- O acesso é conferido de novo na hora de soltar um envio aprovado, não só quando o agente o pediu.
+- Um envio em `unsure` chega à pessoa como "não se sabe", nunca como "não foi".
+- Só vê a imagem quem tem acesso à conversa e à sessão, conferido no pedido e outra vez antes de entregar cada imagem. Com uma pessoa no controle, só ela vê.
 - O texto da página é conteúdo de fora. Depois de ler uma página, o agente não usa conhecimento, conectores nem memória naquela resposta, e nada do que leu vira memória.
 - A lista de sites da sessão fica dentro dos destinos permitidos da instalação.
 - A rede sai só pelo intermediário do executor, que recusa endereço interno e não leva UDP. É por UDP que sairia o WebTransport, outro caminho que o Chrome não entrega à trava.
@@ -88,7 +99,9 @@ Este módulo não consegue garantir sozinho:
 - **Envio repetido pelo Chrome.** Se o site derruba a conexão antes de responder, o próprio Chrome pode enviar de novo o mesmo pedido, como faz para qualquer pessoa. Ele não avisa a trava. Num teste, um sim virou três envios iguais. Evitar a cobrança dupla fica com o site.
 - **Página que insiste.** Se ela ainda tenta reenviar depois que a pessoa que assumiu já clicou em algo, o envio sai como se fosse da pessoa.
 - **Site que mostra a senha alterada**, por exemplo com uma letra em cada lugar, ou senha com menos de 4 caracteres.
-- **Senha corrigida no meio, num quadro de outro site.** O navegador não lê esse campo, então só esconde o que foi digitado em sequência.
+- **Senha num campo que o navegador não lê**, dentro de um quadro de outro site ou de uma parte fechada da página (_closed shadow root_). Ele só esconde o que foi digitado em sequência. Escapa a senha corrigida no meio com um clique ou com Delete, a cortada pelo limite do campo (`maxlength`) e a que a própria página escreveu. Aceitável só num piloto acompanhado.
+- **Senha escrita e enviada pela página no mesmo clique.** O campo não chega a ser lido com ela dentro.
+- **Navegador que fecha no meio.** As senhas a esconder ficam só na memória. Depois de reiniciar, um site que ainda mostre uma delas a mostra ao agente. Guardá-las em disco seria pior.
 - **Quem faz login empresta aquele acesso** a todos os que podem usar a sessão. A tela precisa dizer isso.
 - **Perguntas da página** (`confirm`) são respondidas com não, também para a pessoa no controle.
 
