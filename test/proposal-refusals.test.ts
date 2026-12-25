@@ -248,6 +248,32 @@ describe("a proposal that wasn't made", () => {
       called: ["create_task", "create_channel"],
       why: "cut",
     });
+    // A memory goes without saying, and so does why it wasn't kept.
+    const memory = why({ dropped: ["remember"] });
+    expect(bothRefusals(first, memory)).toStrictEqual({
+      called: ["create_task", "create_channel", "remember"],
+      why: "together",
+    });
+    expect(bothRefusals(memory, first)).toMatchObject({ why: "together" });
+    expect(bothRefusals(memory, memory)).toStrictEqual({
+      called: ["remember"],
+      why: "cut",
+    });
+  });
+
+  it("isn't worth asking for again on its own when there is no such tool", () => {
+    // It came with a file that was made since, or with a memory, which goes without saying.
+    for (const called of [["send_email"], ["remember", "constructor"]]) {
+      expect(note({ called, why: "together" })).toBe(
+        "Nada foi feito. Não consigo fazer isso para você nesta conversa."
+      );
+    }
+    // What it came with is, while nobody got it either.
+    for (const real of ["make_file", "create_task", "service_propose"]) {
+      expect(note({ called: ["send_email", real], why: "together" })).toMatch(
+        /^Nada foi feito\. Só consigo /u
+      );
+    }
   });
 
   it("is told by what wasn't made, and why", () => {
