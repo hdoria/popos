@@ -28,13 +28,22 @@ Só da **mensagem que chamou o agente**, escrita por quem fez o pedido.
 | Rotina | Não | Ninguém está ali para ver o que foi aberto, e o texto pode ter vindo de uma proposta |
 | Nova tentativa e continuação | Não | Seguem a regra das outras consultas: não abrem nada de novo |
 
-Se a mensagem tem vários endereços, o agente escolhe quais abrir. São todos da pessoa, e é ela quem decide pôr todos na mesma mensagem. Quais ele abre, e em que ordem, é o pouco que ainda chega a um site. Um texto colado com endereços dentro conta como escrito por ela.
+Se a mensagem tem vários endereços, o agente escolhe quais abrir, entre os **cinco primeiros**. Um endereço repetido conta uma vez. Um texto colado com endereços dentro conta como escrito por ela.
+
+### O que a escolha ainda diz
+
+Quais ele abre, e em que ordem, chega aos sites. Um e-mail colado com 76 links curtos, um para cada letra, já serviu para soletrar um número das anotações da pessoa, numa resposta só. Duas regras cortam isso:
+
+- **A rodada que pode abrir uma página não leva as anotações da pessoa nem o resumo da conversa**, desde a primeira. É a regra do `service_read` nos [conectores](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O custo: a resposta a uma mensagem com endereço não conta com elas, e o agente é avisado para dizer isso se fizerem falta.
+- **Só os cinco primeiros endereços abrem.** Cinco endereços dão 326 escolhas e ordens possíveis, pouco mais de 8 bits por resposta. Um endereço que termina com pontuação pode ser lido de até quatro jeitos, ou oito com sinais de Markdown no meio. Com um texto feito para isso, as escolhas chegam a uns 4,5 milhões, ou 22 bits: seis dígitos por resposta.
+
+Sobra, então, um texto colado que convence o modelo a soletrar **o que está à vista na conversa e nas instruções do agente**, seis dígitos de cada vez, a quem controla os sites dos links. Não sai nada sem que a pessoa cole o texto e o mande ao agente, e o que saiu fica à mostra em "páginas consultadas" quando a página abre. O tempo entre um pedido e outro também é visível ao site, como em qualquer leitura.
 
 A mensagem é lida como está na hora de abrir. Se a pessoa tirou o endereço ou apagou a mensagem, nada é aberto.
 
 ## A rede
 
-Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 20 MiB e 20 segundos, numa thread à parte que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
+Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 5 MiB de HTML ou 20 MiB de PDF e 20 segundos, num [processo à parte](../postgres-wiki-sources.md#o-processo-que-lê), com memória contada, que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
@@ -48,7 +57,7 @@ A web conta como **uma fonte**, ao lado das que já existem ([conectores](0011-c
 
 - Depois de ler uma página, a resposta só lê outras páginas da mesma mensagem. Serviços, wiki, documentos, receitas, notas, conversas antigas e o [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) ficam fora. Assim o texto de uma página não escolhe o que roda.
 - Depois de usar qualquer um desses, a resposta não abre página.
-- As notas pessoais e o resumo da conversa saem do pedido assim que uma página entra.
+- As notas pessoais e o resumo da conversa ficam fora desde a rodada que pode abrir a primeira página ([por quê](#o-que-a-escolha-ainda-diz)).
 - Ela não propõe nada: canal, tarefa, rotina, memória, página da wiki ou ação num serviço. Pode fazer um arquivo com a própria resposta, para as mesmas pessoas.
 
 A wiki e os documentos ficam fora porque uma página poderia pedir ao agente que os procurasse e repetisse na conversa, onde alguém os levaria adiante. Comparar uma página com a wiki pede duas mensagens. Se o uso mostrar que isso pesa, abre-se só para a wiki, com esta tabela na mão.

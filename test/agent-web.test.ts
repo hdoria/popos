@@ -130,7 +130,8 @@ describe("the addresses in a message", () => {
   it("has one without all that follows it, however much that is", () => {
     const [found] = addressesIn(`Look: https://example.com/a${"!".repeat(50)}`);
     expect(found).toContain("https://example.com/a");
-    expect(found?.length).toBeLessThan(12);
+    // Each one is a choice more for whoever asks.
+    expect(found).toHaveLength(4);
   });
 });
 
@@ -302,6 +303,44 @@ describe("a page an agent asks to open", () => {
     // The next answer opens it again.
     await d.open("https://example.com/a");
     expect(d.opened).toHaveLength(3);
+  });
+
+  it("is one of the first five of the message, however often each is there", async () => {
+    const many = Array.from(
+      { length: 7 },
+      (_, i) => `https://example.com/${i}`
+    );
+    const d = setup({
+      read: vi.fn<ReadPage>(),
+      // The first, again and in the same words, isn't another one.
+      text: () => `${many[0]} ${many.join(" ")}`,
+    });
+    const { signal } = new AbortController();
+    const visited = new Set<string>();
+    const answers: (string | undefined)[] = [];
+    for (const url of many.toReversed()) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as an answer asks
+      const answer = await d.open(url, signal, visited);
+      answers.push(answer?.output);
+    }
+    expect(d.opened).toStrictEqual(many.slice(0, 5).toReversed());
+    expect(answers.slice(0, 2).join(" ")).toMatch(
+      /too_many_addresses.*too_many_addresses/u
+    );
+  });
+
+  // They are all the same without their last sign, and each is one more to choose from.
+  it("counts the endings a message gives the same address", async () => {
+    const signs = ["!", "?", ";", ":", ",", ".", "*", "~"];
+    const many = signs.map((sign) => `https://example.com/a${sign}`);
+    const d = setup({ read: vi.fn<ReadPage>(), text: () => many.join(" ") });
+    const { signal } = new AbortController();
+    const visited = new Set<string>();
+    for (const url of many) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as an answer asks
+      await d.open(url, signal, visited);
+    }
+    expect(d.opened).toStrictEqual(many.slice(0, 5));
   });
 
   it("is looked for in the message as it is now", async () => {

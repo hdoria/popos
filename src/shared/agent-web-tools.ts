@@ -8,6 +8,9 @@ export const WEB_TOOL = "web_read";
 export const WEB_LIMITS = {
   // Characters of an address: as many as a message to an agent has.
   address: 4000,
+  // Addresses of a message that open, the first ones: which of many are asked for, and in what order, would spell
+  // things out to whoever has the sites.
+  addresses: 5,
   // Characters of a page that go to the model, and of its title.
   said: 12_000,
   title: 200,

@@ -987,18 +987,20 @@ export class AgentReplies implements ChatAgents {
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
       const asks = dm && !alone && untouched
-      const personal = state.uses.length || opened ? undefined : withheld.background
+      const ran = state.computer?.used === true
+      // Any page the message points to, while no other source is in the answer.
+      const webOn = !alone && !unasked(row) && this.web !== undefined && a.agent.web === true
+      const web = webOn && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined && await offersWeb(c, a, row.request_id)
+      // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
+      // is told to the sites.
+      const personal = state.uses.length || opened || web ? undefined : withheld.background
       const services = offerServices(alone || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
       const goesOn = !state.last && !writing && !opened && readFrom(state.uses) === undefined
       // The person's notes and earlier threads are looked up alone, never in the same answer as a script.
-      const ran = state.computer?.used === true
       const reads = goesOn ? known.filter(t => !(ran && ALONE.has(t))) : []
       const runs = goesOn && computes && state.computer !== null && !state.results.some(r => ALONE.has(r.call.name))
       state.scripting = runs
-      // Any page the message points to, while no other source is in the answer.
-      const webOn = !alone && !unasked(row) && this.web !== undefined && a.agent.web === true
-      const web = webOn && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined && await offersWeb(c, a, row.request_id)
       const over = state.computer && !runs && !writing && (row.shares_any_file || state.computer.used) ? RUN_OVER : ''
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
       const files = !alone && !writing && !this.late(state)

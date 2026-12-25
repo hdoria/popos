@@ -595,16 +595,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("carries nothing it knows of the person past a page", async () => {
       const NOTE = "Earns 9300 a month";
-      const d = await setup([open(PLANS), says("Ten a month.")]);
+      const d = await setup([
+        open(PLANS),
+        says("Ten a month."),
+        says("You told me."),
+      ]);
       await new PersonalMemories(pool, () => {}).save(
         d.actor,
         { op: "add", scope: "me", text: NOTE },
         Date.now()
       );
       await d.ask(`Read ${PLANS}`);
-      expect(JSON.stringify(d.sent[0])).toContain(NOTE);
       expect(d.opened).toStrictEqual([PLANS]);
-      expect(JSON.stringify(d.sent[1])).not.toContain(NOTE);
+      // Nor in the round that chooses which address to ask for, and when.
+      expect(tools(d.sent[0])).toContain("web_read");
+      expect(JSON.stringify(d.sent.slice(0, 2))).not.toContain(NOTE);
+      // With no address in the message there is nothing to choose.
+      await d.ask("What do I earn?");
+      expect(JSON.stringify(d.sent[2])).toContain(NOTE);
     }, 60_000);
 
     it("opens nothing for what nobody said to it, as a channel's lead", async () => {
