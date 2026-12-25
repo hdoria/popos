@@ -327,6 +327,80 @@ describe("agents in a file", () => {
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
+  describe("the menu, with the keyboard", () => {
+    let focused: Element | undefined;
+    const at = (): string | undefined => focused?.textContent?.trim();
+    const press = async (...keys: string[]): Promise<void> => {
+      await settle(() => {
+        for (const key of keys) {
+          // What the menu itself doesn't hear, the window does.
+          (key === "Escape" ? window : focused)?.dispatchEvent(
+            Object.assign(new window.Event("keydown", { bubbles: true }), {
+              key,
+            })
+          );
+        }
+      });
+    };
+    const first = L("ui.agentTransfer.export");
+    const last = L("ui.pages.archive");
+
+    beforeEach(async () => {
+      focused = undefined;
+      const track = (element: Element): void => {
+        focused = element;
+      };
+      vi.spyOn(window.HTMLElement.prototype, "focus").mockImplementation(
+        function focus(this: Element) {
+          track(this);
+        }
+      );
+      Object.defineProperty(document, "activeElement", {
+        configurable: true,
+        get: () => focused,
+      });
+      setServed({ postgres: { methods: ["archiveAgent", "exportAgents"] } });
+      await show(<AgentHead agent={desk} edits={{}} />);
+      await click(more());
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, "activeElement");
+      vi.restoreAllMocks();
+    });
+
+    it("starts on the first item, and stays where it is when the page changes", async () => {
+      expect(more()?.getAttribute("aria-expanded")).toBe("true");
+      expect(inMenu()).toStrictEqual([first, last]);
+      expect(at()).toBe(first);
+      await press("ArrowDown");
+      await show(<AgentHead agent={desk} edits={{ name: "Desk 1" }} />);
+      expect(at()).toBe(last);
+    });
+
+    it.each([
+      [["ArrowDown"], last],
+      [["ArrowDown", "ArrowDown"], first],
+      [["ArrowUp"], last],
+      [["End"], last],
+      [["End", "Home"], first],
+    ])("goes along the items with %j", async (keys, item) => {
+      await press(...keys);
+      expect(at()).toBe(item);
+      expect(inMenu()).toStrictEqual([first, last]);
+    });
+
+    it.each(["Escape", "Tab"])(
+      "closes with %s, back on its button",
+      async (key) => {
+        await press(key);
+        expect(inMenu()).toStrictEqual([]);
+        expect(focused).toBe(more());
+        expect(more()?.getAttribute("aria-expanded")).toBe("false");
+      }
+    );
+  });
+
   it("doesn't come back with an agent that was archived meanwhile", async () => {
     await startExport();
     await show(<AgentHead agent={{ ...desk, archived: true }} edits={{}} />);
