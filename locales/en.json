@@ -3233,6 +3233,8 @@
   "server.companySignIn.notNow": "Not now",
   "server.companySignIn.off": "This server doesn't take the company's account. Sign in another way.",
   "server.companySignIn.offTitle": "This way in is off",
+  "server.companySignIn.onward": "Your account is ready. To open it in this browser, we are taking you to the company's sign-in page.",
+  "server.companySignIn.onwardTitle": "Almost there",
   "server.companySignIn.setup": "The company's sign-in page and this server don't agree, and trying again won't help. Tell the owner here, and sign in another way for now.",
   "server.companySignIn.setupTitle": "This way in needs a fix",
   "server.companySignIn.stranger": "If you are already here, sign in the way you always do and link the company's account in your profile. If you were invited, come in by the invite's link or with the email it was sent to.",

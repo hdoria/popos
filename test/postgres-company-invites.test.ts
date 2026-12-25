@@ -827,14 +827,21 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         );
         const ended = (how: string): number =>
           done.filter(({ status }) => status === how).length;
-        expect({ in: ended("in"), stale: ended("stale") }).toStrictEqual({
+        // Not as a page that came too late: these have just come in.
+        expect({ enough: ended("enough"), in: ended("in") }).toStrictEqual({
+          enough: 20 - (KEYS - 1),
           in: KEYS - 1,
-          stale: 20 - (KEYS - 1),
         });
         await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
-        await expect(join(first, account.name, at + 1)).resolves.toStrictEqual({
-          status: "stale",
-        });
+        for (const [now, status] of [
+          [at + 1, "enough"],
+          [at + AGAIN, "stale"],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(join(first, account.name, now)).resolves.toStrictEqual({
+            status,
+          });
+        }
         // The provider's page is still their way in.
         await expect(personOf(await come(code))).resolves.toBe(person);
         await expect(keysOf(person)).resolves.toStrictEqual([
@@ -983,12 +990,12 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
           await last.query("COMMIT");
           const done = await coming;
           expect(done.map(({ status }) => status).toSorted()).toStrictEqual([
+            "enough",
+            "enough",
             "in",
             "in",
             "in",
             "in",
-            "stale",
-            "stale",
           ]);
         } finally {
           await first.query("ROLLBACK");
@@ -997,6 +1004,41 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
           last.release();
         }
         await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
+      },
+      LATE
+    );
+
+    it(
+      "opens nothing for a second click when the account is unlinked meanwhile",
+      async () => {
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code);
+        const at = Date.now();
+        const person = await personOf(await join(page, account.name, at));
+        const other = await pool.connect();
+        try {
+          // The click finds the account, and waits for this before it counts.
+          await other.query("BEGIN");
+          await other.query(
+            "DELETE FROM company_accounts WHERE person_id = $1",
+            [person]
+          );
+          const second = join(page, account.name, at + 1);
+          await waitFor("the click at the account", async () => {
+            const found = await rowsOf(
+              `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                AND wait_event_type = 'Lock' AND wait_event <> 'advisory'`
+            );
+            return found.length === 1;
+          });
+          await other.query("COMMIT");
+          await expect(second).resolves.toStrictEqual({ status: "stale" });
+        } finally {
+          await other.query("ROLLBACK");
+          other.release();
+        }
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: 1 }]);
       },
       LATE
     );

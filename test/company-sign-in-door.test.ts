@@ -259,6 +259,10 @@ test("keeps saying that the invite changed while the name is put right", async (
   expect(plain).toContain(role);
   expect(plain).toContain(error);
   expect(plain).not.toContain("The invite changed");
+  // Only what this page itself sends back says so.
+  await expect(
+    answered({ changed: "no", name: "", proof: "sealed" })
+  ).resolves.toBe(plain);
 
   join.mockResolvedValueOnce({
     info,
@@ -276,6 +280,36 @@ test("keeps saying that the invite changed while the name is put right", async (
     // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
     html = await answered({ ...kept, name: "" });
   }
+});
+
+test("takes who said yes too many times on to the provider's page, and holds nothing against them", async () => {
+  lookup = 0;
+  join.mockImplementation(
+    async () => await sleep(1, { status: "enough" } as const)
+  );
+  // As with Enter held down: far more than the tries an address has.
+  for (let round = 0; round < 3; round += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    expect(waiting(await accept(15))).toBe(0);
+  }
+  expect(doors.blocked("join", "203.0.113.7")).toBeFalsy();
+  const [page] = await answers(1, "/sign-in/company/join", {
+    name: "Ana",
+    proof: "sealed",
+  });
+  // Never a redirect: a browser stops a form that is sent on to another site, as
+  // the provider's page is.
+  expect(page?.status).toBe(200);
+  const way = "../company?lang=en";
+  expect(page?.headers.get("refresh")).toBe(`0; url=${way}`);
+  expect(page?.headers.get("content-security-policy")).toContain(
+    "form-action 'self';"
+  );
+  // The cookie of the page stays, for a yes that is still on its way.
+  expect(page?.headers.getSetCookie()).toStrictEqual([]);
+  const html = (await page?.text()) ?? "";
+  expect(html).toContain(`href="${way}">Sign in with the company`);
+  expect(html).toContain("Your account is ready");
 });
 
 test("writes what others typed as words, never as part of the page", async () => {

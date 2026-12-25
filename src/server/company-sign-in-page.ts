@@ -30,6 +30,7 @@ export type CompanyAnswer =
       proof: string;
       said: "join";
     }
+  // `onward`: only on the way to the provider's page.
   | {
       said:
         | "again"
@@ -39,6 +40,7 @@ export type CompanyAnswer =
         | "later"
         | "limited"
         | "off"
+        | "onward"
         | "setup"
         | "stranger"
         | "taken"
@@ -58,6 +60,7 @@ export const STATUS: Record<Said, number> = {
   limited: 429,
   linked: 200,
   off: 404,
+  onward: 200,
   setup: 502,
   stranger: 403,
   taken: 409,
@@ -75,6 +78,7 @@ const TITLES: Record<Said, () => string> = {
   limited: () => L("server.companySignIn.limitedTitle"),
   linked: () => L("server.companySignIn.linkedTitle"),
   off: () => L("server.companySignIn.offTitle"),
+  onward: () => L("server.companySignIn.onwardTitle"),
   setup: () => L("server.companySignIn.setupTitle"),
   stranger: () => L("server.companySignIn.strangerTitle"),
   taken: () => L("server.companySignIn.takenTitle"),
@@ -89,6 +93,7 @@ const REFUSALS = {
   later: () => L("server.companySignIn.later"),
   limited: () => L("server.companySignIn.limited"),
   off: () => L("server.companySignIn.off"),
+  onward: () => L("server.companySignIn.onward"),
   setup: () => L("server.companySignIn.setup"),
   stranger: () => L("server.companySignIn.stranger"),
   taken: () => L("server.companySignIn.taken"),
@@ -118,6 +123,10 @@ function textOf(answer: CompanyAnswer, product: string): string {
 const hidden = (name: string, value: string): string =>
   `<input type="hidden" name="${name}" value="${esc(value)}">`;
 
+// The way in, from the folder that holds this sign-in's pages.
+export const companyWay = (up: string, lang: Lang): string =>
+  `${up}company?lang=${lang}`;
+
 // Which account came back is shown before it counts: whoever is signed in at
 // the provider on this browser may not be who is signed in here.
 const yes = (lang: Lang, proof: string): string =>
@@ -142,6 +151,10 @@ function formOf(lang: Lang, answer: CompanyAnswer): string {
   if (answer.said === "confirm") {
     return yes(lang, answer.proof);
   }
+  // For whoever isn't taken there on their own.
+  if (answer.said === "onward") {
+    return `<a class="go alone" href="${esc(companyWay("../", lang))}">${esc(L("shared.signIn.company"))}</a>`;
+  }
   return answer.said === "join" ? join(lang, answer) : "";
 }
 
@@ -154,7 +167,7 @@ export function companyPage(
   const title = TITLES[answer.said]();
   const form = formOf(o.lang, answer);
   const leave =
-    form === ""
+    form === "" || answer.said === "onward"
       ? L("server.connectors.back", { app: o.brand.name })
       : L("server.companySignIn.notNow");
   return signInCard({

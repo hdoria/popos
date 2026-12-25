@@ -141,12 +141,17 @@ export type Joined =
   // that one, with this proof and the same secret.
   | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
-  | { status: "gone" | "stale" | "uninvited" };
+  // `enough`: this account has just come in, and has all the keys that its yes
+  // opens. The way in is the provider's page.
+  | { status: "enough" | "gone" | "stale" | "uninvited" };
 
-// `stale`: not just after the yes that linked the account, or one too many.
+// Why another yes opens nothing. `stale`: not just after the one that linked the
+// account.
+type NotAgain = "enough" | "stale";
+
 type Entered =
   | { key: string; status: "in" }
-  | { status: "stale" }
+  | { status: NotAgain }
   | { status: "stranger" };
 
 export type Linked =
@@ -222,33 +227,33 @@ async function keepCompanyAccount(
   });
 }
 
-// Whether another yes may still open: just after the one that linked the
-// account, by this server's clock whichever way it was set since, and few times.
-// Those that come together wait here for each other, and each then counts the
-// keys of the ones before it. The caller shares the administration lock.
+// What keeps another yes from opening: it does just after the one that linked
+// the account, by this server's clock whichever way it was set since, and few
+// times. Those that come together wait here for each other, and each then counts
+// the keys of the ones before it. The caller shares the administration lock.
 async function secondClick(
   c: PoolClient,
   personId: string,
   now: number
-): Promise<boolean> {
+): Promise<NotAgain | undefined> {
   const { rows } = await c.query<{ linked_at: string }>(
     "SELECT linked_at FROM company_accounts WHERE person_id = $1 FOR NO KEY UPDATE",
     [personId]
   );
   const [account] = rows;
   if (!account) {
-    return false;
+    return "stale";
   }
   const linked = Number(account.linked_at);
   if (Math.abs(now - linked) >= SECOND_CLICK_MS) {
-    return false;
+    return "stale";
   }
   // Those made on either side of that yes: the clock may have been set back.
   const made = await c.query<{ n: string }>(
     "SELECT count(*) AS n FROM person_keys WHERE person_id = $1 AND created_at > $2",
     [personId, linked - SECOND_CLICK_MS]
   );
-  return Number(made.rows[0]?.n) < MOST_KEYS;
+  return Number(made.rows[0]?.n) < MOST_KEYS ? undefined : "enough";
 }
 
 export class PostgresCompanySignIn {
@@ -536,7 +541,7 @@ export class PostgresCompanySignIn {
         label: o.label,
         now,
       });
-      if (came.status !== "stranger") {
+      if (came.status === "in") {
         return came;
       }
       const arrival: Arrival = {
@@ -734,8 +739,10 @@ export class PostgresCompanySignIn {
       if (!person) {
         return { status: "stranger" };
       }
-      if (o.again === true && !(await secondClick(c, person.id, o.now))) {
-        return { status: "stale" };
+      const not =
+        o.again === true ? await secondClick(c, person.id, o.now) : undefined;
+      if (not !== undefined) {
+        return { status: not };
       }
       const key = newKey();
       await keepKey(c, key, {
