@@ -370,6 +370,17 @@ interface ReplyRow {
 
 const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
 
+// Whether the pictures and PDFs of its message went to the model with the reply `r`: sent along with any other file, only
+// within AGENT_FILES (filesOf).
+const FILES_WENT = `r.shares_files AND (NOT r.shares_any_file OR (SELECT count(*) <= ${AGENT_FILES.count} AND coalesce(sum(f.size), 0) <= ${AGENT_FILES.total}
+  FROM message_attachments f WHERE f.message_id = r.request_id AND f.kind IN ('image', 'pdf')))`
+
+// Whether another answer than $2, of the conversation $1, asked for this.
+const askedElsewhere = (tool: 'run_code' | 'web_read'): string =>
+  `EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
+     WHERE r.conversation_id = $1 AND r.id <> $2
+       AND (x.tool = '${tool}' AND x.status = 'ok' OR x.calls @> '[{"tool": "${tool}", "status": "ok"}]'))`
+
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'not-called': 'core.postgresAgentFiles.notCalled',
   'needs-text': 'core.postgresAgentFiles.needsText',
@@ -1408,8 +1419,10 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const ranCode = state.computer?.ran === true || await this.ranBefore(row) ? { ranCode: true as const } : {}
-      const proposal: Proposal = { args: { ...served.proposal, ...ranCode }, tool: 'service_propose' }
+      const before = await this.cameBefore(row)
+      const ranCode = state.computer?.ran === true || before.ran ? { ranCode: true as const } : {}
+      const readOutside = before.read ? { readOutside: true as const } : {}
+      const proposal: Proposal = { args: { ...served.proposal, ...ranCode, ...readOutside }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
     } else {
@@ -1427,16 +1440,21 @@ export class AgentReplies implements ChatAgents {
     return false
   }
 
-  // Whether another answer of the conversation asked to run code. What it found in a file may have shaped what this one
-  // asks for, also through a summary or an answer in between, so it isn't only about the messages this one read.
-  private async ranBefore(row: ReplyRow): Promise<boolean> {
-    const { rows } = await this.pool.query<{ ran: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
-          WHERE r.conversation_id = $1 AND r.id <> $2
-            AND (x.tool = 'run_code' AND x.status = 'ok' OR x.calls @> '[{"tool": "run_code", "status": "ok"}]')) AS ran`,
+  // What may have shaped what this answer asks for, in it or in another of the conversation, also through a summary or an
+  // answer in between, so it isn't only about the messages this one read. `ran`: another asked to run code, which may have
+  // found it in a file. `read`: this one or another that ended was sent a picture or a PDF, or another asked to open a web
+  // page. This one opened none: after a page an answer asks for nothing (docs/adr/0018-paginas-da-web.md). The receipts
+  // tell of the page even once its address is gone, with the words it was in (message-edits.ts).
+  private async cameBefore(row: ReplyRow): Promise<{ ran: boolean; read: boolean }> {
+    const { rows } = await this.pool.query<{ ran: boolean; read: boolean }>(
+      // Sent along with any other file, there may have been none of them. With the message deleted, nobody can tell.
+      `SELECT ${askedElsewhere('run_code')} AS ran,
+              ${askedElsewhere('web_read')} OR EXISTS (SELECT 1 FROM agent_replies r
+                WHERE r.conversation_id = $1 AND (r.id = $2 OR r.status = 'done') AND ${FILES_WENT}
+                  AND (SELECT count(*) = 0 OR bool_or(f.kind IN ('image', 'pdf')) FROM message_attachments f WHERE f.message_id = r.request_id)) AS read`,
       [row.conversation_id, row.id]
     )
-    return rows[0]?.ran === true
+    return { ran: rows[0]?.ran === true, read: rows[0]?.read === true }
   }
 
   private freshRead(call: AbortController): Reading {
@@ -1945,8 +1963,7 @@ export class AgentReplies implements ChatAgents {
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
-              EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND r.shares_files AND (r.id = $11 OR r.status = 'done')
-                        AND (NOT r.shares_any_file OR (SELECT count(*) <= ${AGENT_FILES.count} AND coalesce(sum(f.size), 0) <= ${AGENT_FILES.total} FROM message_attachments f WHERE f.message_id = messages.id AND f.kind IN ('image', 'pdf')))) AS got,
+              EXISTS (SELECT 1 FROM agent_replies r WHERE r.request_id = messages.id AND r.agent_id = $10 AND (r.id = $11 OR r.status = 'done') AND ${FILES_WENT}) AS got,
               EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = messages.id AND r.client_id LIKE 'task %') AS task
          FROM messages
         WHERE conversation_id = $1 AND seq <= $2 AND at >= $3

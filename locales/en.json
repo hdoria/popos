@@ -9642,6 +9642,8 @@
   "ui.toolApprovals.runInService": "Run in {service}",
   "ui.toolApprovals.serviceExactly": "This is exactly what goes to the service, once, and only if you approve.",
   "ui.toolApprovals.serviceAfterCode": "Code may have run in this conversation before this request, and read files sent here. Something written in a file can change what the agent asks for, so check the details below.",
+  "ui.toolApprovals.serviceAfterReading": "An agent may have read a picture, a PDF or a web page in this conversation before this request. Something written there can change what the agent asks for, so check the details below.",
+  "ui.toolApprovals.serviceAfterBoth": "An agent may have run code and read files or web pages in this conversation before this request. Something written there can change what the agent asks for, so check the details below.",
   "ui.toolApprovals.serviceArguments": "What will be sent",
   "ui.toolApprovals.serviceRunning": "Running in the service now.",
   "ui.toolApprovals.serviceDone": "The service confirmed it.",
