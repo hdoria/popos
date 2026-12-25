@@ -4611,9 +4611,10 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const computing = useAgentsWithComputer(callees.length > 0 && images.length > 0)
   const onComputers = callees.length > 0 && callees.every((a) => computing.includes(a.id))
   const shareable = agentsOff === undefined && callees.length > 0 && images.some((a) => onComputers || !isFile(a) || /\.pdf$/i.test(a.name))
-  // Consent belongs to the exact selection in this draft, and to whom it goes. Another selection or agent needs a new click.
-  const [approvedFiles, setApprovedFiles] = useState<{ items: typeof images; to: string }>()
-  const shareFiles = shareable && images === approvedFiles?.items && calleeIds === approvedFiles.to
+  // Consent belongs to the exact selection in this draft, to whom it goes and to what the option said when it was
+  // ticked: any file, or pictures and PDFs only. Another selection, agent or reach needs a new click.
+  const [approvedFiles, setApprovedFiles] = useState<{ any: boolean; items: typeof images; to: string }>()
+  const shareFiles = shareable && images === approvedFiles?.items && calleeIds === approvedFiles.to && onComputers === approvedFiles.any
   useEffect(() => setApprovedFiles(undefined), [draft, images, shareable, onComputers, calleeIds])
   // Apart from that: the person may let the DM's agent read the text of their personal Documents for this one request
   // (only where Documentos is served and the agent answers). The leave belongs to the exact request: this text, these
@@ -4670,8 +4671,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     if (uploading || leaving) return
     const now = draft.read()
     const agreed = shareFiles && now.items === approvedFiles?.items && callsWith(now.text).map((a) => a.id).join(' ') === approvedFiles.to
-    // What the option said when it was ticked, and no more.
-    const share = agreed && onComputers ? 'any' : agreed
+    const share = agreed && approvedFiles.any ? 'any' : agreed
     const docs = sharePersonalDocs && now.text === docsFor?.text && now.items === docsFor.items
     void draft.send((body, { images, files }, clientId) => sendMessage(conversationId, body, images, threadId, files, undefined, undefined, clientId, share, docs), share, docs)
     setMention(null)
@@ -4816,13 +4816,15 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           {/* Pictures and files need the server's uploads, which PostgreSQL doesn't take yet. */}
           <AttachButton add={(files) => void addFiles(files)} />
           {shareable && (
-            <label className="row" title={L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}>
-              <input type="checkbox" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? { items: images, to: calleeIds } : undefined)} />
+            <label className="row composer__consent" title={L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}>
+              <input type="checkbox" name="shareFiles" checked={shareFiles} onChange={(e) => setApprovedFiles(e.target.checked ? { any: onComputers, items: images, to: calleeIds } : undefined)} />
               <span className="composer__hint">{L(onComputers ? 'ui.postgresAgents.shareAllFiles' : 'ui.postgresAgents.shareFiles', { name: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(callees.map((a) => a.name)) })}</span>
+              {/* As for the documents below. */}
+              {shareFiles && <span className="composer__hint" data-hint="files">{L(onComputers ? 'ui.postgresAgents.shareAllFilesHint' : 'ui.postgresAgents.shareFilesHint')}</span>}
             </label>
           )}
           {docsOffered && (
-            <label className="row" title={L('ui.agentKnowledge.personalHint')}>
+            <label className="row composer__consent" title={L('ui.agentKnowledge.personalHint')}>
               <input type="checkbox" name="sharePersonalDocs" checked={sharePersonalDocs} onChange={(e) => chooseDocs(e.target.checked)} />
               <span className="composer__hint">{L('ui.agentKnowledge.sharePersonal')}</span>
               {/* Said in full once chosen, where a pointer's tooltip doesn't reach (a phone). */}

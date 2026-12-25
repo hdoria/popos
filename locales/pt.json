@@ -9527,7 +9527,7 @@
   "ui.postgresAgents.shareFiles": "Enviar imagens e PDFs para {name}",
   "ui.postgresAgents.shareFilesHint": "Vão para o serviço de IA só com esta mensagem, nunca com as anteriores.",
   "ui.postgresAgents.shareAllFiles": "Enviar os arquivos para {name}",
-  "ui.postgresAgents.shareAllFilesHint": "Vão para o serviço de IA e para o computador do agente só com esta mensagem, nunca com as anteriores.",
+  "ui.postgresAgents.shareAllFilesHint": "Vão para o computador do agente só com esta mensagem. O serviço de IA recebe as imagens, os PDFs e o que o agente ler nos outros arquivos.",
   "ui.postgresAgents.failSignedOut": "{name} não respondeu: a assinatura que usa precisa que alguém entre de novo.",
   "ui.postgresAgents.failPlanLimit": "{name} não respondeu: a assinatura que usa chegou ao limite do plano.",
   "ui.postgresAgents.failProgram": "{name} não respondeu: o programa da assinatura que usa não consegue rodar neste servidor.",

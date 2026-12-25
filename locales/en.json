@@ -9527,7 +9527,7 @@
   "ui.postgresAgents.shareFiles": "Send pictures and PDFs to {name}",
   "ui.postgresAgents.shareFilesHint": "They go to the AI service with this message only, never with earlier ones.",
   "ui.postgresAgents.shareAllFiles": "Send the files to {name}",
-  "ui.postgresAgents.shareAllFilesHint": "They go to the AI service and to the agent's computer with this message only, never with earlier ones.",
+  "ui.postgresAgents.shareAllFilesHint": "They go to the agent's computer with this message only. The AI service gets the pictures and PDFs, and what the agent reads in the other files.",
   "ui.postgresAgents.failSignedOut": "{name} couldn't answer: its subscription needs someone to sign in again.",
   "ui.postgresAgents.failPlanLimit": "{name} couldn't answer: its subscription reached the plan's limit.",
   "ui.postgresAgents.failProgram": "{name} couldn't answer: its subscription's program can't run on this server.",
