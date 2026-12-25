@@ -641,6 +641,19 @@ describe("a runner connected to a server", () => {
       });
     });
 
+    it("knows nothing of a runner removed while its key was looked up", async () => {
+      const keyhole = new EventTarget();
+      gate = once(keyhole, "found");
+      const asked = statusOf("runner/next", JSON.stringify({ boxes: state }));
+      await soon(() => {
+        expect(looked).toBe(1);
+      });
+      runners.drop("runner");
+      keyhole.dispatchEvent(new Event("found"));
+      await expect(asked).resolves.toBe(401);
+      expect(runners.withRoom("code")).toStrictEqual([]);
+    });
+
     it("has only so many requests under way", async () => {
       await question();
       const line = runners.line("runner");

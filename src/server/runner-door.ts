@@ -175,6 +175,11 @@ export async function answerRunner(
     res.writeHead(503, { ...HEADERS, connection: "close" }).end();
     return;
   }
+  // Removed while its key was looked up.
+  if (door.runners.dropped(runner)) {
+    end(res, 401);
+    return;
+  }
   const link = req.headers[WIRE.who];
   if (req.method !== "POST" || !isWireId(link)) {
     end(res, 400);
