@@ -248,10 +248,10 @@ function keepImage({ layout }: One, image: string): void {
 }
 
 // On the disk before what comes next: one that the power took back would let
-// people into a version that may not stay.
+// people into a version that may not stay. The proxy has it by then, so a disk
+// that fails doesn't keep the site closed.
 async function serve(one: One, text: string): Promise<void> {
   writeFile(one.layout.site, text, 0o644);
-  syncDirectory(path.dirname(one.layout.site));
   await one.proxy([
     "exec",
     "-T",
@@ -261,6 +261,7 @@ async function serve(one: One, text: string): Promise<void> {
     "--config",
     "/etc/caddy/Caddyfile",
   ]);
+  syncDirectory(path.dirname(one.layout.site));
 }
 
 async function close(one: One): Promise<void> {
@@ -438,8 +439,12 @@ async function goBack(
     }
     await one.client(["stop", "server"]);
     await one.client([...UP, "database"]);
-    const aside = under.step === "trying" && (await one.psql(IS_ASIDE)) === "1";
-    await one.psql(aside ? PUT_BACK : LEAVE);
+    const aside = under.step === "trying" ? await one.psql(IS_ASIDE) : "0";
+    // Taken for a no, anything else would remove the only good one.
+    if (aside !== "0" && aside !== "1") {
+      throw new Error(`PostgreSQL did not say whether ${BEFORE} is there`);
+    }
+    await one.psql(aside === "1" ? PUT_BACK : LEAVE);
     await freeRoom(one, d);
     await one.psql(rolesSql(readIdentity(one.layout.identity)));
     await startServer(one, under.from, d);

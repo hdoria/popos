@@ -153,6 +153,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   // refuses.
   let lastStatement: string | undefined;
   let refused: string | undefined;
+  // Whether what it says gets here.
+  let heard = true;
   let backups: string[] = [];
   let backup: Deps["backup"];
   let siteSays: string | undefined;
@@ -234,6 +236,9 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       if (statement === lastStatement) {
         throw new Error("the database stopped");
       }
+    }
+    if (!heard) {
+      return "";
     }
     if (text.includes(IS_ASIDE)) {
       return databases.has("popos_before") ? "1" : "0";
@@ -485,6 +490,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     failing = undefined;
     lastStatement = undefined;
     refused = undefined;
+    heard = true;
     disk.fails = () => false;
     backups = [];
     backup = async (slug) => await Promise.resolve(backups.push(slug) > 0);
@@ -830,6 +836,28 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     expect(holds("acme")).toContain(`said on ${OLD}`);
   });
 
+  it("touches no database until it is told where the one from before is", async () => {
+    const real = docker;
+    const breaking: Deps["docker"] = (signal) => async (args, o) => {
+      heard = o?.input?.includes(IS_ASIDE) !== true;
+      return await real(signal)(args, o);
+    };
+    ways.set(NEW, "unhealthy");
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: breaking,
+      })
+    ).rejects.toThrow("Going back did not end");
+    expect(host("acme").databases.get("popos_before")?.holds).toStrictEqual([
+      "history",
+    ]);
+    heard = true;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+  });
+
   // A power cut could open it again, with the new version behind it.
   it("is sure that the disk says that the site is closed before it goes on", async () => {
     const sites = path.dirname(layout("acme").site);
@@ -844,7 +872,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     const reloads = calls.flatMap((line, i) =>
       line.includes(" reload ") ? [i] : []
     );
-    expect(synced).toStrictEqual(reloads);
+    // Right after, so that it can't keep a site closed either.
+    expect(synced).toStrictEqual(reloads.map((i) => i + 1));
   });
 
   it.each([
