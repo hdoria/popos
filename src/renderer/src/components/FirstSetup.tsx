@@ -379,7 +379,7 @@ const AiStep = ({
       {open && who === "me" && (
         <ScreenGuard
           failed={
-            <Modal onClose={close} title={keyTitle(undefined)}>
+            <Modal onClose={close} title={L("ui.aiAccounts.addTitle")}>
               <ScreenFailed />
             </Modal>
           }

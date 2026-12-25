@@ -363,7 +363,10 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await lose(owner, /\/AiAccountDialog-[^/]*\.css$/u, 1);
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
-    await dialog.and(owner.locator(":has([role=alert])")).waitFor();
+    await owner
+      .getByRole("dialog", { name: "Adicionar uma conta de IA" })
+      .filter({ has: lost(owner) })
+      .waitFor();
     await expect(setup(owner).count()).resolves.toBe(1);
     await shots(owner, "5-lost");
     await lost(owner).getByRole("button", { name: "Recarregar" }).click();
