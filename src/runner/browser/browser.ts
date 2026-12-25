@@ -688,13 +688,31 @@ export class Browser {
     }
   }
 
+  // While another page waits to be asked for, Chrome runs nothing in this one,
+  // even when that began halfway through a look: this is how it was.
+  async #read(tab: Tab): Promise<Record<string, unknown>> {
+    if (this.#gate.leaving) {
+      return this.#last;
+    }
+    const reading = read(tab);
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- until one of the two
+      const page = await Promise.race([reading, wait(STEP_MS)]);
+      if (page !== undefined) {
+        return page;
+      }
+      if (this.#gate.leaving) {
+        return this.#last;
+      }
+    }
+  }
+
   // All of it passes here, and what a person typed is hidden before it is cut.
   async #view(over: AbortSignal): Promise<View> {
     const tab = await this.#tab(over);
     const mask = (v: unknown, most: number): string =>
       this.#secrets.mask(text(v)).slice(0, most);
-    // While another page waits to be asked for, Chrome runs nothing in this one.
-    const page = this.#gate.leaving ? this.#last : await read(tab);
+    const page = await this.#read(tab);
     const { away, dropped } = this.#gate.told();
     return {
       away: mask(away, PAGE_LIMITS.label),
