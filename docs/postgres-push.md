@@ -15,6 +15,7 @@ O navegador só pergunta se pode avisar quando a pessoa escolhe uma das duas pri
 ## Onde funciona
 
 - Nos navegadores com Web Push, no computador e no Android: Chrome, Edge, Brave, Opera, Samsung Internet e Firefox. O Safari, no Mac.
+- O Brave vem com o serviço de avisos do Google desligado, e aí a escolha não é aceita. Ele se liga nas configurações de privacidade do próprio Brave.
 - No iPhone e no iPad, só depois de pôr a página na Tela de Início, que é uma regra da Apple. O cartão explica como.
 - Só com o endereço em HTTPS. `localhost` também serve, para testar.
 - A Apple recusa o aviso de um servidor cujo `TUCANO_URL` tem nome só da rede interna, como `https://chat.internal`: o Safari não é avisado.
