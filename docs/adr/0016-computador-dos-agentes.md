@@ -53,6 +53,8 @@ O computador abre no primeiro script e termina com a resposta. Rotina, nova tent
 
 **Cada pessoa tem um computador aberto por vez.** Sem isso, duas respostas da mesma pessoa ocupariam as duas caixas da instalação padrão. Deixar sempre uma caixa livre para os outros daria no mesmo com duas caixas e, com mais, ainda deixaria uma pessoa ficar com quase todas.
 
+**O arquivo feito ali sai com a resposta, pelo mesmo caminho de qualquer anexo.** O agente diz quais no próprio pedido de rodar o script, sem uma ferramenta nova nem outra rodada. O servidor os busca na caixa, guarda em memória e só grava junto com a mensagem. Quem mandou os arquivos pode ter escrito neles algo que mude o script, então o servidor só aceita o que a página mostra ou um programa de escritório abre, e confere pelos bytes. Página da web, programa e arquivo compactado ficam de fora. O conteúdo não é limpo: uma planilha feita ali pode ter fórmulas.
+
 O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dali para a resposta, ou para os argumentos de um pedido a um serviço, fica guardado com eles.
 
 ## Dentro da caixa
@@ -89,6 +91,5 @@ A caixa também vê o que o kernel mostra a qualquer contêiner, como o modelo d
 
 ## O que ainda falta
 
-- O arquivo que o agente fez no computador sair como anexo da resposta.
 - Guardar a pasta de trabalho entre uma conversa e outra.
 - A rede para destinos permitidos. Até lá não existe jeito de ligar a rede de uma caixa.
