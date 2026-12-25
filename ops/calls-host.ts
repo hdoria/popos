@@ -39,6 +39,14 @@ import {
   UsageError,
 } from "./new-client";
 import type { Docker } from "./new-client";
+import {
+  checkNames,
+  checkTurnDomain,
+  everyoneBut,
+  lookUp,
+  tryTurn,
+} from "./turn";
+import type { Names, TurnReach } from "./turn";
 
 const USAGE = `Usage: npm run calls-host -- <slug> --private-ip <address> --public-ip <address> --voice-image <ref> [options]
 
@@ -46,6 +54,7 @@ const USAGE = `Usage: npm run calls-host -- <slug> --private-ip <address> --publ
   --public-ip <address>   the address browsers send audio and video to
   --voice-image <ref>     the voice service's image, already on this host
   --behind-cloud-firewall take a private address that a cloud may open to the internet, because its firewall doesn't
+  --turn-domain <name>    also open port 443, for networks that let nothing else out; a name that leads to --public-ip, or none
   --dry-run               check everything and say what would be made; write and start nothing
   --root <folder>         where this command keeps its files (~/.config/popos/calls)
 
@@ -54,6 +63,8 @@ Running it again keeps the secrets. All but the slug can be left out then.`;
 const REQUEST_MS = 5000;
 // Of the first ones after a start, when the voice service may still be opening.
 const START_MS = 60_000;
+// Of the certificate, which an authority on the internet gives.
+const CERTIFICATE_MS = 90_000;
 // Of a whole run: two images may still have to come from the internet.
 const RUN_MS = 20 * 60_000;
 
@@ -98,6 +109,7 @@ export interface Options {
   publicIp?: string;
   root: string;
   slug: string;
+  turnDomain?: string;
   voiceImage?: string;
 }
 
@@ -106,6 +118,10 @@ const defaultRoot = (): string =>
 
 const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
+
+const NO_TURN = "none";
+const turnDomainIn = (name: string): string =>
+  name === NO_TURN || name === "" ? "" : checkTurnDomain(name);
 
 export function parseOptions(argv: string[]): Options {
   const read = () =>
@@ -118,6 +134,7 @@ export function parseOptions(argv: string[]): Options {
         "private-ip": { type: "string" },
         "public-ip": { type: "string" },
         root: { type: "string" },
+        "turn-domain": { type: "string" },
         "voice-image": { type: "string" },
       },
     });
@@ -136,6 +153,7 @@ export function parseOptions(argv: string[]): Options {
   if (image !== undefined && !/^[a-zA-Z0-9][\w./:@-]*$/u.test(image)) {
     throw new UsageError("--voice-image must be an image reference");
   }
+  const domain = values["turn-domain"];
   return {
     behindCloudFirewall: values["behind-cloud-firewall"],
     dryRun: values["dry-run"],
@@ -147,6 +165,7 @@ export function parseOptions(argv: string[]): Options {
     ...(values["public-ip"] === undefined
       ? {}
       : { publicIp: values["public-ip"] }),
+    ...(domain === undefined ? {} : { turnDomain: turnDomainIn(domain) }),
     ...(image === undefined ? {} : { voiceImage: image }),
   };
 }
@@ -258,6 +277,8 @@ const SETTINGS = [
   "POPOS_CALLS_PRIVATE_IP",
   "POPOS_CALLS_PUBLIC_IP",
   "POPOS_CALLS_SLUG",
+  "POPOS_CALLS_TURN_DENY",
+  "POPOS_CALLS_TURN_DOMAIN",
   "POPOS_CALLS_VOICE_IMAGE",
   // The last one that worked, to go back to.
   "POPOS_CALLS_VOICE_IMAGE_WORKED",
@@ -421,21 +442,22 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
 
 export interface Deps {
   addresses?: () => string[];
+  certificateMs?: number;
   docker: Docker;
+  names?: (name: string) => Promise<Names>;
   say: (line: string) => void;
   startMs?: number;
   tryOut?: (reach: Reach) => Promise<void>;
+  tryTurn?: (reach: TurnReach) => Promise<void>;
 }
 
-const answered = async (
-  reach: Reach,
-  { startMs = START_MS, tryOut: attempt = tryOut }: Deps
-): Promise<void> => {
-  const deadline = Date.now() + startMs;
+// Until it works or the time is over, one try after the other.
+const within = async (ms: number, attempt: () => Promise<void>) => {
+  const deadline = Date.now() + ms;
   for (;;) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- one try after the other
-      await attempt(reach);
+      await attempt();
       return;
     } catch (error) {
       if (Date.now() >= deadline) {
@@ -446,6 +468,49 @@ const answered = async (
     await wait(1000);
   }
 };
+
+// The certificate, and then the way back: a relay reaches LiveKit by this host's
+// public address, and not every cloud lets a machine reach its own.
+async function turnAnswered(
+  slug: string,
+  { ports, publicIp, turnDomain }: Plan,
+  {
+    certificateMs = CERTIFICATE_MS,
+    docker: run,
+    tryTurn: attempt = tryTurn,
+  }: Deps
+): Promise<void> {
+  const name = `${projectOf(slug)}-turn-1`;
+  try {
+    await within(certificateMs, async () => {
+      await attempt({ domain: turnDomain });
+    });
+  } catch (error) {
+    // Started again, it asks for the certificate again. Left running, it may not.
+    await run(["stop", name]);
+    throw new Error(
+      `The calls work, but not through port 443: ${message(error)}. Is 443/tcp open to the internet? See why with: docker logs --tail 50 ${name}`,
+      { cause: error }
+    );
+  }
+  try {
+    await run([
+      "exec",
+      `${projectOf(slug)}-livekit-1`,
+      "nc",
+      "-z",
+      "-w",
+      "5",
+      publicIp,
+      ports.POPOS_CALLS_TCP_PORT,
+    ]);
+  } catch (error) {
+    throw new Error(
+      `The calls work, but not through port 443: from inside, this host doesn't reach its own public address ${publicIp}. See "Networks that only let 443 out" in docs/calls-host.md`,
+      { cause: error }
+    );
+  }
+}
 
 // The image by its content. One given with its digest can come from a registry,
 // but not on a dry run, which leaves nothing on the host.
@@ -480,6 +545,8 @@ interface Plan {
   ports: Ports;
   privateIp: string;
   publicIp: string;
+  // Empty: port 443 stays closed.
+  turnDomain: string;
   // The last image that worked, when it is another one.
   worked: string | undefined;
 }
@@ -525,7 +592,7 @@ async function checkMade(
 async function planOf(
   options: Options,
   files: Files,
-  { addresses = addressesHere, docker: run }: Deps
+  { addresses = addressesHere, docker: run, names = lookUp }: Deps
 ): Promise<Plan> {
   const settings = readNamed(files.settings, SETTINGS);
   const privateIp = options.privateIp ?? settings.POPOS_CALLS_PRIVATE_IP;
@@ -541,6 +608,15 @@ async function planOf(
     : settings.POPOS_CALLS_FIREWALLED_IP;
   checkAddresses(privateIp, publicIp, addresses(), firewalled);
   const ports = portsIn(settings);
+  const turnDomain =
+    options.turnDomain ??
+    turnDomainIn(settings.POPOS_CALLS_TURN_DOMAIN ?? NO_TURN);
+  if (turnDomain !== "") {
+    if (Object.values(ports).includes("443")) {
+      throw new Error("--turn-domain needs port 443 for itself");
+    }
+    checkNames(turnDomain, publicIp, await names(turnDomain));
+  }
   const image = await voiceImage(run, ref, options.dryRun);
   // After what takes long: whoever else starts these is seen as late as it can be.
   await checkMade(options.slug, files, run);
@@ -552,13 +628,14 @@ async function planOf(
     ports,
     privateIp,
     publicIp,
+    turnDomain,
     worked: worked === image ? undefined : worked,
   };
 }
 
 const sayPlan = (
   slug: string,
-  { files, image, ports, privateIp, publicIp, worked }: Plan,
+  { files, image, ports, privateIp, publicIp, turnDomain, worked }: Plan,
   say: (line: string) => void
 ): void => {
   say(
@@ -575,6 +652,11 @@ const sayPlan = (
   say(
     `  public      ${publicIp}, ports ${ports.POPOS_CALLS_TCP_PORT}/tcp and ${ports.POPOS_CALLS_UDP_PORT}/udp, for audio and video${PRIVATE.check(publicIp) ? ". That address is of a private network: only whoever is on it hears anyone" : ""}`
   );
+  if (turnDomain !== "") {
+    say(
+      `  turn        ${turnDomain}, port 443/tcp, for browsers whose network lets nothing else out. Its certificate comes from Let's Encrypt`
+    );
+  }
   say(
     `  voice       ${image}${worked === undefined ? "" : ` (the last that worked is ${worked})`}`
   );
@@ -584,9 +666,10 @@ const sayPlan = (
 // Up and working, or why not, with the way back when another image worked.
 async function start(
   slug: string,
-  { files, ports, privateIp, worked }: Plan,
+  { files, ports, privateIp, turnDomain, worked }: Plan,
   deps: Deps
 ): Promise<Reach> {
+  const { startMs = START_MS, tryOut: attempt = tryOut } = deps;
   const reach: Reach = {
     livekit: `http://${privateIp}:${ports.POPOS_CALLS_SIGNAL_PORT}`,
     token: voiceTokenIn(files.secrets),
@@ -610,14 +693,21 @@ async function start(
       files.secrets,
       "--file",
       path.join(REPO, "deploy", "calls.yaml"),
+      ...(turnDomain === ""
+        ? []
+        : ["--file", path.join(REPO, "deploy", "calls-turn.yaml")]),
       ...UP,
+      // What listened on 443, once the name is taken away.
+      "--remove-orphans",
     ]);
   } catch (error) {
     throw new Error(`${message(error)}${goBack}`, { cause: error });
   }
   let trouble: unknown;
   try {
-    await answered(reach, deps);
+    await within(startMs, async () => {
+      await attempt(reach);
+    });
   } catch (error) {
     trouble = error;
   }
@@ -665,6 +755,9 @@ async function bringUp(options: Options, deps: Deps): Promise<void> {
     POPOS_CALLS_PRIVATE_IP: plan.privateIp,
     POPOS_CALLS_PUBLIC_IP: plan.publicIp,
     POPOS_CALLS_SLUG: slug,
+    POPOS_CALLS_TURN_DENY:
+      plan.turnDomain === "" ? "" : everyoneBut(plan.publicIp).join(","),
+    POPOS_CALLS_TURN_DOMAIN: plan.turnDomain,
     POPOS_CALLS_VOICE_IMAGE: plan.image,
     ...(plan.firewalled === undefined
       ? {}
@@ -698,6 +791,12 @@ TUCANO_LIVEKIT_URL='${reach.livekit}'
   say(
     `Browsers have to reach ${plan.publicIp} on ${plan.ports.POPOS_CALLS_TCP_PORT}/tcp and ${plan.ports.POPOS_CALLS_UDP_PORT}/udp. That was not tried from here`
   );
+  if (plan.turnDomain !== "") {
+    await turnAnswered(slug, plan, deps);
+    say(
+      `Port 443 answers as ${plan.turnDomain}, with a certificate of its own. Whether the internet reaches it was not tried from here`
+    );
+  }
 }
 
 export async function callsHost(options: Options, deps: Deps): Promise<void> {

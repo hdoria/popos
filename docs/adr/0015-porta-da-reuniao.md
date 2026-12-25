@@ -39,7 +39,13 @@ Sem Redis, o PopOS percebe que a sala sumiu e encerra a reunião. A lista de rev
 
 ## Redes que bloqueiam UDP
 
-O áudio e o vídeo usam UDP. Onde ele é bloqueado, o navegador tenta a porta TCP de mídia do LiveKit. Algumas redes de empresa só deixam sair TLS pela porta 443. Para elas é preciso ligar o TURN com TLS do próprio LiveKit, que pede um nome, um certificado e a porta 443 da máquina de mídia. A instalação ainda não liga o TURN: abrir essa porta é uma decisão à parte, e falta testar numa rede assim. O TURN só repassa a mídia de quem já entrou pela porta, então não abre outro caminho.
+O áudio e o vídeo usam UDP. Onde ele é bloqueado, o navegador tenta a porta TCP de mídia do LiveKit. Algumas redes de empresa só deixam sair TLS pela porta 443. Para elas, a instalação pode ligar o TURN com TLS do próprio LiveKit (`--turn-domain`), que pede um nome, um certificado e a porta 443 da máquina de mídia. Falta testar numa rede assim.
+
+**Decisão de 25/12/2026.** A porta 443 só abre quando a instalação recebe um nome, e não vira outro caminho para dentro:
+
+- O LiveKit só dá credencial de TURN a quem já entrou pela porta do PopOS, e ela abre um relay por 5 minutos.
+- O relay só alcança a porta de mídia do próprio LiveKit. Ele recusa todos os outros endereços, privados ou públicos, e as outras portas da máquina. `test/calls-turn-docker.test.ts` pede cada um deles.
+- Quem tira o TLS é o Traefik, e não o LiveKit, que só lê o certificado quando inicia: renovar exigiria reiniciar e acabar com as reuniões. O Traefik também prova o nome à autoridade pela própria 443, então a porta 80 continua fechada.
 
 ## Consequências
 

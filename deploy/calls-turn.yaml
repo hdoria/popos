@@ -1,0 +1,86 @@
+# The way in for browsers whose network only lets TLS out through port 443: beside deploy/calls.yaml, only for an
+# installation that was given a name (ops/calls-host.ts, --turn-domain). LiveKit is the TURN server. This takes the TLS
+# off in front of it, so a certificate is renewed without ending the calls in progress, and carries nothing else.
+x-turn: &turn
+  image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # Docker makes the volume root's. This gives it to the user below, and ends.
+  turn-files:
+    <<: *turn
+    entrypoint: [chown, "57880:57880", /certificates]
+    user: "0:0"
+    cap_add: [CHOWN]
+    network_mode: none
+    volumes: [certificates:/certificates]
+    mem_limit: 64m
+    pids_limit: 16
+
+  turn:
+    <<: *turn
+    init: true
+    restart: unless-stopped
+    user: "57880:57880"
+    networks: [calls]
+    depends_on:
+      livekit:
+        condition: service_healthy
+      turn-files:
+        condition: service_completed_successfully
+    entrypoint:
+      [sh, -c, 'printf %s "$$ROUTES" > /tmp/routes.yaml && exec traefik']
+    environment:
+      TRAEFIK_ENTRYPOINTS_TURN_ADDRESS: ":443"
+      TRAEFIK_PROVIDERS_FILE_FILENAME: /tmp/routes.yaml
+      TRAEFIK_PROVIDERS_FILE_WATCH: "false"
+      # It answers the authority on 443 itself, so port 80 stays closed.
+      TRAEFIK_CERTIFICATESRESOLVERS_PUBLIC_ACME_TLSCHALLENGE: "true"
+      TRAEFIK_CERTIFICATESRESOLVERS_PUBLIC_ACME_STORAGE: /certificates/acme.json
+      TRAEFIK_GLOBAL_CHECKNEWVERSION: "false"
+      TRAEFIK_GLOBAL_SENDANONYMOUSUSAGE: "false"
+      TRAEFIK_LOG_LEVEL: INFO
+      # One name, to one port of LiveKit. The PROXY header tells it the browser's address, which TURN says back.
+      ROUTES: |
+        tcp:
+          routers:
+            turn:
+              entryPoints: [turn]
+              rule: HostSNI(`${POPOS_CALLS_TURN_DOMAIN:?Run ops/calls-host.ts}`)
+              service: livekit
+              tls:
+                certResolver: public
+          serversTransports:
+            livekit:
+              proxyProtocol:
+                version: 2
+          services:
+            livekit:
+              loadBalancer:
+                serversTransport: livekit
+                servers:
+                  - address: livekit:5349
+        tls:
+          options:
+            default:
+              minVersion: VersionTLS12
+              sniStrict: true
+    ports:
+      - 0.0.0.0:443:443
+    volumes: [certificates:/certificates]
+    tmpfs:
+      - /tmp:size=1m,mode=1777
+    cpus: 1
+    mem_limit: 256m
+    pids_limit: 128
+
+volumes:
+  # Losing it asks for another certificate, and the authority gives few a week.
+  certificates: {}

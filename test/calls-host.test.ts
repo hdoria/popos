@@ -156,6 +156,11 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let madeWith = "";
   let tried: Reach[] = [];
   let answers: (() => Promise<void>) | undefined;
+  // Port 443: what its name leads to, whether it answers, and whether this host
+  // reaches its own public address.
+  let leadsTo: string[] = [];
+  let door: (() => Promise<void>) | undefined;
+  let cutOff = false;
 
   const deps: Deps = {
     addresses: () => [PRIVATE, "10.0.0.2", "10.0.0.3"],
@@ -183,14 +188,28 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
         }
         return id;
       }
+      if (what === "exec") {
+        if (cutOff) {
+          throw new Error("docker exec failed");
+        }
+        return "";
+      }
+      if (what === "stop") {
+        return "";
+      }
       containers = ["popos-calls_acme-livekit-1", "popos-calls_acme-voice-1"];
       madeWith = args.filter((_, i) => args[i - 1] === "--env-file").join(",");
       return "";
     },
+    certificateMs: 0,
+    names: async () => await Promise.resolve({ v4: leadsTo, v6: [] }),
     say: (line) => {
       said.push(line);
     },
     startMs: 0,
+    tryTurn: async () => {
+      await door?.();
+    },
     tryOut: async (reach) => {
       tried.push(reach);
       await answers?.();
@@ -212,6 +231,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     containers = [];
     tried = [];
     answers = undefined;
+    leadsTo = [PUBLIC];
+    door = undefined;
+    cutOff = false;
     images = new Map([
       ["agentes-voice:one", `sha256:${"a".repeat(64)}`],
       ["agentes-voice:two", `sha256:${"b".repeat(64)}`],
@@ -393,6 +415,56 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       POPOS_CALLS_VOICE_IMAGE: `sha256:${"a".repeat(64)}`,
       POPOS_CALLS_VOICE_IMAGE_WORKED: `sha256:${"a".repeat(64)}`,
     });
+  });
+
+  const NAMED = [...FIRST, "--turn-domain", "turn.example.com"];
+  const turned = () =>
+    started().map((args) => args.join(" ").includes("calls-turn.yaml"));
+
+  it("opens port 443 only for whoever gives it a name, and closes it again", async () => {
+    await run(...FIRST);
+    expect(settings()).toMatchObject({
+      POPOS_CALLS_TURN_DENY: "",
+      POPOS_CALLS_TURN_DOMAIN: "",
+    });
+    await run(...NAMED);
+    expect(settings().POPOS_CALLS_TURN_DOMAIN).toBe("turn.example.com");
+    expect(settings().POPOS_CALLS_TURN_DENY?.split(",")).toHaveLength(32);
+    // It is remembered.
+    await run("acme");
+    await run("acme", "--turn-domain", "none");
+    await run("acme");
+    expect(turned()).toStrictEqual([false, true, true, false, false]);
+    expect(
+      started().every((args) => args.includes("--remove-orphans"))
+    ).toBeTruthy();
+  });
+
+  it("starts nothing for a name that leads elsewhere", async () => {
+    leadsTo = ["198.51.100.1"];
+    await expect(run(...NAMED)).rejects.toThrow(`A turn.example.com ${PUBLIC}`);
+    expect(existsSync(files().dir)).toBeFalsy();
+  });
+
+  it("gives PopOS the calls that work even when port 443 doesn't, and says it doesn't", async () => {
+    door = async () => {
+      await Promise.resolve();
+      throw new Error("self-signed certificate");
+    };
+    await expect(run(...NAMED)).rejects.toThrow(
+      /not through port 443: self-signed certificate\. Is 443\/tcp open/u
+    );
+    expect(existsSync(files().popos)).toBeTruthy();
+    // So that the next run asks for a certificate again.
+    expect(calls).toContainEqual(["stop", "popos-calls_acme-turn-1"]);
+    door = undefined;
+    cutOff = true;
+    await expect(run("acme")).rejects.toThrow(
+      /doesn't reach its own public address/u
+    );
+    cutOff = false;
+    await run("acme");
+    expect(said.at(-1)).toContain("Port 443 answers as turn.example.com");
   });
 
   it("clears what a run that was killed left half written", async () => {

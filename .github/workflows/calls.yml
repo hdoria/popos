@@ -48,6 +48,7 @@ on:
       - "test/helpers/postgres-proof.ts"
       - "test/helpers/run-temp.ts"
       - "test/helpers/shards.ts"
+      - "test/helpers/turn-client.ts"
       - "test/helpers/voice-stand-in.ts"
       - "test/helpers/worker-temp.ts"
       - "vitest.config.ts"
@@ -82,6 +83,6 @@ jobs:
       - name: Install the browser that makes the calls
         run: npx --no-install playwright install --with-deps chromium
       - name: Try it from beginning to end
-        run: npx vitest run test/calls-host.test.ts test/calls-host-docker.test.ts test/calls-installed-docker.test.ts --maxWorkers=1
+        run: npx vitest run test/calls-host.test.ts test/calls-host-docker.test.ts test/calls-installed-docker.test.ts test/calls-turn-docker.test.ts --maxWorkers=1
         env:
           CALLS_HOST_PROOF: "1"
