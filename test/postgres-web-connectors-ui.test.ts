@@ -526,9 +526,13 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await member.getByRole("dialog").waitFor({ state: "detached" });
     await expect(card(member).count()).resolves.toBe(0);
 
-    // Still there after a restart; removed, it takes the access with it.
+    // Still there after a restart; removed, it takes the access with it. The
+    // page starts over by itself, and that would break a `reload` of the test
+    // at that moment.
+    const startedOver = owner.waitForEvent("domcontentloaded");
     await stop();
     await start();
+    await startedOver;
     await owner.reload();
     await openPeople(owner);
     await manage(owner, "Projetos da equipe");

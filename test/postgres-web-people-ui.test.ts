@@ -501,19 +501,19 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     for (const page of [owner, member]) await showsPicture(page)
     expect(await pictureRow(member).count()).toBe(0)
 
-    // After a restart, both come back with their own theme and the shared picture. The other two pages
-    // start over by themselves. Until then a page can still ask on its old line, for example to read
-    // again an inbox that the restart cut short, and the new server answers 410.
+    // After a restart, both come back with their own theme and the shared picture. Every page starts over by
+    // itself, and that would break a `reload` of the test at that moment. Until then a page can still ask on its
+    // old line, for example to read again an inbox that the restart cut short, and the new server answers 410.
     await whileLinesChange([ownerWatch, memberWatch, adminWatch, phoneWatch], async () => {
-      const startedOver = Promise.all([adminPage.waitForEvent('domcontentloaded'), phone.waitForEvent('domcontentloaded')])
+      const startedOver = Promise.all([owner, member, adminPage, phone].map(async (page) => { await page.waitForEvent('domcontentloaded') }))
       await stop()
       await start()
+      await startedOver
       for (const page of [owner, member]) {
         await page.reload()
         await card(page, 'Seu acesso').waitFor()
         await showsPicture(page)
       }
-      await startedOver
     })
     expect(await theme(owner)).toBe('dark')
     expect(await theme(member)).toBe('light')
