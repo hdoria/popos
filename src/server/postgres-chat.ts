@@ -78,6 +78,7 @@ import { restricted, seesAgent } from '../shared/access'
 import { isDocumentPath, serveDocument, serveDocuments } from './postgres-documents'
 import { isAttachmentPath, serveAttachment } from './postgres-attachments'
 import { RPC_TEXT_BODY, rpcBodyLimit } from './rpc-body'
+import { refuseTooLarge } from './too-large'
 
 const VIEWING_MAX_BODY = 4 * 1024
 const BEAT_MS = 25_000
@@ -628,9 +629,7 @@ export class PostgresChatPages {
         )
       },
       () => {
-        // Past the limit, the rest isn't read: the 413 goes out and the connection closes.
-        res.once('finish', () => req.destroy())
-        if (!res.headersSent) res.writeHead(413, { ...BASE_HEADERS, connection: 'close' }).end()
+        refuseTooLarge(req, res, BASE_HEADERS)
       }
     )
   }
@@ -665,8 +664,7 @@ export class PostgresChatPages {
         }
       },
       () => {
-        res.once('finish', () => req.destroy())
-        if (!res.headersSent) res.writeHead(413, { ...BASE_HEADERS, connection: 'close' }).end()
+        refuseTooLarge(req, res, BASE_HEADERS)
       }
     )
   }

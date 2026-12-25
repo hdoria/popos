@@ -199,7 +199,11 @@ export function body(req: IncomingMessage, max = 64 * 1024 * 1024, more?: (start
       if (size > most && more && most === max) {
         most = more(start)
       }
-      if (size > most) return reject(new Error('too large'))
+      if (size > most) {
+        // What is left of it may still be read (too-large.ts), and none of it is kept.
+        chunks.length = 0
+        return reject(new Error('too large'))
+      }
       chunks.push(c)
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
