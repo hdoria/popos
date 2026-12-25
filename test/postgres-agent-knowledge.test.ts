@@ -18,6 +18,7 @@ import { answerRpc } from '../src/core/postgres/server-messages'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
+import { FILE_TOOL } from '../src/shared/agent-made-files'
 import { AGENT_LIMITS } from '../src/shared/agents'
 import { MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
@@ -34,7 +35,8 @@ interface Body {
   input: { type?: string; output?: string }[]
 }
 interface Ids { prompt: string; searched: string }
-const names = (body: Body) => body.tools?.map(t => t.name) ?? []
+// What a round may look up or propose. The file it may make instead has its own tests (postgres-made-files.test.ts).
+const names = (body: Body) => body.tools?.map(t => t.name).filter(name => name !== FILE_TOOL) ?? []
 const result = (body: Body) => {
   const last = body.input.at(-1)
   expect(last?.type).toBe('function_call_output')

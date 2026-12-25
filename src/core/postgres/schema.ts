@@ -506,7 +506,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file'] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -560,7 +560,7 @@ export const messageReceipts = pgTable(
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 const ATTACHMENT_KINDS = ['image', 'pdf', 'text', 'csv', 'file'] as const
 
-// 0008: a picture or a file a person attached to their message, with its bytes. Only the download reads `data`.
+// 0008: a picture or a file a person attached to their message, or a file an agent made with its answer, with its bytes. Only the download reads `data`.
 export const messageAttachments = pgTable(
   'message_attachments',
   {
