@@ -98,6 +98,7 @@ export async function folderKeyCookies(
       cookies.push(cookieFor(req, moving, o.base));
     }
   }
+  const over: string[] = [];
   for (const key of new Set(old)) {
     const next = nextKey(o.secret, key);
     // oxlint-disable-next-line no-await-in-loop -- there is one, or two when another Tucano is at the root
@@ -106,8 +107,15 @@ export async function folderKeyCookies(
       // The browser has another key, or its new one was disconnected since: this one is the same device.
       // oxlint-disable-next-line no-await-in-loop -- the same
     } else if (await end(o, key)) {
-      cookies.push(dropRootKey(req, "/"));
+      over.push(key);
     }
+  }
+  if (over.length > 0) {
+    cookies.push(dropRootKey(req, o.base));
+  }
+  // The root's comes last. Another Tucano's there isn't ours to drop, when it was the folder's that ended.
+  if (over.includes(old.at(-1) ?? "")) {
+    cookies.push(dropRootKey(req, "/"));
   }
   return cookies;
 }

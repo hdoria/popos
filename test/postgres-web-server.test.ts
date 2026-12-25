@@ -639,7 +639,7 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const events = await fetch(at(server, '/events'), { headers: { cookie: `${inFolder}; tucano=${old}`, 'x-forwarded-proto': 'https' }, signal: line.signal })
     expect(events.status).toBe(200)
     expect(events.headers.get('content-type')).toBe('text/event-stream')
-    expect(events.headers.getSetCookie()).toStrictEqual([noRootCookie('/')])
+    expect(events.headers.getSetCookie()).toStrictEqual([noRootCookie('/os/'), noRootCookie('/')])
     line.abort()
     await expect(opens(server, `tucano=${old}`)).resolves.toBe(401)
     await expect(opens(server, inFolder)).resolves.toBe(200)

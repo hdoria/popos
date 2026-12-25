@@ -309,6 +309,21 @@ describe("what isn't this server's to change", () => {
     expect(closed).toStrictEqual([]);
   });
 
+  it("another Tucano's key at the root stays when an old one of ours in the folder ended", async () => {
+    const theirs = newKey();
+    browser.keep([`tucano=${theirs}; Path=/`]);
+    const old = signIn("/os/");
+    await keys.devices.remove("ana", deviceIdOf(old));
+    const again = newKey();
+    people.set(again, "ana");
+    browser.keep([cookieFor({ headers: HTTPS }, again, "/os/")]);
+    await open();
+    expect(browser.cookies).toStrictEqual([
+      { name: "tucano", path: "/", value: theirs },
+      { name: "tucano-folder", path: "/os/", value: again },
+    ]);
+  });
+
   it("nothing changes at the root", async () => {
     const old = signIn("/");
     keys = { ...keys, base: "/" };
