@@ -100,7 +100,7 @@ export class Door {
     const door = this.#deps.door(origin);
     this.#turn += 1;
     const turn = this.#turn;
-    const invite = await door.invite(code);
+    const invite = await door.invite(code, this.#deps.lang());
     if (turn !== this.#turn) {
       return;
     }
