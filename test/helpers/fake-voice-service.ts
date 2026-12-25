@@ -34,6 +34,8 @@ export class FakeVoiceService {
   status: number | undefined;
   // Says it took someone out, and didn't.
   deaf = false;
+  // Waited for before it gives a credential.
+  slow: Promise<void> | undefined;
   readonly server: Server;
 
   constructor() {
@@ -72,6 +74,7 @@ export class FakeVoiceService {
       return [404, { code: "call_not_found" }];
     }
     if (what === "tokens") {
+      await this.slow;
       return [200, { token: `made-for-${String(body.identity)}` }];
     }
     if (req.method === "GET") {
