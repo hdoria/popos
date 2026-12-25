@@ -733,6 +733,14 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
           "./",
         ]);
         await expect(devicesOf(GIL)).resolves.toBe(3);
+        // Once that device is signed out, its key opens nothing here either.
+        const out = await fetch(`${server.url}/sign-out`, {
+          headers: { cookie: key, origin },
+          method: "POST",
+        });
+        expect(out.status).toBe(204);
+        const late = await post(form, { cookie: key, origin });
+        expect(late.status).toBe(400);
       } finally {
         await door.close();
       }
