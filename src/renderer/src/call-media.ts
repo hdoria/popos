@@ -35,7 +35,12 @@ export interface Seat {
   unheard: boolean;
 }
 
+// What an agent in the room is doing, as it says itself.
+export type AgentDoing = "listening" | "speaking" | "thinking" | "working";
+
 export interface MediaNews {
+  // By the agent's id.
+  agents: ReadonlyMap<string, AgentDoing>;
   // `lost`: it gave up coming back.
   line: "lost" | "on" | "retrying";
   // By the person's id.
@@ -57,6 +62,7 @@ const SEATS = [
   RoomEvent.AudioPlaybackStatusChanged,
   RoomEvent.LocalTrackPublished,
   RoomEvent.LocalTrackUnpublished,
+  RoomEvent.ParticipantAttributesChanged,
   RoomEvent.ParticipantConnected,
   RoomEvent.ParticipantDisconnected,
   RoomEvent.TrackMuted,
@@ -122,6 +128,17 @@ const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
     speaking: one.isSpeaking,
     ...(picture === undefined ? {} : { picture }),
   };
+};
+
+const doingOf = ({ attributes }: Participant): AgentDoing => {
+  const { state } = attributes;
+  // It heard its turn, and is about to think of an answer.
+  if (state === "addressed") {
+    return "thinking";
+  }
+  return state === "speaking" || state === "thinking" || state === "working"
+    ? state
+    : "listening";
 };
 
 const chosen = (id: string | undefined): { deviceId?: string } =>
@@ -190,7 +207,12 @@ export async function openMedia(
         .filter(([identity]) => identity.startsWith("u:"))
         .map(([identity, seat]) => [identity.slice(2), seat])
     );
-    hear({ line, seats, silent: !room.canPlaybackAudio });
+    const agents = new Map(
+      [...room.remoteParticipants.values()]
+        .filter(({ identity }) => identity.startsWith("a:"))
+        .map((one) => [one.identity.slice(2), doingOf(one)])
+    );
+    hear({ agents, line, seats, silent: !room.canPlaybackAudio });
   };
   const now = (next: MediaNews["line"]) => (): void => {
     line = next;

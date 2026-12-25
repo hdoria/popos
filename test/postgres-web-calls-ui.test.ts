@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
+import type { Room } from "livekit-client";
 import { chromium } from "playwright";
 import type { Browser, Locator, Page as Tab } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -27,6 +28,8 @@ import { openPage, waitFor } from "./helpers/postgres-page";
 
 declare global {
   interface Window {
+    LivekitClient: typeof import("livekit-client");
+    agent: Room;
     // How long a device takes to open, and each track one ever gave.
     devicesMs: number;
     // Gives back the devices a test took away.
@@ -60,8 +63,12 @@ const shot = async ({ tab }: Someone, name: string): Promise<void> => {
   }
 };
 
+// What the voice service shows to be answered at /voice-bridge.
+const BRIDGE = randomBytes(24).toString("hex");
+
 const settings = () => ({
   TUCANO_LIVEKIT_URL: livekit.url,
+  TUCANO_VOICE_BRIDGE_TOKEN: BRIDGE,
   TUCANO_VOICE_TOKEN: voice.token,
   TUCANO_VOICE_URL: voice.url,
 });
@@ -270,6 +277,59 @@ const seen = async (one: Someone, name: string): Promise<void> => {
       (await video.evaluate((v: HTMLVideoElement) => v.videoWidth)) > 0
     );
   });
+};
+
+const line = (speaker: string, startMs: number, text: string): object => ({
+  endMs: startMs + 1000,
+  lang: null,
+  speaker,
+  startMs,
+  text,
+});
+
+// An agent in a call's room, as the voice service has it there: it says what it
+// is doing in its attributes, and speaks by a microphone of its own.
+const agentIn = async (
+  room: string,
+  agentId: string
+): Promise<{
+  does: (state: string) => Promise<void>;
+  leave: () => Promise<void>;
+}> => {
+  const token = livekit.token(
+    {
+      canPublish: true,
+      canSubscribe: false,
+      canUpdateOwnMetadata: true,
+      room,
+      roomJoin: true,
+    },
+    { attributes: { state: "listening" }, name: "Lia", sub: `a:${agentId}` }
+  );
+  const tab = await browser.newPage();
+  await tab.goto(`${server.url}/health`);
+  await tab.addScriptTag({
+    path: "node_modules/livekit-client/dist/livekit-client.umd.js",
+  });
+  await tab.evaluate(
+    async ([url, credential]) => {
+      const { Room } = window.LivekitClient;
+      window.agent = new Room();
+      await window.agent.connect(url, credential);
+      await window.agent.localParticipant.setMicrophoneEnabled(true);
+    },
+    [livekit.env.LIVEKIT_URL ?? "", token] as const
+  );
+  return {
+    does: async (state) => {
+      await tab.evaluate(async (now) => {
+        await window.agent.localParticipant.setAttributes({ state: now });
+      }, state);
+    },
+    leave: async () => {
+      await tab.close();
+    },
+  };
 };
 
 const shownOf = async (all: Locator): Promise<boolean[]> => {
@@ -990,6 +1050,86 @@ describe.skipIf(!ready)("calls on the page", () => {
     await says(second, "Você entrou nesta reunião por outra aba ou aparelho.");
     await button(ana, "Sair da reunião").click();
     await second.tab.close();
+  }, 90_000);
+
+  it("talks to an agent in their conversation, and keeps there what was said", async () => {
+    await server.stop();
+    await server.start({
+      ...settings(),
+      // Never asked for anything here: with it, agents answer on this server.
+      TUCANO_OPENAI_API_KEY: "fixture-only-not-a-key",
+    });
+    await ana.tab.reload();
+    const lia = await ask<{ id: string }>(ana, "createAgent", {
+      handle: "lia",
+      name: "Lia",
+    });
+    const id = await ask<string>(ana, "openDm", { agentId: lia.id });
+    await open(ana, id, "Lia");
+    await button(ana, "Ligar").click();
+    const preview = ana.tab.getByRole("dialog");
+    await preview.getByText("Sua voz é transcrita pela Deepgram").waitFor();
+    await expect(
+      preview.getByRole("button", { name: /câmera/u }).count()
+    ).resolves.toBe(0);
+    await shot(ana, "17-agent-preview");
+    await go(ana, "Ligar");
+    await seat(ana, "Lia").getByText("Conectando…").waitFor();
+    await seat(ana, "Lia").getByText("O agente não está na chamada").waitFor();
+    await shot(ana, "18-agent-missing");
+
+    const { rows } = await server.admin.query<{ id: string }>(
+      "SELECT id FROM calls WHERE conversation_id = $1",
+      [id]
+    );
+    const callId = rows[0]?.id ?? "";
+    const agent = await agentIn(callId, lia.id);
+    try {
+      await seat(ana, "Lia").getByText("Ouvindo").waitFor();
+      await shot(ana, "19-agent-listening");
+      await agent.does("addressed");
+      await seat(ana, "Lia").getByText("Pensando").waitFor();
+      await agent.does("speaking");
+      await seat(ana, "Lia").getByText("Falando").waitFor();
+      await hears(ana);
+      const told = await fetch(`${server.url}/voice-bridge/events`, {
+        body: JSON.stringify({
+          events: [
+            {
+              callId,
+              items: [
+                line(`u:${ana.id}`, 1000, "Que horas é a reunião?"),
+                line(`a:${lia.id}`, 3000, "Às três da tarde."),
+              ],
+              type: "utterances",
+            },
+          ],
+        }),
+        headers: {
+          authorization: `Bearer ${BRIDGE}`,
+          "content-type": "application/json",
+        },
+        method: "POST",
+      });
+      expect(told.status).toBe(200);
+      await says(ana, "Que horas é a reunião?");
+      await says(ana, "Às três da tarde.");
+      await expect(
+        ana.tab.getByTitle("Dito em uma chamada").count()
+      ).resolves.toBe(2);
+      await shot(ana, "20-agent-speaking");
+      await ana.tab.setViewportSize({ height: 800, width: 390 });
+      await reachable(button(ana, "Desligar"), "hanging up on a phone");
+      await shot(ana, "21-agent-phone");
+      await ana.tab.setViewportSize({ height: 800, width: 1280 });
+      // Paused, no agent hears anyone.
+      await ask(ana, "pauseAgents", { paused: true });
+      await says(ana, "A reunião acabou.");
+      await expect(devicesOn(ana)).resolves.toStrictEqual([]);
+      await ask(ana, "pauseAgents", { paused: false });
+    } finally {
+      await agent.leave();
+    }
   }, 90_000);
 
   it("keeps the chat going when the media goes, and says so", async () => {

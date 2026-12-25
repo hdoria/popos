@@ -102,6 +102,7 @@ export function startCalls(
     failed,
   });
   if (voice !== undefined) {
+    pages.offerAgentVoice();
     pages.onReplies((conversationId) => {
       void voice.changed(conversationId);
     });

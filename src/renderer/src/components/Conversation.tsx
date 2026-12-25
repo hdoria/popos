@@ -445,7 +445,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           : <SummaryPanel conv={conv} messages={timeline} onClose={() => setSummaryFor(null)} />
         )}
 
-        {pgChannel && <CallCard conversationId={id} />}
+        {onPostgres() && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
         <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
@@ -874,6 +874,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           // Why an agent spoke is said beside its name.
           m.picked === prev.picked &&
           m.pickedWhy === prev.pickedWhy &&
+          // So is that it was said in a call.
+          m.spoken === prev.spoken &&
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
@@ -1281,6 +1283,12 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
             {ask && <RoutineTag ask={ask} open={showAsk} onToggle={() => setShowAsk(!showAsk)} />}
             <span className="msg__time">{time(saidAt(message))}</span>
+            {message.spoken && (
+              <span className="msg__time msg__spoken" title={L('ui.calls.spoken')}>
+                <Icon name="call" size={12} />
+                <span className="sr-only">{L('ui.calls.spoken')}</span>
+              </span>
+            )}
             <PickedReason message={message} />
           </div>
         )}
