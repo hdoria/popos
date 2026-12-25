@@ -3,6 +3,26 @@ import TucanoCore
 import UIKit
 import UniformTypeIdentifiers
 
+/// The parts of "Contas e integrações" this Tucano answers. With none, nothing leads to the screen.
+@MainActor struct AdvancedSections {
+    let ai, accounts, github, telegram, jev, export, team, agents: Bool
+
+    init(_ store: Store) {
+        ai = store.serves("refreshEngines", "installEngine", "loginEngine", "testEngine")
+        accounts = store.serves("addAccount", "loginAccount", "removeAccount")
+        github = store.serves("setGithubToken")
+        telegram = store.serves("setTelegramToken", "unpairTelegram")
+        jev = store.serves("setJevKey")
+        export = store.serves("exportTeam")
+        team = store.serves("importTeam")
+        agents = store.serves("importAgents")
+    }
+
+    var integrations: Bool { github || telegram || jev }
+    var files: Bool { export || team || agents }
+    var any: Bool { ai || accounts || integrations || files }
+}
+
 /// What the agents run on (Claude Code, Codex…), their logins, and the services the Tucano talks to:
 /// GitHub, Telegram, Jev. Plus the team as a file.
 struct AdvancedScreen: View {
@@ -54,6 +74,7 @@ struct AdvancedScreen: View {
 
     private var list: some View {
         let s = store.settings.raw
+        let shown = AdvancedSections(store)
         return List {
             if s["managedLlm"] == .bool(true) {
                 Section("Inteligência artificial") {
@@ -61,7 +82,7 @@ struct AdvancedScreen: View {
                 }
                 .listRowBackground(Theme.panel)
             } else {
-            Section {
+            if shown.ai { Section {
                 ForEach(engines(s), id: \.0) { id, e in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -91,9 +112,9 @@ struct AdvancedScreen: View {
                 }
                 Button("Verificar de novo", systemImage: "arrow.clockwise") { Task { await store.perform("refreshEngines", failed: String(localized: "Não consegui verificar.")) } }
             } header: { Text("Onde os agentes rodam") }
-            .listRowBackground(Theme.panel)
+            .listRowBackground(Theme.panel) }
 
-            Section {
+            if shown.accounts { Section {
                 ForEach(accounts(s), id: \.id) { a in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -107,25 +128,25 @@ struct AdvancedScreen: View {
                 }
                 Button("Adicionar conta", systemImage: "plus") { addingAccount = true }
             } header: { Text("Contas") } footer: { Text("Outro login do Claude Code ou do Codex (o do trabalho, por exemplo), pra um agente usar.") }
-            .listRowBackground(Theme.panel)
+            .listRowBackground(Theme.panel) }
             }
 
-            Section("Integrações") {
-                row("GitHub", github(s), "github")
-                row("Telegram", telegram(s), "telegram")
-                if case .object(let t)? = s["telegram"], let code = t["code"]?.plain {
+            if shown.integrations { Section("Integrações") {
+                if shown.github { row("GitHub", github(s), "github") }
+                if shown.telegram { row("Telegram", telegram(s), "telegram") }
+                if shown.telegram, case .object(let t)? = s["telegram"], let code = t["code"]?.plain {
                     Text("Pra parear, mande /start \(code) pro bot.").font(.caption).foregroundStyle(Theme.text2).textSelection(.enabled)
                 }
-                row("Jev (TypeSafe)", s["jevKey"] == .bool(true) ? String(localized: "chave salva") : nil, "jev")
+                if shown.jev { row("Jev (TypeSafe)", s["jevKey"] == .bool(true) ? String(localized: "chave salva") : nil, "jev") }
             }
-            .listRowBackground(Theme.panel)
+            .listRowBackground(Theme.panel) }
 
-            Section {
-                Button("Exportar o time", systemImage: "square.and.arrow.up") { Task { await export() } }
-                Button("Importar um time (Markdown)", systemImage: "square.and.arrow.down") { importing = true }
-                Button("Importar agentes de outro app (.zip)", systemImage: "doc.zipper") { importingZip = true }
+            if shown.files { Section {
+                if shown.export { Button("Exportar o time", systemImage: "square.and.arrow.up") { Task { await export() } } }
+                if shown.team { Button("Importar um time (Markdown)", systemImage: "square.and.arrow.down") { importing = true } }
+                if shown.agents { Button("Importar agentes de outro app (.zip)", systemImage: "doc.zipper") { importingZip = true } }
             } header: { Text("Time") }
-            .listRowBackground(Theme.panel)
+            .listRowBackground(Theme.panel) }
         }
         .scrollContentBackground(.hidden).background(Theme.bg)
         .tint(Theme.accent)

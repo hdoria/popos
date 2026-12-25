@@ -408,8 +408,8 @@ struct DraftCard: View {
                 Text("Trocada por uma proposta mais nova.").font(.caption).foregroundStyle(Theme.text3)
             } else {
                 HStack(spacing: 10) {
-                    Button { Task { await store.dismissDraft(message.id) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                    Button { Task { await create() } } label: { Text("Criar \(draft.name)").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                    if store.serves("settleDraft") { Button { Task { await store.dismissDraft(message.id) } } label: { Text("Descartar").frame(maxWidth: .infinity) }.buttonStyle(.bordered) }
+                    if store.serves("createFromDraft") { Button { Task { await create() } } label: { Text("Criar \(draft.name)").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent) }
                 }
                 .controlSize(.large).disabled(busy)
             }

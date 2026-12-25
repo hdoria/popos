@@ -9,7 +9,7 @@ struct SkillsScreen: View {
     @State private var linking = false
 
     var body: some View {
-        let pending = store.skills.filter { $0.state == "pending" }
+        let pending = store.serves("decideSkill") ? store.skills.filter { $0.state == "pending" } : []
         let active = store.skills.filter { $0.state == "active" }.sorted { $0.name < $1.name }
         let archived = store.skills.filter { $0.state == "archived" }.sorted { $0.name < $1.name }
         List {
@@ -32,7 +32,7 @@ struct SkillsScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button("Escrever uma", systemImage: "square.and.pencil") { adding = true }
-                    Button("Ligar do Claude Code ou Codex", systemImage: "link") { linking = true }
+                    if store.serves("localSkills", "linkSkill") { Button("Ligar do Claude Code ou Codex", systemImage: "link") { linking = true } }
                 } label: { Image(systemName: "plus") }
             }
         }

@@ -318,7 +318,7 @@ struct MoreScreen: View {
                 }
                 group {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
-                    link(.memory, String(localized: "Memória"), "brain.head.profile", store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
+                    link(.memory, String(localized: "Memória"), "brain.head.profile", store.serves("decideMemory") && store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", store.pendingApprovals.isEmpty ? "" : String(localized: "\(store.pendingApprovals.count) esperando"))
                 }
                 // The Tucano itself (its connectors, skills, settings, the wiki's decisions) is the admins'.
@@ -326,12 +326,14 @@ struct MoreScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
                         group {
-                            link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
-                            link(.skills, String(localized: "Skills"), "wand.and.stars", store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
+                            if ConnectorsScreen.offered(by: store) {
+                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
+                            }
+                            link(.skills, String(localized: "Skills"), "wand.and.stars", store.serves("decideSkill") && store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")
                             link(.usage, String(localized: "Uso"), "chart.bar.fill", "")
-                            link(.settings, String(localized: "Configurações"), "gearshape.fill", "")
-                            link(.advanced, String(localized: "Contas e integrações"), "key.fill", "")
+                            if store.serves("updateSettings") { link(.settings, String(localized: "Configurações"), "gearshape.fill", "") }
+                            if AdvancedSections(store).any { link(.advanced, String(localized: "Contas e integrações"), "key.fill", "") }
                         }
                     }
                 }
@@ -348,9 +350,11 @@ struct MoreScreen: View {
                         } label: {
                             row(String(localized: "Aparência"), "circle.lefthalf.filled", appearanceName, trailing: "chevron.up.chevron.down")
                         }
-                        Button { diagnostics = true } label: {
-                            row(String(localized: "Notificações"), "bell", store.pushReady ? String(localized: "Registrado") : String(localized: "Sem registro"), trailing: "chevron.right")
-                        }.sheet(isPresented: $diagnostics) { PushDetails() }
+                        if store.serves("setPush") {
+                            Button { diagnostics = true } label: {
+                                row(String(localized: "Notificações"), "bell", store.pushReady ? String(localized: "Registrado") : String(localized: "Sem registro"), trailing: "chevron.right")
+                            }.sheet(isPresented: $diagnostics) { PushDetails() }
+                        }
                         // English or Portuguese: iOS keeps each app's language, in the app's page in Settings.
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

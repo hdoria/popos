@@ -44,6 +44,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, ReplyBook } from '../core/Replies'
+import { Served } from '../core/Served'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -138,6 +139,7 @@ export class Store {
   private s = {
     phase: 'connecting' as Phase,
     settings: new Settings({}),
+    served: new Served(), // the methods this Tucano answers
     agents: [] as Agent[],
     conversations: [] as Conversation[],
     approvals: [] as Approval[],
@@ -289,6 +291,7 @@ export class Store {
       this.s.conversations = cached.conversations
       this.s.people = cached.people
       this.s.you = cached.you
+      this.s.served = cached.served
       this.index = new MessageIndex(new Map(cached.messages.map(m => [m.id, m])))
     }
     this.prefsKey = `store-${server.id}`
@@ -512,6 +515,7 @@ export class Store {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
+      this.s.served = snap.served
       this.s.agents = snap.agents
       this.s.conversations = snap.conversations
       this.s.approvals = snap.approvals
@@ -655,6 +659,9 @@ export class Store {
   /** May change the Tucano itself: an admin, or anyone on an older server, where the one person is the owner. */
   get isAdmin(): boolean { return this.you === null || this.me?.isAdmin === true }
   get isOwner(): boolean { return this.you === null || this.me?.role === 'owner' }
+
+  /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
+  serves(...need: string[]): boolean { return this.s.served.all(...need) }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -1197,7 +1204,7 @@ export class Store {
   private pushJob: AbortController | null = null
 
   registerPush(refreshed?: string): void {
-    if (this.closed || this.phase !== 'live') return
+    if (this.closed || this.phase !== 'live' || !this.serves('setPush')) return
     if (this.foreground) Notifications.liveServer = this.server.id
     if (this.pushJob && !refreshed) return
     this.pushJob?.abort()
