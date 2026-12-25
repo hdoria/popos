@@ -58,11 +58,7 @@ const TASK: Call = ["create_task", { title: "Call the shop" }];
 
 const FILE = { format: "docx", message: "Here it is", name: "Prices" };
 
-const roundWith = (
-  calls: Call[],
-  room = 12,
-  o: Partial<Parameters<typeof roundOf>[2]> = {}
-): Round | undefined =>
+const roundWith = (calls: Call[], room = 12): Round | undefined =>
   roundOf(
     calls.map(([name, args]) => ({
       arguments: typeof args === "string" ? args : JSON.stringify(args),
@@ -75,7 +71,6 @@ const roundWith = (
       runs: true,
       services: SERVICE_TOOL_NAMES,
       tools: OFFERED,
-      ...o,
     }
   );
 
@@ -325,11 +320,21 @@ describe("the calls of one answer", () => {
     expect(roundWith([[FILE_TOOL, FILE]])).toBeUndefined();
   });
 
-  it("tell an action that isn't offered so, and not a file there is no time for", () => {
-    const only = { services: ["service_read"] as const, tools: [] };
-    const round = roundWith([PROPOSE], 12, only);
-    expect(round && became(round)).toStrictEqual(["not_available"]);
-    expect(roundWith([[FILE_TOOL, "{not json"]], 12, only)).toBeUndefined();
+  it("leave an action or a file that isn't offered to what reads it", () => {
+    for (const [name, args] of [PROPOSE, [FILE_TOOL, {}] as Call]) {
+      const round = roundOf(
+        [{ arguments: JSON.stringify(args), name }],
+        { callIds: ["call_0"], items: [] },
+        {
+          reads: READS,
+          room: 12,
+          runs: false,
+          services: ["service_read"],
+          tools: [SERVICE_TOOLS.service_read],
+        }
+      );
+      expect(round).toBeUndefined();
+    }
   });
 
   it("say so when time ran out before one of them", () => {

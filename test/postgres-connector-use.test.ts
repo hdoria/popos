@@ -165,6 +165,10 @@ const thoughtful: Step = async () => {
 // A change nobody could read: it names no tool.
 const unread = (): Step =>
   calling("service_propose", { arguments: "{}", service: "Tracker" });
+// The same next to words that call it done.
+const claims =
+  (words: string, change: Step): Step =>
+  async (body) => ({ ...(await change(body)), text: words });
 const say =
   (words: string): Step =>
   () => ({ text: words });
@@ -612,8 +616,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       s.sent.length = 0;
       await expect(mine.ask([propose()])).resolves.toMatchObject({
-        status: "failed",
+        status: "done",
       });
+      await expect(mine.said()).resolves.toStrictEqual([
+        unchanged("notMadeHere"),
+      ]);
       expect(s.sent[0]).toContain("service_read");
       expect(s.sent[0]).not.toContain('"service_propose"');
 
@@ -826,13 +833,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const s = await server();
       const d = await desk(s, { fake, level: "read" });
       const here = unchanged("notMadeHere");
+      // It can't put it right, so whoever asked is told at once.
       await expect(
-        d.ask([propose(), say("Done, the issue is open")])
-      ).resolves.toMatchObject({ status: "done" });
+        d.ask([claims("Done, it is open", propose())])
+      ).resolves.toMatchObject({
+        status: "done",
+      });
       expect(offered(s.sent[0])).not.toContain("service_propose");
-      expect(s.sent[1]).toContain("not_available");
-      await d.ask([read(), propose(), say("Two pears. Done, it is open")]);
+      await d.ask([claims("Done, it is open", unread())]);
+      expect(s.sent).toHaveLength(2);
+      await d.ask([read(), claims("Two pears. Done, it is open", propose())]);
       await expect(d.said()).resolves.toStrictEqual([
+        here,
         here,
         `Two pears. Done, it is open\n\n${here}`,
       ]);
