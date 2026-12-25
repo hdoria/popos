@@ -621,12 +621,13 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     const page = await open(server, '/', `tucano=${old}`)
     expect(page.status).toBe(200)
     expect(page.headers.get('cache-control')).toBe('no-store')
-    expect(page.headers.getSetCookie()).toStrictEqual([inFolderCookie(old), noRootCookie('/os/')])
+    expect(page.headers.getSetCookie()).toStrictEqual([`tucano-moving=${old}; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=31536000; Secure`, noRootCookie('/os/')])
 
     // It still comes under the root's name, so it is there: the browser gets a new one, and both open for now.
-    const bridge = await open(server, '/tucano-web.js', `tucano-folder=${old}; tucano=${old}`)
+    const bridge = await open(server, '/tucano-web.js', `tucano-moving=${old}; tucano=${old}`)
     expect(bridge.status).toBe(200)
-    const [given = ''] = bridge.headers.getSetCookie()
+    const [passed, given = ''] = bridge.headers.getSetCookie()
+    expect(passed).toBe('tucano-moving=; HttpOnly; SameSite=Lax; Path=/os/; Max-Age=0; Secure')
     const [key = ''] = KEY.exec(given) ?? []
     expect(given).toBe(inFolderCookie(key))
     expect(key).not.toBe(old)

@@ -182,6 +182,18 @@ describe("a browser that signed in before the server moved into a folder", () =>
     expect(people.size).toBe(2);
   });
 
+  it("isn't signed out by another tab's page that arrives after all is done", async () => {
+    signIn("/");
+    const late = await folderKeyCookies(keys, browser.at("/os/"));
+    await open();
+    const now = browser.cookies;
+    browser.keep(late);
+    expect(signedInAs()).toBe("ana");
+    await ask();
+    expect(browser.cookies).toStrictEqual(now);
+    expect(people.size).toBe(1);
+  });
+
   it("ends the old key too when the person signs in again in the folder", async () => {
     const old = signIn("/", "bia");
     const key = newKey();
@@ -306,13 +318,14 @@ describe("what isn't this server's to change", () => {
     expect(heldKey(browser.at("/"), "/")).toBe(old);
   });
 
-  it("a new key disconnected since is not brought back by the old one", async () => {
+  it("a new key disconnected since is not brought back by the old one, which ends too", async () => {
     signIn("/");
     await ask();
     await ask(true);
     const next = [...people.keys()][1]!;
     await keys.devices.remove("ana", deviceIdOf(next));
-    await expect(ask()).resolves.toStrictEqual([]);
-    expect(people.has(next)).toBeFalsy();
+    await ask();
+    expect(people.size).toBe(0);
+    expect(browser.at("/").headers.cookie).toBeUndefined();
   });
 });

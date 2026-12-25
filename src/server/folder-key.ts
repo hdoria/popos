@@ -3,12 +3,16 @@
 // whatever answers at the root now, for the year it lasts. As each one opens the page in the folder, its key is
 // changed for another, kept in the folder alone, and the old one ends. The three requests of an opening do it:
 //
-// 1. The page. Its key goes into the folder's cookie, under that one's own name, and out of any old one kept in
-//    the folder. Nothing else changes, so a browser that gets here by another address goes on as it was.
+// 1. The page. Its key goes into a cookie of the folder with a name for the way, and out of any old one kept
+//    there. Nothing else changes, so a browser that gets here by another address goes on as it was.
 // 2. The bridge (/tucano-web.js). A key that still comes under the root's name is at the root: the browser gets a
-//    new one for the same device. The old one still opens the installation, since an answer can get lost on the
-//    way, and nobody may be signed out by that.
+//    new one for the same device, under the folder's name. The old one still opens the installation, since an
+//    answer can get lost on the way, and nobody may be signed out by that. A key that was only in the folder
+//    gets the folder's name and stays.
 // 3. The events. The browser has the new key: the old one ends, and its cookie goes.
+//
+// The page never writes the folder's cookie. Its answer may come late, after another tab went through all three,
+// and would put a key that ended over the new one.
 //
 // The new key comes from the old one and the server's own key, so two tabs that ask at once get the same. The
 // old key alone doesn't tell it. Whoever took the old one can still ask for it until that ends, as they could
@@ -20,7 +24,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { deviceIdOf } from "../core/postgres/devices";
 import type { PostgresDevices } from "../core/postgres/devices";
-import { dropRootKey, folderKey, rootKeys } from "./key-cookie";
+import {
+  dropMovingKey,
+  dropRootKey,
+  folderKey,
+  movingCookie,
+  movingKey,
+  rootKeys,
+} from "./key-cookie";
 import { cookieFor } from "./pair-http";
 
 export interface FolderKeys {
@@ -68,27 +79,34 @@ export async function folderKeyCookies(
   o: FolderKeys,
   req: Pick<IncomingMessage, "headers">
 ): Promise<string[]> {
-  const old = rootKeys(req);
-  const [first] = old;
-  if (o.base === "/" || first === undefined) {
+  if (o.base === "/") {
     return [];
   }
-  const secure = req.headers["x-forwarded-proto"] === "https";
-  const held = folderKey(req);
+  const old = rootKeys(req);
+  const [first] = old;
+  const moving = movingKey(req);
+  const held = folderKey(req) ?? moving;
   if (held === undefined) {
-    return [cookieFor(req, first, o.base), dropRootKey(o.base, secure)];
+    return first === undefined
+      ? []
+      : [movingCookie(req, first, o.base), dropRootKey(req, o.base)];
   }
   const cookies: string[] = [];
+  if (moving !== undefined) {
+    cookies.push(dropMovingKey(req, o.base));
+    if (folderKey(req) === undefined && !old.includes(moving)) {
+      cookies.push(cookieFor(req, moving, o.base));
+    }
+  }
   for (const key of new Set(old)) {
-    if (key === held) {
-      const next = nextKey(o.secret, key);
-      // oxlint-disable-next-line no-await-in-loop -- there is one, or two when another Tucano is at the root
-      if (await o.renew(key, next)) {
-        cookies.push(cookieFor(req, next, o.base));
-      }
+    const next = nextKey(o.secret, key);
+    // oxlint-disable-next-line no-await-in-loop -- there is one, or two when another Tucano is at the root
+    if (key === held && (await o.renew(key, next))) {
+      cookies.push(cookieFor(req, next, o.base));
+      // The browser has another key, or its new one was disconnected since: this one is the same device.
       // oxlint-disable-next-line no-await-in-loop -- the same
     } else if (await end(o, key)) {
-      cookies.push(dropRootKey("/", secure));
+      cookies.push(dropRootKey(req, "/"));
     }
   }
   return cookies;

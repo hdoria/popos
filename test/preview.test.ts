@@ -186,13 +186,13 @@ describe("an agent's page at an address of its own", () => {
     const r = await ask(`${sitePort}-ana.example.com`, '/cookies', cookie)
     expect(r.status).toBe(200)
     expect(r.headers['set-cookie']).toEqual(['theirs=1; Path=/; HttpOnly'])
-    expect(theirCookies(['tucano=x', 'tucano-folder=x', ' tucano_preview =y'])).toBeUndefined()
+    expect(theirCookies(['tucano=x', 'tucano-folder=x', 'tucano-moving=x', ' tucano_preview =y'])).toBeUndefined()
     expect(theirCookies('a=1; domain=.example.com')).toBeUndefined()
     expect(theirCookies('tucanos=1')).toEqual(['tucanos=1'])
   })
 
   it('keeps only the page’s own cookies', () => {
-    expect(withoutOurCookies('a=1; tucano=x; tucano-folder=z; tucano_preview=y; b=2')).toBe('a=1; b=2')
+    expect(withoutOurCookies('a=1; tucano=x; tucano-folder=z; tucano-moving=w; tucano_preview=y; b=2')).toBe('a=1; b=2')
     expect(withoutOurCookies('tucano=x')).toBeUndefined()
     expect(withoutOurCookies(undefined)).toBeUndefined()
   })
