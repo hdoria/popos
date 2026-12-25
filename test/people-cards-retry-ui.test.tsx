@@ -14,7 +14,7 @@ import type {
   CompanySignIn,
   MyCompanyAccount,
 } from "../src/shared/company-sign-in";
-import { L } from "../src/shared/lang";
+import { inLang, L } from "../src/shared/lang";
 import type { MyEmail } from "../src/shared/sign-in-email";
 import type { Device } from "../src/shared/types";
 
@@ -440,6 +440,80 @@ describe("my devices", () => {
     expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
     expect(page()).not.toContain("Telefone antigo");
     expect(says("ui.peopleRoles.couldntLoad")).toBeFalsy();
+  });
+
+  it("leave the list once disconnected, even when the read after it is lost", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    expect(page()).not.toContain("Telefone antigo");
+    await seconds(1 + 3 + 9);
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain(`Notebook ${L("ui.people.thisOne")}`);
+  });
+
+  it("are read again when nobody answered whether one was disconnected", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = () => LOST;
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    // It may still be signed in: nobody said it is out.
+    expect(page()).toContain("Telefone antigo");
+    answer = () => ({ result: DEVICES.slice(0, 1) });
+    await seconds(1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Notebook");
+  });
+
+  it("lose the one the server says is already out, in whatever language it says it", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    const error = inLang("en", () => L("shared.devices.alreadyDisconnected"));
+    answer = (method) => (method === "removeDevice" ? { error } : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Notebook");
+  });
+
+  it("keep the one the server refused to disconnect, and are read again", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? REFUSED : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    expect(page()).toContain("Telefone antigo");
+  });
+
+  it("show the same phone again once it signs back in", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices(1));
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    const back = { createdAt: 2, id: "phone-again", label: "Telefone antigo" };
+    answer = () => ({ result: [back, ...DEVICES.slice(0, 1)] });
+    await open(devices(2));
+    expect(page()).toContain("Telefone antigo");
+  });
+
+  it("keep apart two disconnected in a row, when only the first got through", async () => {
+    const tablet = { createdAt: 1, id: "tablet", label: "Tablet" };
+    answer = () => ({ result: [...DEVICES, tablet] });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    answer = () => LOST;
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Tablet");
+    answer = () => ({ result: DEVICES.slice(0, 1) });
+    await seconds(1);
+    expect(page()).not.toContain("Tablet");
+    expect(page()).toContain("Notebook");
   });
 });
 

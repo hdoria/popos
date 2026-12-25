@@ -207,6 +207,49 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         .getByText("Servidor principal executou o teste.")
         .waitFor({ state: "detached" });
       await shootConsent(page);
+
+      // What it makes there comes with its answer.
+      const chart = await page.locator(".composer").screenshot();
+      for (const box of boxes) {
+        box.makes.set("/work/Vendas por cidade.png", chart);
+        box.makes.set(
+          "/work/Vendas por cidade.csv",
+          Buffer.from("cidade,total\nExemplo,12\n")
+        );
+      }
+      const field = page.locator(FIELD).first();
+      await field.fill("Some as vendas por cidade");
+      await field.press("Enter");
+      await page.getByText("O gráfico e a tabela estão aqui.").waitFor();
+      const sheet = page.locator(".artifact-card", {
+        hasText: "Vendas por cidade.csv",
+      });
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        sheet.getByRole("button", { exact: true, name: "Baixar" }).click(),
+      ]);
+      expect(download.suggestedFilename()).toBe("Vendas por cidade.csv");
+      const picture = page.getByRole("img", { name: "Vendas por cidade.png" });
+      await expect
+        .poll(
+          async () =>
+            await picture.evaluate(
+              (e) => e instanceof HTMLImageElement && e.naturalWidth > 0
+            )
+        )
+        .toBeTruthy();
+      await shoot(page, "made", sheet);
+      // A file beside a picture isn't as tall as it, and one with a long name is
+      // whole on a phone.
+      const { height = 0 } = (await sheet.boundingBox()) ?? {};
+      expect(height).toBeGreaterThan(0);
+      expect(height).toBeLessThan(90);
+      await page.setViewportSize({ height: 860, width: 390 });
+      const sent = await page
+        .locator(".artifact-card", { hasText: "vendas de março" })
+        .boundingBox();
+      expect(sent?.x).toBeGreaterThanOrEqual(0);
+      await page.setViewportSize({ height: 860, width: 1280 });
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
       await row.getByRole("button", { name: "Remover" }).click();

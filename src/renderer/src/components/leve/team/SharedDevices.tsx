@@ -3,8 +3,8 @@
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Device } from '../../../../../shared/types'
-import { myDevices, removeDevice, toast } from '../../../store'
-import { useReadAgain } from '../../../use-read-again'
+import { toast } from '../../../store'
+import type { DeviceList } from '../../../use-my-devices'
 import { message as errorText } from '../../Invite'
 import { Icon } from '../../ui'
 import { useNow } from '../hooks'
@@ -14,39 +14,15 @@ import { Sheet } from './bits'
 // A device by the name it was given; the one an invite's link made has none of its own.
 export const deviceName = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L('ui.leve.team.sharedDevices.browserFromTheInvite') : d.label)
 
-interface DeviceList {
-  // Undefined until the list is read, which is not the same as empty.
-  devices: Device[] | undefined
-  // Only while the list couldn't be read: asks for it again.
-  retry: (() => void) | undefined
-  // After one is taken out: it leaves the list at once, even if the next read is lost.
-  taken: (id: string) => void
-}
-
-// My devices, read when the settings open and again after one is taken out.
-export function useDevices(): DeviceList {
-  const { found, retry, said } = useReadAgain(myDevices, null)
-  const [out, setOut] = useState<string[]>([])
-  return {
-    devices: found?.filter((d) => !out.includes(d.id)),
-    retry: said ? retry : undefined,
-    taken: (id) => {
-      setOut((ids) => [...ids, id])
-      retry()
-    }
-  }
-}
-
-export function SharedDevicesSheet({ devices, retry, taken, onClose }: DeviceList & { onClose: () => void }): ReactNode {
+export function SharedDevicesSheet({ devices, retry, disconnect, onClose }: DeviceList & { onClose: () => void }): ReactNode {
   const now = useNow()
   const [busy, setBusy] = useState<string | null>(null)
   const take = (d: Device): void => {
     setBusy(d.id)
-    void removeDevice(d.id).then(
+    void disconnect(d.id).then(
       () => {
         toast(L('ui.leve.team.sharedDevices.devicenameIsSignedOutOfYour', { deviceName: deviceName(d) }))
         setBusy(null)
-        taken(d.id)
       },
       (e: unknown) => {
         toast(errorText(e))

@@ -311,6 +311,19 @@ describe("an invite's link", () => {
     expect(kept).toStrictEqual([[ORIGIN, KEY]]);
   });
 
+  it("says what they join as, in the server's words and the app's language", async () => {
+    const joinsAs = "You join as a Member";
+    reply = server({ invite: [200, { by: "Bia", joinsAs, role: "member" }] });
+    const door = doorTo();
+    await door.openInvite(ORIGIN, CODE);
+    expect(door.view().text).toBe(`Bia invited you. ${joinsAs}`);
+    const asked = new URL(sent[0]?.url ?? "").searchParams;
+    expect(Object.fromEntries(asked)).toStrictEqual({
+      invite: CODE,
+      lang: "en",
+    });
+  });
+
   it("that no longer works says so on the first screen", async () => {
     const door = doorTo(ORIGIN);
     await door.openInvite(ORIGIN, CODE);

@@ -2,10 +2,11 @@
 // (docs/adr/0016), with the images and the settings a company runs: the
 // published Compose file, on an ordinary kernel with Docker's own seccomp and
 // AppArmor profiles. Needs Docker and runs only with RUNNER_PROOF=1.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import path from "node:path";
+import { text as allOf } from "node:stream/consumers";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -70,17 +71,34 @@ const compose = (
     o
   );
 
-// Runs in the link's container, as the link would, and answers what it returns.
-// `box` is the first box and `opened` waits for one that is on its way back.
-const inLink = (body: string): unknown =>
-  JSON.parse(
-    must(
-      docker(
-        ["exec", "--interactive", LINK, "node", "--input-type=module", "-"],
-        {
-          input: `
+// A company has the first two boxes, which some tests name. The others are the
+// fixture's. A box that was just used takes up to ten seconds to come back, so
+// a test gets the one that ended the longest ago.
+const MORE = ["--file", "test/fixtures/runner-more.yaml"];
+const FIRST = 1;
+const TURNS = [3, 4, 5, 6];
+let turns = 0;
+const nextBox = (): number => {
+  const next = TURNS[turns % TURNS.length] ?? FIRST;
+  turns += 1;
+  return next;
+};
+const IN_LINK = [
+  "exec",
+  "--interactive",
+  LINK,
+  "node",
+  "--input-type=module",
+  "-",
+];
+
+// `box` is the one of that number, `door` its socket and `other` the company's
+// second. `opened` waits for one that is on its way back.
+const program = (body: string, at: number): string => `
 import { boxesAt } from "/opt/runner/boxes.ts";
-const [box, other] = boxesAt("/boxes");
+const boxes = boxesAt("/boxes");
+const [box, other] = ["${at}", "2"].map((name) => boxes.find((one) => one.name === name));
+const door = "/boxes/code/${at}/box.sock";
 const problem = async (work) => { try { await work; return "none"; } catch (e) { return e.code ?? e.name; } };
 let now;
 const opened = async (which, env, life = 120_000) => {
@@ -91,6 +109,21 @@ const opened = async (which, env, life = 120_000) => {
     if (n > 100) throw new Error("It did not come back: " + wrong);
     await new Promise((r) => setTimeout(r, 300));
   }
+};
+// Up, with nobody in.
+const ready = async (which) => {
+  for (let n = 0; ; n += 1) {
+    const says = await problem(which.run("nobody", { command: "true", timeoutMs: 1000 }));
+    if (says === "not-open") return;
+    if (n > 100) throw new Error("It is not up and free: " + says);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
+// The same, and just started: closed before its ten seconds, it waits them out with nobody in.
+const renewed = async () => {
+  await opened(box, "old");
+  await box.close("old");
+  await ready(box);
 };
 const sh = async (env, command, timeoutMs = 30_000) => await box.run(env, { command, timeoutMs });
 // One that was just killed is counted until the kernel lets go of it.
@@ -103,11 +136,118 @@ const sleeping = async (env) => {
 };
 const answer = await (async () => { ${body} })();
 await problem(box.close(now));
-console.log(JSON.stringify(answer));`,
-        }
-      )
-    )
-  );
+console.log(JSON.stringify(answer));`;
+
+const answerOf = (ended: Ended): unknown => JSON.parse(must(ended));
+
+// Runs in the link's container, as the link would, and answers what it returns.
+const inLink = (body: string, at: number = nextBox()): unknown =>
+  answerOf(docker(IN_LINK, { input: program(body, at) }));
+
+// The same, without holding back the tests that run meanwhile. They hold the
+// event loop, so it is on its way only once its program is all handed over.
+const meanwhile = async (
+  body: string,
+  at: number
+): Promise<{ ended: Promise<Ended> }> => {
+  const child = spawn("docker", IN_LINK, { timeout: 300_000 });
+  const ended = Promise.all([
+    allOf(child.stdout),
+    allOf(child.stderr),
+    once(child, "close"),
+  ]).then(([stdout, stderr]) => ({ code: child.exitCode, stderr, stdout }));
+  child.stdin.end(program(body, at));
+  await once(child.stdin, "finish");
+  return { ended };
+};
+
+const ORPHAN = `import { boxesAt } from "/opt/runner/boxes.ts";
+const box = boxesAt("/boxes").find(({ name }) => name === process.argv[1]);
+for (let n = 0; n < 60; n += 1) {
+  try { await box.open("orphan", 1_800_000); process.kill(process.pid, "SIGKILL"); }
+  catch { await new Promise((r) => setTimeout(r, 300)); }
+}`;
+
+// These mostly wait for a box to come back or to give up, so they run while the
+// other tests do, each in a box of its own. Their answers are read at the end.
+const WAITING = {
+  again: {
+    at: 7,
+    body: `const waits = [];
+    for (let n = 0; n < 6; n += 1) {
+      const from = Date.now();
+      await opened(box, "quick");
+      waits.push(Date.now() - from);
+      await box.close("quick");
+    }
+    return Math.max(...waits);`,
+  },
+  empty: {
+    at: 8,
+    body: `await opened(box, "first");
+    await sh("first", "for d in /work /tmp /dev/shm; do echo mine > $d/left; done; (setsid sleep 300 >/dev/null 2>&1 &)");
+    const refused = {
+      again: await problem(box.open("second", 1000)),
+      stranger: await problem(box.run("second", { command: "cat /work/left", timeoutMs: 1000 })),
+      reading: await problem(box.get("second", "left")),
+    };
+    await box.close("first");
+    await opened(box, "second");
+    return {
+      ...refused,
+      late: await problem(box.run("first", { command: "true", timeoutMs: 1000 })),
+      left: (await sh("second", "ls -A /work /tmp /dev/shm; ps -e -o comm= | grep sleep; true")).stdout,
+    };`,
+  },
+  gone: {
+    at: 9,
+    body: `const { spawnSync } = await import("node:child_process");
+    // One link opens an environment and dies with it open.
+    const orphan = ${JSON.stringify(ORPHAN)};
+    const { signal } = spawnSync("node", ["--input-type=module", "-e", orphan, box.name]);
+    const { connect } = await import("node:net");
+    await opened(box, "after");
+    await box.close("after");
+    while (await problem(box.run("x", { command: "true", timeoutMs: 1000 })) !== "not-open") await new Promise((r) => setTimeout(r, 200));
+    // Asks and hangs up before the answer.
+    const call = connect(door);
+    call.end(JSON.stringify({ env: "late", lifeMs: 1_800_000, op: "open" }) + "\\n");
+    await new Promise((r) => setTimeout(r, 500));
+    await opened(box, "next");
+    return signal;`,
+  },
+  short: {
+    at: 10,
+    body: `await opened(box, "short", 1500);
+    await new Promise((r) => setTimeout(r, 2500));
+    await opened(box, "next");
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 500);
+    const from = Date.now();
+    const stopped = await problem(box.run("next", { command: "sleep 60", signal: stop.signal, timeoutMs: 60_000 }));
+    let after = "busy";
+    while (after === "busy") after = await problem(sh("next", "true"));
+    return { stopped, after, soon: Date.now() - from < 5000 };`,
+  },
+  slow: {
+    at: 11,
+    body: `const { connect } = await import("node:net");
+    await opened(box, "slow");
+    const call = connect(door).on("error", () => {});
+    call.write(JSON.stringify({ env: "slow", op: "put", path: "late", size: 5_000_000 }) + "\\nsome");
+    const from = Date.now();
+    while (await problem(sh("slow", "true")) === "busy") await new Promise((r) => setTimeout(r, 500));
+    return { left: (await sh("slow", "ls -A")).stdout, soon: Date.now() - from < 65_000 };`,
+  },
+};
+const waiting = new Map<string, Promise<Ended>>();
+const waited = async (which: keyof typeof WAITING): Promise<unknown> => {
+  const ended = await waiting.get(which);
+  if (ended === undefined) {
+    throw new Error("It was not started");
+  }
+  return answerOf(ended);
+};
 
 // Tries to connect to each address it is given, and says what happened.
 const REACH = `
@@ -128,7 +268,7 @@ const limit = (most: string): string =>
   must(docker(["update", "--pids-limit", most, `${PROJECT}-code-1-1`]));
 
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     for (const target of ["link", "code"]) {
       must(
         docker([
@@ -143,10 +283,20 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         ])
       );
     }
-    must(compose(["up", "--detach", "code-1", "code-2"]));
+    must(
+      compose([
+        ...MORE,
+        "up",
+        "--detach",
+        ..."code-1 code-2".split(" "),
+        ...TURNS.map((n) => `code-${n}`),
+        ...Object.values(WAITING).map(({ at }) => `code-${at}`),
+      ])
+    );
     // Kept up, so that each test speaks to the boxes from one place.
     must(
       compose([
+        ...MORE,
         ..."run --detach --rm --name".split(" "),
         LINK,
         ..."link sleep infinity".split(" "),
@@ -170,11 +320,17 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
         "require('node:net').createServer((s) => s.end()).listen(5432, '0.0.0.0')",
       ])
     );
+    await Promise.all(
+      Object.entries(WAITING).map(async ([which, { at, body }]) => {
+        const { ended } = await meanwhile(body, at);
+        waiting.set(which, ended);
+      })
+    );
   }, 1_200_000);
 
   afterAll(() => {
     docker(["rm", "--force", LINK, NEIGHBOUR]);
-    compose(["down", "--volumes", "--timeout", "2"]);
+    compose([...MORE, "down", "--volumes", "--timeout", "2"]);
     docker(["rmi", ...Object.values(images)]);
   }, 120_000);
 
@@ -282,7 +438,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
       "mknod /work/disk b 8 0",
       "setpriv --reuid 0 id",
     ];
-    const said = inLink(`await opened(box, "out");
+    const said = inLink(`await ready(other);
+      await opened(box, "out");
       const did = [];
       for (const command of ${JSON.stringify(tries)}) {
         const { code } = await sh("out", command);
@@ -308,7 +465,8 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   }, 60_000);
 
   it("leave nothing running after a command, nor when they are closed", () => {
-    const said = inLink(`await opened(box, "after");
+    const said = inLink(`await renewed();
+      await opened(box, "after");
       const from = Date.now();
       await sh("after", "setsid sleep 300 >/dev/null 2>&1 & echo started");
       const left = await sleeping("after");
@@ -322,7 +480,6 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
       return { code, inside, left, soon: Date.now() - from < 5000, still, stranger, timedOut };`);
     expect(said).toStrictEqual({
       code: null,
-      // Closed before its ten seconds, it waits them out with nobody in.
       inside: "away",
       left: "0",
       soon: true,
@@ -335,8 +492,9 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   it("take nothing more on a call that was waiting when they closed", () => {
     const said = inLink(`const { connect } = await import("node:net");
       const { text } = await import("node:stream/consumers");
+      await renewed();
       await opened(box, "waiting");
-      const call = connect("/boxes/code/1/box.sock");
+      const call = connect(door);
       await new Promise((r) => call.once("connect", r));
       await box.close("waiting");
       call.end(JSON.stringify({ command: "echo in", env: "waiting", op: "run", output: 100, timeoutMs: 1000 }) + "\\n");
@@ -369,35 +527,6 @@ time.sleep(20)`;
       return [String(await box.get("rc", "file")), await problem(box.get("rc", "ran"))];`);
     expect(said).toStrictEqual(["x", "missing"]);
   }, 60_000);
-
-  it("come back when who opened them is gone or gave up", () => {
-    // One link opens an environment and dies with it open.
-    const orphan = docker([
-      "exec",
-      LINK,
-      "node",
-      "--input-type=module",
-      "-e",
-      `import { boxesAt } from "/opt/runner/boxes.ts";
-const [box] = boxesAt("/boxes");
-for (let n = 0; n < 60; n += 1) {
-  try { await box.open("orphan", 1_800_000); process.kill(process.pid, "SIGKILL"); }
-  catch { await new Promise((r) => setTimeout(r, 300)); }
-}`,
-    ]);
-    expect(orphan.code).toBe(137);
-    const said = inLink(`const { connect } = await import("node:net");
-      await opened(box, "after");
-      await box.close("after");
-      while (await problem(box.run("x", { command: "true", timeoutMs: 1000 })) !== "not-open") await new Promise((r) => setTimeout(r, 200));
-      // Asks and hangs up before the answer.
-      const call = connect("/boxes/code/1/box.sock");
-      call.end(JSON.stringify({ env: "late", lifeMs: 1_800_000, op: "open" }) + "\\n");
-      await new Promise((r) => setTimeout(r, 500));
-      await opened(box, "next");
-      return "came back";`);
-    expect(said).toBe("came back");
-  }, 90_000);
 
   it("are let go when they don't answer that they closed", () => {
     // A box that opens, and then says nothing that makes sense.
@@ -442,7 +571,7 @@ for (let n = 0; n < 60; n += 1) {
       inLink(`const { checked } = await import("/opt/runner/closed.ts");
       const { boxesAt: again } = await import("/opt/runner/boxes.ts");
       await opened(box, "mine");
-      const found = await checked(again("/boxes")[0]);
+      const found = await checked(again("/boxes").find(({ name }) => name === box.name));
       return { found, still: (await sh("mine", "echo here")).stdout };`);
     expect(said).toStrictEqual({
       found: { says: "in use" },
@@ -454,7 +583,7 @@ for (let n = 0; n < 60; n += 1) {
     const said = inLink(`const { connect } = await import("node:net");
       await opened(box, "swap");
       await box.put("swap", "kept", Buffer.from("old"));
-      const call = connect("/boxes/code/1/box.sock");
+      const call = connect(door);
       call.write(JSON.stringify({ env: "swap", op: "put", path: "kept", size: 1000 }) + "\\nsome");
       await new Promise((r) => setTimeout(r, 300));
       call.destroy();
@@ -472,31 +601,22 @@ for (let n = 0; n < 60; n += 1) {
   }, 60_000);
 
   it("refuse, and go on, when nothing more can be started in them", () => {
-    inLink(
-      `while (await problem(sh("nobody", "true")) !== "not-open") await new Promise((r) => setTimeout(r, 200)); return "";`
-    );
+    // Just started, or it would come back while it can start nothing.
+    inLink(`await renewed(); return "";`, FIRST);
     limit("1");
-    const said = inLink(`await opened(box, "crowded");
+    const said = inLink(
+      `await opened(box, "crowded");
       return [
         await problem(sh("crowded", "true")),
         await problem(box.put("crowded", "file", Buffer.alloc(5_000_000))),
         await problem(box.get("crowded", "file")),
         await problem(sh("crowded", "true")),
-      ];`);
+      ];`,
+      FIRST
+    );
     limit("256");
     expect(said).toStrictEqual(["crowded", "crowded", "crowded", "crowded"]);
   }, 60_000);
-
-  it("leave nothing of a file whose sender stopped in the middle", () => {
-    const said = inLink(`const { connect } = await import("node:net");
-      await opened(box, "slow");
-      const call = connect("/boxes/code/1/box.sock").on("error", () => {});
-      call.write(JSON.stringify({ env: "slow", op: "put", path: "late", size: 5_000_000 }) + "\\nsome");
-      const from = Date.now();
-      while (await problem(sh("slow", "true")) === "busy") await new Promise((r) => setTimeout(r, 500));
-      return { left: (await sh("slow", "ls -A")).stdout, soon: Date.now() - from < 65_000 };`);
-    expect(said).toStrictEqual({ left: "", soon: true });
-  }, 120_000);
 
   it("put a file where a link leads, and keep a program one", () => {
     const said = inLink(`await opened(box, "program");
@@ -507,10 +627,13 @@ for (let n = 0; n < 60; n += 1) {
   }, 60_000);
 
   it("can be made again, as an update does, while the link is up", () => {
-    inLink(`await opened(box, "old"); return "";`);
+    inLink(`await opened(box, "old"); return "";`, FIRST);
     must(compose(["up", "--detach", "--force-recreate", "code-1"]));
-    const said = inLink(`await opened(box, "new");
-      return (await sh("new", "echo here")).stdout;`);
+    const said = inLink(
+      `await opened(box, "new");
+      return (await sh("new", "echo here")).stdout;`,
+      FIRST
+    );
     expect(said).toBe("here\n");
   }, 60_000);
 
@@ -550,56 +673,6 @@ for (let n = 0; n < 60; n += 1) {
       said: [true, true],
     });
   }, 180_000);
-
-  it("come back empty, for one environment at a time", () => {
-    const said = inLink(`await opened(box, "first");
-      await sh("first", "for d in /work /tmp /dev/shm; do echo mine > $d/left; done; (setsid sleep 300 >/dev/null 2>&1 &)");
-      const refused = {
-        again: await problem(box.open("second", 1000)),
-        stranger: await problem(box.run("second", { command: "cat /work/left", timeoutMs: 1000 })),
-        reading: await problem(box.get("second", "left")),
-      };
-      await box.close("first");
-      await opened(box, "second");
-      return {
-        ...refused,
-        late: await problem(box.run("first", { command: "true", timeoutMs: 1000 })),
-        left: (await sh("second", "ls -A /work /tmp /dev/shm; ps -e -o comm= | grep sleep; true")).stdout,
-      };`);
-    expect(said).toStrictEqual({
-      again: "taken",
-      late: "not-open",
-      left: "/dev/shm:\n\n/tmp:\n\n/work:\n",
-      reading: "not-open",
-      stranger: "not-open",
-    });
-  }, 60_000);
-
-  it("come back soon however often they are used", () => {
-    const said = inLink(`const waits = [];
-      for (let n = 0; n < 6; n += 1) {
-        const from = Date.now();
-        await opened(box, "quick");
-        waits.push(Date.now() - from);
-        await box.close("quick");
-      }
-      return Math.max(...waits);`);
-    expect(said).toBeLessThan(13_000);
-  }, 120_000);
-
-  it("end by themselves when their time is over, and when nobody waits", () => {
-    const said = inLink(`await opened(box, "short", 1500);
-      await new Promise((r) => setTimeout(r, 2500));
-      await opened(box, "next");
-      const stop = new AbortController();
-      setTimeout(() => stop.abort(), 500);
-      const from = Date.now();
-      const stopped = await problem(box.run("next", { command: "sleep 60", signal: stop.signal, timeoutMs: 60_000 }));
-      let after = "busy";
-      while (after === "busy") after = await problem(sh("next", "true"));
-      return { stopped, after, soon: Date.now() - from < 5000 };`);
-    expect(said).toStrictEqual({ after: "none", soon: true, stopped: 20 });
-  }, 60_000);
 
   it("take one command at a time", () => {
     const said = inLink(`await opened(box, "one");
@@ -650,13 +723,18 @@ for (let n = 0; n < 60; n += 1) {
   }, 60_000);
 
   it("can't be taken for one another", () => {
+    // Just started, or it would put its own socket back in the middle.
+    inLink(`await renewed(); return "";`, FIRST);
     // As the box's own program would, were it taken over.
     must(
       compose(
         "exec -T code-1 ln -sf /boxes/code/2/box.sock /link/box.sock".split(" ")
       )
     );
-    const said = inLink(`return await problem(box.open("mistaken", 1000));`);
+    const said = inLink(
+      `return await problem(box.open("mistaken", 1000));`,
+      FIRST
+    );
     must(compose(["restart", "code-1"]));
     expect(said).toBe("broken");
   }, 60_000);
@@ -785,4 +863,37 @@ EOF`;
       server.close();
     }
   }, 180_000);
+
+  it("leave nothing of a file whose sender stopped in the middle", async () => {
+    await expect(waited("slow")).resolves.toStrictEqual({
+      left: "",
+      soon: true,
+    });
+  }, 120_000);
+
+  it("come back when who opened them is gone or gave up", async () => {
+    await expect(waited("gone")).resolves.toBe("SIGKILL");
+  }, 120_000);
+
+  it("come back empty, for one environment at a time", async () => {
+    await expect(waited("empty")).resolves.toStrictEqual({
+      again: "taken",
+      late: "not-open",
+      left: "/dev/shm:\n\n/tmp:\n\n/work:\n",
+      reading: "not-open",
+      stranger: "not-open",
+    });
+  }, 120_000);
+
+  it("come back soon however often they are used", async () => {
+    await expect(waited("again")).resolves.toBeLessThan(13_000);
+  }, 120_000);
+
+  it("end by themselves when their time is over, and when nobody waits", async () => {
+    await expect(waited("short")).resolves.toStrictEqual({
+      after: "none",
+      soon: true,
+      stopped: 20,
+    });
+  }, 120_000);
 });

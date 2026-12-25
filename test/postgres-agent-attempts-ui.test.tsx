@@ -30,11 +30,16 @@ const { ReplyRows } = await import('../src/renderer/src/components/ReplyRows')
 
 const reply = (id: string, status: AgentReplyView['status'], more: Partial<AgentReplyView> = {}): AgentReplyView =>
   ({ id, status, requestId: 'm1', agentId: 'a1', conversationId: 'dm', createdAt: 1, ...more })
+const choice = (id: string, more: Partial<AgentReplyView> = {}): AgentReplyView => reply(id, 'failed', { picked: 'choosing', reason: 'interrupted', requestId: `m-${id}`, ...more })
 const click = (button: Element): Promise<void> => act(async () => void button.dispatchEvent(new window.Event('click', { bubbles: true })))
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === L(label))
 const retry = () => button('ui.conversation.tryAgain')
 const resume = () => button('ui.conversation.continue')
 const confirm = () => document.querySelector<HTMLButtonElement>('[role=dialog] .btn--primary')!
+// The first of the lines over the field.
+const dismiss = async (): Promise<void> => {
+  await click(document.querySelector(`button[aria-label="${L('ui.postgresAgents.dismiss')}"]`)!)
+}
 const news = (...replies: AgentReplyView[]): Promise<void> => act(async () => agentNews({ type: 'agent_replies', conversationId: 'dm', replies }))
 const type = (text: string): Promise<void> => act(async () => {
   const field = document.querySelector('textarea')!
@@ -138,6 +143,34 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     await news(reading, reply('r2', 'cancelled', { requestId: 'm3' }))
     expect(retry()).toBeDefined()
     expect(attempt).not.toHaveBeenCalled()
+  })
+
+  it('keeps a choice dismissed whatever becomes of the agents left to choose', async () => {
+    const nobody = { attemptUnavailable: true as const }
+    await open([choice('r1')])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))
+    await dismiss()
+    expect(document.querySelector('.agent-status__line')).toBeNull()
+    // The last agent leaves the channel: the same reply, in other words.
+    await news(choice('r1', nobody))
+    expect(document.querySelector('.agent-status__line')).toBeNull()
+    // The next one is another.
+    await news(choice('r2', nobody), choice('r1', nobody))
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.mentionOne'))
+    await dismiss()
+    await news(choice('r2'), choice('r1'))
+    expect(document.querySelector('.agent-status__line')).toBeNull()
+  })
+
+  it('dismisses one of the agents a message called, and keeps the other', async () => {
+    const [first, second] = [reply('r1', 'failed', { reason: 'timeout' }), reply('r2', 'failed', { agentId: 'a2', reason: 'empty' })]
+    await open([first, second])
+    await dismiss()
+    await news(first, second)
+    expect([...document.querySelectorAll('.agent-status__line [role=status]')].map((e) => e.textContent)).toStrictEqual([L('ui.postgresAgents.failEmpty', { name: 'Help' })])
+    await dismiss()
+    await news(first, second)
+    expect(document.querySelector('.agent-status__line')).toBeNull()
   })
 
   it('continues only a truncated answer, without a direction and with the same sharing notice', async () => {

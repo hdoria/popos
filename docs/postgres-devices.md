@@ -22,6 +22,8 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
   whether the device exists.
 - A person removed from the installation has no devices to list or to disconnect.
 - A person may disconnect the device they are on. The page asks for confirmation first.
+- A disconnected device leaves the page's list at once, even if the read that follows is lost. When the answer to the
+  removal itself is lost, the page reads the list again: only the server knows whether the device is out.
 
 ## What disconnecting does
 
@@ -95,6 +97,8 @@ folder isn't changed: it gets the cookie's new name, and goes on in every browse
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
 - `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
 - `test/postgres-devices-ui.test.tsx`: the card on the people page.
+- `test/people-cards-retry-ui.test.tsx` and `test/leve-devices-retry-ui.test.tsx`: the list when an answer is lost, on the
+  people page and in the Leve.
 - `test/folder-key.test.ts`: the change of key, with a browser's cookies and without a database.
   `test/postgres-folder-key.test.ts` checks the database's side on PostgreSQL, and `test/postgres-web-server.test.ts`
   moves a whole server.

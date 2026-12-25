@@ -4764,7 +4764,7 @@ const api: Handlers = {
     return { on: push.on }
   },
   removeDevice: ({ id }, ctx) => {
-    if (!db.removePersonKey(ctx.person.id, id)) throw new Error(L('core.index.thatDeviceWasAlreadyDisconnected'))
+    if (!db.removePersonKey(ctx.person.id, id)) throw new Error(L('shared.devices.alreadyDisconnected'))
     toMain({ type: 'person-changed', id: ctx.person.id })
     emitPeople()
     setTimeout(() => hub.closeDevice(id), 200)

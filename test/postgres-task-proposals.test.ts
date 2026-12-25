@@ -14,11 +14,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
+import type { PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { Transport } from "../src/core/postgres/openai-responses";
+import {
+  forgetWordsAskedIn,
+  forgetWordsOf,
+} from "../src/core/postgres/proposal-words";
 import { TASK_LIMITS } from "../src/core/postgres/tasks";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
@@ -27,7 +32,11 @@ import { serveTeamHistory } from "../src/server/postgres-team-history";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
-import { momentOf } from "../src/shared/tool-approvals";
+import {
+  momentOf,
+  PROPOSAL_STATUSES,
+  TOOL_NAMES,
+} from "../src/shared/tool-approvals";
 import type { ToolProposalView } from "../src/shared/tool-approvals";
 import {
   MAX_AGENT_ROUTINES,
@@ -112,6 +121,12 @@ const ROUTINE = {
   times: ["17:30", "09:00"],
   weekdays: [5, 1],
 };
+
+// What an approval makes in the installation, but for the wiki (postgres-wiki-proposals.test.ts).
+const MADE_HERE = ["create_channel", "create_routine", "create_task"] as const;
+// The rows of everyEnd once the first four lost their words: all else of them stays, and all of the others.
+const emptied = (rows: object[]): object[] =>
+  rows.map((row, at) => (at < 4 ? { ...row, args: {} } : row));
 
 // Another one in the same answer.
 const SECOND = {
@@ -317,13 +332,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       return rows[0]?.status;
     };
-    const wordsOf = async (id: string): Promise<unknown> => {
-      const { rows } = await sql.query<{ args: object }>(
-        "SELECT args FROM tool_approvals WHERE id = $1",
-        [id]
-      );
-      return rows[0]?.args;
-    };
     // The message that asked for it.
     const requestOf = async (id: string): Promise<string | undefined> => {
       const { rows } = await sql.query<{ id: string }>(
@@ -331,6 +339,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [id]
       );
       return rows[0]?.id;
+    };
+    const rowsOf = async (
+      ids: string[]
+    ): Promise<{ args: object; status: string }[]> => {
+      const { rows } = await sql.query<{ args: object; status: string }>(
+        "SELECT * FROM tool_approvals WHERE id = ANY($1) ORDER BY array_position($1, id)",
+        [ids]
+      );
+      return rows;
     };
     const said = async (conversationId: string): Promise<string> => {
       const { rows } = await sql.query<{ text: string }>(
@@ -343,6 +360,82 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("UPDATE member_permissions SET permissions = $1", [
         [...permissions],
       ]);
+    };
+
+    // One proposal of this tool for each way it ends without being made: refused, past its time, once they lost the
+    // agent, and turned down by the rule of the screen that makes the same. Then one that was made, and two of another
+    // agent's: refused, and still waiting.
+    const everyEnd = async (tool: (typeof MADE_HERE)[number]) => {
+      const day = new Date(Date.now() + 86_400_000).toLocaleDateString("sv-SE");
+      const args = {
+        create_channel: {
+          name: `supplier-${(serial += 1)}`,
+          topic: "Prices and dates",
+        },
+        create_routine: {
+          ...ROUTINE,
+          date: day,
+          times: ["09:00"],
+          weekdays: null,
+        },
+        create_task: TASK,
+      };
+      const turnedDown = {
+        // The one approved before took its name.
+        create_channel: "SELECT 1 WHERE $1 <> ''",
+        // Its day went by while the card waited.
+        create_routine: `UPDATE tool_approvals SET args = jsonb_set(args, '{schedule,date}', '"2020-01-15"') WHERE id = $1`,
+        // The board is full.
+        create_task: `INSERT INTO tasks (id, owner, title, position, created_at)
+          SELECT 'full-' || n, t.requested_by, 'Busy', n, 1 FROM tool_approvals t, generate_series(1, ${TASK_LIMITS.perPerson}) n WHERE t.id = $1`,
+      };
+      const s = await server(args[tool], tool);
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { agent, dm } = await desk(boss, page);
+      const { dm: other } = await desk(boss, page);
+      const ask = async (conversationId = dm): Promise<string> => {
+        const card = await s.say(page, conversationId, "note a to-do");
+        if (card?.tool !== tool) {
+          throw new Error("It was not proposed");
+        }
+        return card.id;
+      };
+      const refused = await ask();
+      await decide(page, refused, "refused");
+      const expired = await ask();
+      await sql.query(
+        "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
+        [expired]
+      );
+      await decide(page, expired);
+      const revoked = await ask();
+      await permit(["post", "talk_to_agents"]);
+      await decide(page, revoked);
+      await permit(MEMBER_DEFAULTS);
+      const done = await ask();
+      await decide(page, done);
+      const failed = await ask();
+      await sql.query(turnedDown[tool], [failed]);
+      await decide(page, failed);
+      const others = await ask(other);
+      await decide(page, others, "refused");
+      const waiting = await ask(other);
+      const ids = [refused, expired, revoked, failed, done, others, waiting];
+      const rows = await rowsOf(ids);
+      expect(rows.map((r) => r.status)).toStrictEqual([
+        "refused",
+        "expired",
+        "revoked",
+        "failed",
+        "done",
+        "refused",
+        "pending",
+      ]);
+      expect(rows.map((r) => Object.keys(r.args).length > 0)).toStrictEqual(
+        ids.map(() => true)
+      );
+      return { agent, boss, dm, ids, page, s };
     };
 
     beforeAll(async () => {
@@ -479,57 +572,115 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 90_000);
 
-    it("loses its words once nobody took it, with the message that asked for it or with the agent", async () => {
+    it.each(MADE_HERE)(
+      "%s: loses the words of one never made with the message that asked for it, however it ended",
+      async (tool) => {
+        const { dm, ids, page, s } = await everyEnd(tool);
+        const before = await rowsOf(ids);
+        const [refused = "", expired = "", revoked = "", failed = ""] = ids;
+        const done = ids[4] ?? "";
+        for (const id of [done, refused, expired, revoked, failed]) {
+          const requestId = await requestOf(id);
+          const since = page.events().length;
+          await page.call("deleteMessage", { messageId: requestId });
+          if (id !== done) {
+            await waitFor("the news that takes its card away", () =>
+              withoutCard(page, since, requestId)
+            );
+          }
+        }
+        await expect(rowsOf(ids)).resolves.toStrictEqual(emptied(before));
+
+        // Nobody sees their cards any more. A page that still had one open hears that it is over, not what it said.
+        const shown = await page.call<AgentReplyView[]>("agentReplies", {
+          conversationId: dm,
+        });
+        expect(shown.flatMap((r) => r.proposal?.id ?? [])).toStrictEqual([
+          done,
+        ]);
+        for (const id of [refused, expired, revoked, failed]) {
+          await expect(decide(page, id)).resolves.toBe(
+            L("core.toolApprovals.decided")
+          );
+        }
+        // The agent is told of the one that was made and of nothing else.
+        await s.say(page, dm, "and?");
+        const { instructions = "" } = s.asked.at(-1) ?? {};
+        expect(instructions.match(/: they approved it/gu)).toHaveLength(1);
+        expect(instructions).not.toMatch(
+          /undefined|they refused it|it expired|it ended because/u
+        );
+
+        // The one still waiting, asked by another message, can still be decided.
+        await expect(decide(page, ids.at(-1) ?? "")).resolves.toBe("ok");
+      },
+      90_000
+    );
+
+    it.each(MADE_HERE)(
+      "%s: loses the words of one never made with the agent, however it ended, and keeps another agent's",
+      async (tool) => {
+        const { agent, boss, ids } = await everyEnd(tool);
+        const before = await rowsOf(ids);
+        await boss.call("archiveAgent", { archived: true, id: agent.id });
+        await expect(rowsOf(ids)).resolves.toStrictEqual(before);
+        await boss.call("deleteAgent", { id: agent.id });
+        await expect(rowsOf(ids)).resolves.toStrictEqual(emptied(before));
+      },
+      90_000
+    );
+
+    it("takes no words of one that waits or was made, nor of a call to a service, however it ended", async () => {
       const s = await server();
       const boss = await s.page(owner);
       const page = await s.page(member);
       const { agent, dm } = await desk(boss, page);
-      const three = async () => {
-        const refused = proposed(await s.say(page, dm, "note a to-do")).id;
-        await decide(page, refused, "refused");
-        const late = proposed(await s.say(page, dm, "note a to-do")).id;
-        await sql.query(
-          "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
-          [late]
-        );
-        await decide(page, late);
-        const done = proposed(await s.say(page, dm, "note a to-do")).id;
-        await decide(page, done);
-        return { done, late, refused };
+      const { id } = proposed(await s.say(page, dm, "note a to-do"));
+      const requestId = (await requestOf(id)) ?? "";
+      const ways = {
+        agent: async (c: PoolClient) => {
+          await forgetWordsOf(c, [agent.id]);
+        },
+        message: async (c: PoolClient) => {
+          await forgetWordsAskedIn(c, requestId);
+        },
       };
-      const { due, notes, title } = TASK;
-      const kept = { byAgent: true, due, notes, title };
-
-      const first = await three();
-      for (const id of [first.done, first.refused, first.late]) {
-        const requestId = await requestOf(id);
-        const since = page.events().length;
-        await page.call("deleteMessage", { messageId: requestId });
-        await expect(wordsOf(id)).resolves.toStrictEqual(
-          id === first.done ? kept : {}
-        );
-        if (id !== first.done) {
-          await waitFor("the news that takes its card away", () =>
-            withoutCard(page, since, requestId)
-          );
+      const lost: string[] = [];
+      const c = await sql.connect();
+      try {
+        for (const [way, forget] of Object.entries(ways)) {
+          for (const tool of [...TOOL_NAMES, "service_propose"]) {
+            for (const end of PROPOSAL_STATUSES) {
+              await c.query("BEGIN");
+              await c.query(
+                `UPDATE tool_approvals SET tool = $2, status = $3::text, args = '{"words": "Call the supplier"}',
+                        decided_at = CASE WHEN $3::text = 'pending' THEN NULL ELSE 1 END WHERE id = $1`,
+                [id, tool, end]
+              );
+              await forget(c);
+              const { rowCount } = await c.query(
+                "SELECT 1 FROM tool_approvals WHERE id = $1 AND args = '{}'",
+                [id]
+              );
+              await c.query("ROLLBACK");
+              if (rowCount === 1) {
+                lost.push(`${way}: ${tool} ${end}`);
+              }
+            }
+          }
         }
+      } finally {
+        c.release();
       }
-      await expect(status(first.refused)).resolves.toBe("refused");
-      await expect(status(first.late)).resolves.toBe("expired");
-      // A page that still had the card open hears that it is over, not what it no longer says.
-      await expect(decide(page, first.late)).resolves.toBe(
-        L("core.toolApprovals.decided")
+      const never = ["refused", "expired", "revoked", "failed", "changed"];
+      const here = [...MADE_HERE, "create_wiki_page", "edit_wiki_page"];
+      expect(lost.toSorted()).toStrictEqual(
+        ["agent", "message"]
+          .flatMap((way) =>
+            here.flatMap((tool) => never.map((end) => `${way}: ${tool} ${end}`))
+          )
+          .toSorted()
       );
-
-      const next = await three();
-      await expect(wordsOf(next.refused)).resolves.toStrictEqual(kept);
-      await boss.call("archiveAgent", { archived: true, id: agent.id });
-      await expect(wordsOf(next.refused)).resolves.toStrictEqual(kept);
-      await boss.call("deleteAgent", { id: agent.id });
-      await expect(wordsOf(next.refused)).resolves.toStrictEqual({});
-      await expect(wordsOf(next.late)).resolves.toStrictEqual({});
-      await expect(wordsOf(next.done)).resolves.toStrictEqual(kept);
-      await expect(page.call("tasks")).resolves.toHaveLength(2);
     }, 90_000);
 
     it("keeps the words they changed on the card, tells the agent only that they changed, and nobody else what they say", async () => {

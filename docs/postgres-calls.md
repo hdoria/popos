@@ -2,7 +2,7 @@
 
 Uma reunião de áudio ou vídeo acontece dentro de uma conversa, e quem lê a conversa pode entrar. Só há uma por conversa.
 
-O botão de reunião só aparece quando o servidor recebe [as variáveis de reunião](server.md#calls). A instalação do LiveKit e do serviço de voz ainda não vem com o PopOS.
+O botão de reunião só aparece quando o servidor recebe [as variáveis de reunião](server.md#calls). O comando [`calls-host`](calls-host.md) instala o LiveKit e o serviço de voz.
 
 As regras ficam em `src/core/postgres/calls.ts`, e `src/server/postgres-calls.ts` as liga às páginas. A porta da mídia é `src/server/call-door.ts`, e o serviço de voz é chamado por `src/server/voice-service.ts`. O [ADR 0015](adr/0015-porta-da-reuniao.md) explica por que é assim.
 
@@ -33,7 +33,7 @@ Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enq
 - **Ser chamado.** A janela "está ligando para você" aparece sobre qualquer tela do PopOS, com som. Com a página fora de vista, aparece também o aviso do sistema, se a pessoa o permitiu. Quem atende entra com o microfone ligado e a câmera desligada, seja qual for a última escolha. Com o PopOS fechado, ninguém é avisado na hora: fica a chamada perdida.
 - **Entrar no canal.** Um cartão no topo da conversa diz que há uma reunião e quem está nela.
 - **Durante.** A reunião fica sobre a página, com as mensagens embaixo, e continua quando a pessoa vai para outra tela. Dá para ampliar. Vale também com a primeira configuração aberta: os controles ficam sobre ela, e a janela de quem liga aparece.
-- **Quem não é ouvido.** Quem está na reunião e ainda não chegou à mídia aparece como **Conectando…** e, depois de 10 segundos, como **Sem conexão**. Quem está com o microfone ligado, mas de quem não chega nada há uns 6 segundos, aparece como **Sem som**. Um microfone ligado manda alguma coisa mesmo em silêncio, então quem só está calado não recebe esse aviso. Quando a conexão da própria página para, nem os sinais dela chegam, e a página não diz isso de ninguém. O aviso **Reconectando…** só aparece quando o cliente do LiveKit percebe a queda: de 16 a 18 segundos no Chromium, e mais de 20 no Firefox, nos testes com o LiveKit congelado.
+- **Quem não é ouvido.** Quem está na reunião e ainda não chegou à mídia aparece como **Conectando…** e, depois de 10 segundos, como **Sem conexão**. Quem está com o microfone ligado, mas de quem não chega nada há uns 6 segundos, aparece como **Sem som**. Um microfone ligado manda alguma coisa mesmo em silêncio, então quem só está calado não recebe esse aviso. Quando a conexão da própria página para, nem os sinais dela chegam, e a página não diz isso de ninguém, nem de quem entra ou liga o microfone nesse meio-tempo. O aviso **Reconectando…** só aparece quando o cliente do LiveKit percebe a queda: de 16 a 18 segundos no Chromium, e mais de 20 no Firefox, nos testes com o LiveKit congelado.
 - **Desligar o microfone.** Ninguém mais ouve a pessoa na hora, mas o aparelho continua mostrando o microfone em uso até ela sair, e a página diz isso na primeira vez. Soltá-lo cortaria as primeiras palavras de cada vez que ela volta a falar e faria um fone sem fio mudar de som. A câmera desligada é solta.
 - **Aparelho que para sozinho.** Se o microfone ou a câmera é desconectado, ou perde a permissão, o LiveKit tenta outro. Sem outro, a página o desliga e diz o motivo.
 - **Quem fala, entra e sai.** Quem fala tem um contorno e um ícone de som. O leitor de tela ouve quem entrou e quem saiu.

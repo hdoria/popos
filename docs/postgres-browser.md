@@ -35,7 +35,7 @@ A pessoa também precisa poder chamar o agente na conversa direta com ele. Quem 
 | O agente, trabalhando para uma pessoa | Essa pessoa assiste e pode assumir. As outras veem só que está ocupado |
 | A pessoa | Só ela vê e mexe. O agente espera |
 
-Cada troca aumenta o número do **turno**. Um pedido de um turno que passou é recusado.
+Cada troca aumenta o número do **turno**. Um pedido de um turno que passou é recusado. Ficar livre também é uma troca, mesmo quando o tempo acaba sem ninguém avisar: só quem recebe da mão do outro fica com o turno logo depois.
 
 O tempo de cada um acaba sozinho:
 
@@ -48,9 +48,13 @@ O servidor confere tudo de novo antes de cada passo do agente, cada tecla da pes
 
 Quem perde o direito de usar perde também o turno, na mesma transação. Ganhar o direito de volta não devolve o navegador: é preciso começar ou assumir de novo.
 
-A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele fica com ninguém.
+A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele passa pelo agente e fica com ninguém: o turno sobe dois, e quem vier depois recebe a página aberta de novo.
 
 `sweep` libera o que passou do tempo e diz quais navegadores abertos não são mais de ninguém, cada um com o turno conferido. Quem chama fecha só o navegador que ainda está naquele turno ou antes dele. `start` libera todos e serve para quando o servidor liga. Nenhum dos dois é chamado ainda.
+
+Quando uma mudança confirmada deixa sem ninguém um navegador que alguém tinha, ou remove uma sessão, o banco avisa no canal `browsers_freed` (`LISTEN`). Quem roda os navegadores escuta e chama `sweep` na hora, além de chamar de tempos em tempos, porque um aviso se perde quando a conexão cai.
+
+**Aprovar um envio também exige conferir de novo.** O sim pode chegar minutos depois do pedido. O servidor chama `inTurn` para o turno do agente logo antes de soltar o envio, e não só quando o agente o pediu.
 
 Uma [cópia restaurada](postgres-restore.md#agents-browsers) traz as sessões sem ninguém na lista.
 

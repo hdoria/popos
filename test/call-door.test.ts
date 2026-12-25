@@ -432,6 +432,26 @@ describe("the door to a call", () => {
     await expect(door.putOut(CALL, "ana")).rejects.toThrow("answered 404");
   }, 15_000);
 
+  // LiveKit would take one made in the same second as the cut, or after it.
+  it("never uses a credential that was being made when they were put out", async () => {
+    const gate = new Gate();
+    voice.slow = gate.passed();
+    const one = connect();
+    await waitFor("the credential to be asked for", () =>
+      voice.asked.some((asked) => asked.path.endsWith("/tokens"))
+    );
+    await door.putOut(CALL, "ana");
+    gate.open();
+    voice.slow = undefined;
+    await waitFor("the cut", () => one.got.closed);
+    // Whatever would still reach LiveKit for them has by then.
+    await expect(
+      answered(connect(RTC, { cookie: "tucano=bia-laptop" }))
+    ).resolves.toBe(101);
+    expect(reached).toHaveLength(1);
+    expect(one.got.status).toBe(0);
+  });
+
   it("gives up reaching LiveKit for someone cut meanwhile", async () => {
     livekitSays = "nothing";
     const one = connect();
@@ -517,7 +537,10 @@ describe("the door to a call", () => {
     voice.rooms.set(CALL, new Set(["u:ana"]));
     voice.deaf = true;
     const began = Date.now();
-    await expect(door.putOut(CALL, "ana")).rejects.toThrow("unexpected answer");
+    // The time can also run out in the middle of a try, which then says so.
+    await expect(door.putOut(CALL, "ana")).rejects.toThrow(
+      /unexpected answer|aborted due to timeout/u
+    );
     expect(Date.now() - began).toBeLessThan(8000);
     // Nobody is there to take out: that is out.
     await door.putOut(CALL, "bia");

@@ -55,10 +55,11 @@ const PROPOSE: Call = [
 ];
 const run = (script: string): Call => ["run_code", { script }];
 const TASK: Call = ["create_task", { title: "Call the shop" }];
+const open = (url: string): Call => ["web_read", { url }];
 
 const FILE = { format: "docx", message: "Here it is", name: "Prices" };
 
-const roundWith = (calls: Call[], room = 12): Round | undefined =>
+const roundWith = (calls: Call[], room = 12, web = false): Round | undefined =>
   roundOf(
     calls.map(([name, args]) => ({
       arguments: typeof args === "string" ? args : JSON.stringify(args),
@@ -71,11 +72,12 @@ const roundWith = (calls: Call[], room = 12): Round | undefined =>
       runs: true,
       services: SERVICE_TOOL_NAMES,
       tools: OFFERED,
+      web,
     }
   );
 
-const asked = (calls: Call[], room?: number): Round => {
-  const round = roundWith(calls, room);
+const asked = (calls: Call[], room?: number, web?: boolean): Round => {
+  const round = roundWith(calls, room, web);
   if (round === undefined) {
     throw new Error("nothing goes on");
   }
@@ -212,9 +214,47 @@ describe("the calls of one answer", () => {
         runs: false,
         services: [],
         tools: OFFERED.filter((t) => t !== RUN_SPEC),
+        web: false,
       }
     );
     expect(round && became(round)).toStrictEqual(["not_available", "made"]);
+  });
+
+  it("read the web alone: with no other source next to it, whichever comes first", () => {
+    const plans = open("https://example.com/plans");
+    expect(
+      became(
+        asked(
+          [
+            plans,
+            wiki("a"),
+            open("https://example.com/prices"),
+            service("Mail"),
+            run("ls /work"),
+            plans,
+          ],
+          12,
+          true
+        )
+      )
+    ).toStrictEqual([
+      "made",
+      "one_source_per_answer",
+      "made",
+      "one_source_per_answer",
+      "one_source_per_answer",
+      "same",
+    ]);
+    expect(became(asked([wiki("a"), plans, TASK], 12, true))).toStrictEqual([
+      "made",
+      "one_source_per_answer",
+      "not_with_lookups",
+    ]);
+    // Nobody offered it: there is no such tool.
+    expect(became(asked([plans]))).toStrictEqual(["not_available"]);
+    expect(became(asked([open("")], 12, true))).toStrictEqual([
+      "not_available",
+    ]);
   });
 
   it("look up notes or earlier threads only alone", () => {
@@ -331,6 +371,7 @@ describe("the calls of one answer", () => {
           runs: false,
           services: ["service_read"],
           tools: [SERVICE_TOOLS.service_read],
+          web: false,
         }
       );
       expect(round).toBeUndefined();

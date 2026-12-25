@@ -1,0 +1,82 @@
+// Who may open and how long a line may keep bytes that do not leave
+// (src/server/opening-room.ts): each rule on its own, and the numbers the
+// server runs with.
+import { describe, expect, it } from "vitest";
+
+import { mayOpen, OPENING_ROOM, stallFor } from "../src/server/opening-room";
+import type { Room } from "../src/server/opening-room";
+
+const MB = 1024 * 1024;
+
+// Half the soft ceiling is 100, and a person's share of it 50.
+const room: Room = {
+  hardBytes: 400,
+  shares: 4,
+  softBytes: 200,
+  stallHeldMs: 20,
+  stallMs: 90,
+};
+
+describe(mayOpen, () => {
+  it("lets everyone open below half the soft ceiling, whatever they have unsent", () => {
+    expect(mayOpen(0, 0, room)).toBeTruthy();
+    expect(mayOpen(99, 99, room)).toBeTruthy();
+  });
+
+  it("makes a person over their share wait from half the soft ceiling, and nobody else", () => {
+    expect(mayOpen(100, 50, room)).toBeFalsy();
+    expect(mayOpen(100, 49, room)).toBeTruthy();
+    expect(mayOpen(199, 0, room)).toBeTruthy();
+  });
+
+  it("lets only someone with nothing unsent open above the soft ceiling", () => {
+    expect(mayOpen(200, 1, room)).toBeFalsy();
+    expect(mayOpen(200, 0, room)).toBeTruthy();
+    expect(mayOpen(399, 0, room)).toBeTruthy();
+  });
+
+  it("lets nobody open at the hard limit", () => {
+    expect(mayOpen(400, 0, room)).toBeFalsy();
+    expect(mayOpen(4000, 0, room)).toBeFalsy();
+  });
+
+  it("runs with a soft ceiling of 128 MB, eight shares and a hard limit of 256 MB", () => {
+    expect(OPENING_ROOM).toStrictEqual({
+      hardBytes: 256 * MB,
+      shares: 8,
+      softBytes: 128 * MB,
+      stallHeldMs: 20_000,
+      stallMs: 90_000,
+    });
+    // Told nothing, it goes by those: a share is 16 MB, from 64 MB on.
+    expect(mayOpen(64 * MB - 1, 16 * MB)).toBeTruthy();
+    expect(mayOpen(64 * MB, 16 * MB)).toBeFalsy();
+    expect(mayOpen(64 * MB, 16 * MB - 1)).toBeTruthy();
+    expect(mayOpen(128 * MB, 1)).toBeFalsy();
+    expect(mayOpen(256 * MB - 1, 0)).toBeTruthy();
+    expect(mayOpen(256 * MB, 0)).toBeFalsy();
+  });
+});
+
+describe(stallFor, () => {
+  it("gives a line the long time while nothing of its person's is held back", () => {
+    expect(stallFor(0, 0, false, room)).toBe(90);
+    // An opening of theirs waits, but only for its turn.
+    expect(stallFor(99, 99, true, room)).toBe(90);
+    // Over their share, with no opening waiting on it.
+    expect(stallFor(150, 60, false, room)).toBe(90);
+  });
+
+  it("gives it the short time once its person's next opening is held back", () => {
+    expect(stallFor(150, 60, true, room)).toBe(20);
+  });
+
+  it("gives every line the short time above the soft ceiling", () => {
+    expect(stallFor(200, 0, false, room)).toBe(20);
+  });
+
+  it("runs with 90 s, and 20 s for a line that is held back", () => {
+    expect(stallFor(0, 0, false)).toBe(90_000);
+    expect(stallFor(128 * MB, 0, false)).toBe(20_000);
+  });
+});

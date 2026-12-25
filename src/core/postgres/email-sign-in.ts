@@ -26,7 +26,9 @@ import {
   missedCode,
   pendingOf,
   spendCode,
+  takesCodeAgain,
   writeCode,
+  writeProof,
 } from "./email-codes";
 import type { CodeRow, Wrong } from "./email-codes";
 import { signInLimited } from "./email-limits";
@@ -44,6 +46,8 @@ const JOIN_MS = 30 * 60_000;
 const FLOW = /^[\w-]{43}$/u;
 
 const newSecret = (): string => randomBytes(32).toString("base64url");
+const secretIn = (flow: unknown): string =>
+  typeof flow === "string" ? flow : "";
 
 export type Asked =
   | ({ flow: string; status: "sent" } & PendingEmail)
@@ -56,7 +60,7 @@ type Again = { key: string; status: "in" } | { status: "gone" };
 export type Used =
   | Again
   // The address is proved and an invite waits for it. `flow`: the secret that
-  // holds the proof from now on, unless the code had already been typed.
+  // holds the proof from now on, unless it is the one that came with the code.
   | { flow?: string; status: "join" }
   | Wrong;
 
@@ -191,8 +195,14 @@ export class EmailSignIn {
   // gives the same one. Without the request's secret nobody can tell it, and
   // that is kept nowhere here.
   private keyFor(flow: unknown, [kind, said]: Yes): string {
-    const secret = typeof flow === "string" ? flow : "";
-    return `p_${this.secrets.mark("key", kind, secret, said)}`;
+    return `p_${this.secrets.mark("key", kind, secretIn(flow), said)}`;
+  }
+
+  // The secret of a proved address, which comes from the code that proved it the
+  // same way. From there on no code is asked for, so whoever planted the
+  // request's own secret in this browser must not be able to tell this one.
+  private proofFor(flow: unknown, code: unknown): string {
+    return this.secrets.mark("proof", secretIn(flow), typedCode(code) ?? "");
   }
 
   // The same yes again on a request that has just let someone in: a second click,
@@ -220,15 +230,33 @@ export class EmailSignIn {
     return { status: "gone" };
   }
 
-  // What this browser is waiting for, to show the right step again.
+  // The same right code again from someone new, whose name isn't said yet: the
+  // proof the first one made is still there, and only just.
+  private static async justProved(
+    c: PoolClient,
+    proof: string,
+    now: number
+  ): Promise<boolean> {
+    const row = await held(c, proof, now);
+    return (
+      row !== undefined &&
+      !isSpent(row) &&
+      isSecondClick(Number(row.proven_at), now)
+    );
+  }
+
+  // What this browser is waiting for, to show the right step again. Opened again
+  // before the answer to its code came, it asks for the code as it did while the
+  // same one still opens: no secret does without it. Once a name was accepted
+  // there is nothing left to ask for.
   async flow(flow: unknown, now = Date.now()): Promise<Flow | undefined> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
-      return row && !isSpent(row)
+      return row && (!isSpent(row) || takesCodeAgain(row, now))
         ? {
             ...pendingOf(row),
             lang: langIn(row.lang),
-            proven: row.proven_at !== null,
+            proven: row.proven_at !== null && !isSpent(row),
           }
         : undefined;
     });
@@ -259,8 +287,11 @@ export class EmailSignIn {
       if (!row) {
         return { status: "gone" };
       }
+      const proof = this.proofFor(flow, code);
       if (isSpent(row)) {
-        return await this.again(c, row, { flow, now, yes: yesByCode(code) });
+        return (await EmailSignIn.justProved(c, proof, now))
+          ? { flow: proof, status: "join" }
+          : await this.again(c, row, { flow, now, yes: yesByCode(code) });
       }
       if (row.proven_at !== null) {
         return { status: "join" };
@@ -276,15 +307,14 @@ export class EmailSignIn {
         return { key, status: "in" };
       }
       if (await mayJoin(c, row.email, now)) {
-        // From here no code is asked for, so whoever planted the old secret in
-        // this browser must not hold the new one.
-        const secret = newSecret();
-        await c.query("DELETE FROM email_outbox WHERE code_id = $1", [row.id]);
-        await c.query(
-          "UPDATE email_codes SET id = $2, proven_at = $3, expires_at = $4 WHERE id = $1",
-          [row.id, hashSecret(secret), now, now + JOIN_MS]
-        );
-        return { flow: secret, status: "join" };
+        // The request stays for a second click, as any that was used.
+        await writeProof(c, row, {
+          expiresAt: now + JOIN_MS,
+          id: hashSecret(proof),
+          now,
+        });
+        await spendCode(c, row.id, now);
+        return { flow: proof, status: "join" };
       }
       return await missedCode(c, row);
     });

@@ -55,6 +55,8 @@ const TABLET: Device = { createdAt: 1, id: "tablet", label: "Tablet" };
 
 // What the read of the devices finds.
 let list: () => Device[];
+// What comes back of taking one out.
+let take: () => void;
 const lost = (): never => {
   throw new NoAnswer("lost");
 };
@@ -62,7 +64,9 @@ const asked: string[] = [];
 type Answers = { [M in Method]?: () => Result<M> };
 const answers: Answers = {
   myDevices: () => list(),
-  removeDevice: vi.fn<() => void>(),
+  removeDevice: () => {
+    take();
+  },
   vaultLogins: () => [],
 };
 async function fakeCall<M extends Method>(
@@ -137,6 +141,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   asked.length = 0;
   list = lost;
+  take = vi.fn<() => void>();
   root = createRoot(document.querySelector("#root")!);
 });
 afterEach(async () => {
@@ -243,5 +248,35 @@ describe("my devices in the Leve", () => {
     await click(inSheet(L(AGAIN)));
     expect(sheet()).toContain("Tablet");
     expect(says(COULDNT)).toBeFalsy();
+  });
+
+  it("are read again when nobody answered whether one was taken out", async () => {
+    list = () => [HERE, PHONE, TABLET];
+    await openSheet();
+    take = lost;
+    list = lost;
+    await click(inSheet(L("ui.leve.team.sharedDevices.takeOut")));
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    // It may still be signed in: nobody said it is out.
+    expect(sheet()).toContain("Telefone antigo");
+    expect(inSheet(L("ui.leve.team.sharedDevices.takingOut"))).toBeUndefined();
+    list = () => [HERE, TABLET];
+    await seconds(1);
+    expect(sheet()).not.toContain("Telefone antigo");
+    expect(sheet()).toContain("Tablet");
+    expect(count()).toBe("2");
+  });
+
+  it("lose the one the server says is already out, though the read after is lost", async () => {
+    list = () => [HERE, PHONE, TABLET];
+    await openSheet();
+    take = () => {
+      throw new Error(L("shared.devices.alreadyDisconnected"));
+    };
+    list = lost;
+    await click(inSheet(L("ui.leve.team.sharedDevices.takeOut")));
+    expect(sheet()).not.toContain("Telefone antigo");
+    expect(sheet()).toContain("Tablet");
+    expect(count()).toBe("2");
   });
 });

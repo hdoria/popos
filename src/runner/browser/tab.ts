@@ -1,5 +1,6 @@
 // One page of the browser: its line in the DevTools connection, and the scripts
 // that run in it.
+import { deferred } from "./deferred.ts";
 import type { Devtools } from "./devtools.ts";
 import { RefusalError } from "./refusal.ts";
 import { number, record, text } from "./values.ts";
@@ -48,6 +49,28 @@ export class Tab {
       session: this.session,
       withinMs,
     });
+  }
+
+  // Until Chrome took what every page is opened with. It may never, for one that
+  // another page opened and then got busy with itself.
+  async prepared(withinMs: number): Promise<void> {
+    const { promise: late, reject } = deferred<undefined>();
+    const stop = (): void => {
+      reject(new RefusalError("turn"));
+    };
+    if (this.#over?.aborted === true) {
+      stop();
+    }
+    this.#over?.addEventListener("abort", stop);
+    const timer = setTimeout(() => {
+      reject(new RefusalError("stuck"));
+    }, withinMs);
+    try {
+      await Promise.race([late, this.page.ready]);
+    } finally {
+      clearTimeout(timer);
+      this.#over?.removeEventListener("abort", stop);
+    }
   }
 
   // Another document is in it: the world of the one before is gone.

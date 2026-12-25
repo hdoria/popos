@@ -341,19 +341,22 @@ describe('the bridge script the server sends', () => {
   it('starts over when three beats come after the first state was asked and it never did', () => {
     const server = readFileSync(join(import.meta.dirname, '..', 'src', 'server', 'index.ts'), 'utf8')
     const start = server.indexOf("    es.addEventListener('ping'")
-    const listener = server.slice(start, server.indexOf('\n    })', start) + '\n    })'.length)
+    // The beat, and the one that says the first state waits its turn.
+    const listener = server.slice(start, server.indexOf('\n    })', server.indexOf("    es.addEventListener('wait'", start)) + '\n    })'.length)
     const restart = vi.fn()
     const handlers: Record<string, () => void> = {}
     const es = { addEventListener: (name: string, fn: () => void) => (handlers[name] = fn) }
     // How many restarts after each beat.
-    const run = (loaded: boolean, firstTaken: boolean): number[] => {
+    const run = (loaded: boolean, firstTaken: boolean, beats = ['ping', 'ping', 'ping']): number[] => {
       restart.mockClear()
       new Function('es', 'startOver', `let heard = 0, loaded = ${loaded}, firstTaken = ${firstTaken}, beatsSince = 0;` + listener)(es, restart)
-      return [1, 2, 3].map(() => (handlers['ping']!(), restart.mock.calls.length))
+      return beats.map((beat) => (beat === 'wait' ? handlers.wait?.() : handlers['ping']!(), restart.mock.calls.length))
     }
     expect(run(false, true)).toEqual([0, 0, 1]) // the first two can have left before it: only the third says it was lost
     expect(run(true, true)).toEqual([0, 0, 0]) // it came
     expect(run(false, false)).toEqual([0, 0, 0]) // not asked yet
+    // In line for its turn, however long: nothing was lost. The count starts again once the turn comes.
+    expect(run(false, true, ['ping', 'ping', 'wait', 'wait', 'wait', 'wait', 'ping', 'ping', 'ping'])).toStrictEqual([0, 0, 0, 0, 0, 0, 0, 0, 1])
   })
 
   it('starts over a little later each time in a row (1 s, 2 s, 4 s… up to 30 s), so a refusing proxy is no tight loop', () => {
