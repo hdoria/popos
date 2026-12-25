@@ -11,8 +11,7 @@ import type { Pool, PoolClient } from "pg";
 import type { Ran } from "../../runner/protocol.ts";
 import { JobError } from "../../runner/wire.ts";
 import type { JobRequest } from "../../runner/wire.ts";
-import type { Done } from "../runners/line.ts";
-import type { Runners } from "../runners/runners.ts";
+import type { Done, RunnerLine } from "../runners/line.ts";
 import { refuse, shareAdministration } from "./administration";
 import { drizzleOn } from "./drizzle";
 import { runners as runnersTable } from "./schema";
@@ -32,26 +31,27 @@ export type Permit = (c: PoolClient) => Promise<boolean>;
 
 export class Computer {
   private readonly env: string;
+  // The one it was opened on: a removed runner's is never asked for again.
+  private readonly line: RunnerLine;
   private readonly permit: Permit;
   private readonly pool: Pool;
   private readonly runner: string;
-  private readonly runners: Runners;
   // The checks above, from the first step on.
   private asking: Promise<void> | undefined;
   private refused = false;
 
   constructor(o: {
     env: string;
+    line: RunnerLine;
     permit: Permit;
     pool: Pool;
     runner: string;
-    runners: Runners;
   }) {
     this.env = o.env;
+    this.line = o.line;
     this.permit = o.permit;
     this.pool = o.pool;
     this.runner = o.runner;
-    this.runners = o.runners;
   }
 
   async start(lifeMs: number): Promise<void> {
@@ -93,7 +93,7 @@ export class Computer {
 
   // With whatever is running there and every file in it.
   close(): void {
-    this.runners.line(this.runner).close(this.env);
+    this.line.close(this.env);
   }
 
   private async allowed(c: PoolClient): Promise<boolean> {
@@ -115,7 +115,7 @@ export class Computer {
       if (!(await this.allowed(c))) {
         refuse("not-allowed");
       }
-      const asked = this.runners.line(this.runner).ask(request, CODE, o);
+      const asked = this.line.ask(request, CODE, o);
       // Told by whoever waits for it below, also if the commit fails first.
       asked.catch(() => null);
       return { answer: asked };
@@ -137,9 +137,8 @@ export class Computer {
   // Until it is closed, here, by its runner or at its time.
   private async keepAsking(): Promise<void> {
     const check = still(this.pool, async (c) => await this.allowed(c));
-    const line = this.runners.line(this.runner);
     await setTimeout(WATCH_MS, undefined, { ref: false });
-    while (line.holds(this.env)) {
+    while (this.line.holds(this.env)) {
       // oxlint-disable-next-line no-await-in-loop -- one check after the other
       if (!(await check())) {
         this.refused = true;

@@ -473,10 +473,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(boxes[0]?.busy).toBeTruthy();
       });
       await computers.remove(owner, id);
+      // Asked for again, what is known of it would come back empty and stay.
+      const asked = vi.spyOn(runners, "line");
       await expect(running).resolves.not.toBe("ok");
       await expect(outcome(open.run(run("hello")))).resolves.toBe(
         "not-allowed"
       );
+      open.close();
+      expect(asked).not.toHaveBeenCalledWith(id);
+      asked.mockRestore();
       await vi.waitFor(() => {
         expect(boxes[0]?.env).toBeUndefined();
       });

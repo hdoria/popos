@@ -27,11 +27,10 @@ export class Runners {
   }
 
   // Connected ones, the one with the most room first.
-  withRoom(kind: BoxKind): string[] {
+  withRoom(kind: BoxKind): [string, RunnerLine][] {
     return [...this.lines]
       .filter(([, line]) => line.connected && line.free(kind) > 0)
-      .toSorted(([, a], [, b]) => b.free(kind) - a.free(kind))
-      .map(([id]) => id);
+      .toSorted(([, a], [, b]) => b.free(kind) - a.free(kind));
   }
 
   // Why none of them has room.

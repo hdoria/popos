@@ -18,6 +18,7 @@ import type { ComputersView, RunnerView } from "../../shared/computers";
 import { L } from "../../shared/lang";
 import { cleanName, hashSecret } from "../people-rules";
 import { isAdmin } from "../policy-people";
+import type { RunnerLine } from "../runners/line.ts";
 import type { Runners } from "../runners/runners.ts";
 import {
   audit,
@@ -283,6 +284,7 @@ export class PostgresComputers {
     });
     const computer = this.on(
       runner.id,
+      this.o.runners.line(runner.id),
       async (c) => await administrator(c, actorId)
     );
     try {
@@ -313,8 +315,12 @@ export class PostgresComputers {
   async open(who: { agentId: string; personId: string }): Promise<Computer> {
     const { runners } = this.o;
     let last = new JobError(runners.without(CODE));
-    for (const runner of runners.withRoom(CODE)) {
-      const computer = this.on(runner, async (c) => await mayCompute(c, who));
+    for (const [runner, line] of runners.withRoom(CODE)) {
+      const computer = this.on(
+        runner,
+        line,
+        async (c) => await mayCompute(c, who)
+      );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
         await computer.start(LIFE_MS);
@@ -332,10 +338,9 @@ export class PostgresComputers {
     throw last;
   }
 
-  private on(runner: string, permit: Permit): Computer {
-    const { runners } = this.o;
+  private on(runner: string, line: RunnerLine, permit: Permit): Computer {
     const env = randomUUID();
-    return new Computer({ env, permit, pool: this.pool, runner, runners });
+    return new Computer({ env, line, permit, pool: this.pool, runner });
   }
 
   private async used(
