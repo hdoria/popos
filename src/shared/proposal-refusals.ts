@@ -1,9 +1,10 @@
 // What an agent called for and the server didn't take (src/shared/tool-approvals.ts), with no database: why nothing came
 // of it, and what the person reads for it. The agent's words may call it done, so they never go out alone: the note takes
 // their place, or stands next to what it looked up. What it asks to remember goes along with its answer, which stays.
-import { FILE_TOOL } from "./agent-made-files";
+import { FILE_TOOL, fileCall } from "./agent-made-files";
 import { QUESTION_TOOL } from "./agent-questions";
-import { LOOKUP_TOOLS } from "./agent-service-tools";
+import { LOOKUP_TOOLS, serviceCall } from "./agent-service-tools";
+import type { ServiceTool } from "./agent-service-tools";
 import { L } from "./lang";
 import {
   isRoutineRefusal,
@@ -12,7 +13,7 @@ import {
 } from "./routine-refusals";
 import type { RoutineRefusal } from "./routine-refusals";
 import { proposalOf, TOOL_NAMES } from "./tool-approvals";
-import type { ToolCall, ToolName } from "./tool-approvals";
+import type { FunctionTool, ToolCall, ToolName } from "./tool-approvals";
 import {
   isWikiRefusal,
   wikiRefusal,
@@ -66,6 +67,36 @@ const onlyPage = (refusal: ProposalRefusal): boolean =>
   missesPage(refusal) &&
   refusal.called.every((name) => name === "remember" || writesWiki(name));
 
+// Only a file, or an action in a service: neither is for proposalOf to read.
+const goesAlone = (calls: readonly ToolCall[]): boolean =>
+  calls.length === 1 &&
+  calls.every(({ name }) => MAKES.has(name) && !PROPOSES.has(name));
+
+// Why an action in a service or a file, called for alone, comes to nothing before anyone makes it. Whether the service
+// takes an action that can be read, only its own check tells (connector-use.ts). A file isn't offered when time is short,
+// which is no reason to give.
+export function unreadAlone(
+  call: ToolCall,
+  o: { services: readonly ServiceTool[]; tools: readonly FunctionTool[] }
+): "unavailable" | "unclear" | undefined {
+  if (call.name === "service_propose") {
+    if (!o.services.includes(call.name)) {
+      return "unavailable";
+    }
+    return serviceCall([call], o.services) ? undefined : "unclear";
+  }
+  return call.name === FILE_TOOL &&
+    o.tools.some((t) => t.name === FILE_TOOL) &&
+    fileCall([call]) === undefined
+    ? "unclear"
+    : undefined;
+}
+
+// An action in a service that came back by itself, and not for what came with it.
+export const actionBack = (refusal: ProposalRefusal | undefined): boolean =>
+  refusal?.called.includes("service_propose") === true &&
+  refusal.why !== "together";
+
 // Why nothing came of what this answer called for, or nothing when it proposes, or never tried to.
 export function proposalRefusal(
   {
@@ -85,6 +116,8 @@ export function proposalRefusal(
     dm: boolean;
     looked: boolean;
     offered: readonly ToolName[];
+    services: readonly ServiceTool[];
+    tools: readonly FunctionTool[];
     wiki: boolean;
   },
   now = Date.now()
@@ -102,14 +135,12 @@ export function proposalRefusal(
       ? { called, why: "unavailable" }
       : undefined;
   }
-  // A file or an action in a service is made when it comes alone, or ends the answer. Next to another call, never.
-  const alone =
-    calls.length === 1 && !called.some((name) => PROPOSES.has(name));
-  if (
-    called.length === 0 ||
-    alone ||
-    proposalOf(calls, o.offered, now) !== undefined
-  ) {
+  // A file or an action in a service is made when it comes alone and can be read. Next to another call, never.
+  if (goesAlone(calls)) {
+    const [unread] = calls.map((call) => unreadAlone(call, o));
+    return unread && { called, why: unread };
+  }
+  if (called.length === 0 || proposalOf(calls, o.offered, now) !== undefined) {
     return undefined;
   }
   // Alone, one of them could have been made.

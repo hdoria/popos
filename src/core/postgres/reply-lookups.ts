@@ -11,6 +11,7 @@ import type {
   ServiceTool,
 } from "../../shared/agent-service-tools";
 import type { ProposalRefusal } from "../../shared/proposal-refusals";
+import { unreadAlone } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
@@ -104,9 +105,10 @@ function sourceOf(ask: Ask): string | undefined {
 
 // What the server may do with the calls of one answer, or nothing: a single
 // call that looks nothing up is a proposal, a question or a mistake. A single
-// lookup that makes no sense is told why, as it is next to another. An answer
-// has one source (docs/adr/0011), and nothing here knows the results yet, so
-// the first lookup of the round says which.
+// lookup that makes no sense is told why, as it is next to another, and so is
+// an action in a service or a file it was offered. An answer has one source
+// (docs/adr/0011), and nothing here knows the results yet, so the first lookup
+// of the round says which.
 export function roundOf(
   calls: readonly ToolCall[],
   { callIds, items }: ReadContinuation,
@@ -135,7 +137,7 @@ export function roundOf(
       return undefined;
     }
     if (ask === undefined) {
-      return looksUp(call.name)
+      return looksUp(call.name) || unreadAlone(call, offered) === "unclear"
         ? { items, lookups: [{ callId, output: NOT_MADE.invalid }] }
         : undefined;
     }
