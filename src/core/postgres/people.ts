@@ -19,7 +19,7 @@ import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '.
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
 import { dropInviteEmails } from './invite-email'
 import { setEmail } from './person-emails'
-import { openInviteById, openInviteFor } from './invite-rows'
+import { openInviteById } from './invite-rows'
 import type { InviteRow } from './invite-rows'
 import { joinTeams, teamsOfInvite } from './invite-teams'
 import { keepKey } from './device-keys'
@@ -200,11 +200,6 @@ export class PostgresPeople {
   // made-up one learns nothing). For one that does: who invited and whom for, and the people already here.
   async inviteInfo(code: unknown, now = Date.now()): Promise<InviteInfo> {
     return await transaction(this.pool, async (c) => await this.infoOf(c, await openInvite(c, code, now)), READ)
-  }
-
-  // The same for the newest invite made for this email, once whoever asks proved to read it.
-  async emailInviteInfo(email: string, now = Date.now()): Promise<InviteInfo> {
-    return await transaction(this.pool, async (c) => await this.infoOf(c, await openInviteFor(c, email, now)), READ)
   }
 
   // What the page of this invite shows, in the caller's transaction.

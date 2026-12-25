@@ -23,6 +23,8 @@ export interface DoorView {
   // Whose door this is, always in sight once it's known.
   host?: string;
   links: DoorLink[];
+  // Something to read before going on, which isn't an error of theirs.
+  note?: string;
   text: string;
   title: string;
 }
@@ -48,6 +50,9 @@ interface EmailStep {
 interface JoinStep {
   at: "join";
   by?: string;
+  // The invite isn't the one they were reading before.
+  changed: boolean;
+  joinsAs?: string;
   proof: JoinProof;
   typed: { about: string; person: string };
 }
@@ -121,29 +126,32 @@ function codeView({ email, resendAt }: CodeStep): DoorView {
   };
 }
 
-const joinView = (
-  { by, proof, typed }: JoinStep,
-  product: string
-): DoorView => ({
+const invitedText = ({ by, joinsAs }: JoinStep, product: string): string => {
+  const who =
+    by === undefined
+      ? L("shared.invite.youWereInvited", { product })
+      : L("shared.invite.byInvitedYou", { by });
+  return joinsAs === undefined ? who : `${who}. ${joinsAs}`;
+};
+
+const joinView = (step: JoinStep, product: string): DoorView => ({
   fields: [
     {
       label: L("shared.invite.yourName"),
       name: "person",
-      value: typed.person,
+      value: step.typed.person,
     },
     {
       hint: L("shared.invite.aboutHintOptional"),
       label: L("shared.invite.whatYouDo"),
       name: "about",
-      value: typed.about,
+      value: step.typed.about,
     },
   ],
   go: { do: "join", label: L("shared.invite.joinTheTeam") },
-  links: ["flow" in proof ? change() : elsewhere()],
-  text:
-    by === undefined
-      ? L("shared.invite.youWereInvited", { product })
-      : L("shared.invite.byInvitedYou", { by }),
+  links: ["flow" in step.proof ? change() : elsewhere()],
+  ...(step.changed ? { note: L("shared.invite.changed") } : {}),
+  text: invitedText(step, product),
   title: L("shared.signIn.joinTitle"),
 });
 

@@ -9,6 +9,7 @@ Como configurar está em [E-mail](../server.md#signing-in-by-email). O app está
 - **Só a própria pessoa define o e-mail da conta dela.** Ela digita o endereço nas configurações e confirma com o código que chega nele. Enquanto não confirma, nada muda.
 - **Um administrador nunca escreve o e-mail de uma conta que já existe.** Se pudesse, bastaria pôr o próprio endereço na conta de um colega para entrar como ele.
 - **O convite pode levar um e-mail.** Ele só serve para criar uma pessoa nova. Quem prova que lê aquela caixa aceita o convite, sem precisar do link. Quem entra pelo link continua não precisando provar e-mail nenhum, e nesse caso a conta nasce sem e-mail.
+- **O convite aceito é o que a página mostrou.** Quem prova o endereço é recebido pelo convite mais novo feito para ele, e ele pode mudar enquanto a pessoa lê: alguém cancela um ou faz outro, com outro papel. A página diz quem convidou e com que papel a pessoa entra, e devolve com o nome qual convite era aquele. Se na hora do sim o convite é outro, nada é gravado, e a página volta com um aviso, com quem chama e o papel do novo, e com os campos como a pessoa os deixou. O aviso fica enquanto ela acerta o nome. Pelo link, o convite é sempre o do link. A [conta da empresa](0014-entrada-pela-empresa.md#aceitar-um-convite) segue a mesma regra.
 - **Um endereço que já é de alguém não tem convite aberto.** Quando a pessoa confirma o endereço, ou entra por um convite feito para ele, os outros convites do mesmo endereço são cancelados, inclusive os vencidos, que poderiam ser renovados. Quando ela é removida ou sai, também. Sem isso, um segundo convite esquecido a traria de volta sozinha, no papel que ele desse. Os cancelamentos ficam no histórico da equipe.
 - **Quem entra por link só cancela o que o autor do link poderia cancelar.** Abrir um link não prova o endereço. Se cancelasse tudo, um membro que pode convidar faria outro convite para o mesmo endereço, abriria o próprio link e derrubaria o convite de administrador feito pelo dono. Esse convite continua aberto até alguém provar o endereço ou o dono cancelar.
 - **O servidor só conhece o endereço confirmado agora.** Se a pessoa entrou por link e nunca confirmou o e-mail, um convite aberto para ele, feito antes ou depois, continua valendo quando ela é removida. O mesmo vale para o endereço antigo de quem trocou de e-mail: um convite feito para ele depois da troca não é cancelado. Nos dois casos ela pode voltar por esse convite, no papel que ele der. Aceitamos esse risco. **Ao remover alguém, confira os convites abertos e cancele os que forem para um endereço dessa pessoa.**
@@ -79,6 +80,11 @@ A primeira tela pede o e-mail. O endereço do servidor vem de `config/product.js
 
 Quem fala com o servidor é o processo principal. A página só desenha o que ele manda, e nunca vê a chave nem o segredo do pedido. O app confere que o computador sabe guardar a chave antes de pedir o código, para não gastar um à toa.
 
+O convite aceito também é o que o app mostrou. O servidor escreve qual foi junto do segredo do pedido, no campo `flow`, que todo app devolve como veio. Por isso a regra vale para os apps já instalados, sem nada novo no banco:
+
+- **O app desta versão** recebe o outro convite, mostra com o aviso e espera outro sim.
+- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel.
+
 O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa do sistema e receber um sim. Um convite aberto assim ainda pede o nome antes de ser usado.
 
 ## O que foi descartado
@@ -87,6 +93,7 @@ O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa
 - **Endereço de e-mail escrito pelo administrador em contas existentes.** Vira tomada de conta.
 - **Servidor de e-mail próprio ou a conta do Tucano.** O PopOS não manda nada por serviço de outros. `TUCANO_ACCOUNT` não é usada.
 - **Limites em memória.** Um reinício os zeraria.
+- **Guardar no banco qual convite foi mostrado.** Duas abas do mesmo navegador dividem o pedido, e a segunda mudaria o que a primeira mostrou. O que volta com o formulário é o daquela página.
 
 ## Consequências
 
