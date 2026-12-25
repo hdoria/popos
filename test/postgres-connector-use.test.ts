@@ -857,6 +857,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `Two pears. Done, it is open\n\n${here}`,
       ]);
       expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+      // Nor is it told to ask for one.
+      await d.ask([list(), read({}, "Tracker", WRITE.name), say("I can't")]);
+      expect(s.sent.at(-1)).toContain("not available: read only");
+      expect(s.sent.at(-1)).toContain("not_read_only");
+      expect(s.sent.at(-1)).not.toContain("service_propose");
     }, 60_000);
 
     it("keeps no words for a page it read before it started over", async () => {
@@ -1951,11 +1956,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         schedule: { days: [1], time: "09:00" },
         scope: o.shared === true ? "channel" : "me",
       });
-      return async (steps: Step[], by = o.person) => {
+      return async (steps: Step[], by = o.person, due = false) => {
         s.sent.length = 0;
         // An earlier run that ended before its last step leaves nothing to this one.
         s.steps.splice(0, s.steps.length, ...steps);
-        const start = await s.chat.runRoutine({ id: by }, id);
+        // What the clock does with one that is due.
+        const at = due ? Date.now() : undefined;
+        if (at !== undefined) {
+          await sql.query("UPDATE routines SET next_at = $2 WHERE id = $1", [
+            id,
+            at,
+          ]);
+        }
+        const start = await s.chat.runRoutine({ id: by }, id, at, at);
         await s.replies.idle();
         await s.chat.idle();
         const { rows } = await sql.query<{
@@ -2035,6 +2048,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(history("connector.used")).resolves.toMatchObject([
         { actor: d.actor, detail: { name: "Tracker", tool: READ.name } },
       ]);
+
+      // On its schedule too.
+      await expect(
+        run([read(), say("Two pears")], d.actor, true)
+      ).resolves.toMatchObject({ status: "done", text: "Two pears" });
+      expect(fake.calls).toHaveLength(2);
     }, 60_000);
 
     it("changes nothing and leaves no request when a routine's run asks for a change all the same", async () => {
