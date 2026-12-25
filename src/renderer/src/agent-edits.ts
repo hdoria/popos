@@ -94,6 +94,9 @@ let edits = new Map<string, AgentEdits>();
 // What is on its way to the server, by agent.
 const sending = new Map<string, AgentEdits>();
 const listeners = new Set<() => void>();
+// Until this page goes, which is a moment after it hears that this device was
+// signed out. Signing in again opens another page, which starts without this.
+let signedOut = false;
 
 function restore(): Map<string, AgentEdits> {
   try {
@@ -136,7 +139,11 @@ const tell = (): void => {
   }
 };
 
+// Every change goes through here, so a page that was signed out keeps no more.
 function put(id: string, next: AgentEdits): void {
+  if (signedOut) {
+    return;
+  }
   const all = mine();
   if (Object.keys(next).length === 0) {
     all.delete(id);
@@ -157,6 +164,18 @@ function put(id: string, next: AgentEdits): void {
   }
   tell();
 }
+
+// This device was signed out: nothing they changed stays in it.
+export const forgetAgentEdits = (): void => {
+  signedOut = true;
+  edits.clear();
+  sending.clear();
+  try {
+    sessionStorage.removeItem(KEY);
+  } catch {
+    // Storage is off: nothing was kept.
+  }
+};
 
 export const editsOf = (id: string): AgentEdits => mine().get(id) ?? NONE;
 

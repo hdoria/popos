@@ -161,15 +161,18 @@ const takeUntil = async (
   take: () => Promise<void>,
   done: () => boolean
 ): Promise<void> => {
-  for (let i = 0; i < 10_000 && !done(); i += 1) {
-    // oxlint-disable-next-line no-await-in-loop -- one piece after another, as a socket takes them
-    await take();
-    // The next piece is inflated by the system's threads: let it arrive.
-    // oxlint-disable-next-line no-await-in-loop -- as above
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-  }
+  // A fixed number of event loop turns can run out before zlib answers.
+  await expect
+    .poll(
+      async () => {
+        if (!done()) {
+          await take();
+        }
+        return done();
+      },
+      { interval: 1, timeout: 4000 }
+    )
+    .toBeTruthy();
 };
 
 describe("a large answer in the outbox", () => {

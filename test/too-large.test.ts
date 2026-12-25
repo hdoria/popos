@@ -4,14 +4,13 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
-import { connect } from "node:net";
-import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { body } from "../src/server/guard";
 import { refuseTooLarge } from "../src/server/too-large";
+import { sender, until } from "./helpers/slow-sender";
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -52,46 +51,6 @@ async function refusing(
   await once(mine, "listening");
   const at = mine.address();
   return at !== null && typeof at === "object" ? at.port : 0;
-}
-
-const until = async (ok: () => boolean): Promise<void> => {
-  const by = Date.now() + 5000;
-  while (!ok()) {
-    if (Date.now() > by) {
-      throw new Error("it never happened");
-    }
-    // oxlint-disable-next-line no-await-in-loop -- asks again until it is so
-    await delay(5);
-  }
-};
-
-interface Sender {
-  socket: Socket;
-  heard: () => string;
-  // How its connection ended: "" by itself, or with an error's code.
-  ended: () => Promise<string>;
-}
-
-// Sends as a browser on a slow connection does, a piece at a time.
-async function sender(port: number, length: number): Promise<Sender> {
-  const socket = connect(port, "127.0.0.1");
-  let heard = "";
-  let failed = "";
-  socket.setEncoding("latin1").on("data", (piece: string) => {
-    heard += piece;
-  });
-  socket.on("error", (error: NodeJS.ErrnoException) => {
-    failed = error.code ?? error.message;
-  });
-  await once(socket, "connect");
-  socket.write(
-    `POST /rpc HTTP/1.1\r\nhost: x\r\ncontent-length: ${length}\r\n\r\n`
-  );
-  const ended = async (): Promise<string> => {
-    await until(() => socket.closed);
-    return failed;
-  };
-  return { ended, heard: () => heard, socket };
 }
 
 describe("a request too big to be taken", () => {
@@ -146,16 +105,8 @@ describe("a request too big to be taken", () => {
 
   it("is cut once it goes on past what may be thrown away", async () => {
     const port = await refusing({ bytes: 256 * KB, ms: 60_000 });
-    const { ended, socket } = await sender(port, 1024 * MB);
-    let sent = 0;
-    const send = (): void => {
-      while (!socket.destroyed && socket.write(Buffer.alloc(LIMIT))) {
-        sent += LIMIT;
-      }
-    };
-    socket.on("drain", send);
-    send();
-    await ended();
+    const { flood } = await sender(port, 1024 * MB);
+    const sent = await flood();
     expect(asked?.destroyed).toBeTruthy();
     // More than that is what the system itself holds of a connection.
     expect(sent).toBeLessThan(32 * MB);

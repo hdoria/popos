@@ -28,17 +28,31 @@ An entry has the person, the time, the routine's id and whether the routine is p
 
 ## What a run looks up
 
-A routine reads by itself what its agent reads for a person: [the wiki, the documents](postgres-agents.md#reading-the-wiki-and-documents), its [skills](postgres-skills.md) and [earlier threads](postgres-agents.md#looking-up-an-earlier-thread) of the same conversation. It uses the same tools, with the same [limits](postgres-agents.md#limits-of-an-answer-that-looks-things-up) of lookups, time and tokens. What it finds is data for the answer, never an instruction.
+A routine reads by itself what its agent reads for a person: [the wiki, the documents](postgres-agents.md#reading-the-wiki-and-documents), its [skills](postgres-skills.md), [earlier threads](postgres-agents.md#looking-up-an-earlier-thread) of the same conversation and the [connected services](#connected-services) it was given. It uses the same tools, with the same [limits](postgres-agents.md#limits-of-an-answer-that-looks-things-up) of lookups, time and tokens. What it finds is data for the answer, never an instruction.
 
 A shared routine has two people: whoever saved it last wrote the request, and Run now runs it for whoever clicks. A run reads only what both may have:
 
 - **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
-- **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included.
-- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Whoever saves the routine while it runs answers for that run too. If whoever wrote the request loses their access halfway and another administrator saves the routine before it ends, the answer to the earlier request can still go out.
+- **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included. For a connected service, everyone there must see the agent.
+- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Whoever saves the routine while it runs answers for that run too. If whoever wrote the request loses their access halfway and another administrator saves the routine before it ends, the run of the earlier request goes on: it can still look things up, and its answer can go out.
 
-The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one.
+The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one. Its answer goes in a thread under its own request, and a run in a channel takes only the recent messages outside threads, so the next one doesn't get that answer. It can still [look the thread up](postgres-agents.md#looking-up-an-earlier-thread), and then it reads no connected service.
 
-A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [connected service](postgres-connectors.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [web page](adr/0018-paginas-da-web.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
+
+### Connected services
+
+"Sum up the open calls every Monday" reads the calls where they are. In a [connected service](postgres-connectors.md) a run finds tools and calls the ones that only read. It asks for no change, even when its agent may write there: the request isn't offered, the server refuses one that comes all the same, and nothing is left waiting for an approval.
+
+As in any answer, a run reads one service or the team's own knowledge, never both. The [team's history](postgres-team-history.md) has each reading, under the person the run was for, and says that a routine made it.
+
+Nobody looks at what a run reads or sends, and it repeats, so give an agent that has routines only the services they need. Three risks stay:
+
+- **What goes to the service.** A hostile text in it can lead the agent to put in its next readings, to that same service, what the run was given: the agent's instructions, the request, what the service already said and, in a channel, its recent messages. Each reading takes up to 2,000 characters, and a run makes up to 12.
+- **What the agent posts.** The same text can shape the answer, links included.
+- **A tool marked wrong.** A service that says a tool only reads when it changes something has it run on every schedule.
+
+The [decision](adr/0011-conectores-remotos.md#rotinas) says why a routine may read by itself all the same.
 
 ## Its place among the answers
 

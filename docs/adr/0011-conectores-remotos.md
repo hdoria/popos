@@ -111,7 +111,25 @@ Também fica aceito o que o modelo leva de uma rodada para a seguinte. Na primei
 
 A resposta num canal é lida por todos ali. Os serviços só entram se todos os que leem o canal veem o agente, a mesma regra das receitas. Só quem pediu vê o pedido de alteração e decide. A nota no canal não diz o serviço nem a ferramenta.
 
-Rotinas e novas tentativas de uma resposta não usam serviços. Numa rotina não há quem peça na hora, e uma nova tentativa poderia repetir uma leitura com permissões de outro momento.
+Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir uma leitura com permissões de outro momento.
+
+## Rotinas
+
+**Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/popos/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
+
+- **Só leitura.** Mesmo que o agente possa escrever no serviço, a rotina não recebe `service_propose`, e o servidor recusa se ela vier mesmo assim. Nenhum pedido fica esperando: ninguém está ali para ler os argumentos.
+- **Duas pessoas.** Numa rotina de canal, quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. As duas precisam ter acesso, como na [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md#acesso). Se quem escreveu não pode mais rodar a rotina, nenhum serviço é oferecido nem lido, e o que já foi lido não é publicado. Quem salva a rotina enquanto ela roda passa a responder também por essa execução, que então continua com o pedido antigo.
+- **Uma execução não herda o acesso nem as leituras de outra.** O acesso é lido de novo em cada uma, antes de cada leitura e antes de publicar.
+- **O resto é igual a qualquer resposta:** uma fonte, os mesmos limites e, num canal, só enquanto todos os que o leem veem o agente.
+
+Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-vazamento), com uma diferença: a rotina se repete sem ninguém olhando. Um texto malicioso num chamado pode agir de dois jeitos:
+
+- **Nas leituras seguintes da mesma execução.** Ele pode convencer o modelo a pôr nos argumentos, para o mesmo serviço, parte do que a execução recebeu: as instruções do agente, o pedido da rotina, o que o serviço já respondeu e, num canal, as mensagens recentes que quem a roda pode ler. O limite de 2.000 caracteres é de cada leitura. Uma execução faz até 12, então podem sair perto de 24.000.
+- **Na mensagem publicada.** Ele influencia o que o agente escreve, com os links que estiverem ali, e quem lê pode não saber de onde aquilo veio.
+
+**O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte ainda pode procurar aquela conversa, como qualquer [conversa antiga](../postgres-agents.md#looking-up-an-earlier-thread), mas aí não lê serviço nenhum.
+
+**Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
 
 ## Perda de acesso
 
@@ -121,7 +139,7 @@ O pedido guarda quando o agente recebeu o acesso. Tirar e devolver o acesso ence
 
 ## O histórico
 
-Cada leitura que saiu e cada decisão ficam no histórico da equipe, com quem pediu, o agente, o serviço, a ferramenta e o resultado. Argumentos e respostas não entram. O dono e os administradores veem que alguém usou um serviço numa conversa particular, mas não o que foi dito. Os argumentos de um pedido ficam no banco, junto dele, e só quem pediu os lê.
+Cada leitura que saiu e cada decisão ficam no histórico da equipe, com quem pediu, o agente, o serviço, a ferramenta e o resultado. Numa rotina ninguém pediu na hora: a entrada diz que foi uma rotina, no nome da pessoa por quem ela rodou. Argumentos e respostas não entram. O dono e os administradores veem que alguém usou um serviço numa conversa particular, mas não o que foi dito. Os argumentos de um pedido ficam no banco, junto dele, e só quem pediu os lê.
 
 ## Depois de restaurar um backup
 

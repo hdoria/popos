@@ -1,12 +1,14 @@
 // The page keeps what was written over a proposal, and in the message field,
-// while it reloads, and forgets both once this device is signed out
-// (src/renderer/src/App.tsx and signed-out.ts). What is kept, and for whom, is
-// test/proposal-drafts.test.ts and test/message-retry-identity.test.ts.
+// while it reloads, and forgets both, and what was changed on an agent's page,
+// once this device is signed out (src/renderer/src/App.tsx and signed-out.ts).
+// What is kept, and for whom, is test/proposal-drafts.test.ts,
+// test/message-retry-identity.test.ts and test/agent-edits.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
+import { toAgent } from "../src/shared/agents";
 import type { Method, Params, Result } from "../src/shared/rpc";
 
 const noop = (): void => {};
@@ -15,6 +17,7 @@ const { document, window } = parseHTML(
 );
 const KEY = "tucano-proposal-drafts";
 const MESSAGES = "tucano-drafts";
+const EDITS = "tucano-agent-edits";
 const tab = new Map<string, string>();
 Object.assign(document, { oninput: null });
 Object.assign(window, { tucano: { onNavigate() {}, viewing() {} } });
@@ -84,6 +87,7 @@ vi.mock(import("../src/renderer/src/rpc"), () => ({
 }));
 
 const { createRoot } = await import("react-dom/client");
+const { editAgent, editsOf } = await import("../src/renderer/src/agent-edits");
 const { App } = await import("../src/renderer/src/App");
 const { composerDraft, setComposerDraft } =
   await import("../src/renderer/src/composer-drafts");
@@ -110,6 +114,21 @@ if (holder === null) {
 const root = createRoot(holder);
 closeWithAccess(root);
 
+const agent = toAgent(
+  {
+    createdAt: 1,
+    handle: "desk",
+    id: "a1",
+    instructions: "Be kind",
+    look: { color: "rose" },
+    name: "Desk",
+    role: "",
+    updatedAt: 1,
+    wiki: "none",
+  },
+  true
+);
+
 beforeEach(async () => {
   tab.set(KEY, JSON.stringify({ account: "someone else", drafts: {} }));
   await store.start();
@@ -130,9 +149,11 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   await settle(() => {
     setComposerDraft("general", "On my way");
   });
+  editAgent(agent, { instructions: "Be brief" });
   hear("tucano:reloading");
   expect(tab.get(KEY)).toContain("Call Ana");
   expect(tab.get(MESSAGES)).toContain("On my way");
+  expect(tab.get(EDITS)).toContain("Be brief");
   // Written after the line dropped, before the page went.
   keepProposalDraft("p1", { words: { title: "Call Bia" } });
   hear("pagehide");
@@ -142,12 +163,15 @@ test("keeps them for a reload, and drops them when this device is signed out", a
   });
   expect(proposalDraft("p1")).toStrictEqual({});
   expect(composerDraft("general")).toBe("");
+  expect(editsOf("a1")).toStrictEqual({});
   // The page still goes, and leaves nothing, also of what was typed meanwhile.
   keepProposalDraft("p1", { typed: { title: "Call Caio" } });
   await settle(() => {
     setComposerDraft("general", "Almost there");
   });
+  editAgent(agent, { instructions: "Be brief and kind" });
   hear("pagehide");
   expect(tab.get(KEY)).toBeUndefined();
   expect(tab.get(MESSAGES)).toBeUndefined();
+  expect(tab.get(EDITS)).toBeUndefined();
 });

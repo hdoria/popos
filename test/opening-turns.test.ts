@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { turns } from "../src/server/opening-turns";
-import type { Turns } from "../src/server/opening-turns";
+import type { Give, Turns } from "../src/server/opening-turns";
 
 const LONG = 60_000;
 
@@ -19,7 +19,7 @@ const settle = async (): Promise<void> => {
 // person's second).
 const line = (some: Turns, limitMs = LONG) => {
   const order: string[] = [];
-  const gives = new Map<string, () => void>();
+  const gives = new Map<string, Give>();
   const asked = new Map<string, number>();
   return {
     ask: (who: string): void => {
@@ -32,8 +32,8 @@ const line = (some: Turns, limitMs = LONG) => {
       };
       void enter();
     },
-    give: async (name: string): Promise<void> => {
-      gives.get(name)?.();
+    give: async (name: string, unused?: boolean): Promise<void> => {
+      gives.get(name)?.(unused);
       await settle();
     },
     order,
@@ -91,6 +91,22 @@ describe(turns, () => {
       await one.give(name);
     }
     expect(one.order).toStrictEqual(["ana", "bia", "caio", "ana 2", "ana 3"]);
+  });
+
+  it("hands a turn nobody used to the same person's next, or to the next person", async () => {
+    const one = line(turns(1));
+    // Bia's first left while she waited, and she came back behind Caio.
+    for (const who of ["ana", "bia", "caio", "bia", "dora"]) {
+      one.ask(who);
+    }
+    await settle();
+    await one.give("ana");
+    await one.give("bia", true);
+    expect(one.order).toStrictEqual(["ana", "bia", "bia 2"]);
+
+    await one.give("bia 2");
+    await one.give("caio", true);
+    expect(one.order).toStrictEqual(["ana", "bia", "bia 2", "caio", "dora"]);
   });
 
   it("counts a turn given back twice as one", async () => {

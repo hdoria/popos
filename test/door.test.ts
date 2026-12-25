@@ -242,6 +242,17 @@ describe("the code", () => {
     expect(kept).toStrictEqual([]);
   });
 
+  it("says a code used or out of time no longer works, and goes back to the email", async () => {
+    const door = await atCode({ code: [410, { error: "gone" }] });
+    const over = await door.act({ code: "123456", do: "code" });
+    expect(over.error).toBe("That code no longer works. Ask for another one.");
+    expect(over.fields[0]).toMatchObject({
+      name: "email",
+      value: "ana@example.com",
+    });
+    expect(kept).toStrictEqual([]);
+  });
+
   it("asks the name when an invite waits for the email", async () => {
     const join = { by: "Bia", name: "Ana", role: "member" };
     const door = await atCode({ code: [200, { flow: PROVEN, join }] });

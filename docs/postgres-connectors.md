@@ -60,7 +60,7 @@ A whole number too large to arrive as written is refused, and the model is told 
 
 An answer has one source. Once it read a service it reads nothing else: no other service, no wiki, documents, notes or earlier threads. Nor does it run code. Once it read something of the team's, or [ran code on its computer](agent-computers.md#in-an-answer), it reads no service. This keeps a hostile text in one place from sending private data to another. A round that carries the person's notes, the conversation's summary or the paths of the folders [a document may go in](postgres-agents.md#a-document) doesn't offer `service_read`. Looking a tool up reads only this server's database, and takes all of them out of the rounds that follow. What the model wrote or reasoned before that stays with it. The arguments of a reading can still carry words from the conversation, or from files sent with the message, to that one service.
 
-In a channel, services are available only while everyone who reads it sees the agent. [Routines](postgres-routines.md) and new attempts at an answer don't use them.
+In a channel, services are available only while everyone who reads it sees the agent. A [routine](postgres-routines.md#connected-services) reads them by itself and never asks for a change, even when its agent may write there. New attempts at an answer don't use them.
 
 ### Approve a change
 
@@ -98,7 +98,7 @@ Each entry is a whole origin, without a path. The server doesn't start with one 
 
 ## What is stored
 
-What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome. The owner and administrators see these for private conversations too, without anything that was said.
+What signs in to a service is encrypted under the installation's `server.key`, for that connector only. No page, log, event, error or history entry gets it. The [team history](postgres-team-history.md) records `connector.connected`, `.reconnected`, `.checked`, `.renamed`, `.removed` and `.access`, with the names of the connector and the agent. It also records each reading that was sent (`connector.used`) and each decision on a request (`connector.action`), with who asked, the agent, the connector, the tool and the outcome. A reading in a routine's run says so, under the person it ran for. The owner and administrators see these for private conversations too, without anything that was said.
 
 The arguments of a request stay with it in `tool_approvals`, and only the person who asked reads them. The results of a reading are in memory for that answer only. What the agent wrote from them stays in the conversation. Migration `0057_connector_use.sql` adds the new kinds of request, outcome and receipt.
 

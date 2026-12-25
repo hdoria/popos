@@ -989,8 +989,8 @@ export class AgentReplies implements ChatAgents {
       // question or query external sources under the original request's permissions. After a page it
       // had read was edited, it reads the wiki, and only that: the answer comes from the page as it is.
       const again = row.parent_reply_id !== null
-      // A routine looks things up as any answer does, but nobody is there to approve, to be asked, to open a file or to
-      // answer for a script.
+      // A routine looks things up as any answer does, and only reads in a connected service (granted, connector-use.ts):
+      // nobody is there to approve, to be asked, to open a file or to answer for a script.
       const alone = Boolean(a.routine) || again
       const computes = !alone && !unasked(row) && await this.options.computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) === true
       if (state.computer === undefined) {
@@ -1049,7 +1049,7 @@ export class AgentReplies implements ChatAgents {
       state.places = folders
       state.named = [...(state.named ?? []), ...folders]
       state.told = state.told === true || personal !== undefined || folders.length > 0
-      const services = offerServices(alone || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined || folders.length > 0 })
+      const services = offerServices(again || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined || folders.length > 0 })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
       const goesOn = !state.last && !writing && !opened && readFrom(state.uses) === undefined
       // The person's notes and earlier threads are looked up alone, never in the same answer as a script.

@@ -16,13 +16,14 @@ import type { Lang } from "../shared/lang";
 import { signInEmail } from "../shared/sign-in-email";
 import type { InviteInfo } from "../shared/types";
 import type { PageBrand } from "./brand";
-import { BASE_HEADERS, body, sameOrigin } from "./guard";
+import { BASE_HEADERS, sameOrigin } from "./guard";
 import { browserName, deviceLabel } from "./pair-codes";
 import { cookieFor, htmlPage } from "./pair-http";
 import { roleLine } from "./people";
 import { askedFrom } from "./sign-in-email";
 import { signInPage } from "./sign-in-page";
 import type { SignInStep } from "./sign-in-page";
+import { formText } from "./too-large";
 
 export interface SignInDoor {
   // The folder this server answers in (src/shared/base-path.ts).
@@ -210,13 +211,17 @@ export async function signInDoorPage(
 
 // ---------- what was posted ----------
 
+// Undefined: it was refused, and there is nothing left to answer.
 async function fieldsOf(
   v: Visit,
   isForm: boolean
 ): Promise<Fields | undefined> {
+  const text = await formText(v.req, v.res, MAX_BODY);
+  if (text === undefined) {
+    return undefined;
+  }
   let sent: Record<string, unknown> = {};
   try {
-    const text = await body(v.req, MAX_BODY);
     const parsed: unknown = isForm
       ? Object.fromEntries(new URLSearchParams(text))
       : JSON.parse(text);
@@ -224,6 +229,7 @@ async function fieldsOf(
       sent = { ...parsed };
     }
   } catch {
+    empty(v.res, 400);
     return undefined;
   }
   return Object.fromEntries(
@@ -544,7 +550,6 @@ export async function signInPost(v: Visit): Promise<void> {
   }
   const fields = await fieldsOf(v, isForm);
   if (!fields) {
-    empty(v.res, 400);
     return;
   }
   const lang = v.door.langOf(v.req, fields.lang);

@@ -166,6 +166,75 @@ describe("what is not saved on an agent's page", () => {
     expect(page.editsOf("a1")).toStrictEqual({ name: "Front" });
   });
 
+  it("goes when this device is signed out, with what is typed after", () => {
+    page.editAgent(agent, { instructions: "Be brief" });
+    expect(kept.get(KEY)).toContain("Be brief");
+    page.forgetAgentEdits();
+    expect(kept.size).toBe(0);
+    expect(page.editsOf("a1")).toStrictEqual({});
+    // The page still goes for a moment after it hears, and the fields are open.
+    page.editAgent(agent, { instructions: "Be brief and kind" });
+    expect(kept.size).toBe(0);
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+
+  it.each<[string, (sent: AgentEdits) => void]>([
+    [
+      "saved",
+      (sent) => {
+        page.editsSaved({ ...agent, name: "Front" }, sent);
+      },
+    ],
+    [
+      "refused",
+      (sent) => {
+        page.editsRefused(agent, sent);
+      },
+    ],
+    [
+      "unanswered",
+      (sent) => {
+        page.editsUnanswered("a1", sent);
+      },
+    ],
+  ])(
+    "is not brought back by a save that ends %s after the sign-out",
+    (_end, answer) => {
+      page.editAgent(agent, { name: "Front" });
+      const sent = page.editsOf("a1");
+      page.savingEdits("a1", sent);
+      page.editAgent(agent, { instructions: "Be brief" });
+      page.forgetAgentEdits();
+      answer(sent);
+      expect(kept.size).toBe(0);
+      expect(page.editsOf("a1")).toStrictEqual({});
+    }
+  );
+
+  it("is kept again once they sign in again in the same tab", async () => {
+    page.editAgent(agent, { name: "Front" });
+    page.forgetAgentEdits();
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual({});
+    page.editAgent(agent, { name: "Welcome" });
+    await reload();
+    expect(page.editsOf("a1")).toStrictEqual({ name: "Welcome" });
+  });
+
+  // What throws here would stop the rest of the sign-out (signed-out.ts).
+  it("lets the sign-out go on when storage is off", () => {
+    page.editAgent(agent, { name: "Front" });
+    const off = vi
+      .spyOn(sessionStorage, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("Storage is off", "SecurityError");
+      });
+    expect(page.forgetAgentEdits).not.toThrow();
+    expect(off).toHaveBeenCalledOnce();
+    off.mockRestore();
+    expect(page.editsOf("a1")).toStrictEqual({});
+  });
+
   it("drops what another version of the page wrote and this one can't read", async () => {
     page.editAgent(agent, { name: "Front" });
     const written = kept.get(KEY) ?? "";

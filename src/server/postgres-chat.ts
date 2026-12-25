@@ -67,7 +67,7 @@ import { isPersonPictureContent } from '../shared/person-picture'
 import { isSkin } from '../shared/skins'
 import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../shared/rpc'
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
-import { openEventStream } from './event-stream'
+import { isPage, openEventStream } from './event-stream'
 import { serveAgentDrafts } from './postgres-agent-drafts'
 import { serveAgentTransfer } from './postgres-agent-transfer'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
@@ -121,6 +121,8 @@ interface Line {
   next?: Asked
   // Whether the line ended.
   ended: boolean
+  // Whether a phone app reads it, not a page.
+  phone: boolean
   // Who its page was last told has no access any more, by id (former-names.ts).
   former: string
   // Whether its page was last told its person manages agents.
@@ -129,6 +131,8 @@ interface Line {
 
 // A page's call for its opening.
 interface Asked {
+  // When it came.
+  at: number
   id: number
   params: unknown
 }
@@ -184,6 +188,11 @@ const OPENINGS_AT_ONCE = 2
 // if it can: a read the database never answers must not stop everyone else. About as long as a page waits for an
 // opening on its way: it starts over at its third beat, 50 to 75 s later.
 const OPENING_TURN_MS = 60_000
+// How long a phone app's opening may wait for its turn before its line is ended. The app gives up on any call after
+// 60 s, does not know `wait`, and an app that already had conversations would go on without asking again: it would miss
+// what was said meanwhile. A line that ends makes every version of it come back and ask, and its person keeps their
+// place. The rest of the 60 s is for the opening to be read and to arrive.
+const PHONE_WAIT_MS = 40_000
 
 export class PostgresChatPages {
   // Cap file parsing across documents and wiki uploads together.
@@ -229,7 +238,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; room?: Partial<Room> } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers; readPage?: ReadPage }; openings?: { atOnce?: number; turnMs?: number; beatMs?: number; phoneWaitMs?: number; room?: Partial<Room> } }
   ) {
     this.room = { ...OPENING_ROOM, ...o.openings?.room }
     this.openings = turns(o.openings?.atOnce ?? OPENINGS_AT_ONCE, (who) => mayOpen(this.unsent, this.unsentOf.get(who) ?? 0, this.room))
@@ -630,7 +639,7 @@ export class PostgresChatPages {
       if (!closed) stream.write('event: reopen\ndata: \n\n')
       close()
     }
-    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, former: '', manages: false }
+    const line: Line = { person: person.id, ...(device !== undefined ? { device } : {}), muted: false, session, send, reopen, end: close, access: 0, waiting: true, word: 0, holding: 1, held: [], reading: false, ended: false, phone: !isPage(req.headers['user-agent']), former: '', manages: false }
     this.lines.set(id, line)
     stream.write(`event: hello\ndata: ${id}\n\n`)
     // A page that never asks for its opening (not the bridge): the events go out without it after a while.
@@ -673,7 +682,7 @@ export class PostgresChatPages {
           // The connection already holds one slot for its first reply, even if the params were invalid.
           if (!line.waiting) line.holding++
           line.waiting = false
-          this.askOpening(line, person, { id, params: call.params })
+          this.askOpening(line, person, { at: Date.now(), id, params: call.params })
           return
         }
         void this.answer(person, method, call.params, line.device).then(
@@ -753,7 +762,7 @@ export class PostgresChatPages {
   private askOpening(line: Line, person: Person, call: Asked): void {
     if (line.asking) {
       const replaced = line.asking
-      line.asking = call
+      this.standInLine(line, call)
       turnAway(line, replaced)
       return
     }
@@ -764,8 +773,24 @@ export class PostgresChatPages {
       line.next = call
       return
     }
-    line.asking = call
+    this.standInLine(line, call)
     void this.sendOpening(line, person)
+  }
+
+  // The line's opening waits for its turn with this call. A phone app's line is ended when the call waited too long
+  // (PHONE_WAIT_MS), counted from when it came. A call that comes during a read is only looked at once it is in line
+  // itself, so it never cuts that read short.
+  private standInLine(line: Line, call: Asked): void {
+    line.asking = call
+    if (!line.phone) {
+      return
+    }
+    const left = call.at + (this.o.openings?.phoneWaitMs ?? PHONE_WAIT_MS) - Date.now()
+    setTimeout(() => {
+      if (!line.ended && line.asking === call) {
+        line.end()
+      }
+    }, Math.max(left, 0)).unref()
   }
 
   // Read, written out and compressed in its turn (OPENINGS_AT_ONCE), which it gives back once the opening is ready to
@@ -779,8 +804,10 @@ export class PostgresChatPages {
     line.asking = undefined
     line.reading = true
     let leaving = false
+    let unused = false
     try {
       if (!call || line.ended || line.muted || this.stopping) {
+        unused = true
         return
       }
       for (let tries = 0; tries < OPENING_TRIES; tries++) {
@@ -800,12 +827,12 @@ export class PostgresChatPages {
       if (call && !line.muted) line.send({ id: call.id, error: this.said('snapshot', error) })
     } finally {
       if (!leaving) {
-        done()
+        done(unused)
       }
       line.reading = false
       release(line)
       if (line.next) {
-        line.asking = line.next
+        this.standInLine(line, line.next)
         line.next = undefined
         void this.sendOpening(line, person)
       }

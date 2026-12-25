@@ -167,7 +167,8 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     return s
   }
 
-  const link = (origin: string, token: string, pin: string | null = null, opening = Link.OPENING) => new Link(origin, token, pin, opening, fetchHttp)
+  const link = (origin: string, token: string, pin: string | null = null, opening = Link.OPENING, answer = Link.ANSWER) =>
+    new Link(origin, token, pin, opening, fetchHttp, answer)
 
   const next = async (events: Channel<Incoming>): Promise<Incoming> => {
     const i = await receiveWithin(events, 10_000)
@@ -340,6 +341,63 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     expect(seen[0]).toEqual({ kind: 'hello', client: 'c1' })
     stop()
     expect(l.quiet()).toBe(Infinity)
+  })
+
+  test('a large answer that keeps coming is waited for, however long it takes, and the line counts as alive', async () => {
+    const s = await server()
+    s.answer = () => null
+    const l = link(s.origin, s.token, null, Link.OPENING, 400)
+    const events = l.incoming()
+    await next(events)
+    const snapshot = l.call('snapshot')
+    // Asked behind it: its answer can only come after.
+    const behind = l.call('x')
+    while (s.calls.length < 2) await delay(10)
+    s.push('c1', 'data: {"id":1,"result":{"text":"')
+    for (let i = 0; i < 10; i++) {
+      s.push('c1', 'a'.repeat(20 * 1024))
+      await delay(100)
+    }
+    expect(l.quiet()).toBeLessThan(0.4) // not one whole event in a second
+    s.push('c1', '"}}\n\ndata: {"id":2,"result":true}\n\n')
+    expect(plain(obj(await snapshot)!.text)).toHaveLength(200 * 1024)
+    expect(await behind).toBe(true)
+    l.stop()
+    events.cancel()
+  })
+
+  test('a snapshot that waits its turn on the server is waited for, and nothing else is', async () => {
+    const s = await server()
+    s.answer = () => null
+    const l = link(s.origin, s.token, null, Link.OPENING, 400)
+    const events = l.incoming()
+    await next(events)
+    const snapshot = l.call('snapshot')
+    const other = failure(l.call('x'))
+    while (s.calls.length < 2) await delay(10)
+    for (let i = 0; i < 10; i++) {
+      s.push('c1', 'event: wait\ndata: \n\n')
+      await delay(100)
+    }
+    expect(await other).toBeInstanceOf(Link.Failure.Timeout)
+    s.push('c1', 'data: {"id":1,"result":true}\n\n')
+    expect(await snapshot).toBe(true)
+    l.stop()
+    events.cancel()
+  })
+
+  test('an answer nothing says is on its way is given up, though the line is alive', async () => {
+    const s = await server()
+    s.answer = () => null
+    const l = link(s.origin, s.token, null, Link.OPENING, 400)
+    const events = l.incoming()
+    await next(events)
+    const snapshot = failure(l.call('snapshot'))
+    const beat = setInterval(() => s.push('c1', 'event: ping\ndata: \n\n'), 50)
+    expect(await Promise.race([snapshot, delay(3000)])).toBeInstanceOf(Link.Failure.Timeout)
+    clearInterval(beat)
+    l.stop()
+    events.cancel()
   })
 
   test('files come and go with the cookie', async () => {

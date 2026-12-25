@@ -111,3 +111,91 @@ test('a local schedule previews three future runs, or only the next single run',
   expect(dates.map((date) => date.getDate())).toEqual([19, 26, 2])
   expect(RoutineClock.upcoming(new Set([6]), 541, true, now)).toEqual([new Date(2026, 11, 12, 9, 1)])
 })
+
+test('a snapshot that fails is asked for again at the next beat, also with one from before', async () => {
+  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
+  const handle = (kind: 'hello' | 'ping') => inside.handle({ kind })
+  const said = (id: string) => Snapshot.decode({ conversations: [{ id: 'c', kind: 'channel' }], messages: [{ id, conversationId: 'c', at: 1 }], you: 'me' })
+  inside.link.viewing = async () => true
+  call.mockImplementation(async () => said('before'))
+  await handle('hello')
+  expect(store.phase).toBe('live')
+
+  // The line opened again and its snapshot didn't come: what is on screen is from before.
+  call.mockImplementation(async () => { throw new Error('timeout') })
+  await handle('hello')
+  expect(store.phase).toBe('offline')
+  call.mockImplementation(async () => said('meanwhile'))
+  await handle('ping')
+  expect(store.phase).toBe('live')
+  expect(store.messages.has('meanwhile')).toBe(true)
+})
+
+test('one snapshot at a time: a line coming back takes the one on its way, a refresh asks after it', async () => {
+  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
+  inside.link.viewing = async () => true
+  const asked: { bring(id: string): void; fail(): void }[] = []
+  call.mockReset()
+  call.mockImplementation((method: string) => method !== 'snapshot' ? Promise.resolve(null) : new Promise((resolve, reject) => asked.push({
+    bring: (id) => resolve(Snapshot.decode({ conversations: [{ id: 'c', kind: 'channel' }], messages: [{ id, conversationId: 'c', at: 1 }], you: 'me' })),
+    fail: () => reject(new Error('replaced')),
+  })))
+  await inside.handle({ kind: 'down' })
+  expect(store.phase).toBe('offline')
+
+  // Back to the app without a line, and the server's beat right after.
+  store.resume()
+  const beat = inside.handle({ kind: 'ping' })
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  asked[0]!.bring('one')
+  await beat
+  expect(store.phase).toBe('live')
+  expect(asked).toHaveLength(1)
+
+  // The next one is a new one, also after a failure.
+  const failed = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(2))
+  asked[1]!.fail()
+  await failed
+  expect(store.phase).toBe('offline')
+  const again = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(3))
+  asked[2]!.bring('two')
+  await again
+  expect(store.phase).toBe('live')
+  expect(store.messages.has('two')).toBe(true)
+
+  // A refresh while one is on its way: that one may be from before, so another after it.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  const refresh = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(4))
+  asked[3]!.bring('three')
+  await vi.waitFor(() => expect(asked).toHaveLength(5))
+  asked[4]!.bring('four')
+  await refresh
+  expect(store.messages.has('four')).toBe(true)
+
+  // A line opens as the one asked without it gives up: it asks its own.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  await vi.waitFor(() => expect(asked).toHaveLength(6))
+  const hello = inside.handle({ kind: 'hello' })
+  asked[5]!.fail()
+  await vi.waitFor(() => expect(asked).toHaveLength(7))
+  asked[6]!.bring('five')
+  await hello
+  expect(store.phase).toBe('live')
+
+  // And takes it when it comes.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  await vi.waitFor(() => expect(asked).toHaveLength(8))
+  const joined = inside.handle({ kind: 'hello' })
+  asked[7]!.bring('six')
+  await joined
+  expect(store.phase).toBe('live')
+  expect(asked).toHaveLength(8)
+})

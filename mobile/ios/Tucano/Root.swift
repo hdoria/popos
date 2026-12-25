@@ -182,7 +182,7 @@ struct RootView: View {
             case .active:
                 PushCenter.shared.start()
                 store.registerPush()
-                if store.phase != .live { Task { await store.reload() } } else { store.resume() }
+                if store.phase != .live { Task { await store.catchUp() } } else { store.resume() }
             case .background: store.pause()
             default: break
             }

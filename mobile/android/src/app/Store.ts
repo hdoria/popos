@@ -263,6 +263,8 @@ export class Store {
   private bumping = false
   private lastBump = 0
   private syncing = false // a snapshot is on its way: text chunks before it are in it
+  /** The snapshot on its way, if there is one. */
+  private reloading: Promise<void> | null = null
   private loaded = false
 
   /** The conversations on screen, the top one last: quiet notifications, read on the server. */
@@ -427,7 +429,7 @@ export class Store {
     const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : 0
     this.pausedAt = null
     if (this.phase !== 'live') {
-      this.launch(() => this.reload())
+      this.launch(() => this.catchUp())
       return
     }
     this.registerPush()
@@ -451,17 +453,15 @@ export class Store {
     switch (incoming.kind) {
       case 'hello':
         this.phase = 'connecting'
-        await this.reload()
+        // One asked while there was no line may have given up as this one came: then one of its own.
+        if (this.reloading !== null) await this.reloading
+        if (this.phase === 'connecting' || this.phase === 'offline') await this.catchUp()
         this.tellViewing()
         break
       case 'ping':
-        if (this.phase === 'offline') {
-          if (this.loaded) {
-            this.phase = 'live'
-            this.registerPush()
-            void this.flushQueue()
-          } else await this.reload()
-        }
+        // The line is there and the snapshot failed: once more, also with one from before. Without it
+        // the app would go on with what it had, and miss what came meanwhile.
+        if (this.phase === 'offline') await this.catchUp()
         break
       case 'down':
         if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
@@ -487,8 +487,22 @@ export class Store {
     }
   }
 
-  /** The whole state again: when the line opens, and when pulled down. */
+  /** The whole state again, as it is from now on: one already on its way may be from before. */
   async reload(): Promise<void> {
+    await this.reloading
+    await this.catchUp()
+  }
+
+  /**
+   * The whole state, for a line that opens or comes back: the one on its way serves. One at a time:
+   * with two, the failure of one would undo what the other brought.
+   */
+  private catchUp(): Promise<void> {
+    this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
+    return this.reloading
+  }
+
+  private async takeSnapshot(): Promise<void> {
     // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
     this.syncing = true
     try {
