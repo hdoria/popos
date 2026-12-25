@@ -369,6 +369,7 @@ describe("a file of ours", () => {
   // A joiner, a variation selector, an empty Braille cell, a note with no head
   // and a wide space: each draws nothing.
   it.each([
+    "\uFFFC",
     "\u200D",
     "\uFE0F",
     "\u2800",

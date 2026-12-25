@@ -394,6 +394,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
       await boss.call("releaseAgent", { id: agent.id });
       const all = await answer(...everything);
+      // The folder too, whose name no skill's list says.
+      expect(all).toMatch(/openly[^}]*fileCount/u);
       expect(all).toMatch(/About openly/u);
       expect(all).toMatch(/What openly says/u);
     });

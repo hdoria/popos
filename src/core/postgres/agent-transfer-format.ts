@@ -124,11 +124,11 @@ export function writeAgentFile(
 // ---------- Reading ----------
 
 // Whoever imports reads the text before it comes in, so it may hold nothing they
-// can't see: controls, direction marks, blanks of no width, tags. The joiners and
-// the selectors that emoji and scripts need stay, but not enough of them together
-// to spell a message.
+// can't see: controls, direction marks, blanks of no width, tags, the place of an
+// object that isn't there. The joiners and the selectors that emoji and scripts
+// need stay, but not enough of them together to spell a message.
 const UNSEEN =
-  /(?!\t|\n|\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB]/gu;
+  /(?!\t|\n|\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cc}\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFC]/gu;
 const JOINED = /(?:\u200C|\u200D|\uFE0E|\uFE0F){3,}/gu;
 // What leaves a place empty: every space, the two signs drawn as nothing, and
 // what stays of the above. Many together, in a line or as lines of their own,
