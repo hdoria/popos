@@ -12,16 +12,16 @@ import { L } from "../../shared/lang";
 import { freed } from "../browser-control";
 import { cleanName } from "../people-rules";
 import { isAdmin } from "../policy-people";
-import { actorOf, lockAdministration, refuse } from "./administration";
-import { activeAgent } from "./agents";
 import {
-  controlOf,
-  listedFor,
-  mayUse,
-  noteBrowser,
-  putControl,
-} from "./browser-sessions";
-import type { BrowserRow } from "./browser-sessions";
+  actorOf,
+  lockAdministration,
+  permissionsIn,
+  refuse,
+} from "./administration";
+import { activeAgent } from "./agents";
+import { controlOf, listedFor, mayUse, putControl } from "./browser-holds";
+import type { BrowserRow } from "./browser-holds";
+import { noteBrowser } from "./browser-sessions";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { SaidRefusal } from "./said-refusal";
@@ -169,9 +169,11 @@ async function takeBack(
   was: BrowserRow,
   sites: string[]
 ): Promise<void> {
+  const { personId } = was;
   const stays =
     same(sites, was.sites) &&
-    (was.personId === null || (await mayUse(c, was, was.personId)));
+    (personId === null ||
+      (await mayUse(c, { ...was, personId }, permissionsIn)));
   if (!stays) {
     await putControl(drizzleOn(c), was.id, freed(controlOf(was)));
   }

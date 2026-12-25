@@ -46,6 +46,8 @@ O tempo de cada um acaba sozinho:
 
 O servidor confere tudo de novo antes de cada passo do agente, cada tecla da pessoa e cada imagem. Para na mesma hora quem sai da lista ou da equipe, é suspenso ou removido, deixa de ver o agente ou perde a permissão de chamá-lo. Também para tudo quando o agente é arquivado ou a sessão é removida.
 
+Quem perde o direito de usar perde também o turno, na mesma transação. Ganhar o direito de volta não devolve o navegador: é preciso começar ou assumir de novo.
+
 A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele fica com ninguém.
 
 `sweep` libera o que passou do tempo e diz quais navegadores abertos não são mais de ninguém, cada um com o turno conferido. Quem chama fecha só o navegador que ainda está naquele turno ou antes dele. `start` libera todos e serve para quando o servidor liga. Nenhum dos dois é chamado ainda.
@@ -62,5 +64,5 @@ Registra quem criou, mudou, removeu e assumiu, e quem mudou a lista de quem usa,
 - `src/core/browser-control.ts`: quem está com o navegador e o turno. Não conhece o banco.
 - `src/core/postgres/browser-setups.ts`: preparar.
 - `src/core/postgres/browser-sessions.ts`: usar, assumir, devolver e conferir.
-- `src/core/postgres/browser-holds.ts`: tirar o navegador de quem o tem na pausa, na suspensão e na remoção da pessoa.
+- `src/core/postgres/browser-holds.ts`: quem pode usar agora, e tirar o navegador de quem o tem na pausa, na suspensão, na remoção da pessoa e em qualquer mudança de permissão, equipe ou agente.
 - `src/runner/browser/`: o navegador em si, que não sabe quem é a pessoa.

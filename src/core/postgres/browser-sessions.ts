@@ -8,12 +8,10 @@
 // read again each time, with the list of who may use the session. Once any of
 // it is lost, the next step, picture or key is refused, and `sweep` says which
 // browsers to end.
-import { and, asc, eq, inArray, isNotNull, or } from "drizzle-orm";
+import { asc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import { seesAgent } from "../../shared/access";
 import type { AuditKind } from "../../shared/administration";
-import { missingFor } from "../../shared/agents";
 import type { BrowserHands, BrowserView } from "../../shared/browser-sessions";
 import { L } from "../../shared/lang";
 import {
@@ -33,21 +31,19 @@ import {
   shareAdministration,
 } from "./administration";
 import { agentsPaused, refuseWhilePaused } from "./agent-pause";
-import { activeAgent, presentPerson } from "./agents";
-import { freeHolds } from "./browser-holds";
-import { drizzleOn } from "./drizzle";
-import type { Tx } from "./drizzle";
-import { SaidRefusal } from "./said-refusal";
 import {
-  agents,
-  browserSessionPeople,
-  browserSessions,
-  browserSessionTeams,
-  teamPeople,
-} from "./schema";
+  callsAgent,
+  controlOf,
+  freeHolds,
+  listedFor,
+  mayUse,
+  putControl,
+} from "./browser-holds";
+import type { BrowserRow } from "./browser-holds";
+import { drizzleOn } from "./drizzle";
+import { SaidRefusal } from "./said-refusal";
+import { agents, browserSessions } from "./schema";
 import { transaction } from "./transaction";
-
-export type BrowserRow = typeof browserSessions.$inferSelect;
 
 const READ = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
@@ -80,85 +76,9 @@ const no = (why: keyof typeof WORDS): never => {
   throw new SaidRefusal(WORDS[why]);
 };
 
-export const controlOf = ({
-  heldBy,
-  personId,
-  turn,
-  until,
-}: BrowserRow): Control =>
-  heldBy === null || personId === null || until === null
-    ? { turn }
-    : { hold: { by: heldBy, personId, until }, turn };
-
-export async function putControl(
-  db: Tx,
-  id: string,
-  { hold, turn }: Control
-): Promise<void> {
-  await db
-    .update(browserSessions)
-    .set({
-      heldBy: hold?.by ?? null,
-      personId: hold?.personId ?? null,
-      turn,
-      until: hold?.until ?? null,
-    })
-    .where(eq(browserSessions.id, id));
-}
-
 // No id has a NUL, and the database would fail on one instead of finding nothing.
 const idIs = (id: string) =>
   eq(browserSessions.id, id.includes("\0") ? "" : id);
-
-// Whoever may call this agent now, in their own conversation with it.
-async function callsAgent(
-  c: PoolClient,
-  agentId: string,
-  personId: string
-): Promise<boolean> {
-  if (agentId.includes("\0")) {
-    return false;
-  }
-  const person = await presentPerson(c, personId);
-  const agent = await activeAgent(c, agentId);
-  return (
-    person !== undefined &&
-    agent !== undefined &&
-    seesAgent(person, [], agent.id) &&
-    missingFor("dm", await permissionsIn(c, personId)).length === 0
-  );
-}
-
-// The sessions listed for someone, or for a team they are in.
-export async function listedFor(
-  db: Tx,
-  personId: string
-): Promise<Set<string>> {
-  const rows = await db
-    .select({ id: browserSessionPeople.sessionId })
-    .from(browserSessionPeople)
-    .where(eq(browserSessionPeople.personId, personId))
-    .union(
-      db
-        .select({ id: browserSessionTeams.sessionId })
-        .from(browserSessionTeams)
-        .innerJoin(
-          teamPeople,
-          eq(teamPeople.teamId, browserSessionTeams.teamId)
-        )
-        .where(eq(teamPeople.personId, personId))
-    );
-  return new Set(rows.map(({ id }) => id));
-}
-
-export async function mayUse(
-  c: PoolClient,
-  { agentId, id }: Pick<BrowserRow, "agentId" | "id">,
-  personId: string
-): Promise<boolean> {
-  const listed = await listedFor(drizzleOn(c), personId);
-  return listed.has(id) && (await callsAgent(c, agentId, personId));
-}
 
 // What the team's history keeps: which session, of which agent and who. Never
 // where it went. self: whoever changed the list let themselves in, or out.
@@ -181,20 +101,24 @@ export async function noteBrowser(
 }
 
 // The session, for someone who may use it. Anyone else reads the same as if
-// there were none.
+// there were none. It is held until the transaction ends: whatever takes it from
+// them waits for this, or is seen here.
 async function usableRow(
   c: PoolClient,
-  { id, personId }: BrowserUse,
-  lock = false
+  { id, personId }: BrowserUse
 ): Promise<BrowserRow> {
-  const query = drizzleOn(c).select().from(browserSessions).where(idIs(id));
-  const [row] = await (lock ? query.for("update") : query);
-  return row !== undefined && (await mayUse(c, row, personId))
+  const [row] = await drizzleOn(c)
+    .select()
+    .from(browserSessions)
+    .where(idIs(id))
+    .for("update");
+  return row !== undefined &&
+    (await mayUse(c, { ...row, personId }, permissionsIn))
     ? row
     : no("gone");
 }
 
-// Lasting longer, only while it is the same turn.
+// Lasting longer. The row is held since it was read (usableRow).
 async function keep(
   c: PoolClient,
   row: BrowserRow,
@@ -209,9 +133,7 @@ async function keep(
     await drizzleOn(c)
       .update(browserSessions)
       .set({ until })
-      .where(
-        and(eq(browserSessions.id, row.id), eq(browserSessions.turn, row.turn))
-      );
+      .where(eq(browserSessions.id, row.id));
   }
   return { hands: hold.by, sites: row.sites, turn: row.turn };
 }
@@ -243,7 +165,7 @@ export class PostgresBrowserSessions {
     return await transaction(
       this.#pool,
       async (c) => {
-        if (!(await callsAgent(c, agentId, personId))) {
+        if (!(await callsAgent(c, { agentId, personId }, permissionsIn))) {
           return [];
         }
         const db = drizzleOn(c);
@@ -370,9 +292,12 @@ export class PostgresBrowserSessions {
       const ended = new Map(open.map((id) => [id, Number.MAX_SAFE_INTEGER]));
       for (const row of rows) {
         const control = controlOf(row);
-        const hold = holdNow(control, now);
-        // oxlint-disable-next-line no-await-in-loop -- one connection
-        if (hold !== undefined && (await mayUse(c, row, hold.personId))) {
+        const { personId } = holdNow(control, now) ?? {};
+        if (
+          personId !== undefined &&
+          // oxlint-disable-next-line no-await-in-loop -- one connection
+          (await mayUse(c, { ...row, personId }, permissionsIn))
+        ) {
           ended.delete(row.id);
         } else if (control.hold === undefined) {
           ended.set(row.id, control.turn);
@@ -407,7 +332,7 @@ export class PostgresBrowserSessions {
   ): Promise<BrowserTurn> {
     return await transaction(this.#pool, async (c) => {
       await shareAdministration(c);
-      const row = await usableRow(c, use, true);
+      const row = await usableRow(c, use);
       const control = await change(c, row);
       if (typeof control === "string") {
         return no(control);

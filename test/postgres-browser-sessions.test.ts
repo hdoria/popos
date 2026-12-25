@@ -17,12 +17,15 @@ import {
 } from "../src/core/postgres/administration";
 import { retireAgent } from "../src/core/postgres/agent-deletion";
 import { setPaused } from "../src/core/postgres/agent-pause";
+import { PostgresAgents } from "../src/core/postgres/agents";
 import { PostgresBrowserSessions } from "../src/core/postgres/browser-sessions";
 import type { BrowserUse } from "../src/core/postgres/browser-sessions";
 import { PostgresBrowserSetups } from "../src/core/postgres/browser-setups";
+import { PostgresChat } from "../src/core/postgres/chat";
 import { reconcile } from "../src/core/postgres/restore";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { transaction } from "../src/core/postgres/transaction";
+import { EVERYTHING } from "../src/shared/access";
 import { BROWSER_LIMITS } from "../src/shared/browser-sessions";
 import { L } from "../src/shared/lang";
 import {
@@ -58,6 +61,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     let sql: Pool;
     let pool: Pool;
     let administration: PostgresAdministration;
+    let agents: PostgresAgents;
     let sessions: PostgresBrowserSessions;
     let setups: PostgresBrowserSetups;
     let teams: PostgresTeams;
@@ -80,6 +84,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "INSERT INTO agents (id, name, handle, created_at, updated_at) VALUES ($1, $1, $1, 1, 1)",
         [id]
+      );
+      return id;
+    };
+    const newTeam = async (personId: string): Promise<string> => {
+      const id = fresh("team");
+      await sql.query(
+        "INSERT INTO teams (id, name, created_at, updated_at) VALUES ($1, $1, 1, 1)",
+        [id]
+      );
+      await sql.query(
+        "INSERT INTO team_people (team_id, person_id, added_at) VALUES ($1, $2, 1)",
+        [id, personId]
       );
       return id;
     };
@@ -164,6 +180,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       sql.on("error", () => {});
       pool = await startInstallation(alpha);
       administration = new PostgresAdministration(pool);
+      agents = new PostgresAgents(
+        pool,
+        new PostgresChat(pool, { revocations: revocationsOf(alpha) })
+      );
       sessions = new PostgresBrowserSessions(pool);
       setups = new PostgresBrowserSetups(pool);
       teams = new PostgresTeams(pool);
@@ -440,15 +460,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("is used through a team only while in it", async () => {
       const [agentId, personId] = [await newAgent(), await newcomer()];
-      const team = fresh("team");
-      await sql.query(
-        "INSERT INTO teams (id, name, created_at, updated_at) VALUES ($1, $1, 1, 1)",
-        [team]
-      );
-      await sql.query(
-        "INSERT INTO team_people (team_id, person_id, added_at) VALUES ($1, $2, 1)",
-        [team, personId]
-      );
+      const team = await newTeam(personId);
       const id = await setUp(agentId, [], { teams: [team] });
       const use = { id, personId };
       const outside = { id, personId: await newcomer() };
@@ -498,7 +510,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(refusal(sessions.inTurn(step, NOW))).resolves.toBe(CHANGED);
     });
 
-    const REGAINED: [string, (use: BrowserUse) => Promise<unknown>][] = [
+    const REGAINED: [
+      string,
+      (use: BrowserUse & { agentId: string }) => Promise<unknown>,
+    ][] = [
       [
         "suspended and let back in",
         async ({ personId }) => {
@@ -516,6 +531,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await resave(use, { people: [use.personId] });
         },
       ],
+      [
+        "out of the team that let them, and back in",
+        async (use) => {
+          const { personId } = use;
+          const team = await newTeam(personId);
+          await resave(use, { people: [], teams: [team] });
+          await expect(refusal(sessions.watch(use, NOW))).resolves.toBe("ok");
+          await teams.setPeople(OWNER, team, { add: [], remove: [personId] });
+          await teams.setPeople(OWNER, team, { add: [personId], remove: [] });
+        },
+      ],
+      [
+        "whose agent was archived and restored",
+        async ({ agentId }) => {
+          await agents.archive(OWNER, agentId, true, NOW);
+          await agents.archive(OWNER, agentId, false, NOW);
+        },
+      ],
+      [
+        "kept from the agent and shown it again",
+        async ({ personId }) => {
+          const none = { agents: [], channels: [], sectors: [] };
+          const picked = { ...none, mode: "picked" } as const;
+          await administration.setPersonAccess(OWNER, personId, picked, NOW);
+          await administration.setPersonAccess(
+            OWNER,
+            personId,
+            EVERYTHING,
+            NOW
+          );
+        },
+      ],
+      [
+        "kept from calling agents and let again",
+        async () => {
+          const calling = ["talk_to_agents"] as const;
+          await administration.changeMemberPermissions(
+            OWNER,
+            { add: [], remove: [...calling] },
+            NOW
+          );
+          await administration.changeMemberPermissions(
+            OWNER,
+            { add: [...calling], remove: [] },
+            NOW
+          );
+        },
+      ],
     ];
 
     it.each(REGAINED)("isn't still had by someone %s", async (_, regain) => {
@@ -525,6 +588,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const key = { ...use, by: "person", turn } as const;
       await expect(refusal(sessions.inTurn(key, NOW))).resolves.toBe(CHANGED);
       await expect(ends(use, NOW)).resolves.toBeTruthy();
+    });
+
+    it("stays with whoever may still use it when others lose theirs", async () => {
+      const [use, other] = [await given(), await given()];
+      const { turn } = await sessions.take(use, NOW);
+      await sessions.take(other, NOW);
+      await agents.archive(OWNER, other.agentId, true, NOW);
+      const key = { ...use, by: "person", turn } as const;
+      await expect(sessions.inTurn(key, NOW)).resolves.toMatchObject({ turn });
+      await expect(ends(use, NOW)).resolves.toBeFalsy();
     });
 
     it("doesn't keep who had it once they are removed", async () => {
@@ -552,7 +625,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
-    it("a step under way doesn't make the next one's turn last", async () => {
+    it("a step or a picture under way is refused once it changed hands", async () => {
       const use = await given();
       const { turn } = await sessions.begin(use, NOW);
       const other = await sql.connect();
@@ -566,7 +639,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const going = refusal(sessions.inTurn(step, NOW + 60_000));
         await waiting(1);
         await other.query("COMMIT");
-        await going;
+        await expect(going).resolves.toBe(CHANGED);
       } finally {
         other.release();
       }
@@ -575,6 +648,54 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [use.id]
       );
       expect(Number(rows[0]?.until)).toBe(NOW + PERSON_MS);
+    });
+
+    it("a step or a picture under way is refused once access is lost", async () => {
+      const [stepping, watching] = [await given(), await given()];
+      const { turn } = await sessions.begin(stepping, NOW);
+      await sessions.take(watching, NOW);
+      const step = { ...stepping, by: "agent", turn } as const;
+      const answers = await transaction(pool, async (c) => {
+        for (const { id } of [stepping, watching]) {
+          // oxlint-disable no-await-in-loop -- one connection
+          await c.query(
+            "DELETE FROM browser_session_people WHERE session_id = $1",
+            [id]
+          );
+          await c.query(
+            "UPDATE browser_sessions SET held_by = NULL, person_id = NULL, until = NULL, turn = turn + 1 WHERE id = $1",
+            [id]
+          );
+          // oxlint-enable no-await-in-loop
+        }
+        const asked = [
+          refusal(sessions.inTurn(step, NOW)),
+          refusal(sessions.watch(watching, NOW)),
+        ];
+        await waiting(2);
+        return { asked };
+      });
+      await expect(Promise.all(answers.asked)).resolves.toStrictEqual([
+        GONE,
+        GONE,
+      ]);
+    });
+
+    it("isn't swept in the middle of a change of who may do what", async () => {
+      const use = await given();
+      await sessions.begin(use, NOW);
+      const { ended } = await transaction(pool, async (c) => {
+        await lockAdministration(c);
+        // Nothing of the session's own row is held here.
+        await c.query(
+          "DELETE FROM browser_session_people WHERE session_id = $1",
+          [use.id]
+        );
+        const swept = { ended: ends(use, NOW) };
+        await waiting(1);
+        return swept;
+      });
+      await expect(ended).resolves.toBeTruthy();
     });
 
     it("waits for a change of who may do what, and goes by it", async () => {
@@ -642,6 +763,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "others",
         "out",
       ]);
+    });
+
+    it("keeps no site in the history", async () => {
+      const use = await given();
+      await resave(use, { sites: ["secret-shop.example"] });
+      await sessions.take(use, NOW);
+      await setups.remove(OWNER, use.id, NOW);
+      const { rows } = await sql.query<{ entry: string; kind: string }>(
+        "SELECT kind, row_to_json(activity)::text AS entry FROM activity WHERE target = $1",
+        [use.id]
+      );
+      expect(rows.map(({ kind }) => kind).toSorted()).toStrictEqual([
+        "browser.changed",
+        "browser.created",
+        "browser.removed",
+        "browser.taken",
+      ]);
+      const written = rows.map(({ entry }) => entry).join("\n");
+      expect(written).not.toContain("example");
     });
 
     it("is one of up to ten of its agent", async () => {

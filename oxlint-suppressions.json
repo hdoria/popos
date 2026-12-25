@@ -9234,7 +9234,7 @@
       "count": 28
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 8
@@ -11142,7 +11142,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
