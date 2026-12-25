@@ -17,7 +17,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
-import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -72,13 +72,13 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
-import { TUCANO_SCHEME } from '../shared/identity'
-import { inviteLink, type PairingLink, pairingLink } from '../shared/servers'
+import { basePath } from '../shared/base-path'
+import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, signinOf, unauthorizedText } from './people'
-import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
+import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
@@ -112,7 +112,7 @@ const page = join(import.meta.dirname, '..', 'renderer')
 // A brand with problems stops the server, which says what they are.
 const brand = (() => {
   try {
-    return loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page })
+    return brandAt(loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page }), basePath(process.env.TUCANO_URL))
   } catch (error) {
     return refuseToStart(error)
   }
@@ -196,8 +196,10 @@ if (process.argv[2] === 'pair') {
   const person = await personHere(database, asked).catch(refuseToStart)
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
-  console.log(pairingLink({ origin: publicUrl, code }))
-  console.log(`${publicUrl}/?code=${code}\nOn a phone, in the Tucano app: ${pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME)}`)
+  const { browser, link, phone } = pairingLinks(publicUrl, code)
+  // In a folder of an address, only the browser gets there.
+  const lines = [link, browser, phone === undefined ? undefined : `On a phone, in the Tucano app: ${phone}`]
+  console.log(lines.filter((line) => line !== undefined).join('\n'))
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -304,7 +306,8 @@ const pairDoor: PairDoor = {
   mint: async (person, label, madeAt, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt, by }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
-  brand: brand.page
+  brand: brand.page,
+  base: brand.base
 }
 
 // What needs the desktop's core (uploads, files, documents, a server's folders, agents' pages, MCP, a connector's
@@ -350,7 +353,7 @@ async function companyOffered(): Promise<boolean> {
   }
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
+const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -388,7 +391,7 @@ function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
   if (!company || !isCompanyPath(url.pathname)) {
     return false
   }
-  const door = { brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
+  const door = { base: brand.base, brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
   companySignIn({ ...visit, door }).catch(unavailable(req, res))
   return true
 }
@@ -514,15 +517,14 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     return app ? json(res, 400, { error }) : again(error)
   }
   if (app) return json(res, 200, { key: out.key })
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''
-  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
+  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, out.key, brand.base), location: './', 'cache-control': 'no-store' }).end()
 }
 
 // A one-time code that signs a device in as this person, as the link the phone opens and as the browser's. `by`: whoever
 // asked for it, when it is for someone else.
 function pairing(personId: string, minutes?: number, by?: string): PairingLink {
   const { code, expiresAt } = pairCodes.make(personId, minutes, by)
-  return { code, link: pairingLink({ origin: publicUrl, code }), phone: pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME), browser: `${publicUrl}/?code=${code}`, expiresAt }
+  return { code, expiresAt, ...pairingLinks(publicUrl, code) }
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
