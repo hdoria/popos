@@ -1,13 +1,14 @@
 // What a subscription's program can reach from inside the server's container
 // (docs/adr/0012): the image's own base, with the user and the limits of
 // deploy/compose.yaml. A stand-in tries every door and says what it found.
+// And what the server's own readers of links and files may take in there.
 // Needs Docker and runs only with CONFINED_PROOF=1. With CLAUDE_PROGRAM,
 // CODEX_PROGRAM and GROK_PROGRAM, the paths of the published programs for Linux, the real ones
 // run too, against a stand-in of their provider and signed in to nothing.
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, test } from "vitest";
 
 import { isRecord } from "../src/core/ai/service";
 import type { PlanAnswer } from "../src/core/engines/plan-round";
@@ -453,4 +454,22 @@ describe.skipIf(process.env.CONFINED_PROOF !== "1")(
       120_000
     );
   }
+);
+
+test.skipIf(process.env.CONFINED_PROOF !== "1")(
+  "has room for the server's readers, and outlives them where there is none",
+  async () => {
+    const container = await serverContainer("readers-driver.ts");
+    try {
+      expect(container.run([], ["--memory-swap", "1g"])).toBe(
+        '{"after":"read","lost":false}'
+      );
+      // The system ends the readers, and never the server, which reads the next one.
+      const small = ["--memory", "384m", "--memory-swap", "384m"];
+      expect(container.run([], small)).toBe('{"after":"read","lost":true}');
+    } finally {
+      container.close();
+    }
+  },
+  240_000
 );

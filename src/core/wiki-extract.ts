@@ -11,11 +11,14 @@ import { zipFromBuffer } from './zip'
 
 export const MAX_FILE = MAX_WIKI_FILE
 export const MAX_TEXT = 400_000 // characters kept from one source
+// A public page's HTML takes many times its size to read, and one with words to keep is far smaller.
+export const MAX_PAGE = 5 * 1024 * 1024
 const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yaml'])
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
+const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 const clip = (s: string): string => {
-  const t = s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  const t = tidy(s)
   return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : t
 }
 
@@ -86,6 +89,24 @@ const two = (n: number): string => String(n).padStart(2, '0')
 const formatOf = (cell: Cell): string => (cell.numFmt ?? '').split(';')[0] ?? ''
 const bare = (format: string): string => format.replaceAll(/"[^"]*"|\[[^\]]*\]|\\./gu, '')
 
+// A sheet writes the same few ways in every cell, and what writes one takes memory V8 doesn't count: made again for each
+// cell, those of a long sheet took gigabytes.
+const days = new Map<string, Intl.DateTimeFormat>()
+function dayText(at: Date): string {
+  const place = locale()
+  const writer = days.get(place) ?? new Intl.DateTimeFormat(place, { timeZone: 'UTC' })
+  days.set(place, writer)
+  return writer.format(at)
+}
+const amounts = new Map<string, Intl.NumberFormat>()
+function amountText(n: number, options: Intl.NumberFormatOptions): string {
+  const place = locale()
+  const way = JSON.stringify([place, options])
+  const writer = amounts.get(way) ?? new Intl.NumberFormat(place, options)
+  amounts.set(way, writer)
+  return writer.format(n)
+}
+
 // A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC. A time alone comes as a part of the day
 // the sheet counts from, and a sum of hours (a format in [h]) as a day after it.
 function whenText(at: Date, format: string, from: number): string {
@@ -101,7 +122,7 @@ function whenText(at: Date, format: string, from: number): string {
   if (time && seconds >= 0 && seconds < DAY_MS / 1000) {
     return time
   }
-  const day = at.toLocaleDateString(locale(), { timeZone: 'UTC' })
+  const day = dayText(at)
   return time && seconds % (DAY_MS / 1000) ? `${day} ${time}` : day
 }
 
@@ -113,7 +134,7 @@ function numberText(n: number, format: string): string {
   const minimumFractionDigits = Math.min(after.length, 20)
   const digits = { maximumFractionDigits: Math.max(minimumFractionDigits, 2), minimumFractionDigits }
   if (plain.includes('%')) {
-    return n.toLocaleString(locale(), { ...digits, style: 'percent' })
+    return amountText(n, { ...digits, style: 'percent' })
   }
   // [$R$-416], "R$" or a bare sign; [$-416] is only a language.
   const money = /\[\$(?<tagged>[^\]-]+)[^\]]*\]|"(?<quoted>[^"]*\p{Sc}[^"]*)"|(?<alone>\p{Sc})(?![^[]*\])/u.exec(format)
@@ -122,7 +143,7 @@ function numberText(n: number, format: string): string {
   if (!money || !sign) {
     return String(n)
   }
-  const amount = n.toLocaleString(locale(), digits)
+  const amount = amountText(n, digits)
   return money.index < format.search(/[0#?]/u) ? `${sign} ${amount}` : `${amount} ${sign}`
 }
 
@@ -155,14 +176,30 @@ function cellText(v: CellValue, format: string, from: number): string {
 const noResult = (v: CellValue): boolean =>
   typeof v === 'object' && v !== null && ('formula' in v || 'sharedFormula' in v) && (v.result === undefined || (v.result instanceof Date && Number.isNaN(v.result.getTime())))
 
+// One page after the other, and none past what is kept: all of them at once, a long PDF took several times the memory.
+async function pdfPages(data: Buffer): Promise<string[]> {
+  const { getDocumentProxy } = await import('unpdf')
+  const pdf = await getDocumentProxy(new Uint8Array(data))
+  const pages: string[] = []
+  let kept = 0
+  for (let n = 1; n <= pdf.numPages && kept <= MAX_TEXT; n += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each one leaves the memory before the next
+    const page = await pdf.getPage(n)
+    // oxlint-disable-next-line no-await-in-loop -- the same
+    const { items } = await page.getTextContent()
+    const text = items.map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ''}` : '')).join('')
+    page.cleanup()
+    kept += tidy(text).length
+    pages.push(`${L('core.wikiExtract.page')} ${n}\n\n${text}`)
+  }
+  return pages
+}
+
 export async function extractFile(name: string, data: Buffer): Promise<string> {
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
   const ext = extname(name).toLowerCase()
   if (ext === '.pdf') {
-    const { extractText, getDocumentProxy } = await import('unpdf')
-    const pdf = await getDocumentProxy(new Uint8Array(data))
-    const { text } = await extractText(pdf, { mergePages: false })
-    const pages = (Array.isArray(text) ? text : [text]).map((t, k) => `${L('core.wikiExtract.page')} ${k + 1}\n\n${t}`)
+    const pages = await pdfPages(data)
     const out = clip(pages.join('\n\n'))
     if (out.replace(/(Página|Page) \d+/g, '').trim().length < 20) throw new Error(L('core.wikiExtract.thisPdfHasNoTextItMustBe'))
     return out
@@ -281,12 +318,12 @@ export function extractPublicPage(url: string, fetcher: Fetcher = safeFetch({ st
     const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
     if (type?.startsWith('text/') || type === 'application/xhtml+xml' || type === 'application/pdf') return response
     throw new Error(L('core.postgresWiki.pageUnreadable'))
-  })
+  }, MAX_PAGE)
 }
 
 // A web page's main content, and its title. Fetched through the guard against the inside (see
 // safe-fetch) unless the caller passes the plain fetch: the desktop's own person, on their computer.
-export async function extractLink(url: string, fetcher: Fetcher = safeFetch()): Promise<{ title: string; text: string }> {
+export async function extractLink(url: string, fetcher: Fetcher = safeFetch(), maxPage = MAX_FILE): Promise<{ title: string; text: string }> {
   if (!/^https?:\/\//i.test(url)) throw new Error(L('core.wikiExtract.linkMustStartWithHttpOrHttps'))
   const res = await fetcher(url, { headers: { 'user-agent': 'Mozilla/5.0 (Tucano wiki)', accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' }, signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw new Error(L('core.wikiExtract.pageAnsweredStatus', { status: res.status }))
@@ -296,6 +333,9 @@ export async function extractLink(url: string, fetcher: Fetcher = safeFetch()): 
   const last = new URL(res.url || url).pathname.split('/').pop() || 'arquivo'
   if (type.includes('pdf')) return { title: decodeURIComponent(last), text: await extractFile(`${last}.pdf`, buf) }
   if (!type.includes('html')) return { title: decodeURIComponent(last), text: clip(buf.toString('utf8')) }
+  if (buf.length > maxPage) {
+    throw new Error(L('core.postgresWiki.pageUnreadable'))
+  }
   const { parseHTML } = await import('linkedom')
   const { Readability } = await import('@mozilla/readability')
   const { document } = parseHTML(buf.toString('utf8'))

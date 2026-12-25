@@ -14,7 +14,7 @@ test("the subscription programs' tests run when anything they load changes", () 
     )
   );
   expect(tests).toHaveLength(7);
-  expect(drivers).toHaveLength(5);
+  expect(drivers).toHaveLength(6);
   expect(
     unlisted(WORKFLOW, [...tests, ...drivers, "test/helpers/plan-program.ts"])
   ).toStrictEqual([]);
