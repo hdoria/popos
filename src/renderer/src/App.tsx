@@ -45,6 +45,7 @@ import { paintOmarchy, useOmarchy } from './omarchy'
 import { productName } from './brand'
 import { onPostgres, serves } from './served'
 import { dropOthersEdits } from './agent-edits'
+import { dropOthersAsked } from './asked-email'
 import { keepForReload } from './composer-drafts'
 import { restoreProposalDrafts, stashProposalDrafts } from './proposal-drafts'
 
@@ -99,6 +100,7 @@ export function App(): ReactNode {
   }, [])
   const you = useStore((s) => s.you)
   useEffect(dropOthersEdits, [you])
+  useEffect(dropOthersAsked, [you])
   useEffect(restoreProposalDrafts, [you])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
