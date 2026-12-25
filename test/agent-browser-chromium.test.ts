@@ -88,7 +88,7 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
   };
   // On the picture, whose places are fractions of it.
   const point = async (x: number, y: number): Promise<void> => {
-    const picture = await opened.browser.picture(0, 5000);
+    const picture = await opened.browser.picture(turn, 0, 5000);
     expect(picture).toBeDefined();
     await opened.browser.input(turn, [
       { kind: "click", x: x / 1280, y: y / 800 },
@@ -289,7 +289,7 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
       "",
     ]);
     // The person who decides sees it too.
-    await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+    await expect(opened.browser.picture(turn, 0, 5000)).resolves.toBeDefined();
     const { view: kept } = await opened.browser.decide(turn, []);
     expect(kept?.url).toBe(site.url("/fields"));
     expect(kept?.elements).toStrictEqual(view.elements);
@@ -493,7 +493,9 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
       await wait(after);
       await take();
       await giving;
-      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
       await handBack();
       // oxlint-enable no-await-in-loop
     }
@@ -551,13 +553,13 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
   it("shows nothing of the person's from when they give it back", async () => {
     await open("/login");
     await take();
-    const seen = await opened.browser.picture(0, 5000);
+    const seen = await opened.browser.picture(turn, 0, 5000);
     expect(seen).toBeDefined();
-    const looking = opened.browser.picture(seen!.seq, 5000);
+    const looking = codeOf(opened.browser.picture(turn, seen!.seq, 5000));
     const giving = handBack();
-    await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
     await giving;
-    await looking;
+    await expect(looking).resolves.toBe("turn");
   });
 
   it("gives up on a site that doesn't answer, and stays open", async () => {
@@ -664,19 +666,19 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
 
   it("shows the next person nothing of the one before", async () => {
     await drafted();
-    const before = await opened.browser.picture(0, 5000);
+    const before = await opened.browser.picture(turn, 0, 5000);
     turn += 1;
     const taking = opened.browser.take(turn);
-    await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
     await taking;
-    const after = await opened.browser.picture(before!.seq, 5000);
+    const after = await opened.browser.picture(turn, before!.seq, 5000);
     expect(after).toBeDefined();
     // The draft was in the page the first one had. What is typed now is alone.
     await point(60, 20);
     await write("mine");
     await press("enter");
     await vi.waitFor(async () => {
-      const picture = await opened.browser.picture(0, 2000);
+      const picture = await opened.browser.picture(turn, 0, 2000);
       expect(picture).toBeDefined();
     }, SOON);
     const view = await handBack();
@@ -694,9 +696,61 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
       person = true;
       const taking = opened.browser.take(turn);
       await expect(giving).resolves.toBe("turn");
-      await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+      await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
       await taking;
-      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
+      await point(60, 20);
+      await write("mine");
+      await press("enter");
+      await wait(1000);
+      const view = await handBack();
+      expect(view.url).toBe(site.url("/?q=mine"));
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
+  it("shows the next person nothing of what the agent did for another", async () => {
+    const page = await open("/search");
+    const [field] = page.elements;
+    await act({ do: "type", ref: field!.ref, text: "agent-draft" });
+    await opened.browser.picture(turn, 0, 5000);
+    // The answer ended, and someone else took it.
+    turn += 2;
+    person = true;
+    const taking = opened.browser.take(turn);
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
+    await taking;
+    await point(60, 20);
+    await write("mine");
+    await press("enter");
+    await wait(1000);
+    const view = await handBack();
+    expect(view.url).toBe(site.url("/?q=mine"));
+
+    const again = await open("/search");
+    await act({
+      do: "type",
+      ref: again.elements[0]!.ref,
+      text: "agent-draft",
+    });
+    turn += 2;
+    await opened.browser.begin(turn);
+    await expect(valueNow()).resolves.toBe("");
+  });
+
+  it("shows the next person nothing when their taking it was lost", async () => {
+    for (const after of [0, 100, 200]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await drafted();
+      // It was freed, someone else took it, and only their giving it back came.
+      turn += 3;
+      const giving = codeOf(opened.browser.handBack(turn));
+      await wait(after);
+      await expect(codeOf(opened.browser.take(turn - 1))).resolves.toBe("turn");
+      await take();
+      await giving;
       await point(60, 20);
       await write("mine");
       await press("enter");
@@ -725,7 +779,9 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
       await opened.browser.begin(turn);
       await expect(giving).resolves.toBe("turn");
       await expect(valueNow()).resolves.toBe("");
-      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
       // oxlint-enable no-await-in-loop
     }
   });
@@ -755,7 +811,7 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     await take();
     await press("tab", "enter");
     await vi.waitFor(async () => {
-      const picture = await opened.browser.picture(0, 2000);
+      const picture = await opened.browser.picture(turn, 0, 2000);
       expect(picture).toBeDefined();
     }, SOON);
     const view = await handBack();
@@ -800,7 +856,7 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     let last: Buffer | undefined;
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- as someone who watches
-      const picture = await opened.browser.picture(seq, 2500);
+      const picture = await opened.browser.picture(turn, seq, 2500);
       if (!picture) {
         break;
       }

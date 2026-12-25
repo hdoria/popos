@@ -89,10 +89,10 @@ interface Options {
   turn: number;
 }
 
-// The page is still as a person had it, until it is opened again. given: they
-// gave it back, and in the turn right after may have it again as it is. Any
-// later it was freed in between, and may be someone else's. left: it is nobody's
-// now, and nobody sees it.
+// The page is still as someone had it, until it is opened again. given: they
+// gave it back, and in the turn right after may have it again as it is. left: it
+// is nobody's now, and nobody sees it. So is any page once a turn was skipped:
+// it was freed in between, and may be someone else's.
 type Remains = "given" | "left";
 
 function remaining(
@@ -103,9 +103,9 @@ function remaining(
     return "left";
   }
   if (person) {
-    return how === "handBack" ? "given" : "left";
+    return how === "handBack" && next ? "given" : "left";
   }
-  return was === undefined || (how === "take" && next) ? undefined : "left";
+  return next && (was === undefined || how === "take") ? undefined : "left";
 }
 
 const addressOf = (url: string): URL => {
@@ -123,6 +123,10 @@ const addressOf = (url: string): URL => {
   }
   throw new RefusalError("address");
 };
+
+// Any other would never be passed, or would let a turn that passed come back.
+const isNext = (turn: number, last: number): boolean =>
+  Number.isSafeInteger(turn) && turn > last;
 
 const isTurn = (error: unknown): boolean =>
   error instanceof RefusalError && error.code === "turn";
@@ -287,6 +291,9 @@ export class Browser {
     fromChrome: Readable,
     options: Options
   ): Promise<Browser> {
+    if (!Number.isSafeInteger(options.turn)) {
+      throw new RefusalError("turn");
+    }
     const browser = new Browser(new Devtools(toChrome, fromChrome), options);
     await browser.#start();
     return browser;
@@ -390,7 +397,7 @@ export class Browser {
   // and what the page did with it, doesn't stay behind. When the address doesn't
   // open, the page is empty.
   async handBack(turn: number): Promise<View> {
-    if (turn > this.#turn && !this.#person) {
+    if (isNext(turn, this.#turn) && !this.#person) {
       throw new RefusalError("control");
     }
     const over = this.#change(turn, "handBack");
@@ -401,9 +408,17 @@ export class Browser {
     });
   }
 
-  // For whoever watches: see Screen. Who may see it is not known here.
-  async picture(after: number, withinMs: number): Promise<Picture | undefined> {
-    return await this.#screen.after(after, withinMs);
+  // For whoever watches in that turn: see Screen. Who may see it is not known
+  // here.
+  async picture(
+    turn: number,
+    after: number,
+    withinMs: number
+  ): Promise<Picture | undefined> {
+    if (turn !== this.#turn) {
+      throw new RefusalError("turn");
+    }
+    return await this.#screen.after(after, withinMs, this.#hands.signal);
   }
 
   // Asked to close, Chrome writes its cookies first. Killed, it loses those of
@@ -571,7 +586,7 @@ export class Browser {
   }
 
   #change(turn: number, how: "begin" | "handBack" | "take"): AbortSignal {
-    if (turn <= this.#turn) {
+    if (!isNext(turn, this.#turn)) {
       throw new RefusalError("turn");
     }
     this.#remains = remaining(how, {

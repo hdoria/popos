@@ -538,7 +538,7 @@ describe("what whoever watches sees", () => {
     from.write('{"id":1,"result":{}}\0');
     await following;
     to.read();
-    const watching = screen.after(0, 5000);
+    const watching = screen.after(0, 5000, new AbortController().signal);
     screen.hide();
     screen.show();
     await answer(Buffer.from("the person's").toString("base64"));
@@ -647,6 +647,110 @@ const typedInto = async (
   const view = await browser.handBack(2);
   return view.title;
 };
+
+// A page of the test's own, on a Chrome of its own.
+const pageThat = async ({
+  answers,
+  focused,
+  title = () => "",
+}: {
+  answers?: (command: Command) => Record<string, unknown> | undefined;
+  focused?: () => Record<string, unknown>;
+  title?: () => string;
+}): Promise<{ asked: Command[]; browser: Browser }> => {
+  const { asked, from, say, to } = chromeThat((command) => {
+    const { method, params } = command;
+    if (method === "Target.setAutoAttach") {
+      say("Target.attachedToTarget", {
+        sessionId: "S",
+        targetInfo: { targetId: "page", type: "page" },
+      });
+    }
+    const page = {
+      [FOCUSED]: focused?.(),
+      [LOOK]: { title: title() },
+    };
+    const results: Record<string, Record<string, unknown>> = {
+      "Page.captureScreenshot": { data: "AAAA" },
+      "Runtime.evaluate": {
+        result: { value: page[text(params.expression)] ?? "complete" },
+      },
+      "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+    };
+    return answers?.(command) ?? { result: results[method] ?? {} };
+  });
+  const browser = await Browser.open(to, from, {
+    sites: ["shop.com"],
+    turn: 0,
+  });
+  return { asked, browser };
+};
+
+describe("the turns of a browser", () => {
+  it("are whole numbers, each after the one before", async () => {
+    const { from, to } = chromeThat(() => ({ result: {} }));
+    await expect(
+      Browser.open(to, from, { sites: [], turn: Number.NaN })
+    ).rejects.toMatchObject({ code: "turn" });
+
+    const { browser } = await pageThat({});
+    const odd = [Number.NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1];
+    for (const turn of [...odd, 0, -1]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(browser.take(turn)).rejects.toMatchObject({ code: "turn" });
+    }
+    await browser.take(1);
+    for (const turn of [...odd, 0, 1]) {
+      const asked = [
+        browser.take(turn),
+        browser.begin(turn),
+        browser.handBack(turn),
+      ];
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expect(Promise.allSettled(asked)).resolves.toMatchObject([
+        { reason: { code: "turn" } },
+        { reason: { code: "turn" } },
+        { reason: { code: "turn" } },
+      ]);
+    }
+    await expect(browser.handBack(2)).resolves.toBeDefined();
+  }, 30_000);
+
+  it("end every wait for a picture of the one before", async () => {
+    const { browser } = await pageThat({});
+    const waiting = async (turn: number): Promise<() => Promise<void>> => {
+      const seen = await browser.picture(turn, 0, 5000);
+      expect(seen).toBeDefined();
+      const asked = Date.now();
+      const ended = Promise.allSettled([
+        browser.picture(turn, seen!.seq, 20_000),
+      ]);
+      return async () => {
+        await expect(ended).resolves.toMatchObject([
+          { reason: { code: "turn" } },
+        ]);
+        expect(Date.now() - asked).toBeLessThan(5000);
+        await expect(browser.picture(turn, 0, 0)).rejects.toMatchObject({
+          code: "turn",
+        });
+      };
+    };
+    for (const { how, next, turn } of [
+      { how: "begin", next: 1, turn: 0 },
+      { how: "take", next: 2, turn: 1 },
+      { how: "handBack", next: 3, turn: 2 },
+      { how: "take", next: 5, turn: 3 },
+      { how: "take", next: 7, turn: 5 },
+    ] as const) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      const ended = await waiting(turn);
+      const changing = browser[how](next);
+      await ended();
+      await changing;
+      // oxlint-enable no-await-in-loop
+    }
+  }, 30_000);
+});
 
 describe("what a person types while the page moves on", () => {
   const plain = { place: "other", secret: false, value: "" };
@@ -1062,12 +1166,12 @@ describe("a browser given back halfway", () => {
       behavior: "deny",
     });
     await browser.take(1);
-    await expect(browser.picture(0, 1000)).resolves.toBeDefined();
+    await expect(browser.picture(1, 0, 1000)).resolves.toBeDefined();
     const giving = Promise.allSettled([browser.handBack(2)]);
     await vi.waitFor(() => {
       expect(was("Page.resetNavigationHistory")).toBeDefined();
     }, 5000);
-    await expect(browser.picture(0, 500)).resolves.toBeUndefined();
+    await expect(browser.picture(2, 0, 500)).resolves.toBeUndefined();
     await expect(giving).resolves.toMatchObject([
       { reason: { code: "failed" }, status: "rejected" },
     ]);
