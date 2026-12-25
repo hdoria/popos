@@ -331,6 +331,8 @@ final class Store {
             index.put(m)
             bump()
             if replyBook.answered(m) {
+                // The message shows as its reply goes: waiting for the burst would leave neither for a moment.
+                revision += 1
                 repliesChanged(m.conversationId)
                 Task { await loadReplies(m.conversationId) }
             }
