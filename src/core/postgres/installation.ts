@@ -3,9 +3,9 @@
 // expects, or when the database belongs to another installation. There is no fallback: writing to
 // a local SQLite store instead would leave two histories that diverge.
 import { createHash } from 'node:crypto'
-import pg from 'pg'
 import type { Pool, PoolClient, PoolConfig } from 'pg'
 import { type AppliedMigration, type Migration, pendingMigrations } from './migrations'
+import { openPool, whyLost } from './pool'
 
 export type StartupFailure = 'connection' | 'schema' | 'identity'
 
@@ -37,26 +37,26 @@ export function keyFingerprint(key: Uint8Array): string {
   return createHash('sha256').update(key).digest('hex')
 }
 
+const where = (connection: PoolConfig): string => `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
+
+// The refusal of a step on `pool` that failed because its connection did, with the code it was lost with; undefined when
+// it failed for another reason. Refused as the schema's, it would send someone to look for a fault that isn't there.
+export function connectionRefusal(pool: Pool, error: unknown, connection: PoolConfig, doing: string): PostgresStartupError | undefined {
+  const code = whyLost(pool, error)
+  return code === undefined ? undefined : new PostgresStartupError('connection', `The connection to PostgreSQL at ${where(connection)} failed (${code}) while ${doing}`, { cause: error })
+}
+
 // The pool, once the installation has checked it is talking to its own, up-to-date database.
 export async function openInstallation({ connection, identity, migrations }: OpenOptions): Promise<Pool> {
-  const pool = new pg.Pool({ connectionTimeoutMillis: 5_000, ...connection })
-  // A connection the server drops while idle (a restart, say) is replaced on next use; without a
-  // listener the pool's error event would end the process.
-  pool.on('error', () => undefined)
-  // The pool listens to idle connections only. One dropped while in use, between two statements, tells it by an
-  // event too, which would end the process just the same; the next statement on it fails, and says why.
-  pool.on('connect', (client) => {
-    client.on('error', () => {
-      // Nothing to do here: whoever has it learns from the next statement.
-    })
-  })
+  // A connection lost, idle or in use, is told in the log with its code (pool.ts). In use, the statement running on it
+  // or the next one fails too, and the next one doesn't say why.
+  const pool = openPool(connection)
   try {
     let client: PoolClient
     try {
       client = await pool.connect()
     } catch (error) {
-      const where = `${connection.host ?? 'localhost'}:${connection.port ?? 5432}`
-      throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where}: ${(error as Error).message}`, { cause: error })
+      throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(connection)}: ${(error as Error).message}`, { cause: error })
     }
     try {
       await checkSchema(client, migrations)
@@ -67,7 +67,9 @@ export async function openInstallation({ connection, identity, migrations }: Ope
     return pool
   } catch (error) {
     await pool.end().catch(() => undefined)
-    throw error
+    // checkSchema takes any failure to read the schema for a missing one, a connection lost there included.
+    const failed = error instanceof PostgresStartupError && error.reason === 'schema' ? error.cause : error
+    throw failed instanceof PostgresStartupError ? failed : (connectionRefusal(pool, failed, connection, 'checking the installation') ?? error)
   }
 }
 

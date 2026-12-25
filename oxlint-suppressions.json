@@ -10285,9 +10285,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "no-use-before-define": {
       "count": 3
     },
@@ -10301,9 +10298,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
@@ -28372,9 +28366,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 3
-    },
     "no-use-before-define": {
       "count": 4
     },
@@ -28400,10 +28391,10 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 8
+      "count": 5
     },
     "unicorn/numeric-separators-style": {
-      "count": 4
+      "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
       "count": 1
@@ -28789,9 +28780,6 @@
     "import/consistent-type-specifier-style": {
       "count": 4
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 1
     },
@@ -28799,9 +28787,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
