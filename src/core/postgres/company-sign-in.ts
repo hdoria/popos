@@ -83,6 +83,9 @@ interface Proof {
 // The same for someone new, who left for the provider at `at`.
 type Arrival = Newcomer & Proof & { at: number };
 
+// What their page brings back: which invite it showed, and until when it serves.
+type Shown = Arrival & { shown: string; until: number };
+
 // Why someone leaves for the provider, when it isn't only to sign in.
 export type Leaving =
   | { invite: string }
@@ -129,6 +132,9 @@ export interface Welcomed {
 export type Joined =
   // Something about the name, which can be typed again.
   | { account?: string; error: string; info: InviteInfo; status: "again" }
+  // Another invite waits for them now. Nothing is written until they say yes to
+  // that one, with this proof and the same secret.
+  | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
   | { status: "gone" | "stale" | "uninvited" };
 
@@ -543,7 +549,8 @@ export class PostgresCompanySignIn {
   // Someone new said their name, on the browser that came back from the
   // provider: they come in by the invite, as by its link or a code by email, and
   // their account there is linked in the same transaction. Everything the page
-  // was shown for is looked at again: it may have been open for half an hour.
+  // was shown for is looked at again: it may have been open for half an hour. An
+  // invite it didn't show is never accepted: they see that one first.
   async join(
     p: {
       about?: string | undefined;
@@ -555,17 +562,21 @@ export class PostgresCompanySignIn {
     },
     now = Date.now()
   ): Promise<Joined> {
-    const arrival =
-      p.secret === undefined
-        ? undefined
-        : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sealed by welcome() below, as an Arrival
-          (this.read(["join", p.secret], p.proof, now) as Arrival | undefined);
+    const { secret } = p;
+    if (secret === undefined) {
+      return { status: "stale" };
+    }
+    const place = ["invited", secret];
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sealed by pageFor() below, as a Shown
+    const arrival = this.read(place, p.proof, now) as Shown | undefined;
     if (!arrival) {
       return { status: "stale" };
     }
-    const seen: { info: InviteInfo; refused?: NoInvite | "stale" } = {
-      info: {},
-    };
+    const seen: {
+      info: InviteInfo;
+      other?: string;
+      refused?: NoInvite | "stale";
+    } = { info: {} };
     const joined = await this.people.accept(
       async (c) => {
         const invite = stillThere(await connected(c), arrival)
@@ -576,6 +587,10 @@ export class PostgresCompanySignIn {
           return null;
         }
         seen.info = await this.people.infoOf(c, invite);
+        if (invite.hash !== arrival.shown) {
+          seen.other = invite.hash;
+          return null;
+        }
         return {
           came: async (personId) => {
             await keepCompanyAccount(c, personId, { ...arrival, now });
@@ -593,6 +608,14 @@ export class PostgresCompanySignIn {
     );
     if ("key" in joined) {
       return { key: joined.key, status: "in" };
+    }
+    if (seen.other !== undefined) {
+      return {
+        info: seen.info,
+        proof: this.pageFor(secret, { ...arrival, shown: seen.other }),
+        status: "changed",
+        ...named(arrival.account),
+      };
     }
     if (seen.refused === undefined) {
       return {
@@ -627,13 +650,23 @@ export class PostgresCompanySignIn {
       const secret = randomBytes(32).toString("base64url");
       return {
         info: await this.people.infoOf(c, invite),
-        proof: this.keep(["join", secret], arrival, now + JOIN_MS),
+        proof: this.pageFor(secret, {
+          ...arrival,
+          shown: invite.hash,
+          until: now + JOIN_MS,
+        }),
         secret,
         status: "join",
         ...named(arrival.account),
         ...(name === undefined ? {} : { name }),
       };
     });
+  }
+
+  // What the page that asks for the name holds, good only with its cookie. A new
+  // name for the place: a page from before it said its invite starts again.
+  private pageFor(secret: string, what: Shown): string {
+    return this.keep(["invited", secret], what, what.until);
   }
 
   // A key for whoever linked this account, if they may come in now. The person

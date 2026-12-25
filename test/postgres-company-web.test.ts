@@ -317,8 +317,31 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       await desk.getByRole("link", { name: WAY_IN }).click();
       await desk.getByText(`entrar aqui com ${DORA.email}`).waitFor();
       await shoot(desk, "company-join");
-      // Pressing Enter twice makes one person.
+      // Whoever invited makes another one while the page is open: it is shown
+      // before it counts, what was typed stays, and a reload changes nothing.
+      await inviteCode(DORA.email);
       await desk.locator("#name").fill("Dora Lins");
+      await desk.locator("#about").fill("Compras");
+      await desk.getByRole("button", { name: "Entrar no time" }).click();
+      const note = desk.getByText("O convite mudou enquanto esta página");
+      await note.waitFor();
+      await shoot(desk, "company-join-changed");
+      await desk.reload();
+      await note.waitFor();
+      await expect(desk.locator("#name").inputValue()).resolves.toBe(
+        "Dora Lins"
+      );
+      await expect(desk.locator("#about").inputValue()).resolves.toBe(
+        "Compras"
+      );
+      const named = async (): Promise<unknown[]> => {
+        const { rows } = await server.admin.query<{ name: string }>(
+          "SELECT name FROM people WHERE name LIKE 'Dora%'"
+        );
+        return rows;
+      };
+      await expect(named()).resolves.toStrictEqual([]);
+      // Pressing Enter twice makes one person.
       await desk.locator("form.main").evaluate((form) => {
         if (form instanceof HTMLFormElement) {
           form.requestSubmit();
@@ -326,10 +349,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
         }
       });
       await desk.locator(APP).waitFor();
-      const { rows } = await server.admin.query<{ name: string }>(
-        "SELECT name FROM people WHERE name LIKE 'Dora%'"
-      );
-      expect(rows).toStrictEqual([{ name: "Dora Lins" }]);
+      await expect(named()).resolves.toStrictEqual([{ name: "Dora Lins" }]);
 
       const open = await inviteCode();
       const other = await newPage();

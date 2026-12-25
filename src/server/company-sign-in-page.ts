@@ -18,10 +18,12 @@ export type CompanyAnswer =
   | { account?: string; person: string; proof: string; said: "confirm" }
   | { account?: string; said: "linked" }
   // Someone new, with the invite their account may accept. `about`, `name`: what
-  // they typed, or what the provider calls them.
+  // they typed, or what the provider calls them. `changed`: it isn't the invite
+  // they said yes to.
   | {
       about?: string;
       account?: string;
+      changed?: boolean;
       error?: string;
       info: InviteInfo;
       name?: string;
@@ -123,12 +125,16 @@ const yes = (lang: Lang, proof: string): string =>
 
 // Someone new sees which account will open theirs from now on, before it does.
 function join(lang: Lang, answer: Joining): string {
-  const { account, proof } = answer;
+  const { account, changed, proof } = answer;
   const whose =
     account === undefined
       ? L("server.companySignIn.joinUnnamed")
       : L("server.companySignIn.join", { account });
-  return `<p>${esc(whose)}</p>${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
+  const other =
+    changed === true
+      ? `<p class="note" role="alert">${esc(L("server.companySignIn.changed"))}</p>`
+      : "";
+  return `<p>${esc(whose)}</p>${other}${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
 }
 
 function formOf(lang: Lang, answer: CompanyAnswer): string {

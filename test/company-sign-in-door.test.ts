@@ -157,6 +157,7 @@ test.each([
   { status: "stale" },
   { status: "uninvited" },
   { error: "That name is taken", info: { role: "member" }, status: "again" },
+  { info: { role: "member" }, proof: "sealed again", status: "changed" },
 ] satisfies Joined[])(
   "lets twenty tries at accepting an invite through when each ends $status",
   async (done) => {
@@ -198,6 +199,34 @@ test("asks someone new for their name, on a page only this browser can answer", 
     /^popos-company-join=\S+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=1800$/u
   );
   expect(gone).toMatch(/^popos-company=; .*Max-Age=0$/u);
+});
+
+test("shows an invite that changed before it counts, with what was typed", async () => {
+  lookup = 0;
+  join.mockImplementation(
+    async () =>
+      await sleep(1, {
+        account: "ana@pomar.example.com",
+        info: { about: "Vendas", by: "Caio", name: "Ana", role: "member" },
+        proof: "sealed again",
+        status: "changed",
+      } as const)
+  );
+  const [answer] = await answers(1, "/sign-in/company/join", {
+    about: "Compras",
+    name: "Ana Prado",
+    proof: "sealed",
+  });
+  const html = (await answer?.text()) ?? "";
+  expect(answer?.status).toBe(200);
+  expect(html).toContain("Caio invited you");
+  expect(html).toContain('role="alert">The invite changed');
+  expect(html).toContain('name="proof" value="sealed again"');
+  expect(html).toContain('value="Ana Prado"');
+  expect(html).toContain('value="Compras"');
+  // Nothing is wrong with the name, and this browser's half still serves.
+  expect(html).not.toContain(`aria-invalid="true"`);
+  expect(answer?.headers.getSetCookie()).toStrictEqual([]);
 });
 
 test("holds nothing against who came in, or was turned down for who they are", async () => {

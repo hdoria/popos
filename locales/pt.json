@@ -3203,6 +3203,7 @@
   "server.connectors.back": "Voltar para {app}",
   "server.companySignIn.again": "Esta entrada passou do prazo, já foi usada ou começou em outro navegador. Comece de novo pela página de entrada ou pelo link do convite.",
   "server.companySignIn.againTitle": "Comece de novo",
+  "server.companySignIn.changed": "O convite mudou enquanto esta página estava aberta. Confira e confirme de novo.",
   "server.companySignIn.confirm": "A página de entrada da empresa diz que você é {account}. A partir de agora, quem entrar lá com essa conta abre aqui a conta de {person}.",
   "server.companySignIn.confirmTitle": "Vincular esta conta?",
   "server.companySignIn.confirmUnnamed": "A página de entrada da empresa confirmou quem você é, sem dizer o nome da conta. A partir de agora, quem entrar lá com ela abre aqui a conta de {person}.",

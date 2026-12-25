@@ -7230,6 +7230,7 @@
   "server.connectors.back": "{app} uygulamasına dön",
   "server.companySignIn.again": "Bu giriş çok uzun sürdü, zaten kullanıldı veya başka bir tarayıcıda başladı. Giriş sayfasından veya davet bağlantından yeniden başla.",
   "server.companySignIn.againTitle": "Yeniden başla",
+  "server.companySignIn.changed": "Bu sayfa açıkken davet değişti. Kontrol edip yeniden onayla.",
   "server.companySignIn.confirm": "Şirketin giriş sayfası senin {account} olduğunu söylüyor. Bundan sonra orada bu hesapla giriş yapan kişi burada {person} hesabını açar.",
   "server.companySignIn.confirmTitle": "Bu hesap bağlansın mı?",
   "server.companySignIn.confirmUnnamed": "Şirketin giriş sayfası hesabın adını söylemeden kimliğini doğruladı. Bundan sonra orada bu hesapla giriş yapan kişi burada {person} hesabını açar.",
