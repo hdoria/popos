@@ -89,6 +89,24 @@ const two = (n: number): string => String(n).padStart(2, '0')
 const formatOf = (cell: Cell): string => (cell.numFmt ?? '').split(';')[0] ?? ''
 const bare = (format: string): string => format.replaceAll(/"[^"]*"|\[[^\]]*\]|\\./gu, '')
 
+// A sheet writes the same few ways in every cell, and what writes one takes memory V8 doesn't count: made again for each
+// cell, those of a long sheet took gigabytes.
+const days = new Map<string, Intl.DateTimeFormat>()
+function dayText(at: Date): string {
+  const place = locale()
+  const writer = days.get(place) ?? new Intl.DateTimeFormat(place, { timeZone: 'UTC' })
+  days.set(place, writer)
+  return writer.format(at)
+}
+const amounts = new Map<string, Intl.NumberFormat>()
+function amountText(n: number, options: Intl.NumberFormatOptions): string {
+  const place = locale()
+  const way = JSON.stringify([place, options])
+  const writer = amounts.get(way) ?? new Intl.NumberFormat(place, options)
+  amounts.set(way, writer)
+  return writer.format(n)
+}
+
 // A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC. A time alone comes as a part of the day
 // the sheet counts from, and a sum of hours (a format in [h]) as a day after it.
 function whenText(at: Date, format: string, from: number): string {
@@ -104,7 +122,7 @@ function whenText(at: Date, format: string, from: number): string {
   if (time && seconds >= 0 && seconds < DAY_MS / 1000) {
     return time
   }
-  const day = at.toLocaleDateString(locale(), { timeZone: 'UTC' })
+  const day = dayText(at)
   return time && seconds % (DAY_MS / 1000) ? `${day} ${time}` : day
 }
 
@@ -116,7 +134,7 @@ function numberText(n: number, format: string): string {
   const minimumFractionDigits = Math.min(after.length, 20)
   const digits = { maximumFractionDigits: Math.max(minimumFractionDigits, 2), minimumFractionDigits }
   if (plain.includes('%')) {
-    return n.toLocaleString(locale(), { ...digits, style: 'percent' })
+    return amountText(n, { ...digits, style: 'percent' })
   }
   // [$R$-416], "R$" or a bare sign; [$-416] is only a language.
   const money = /\[\$(?<tagged>[^\]-]+)[^\]]*\]|"(?<quoted>[^"]*\p{Sc}[^"]*)"|(?<alone>\p{Sc})(?![^[]*\])/u.exec(format)
@@ -125,7 +143,7 @@ function numberText(n: number, format: string): string {
   if (!money || !sign) {
     return String(n)
   }
-  const amount = n.toLocaleString(locale(), digits)
+  const amount = amountText(n, digits)
   return money.index < format.search(/[0#?]/u) ? `${sign} ${amount}` : `${amount} ${sign}`
 }
 

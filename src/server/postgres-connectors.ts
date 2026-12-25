@@ -13,13 +13,11 @@ import type { Lang } from "../shared/lang";
 import type { Method, Params, Result } from "../shared/rpc";
 import { limitError, paramsError } from "../shared/rpc-shapes";
 import type { PageBrand } from "./brand";
+import { BASE_HEADERS } from "./guard";
 import { htmlPage, shell } from "./pair-http";
 import { esc } from "./people";
 import type { PostgresChatPages } from "./postgres-chat";
 import { REFUSED } from "./postgres-people";
-
-// Where a service sends a person back to after they sign in there.
-export const CONNECTOR_CALLBACK = "/connectors/callback";
 
 type Pages = Pick<PostgresChatPages, "connectionsChanged" | "register">;
 
@@ -91,19 +89,38 @@ export function serveConnectors(
   });
 }
 
-const page = (title: string, text: string, brand: PageBrand): string =>
+const page = (
+  title: string,
+  text: string,
+  brand: PageBrand,
+  to = "../",
+  go = L("server.connectors.back", { app: brand.name })
+): string =>
   shell(
-    `<h2>${esc(title)}</h2><p>${esc(text)}</p><a class="go" href="../">${esc(L("server.connectors.back", { app: brand.name }))}</a>`,
+    `<h2>${esc(title)}</h2><p>${esc(text)}</p><a class="go" href="${esc(to)}">${esc(go)}</a>`,
     brand
   );
+
+const json = (res: ServerResponse, status: number, value: unknown): void => {
+  res
+    .writeHead(status, {
+      ...BASE_HEADERS,
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+    })
+    .end(JSON.stringify(value));
+};
 
 // The way back from a service's sign-in, for whoever is signed in here. Another
 // site sends them, so the state alone says it is a sign-in this person started.
 // The page speaks the browser's language: the app around it is in another tab.
+// `inApp`: the desktop app finishes it (src/main/finish-sign-in.ts) and shows no
+// page.
 export async function signedInAtService(
   o: {
     brand: PageBrand;
     connectors: PostgresConnectors;
+    inApp: boolean;
     lang: Lang;
     pages: Pages;
   },
@@ -118,6 +135,10 @@ export async function signedInAtService(
       state: url.searchParams.get("state") ?? "",
     });
     o.pages.connectionsChanged();
+    if (o.inApp) {
+      json(res, 200, { name });
+      return;
+    }
     htmlPage(
       res,
       inLang(o.lang, () =>
@@ -129,32 +150,45 @@ export async function signedInAtService(
       )
     );
   } catch (error) {
-    const failed = inLang(o.lang, () => {
+    inLang(o.lang, () => {
       const said = inWords(error);
       if (!(said instanceof Refusal)) {
         throw error;
       }
       const why = said instanceof SaidRefusal ? said.say() : said.message;
-      return page(L("server.connectors.failed"), why, o.brand);
+      if (o.inApp) {
+        json(res, 400, { error: why });
+        return;
+      }
+      htmlPage(res, page(L("server.connectors.failed"), why, o.brand), 400);
     });
-    htmlPage(res, failed, 400);
   }
 }
 
-// Back from a service in a browser no one is signed in on.
+// Back from a service in a browser no one is signed in on. Whoever started in
+// the desktop app is signed in there, and `appLink` takes the way back to it.
 export const nobodyHere = (
   res: ServerResponse,
   brand: PageBrand,
-  lang: Lang
+  lang: Lang,
+  appLink?: string
 ): void => {
   htmlPage(
     res,
     inLang(lang, () =>
-      page(
-        L("server.connectors.failed"),
-        L("server.connectors.nobodyHere"),
-        brand
-      )
+      appLink === undefined
+        ? page(
+            L("server.connectors.failed"),
+            L("server.connectors.nobodyHere"),
+            brand
+          )
+        : page(
+            L("server.connectors.oneStepLeft"),
+            L("server.connectors.finishInApp", { app: brand.name }),
+            brand,
+            appLink,
+            L("server.people.openInApp")
+          )
     ),
     401
   );

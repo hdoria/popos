@@ -85,7 +85,7 @@ it('keeps the file without text if a parser fails and never forwards the server 
   const inspect = documentReader(answering(`JSON.stringify([${ours}, process.execArgv, Buffer.from(request.data).toString()])`))
   const told = await inspect('example.pdf', bytes)
   vi.unstubAllEnvs()
-  expect(told).toBe(JSON.stringify([[['NODE_EXTRA_CA_CERTS', authorities], ['TUCANO_LOCALE', 'en']], ['--max-old-space-size=192'], 'example']))
+  expect(told).toBe(JSON.stringify([[['NODE_EXTRA_CA_CERTS', authorities], ['TUCANO_LOCALE', 'en']], ['--max-old-space-size=192', '--max-semi-space-size=4'], 'example']))
 })
 
 it('gives the isolated reader only the URL and where it may go, and returns only the page title and text', async () => {
@@ -178,4 +178,12 @@ it('limits each link reader to two processes and frees their slots after a timeo
   expect(await other(url, ANY_DESTINATION)).toEqual({ title: 'Example', text: 'Body' })
   expect(await Promise.all(pending)).toEqual([undefined, undefined])
   expect(await stalled(url, ANY_DESTINATION)).toBeUndefined()
+})
+
+test('keeps no more of an answer than a reading may have', async () => {
+  const said = "{ title: 'a'.repeat(2_000), text: 'b'.repeat(2_000_000) }"
+  const page = await linkReader(answering(said))('https://example.com/', ANY_DESTINATION)
+  expect(page).toStrictEqual({ title: 'a'.repeat(1000), text: 'b'.repeat(500_000) })
+  const text = await documentReader(answering("'b'.repeat(2_000_000)"))('example.pdf', bytes)
+  expect(text).toHaveLength(500_000)
 })

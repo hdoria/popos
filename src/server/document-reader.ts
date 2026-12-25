@@ -13,6 +13,9 @@ import { READER_LIMITS } from './reader-process'
 
 // Of all the readers here, links and files alike: what these may hold together, the server's container can spare.
 const AT_ONCE = 2
+// Characters kept of an answer. The reader already cuts the text shorter than this (wiki-extract.ts), but what it read
+// may have been made to take it over.
+const MOST = { title: 1000, text: 500_000 }
 let reading = 0
 const waiting: (() => void)[] = []
 
@@ -61,7 +64,7 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
   return async (name: string, data: Buffer): Promise<string> => {
     const text = await read({ name, data })
-    return typeof text === 'string' ? text : ''
+    return typeof text === 'string' ? text.slice(0, MOST.text) : ''
   }
 }
 
@@ -74,7 +77,7 @@ export function linkReader(entry?: string | URL, timeout?: number) {
     }
     if (!page || typeof page !== 'object' || !('title' in page) || !('text' in page)) return undefined
     const { title, text } = page
-    return typeof title === 'string' && typeof text === 'string' ? { title, text } : undefined
+    return typeof title === 'string' && typeof text === 'string' ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text) } : undefined
   }
 }
 
@@ -106,7 +109,8 @@ async function readOnce(entry: string | URL, request: ReadRequest, timeout: numb
   if (signal?.aborted === true) {
     return undefined
   }
-  const reader = spawn(process.execPath, [`--max-old-space-size=${READER_LIMITS.heapMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
+  const { heapMb, youngMb } = READER_LIMITS
+  const reader = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, `--max-semi-space-size=${youngMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
     env: readerEnv(),
     serialization: 'advanced',
     // Library warnings can contain document text or a private URL.
