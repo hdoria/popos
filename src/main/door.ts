@@ -9,7 +9,7 @@ import { serverName } from "../shared/servers";
 import { signInEmail } from "../shared/sign-in-email";
 import { stepView } from "./door-view";
 import type { DoorView, JoinProof, Step } from "./door-view";
-import type { InviteWords, Joined, ServerDoor } from "./server-door";
+import type { InviteWords, ServerDoor } from "./server-door";
 
 export interface DoorDeps {
   // Tells the page to draw again: something changed that it didn't ask for.
@@ -114,13 +114,13 @@ export class Door {
     this.#deps.changed();
   }
 
-  #toJoin({ about = "", by, name = "" }: InviteWords, proof: JoinProof): void {
-    this.#go({
-      at: "join",
-      ...(by === undefined ? {} : { by }),
-      proof,
-      typed: { about, person: name },
-    });
+  #toJoin(
+    { about = "", name = "", ...invite }: InviteWords,
+    proof: JoinProof,
+    changed = false
+  ): void {
+    const typed = { about, person: name };
+    this.#go({ ...invite, at: "join", changed, proof, typed });
   }
 
   async #address(typed: string): Promise<void> {
@@ -236,25 +236,35 @@ export class Door {
   }
 
   async #join(
-    { by, proof }: Extract<Step, { at: "join" }>,
+    step: Extract<Step, { at: "join" }>,
     { about = "", person = "" }: DoorAction
   ): Promise<void> {
     const door = this.#server?.door;
     if (!door) {
       return;
     }
+    const { proof } = step;
     // Kept on screen as typed while the server answers.
-    this.#toJoin(
-      { about, name: person, ...(by === undefined ? {} : { by }) },
-      proof
-    );
+    this.#go({ ...step, typed: { about, person } });
+    const turn = this.#turn;
     const lang = this.#deps.lang();
-    const joined: Joined =
+    const joined =
       "code" in proof
         ? await door.joinInvite(proof.code, person, about, lang)
         : await door.join(proof.flow, person, about, lang);
     if (joined.status === "in") {
       await this.#in(door, joined.key);
+      return;
+    }
+    if (turn !== this.#turn) {
+      return;
+    }
+    if (joined.status === "changed") {
+      this.#toJoin(
+        { ...joined.invite, about, name: person },
+        { flow: joined.flow },
+        true
+      );
     } else {
       this.#error =
         joined.status === "refused"

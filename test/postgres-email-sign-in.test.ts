@@ -150,6 +150,26 @@ const keysOf = async (person: Person): Promise<number> => {
   return rowCount ?? 0;
 };
 
+// The secret of a request whose address was proved, with an invite waiting.
+async function proved(email: string): Promise<string | undefined> {
+  const flow = await ask(email);
+  const used = await signIn.use(flow, lastCode(email), "x");
+  return used.status === "join" ? used.flow : undefined;
+}
+
+// Someone's yes, with their name, on the page that shows the invite `shown`.
+const say = async (
+  flow: string | undefined,
+  name: string,
+  shown: string | undefined
+) => await signIn.join(flow, name, { label: "x", lang: "en", shown });
+
+// The same on the page as it is now.
+const sayNow = async (flow: string | undefined, name: string) => {
+  const { shown } = await signIn.invite(flow);
+  return await say(flow, name, shown);
+};
+
 const sender = (): EmailOutbox =>
   new EmailOutbox(pool, {
     log: (line) => {
@@ -287,8 +307,9 @@ async function joinedBeside(joinFirst: boolean): Promise<number> {
   );
   count += 1;
   const name = `Pessoa Ficticia ${count}`;
-  const join = async () =>
-    await signIn.join(flow, name, { label: "x", lang: "en" });
+  const { shown } = await signIn.invite(flow);
+  expect(shown).toBeDefined();
+  const join = async () => await say(flow, name, shown);
   const remove = async () => await admin.removePerson(FIXTURE.owner, person.id);
   const both = await Promise.all(
     joinFirst ? [join(), remove()] : [remove(), join()]
@@ -673,24 +694,22 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await invited(email);
         const flow = await ask(email);
         // Before the code, nothing about the invite.
-        await expect(signIn.invite(flow)).resolves.toStrictEqual({});
-        await expect(
-          signIn.join(flow, "Bia Ficticia", { label: "x", lang: "en" })
-        ).resolves.toHaveProperty("error");
+        await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
+        await expect(sayNow(flow, "Bia Ficticia")).resolves.toHaveProperty(
+          "error"
+        );
         const used = await signIn.use(flow, lastCode(email), "x");
         const proof = used.status === "join" ? used.flow : undefined;
+        const { info, shown } = await signIn.invite(proof);
+        expect(info).toMatchObject({ role: "member" });
         // Whoever else held the first secret holds nothing now.
-        await expect(signIn.invite(flow)).resolves.toStrictEqual({});
-        await expect(
-          signIn.join(flow, "Bia Ficticia", { label: "x", lang: "en" })
-        ).resolves.toHaveProperty("error");
-        await expect(signIn.invite(proof)).resolves.toMatchObject({
-          role: "member",
-        });
+        await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
+        await expect(say(flow, "Bia Ficticia", shown)).resolves.toHaveProperty(
+          "error"
+        );
         const joins = await Promise.all(
           ["Bia Ficticia", "Bia Repetida"].map(
-            async (name) =>
-              await signIn.join(proof, name, { label: "x", lang: "en" })
+            async (name) => await say(proof, name, shown)
           )
         );
         expect(joins.filter((joined) => "key" in joined)).toHaveLength(1);
@@ -736,14 +755,9 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const first = address();
         const older = await invited(first);
         await invited(first);
-        const flow = await ask(first);
-        const used = await signIn.use(flow, lastCode(first), "x");
-        const proof = used.status === "join" ? used.flow : undefined;
+        const proof = await proved(first);
         count += 1;
-        const joined = await signIn.join(proof, `Pessoa Ficticia ${count}`, {
-          label: "x",
-          lang: "en",
-        });
+        const joined = await sayNow(proof, `Pessoa Ficticia ${count}`);
         const joiner = "person" in joined ? joined.person.id : "";
         await expect(revokedFor(older.id)).resolves.toStrictEqual([
           { detail: { reason: "address-in-use" }, person_id: joiner },
@@ -836,25 +850,20 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await people.join(link.code, `Pessoa Ficticia ${count}`);
         await expect(revokedFor(twin.id)).resolves.toHaveLength(1);
         // So does whoever proves the address, whatever invite they accept.
-        const proved = address();
+        const theirs = address();
         const higher = await admin.createInvite(FIXTURE.owner, {
-          email: proved,
+          email: theirs,
           role: "admin",
         });
         await admin.createInvite(
           inviter.id,
-          { email: proved, role: "member" },
+          { email: theirs, role: "member" },
           Date.now() + 1000
         );
-        const asked = await ask(proved);
-        const used = await signIn.use(asked, lastCode(proved), "x");
+        const proof = await proved(theirs);
         count += 1;
         await expect(
-          signIn.join(
-            used.status === "join" ? used.flow : undefined,
-            `Pessoa Ficticia ${count}`,
-            { label: "x", lang: "en" }
-          )
+          sayNow(proof, `Pessoa Ficticia ${count}`)
         ).resolves.toMatchObject({ person: { role: "member" } });
         await expect(revokedFor(higher.id)).resolves.toHaveLength(1);
       },
@@ -896,6 +905,88 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           await expect(joinedBeside(round % 2 === 0)).resolves.toBe(0);
         }
+      },
+      LATE
+    );
+
+    it(
+      "is the only one accepted, whatever was made or taken back while its page was open",
+      async () => {
+        const email = address();
+        const older = await invited(email);
+        const flow = await proved(email);
+        const first = await signIn.invite(flow);
+        expect(first.info).toMatchObject({ role: "member" });
+        // Another one, with more than the page said.
+        const newer = await admin.createInvite(
+          FIXTURE.owner,
+          { email, role: "admin" },
+          Date.now() + 1000
+        );
+        count += 1;
+        const name = `Pessoa Ficticia ${count}`;
+        const nobody = async (): Promise<void> => {
+          const { rowCount } = await pool.query(
+            "SELECT 1 FROM people WHERE name = $1",
+            [name]
+          );
+          expect(rowCount).toBe(0);
+          await expect(openInvites(email)).resolves.toBeGreaterThan(0);
+        };
+        const second = await signIn.invite(flow);
+        expect(second.info).toMatchObject({ role: "admin" });
+        // The same page again and again, one that says nothing of its invite,
+        // and a name that wouldn't do: the invite comes first.
+        for (const [said, shown] of [
+          [name, first.shown],
+          [name, first.shown],
+          [name, undefined],
+          ["", first.shown],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(say(flow, said, shown)).resolves.toStrictEqual({
+            changed: second,
+          });
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await nobody();
+        }
+        // The one they were shown is taken back, and the older one is left.
+        await admin.revokeInvite(FIXTURE.owner, newer.id);
+        await expect(say(flow, name, second.shown)).resolves.toStrictEqual({
+          changed: first,
+        });
+        await nobody();
+        await expect(say(flow, "", first.shown)).resolves.toHaveProperty(
+          "error"
+        );
+        await expect(say(flow, name, first.shown)).resolves.toMatchObject({
+          invite: { id: older.id },
+          person: { name, role: "member" },
+        });
+      },
+      LATE
+    );
+
+    it(
+      "is known only by the request it was shown to",
+      async () => {
+        const email = address();
+        const { id } = await invited(email);
+        const [mine_, theirs] = [await proved(email), await proved(email)];
+        const { shown } = await signIn.invite(mine_);
+        const other_ = await signIn.invite(theirs);
+        expect(other_.shown).not.toBe(shown);
+        expect([shown, other_.shown]).not.toContain(id);
+        count += 1;
+        const name = `Pessoa Ficticia ${count}`;
+        await expect(say(theirs, name, shown)).resolves.toStrictEqual({
+          changed: other_,
+        });
+        // With none left there is nothing to show.
+        await admin.revokeInvite(FIXTURE.owner, id);
+        await expect(say(theirs, name, other_.shown)).resolves.toHaveProperty(
+          "error"
+        );
       },
       LATE
     );
@@ -984,10 +1075,9 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const flow = await ask(email, Date.now() + 1000);
         const used = await signIn.use(flow, lastCode(email), "x");
         count += 1;
-        const joined = await signIn.join(
+        const joined = await sayNow(
           used.status === "join" ? used.flow : undefined,
-          `Pessoa Ficticia ${count}`,
-          { label: "x", lang: "en" }
+          `Pessoa Ficticia ${count}`
         );
         const now = "person" in joined ? joined.person.id : person.id;
         expect(now).not.toBe(person.id);

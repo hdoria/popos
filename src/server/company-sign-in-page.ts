@@ -132,7 +132,7 @@ function join(lang: Lang, answer: Joining, product: string): string {
       : L("server.companySignIn.join", { account });
   const other =
     changed === true
-      ? `<p class="note" role="alert">${esc(L("server.companySignIn.changed"))} ${esc(roleLine(info, product))}</p>`
+      ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))} ${esc(roleLine(info, product))}</p>`
       : "";
   return `<p>${esc(whose)}</p>${other}${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
 }
