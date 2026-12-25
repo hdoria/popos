@@ -959,6 +959,7 @@ export const callPeople = pgTable(
   {
     callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
     device: text('device'),
+    entry: text('entry'),
     joinedAt: int8('joined_at'),
     personId: text('person_id').notNull().references(() => people.id),
     ringsUntil: int8('rings_until'),
@@ -967,6 +968,7 @@ export const callPeople = pgTable(
     primaryKey({ columns: [t.callId, t.personId] }),
     check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+    check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
 )
 
