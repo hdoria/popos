@@ -10869,6 +10869,26 @@ button.rep-line__who:hover strong {
     border-left: 0;
     padding-top: env(safe-area-inset-top);
   }
+  /* A file's header: its name first; its buttons keep their icons, as in a narrow panel on a desktop. */
+  .side-panel--artifact .side-panel__head {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .side-panel--artifact .side-panel__head > :not(.side-panel__title, .grow) {
+    flex: none;
+  }
+  .side-panel--artifact .side-panel__title {
+    max-width: none;
+  }
+  /* "Open in Documents", beside it, already says that it was kept. */
+  .side-panel--artifact .side-panel__head > .chip {
+    display: none;
+  }
+  .side-panel--artifact .side-panel__head .btn:has(svg) {
+    gap: 0;
+    padding: 0 9px;
+    font-size: 0;
+  }
   /* A conversation's header: its name first; the agents' count and Summary's label go. */
   .conversation .topbar__title h1 {
     overflow: hidden;
