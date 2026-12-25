@@ -224,6 +224,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(said()).resolves.toStrictEqual(["before"]);
     });
 
+    // psql runs what it has when its input ends, with or without the semicolon.
+    it("keeps the database in use when what removes the others is cut short anywhere", async () => {
+      await leave();
+      const superuser = await as("superuser", "postgres");
+      for (const statement of FORGET) {
+        for (let end = 1; end <= statement.length; end += 1) {
+          // oxlint-disable-next-line no-await-in-loop -- One connection, one at a time.
+          await superuser.query(statement.slice(0, end)).catch(ended);
+        }
+      }
+      await expect(databases()).resolves.toStrictEqual(["popos"]);
+      // Nothing else kept it there: without the quotes, a cut removes it.
+      await superuser.query("DROP DATABASE IF EXISTS popos");
+      await expect(databases()).resolves.toStrictEqual([]);
+    });
+
     it("brings back the login of each WhatsApp number, and lets nobody else in", async () => {
       const link = "wa_0f6b1d1c2e3a4b5c8d9e0f1a2b3c4d5e";
       const superuser = await as("superuser");
