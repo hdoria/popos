@@ -1990,6 +1990,7 @@
   "ui.agentTransfer.found.number": "Telefon veya belge numarası",
   "ui.agentTransfer.found.person": "Birinin adı",
   "ui.agentTransfer.found.secret": "Parola veya anahtar",
+  "ui.agentTransfer.foundMore": "Liste {most} maddede bitiyor, daha fazlası olabilir: aşağıda dosyanın tamamını oku.",
   "ui.agentTransfer.goes": "Dosyada: ad, kullanıcı adı, rol, görünüm, çaba, talimatlar ve her birinin kullandığı beceriler.",
   "ui.agentTransfer.import": "Dosyadan içe aktar",
   "ui.agentTransfer.importLead": "Henüz hiçbir şey kaydedilmedi. Dosya herkesten gelebilir; içe aktarmadan önce her ajana ne söylendiğini oku.",

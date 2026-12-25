@@ -19,6 +19,8 @@ People write the instructions and the skills, so they can hold a name, a price o
 - **A link** right after the label, as in "Password: https://…", "Password of the store: https://…" or "Password (store): https://…", is the password, and none of it shows. A link further along the line, or after other words, as in "To change the password in the app: https://…", is listed as an address.
 - **Inside an address**, only the key is masked: a password before the `@`, `?token=`, `?sig=`, and all that comes after the start of a webhook of Slack, Discord, Teams, Google Chat, Zapier or Make, or of a Telegram bot.
 - **Without a sign**, as in "password - …", a title, a table or "the password is …", and after "pass:" and "PIN:", it counts only when what follows looks like a password. After "is", that takes a digit, a sign or a capital inside it, or quotes: "the password is required" says nothing, and neither does a plain word there.
+- **More than one on a line**: once a line holds a password, it shows only up to the first word that a password goes by. "pass: blue bird / PIN: 4821" shows as "pass: ••••", though "blue bird" alone may not look like one. In a table, every cell under or beside such a word is masked. The same goes for the words before the label of a line that comes right after "Password:".
+- **The list holds up to 50.** When there is more, it says so. A password with its label comes first, and the many cells that a column titled "Token" or "Key" may bring come last.
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 

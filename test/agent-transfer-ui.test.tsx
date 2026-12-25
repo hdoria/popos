@@ -55,6 +55,7 @@ const EXPORTED: AgentFileExport = {
     { kind: "secret", text: "token: ••••", where: "Desk" },
     { kind: "email", text: "duda@example.com", where: "week" },
   ],
+  more: false,
   skills: ["week"],
   text: '{"format":"popos-agents"}',
 };
@@ -302,6 +303,19 @@ describe("agents in a file", () => {
     expect(saved.map(({ name }) => name)).toStrictEqual(["agent-desk.json"]);
     await expect(saved[0]?.parts?.text()).resolves.toBe(EXPORTED.text);
   });
+
+  it.each([true, false])(
+    "says that the list may not hold everything: %s",
+    async (cut) => {
+      answers.exportAgents = { result: { ...EXPORTED, more: cut } };
+      await startExport();
+      await click(button(L("ui.agentTransfer.prepare")));
+      expect(text()).toContain(L("ui.agentTransfer.found"));
+      expect(
+        text().includes(L("ui.agentTransfer.foundMore", { most: 2 }))
+      ).toBe(cut);
+    }
+  );
 
   it("says why there is no file, and stays where it was", async () => {
     answers.exportAgents = { error: "Too much" };

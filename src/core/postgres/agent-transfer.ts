@@ -231,7 +231,7 @@ export class AgentTransfer {
           tooMany();
         }
         const text = writeAgentFile(going, theirs);
-        const findings = findingsIn(
+        const { findings, more } = findingsIn(
           [
             ...going.map((agent) => ({
               text: `${agent.role ?? ""}\n${agent.instructions}`,
@@ -247,6 +247,7 @@ export class AgentTransfer {
         return {
           agents: going.map(({ name }) => name),
           findings,
+          more,
           skills: theirs.map(({ name }) => name),
           text,
         };

@@ -9402,6 +9402,7 @@
   "ui.agentTransfer.found.number": "Telefone ou documento",
   "ui.agentTransfer.found.link": "Endereço",
   "ui.agentTransfer.found.person": "Nome de pessoa",
+  "ui.agentTransfer.foundMore": "A lista para em {most} e pode haver mais: leia abaixo tudo o que está no arquivo.",
   "ui.agentTransfer.seeFile": "Ver tudo o que está no arquivo",
   "ui.agentTransfer.download": "Baixar",
   "ui.agentTransfer.import": "Importar de um arquivo",

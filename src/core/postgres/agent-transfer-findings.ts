@@ -1,11 +1,16 @@
 // What someone should look at before an agents file leaves here: the text an
 // agent is told and a skill's recipe are written by people, and may say what is
 // nobody else's business. It warns and changes nothing: only a person can tell.
-import { AGENT_FILE_FINDINGS } from "../../shared/agent-transfer";
+import {
+  AGENT_FILE_FINDINGS,
+  AGENT_FILE_FINDINGS_MOST,
+} from "../../shared/agent-transfer";
 import type { AgentFileFinding } from "../../shared/agent-transfer";
 import { MASK, maskSecrets } from "../step-text";
 
-const MOST = 50;
+const MOST = AGENT_FILE_FINDINGS_MOST;
+// Of what one text has that may be no password at all, how many come before the rest.
+const DOUBTED = 10;
 const SHOWN = 80;
 const DIGITS = 9;
 
@@ -55,11 +60,19 @@ const ENGLISH = String.raw`${OUTSIDE}\p{L}{0,20}(?:password|passwd|passphrase|pw
 const NAME = String.raw`(?<![\p{L}\p{N}])(?:${PLAIN}|${KEY}|${ENGLISH})${ENDS}`;
 // These name other things too, as in "token budget".
 const TOKEN = String.raw`(?<![\p{L}\p{N}])${OUTSIDE}(?:token|\p{L}{0,20}secret|credential|credencia(?:l|is|les)|authorization(?!_)|api[ _-]?key)${ENDS}`;
+// A label with no sign after it, or one that means other things ("pass", "PIN"),
+// counts only when what follows looks like a password. "Chave" and "token" head
+// lists of anything, so there it has to look like a code.
+const SURE = String.raw`(?<![\p{L}\p{N}])(?:(?:${PLAIN}|${ENGLISH})${ENDS}|(?<!\p{L}-)${OUTSIDE}(?:pass|pin)(?![\p{L}\p{N}_]))`;
+const NAMES = String.raw`(?:${SURE}|${KEY}${ENDS}|${TOKEN})`;
 // What it opens, which the warning shows: "do banco (loja 2)", "_DO_BANCO". Only
-// plain names, since a sentence may say the password before the sign.
+// plain names, since a sentence may say the password before the sign, or before the
+// next label.
 const VERB = String.raw`(?:é|eh|era|foi|são|está|fica|será|es|son|is|are|was)(?!\p{L})`;
 const JOIN = String.raw`(?:e|y|and|ve|com|con|with|no|na|nos|nas|em|en|on|in|at)(?![\p{L}-])`;
-const WORD = String.raw`(?:(?!${VERB}|${JOIN})[\p{L}\p{M}'’]{1,20}|\d{1,2}(?![\p{L}\p{N}]))`;
+// The plain start of a label, which is quick to rule out.
+const OTHER = String.raw`(?:senhas?|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass(?:word|wd|phrase|e)?(?!\p{L})|pwd|pin(?!\p{L})|token|secret|creden|authoriz|api[ _-]?key)`;
+const WORD = String.raw`(?:(?!${VERB}|${JOIN}|${OTHER})[\p{L}\p{M}'’]{1,20}|\d{1,2}(?![\p{L}\p{N}]))`;
 // The next name, or the next part of an address: "app.example.com".
 const NEXT = String.raw`(?:[ _/-]{1,3}${WORD}|\.(?:\p{L}{1,20}|\d{1,2})(?![\p{L}\p{N}]))`;
 const BRACKETS = String.raw`(?: ?\(${WORD}${NEXT}{0,4}\))?`;
@@ -77,24 +90,15 @@ const SIGNS = String.raw`(?:[^\s\p{L}\p{N}•"'*_\x60.(){}=;]{1,8}\s{1,3}){0,3}`
 // Neither those nor the end of "**Senha:**" is a password. maskSecrets passes over a
 // blank, so each waits as one.
 const BLANK = "\u2001";
-const WAITING = new RegExp(
-  String.raw`(?<=[:=])[*_\x60]{1,3}(?=\s|$)|(?<=[:=][*_\x60]{0,3}\s{1,3})(?=[^\s\p{L}\p{N}])${SIGNS}(?=\S)|${BLANK}`,
-  "gu"
-);
+// Nor is the label after an empty one, as in "Token: | Password: tucano". The sign of
+// the empty one waits as something that is no sign.
+const NO_SIGN = "\uFFFE";
 const START = String.raw`(?![*_\x60]{1,3}\s*$)\S`;
 const PASSWORD = new RegExp(`(?:${HEAD}|${AFAR})${START}`, "iu");
 // Up to where its sentence ends, and its first word: only to look for the rest in
 // what comes after.
 const SENTENCE = String.raw`${START}.*?(?=[.;]\s|$)`;
 const PASSWORD_SENTENCE = new RegExp(`(?:${HEAD}|${AFAR})${SENTENCE}`, "giu");
-// A link right after the label is the password. After a sentence, or further along
-// the line, it is an address like any other.
-const FIRST_WORD = String.raw`${SIGNS}${START}(?:(?<=\[)[^\]\n]{1,80}\]\()?\S*`;
-const NOT_LINK = String.raw`(?!${SIGNS}https?:\/\/)`;
-const PASSWORD_WORD = new RegExp(
-  `(?:${HEAD}|${NEAR}|${AFAR}${NOT_LINK})(?<first>${FIRST_WORD})`,
-  "giu"
-);
 // A line that only announces a password, in a list or a title too: it is on the
 // next one that says something.
 const ALONE = new RegExp(
@@ -102,15 +106,36 @@ const ALONE = new RegExp(
   "iu"
 );
 const WHOLE_SENTENCE = new RegExp(SENTENCE, "uy");
-const WHOLE_WORD = new RegExp(FIRST_WORD, "iuy");
 const ADDRESSED = /^https?:\/\//iu;
 
-// A label with no sign after it, or one that means other things ("pass", "PIN"),
-// counts only when what follows looks like a password. "Chave" and "token" head
-// lists of anything, so there it has to look like a code.
-const SURE = String.raw`(?<![\p{L}\p{N}])(?:(?:${PLAIN}|${ENGLISH})${ENDS}|(?<!\p{L}-)${OUTSIDE}(?:pass|pin)(?![\p{L}\p{N}_]))`;
 const LABEL = String.raw`[*_\x60]{0,3}(?<lead>(?:[\p{L}\p{N}-]{1,20}[ _]){0,3})(?:(?<sure>${SURE})|${KEY}${ENDS}|${TOKEN})${OPENS}[*_\x60]{0,3}`;
 const DASH = String.raw`[*_\x60]{0,3}\s{1,3}[\u2013\u2014-]\s{1,3}`;
+// A link right after the label is the password. After a sentence, or further along
+// the line, it is an address like any other. A label with nothing before the next one
+// has no word: what follows is the other's.
+const FIRST_WORD = String.raw`(?:(?=${SIGNS}[*_\x60]{0,3}(?<!\p{L})${NAMES}${OPENS}${SIGN})|${SIGNS}${START}(?:(?<=\[)[^\]\n]{1,80}\]\()?\S*)`;
+const WAITING = new RegExp(
+  String.raw`(?<=[:=])[*_\x60]{1,3}(?=\s|$)|(?<=[:=][*_\x60]{0,3}\s{1,3})(?=[^\s\p{L}\p{N}])${SIGNS}(?=\S)|[:=](?=[*_\x60]{0,3}\s{0,3}${SIGNS}[*_\x60]{0,3}(?<!\p{L})${NAMES}${OPENS}${SIGN})|${BLANK}|${NO_SIGN}`,
+  "giu"
+);
+const NOT_LINK = String.raw`(?!${SIGNS}https?:\/\/)`;
+const PASSWORD_WORD = new RegExp(
+  `(?:${HEAD}|${NEAR}|${AFAR}${NOT_LINK})(?<first>${FIRST_WORD})`,
+  "giu"
+);
+const WHOLE_WORD = new RegExp(FIRST_WORD, "iuy");
+// Every label of a line, found to be a password's or not, and the sign after it. What
+// it opens is shown only when a sign comes right after.
+const NAMED = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])${NAMES}(?:${OPENS}${BRACKETS}(?<sign>${SIGN})|(?<says>\s{1,3}${VERB}\s{1,3}|${DASH})|\s{0,3})`,
+  "giu"
+);
+// Nothing between a label and what is masked already, or the end.
+const MASKED = new RegExp(
+  String.raw`[\s"'\x60*_|<(]*(?:(?:bearer|basic|token)\s+)?["'\x60*_]{0,3}(?:${MASK}|$)`,
+  "iuy"
+);
+const BESIDE = /^[\s"'`*_|<(]*$/u;
 const LOOSE = new RegExp(
   String.raw`(?:(?<sure>${SURE})|${KEY}${ENDS}|${TOKEN})${OPENS}${BRACKETS}(?:(?<verb>\s{1,3}${VERB}\s{1,3})|${DASH}|${SIGN})(?=(?<value>${START}[^,;|(]{0,199}))`,
   "giu"
@@ -120,10 +145,13 @@ const TITLE = [
   String.raw`\s{0,3}(?=[*_]{2})${LABEL}(?<=[*_]{2})`,
   String.raw`[\s>#*+\d.)-]{0,12}${LABEL}${SIGN}`,
 ].map((title) => new RegExp(String.raw`^${title}\s*$`, "iu"));
+// A label alone on its line may be the item of a list: it announces a password only to
+// a line that holds one.
+const BARE = new RegExp(String.raw`^[\s>#*+\d.)-]{0,12}${LABEL}\s*$`, "iu");
 // A line with a label of its own, right at its start, isn't what the one above
 // announced.
 const OWN = new RegExp(
-  String.raw`^\s*(?:(?:[*+>-]|\d{1,3}[.)])\s+)?[*_\x60]{0,3}(?:(?:[ao]s?|the|la|el)\s)?(?:${SURE}|${KEY}${ENDS}|${TOKEN})${OPENS}(?:\s${VERB}|${DASH}|${SIGN})`,
+  String.raw`^\s*(?:(?:[*+>-]|\d{1,3}[.)])\s+)?[*_\x60]{0,3}(?:(?:[ao]s?|the|la|el)\s)?${NAMES}${OPENS}(?:\s${VERB}|${DASH}|${SIGN})`,
   "iu"
 );
 const CELL = new RegExp(String.raw`^\s*${LABEL}\s*$`, "iu");
@@ -138,6 +166,7 @@ const FEW = /^(?!#{1,6}\s)\S{2,64}(?:\s\S{1,64}){0,3}(?<![.:?])$/u;
 const SAYS =
   /^(?:a|an|the|your|its|same|see|ask|use|not?|yes|none|null|true|false|string|text|number|boolean|required|optional|hidden|secret|o|os|as|um|uma|seu|sua|mesma?|veja|peça|não|nao|sim|texto|obrigat[óo]ri[ao]|opcional|nenhuma?|el|la|su|una?|misma?|vea|pida|sí|ninguna?|zorunlu|yok|evet|hayır)(?![\p{L}\p{N}])/iu;
 
+const ARTICLE = /^[*_`]{0,3}(?:(?:[ao]s?|the|la|el)(?:\s|$))?/iu;
 // A fence or a rule, of a line without the spaces around it.
 const NOTHING = /^(?:[`~]{3,}\s*\w*|[*_=-]+)$/u;
 const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
@@ -156,9 +185,30 @@ const clip = (text: string): string =>
 const matches = (text: string, pattern: RegExp): string[] =>
   Array.from(text.matchAll(pattern), ([found]) => found.trim());
 
+const shortest = (texts: string[]): string | undefined =>
+  texts.toSorted((a, b) => a.length - b.length)[0];
+
+const unmarked = (text: string): string =>
+  text.slice(MARK.exec(text)?.[0].length ?? 0).trim();
+
 // What is shown of the line that announces a password.
 const announced = (found: RegExpExecArray): string =>
   found.groups?.head ?? `${found.groups?.word ?? found.groups?.near ?? ""} `;
+
+// As matchAll, which copies the pattern each time: a long text has very many lines.
+// No pattern here finds an empty text.
+function* foundIn(pattern: RegExp, text: string): Generator<RegExpExecArray> {
+  let at = 0;
+  for (;;) {
+    pattern.lastIndex = at;
+    const found = pattern.exec(text);
+    if (!found) {
+      return;
+    }
+    at = pattern.lastIndex;
+    yield found;
+  }
+}
 
 const swap = (
   text: string,
@@ -167,7 +217,7 @@ const swap = (
 ): string => {
   let at = 0;
   let out = "";
-  for (const found of text.matchAll(pattern)) {
+  for (const found of foundIn(pattern, text)) {
     out += `${text.slice(at, found.index)}${by(found)}${MASK}`;
     at = found.index + found[0].length;
   }
@@ -199,15 +249,16 @@ const isSure = ({ groups }: RegExpExecArray): boolean =>
 
 const hidden = (line: string): string => {
   const signs: string[] = [];
-  const waiting = line.replaceAll(WAITING, (found) =>
-    found.replaceAll(/[\S\u2001]/gu, (sign) => {
+  const waiting = line.replaceAll(WAITING, (found) => {
+    const as = /^[:=\uFFFE]$/u.test(found) ? NO_SIGN : BLANK;
+    return found.replaceAll(/[\S\u2001]/gu, (sign) => {
       signs.push(sign);
-      return BLANK;
-    })
-  );
+      return as;
+    });
+  });
   const back = signs.values();
   const safe = maskSecrets(waiting).replaceAll(
-    BLANK,
+    /[\u2001\uFFFE]/gu,
     () => back.next().value ?? ""
   );
   return REACHED.test(safe)
@@ -249,35 +300,53 @@ const heldIn = (text: string): number[] => {
   return spots;
 };
 
-const looseIn = (text: string): number[] =>
-  Array.from(text.matchAll(LOOSE), (found) => {
+// Where it starts, where its label does, and whether that label is sure.
+interface Loose {
+  from: number;
+  spot: number;
+  sure: boolean;
+}
+
+const looseIn = (text: string): Loose[] => {
+  const spots: Loose[] = [];
+  for (const found of foundIn(LOOSE, text)) {
     const { sure, value = "", verb } = found.groups ?? {};
     const first = QUOTE.exec(text)?.[0].length === found.index;
     const signed = /[:=]/u.test(found[0]);
     const known = sure !== undefined && verb === undefined && (first || signed);
-    return (known || !signed) && looksGiven(value.trim(), known)
-      ? found.index + found[0].length
-      : -1;
-  }).filter((spot) => spot !== -1);
+    if ((known || !signed) && looksGiven(value.trim(), known)) {
+      spots.push({
+        from: found.index,
+        spot: found.index + found[0].length,
+        sure: sure !== undefined,
+      });
+    }
+  }
+  return spots;
+};
 
 // Where the cells that hold passwords are in a row, and whether the label of each is
 // sure.
 type Columns = ReadonlyMap<number, boolean>;
 
 interface Table {
+  // The row with every cell of a password hidden, even one that doesn't look like it.
+  all: string;
   columns: Columns;
   row: string;
+  sure: boolean;
 }
 
 const NO_COLUMNS: Columns = new Map();
 
 // In a table, a password is beside its label, or in the column under it.
-const tableRow = (row: string, next: string, columns: Columns): Table => {
+const tableRow = (row: string, next: string, over: Columns): Table => {
+  const plain = { all: row, columns: over, row, sure: false };
   if (!row.includes("|")) {
-    return { columns: NO_COLUMNS, row };
+    return { ...plain, columns: NO_COLUMNS };
   }
   if (RULE.test(row)) {
-    return { columns, row };
+    return plain;
   }
   const cells = row.split(BAR);
   const labels = new Map<number, boolean>();
@@ -288,90 +357,213 @@ const tableRow = (row: string, next: string, columns: Columns): Table => {
     }
   }
   if (next.includes("|") && next.includes("-") && RULE.test(next)) {
-    return { columns: labels, row };
+    return { ...plain, columns: labels };
   }
   // By cell: a row may have few, under a title with a great many.
-  const hiding = cells.map((cell, at) => {
-    const sure = [columns.get(at), labels.get(at - 1)].filter(
+  const all = [...cells];
+  const hiding = [...cells];
+  let known = false;
+  for (const [at, cell] of cells.entries()) {
+    const sure = [over.get(at), labels.get(at - 1)].filter(
       (label) => label !== undefined
     );
-    return sure.length > 0 && looksGiven(cell.trim(), sure.includes(true))
-      ? ` ${MASK} `
-      : cell;
-  });
-  return { columns, row: hiding.join("|") };
+    if (sure.length > 0 && cell.trim() !== "") {
+      const hide = looksGiven(cell.trim(), sure.includes(true));
+      if (hide) {
+        hiding[at] = ` ${MASK} `;
+        known ||= sure.includes(true);
+      }
+      if (hide || over.has(at) || !labels.has(at)) {
+        all[at] = ` ${MASK} `;
+      }
+    }
+  }
+  return {
+    all: all.join("|"),
+    columns: over,
+    row: hiding.join("|"),
+    sure: known,
+  };
+};
+
+// Whether a line says what a password is in so many words, with a sign or by the shape
+// of a key; whether its label is a password's alone, as in a column or a sentence; or
+// neither, since a "token" may be anything.
+type Rank = 0 | 1 | 2;
+
+const rankOf = (named: boolean, sure: boolean): Rank => {
+  if (named) {
+    return 0;
+  }
+  return sure ? 1 : 2;
 };
 
 // The line that announced a password and ended there: what follows it is one if it
 // `looks` like one, where the label alone doesn't say so.
 interface Announced {
+  // What comes before its label, which may be the password of the line above, and all
+  // from there on.
+  after: string;
+  before: string;
   linked: boolean;
   looks: ((text: string, given: boolean) => boolean) | null;
+  rank: Rank;
   text: string;
 }
 
-const announcedBy = (line: string): Announced | null => {
-  const alone = ALONE.exec(line);
-  if (alone) {
-    return {
-      linked: alone.groups?.word === undefined,
-      looks: null,
-      text: `${alone.groups?.lead ?? ""}${announced(alone)}`.trim(),
-    };
-  }
+const titleOf = (line: string): RegExpExecArray | null => {
   for (const pattern of TITLE) {
     const title = pattern.exec(line);
     if (title) {
-      const sure = isSure(title);
-      return {
-        linked: true,
-        looks: (text, given) => (given && sure) || looksGiven(text, sure),
-        text: line.trim(),
-      };
+      return title;
     }
   }
   return null;
 };
 
+const announcedBy = (line: string): Announced | null => {
+  const alone = ALONE.exec(line);
+  const title = alone ? null : titleOf(line);
+  const bare = (alone ?? title) ? null : BARE.exec(line);
+  const label = alone ?? title ?? bare;
+  if (!label) {
+    return null;
+  }
+  const whole = alone ? `${alone.groups?.lead ?? ""}${announced(alone)}` : line;
+  // Another label may come first: "senha tucano, PIN:".
+  const [first, second] = foundIn(NAMED, line);
+  const start = first?.index ?? 0;
+  const upTo =
+    second || bare ? line.slice(0, start + (first?.[0].length ?? 0)) : whole;
+  const sure = isSure(label);
+  return {
+    after: line.slice(start),
+    before: unmarked(line.slice(0, start)).replace(ARTICLE, ""),
+    linked: alone?.groups?.word === undefined,
+    looks: alone
+      ? null
+      : (below, given) =>
+          (given && (sure || bare !== null)) ||
+          (bare === null && looksGiven(below, sure)),
+    rank: rankOf(alone !== null, sure),
+    text: (shortest([whole, upTo]) ?? whole).trim(),
+  };
+};
+
+// The label at the end of a line that holds a password before it.
+const endOf = (line: string): Announced | null => {
+  const last = [...foundIn(NAMED, line)].at(-1);
+  const ends =
+    last?.groups?.sign !== undefined &&
+    last.index + last[0].length === line.length;
+  return ends ? announcedBy(line.slice(last.index)) : null;
+};
+
 // A line with its keys masked, and where in it a password starts: in `spots`, or
-// after the sign of `label`.
+// after the sign of `label`. `open`: where what follows another label starts, before
+// all of those.
 interface Line {
   columns: Columns;
   label: RegExpExecArray | null;
   labeled: boolean;
+  open: { at: number; signed: boolean } | null;
+  rank: Rank;
   safe: string;
   spots: number[];
 }
 
-const readLine = (line: string, next: string, over: Columns): Line => {
-  const labeled = LABELED.test(line);
-  const { columns, row } =
+interface Spots {
+  // Where the first label that was found to be a password's starts.
+  from: number;
+  label: RegExpExecArray | null;
+  spots: number[];
+  sure: boolean;
+}
+
+const spotsIn = (safe: string, labeled: boolean): Spots => {
+  const held = safe.includes(MASK) ? heldIn(safe) : [];
+  const loose = labeled ? looseIn(safe) : [];
+  const label = labeled ? PASSWORD.exec(safe) : null;
+  return {
+    from: Math.min(label?.index ?? Infinity, loose[0]?.from ?? Infinity),
+    label,
+    spots: [...held, ...loose.map(({ spot }) => spot)].toSorted(
+      (a, b) => a - b
+    ),
+    sure: loose.some(({ sure }) => sure),
+  };
+};
+
+// In a line that holds a password, what follows any other label may be one too, even
+// if it doesn't look like it.
+const openIn = (
+  safe: string,
+  { from, spots: [spot = Infinity] }: Spots
+): Line["open"] => {
+  for (const found of foundIn(NAMED, safe)) {
+    const at = found.index + found[0].length;
+    if (found.index >= from || at >= spot) {
+      return null;
+    }
+    MASKED.lastIndex = at;
+    if (!MASKED.test(safe)) {
+      const { says, sign } = found.groups ?? {};
+      return BESIDE.test(safe.slice(at, spot))
+        ? null
+        : { at, signed: (sign ?? says) !== undefined };
+    }
+  }
+  return null;
+};
+
+const readLine = (written: string, next: string, over: Columns): Line => {
+  const labeled = LABELED.test(written);
+  const kept = hidden(written);
+  const { all, columns, row, sure } =
     labeled || over.size > 0
-      ? tableRow(hidden(line), next, over)
-      : { columns: over, row: hidden(line) };
-  const held = row.includes(MASK) ? heldIn(row) : [];
+      ? tableRow(kept, next, over)
+      : { all: kept, columns: over, row: kept, sure: false };
+  const found = spotsIn(row, labeled);
+  const named = kept !== written || found.label !== null;
+  const holds = named || row !== kept || found.spots.length > 0;
+  const safe = holds ? all : row;
+  const there = safe === row ? found : spotsIn(safe, labeled);
   return {
     columns,
-    label: labeled ? PASSWORD.exec(row) : null,
+    label: there.label,
     labeled,
-    safe: row,
-    spots: labeled
-      ? [...held, ...looseIn(row)].toSorted((a, b) => a - b)
-      : held,
+    open: holds && labeled ? openIn(safe, there) : null,
+    rank: rankOf(named, sure || found.sure),
+    safe,
+    spots: there.spots,
   };
 };
 
 // Up to where the first password starts, whichever way it was found.
-const shownOf = ({ label, safe, spots: [spot] }: Line): string => {
-  const cuts = [
+const foundAt = ({ label, safe, spots: [spot] }: Line): string | undefined =>
+  shortest([
     ...(spot === undefined ? [] : [safe.slice(0, spot)]),
     ...(label ? [`${safe.slice(0, label.index)}${announced(label)}`] : []),
-  ].toSorted((a, b) => a.length - b.length);
-  return cuts[0] === undefined ? safe : `${cuts[0]}${MASK}`;
+  ]);
+
+const shownOf = (line: Line): string => {
+  const { open, safe } = line;
+  if (open) {
+    const shown = safe.slice(0, open.at);
+    return `${open.signed ? shown : `${shown.trimEnd()} `}${MASK}`;
+  }
+  const shown = foundAt(line);
+  return shown === undefined ? safe : `${shown}${MASK}`;
 };
 
-const saidOf = ({ label, safe, spots }: Line): string => {
-  const rest = cover(safe, spots, WHOLE_WORD);
+// Where to hide words that nobody else should read. After a label with no sign there
+// may be just a sentence.
+const hiddenAt = ({ open, spots }: Line): number[] =>
+  open?.signed === true ? [open.at, ...spots] : spots;
+
+const saidOf = (line: Line): string => {
+  const { label, safe } = line;
+  const rest = cover(safe, hiddenAt(line), WHOLE_WORD);
   return label
     ? swap(rest, PASSWORD_WORD, ({ 0: all, groups }) =>
         all.slice(0, all.length - (groups?.first?.length ?? 0))
@@ -379,26 +571,40 @@ const saidOf = ({ label, safe, spots }: Line): string => {
     : rest;
 };
 
-const sureOf = ({ label, safe, spots }: Line): string => {
-  const rest = cover(safe, spots, WHOLE_SENTENCE);
+const sureOf = (line: Line): string => {
+  const { label, safe } = line;
+  const rest = cover(safe, hiddenAt(line), WHOLE_SENTENCE);
   return label ? swap(rest, PASSWORD_SENTENCE, announced) : rest;
 };
-
-const unmarked = (text: string): string =>
-  text.slice(MARK.exec(text)?.[0].length ?? 0).trim();
 
 // Whether the line under the one that announced it is a password. One with another
 // further along may start with it.
 const isBelow = (line: Line, head: Announced, given: boolean): boolean => {
   const [own = ""] = (given ? OWN.exec(line.safe) : null) ?? [];
-  const itsOwn = given && shownOf(line).length - MASK.length <= own.length;
+  const itsOwn = given && (foundAt(line) ?? line.safe).length <= own.length;
   return (
     !itsOwn && (head.looks === null || head.looks(unmarked(line.safe), given))
   );
 };
 
+// The same of what comes before the label of a line that announces another.
+const isBefore = ({ before }: Announced, { looks }: Announced): boolean =>
+  /[\p{L}\p{N}]/u.test(before) && (looks === null || looks(before, false));
+
+// The same line without the words before its label, which the one above may have
+// announced.
+const without = (next: Announced): Announced =>
+  next.before === ""
+    ? next
+    : (announcedBy(next.after) ?? { ...next, text: next.after.trim() });
+
+const nextOf = (line: string, given: boolean): Announced | null =>
+  given ? endOf(line) : announcedBy(line);
+
 interface Masked {
-  secrets: Set<string>;
+  // There may be more than what is here.
+  more: boolean;
+  secrets: Map<string, Rank>;
   said: string;
   sure: string;
 }
@@ -408,15 +614,30 @@ interface Masked {
 // two texts: an address where only its first word is masked (`said`), and a number
 // or a name, which a password may look like, where all of it is (`sure`).
 const masked = (text: string): Masked => {
-  const secrets = new Set<string>();
+  const secrets = new Map<string, Rank>();
+  const count: Record<Rank, number> = { 0: 0, 1: 0, 2: 0 };
   const said: string[] = [];
   const sure: string[] = [];
   const lines = text.split(LINE);
+  let more = false;
   let head: Announced | null = null;
   let columns = NO_COLUMNS;
+  const keep = (shown: string, rank: Rank): void => {
+    const was = secrets.get(shown);
+    if (was !== undefined && was <= rank) {
+      return;
+    }
+    if (count[rank] === MOST) {
+      more = true;
+      return;
+    }
+    secrets.set(shown, rank);
+    count[rank] += 1;
+  };
   for (const [at, written] of lines.entries()) {
     // The list holds no more, and these come first.
-    if (secrets.size === MOST) {
+    if (count[0] === MOST) {
+      more = true;
       break;
     }
     if (written.trim() === "") {
@@ -427,32 +648,35 @@ const masked = (text: string): Masked => {
     ({ columns } = line);
     const { safe } = line;
     const given = line.label !== null || line.spots.length > 0;
-    const next = line.labeled && !given ? announcedBy(safe) : null;
+    const next = line.labeled ? nextOf(safe, given) : null;
     if (head !== null && NOTHING.test(safe.trim())) {
       said.push(safe);
       sure.push(safe);
       continue;
     }
-    if (head !== null && !next && isBelow(line, head, given)) {
-      const below = unmarked(saidOf(line));
-      secrets.add(clip(`${head.text} ${MASK}`));
+    const below =
+      head !== null &&
+      (next && !given ? isBefore(next, head) : isBelow(line, head, given));
+    if (head !== null && below) {
+      const rest = unmarked(saidOf(line));
+      keep(clip(`${head.text} ${MASK}`), head.rank);
       said.push(
-        head.linked || !ADDRESSED.test(below)
-          ? cover(below, [0], WHOLE_WORD)
-          : below
+        head.linked || !ADDRESSED.test(rest)
+          ? cover(rest, [0], WHOLE_WORD)
+          : rest
       );
       sure.push(cover(unmarked(sureOf(line)), [0], WHOLE_SENTENCE));
     } else {
       const shown = shownOf(line);
       if (shown !== written) {
-        secrets.add(clip(shown.trim()));
+        keep(clip(shown.trim()), line.rank);
       }
       said.push(saidOf(line));
       sure.push(sureOf(line));
     }
-    head = next;
+    head = next && head ? without(next) : next;
   }
-  return { said: said.join("\n"), secrets, sure: sure.join("\n") };
+  return { more, said: said.join("\n"), secrets, sure: sure.join("\n") };
 };
 
 const numbers = (text: string): string[] =>
@@ -489,35 +713,53 @@ const namesOf = (people: readonly string[]): RegExp[] => {
   ];
 };
 
+// The place in the list when not all fit: the secrets by their rank, what isn't one,
+// and the many that a column of tokens may bring.
+const OTHERS = 3;
+const LAST = 4;
+
+const order = ({ kind }: AgentFileFinding): number =>
+  AGENT_FILE_FINDINGS.indexOf(kind);
+
 // `texts`: what is written, by the name of whose it is. `people`: the names of
-// those here. The most serious come first.
+// those here. The most serious come first. `more`: not all of it fits.
 export function findingsIn(
   texts: readonly { text: string; where: string }[],
   people: readonly string[]
-): AgentFileFinding[] {
+): { findings: AgentFileFinding[]; more: boolean } {
   const names = namesOf(people);
+  let more = false;
   const found = texts.flatMap(({ text, where }) => {
-    const { said, secrets, sure } = masked(text);
+    const read = masked(text);
+    more ||= read.more;
+    const { said, secrets, sure } = read;
+    const places = new Map<string, number>(secrets);
+    const doubted = [...secrets].filter(([, rank]) => rank === 2);
+    for (const [shown] of doubted.slice(DOUBTED)) {
+      places.set(shown, LAST);
+    }
     const kinds = {
       email: matches(said, EMAIL),
       link: matches(said, LINK),
       number: numbers(sure),
       person: names.flatMap((pattern) => matches(sure, pattern)),
-      secret: [...secrets],
+      secret: [...secrets.keys()],
     };
     return AGENT_FILE_FINDINGS.flatMap((kind) =>
       [...new Set(kinds[kind].map(clip))].map((shown) => ({
-        kind,
-        text: shown,
-        where,
+        finding: { kind, text: shown, where },
+        place: (kind === "secret" ? places.get(shown) : undefined) ?? OTHERS,
       }))
     );
   });
-  return found
-    .toSorted(
-      (a, b) =>
-        AGENT_FILE_FINDINGS.indexOf(a.kind) -
-        AGENT_FILE_FINDINGS.indexOf(b.kind)
-    )
-    .slice(0, MOST);
+  const kept = new Set(
+    found.toSorted((a, b) => a.place - b.place).slice(0, MOST)
+  );
+  return {
+    findings: found
+      .filter((one) => kept.has(one))
+      .map(({ finding }) => finding)
+      .toSorted((a, b) => order(a) - order(b)),
+    more: more || found.length > MOST,
+  };
 }
