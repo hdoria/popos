@@ -36,7 +36,7 @@ import {
 import { forgetCompanyAccount } from "./company-accounts";
 import { inviteFor } from "./company-invites";
 import type { Newcomer, NoInvite } from "./company-invites";
-import { keepKey } from "./device-keys";
+import { isSecondClick, keepKey, SECOND_CLICK_MS } from "./device-keys";
 import type { MyDevice } from "./my-email";
 import type { PostgresPeople } from "./people";
 import { openSince } from "./person-suspension";
@@ -50,10 +50,8 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
-// How long after the yes that linked an account another one for it still opens,
-// and with how many keys made since then it no longer does: second clicks, not
-// other devices.
-const SECOND_CLICK_MS = 10_000;
+// With how many keys made since the yes that linked an account another one for it
+// no longer opens: second clicks, not other devices.
 const MOST_KEYS = 5;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
@@ -141,12 +139,12 @@ export type Joined =
   // that one, with this proof and the same secret.
   | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
-  // `enough`: this account has just come in, and has all the keys that its yes
-  // opens. The way in is the provider's page.
+  // `enough`: this account has come in already, and its yes opens no more keys:
+  // there are too many of them, or it is too late. The way in is the provider's
+  // page.
   | { status: "enough" | "gone" | "stale" | "uninvited" };
 
-// Why another yes opens nothing. `stale`: not just after the one that linked the
-// account.
+// Why another yes opens nothing. `stale`: the account was unlinked meanwhile.
 type NotAgain = "enough" | "stale";
 
 type Entered =
@@ -245,8 +243,8 @@ async function secondClick(
     return "stale";
   }
   const linked = Number(account.linked_at);
-  if (Math.abs(now - linked) >= SECOND_CLICK_MS) {
-    return "stale";
+  if (!isSecondClick(linked, now)) {
+    return "enough";
   }
   // Those made on either side of that yes: the clock may have been set back.
   const made = await c.query<{ n: string }>(

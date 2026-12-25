@@ -676,6 +676,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       rooms.down = false;
       await s.calls.sweep();
+      await allGone();
       await expect(start(boss, id)).resolves.toMatchObject({
         conversationId: id,
       });

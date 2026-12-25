@@ -29,6 +29,7 @@ import { serviceFor } from "../src/core/ai/providers";
 import type { Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
@@ -40,6 +41,7 @@ import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import type { RemoteFetch } from "../src/core/remote-mcp/reach";
 import { MEMBER_DEFAULTS } from "../src/shared/administration";
+import { QUESTION_SPEC } from "../src/shared/agent-questions";
 import {
   SERVICE_LIMITS,
   SERVICE_TOOLS,
@@ -141,6 +143,13 @@ const propose = (
     service,
     tool,
   });
+// The same with arguments as the model wrote them.
+const written = (args: string): Step =>
+  calling("service_propose", {
+    arguments: args,
+    service: "Tracker",
+    tool: WRITE.name,
+  });
 // So many readings, each of something else.
 const readings = (length: number): Step[] =>
   Array.from({ length }, (_, i) => read({ q: `${i}` }));
@@ -153,9 +162,21 @@ const thoughtful: Step = async () => {
   await delay(3500);
   return { text: "Thought through" };
 };
+// A change nobody could read: it names no tool.
+const unread = (): Step =>
+  calling("service_propose", { arguments: "{}", service: "Tracker" });
+// The same next to words that call it done.
+const claims =
+  (words: string, change: Step): Step =>
+  async (body) => ({ ...(await change(body)), text: words });
 const say =
   (words: string): Step =>
   () => ({ text: words });
+// What the person reads of a change its service couldn't take.
+const unchanged = (
+  why: "notMadeBlocked" | "notMadeHere" | "notMadeUnclear"
+): string =>
+  `${L("shared.toolApprovals.noServiceAction")} ${L(`shared.toolApprovals.${why}`)}`;
 
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
@@ -595,8 +616,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       s.sent.length = 0;
       await expect(mine.ask([propose()])).resolves.toMatchObject({
-        status: "failed",
+        status: "done",
       });
+      await expect(mine.said()).resolves.toStrictEqual([
+        unchanged("notMadeHere"),
+      ]);
       expect(s.sent[0]).toContain("service_read");
       expect(s.sent[0]).not.toContain('"service_propose"');
 
@@ -641,6 +665,261 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[2]).toContain("unknown_tool");
       expect(s.sent[3]).toContain("title");
       expect(fake.calls).toStrictEqual([]);
+      // Put right, the card says it all.
+      await expect(d.said()).resolves.toStrictEqual([
+        L("core.serviceTools.proposed", {
+          service: "Tracker",
+          tool: WRITE.name,
+        }),
+      ]);
+    }, 60_000);
+
+    it("says that nothing changed, and why, when a change its service can't take is followed only by words", async () => {
+      const fake = await service();
+      const s = await server();
+      const board = await connects(s, fake, "Board");
+      const d = await desk(s, {
+        connected: { Board: board, Tracker: await connects(s, fake) },
+      });
+      const here = unchanged("notMadeHere");
+      const unclear = unchanged("notMadeUnclear");
+      const tried: { change: Step; code: string; note: string }[] = [
+        {
+          change: propose(TREE, "Elsewhere"),
+          code: "unknown_service",
+          note: here,
+        },
+        {
+          change: propose(TREE, "constructor"),
+          code: "unknown_service",
+          note: here,
+        },
+        {
+          change: propose(TREE, "Tracker", "made_up"),
+          code: "unknown_tool",
+          note: here,
+        },
+        {
+          change: propose(TREE, "Tracker", "constructor"),
+          code: "unknown_tool",
+          note: here,
+        },
+        {
+          change: propose(TREE, "Tracker", "__proto__"),
+          code: "unknown_tool",
+          note: here,
+        },
+        {
+          change: propose({}, "Tracker", READ.name),
+          code: "only_reads",
+          note: unclear,
+        },
+        { change: propose({}), code: "invalid_arguments", note: unclear },
+        {
+          change: written("not json"),
+          code: "invalid_arguments",
+          note: unclear,
+        },
+        {
+          change: written('{"title":"Pear","id":12345678901234567890}'),
+          code: "number_too_large",
+          note: unclear,
+        },
+      ];
+      for (const { change, code } of tried) {
+        s.sent.length = 0;
+        const asked = await d.ask([change, say("Done, the issue is open")]);
+        expect(asked).toMatchObject({ status: "done" });
+        expect(asked).not.toHaveProperty("proposal");
+        expect(s.sent).toHaveLength(2);
+        expect(s.sent[1]).toContain(code);
+      }
+      // One it only reads, while it may ask for changes in the other.
+      await d.grant("read", board);
+      await d.ask([propose(TREE, "Board"), say("Done, the issue is open")]);
+      expect(s.sent.at(-1)).toContain("no_write_access");
+      // Nor does one the team left out get anything.
+      await allow(s, ["example.com"]);
+      await d.ask([propose(), say("Done, the issue is open")]);
+      expect(s.sent.at(-1)).toContain("destination_not_allowed");
+      await expect(d.said()).resolves.toStrictEqual([
+        ...tried.map(({ note }) => note),
+        here,
+        unchanged("notMadeBlocked"),
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("keeps what it says after a lookup, with the note only when a change was not taken", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      // With no words after it, all there is to read is the note.
+      await d.ask([propose({}), say("")]);
+      // The same change over again is no lookup either.
+      await d.ask([propose({}), propose({}), say("Done, the issue is open")]);
+      await d.ask([list(), propose({}), say("One tool. Done, it is open")]);
+      await d.ask([propose({}), read(), say("Two pears. Done, it is open")]);
+      // A reading that fails changes nothing, and is told in the agent's own words.
+      await d.ask([read(PEAR, "Tracker", "made_up"), say("I could not look")]);
+      await d.ask([list("", "Elsewhere"), say("There is no such service")]);
+      // Nor is it a change what it only had to read, once it reads it. One it asked for before that still is.
+      const misread = propose(PEAR, "Tracker", READ.name);
+      await d.ask([misread, read(), say("Two pears")]);
+      const over = propose({ q: "fig" }, "tracker", READ.name);
+      await d.ask([over, misread, read(), say("Two pears again")]);
+      const nowhere = propose(TREE, "Elsewhere");
+      await d.ask([nowhere, misread, read(), say("Two pears. Done")]);
+      // What it makes goes out all the same.
+      const file = { format: "docx", message: "The two pears", name: "Pears" };
+      await d.ask([propose({}), calling("make_file", file), say("# Pears")]);
+      const note = unchanged("notMadeUnclear");
+      await expect(d.said()).resolves.toStrictEqual([
+        note,
+        note,
+        `One tool. Done, it is open\n\n${note}`,
+        `Two pears. Done, it is open\n\n${note}`,
+        "I could not look",
+        "There is no such service",
+        "Two pears",
+        "Two pears again",
+        `Two pears. Done\n\n${unchanged("notMadeHere")}`,
+        `The two pears\n\n${note}`,
+      ]);
+    }, 60_000);
+
+    it("takes a change that couldn't be read once it is sent right, and says that nothing changed when only words follow", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const p = await d.proposal([unread(), propose()]);
+      expect(p.status).toBe("pending");
+      expect(s.sent).toHaveLength(2);
+      expect(s.sent[1]).toContain("not_available");
+      // Not after it either is a question offered, and all else is.
+      const ask = JSON.stringify(QUESTION_SPEC.description);
+      expect(s.sent[0]).toContain(ask);
+      expect(s.sent[1]).not.toContain(ask);
+      expect(offered(s.sent[1])).toStrictEqual(offered(s.sent[0]));
+
+      const note = unchanged("notMadeUnclear");
+      await d.ask([unread(), say("Done, the issue is open")]);
+      await d.ask([unread(), say("")]);
+      // Told once: the second time, the person is.
+      s.sent.length = 0;
+      const twice = await d.ask([unread(), unread()]);
+      expect(twice).toMatchObject({ status: "done" });
+      expect(twice).not.toHaveProperty("proposal");
+      expect(s.sent).toHaveLength(2);
+      await d.ask([list(), unread(), say("One tool. Done, it is open")]);
+      const other = calling("service_propose", { tool: WRITE.name });
+      await d.ask([other, propose({}), say("Done, the issue is open")]);
+      await expect(d.said()).resolves.toStrictEqual([
+        L("core.serviceTools.proposed", {
+          service: "Tracker",
+          tool: WRITE.name,
+        }),
+        note,
+        note,
+        note,
+        `One tool. Done, it is open\n\n${note}`,
+        note,
+      ]);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
+    it("says that it can't make a change it wasn't offered", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake, level: "read" });
+      const here = unchanged("notMadeHere");
+      // It can't put it right, so whoever asked is told at once.
+      await expect(
+        d.ask([claims("Done, it is open", propose())])
+      ).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(offered(s.sent[0])).not.toContain("service_propose");
+      await d.ask([claims("Done, it is open", unread())]);
+      expect(s.sent).toHaveLength(2);
+      await d.ask([read(), claims("Two pears. Done, it is open", propose())]);
+      await expect(d.said()).resolves.toStrictEqual([
+        here,
+        here,
+        `Two pears. Done, it is open\n\n${here}`,
+      ]);
+      expect(fake.calls.map((c) => c.name)).toStrictEqual([READ.name]);
+    }, 60_000);
+
+    it("keeps no words for a page it read before it started over", async () => {
+      const fake = await service();
+      const s = await server();
+      const wiki = new PostgresWiki(s.pool);
+      const write = async (title: string): Promise<void> => {
+        const body = `The next issue is ${title}`;
+        await wiki.save(owner, { body, kind: "Project", title: "Next" });
+      };
+      await write("Plum tree");
+      const d = await desk(s, { fake, wiki: "read" });
+      await d.ask([
+        calling("wiki_read", { page: "Next" }),
+        async (body) => {
+          await write("Pear tree");
+          return await say("Plum tree")(body);
+        },
+        propose({}),
+        say("Done, the issue is open"),
+      ]);
+      expect(s.sent).toHaveLength(4);
+      await expect(d.said()).resolves.toStrictEqual([
+        unchanged("notMadeUnclear"),
+      ]);
+    }, 60_000);
+
+    it("never makes a channel's lead speak over a change its service couldn't take", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const channels = new PostgresChannels(s.pool, s.chat);
+      const room = await channels.createChannel(
+        { id: owner },
+        { agentIds: [d.agent.id], name: `led-${serial}`, people: [owner] }
+      );
+      await channels.setChannelAnswers(
+        { id: owner },
+        { agentId: d.agent.id, answers: "lead", id: room }
+      );
+      const led = async (...steps: Step[]): Promise<void> => {
+        s.steps.push(...steps);
+        await d.send("Someone has to open an issue", room, owner);
+        await d.settle();
+      };
+      await led(propose({}), say("Done, the issue is open"));
+      await led(propose({}), say("NOTHING_TO_ADD"));
+      await led(list(), propose({}), say("NOTHING_TO_ADD"));
+      // Nor over one that couldn't be read, once or twice.
+      await led(unread(), say("Done, the issue is open"));
+      await led(unread(), say("NOTHING_TO_ADD"));
+      await led(unread(), unread());
+      await expect(d.said(room)).resolves.toStrictEqual([]);
+      // It speaks for what it looked up, and then the note goes along.
+      await led(list(), propose({}), say("One tool. Done, it is open"));
+      await expect(d.said(room)).resolves.toStrictEqual([
+        `One tool. Done, it is open\n\n${unchanged("notMadeUnclear")}`,
+      ]);
+      const { rows } = await sql.query(
+        "SELECT status, reason FROM agent_replies WHERE conversation_id = $1 ORDER BY created_at",
+        [room]
+      );
+      expect(rows).toStrictEqual([
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+      ]);
     }, 60_000);
 
     it("runs nothing refused, late, or decided by anyone else", async () => {
@@ -1404,16 +1683,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(fake.calls).toHaveLength(steps * 2);
 
-      // Nor is there another try at a request that was not right.
+      // Nor is there another try at a request that was not right: the person reads that nothing changed.
       await expect(
         d.ask([...readings(steps), propose({})])
-      ).resolves.toMatchObject({ reason: "incomplete", status: "failed" });
+      ).resolves.toMatchObject({ status: "done" });
+      const said = await d.said();
+      expect(said.at(-1)).toBe(unchanged("notMadeUnclear"));
       expect(fake.calls).toHaveLength(steps * 3);
+      await expect(
+        d.ask([...readings(steps), unread()])
+      ).resolves.toMatchObject({ status: "done" });
+      const saidNow = await d.said();
+      expect(saidNow.at(-1)).toBe(unchanged("notMadeUnclear"));
+      expect(fake.calls).toHaveLength(steps * 4);
 
       // What it asks to change waits for the person, as ever.
       const { status } = await d.proposal([...readings(steps), propose()]);
       expect(status).toBe("pending");
-      expect(fake.calls).toHaveLength(steps * 4);
+      expect(fake.calls).toHaveLength(steps * 5);
     }, 60_000);
 
     it("goes on while the same reading brings something new, and ends once it doesn't", async () => {

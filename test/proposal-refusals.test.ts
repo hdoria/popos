@@ -2,7 +2,11 @@
 // answer was cut at (src/shared/proposal-refusals.ts).
 import { describe, expect, it } from "vitest";
 
+import { FILE_SPEC } from "../src/shared/agent-made-files";
+import { SERVICE_TOOL_NAMES } from "../src/shared/agent-service-tools";
+import type { ServiceTool } from "../src/shared/agent-service-tools";
 import {
+  actionBack,
   besidesFile,
   bothRefusals,
   missesPage,
@@ -14,7 +18,11 @@ import {
 import type { ProposalRefusal } from "../src/shared/proposal-refusals";
 import { routineRefusalNote } from "../src/shared/routine-refusals";
 import { TOOL_NAMES } from "../src/shared/tool-approvals";
-import type { ToolCall, ToolName } from "../src/shared/tool-approvals";
+import type {
+  FunctionTool,
+  ToolCall,
+  ToolName,
+} from "../src/shared/tool-approvals";
 import { wikiRefusalNote } from "../src/shared/wiki-refusals";
 
 const NOW = new Date(2026, 11, 24, 11, 5).getTime();
@@ -32,6 +40,16 @@ const task = (due: string | null = null): ToolCall =>
 const channel = call("create_channel", { name: "supplier", topic: null });
 const routine = call("create_routine", { times: ["9h"] });
 const page = call("create_wiki_page", { text: " ", title: "Pears" });
+const action = call("service_propose", {
+  arguments: "{}",
+  service: "Tracker",
+  tool: "close_issue",
+});
+const file = call("make_file", {
+  format: "docx",
+  message: "Here it is",
+  name: "Prices",
+});
 const change = call("edit_wiki_page", {
   new: "Friday",
   old: "Monday",
@@ -44,17 +62,21 @@ const why = (
     dm = true,
     looked = false,
     offered = TOOL_NAMES,
+    services = SERVICE_TOOL_NAMES,
+    tools = [FILE_SPEC],
     wiki = true,
   }: {
     dm?: boolean;
     looked?: boolean;
     offered?: readonly ToolName[];
+    services?: readonly ServiceTool[];
+    tools?: readonly FunctionTool[];
     wiki?: boolean;
   } = {}
 ): ProposalRefusal | undefined =>
   proposalRefusal(
     { text: "Done", ...answer },
-    { dm, looked, offered, wiki },
+    { dm, looked, offered, services, tools, wiki },
     NOW
   );
 
@@ -70,8 +92,8 @@ describe("a proposal that wasn't made", () => {
       [call("ask_question")],
       [call("wiki_search"), call("docs_read")],
       [call("wiki_search"), call("ask_question")],
-      [call("make_file")],
-      [call("service_propose")],
+      [file],
+      [action],
     ]) {
       expect(why({ calls })).toBeUndefined();
     }
@@ -117,6 +139,42 @@ describe("a proposal that wasn't made", () => {
       why: "elsewhere",
     });
     expect(why({ calls: [routine] })).toMatchObject({ why: "unclear" });
+  });
+
+  it("is an action or a file that came alone and can't be read, or an action that isn't offered", () => {
+    const called = ["service_propose"];
+    for (const args of [{}, { service: "Tracker" }, { tool: "x" }, []]) {
+      expect(why({ calls: [call("service_propose", args)] })).toStrictEqual({
+        called,
+        why: "unclear",
+      });
+    }
+    // With all it needs or not, and whatever it looked up before.
+    for (const calls of [[action], [call("service_propose")]]) {
+      for (const looked of [false, true]) {
+        expect(
+          why({ calls }, { looked, services: ["service_read"] })
+        ).toStrictEqual({ called, why: "unavailable" });
+      }
+    }
+    expect(why({ calls: [call("make_file")] })).toStrictEqual({
+      called: ["make_file"],
+      why: "unclear",
+    });
+    // A file is left out only when time is short, which is no reason of its own.
+    for (const calls of [[file], [call("make_file")]]) {
+      expect(why({ calls }, { tools: [] })).toBeUndefined();
+    }
+  });
+
+  it("leaves no question to an action that came back alone", () => {
+    const alone = why({ calls: [call("service_propose")] });
+    expect(actionBack(alone)).toBeTruthy();
+    expect(actionBack(why({ calls: [action] }, { services: [] }))).toBeTruthy();
+    // It may ask which of two, or what goes in a file.
+    expect(actionBack(why({ calls: [action, action] }))).toBeFalsy();
+    expect(actionBack(why({ calls: [call("make_file")] }))).toBeFalsy();
+    expect(actionBack(undefined)).toBeFalsy();
   });
 
   it("keeps the reasons of a wiki page while it is the only thing missed", () => {
@@ -248,6 +306,32 @@ describe("a proposal that wasn't made", () => {
       called: ["create_task", "create_channel"],
       why: "cut",
     });
+    // A memory goes without saying, and so does why it wasn't kept.
+    const memory = why({ dropped: ["remember"] });
+    expect(bothRefusals(first, memory)).toStrictEqual({
+      called: ["create_task", "create_channel", "remember"],
+      why: "together",
+    });
+    expect(bothRefusals(memory, first)).toMatchObject({ why: "together" });
+    expect(bothRefusals(memory, memory)).toStrictEqual({
+      called: ["remember"],
+      why: "cut",
+    });
+  });
+
+  it("isn't worth asking for again on its own when there is no such tool", () => {
+    // It came with a file that was made since, or with a memory, which goes without saying.
+    for (const called of [["send_email"], ["remember", "constructor"]]) {
+      expect(note({ called, why: "together" })).toBe(
+        "Nada foi feito. Não consigo fazer isso para você nesta conversa."
+      );
+    }
+    // What it came with is, while nobody got it either.
+    for (const real of ["make_file", "create_task", "service_propose"]) {
+      expect(note({ called: ["send_email", real], why: "together" })).toMatch(
+        /^Nada foi feito\. Só consigo /u
+      );
+    }
   });
 
   it("is told by what wasn't made, and why", () => {
@@ -272,6 +356,13 @@ describe("a proposal that wasn't made", () => {
     expect(note({ called: ["service_propose"], why: "cut" })).toMatch(
       /^Nada foi mudado no serviço conectado\. A resposta /u
     );
+    // Why its service can't take an action, only that service's own check tells (connector-use.ts).
+    expect(note({ called: ["service_propose"], why: "blocked" })).toBe(
+      "Nada foi mudado no serviço conectado. Este serviço não está entre os destinos que a sua equipe permite. O dono ou um administrador pode incluir em Destinos permitidos."
+    );
+    expect(note({ called: ["service_propose"], why: "reads" })).toMatch(
+      /^Nada foi mudado no serviço conectado\. Não consegui montar /u
+    );
     // Only the database tells these two of a page (wiki-proposals.ts).
     for (const reason of ["passage", "taken"] as const) {
       expect(note({ called: ["edit_wiki_page"], why: reason })).toBe(
@@ -287,6 +378,22 @@ describe("a proposal that wasn't made", () => {
     expect(
       note({ called: ["create_wiki_page", "edit_wiki_page"], why: "cut" })
     ).toMatch(/^Nada foi salvo na wiki\. A resposta /u);
+    // Asked again, a page too long is cut again: it says how to have it instead. A memory next to it changes nothing.
+    for (const called of [
+      ["create_wiki_page"],
+      ["edit_wiki_page"],
+      ["create_wiki_page", "edit_wiki_page", "remember"],
+    ]) {
+      expect(note({ called, why: "cut" })).toBe(
+        "Nada foi salvo na wiki. A resposta passou do limite de tamanho antes de eu terminar. Peça uma página menor, ou uma parte dela por vez."
+      );
+    }
+    // Next to something else, the page may not be what was too long.
+    expect(
+      note({ called: ["create_wiki_page", "create_task"], why: "cut" })
+    ).toBe(
+      "Nada foi salvo na wiki. Nenhuma tarefa foi criada. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+    );
     // Something with no words of its own says it for all.
     for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
       expect(note({ called, why: "cut" })).toMatch(

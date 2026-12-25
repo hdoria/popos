@@ -4,6 +4,14 @@ import type { Pool, PoolClient } from "pg";
 import { hashSecret } from "../people-rules";
 import { transaction } from "./transaction";
 
+// How long after the yes that let someone in the same one still opens: a second
+// click, or Enter held down, whose first answer the browser gave up on.
+export const SECOND_CLICK_MS = 10_000;
+
+// By this server's clock, whichever way it was set since.
+export const isSecondClick = (first: number, now: number): boolean =>
+  Math.abs(now - first) < SECOND_CLICK_MS;
+
 // A new device's. The caller holds the person.
 export async function keepKey(
   c: PoolClient,

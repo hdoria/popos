@@ -41,6 +41,8 @@ import type { ProofInstallation } from "./helpers/postgres-proof";
 
 const PROOF = process.env.POSTGRES_PROOF === "1";
 const MINUTE = 60_000;
+// How long the same yes sent again still opens.
+const AGAIN = 10_000;
 const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 
@@ -149,6 +151,51 @@ const keysOf = async (person: Person): Promise<number> => {
   );
   return rowCount ?? 0;
 };
+
+const browsersOf = async (person: Person): Promise<number> => {
+  const { rowCount } = await pool.query(
+    "SELECT 1 FROM known_browsers WHERE person_id = $1",
+    [person.id]
+  );
+  return rowCount ?? 0;
+};
+
+const everyKey = async (): Promise<unknown[]> => {
+  const { rows } = await pool.query<{ hash: string }>(
+    "SELECT hash FROM person_keys ORDER BY 1"
+  );
+  return rows;
+};
+
+// `times` of these at once: none goes on before all are at `lock`, so they never
+// take turns by luck.
+async function together<T>(
+  times: number,
+  one: () => Promise<T>,
+  lock: { params?: string[]; sql: string }
+): Promise<T[]> {
+  const first = await pool.connect();
+  try {
+    await first.query("BEGIN");
+    await first.query(lock.sql, lock.params);
+    const all = Promise.all(Array.from({ length: times }, one));
+    await waitFor("every one at the lock", async () => {
+      const { rowCount } = await pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+      );
+      return rowCount === times;
+    });
+    await first.query("COMMIT");
+    return await all;
+  } finally {
+    await first.query("ROLLBACK");
+    first.release();
+  }
+}
+const atRequest = (flow: string | undefined) => ({
+  params: [hashSecret(flow ?? "")],
+  sql: "SELECT 1 FROM email_codes WHERE id = $1 FOR UPDATE",
+});
 
 // The secret of a request whose address was proved, with an invite waiting.
 async function proved(email: string): Promise<string | undefined> {
@@ -373,24 +420,155 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
-      "works once, even when two uses race",
+      "makes one device of the same one sent many times at once, and lets each in",
       async () => {
         const { email, person } = await resident();
         const flow = await ask(email);
         const before = await keysOf(person);
         const code = lastCode(email);
-        const uses = await Promise.all(
-          Array.from(
-            { length: 8 },
-            async () => await signIn.use(flow, code, "x")
-          )
+        const uses = await together(
+          6,
+          async () => await signIn.use(flow, code, "x"),
+          atRequest(flow)
         );
-        const statuses = uses.map(({ status }) => status).toSorted();
-        expect(statuses).toStrictEqual([
-          ...Array.from({ length: 7 }, () => "gone"),
-          "in",
-        ]);
+        const [first] = uses;
+        expect(first).toMatchObject({ status: "in" });
+        expect(uses).toStrictEqual(uses.map(() => first));
         await expect(keysOf(person)).resolves.toBe(before + 1);
+        // And counts apart as one browser.
+        const key = first?.status === "in" ? first.key : "";
+        const known = await signIn.remember(key, undefined);
+        for (const had of [undefined, known]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.remember(key, had)).resolves.toBe(known);
+        }
+        await expect(browsersOf(person)).resolves.toBe(1);
+      },
+      LATE
+    );
+
+    it(
+      "opens again for ten seconds, either way the clock is set, and makes no key later",
+      async () => {
+        const { email, person } = await resident();
+        const at = Date.now() + MINUTE;
+        for (const [now, status] of [
+          [at + AGAIN - 1, "in"],
+          [at - AGAIN + 1, "in"],
+          [at + AGAIN, "gone"],
+          [at - AGAIN, "gone"],
+          [at - MINUTE, "gone"],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const flow = await ask(email, at - MINUTE);
+          const code = lastCode(email);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const first = await signIn.use(flow, code, "x", at);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const keys = await keysOf(person);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const second = await signIn.use(flow, code, "x", now);
+          expect({ at: now - at, second }).toStrictEqual({
+            at: now - at,
+            second: status === "in" ? first : { status },
+          });
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(keysOf(person)).resolves.toBe(keys);
+        }
+      },
+      LATE
+    );
+
+    it(
+      "lets someone in when the clock was set back since they asked",
+      async () => {
+        const { email } = await resident();
+        const now = Date.now();
+        const flow = await ask(email, now);
+        const code = lastCode(email);
+        const first = await signIn.use(flow, code, "x", now - MINUTE);
+        expect(first).toMatchObject({ status: "in" });
+        await expect(
+          signIn.use(flow, code, "x", now - MINUTE)
+        ).resolves.toStrictEqual(first);
+      },
+      LATE
+    );
+
+    it(
+      "is over with one wrong try, once it let someone in",
+      async () => {
+        const { email, person } = await resident();
+        const flow = await ask(email);
+        const code = lastCode(email);
+        await signIn.use(flow, code, "x");
+        const keys = await keysOf(person);
+        // As the right one always read later: nobody learns that someone came in.
+        // Then not even the right one opens, so there is nothing to go on guessing.
+        for (const said of [other(code), code]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.use(flow, said, "x")).resolves.toStrictEqual({
+            status: "gone",
+          });
+        }
+        await expect(keysOf(person)).resolves.toBe(keys);
+      },
+      LATE
+    );
+
+    it(
+      "gives a key that the browser's secret and the code don't tell by themselves",
+      async () => {
+        const { email } = await resident();
+        const flow = await ask(email);
+        const code = lastCode(email);
+        await signIn.use(flow, code, "x");
+        // The same installation under another server.key.
+        const elsewhere = new EmailSignIn(pool, {
+          kick: () => {
+            count += 1;
+          },
+          people,
+          secrets: emailSecrets(randomBytes(32), alpha.identity.id),
+        });
+        await expect(elsewhere.use(flow, code, "x")).resolves.toStrictEqual({
+          status: "gone",
+        });
+      },
+      LATE
+    );
+
+    it(
+      "leaves a request that let someone in good for nothing else",
+      async () => {
+        const { email } = await resident();
+        const flow = await ask(email);
+        const code = lastCode(email);
+        // Before its message left: that goes with the code.
+        await pool.query(
+          `INSERT INTO email_outbox (id, kind, email, code_id, lang, sealed, next_at, created_at, expires_at)
+           VALUES ($1, 'sign-in', $2, $3, 'en', '', 9999999999999, 1, 9999999999999)`,
+          [randomUUID(), email, hashSecret(flow)]
+        );
+        await signIn.use(flow, code, "x");
+        const { rows } = await pool.query(
+          `SELECT code_hash, expires_at - proven_at AS stays,
+                  (SELECT count(*)::int FROM email_outbox WHERE code_id = c.id) AS waiting
+             FROM email_codes c WHERE id = $1`,
+          [hashSecret(flow)]
+        );
+        expect(rows).toStrictEqual([
+          { code_hash: "", stays: String(AGAIN), waiting: 0 },
+        ]);
+        // The page opened again starts at the address, as it always did, even with
+        // an invite left for it.
+        await besides(email);
+        await expect(signIn.flow(flow)).resolves.toBeUndefined();
+        await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
+        // Asking for another code ends it.
+        const next = await signIn.ask(request(email), flow);
+        await emptied();
+        expect(next).toMatchObject({ status: "sent" });
         await expect(signIn.use(flow, code, "x")).resolves.toStrictEqual({
           status: "gone",
         });
@@ -515,6 +693,67 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await expect(
           signIn.use(flow, lastCode(email), "x")
         ).resolves.toMatchObject({ status: "in" });
+      },
+      LATE
+    );
+  });
+
+  describe("the same code again", () => {
+    // What happens to whoever came in, before a second click of theirs.
+    it.each([
+      [
+        "suspended",
+        async (person: Person) => {
+          await admin.suspendPerson(FIXTURE.owner, person.id);
+        },
+      ],
+      [
+        "suspended and reactivated",
+        async (person: Person) => {
+          await admin.suspendPerson(FIXTURE.owner, person.id);
+          await admin.reactivatePerson(FIXTURE.owner, person.id);
+        },
+      ],
+      [
+        "removed",
+        async (person: Person) => {
+          await admin.removePerson(FIXTURE.owner, person.id);
+        },
+      ],
+      [
+        "disconnected from that device",
+        async (person: Person) => {
+          const devices = new PostgresDevices(pool);
+          const listed = await devices.list(person.id);
+          const id = listed.find(({ label }) => label === "clicked")?.id ?? "";
+          await devices.remove(person.id, id);
+        },
+      ],
+      [
+        "at another address, and this one is someone else's",
+        async (person: Person, email: string) => {
+          await pool.query(
+            "UPDATE person_emails SET email = $2 WHERE person_id = $1",
+            [person.id, address()]
+          );
+          await resident(email);
+        },
+      ],
+    ] as const)(
+      "opens nothing for someone %s meanwhile",
+      async (_what, happens) => {
+        const { email, person } = await resident();
+        const flow = await ask(email);
+        const code = lastCode(email);
+        await expect(signIn.use(flow, code, "clicked")).resolves.toMatchObject({
+          status: "in",
+        });
+        await happens(person, email);
+        const before = await everyKey();
+        await expect(signIn.use(flow, code, "x")).resolves.toStrictEqual({
+          status: "gone",
+        });
+        await expect(everyKey()).resolves.toStrictEqual(before);
       },
       LATE
     );
@@ -707,16 +946,158 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await expect(say(flow, "Bia Ficticia", shown)).resolves.toHaveProperty(
           "error"
         );
-        const joins = await Promise.all(
-          ["Bia Ficticia", "Bia Repetida"].map(
-            async (name) => await say(proof, name, shown)
-          )
-        );
-        expect(joins.filter((joined) => "key" in joined)).toHaveLength(1);
+        await expect(say(proof, "Bia Ficticia", shown)).resolves.toMatchObject({
+          person: { name: "Bia Ficticia" },
+        });
         const next = await ask(email, Date.now() + 1000);
         await expect(
           signIn.use(next, lastCode(email), "x", Date.now() + 2000)
         ).resolves.toMatchObject({ status: "in" });
+      },
+      LATE
+    );
+
+    it(
+      "makes one person of the same yes sent many times at once, and lets each in",
+      async () => {
+        const email = address();
+        await invited(email);
+        const flow = await proved(email);
+        // Another browser that proved the address too, on the same page.
+        const theirs = await proved(email);
+        const seen = await signIn.invite(theirs);
+        const { shown } = await signIn.invite(flow);
+        count += 1;
+        const name = `Pessoa Ficticia ${count}`;
+        const joins = await together(
+          6,
+          async () => await say(flow, name, shown),
+          atRequest(flow)
+        );
+        const [made, ...more] = joins.filter((joined) => "person" in joined);
+        if (!made || !("person" in made)) {
+          throw new Error("nobody came in");
+        }
+        expect(more).toHaveLength(0);
+        const keys = joins.map((joined) => ("key" in joined ? joined.key : ""));
+        expect(keys).toStrictEqual(joins.map(() => made.key));
+        await expect(people.authenticate(made.key)).resolves.toMatchObject({
+          id: made.person.id,
+          name,
+        });
+        await expect(keysOf(made.person)).resolves.toBe(1);
+        await expect(say(theirs, name, seen.shown)).resolves.toHaveProperty(
+          "error"
+        );
+        await expect(keysOf(made.person)).resolves.toBe(1);
+      },
+      LATE
+    );
+
+    it(
+      "opens again for the same yes for ten seconds, and for no other",
+      async () => {
+        const at = Date.now();
+        for (const [now, other_, opens] of [
+          [at + AGAIN - 1, undefined, true],
+          [at - AGAIN + 1, undefined, true],
+          [at + AGAIN, undefined, false],
+          [at - AGAIN, undefined, false],
+          // The page of an invite that wasn't the one accepted.
+          [at, "another", false],
+        ] as const) {
+          const email = address();
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await invited(email);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const flow = await proved(email);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const { shown } = await signIn.invite(flow);
+          count += 1;
+          const name = `Pessoa Ficticia ${count}`;
+          const more = { label: "x", lang: "en" as const };
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const first = await signIn.join(flow, name, { ...more, shown }, at);
+          if (!("person" in first)) {
+            throw new Error("nobody came in");
+          }
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const second = await signIn.join(
+            flow,
+            name,
+            { ...more, shown: other_ ?? shown },
+            now
+          );
+          const key = "key" in second ? second.key : undefined;
+          expect({ key, now }).toStrictEqual({
+            key: opens ? first.key : undefined,
+            now,
+          });
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(keysOf(first.person)).resolves.toBe(1);
+        }
+      },
+      LATE
+    );
+
+    it(
+      "brings nobody in twice on a request already used, with another invite for its address",
+      async () => {
+        const email = address();
+        await invited(email);
+        const flow = await proved(email);
+        const { shown } = await signIn.invite(flow);
+        count += 1;
+        const joined = await say(flow, `Pessoa Ficticia ${count}`, shown);
+        if (!("person" in joined)) {
+          throw new Error("nobody came in");
+        }
+        await admin.removePerson(FIXTURE.owner, joined.person.id);
+        await invited(email);
+        count += 1;
+        const name = `Pessoa Ficticia ${count}`;
+        await expect(say(flow, name, shown)).resolves.toHaveProperty("error");
+        const { rowCount } = await pool.query(
+          "SELECT 1 FROM people WHERE name = $1",
+          [name]
+        );
+        expect(rowCount).toBe(0);
+      },
+      LATE
+    );
+
+    it(
+      "keeps the time its page had, however often that is opened",
+      async () => {
+        const email = address();
+        await invited(email);
+        const now = Date.now();
+        const asked = await ask(email, now);
+        const used = await signIn.use(asked, lastCode(email), "x", now);
+        const flow = used.status === "join" ? used.flow : undefined;
+        const half = now + 30 * MINUTE;
+        for (const at of [now, now + 10 * MINUTE, half - 1]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.flow(flow, at)).resolves.toMatchObject({
+            expiresAt: half,
+          });
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(signIn.invite(flow, at)).resolves.toHaveProperty(
+            "shown"
+          );
+          // Nor does a yes that had to be put right.
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await signIn.join(
+            flow,
+            "",
+            { label: "x", lang: "en", shown: "another" },
+            at
+          );
+        }
+        await expect(signIn.flow(flow, half)).resolves.toBeUndefined();
+        await expect(signIn.invite(flow, half)).resolves.toStrictEqual({
+          info: {},
+        });
       },
       LATE
     );

@@ -10,7 +10,11 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DeviceKind, Wants } from "../src/renderer/src/call-devices";
+import type {
+  DeviceKind,
+  Trouble,
+  Wants,
+} from "../src/renderer/src/call-devices";
 import type { MediaNews, Picture } from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import { ACCESS_SHIM } from "../src/server/web-shim";
@@ -91,7 +95,24 @@ const devices: Record<"audio" | "video", string | undefined> = {
   audio: undefined,
   video: undefined,
 };
+// How many times the screen was kept on, and how many of them are still.
+let awake = 0;
+let locks = 0;
+let locking: Promise<void> | undefined;
 vi.stubGlobal("navigator", {
+  wakeLock: {
+    request: async () => {
+      awake += 1;
+      await locking;
+      locks += 1;
+      return {
+        release: async () => {
+          locks -= 1;
+          await Promise.resolve();
+        },
+      };
+    },
+  },
   language: "en",
   userAgent: "",
   mediaDevices: {
@@ -155,7 +176,7 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 const media: string[] = [];
 let wanted: Wants | undefined;
 let hear: (news: Partial<MediaNews>) => void = noop;
-let drop: (kind: DeviceKind) => void = noop;
+let drop: (kind: DeviceKind, trouble: Trouble) => void = noop;
 let reached = true;
 // The way to the media, while it opens.
 let reaching: Promise<void> | undefined;
@@ -388,6 +409,12 @@ const enter = async (conversation: Conversation): Promise<void> => {
   );
 };
 
+const pass = (ms: number): void => {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+};
+
 describe("the screens of a call", () => {
   beforeEach(() => {
     const at = document.createElement("div");
@@ -403,6 +430,9 @@ describe("the screens of a call", () => {
     permitting = undefined;
     reaching = undefined;
     checking = undefined;
+    locking = undefined;
+    awake = 0;
+    locks = 0;
     open = 0;
     reached = true;
     validate = 503;
@@ -775,12 +805,133 @@ describe("the screens of a call", () => {
     expect(media).toStrictEqual([]);
   });
 
-  it("says that a device stopped reaching the call", async () => {
+  it("says why a device went off by itself, and wants again only one that works", async () => {
     await enter(SALES);
     await settle(() => {
-      drop("microphone");
+      drop("microphone", "unsent");
     });
     expect(words()).toContain("The microphone didn't reach the call");
+    expect(kept.get("tucano.inCall")).toContain('"microphone":true');
+    await settle(() => {
+      drop("microphone", "missing");
+    });
+    expect(words()).toContain("No microphone was found on this device.");
+    expect(kept.get("tucano.inCall")).toContain('"microphone":false');
+  });
+
+  it("says once in a call that a muted microphone stays in use", async () => {
+    await enter(SALES);
+    const said = "goes on showing the microphone in use";
+    const seat = { muted: false, speaking: false, unheard: false };
+    await settle(() => {
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    expect(words()).not.toContain(said);
+    await click("Mute the microphone");
+    expect(words()).toContain(said);
+    for (const { id } of store.getState().toasts) {
+      store.dismissToast(id);
+    }
+    await settle();
+    // Drawn again, as when the line is lost and back, it is the same call.
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    await click("Join again");
+    await settle(() => {
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    await click("Mute the microphone");
+    expect(words()).not.toContain(said);
+  });
+
+  it("says nothing of the microphone to whoever left as they muted it", async () => {
+    await show(PAIR);
+    answers.joinCall = answersPair;
+    await under(callIn(PAIR, [joined("ana"), rung("me")]));
+    await click("Answer");
+    await under(callIn(PAIR, [joined("ana"), joined("me")]));
+    await settle(() => {
+      const seat = { muted: false, speaking: false, unheard: false };
+      hear({ seats: new Map([["me", seat]]) });
+    });
+    const held = latch();
+    allowing = held.opened;
+    await click("Mute the microphone");
+    await click("Leave the call");
+    await settle(held.open);
+    expect(words()).not.toContain("microphone in use");
+  });
+
+  it("keeps the screen on while in the call, and never after", async () => {
+    await enter(SALES);
+    expect(locks).toBe(1);
+    // The browser took it back as the page went out of sight.
+    locks = 0;
+    const back = (): void => {
+      document.dispatchEvent(new window.Event("visibilitychange"));
+    };
+    Object.assign(document, { hidden: true });
+    await settle(back);
+    expect(awake).toBe(1);
+    Object.assign(document, { hidden: false });
+    await settle(back);
+    expect(locks).toBe(1);
+    // Off the call without having left it, there is nothing to stay on for.
+    locks = 2;
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    expect(locks).toBe(0);
+    const held = latch();
+    locking = held.opened;
+    await click("Join again");
+    await click("Leave the call");
+    await settle(held.open);
+    expect(locks).toBe(0);
+    awake = 0;
+    await settle(back);
+    expect(awake).toBe(0);
+  });
+
+  it("tells whoever doesn't see it who came in, who left and who speaks", async () => {
+    const news = (): string =>
+      [...document.querySelectorAll(".call-stage .sr-only[role=status]")]
+        .map((one) => one.textContent)
+        .join("|");
+    await enter(SALES);
+    expect(news()).toBe("");
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    expect(news()).toBe("Ana Prado joined the call.");
+    const seat = { muted: false, speaking: false, unheard: false };
+    await settle(() => {
+      hear({ seats: new Map([["ana", { ...seat, speaking: true }]]) });
+    });
+    const ana = [...document.querySelectorAll(".call-seat")].at(-1);
+    expect(ana?.textContent).toContain("Speaking:Ana Prado");
+    await settle(() => {
+      const after = { ...seat, muted: true, speaking: true };
+      hear({ seats: new Map([["ana", after]]) });
+    });
+    expect(ana?.textContent).not.toContain("Speaking");
+    await settle(() => {
+      hear({ seats: new Map([["ana", seat]]) });
+    });
+    expect(ana?.textContent).not.toContain("Speaking");
+    await under(callIn(SALES, [joined("me")]));
+    expect(news()).toBe("Ana Prado left the call.");
+    // Being called isn't being in it.
+    await under(callIn(SALES, [joined("me"), rung("ana")]));
+    expect(news()).toBe("Ana Prado left the call.");
+  });
+
+  it("doesn't tell whoever comes in of who was there before them", async () => {
+    await show(PAIR);
+    answers.joinCall = answersPair;
+    await under(callIn(PAIR, [joined("ana"), rung("me")]));
+    await click("Answer");
+    await under(callIn(PAIR, [joined("ana"), joined("me")]));
+    expect(words()).not.toContain("joined the call");
   });
 
   it("keeps the preview opened after a cancelled one", async () => {
@@ -1009,7 +1160,7 @@ describe("the screens of a call", () => {
     await enter(SALES);
     await under(callIn(SALES, [joined("me"), joined("ana")]));
     const mine = { muted: false, speaking: false, unheard: false };
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
       act(() => {
         hear({ line: "retrying", seats: new Map([["me", mine]]) });
@@ -1041,6 +1192,50 @@ describe("the screens of a call", () => {
         });
       });
       expect(lastSeat()).toBe("Ana Prado");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts the wait for someone from when they came in, not from each time it is drawn", async () => {
+    await enter(SALES);
+    await under(callIn(SALES, [joined("me"), joined("ana")]));
+    const mine = { muted: false, speaking: false, unheard: false };
+    const alone = new Map([["me", mine]]);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const said = (news: Partial<MediaNews>): string => {
+        act(() => {
+          hear(news);
+        });
+        return lastSeat();
+      };
+      expect(said({ seats: alone })).toBe("Ana PradoConnecting…");
+      pass(7000);
+      expect(said({ line: "retrying", seats: alone })).toBe("Ana Prado");
+      expect(said({ seats: alone })).toBe("Ana PradoConnecting…");
+      pass(3000);
+      expect(lastSeat()).toBe("Ana PradoNot connected");
+      expect(said({ line: "retrying", seats: alone })).toBe("Ana Prado");
+      expect(said({ seats: alone })).toBe("Ana PradoNot connected");
+      // She got there, and lost her line since: another wait.
+      said({ seats: new Map([...alone, ["ana", mine]]) });
+      expect(said({ seats: alone })).toBe("Ana PradoConnecting…");
+      pass(10_000);
+      expect(lastSeat()).toBe("Ana PradoNot connected");
+      // As she did when she came in again.
+      act(() => {
+        const again = { id: "ana", joinedAt: 2 };
+        const call = callIn(SALES, [joined("me"), again]);
+        emit({ call, conversationId: "sales", type: "call" });
+      });
+      expect(lastSeat()).toBe("Ana PradoConnecting…");
+      // Someone being called isn't on their way.
+      act(() => {
+        const call = callIn(SALES, [joined("me"), rung("ana")]);
+        emit({ call, conversationId: "sales", type: "call" });
+      });
+      expect(lastSeat()).toBe("Calling Ana Prado…");
     } finally {
       vi.useRealTimers();
     }
