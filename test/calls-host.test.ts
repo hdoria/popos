@@ -38,6 +38,10 @@ const COMPOSE = readFileSync(
   path.join(import.meta.dirname, "..", "deploy", "calls.yaml"),
   "utf-8"
 );
+const TURN = readFileSync(
+  path.join(import.meta.dirname, "..", "deploy", "calls-turn.yaml"),
+  "utf-8"
+);
 const PRIVATE = "100.64.0.9";
 const PUBLIC = "203.0.113.7";
 const FIRST = [
@@ -140,6 +144,19 @@ test("runs the LiveKit the proof runs, by its content", () => {
   );
 });
 
+test("believes who a connection says it is from only inside this host", () => {
+  const trusted = /proxy_protocol_trusted_cidrs: \[(?<all>[^\]]+)\]/u
+    .exec(COMPOSE)
+    ?.groups?.all?.split(", ");
+  expect(trusted).toStrictEqual([
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+  ]);
+  // Traefik, which the internet reaches, believes nobody.
+  expect(TURN).not.toMatch(/trustedips|insecure/iu);
+});
+
 const failing = async (): Promise<void> => {
   await Promise.resolve();
   throw new Error("Making a room got 500, not 204");
@@ -156,6 +173,17 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let madeWith = "";
   let tried: Reach[] = [];
   let answers: (() => Promise<void>) | undefined;
+  // Port 443: what its name leads to, whether it answers, and whether this host
+  // reaches its own public address.
+  let leadsTo: string[] = [];
+  let door: (() => Promise<void>) | undefined;
+  let cutOff = false;
+  // Whether a program answers on 443, whether it is this one, and whether the
+  // names were asked for.
+  let busy = false;
+  let own = false;
+  let lost = false;
+  let asked = 0;
 
   const deps: Deps = {
     addresses: () => [PRIVATE, "10.0.0.2", "10.0.0.3"],
@@ -168,6 +196,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       }
       if (what === "compose" && which === "version") {
         return "5.0.0";
+      }
+      if (what === "ps" && args.includes("publish=443")) {
+        return own ? "popos-calls_acme-turn-1" : "";
       }
       if (what === "ps") {
         return containers.map((name) => `${name}\t${madeWith}`).join("\n");
@@ -183,14 +214,35 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
         }
         return id;
       }
+      if (what === "exec") {
+        if (cutOff) {
+          throw new Error("docker exec failed");
+        }
+        return "";
+      }
+      if (what === "stop") {
+        return "";
+      }
+      if (lost && args.at(-1) === "turn") {
+        throw new Error("address already in use");
+      }
       containers = ["popos-calls_acme-livekit-1", "popos-calls_acme-voice-1"];
       madeWith = args.filter((_, i) => args[i - 1] === "--env-file").join(",");
       return "";
+    },
+    certificateMs: 0,
+    names: async () => {
+      asked += 1;
+      return await Promise.resolve({ v4: leadsTo, v6: [] });
     },
     say: (line) => {
       said.push(line);
     },
     startMs: 0,
+    taken: async () => await Promise.resolve(busy),
+    tryTurn: async () => {
+      await door?.();
+    },
     tryOut: async (reach) => {
       tried.push(reach);
       await answers?.();
@@ -202,7 +254,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   const files = () => filesOf(root, "acme");
   const secrets = () => parseEnv(readFileSync(files().secrets, "utf-8"));
   const settings = () => parseEnv(readFileSync(files().settings, "utf-8"));
-  const started = () => calls.filter((args) => args.includes("up"));
+  // But for port 443, which starts after the rest.
+  const started = () =>
+    calls.filter((args) => args.includes("up") && args.at(-1) !== "turn");
   const pulled = () => calls.filter(([what]) => what === "pull");
 
   beforeEach(() => {
@@ -212,6 +266,13 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     containers = [];
     tried = [];
     answers = undefined;
+    leadsTo = [PUBLIC];
+    door = undefined;
+    busy = false;
+    own = false;
+    lost = false;
+    asked = 0;
+    cutOff = false;
     images = new Map([
       ["agentes-voice:one", `sha256:${"a".repeat(64)}`],
       ["agentes-voice:two", `sha256:${"b".repeat(64)}`],
@@ -393,6 +454,130 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
       POPOS_CALLS_VOICE_IMAGE: `sha256:${"a".repeat(64)}`,
       POPOS_CALLS_VOICE_IMAGE_WORKED: `sha256:${"a".repeat(64)}`,
     });
+  });
+
+  const NAMED = [...FIRST, "--turn-domain", "turn.example.com"];
+  const turned = () =>
+    started().map((args) => args.join(" ").includes("calls-turn.yaml"));
+
+  it("opens port 443 only for whoever gives it a name, and closes it again", async () => {
+    await run(...FIRST);
+    expect(settings()).toMatchObject({
+      POPOS_CALLS_TURN_DENY: "",
+      POPOS_CALLS_TURN_DOMAIN: "",
+    });
+    await run(...NAMED);
+    expect(settings().POPOS_CALLS_TURN_DOMAIN).toBe("turn.example.com");
+    expect(settings().POPOS_CALLS_TURN_DENY?.split(",")).toHaveLength(32);
+    // It is remembered.
+    await run("acme");
+    await run("acme", "--turn-domain", "none");
+    await run("acme");
+    expect(turned()).toStrictEqual([false, true, true, false, false]);
+    expect(
+      started().every((args) => args.includes("--remove-orphans"))
+    ).toBeTruthy();
+  });
+
+  it("starts nothing for a name that leads elsewhere", async () => {
+    leadsTo = ["198.51.100.1"];
+    await expect(run(...NAMED)).rejects.toThrow(`A turn.example.com ${PUBLIC}`);
+    expect(existsSync(files().dir)).toBeFalsy();
+  });
+
+  it("starts nothing for a name that isn't one", async () => {
+    await expect(run(...FIRST, "--turn-domain", "Turn")).rejects.toThrow(
+      /must be a host name/u
+    );
+    expect(calls).toStrictEqual([]);
+  });
+
+  it("asks for the name again only when it or the address changes", async () => {
+    await run(...NAMED);
+    leadsTo = [];
+    // With a DNS that is down, the voice service still changes.
+    await run("acme", "--voice-image", "agentes-voice:two");
+    expect(asked).toBe(1);
+    const other = ["--turn-domain", "other.example.com"];
+    await expect(run("acme", ...other)).rejects.toThrow(/leads to nothing/u);
+    const moved = ["--public-ip", "198.51.100.1"];
+    await expect(run("acme", ...moved)).rejects.toThrow(/leads to nothing/u);
+  });
+
+  it("touches nothing while another program has port 443", async () => {
+    await run(...FIRST);
+    busy = true;
+    const named = ["acme", "--turn-domain", "turn.example.com"];
+    await expect(run(...named)).rejects.toThrow(/Another program/u);
+    expect(started()).toHaveLength(1);
+    expect(existsSync(files().popos)).toBeTruthy();
+    expect(settings().POPOS_CALLS_TURN_DOMAIN).toBe("");
+    // The one that has it is its own.
+    own = true;
+    await run(...named);
+    expect(said.at(-1)).toContain("Port 443 answers");
+  });
+
+  it("gives PopOS the calls even when port 443 is lost at the last moment", async () => {
+    lost = true;
+    await expect(run(...NAMED)).rejects.toThrow(
+      /not through port 443: address already in use/u
+    );
+    expect(existsSync(files().popos)).toBeTruthy();
+  });
+
+  it("doesn't take 443 for a port of the calls as well", async () => {
+    await run(...FIRST);
+    const text = readFileSync(files().settings, "utf-8");
+    writeFileSync(
+      files().settings,
+      setEnv(text, { POPOS_CALLS_TCP_PORT: "443" })
+    );
+    await expect(
+      run("acme", "--turn-domain", "turn.example.com")
+    ).rejects.toThrow(/needs port 443 for itself/u);
+    expect(started()).toHaveLength(1);
+  });
+
+  it.each(["10.0.0.5", "100.64.0.9", "192.168.1.5"])(
+    "starts nothing on port 443 for the private address %s",
+    async (address) => {
+      leadsTo = [address];
+      const argv = [...NAMED, "--public-ip", address];
+      await expect(run(...argv)).rejects.toThrow(/of a private network/u);
+      expect(existsSync(files().dir)).toBeFalsy();
+      // The calls themselves still take it.
+      await run(...argv, "--turn-domain", "none");
+      // Nor for one that had an address of the internet before.
+      await expect(run("acme", ...NAMED.slice(-2))).rejects.toThrow(
+        /of a private network/u
+      );
+      expect(turned()).toStrictEqual([false]);
+    }
+  );
+
+  it("gives PopOS the calls that work even when port 443 doesn't, and says it doesn't", async () => {
+    door = async () => {
+      await Promise.resolve();
+      throw new Error("self-signed certificate");
+    };
+    await expect(run(...NAMED)).rejects.toThrow(
+      /not through port 443: self-signed certificate\. Is 443\/tcp open/u
+    );
+    await expect(run("acme")).rejects.toThrow(
+      `npm run calls-host -- acme --turn-domain none --root '${realpathSync(root)}'`
+    );
+    expect(existsSync(files().popos)).toBeTruthy();
+    // So that the next run asks for a certificate again.
+    expect(calls).toContainEqual(["stop", "popos-calls_acme-turn-1"]);
+    door = undefined;
+    cutOff = true;
+    await expect(run("acme")).rejects.toThrow(
+      /doesn't reach its own public address[^]+--turn-domain none/u
+    );
+    cutOff = false;
+    await run("acme");
+    expect(said.at(-1)).toContain("Port 443 answers as turn.example.com");
   });
 
   it("clears what a run that was killed left half written", async () => {

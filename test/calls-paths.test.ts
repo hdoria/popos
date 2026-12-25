@@ -13,6 +13,6 @@ const RUN = [
 
 test("a pull request tries the calls of an installation when anything its commands or tests load changes", () => {
   const tests = [...new Set(read(WORKFLOW).match(/test\/[\w-]+\.test\.ts/gu))];
-  expect(tests).toHaveLength(3);
+  expect(tests).toHaveLength(4);
   expect(unlisted(WORKFLOW, [...tests, ...RUN])).toStrictEqual([]);
 });

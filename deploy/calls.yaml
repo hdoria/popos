@@ -38,10 +38,26 @@ services:
           udp_port: ${POPOS_CALLS_UDP_PORT:-7882}
           use_external_ip: false
           node_ip: ${POPOS_CALLS_PUBLIC_IP:?Run ops/calls-host.ts}
+          interfaces:
+            # What leads to deploy/calls-turn.yaml alone.
+            excludes: [turn0]
         room:
           auto_create: false
         token_revocation:
           enabled: true
+        # For networks that only let TLS out through 443 (deploy/calls-turn.yaml). Off without a name.
+        turn:
+          enabled: ${POPOS_CALLS_TURN_DOMAIN:+true}
+          domain: "${POPOS_CALLS_TURN_DOMAIN:-}"
+          # Not published. The TLS came off before it, and browsers are always told 443.
+          tls_port: 5349
+          external_tls: true
+          proxy_protocol: true
+          proxy_protocol_trusted_cidrs: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+          # Seconds in which the credential opens a relay. LiveKit gives one to whoever it lets in, and to nobody else.
+          ttl_seconds: 300
+          # Every address but this host's public one, of which LiveKit lets it reach only the media port.
+          deny_peer_cidrs: ["::/0", ${POPOS_CALLS_TURN_DENY:-}]
     ports:
       # Signalling and commands. Whoever reaches this port with an old credential goes around PopOS.
       - ${POPOS_CALLS_PRIVATE_IP:?Run ops/calls-host.ts}:${POPOS_CALLS_SIGNAL_PORT:-7880}:7880
@@ -84,5 +100,5 @@ services:
     pids_limit: 128
 
 networks:
-  # Of this company's two services only.
+  # Of this company's two services only. LiveKit has another one with what listens on 443 (deploy/calls-turn.yaml).
   calls: {}
