@@ -201,6 +201,8 @@ interface Reader {
   // Tells it something, and what it says next. Null or undefined: it ended, took longer than `ms`, or nobody waits any more.
   ask: (message: ReadRequest | typeof OPEN, ms: number) => Promise<unknown>
   end: () => Promise<void>
+  // Aborted once it ended by itself, or never started.
+  gone: AbortSignal
 }
 
 function startReader({ entry, signal }: Pick<Reading, 'entry' | 'signal'>): Reader {
@@ -212,14 +214,17 @@ function startReader({ entry, signal }: Pick<Reading, 'entry' | 'signal'>): Read
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     windowsHide: true
   })
+  const gone = new AbortController()
+  const left = (): void => {
+    gone.abort()
+  }
   // Any time, also between two questions and after the answer: one nobody listens to would end the server.
-  reader.on('error', () => {
-    // Whoever asked it something is told below.
-  })
+  reader.on('error', left)
+  reader.once('exit', left)
   const ended = once(reader, 'exit').catch(() => null)
   return {
     ask: async (message, ms) => {
-      if (leftBy(signal)) {
+      if (leftBy(signal) || leftBy(gone.signal)) {
         return null
       }
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -254,7 +259,8 @@ function startReader({ entry, signal }: Pick<Reading, 'entry' | 'signal'>): Read
         reader.kill('SIGKILL')
         await ended
       }
-    }
+    },
+    gone: gone.signal
   }
 }
 
@@ -307,8 +313,10 @@ async function pageOnServer(asked: ReaderLeave, r: Reading): Promise<unknown> {
     if (said !== FETCHED) {
       return said
     }
-    // Not ReadersBusy: the site was already asked for the page, and an agent may not ask it twice (web-use.ts).
-    turn = await admitted(asked.room, asked.turn, () => new Refusal(r.words), Date.now() + asked.waitMs - waited, r.signal)
+    // Not ReadersBusy: the site was already asked for the page, and an agent may not ask it twice (web-use.ts). A reader
+    // that ended meanwhile, as when the memory did, has no page any more and leaves the line and its place.
+    const nobody = AbortSignal.any(r.signal === undefined ? [reader.gone] : [reader.gone, r.signal])
+    turn = await admitted(asked.room, asked.turn, () => new Refusal(r.words), Date.now() + asked.waitMs - waited, nobody)
     if (turn === undefined) {
       return undefined
     }

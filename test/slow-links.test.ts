@@ -43,9 +43,10 @@ process.once("message", (asked) => {
   setTimeout(() => {
     process.once("message", () => { note("open"); setTimeout(() => process.send({ title: "Page", text: "opened" }), Number(at.get("open") ?? 0)); });
     process.send("fetched");
+    if (at.get("dies")) setTimeout(() => process.exit(), 200);
   }, Number(at.get("site") ?? 0));
 });
-setInterval(() => {}, 1000);
+process.once("disconnect", () => process.exit());
 `
   );
 });
@@ -286,23 +287,46 @@ describe("a page that came", () => {
   );
 
   it(
-    "has no more time to wait for its turn than what it left of its wait",
+    "is lost with its reader, and its place goes to the next at once",
     async () => {
-      const { openings } = server({ waitMs: 3000 });
+      const { openings, seen } = server();
       const held = await Promise.all([
         openings.take("ana", LONG),
         openings.take("bia", LONG),
       ]);
-      // The first leaves its place after two seconds, with no page.
-      const first = linkReader(entry, 2000)(
+      await expect(
+        linkReader(entry)(page({ dies: 1 }), ANY_DESTINATION)
+      ).resolves.toBeUndefined();
+      expect(seen.downloads).toBe(0);
+      for (const give of held) {
+        give();
+      }
+      await expect(
+        linkReader(entry)(page(), ANY_DESTINATION)
+      ).resolves.toStrictEqual(OPENED);
+      expect(seen).toMatchObject(NOBODY);
+    },
+    LONG
+  );
+
+  it(
+    "has no more time to wait for its turn than what it left of its wait",
+    async () => {
+      const { openings } = server({ waitMs: 6000 });
+      const held = await Promise.all([
+        openings.take("ana", LONG),
+        openings.take("bia", LONG),
+      ]);
+      // The first leaves its place after four seconds, with no page.
+      const first = linkReader(entry, 4000)(
         page({ site: LONG }),
         ANY_DESTINATION
       );
       const began = Date.now();
       const second = linkReader(entry)(page(), ANY_DESTINATION);
       await expect(second).rejects.toThrow(BUSY);
-      // A wait of its own for the turn would take it past 5 s.
-      expect(Date.now() - began).toBeLessThan(4900);
+      // A wait of its own for the turn would take it past 10 s.
+      expect(Date.now() - began).toBeLessThan(9900);
       await expect(first).resolves.toBeUndefined();
       for (const give of held) {
         give();
@@ -317,7 +341,7 @@ describe("a page that came", () => {
       const { seen } = server();
       const one = told();
       await expect(
-        linkReader(entry, 3000)(
+        linkReader(entry, 6000)(
           page({ log: one.log, open: LONG }),
           ANY_DESTINATION
         )
