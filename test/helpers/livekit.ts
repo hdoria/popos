@@ -161,6 +161,18 @@ export class LiveKit {
     }
   }
 
+  // Alive and answering nobody, as when the way to it is cut: it closes nothing.
+  freeze(still: boolean): void {
+    if (installed()) {
+      this.running?.kill(still ? "SIGSTOP" : "SIGCONT");
+    } else {
+      execFileSync("docker", [still ? "pause" : "unpause", this.name], {
+        stdio: "ignore",
+        timeout: 20_000,
+      });
+    }
+  }
+
   // What the voice service needs to reach it.
   get env(): Record<string, string> {
     return {
