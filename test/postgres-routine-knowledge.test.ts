@@ -1,6 +1,6 @@
 // What a routine looks up by itself (docs/postgres-routines.md, "What a run looks up"), on a real queue and PostgreSQL:
-// the same sources as an answer to a person, only what both its writer and whoever it runs for may have, and nothing
-// once one of them lost access. The provider is the test's own: it does what each step says, and keeps what it was sent.
+// the same sources as an answer to a person, only what both its writer and whoever it runs for may have, the recent
+// messages of a channel included, and nothing once one of them lost access. The provider is the test's own: it does what each step says, and keeps what it was sent.
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,6 +55,9 @@ const NEW = "three calls wait";
 const WIKI = ["wiki_index", "wiki_read", "wiki_search"];
 const DOCS = ["docs_list", "docs_read", "docs_search"];
 const SKILLS = ["list_skills", "read_skill"];
+const PROMPT = "Sum up the open calls";
+const SOONER = "The sooner one";
+const LATER = "The later one";
 
 let asked = 0;
 const lookup =
@@ -78,6 +81,16 @@ const quote: Step = ({ reads }) => ({
   text: `It says ${reads?.at(-1)?.results[0]?.output ?? "nothing"}`,
   tokens: 1,
 });
+// An answer that was cut.
+const cut: Step = () => ({
+  cut: true,
+  ok: true,
+  text: "The first half",
+  tokens: 1,
+});
+const nothing = async (): Promise<void> => {
+  await Promise.resolve();
+};
 // What the provider does, with this done while it does it.
 const during =
   (change: () => Promise<unknown>, step: Step): Step =>
@@ -90,6 +103,9 @@ const during =
 const data = (text: string): string => Buffer.from(text).toString("base64");
 const tools = (request?: ReplyRequest): string[] =>
   (request?.tools ?? []).map((t) => t.name).toSorted();
+// What the messages it was given say, without who wrote each.
+const given = (request?: ReplyRequest): (string | undefined)[] =>
+  (request?.input ?? []).map(({ text }) => text.split(": ").at(-1));
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "what a routine looks up, on PostgreSQL",
@@ -171,6 +187,19 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     };
 
+    const says = async (channel: string, text: string, at = Date.now()) => {
+      await pool.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, $2, 'person', $3, $4, $5)`,
+        [`said-${(made += 1)}`, channel, owner, text, at]
+      );
+    };
+    const seat = async (channel: string, ...people: string[]) => {
+      await server?.chat.setChannelPeople(
+        { id: owner },
+        { id: channel, people: [owner, ...people] }
+      );
+    };
+
     // An agent that reads the wiki, every request the provider got, and how a routine of that agent runs to its end.
     const setup = async (...steps: Step[]) => {
       const sent: ReplyRequest[] = [];
@@ -197,14 +226,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const save = async (
         person: string,
         conversationId: string,
-        scope: NonNullable<RoutineInput["scope"]> = "me"
+        scope: NonNullable<RoutineInput["scope"]> = "me",
+        id?: string
       ) =>
         await routines.save(person, {
           agentId: agent.id,
           conversationId,
           enabled: true,
+          ...(id === undefined ? {} : { id }),
           name: "Calls",
-          prompt: "Sum up the open calls",
+          prompt: PROMPT,
           schedule: { days: [1], time: "09:00" },
           scope,
         });
@@ -461,6 +492,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const losses = [
       {
         how: "is taken out of the channel",
+        reads: false,
         lose: async (writer: string, channel: string, reader: string) => {
           await server?.chat.setChannelPeople(
             { id: owner },
@@ -470,12 +502,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       {
         how: "is no longer an administrator",
+        reads: true,
         lose: async (writer: string) => {
           await admin.setBaseRole(owner, writer, "member");
         },
       },
       {
         how: "is suspended",
+        reads: false,
         lose: async (writer: string) => {
           await admin.suspendPerson(owner, writer);
         },
@@ -484,19 +518,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each(losses)(
       "runs for someone else without looking anything up once whoever wrote it $how",
-      async ({ lose }) => {
+      async ({ lose, reads }) => {
         const d = await setup(open, quote, quote);
         const [writer, reader] = [await join("admin"), await join("member")];
         const channel = await d.channel(writer, reader);
         const routine = await d.save(writer, channel, "channel");
         const first = await d.run(owner, routine.id);
         expect(first?.text).toContain(OLD);
+        await says(channel, LATER);
         await lose(writer, channel, reader);
         const second = await d.run(owner, routine.id);
         expect(second).toMatchObject({ reason: null, status: "done" });
         expect(d.sent).toHaveLength(3);
         expect(tools(d.sent[2])).toStrictEqual([]);
         expect(JSON.stringify(d.sent[2])).not.toContain(OLD);
+        // Nor does it get the channel's messages, once they no longer read them.
+        expect(given(d.sent[2])).toStrictEqual(
+          reads ? [LATER, PROMPT] : [PROMPT]
+        );
       },
       60_000
     );
@@ -523,6 +562,192 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    // A channel where something was said before and after its administrator came in, and the routine they wrote there.
+    const cameLater = async (d: Awaited<ReturnType<typeof setup>>) => {
+      const writer = await join("admin");
+      const channel = await d.channel();
+      await says(channel, SOONER);
+      await seat(channel, writer);
+      await says(channel, LATER);
+      const routine = await d.save(writer, channel, "channel");
+      return { channel, id: routine.id, writer };
+    };
+
+    it("takes of a channel only the messages that both whoever wrote it and whoever runs it read", async () => {
+      const d = await setup(quote, quote, quote, quote);
+      const { channel, id, writer } = await cameLater(d);
+      await d.run(owner, id);
+      expect(given(d.sent[0])).toStrictEqual([LATER, PROMPT]);
+      await d.settled(await d.due(writer, id));
+      expect(given(d.sent[1])).toStrictEqual([LATER, PROMPT]);
+
+      // Whoever runs it came in later still.
+      const last = await join("admin");
+      await seat(channel, writer, last);
+      await says(channel, "The last one");
+      await d.run(last, id);
+      expect(given(d.sent[2])).toStrictEqual(["The last one", PROMPT]);
+
+      // Whoever wrote it left and came back: their last time counts.
+      await seat(channel, last);
+      await seat(channel, writer, last);
+      await d.run(owner, id);
+      expect(given(d.sent[3])).toStrictEqual([PROMPT]);
+    }, 60_000);
+
+    it("goes by when whoever wrote it came in, by the clock and in order, and by what they kept", async () => {
+      const d = await setup(quote, quote, quote, quote, quote);
+      const writer = await join("admin");
+      const channel = await d.channel(writer);
+      const { id } = await d.save(writer, channel, "channel");
+      const at = Date.now();
+      await says(channel, SOONER, at + 10);
+      await says(channel, LATER, at + 11);
+      const entry = async (since: number, after: number | null, kept = false) =>
+        await pool.query(
+          "UPDATE conversation_people SET joined_at = $3, joined_after_seq = $4, kept_access = $5 WHERE conversation_id = $1 AND person_id = $2",
+          [channel, writer, since, after, kept]
+        );
+      // From before the order was kept: what was said in that same millisecond may have come first.
+      await entry(at + 10, null);
+      await d.run(owner, id);
+      expect(given(d.sent[0])).toStrictEqual([LATER, PROMPT]);
+      // Both were said after, but one by a clock that went back.
+      await entry(at + 11, 0);
+      await d.run(owner, id);
+      expect(given(d.sent[1])).toStrictEqual([LATER, PROMPT]);
+      // Or by one that was ahead: the first was said before they came in.
+      const { rows } = await pool.query<{ seq: string }>(
+        "SELECT seq FROM messages WHERE conversation_id = $1 AND text = $2",
+        [channel, SOONER]
+      );
+      await entry(at, Number(rows[0]?.seq));
+      await d.run(owner, id);
+      expect(given(d.sent[2])).toStrictEqual([LATER, PROMPT]);
+      // They read it before it closed, and still do.
+      await entry(at + 100, null, true);
+      await d.run(owner, id);
+      expect(given(d.sent[3])).toStrictEqual([SOONER, LATER, PROMPT]);
+      // Open, it has no such limit.
+      await pool.query(
+        "DELETE FROM conversation_people WHERE conversation_id = $1",
+        [channel]
+      );
+      await pool.query(
+        "UPDATE conversations SET closed = false WHERE id = $1",
+        [channel]
+      );
+      await d.run(owner, id);
+      expect(given(d.sent[4])).toStrictEqual([SOONER, LATER, PROMPT]);
+    }, 60_000);
+
+    const gone = { reason: "revoked", status: "refused", text: null };
+
+    it.each([
+      { step: quote, when: "while it answers" },
+      { step: open, when: "while it looks something up" },
+    ])(
+      "says nothing of messages from before whoever saves it $when",
+      async ({ step }) => {
+        let change = nothing;
+        const d = await setup(
+          during(async () => {
+            await change();
+          }, step),
+          during(async () => {
+            await change();
+          }, step)
+        );
+        const { channel, id, writer } = await cameLater(d);
+        const last = await join("admin");
+        await seat(channel, writer, last);
+        change = async () => {
+          await d.save(last, channel, "channel", id);
+        };
+        await expect(d.run(owner, id)).resolves.toMatchObject(gone);
+        expect(d.sent).toHaveLength(1);
+
+        // Whoever wrote it leaves and comes back meanwhile: the same.
+        await says(channel, "The last one");
+        change = async () => {
+          await seat(channel, writer);
+          await seat(channel, writer, last);
+        };
+        await expect(d.run(owner, id)).resolves.toMatchObject(gone);
+        expect(given(d.sent[1])).toStrictEqual(["The last one", PROMPT]);
+        expect(d.sent).toHaveLength(2);
+      },
+      60_000
+    );
+
+    it("goes on with the messages it had when whoever saves it meanwhile reads those too", async () => {
+      let change = nothing;
+      const saved = during(async () => {
+        await change();
+      }, open);
+      const d = await setup(
+        saved,
+        quote,
+        during(async () => {
+          await change();
+        }, quote)
+      );
+      const { channel, id, writer } = await cameLater(d);
+      change = async () => {
+        await d.save(owner, channel, "channel", id);
+      };
+      await expect(d.run(owner, id)).resolves.toMatchObject({ status: "done" });
+      expect(given(d.sent[1])).toStrictEqual([LATER, PROMPT]);
+
+      // One that took nothing but its request has nothing to keep from them.
+      const last = await join("admin");
+      const quiet = await d.channel(writer, last);
+      const routine = await d.save(writer, quiet, "channel");
+      change = async () => {
+        await seat(quiet, last);
+        await seat(quiet, writer, last);
+      };
+      await expect(d.run(owner, routine.id)).resolves.toMatchObject({
+        status: "done",
+      });
+      expect(given(d.sent[2])).toStrictEqual([PROMPT]);
+    }, 60_000);
+
+    it("continues an answer that was cut only while whoever wrote it reads what was posted", async () => {
+      const d = await setup(cut, cut);
+      const { channel, id } = await cameLater(d);
+      const start = await d.chat.runRoutine({ id: owner }, id);
+      const first = await d.settled(start);
+      await d.replies.continue(owner, first?.id ?? "");
+      const second = await d.settled(start);
+      expect(second).toMatchObject({ status: "done", text: "The first half" });
+      expect(given(d.sent[1])).toContain("The first half");
+
+      const last = await join("admin");
+      await seat(channel, last);
+      await d.save(last, channel, "channel", id);
+      await d.replies.continue(owner, second?.id ?? "");
+      await expect(d.settled(start)).resolves.toMatchObject(gone);
+      expect(d.sent).toHaveLength(2);
+    }, 60_000);
+
+    it("says nothing of a file once someone it leaves out comes into the channel meanwhile", async () => {
+      let channel = "";
+      const reader = await join("member");
+      const late = await join("member");
+      const d = await setup(
+        files("violet"),
+        during(async () => {
+          await seat(channel, reader, late);
+        }, quote)
+      );
+      channel = await d.channel(reader);
+      await d.folder("violet for the team", reader);
+      const routine = await d.save(owner, channel, "channel");
+      await expect(d.run(owner, routine.id)).resolves.toMatchObject(gone);
+      expect(JSON.stringify(d.sent[1]?.reads)).toContain("for the team");
+    }, 60_000);
 
     it("says nothing on its schedule once its person lost the role, and is paused the next time", async () => {
       const writer = await join("admin");

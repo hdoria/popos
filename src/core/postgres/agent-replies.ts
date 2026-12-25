@@ -139,6 +139,7 @@ import type { ComputerFile } from './computer-use'
 import type { PostgresComputers } from './computers'
 import { drizzleOn } from './drizzle'
 import { everyReaderSees } from './message-readers'
+import { writerReads } from './routine-writer'
 import { keepSent, notesForReply, privateContext, type ReplyNotes } from './memories'
 import { agentReplies, agents } from './schema'
 import { keptHere, severalAtOnce } from '../ai/service'
@@ -211,6 +212,8 @@ interface Reading {
   // What each message said when it first read them. Once some of it went out, one edited meanwhile changes nothing
   // here; the words of one deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
   words?: Map<string, string>
+  // The messages that go, but for the one that called.
+  taken?: string[]
   // The files each came with then, and whether the agent had got them: what it was told of them stays the same too, even
   // if the message is deleted, or the answer that got them ends meanwhile.
   files?: Map<string, { files: AttachmentKind[]; got: boolean }>
@@ -299,6 +302,14 @@ const weigh = (state: Reading, round: Round): void => {
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
 const askedBy = (a: Asked): AskedBy => a.routine ? [a.person.id, a.routine.owner] : [a.person.id]
+
+// Whoever asked, as `stillAsked` says, while whoever wrote the routine still reads every message that went with it.
+const stillRead = async (c: PoolClient, row: ReplyRow, state?: Reading): Promise<Asked | undefined> => {
+  const a = await stillAsked(c, row)
+  const taken = state?.taken ?? []
+  const read = a && await writerReads(c, a, taken)
+  return read?.size === taken.length ? a : undefined
+}
 
 // Only in their DM: in a channel everyone reads the answer, and a proposal is between the agent and whoever asked.
 const outcomesFor = async (c: PoolClient, a: Asked, state: Reading, messageIds: string[]): Promise<Map<string, string>> => {
@@ -1194,9 +1205,9 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Whoever asked, while this reply is still theirs to answer (Permit, connector-use.ts).
-  private async permitted(c: PoolClient, row: ReplyRow, call: AbortController): Promise<Asked | undefined> {
+  private async permitted(c: PoolClient, row: ReplyRow, call: AbortController, state?: Reading): Promise<Asked | undefined> {
     await shareAdministration(c)
-    const a = await stillAsked(c, row)
+    const a = await stillRead(c, row, state)
     const { rows: [open] } = await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])
     return open?.status === 'running' && !this.stopped && !call.signal.aborted ? a : undefined
   }
@@ -1209,7 +1220,7 @@ export class AgentReplies implements ChatAgents {
     }
     const only = readFrom(state.uses)
     const served = await this.options.services?.serve(asked, {
-      permit: async (c) => await this.permitted(c, row, call),
+      permit: async (c) => await this.permitted(c, row, call, state),
       signal: AbortSignal.any([signal, AbortSignal.timeout(left)]),
       ...(only === undefined ? {} : { only })
     })
@@ -1770,7 +1781,7 @@ export class AgentReplies implements ChatAgents {
     const gate: AgentGate = {
       allowed: async (c) => {
         const open = (await c.query<{ status: ReplyStatus }>('SELECT status FROM agent_replies WHERE id = $1 FOR UPDATE', [row.id])).rows[0]
-        const a = open?.status === 'running' ? await stillAsked(c, row) : undefined
+        const a = open?.status === 'running' ? await stillRead(c, row, state) : undefined
         if (!a) return false
         if (a.routine) {
           const watched = a.routine.scope === 'channel'
@@ -1828,25 +1839,29 @@ export class AgentReplies implements ChatAgents {
 
   // Only the published part of this answer can go back. Exclude later comments, private reasoning
   // and tool results. A retry goes back to the original request with its optional direction.
-  private async followUp(c: PoolClient, row: ReplyRow, seq: string, floor: number, room: number): Promise<ReplyTurn[] | undefined> {
+  private async followUp(c: PoolClient, row: ReplyRow, a: Asked, floor: number, room: number): Promise<{ id?: string; turns: ReplyTurn[] } | undefined> {
     // One root per request and agent, one successor per attempt. Once a fragment is published,
     // failures and cancellations further down the same chain must still resume from that fragment.
-    const previous = (await c.query<{ text: string | null }>(
-      `SELECT m.text FROM agent_replies p
+    const previous = (await c.query<{ id: string; text: string | null }>(
+      `SELECT m.id, m.text FROM agent_replies p
          LEFT JOIN messages m ON m.id = p.answer_id AND m.conversation_id = p.conversation_id
            AND m.author_kind = 'agent' AND m.author_id = p.agent_id AND m.at >= $5
            AND m.thread_id IS NOT DISTINCT FROM p.thread_id AND m.seq > $6
        WHERE p.request_id = $1 AND p.agent_id = $2 AND p.requested_by = $3 AND p.conversation_id = $4 AND p.truncated
        ORDER BY m.seq DESC NULLS FIRST LIMIT 1`,
-      [row.request_id, row.agent_id, row.requested_by, row.conversation_id, floor, seq]
+      [row.request_id, row.agent_id, row.requested_by, row.conversation_id, floor, a.seq]
     )).rows[0]
-    if (!previous) return row.retry_note ? [{ role: 'user', text: row.retry_note }] : []
+    if (!previous) return { turns: row.retry_note ? [{ role: 'user', text: row.retry_note }] : [] }
     if (!previous.text) return undefined
+    const read = await writerReads(c, a, [previous.id])
+    if (!read.has(previous.id)) {
+      return undefined
+    }
     const instruction = 'Continue the answer from where it stopped, in the same language, without repeating the earlier text.'
     const text = row.retry_note ? instruction + '\n' + row.retry_note : instruction
     const budget = room - text.length
     if (budget < 1) return undefined
-    return [{ role: 'assistant', text: previous.text.slice(-budget) }, { role: 'user', text }]
+    return { id: previous.id, turns: [{ role: 'assistant', text: previous.text.slice(-budget) }, { role: 'user', text }] }
   }
 
   // What goes to the service: the agent's instructions, and the calling message with the few before it in its
@@ -1859,11 +1874,11 @@ export class AgentReplies implements ChatAgents {
     const conv = a.conversation
     const channel = conv.kind === 'channel'
     // In a channel the answer is for everyone there: nothing from before the history limit, and in a closed
-    // channel nothing from before whoever called came in.
+    // channel nothing from before whoever called came in, nor from before whoever wrote the routine did.
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows: found } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
+    const { rows: read } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
@@ -1881,6 +1896,12 @@ export class AgentReplies implements ChatAgents {
       // Read where the person wrote. A new thread for the answer has no earlier context.
       [conv.id, a.seq, floor, a.requestThreadId, this.limits.contextMessages, a.joinedAfter, joined || -1, row.request_id, !!a.routine && !channel, a.agent.id, row.id, [...(state.words?.keys() ?? [])]]
     )
+    let found = read
+    if (a.routine) {
+      const both = await writerReads(c, a, read.map((m) => m.id))
+      // Saved meanwhile by someone who reads more, it goes on with what it had.
+      found = read.filter((m) => m.id === row.request_id || (both.has(m.id) && state.words?.has(m.id) !== false))
+    }
     if (!state.words) {
       // Just before it began, an edit left it only its files, which alone call no one, or took out the @ that called.
       const asked = found.find((r) => r.id === row.request_id)
@@ -1912,6 +1933,7 @@ export class AgentReplies implements ChatAgents {
     let calling: ReplyTurn | undefined
     let used = 0
     const shown: string[] = []
+    let continued: string | undefined
     let unread = false
     let made = false
     for (const m of rows) {
@@ -1941,14 +1963,16 @@ export class AgentReplies implements ChatAgents {
         calling = turn
         // Directions are for the agent, once it is known which.
         if (row.parent_reply_id && row.picked !== 'choosing') {
-          const extra = await this.followUp(c, row, a.seq, floor, this.limits.context - used)
+          const extra = await this.followUp(c, row, a, floor, this.limits.context - used)
           if (!extra) return undefined
-          follow.push(...extra)
-          used += extra.reduce((n, t) => n + t.text.length, 0)
+          continued = extra.id
+          follow.push(...extra.turns)
+          used += extra.turns.reduce((n, t) => n + t.text.length, 0)
         }
       }
       input.unshift(turn)
     }
+    state.taken = [...shown, ...(continued === undefined ? [] : [continued])].filter((id) => id !== row.request_id)
     if (a.routine && !calling) return undefined
     if (row.parent_reply_id && (!calling || used > this.limits.context)) return undefined
     input.push(...follow)
