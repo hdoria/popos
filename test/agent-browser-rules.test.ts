@@ -319,25 +319,40 @@ describe("what a person typed into a password field", () => {
   it.each([
     { how: "they went on", written: [] },
     { how: "the page took it away", written: [[]] },
-    { how: "the page wrote another", written: [["Birch82", "1"]] },
-  ])(
-    "is hidden as the page last wrote it elsewhere, once $how",
-    ({ written }) => {
-      const secrets = new TypedSecrets();
-      for (const beginning of ["cont", "contato", "contato7", "contato"]) {
-        secrets.others([beginning, " Cedar91 "]);
-        secrets.moved();
-      }
-      secrets.others(["contato7Zq", " Cedar91 "]);
-      for (const values of written) {
-        secrets.others(values);
-      }
-      secrets.done();
-      expect(secrets.mask("conta contato7 contato7Zq cedar91")).toBe(
-        "conta contato7 •••• ••••"
-      );
+    { how: "the page wrote another", written: [["Birch82"]] },
+    { how: "the page wrote more in it", written: [["Cedar91 and more"]] },
+  ])("is hidden as the page wrote it elsewhere, once $how", ({ written }) => {
+    const secrets = new TypedSecrets();
+    secrets.others([" Cedar91 "]);
+    secrets.typed("cont");
+    for (const values of written) {
+      secrets.others(values);
     }
-  );
+    secrets.done();
+    expect(secrets.mask("cedar91")).toBe("••••");
+  });
+
+  it("hides no beginning of it that the page copies elsewhere", () => {
+    const secrets = new TypedSecrets();
+    let typed = "";
+    for (const letter of "contador") {
+      typed += letter;
+      secrets.typed(letter);
+      secrets.others([typed]);
+    }
+    while (typed !== "conta") {
+      typed = typed.slice(0, -1);
+      secrets.erased();
+      secrets.others([typed]);
+    }
+    secrets.typed("to7Zq");
+    // The page went on to the field it copied to, and says no more of it.
+    secrets.others([]);
+    secrets.done();
+    expect(secrets.mask("conta contad contador contato7Zq")).toBe(
+      "conta contad contador ••••"
+    );
+  });
 
   // A page writes as many as it wants.
   it("is hidden however many the page writes after it", () => {
@@ -793,26 +808,6 @@ describe("the turns of a browser", () => {
 });
 
 describe("what a person types while the page moves on", () => {
-  it("hides no beginning of what the page copies when it once didn't answer", async () => {
-    const copied = ["cont", "conta", "", "contato", "contato7Zq"];
-    let now = "";
-    const { browser } = await pageThat({
-      focused: () =>
-        now === ""
-          ? {}
-          : { others: [now], place: "first", secret: false, value: "" },
-      title: () => "conta contador contato7Zq",
-    });
-    await browser.take(1);
-    for (const value of copied) {
-      now = value;
-      // oxlint-disable-next-line no-await-in-loop -- in the order they are typed
-      await browser.input(1, [{ kind: "text", text: "x" }]);
-    }
-    const view = await browser.handBack(2);
-    expect(view.title).toBe("conta contador ••••");
-  }, 30_000);
-
   it.each([
     { kind: "click", x: 0.5, y: 0.5 },
     { key: "enter", kind: "key" },

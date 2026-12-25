@@ -243,10 +243,6 @@ function keep(kept: Kept, secret: string): void {
   );
 }
 
-// The same words with more of them, or without the last letter.
-const goesOn = (old: string, now: string): boolean =>
-  now.includes(old) || now === old.replace(/.$/su, "");
-
 interface Typing {
   // In the field they are in.
   run: string;
@@ -291,11 +287,11 @@ export class TypedSecrets {
   }
 
   // What other password fields of the page hold now, whoever wrote it there.
-  // What is gone from them is kept, but for what is still being written: a page
-  // may copy there what is typed, and each beginning would hide other words.
+  // What is gone from them is kept, but for a beginning of what is being typed:
+  // a page may copy it there, and each one would hide other words.
   others(values: readonly string[]): void {
     this.#keepOthers(
-      this.#others.filter((old) => !values.some((now) => goesOn(old, now)))
+      this.#others.filter((old) => !values.includes(old) && !this.#begins(old))
     );
     this.#others = values;
   }
@@ -330,6 +326,15 @@ export class TypedSecrets {
       at = to;
     }
     return masked + words.slice(at);
+  }
+
+  // With the letter just erased too, which the page had copied before.
+  #begins(value: string): boolean {
+    const before = value.replace(/.$/su, "");
+    return this.#ways.some(
+      ({ run, whole }) =>
+        before !== "" && (run.startsWith(before) || whole.startsWith(before))
+    );
   }
 
   #keepOthers(values: readonly string[]): void {
