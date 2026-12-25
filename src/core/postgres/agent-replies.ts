@@ -30,6 +30,11 @@
 // says runs anything, and no answer runs a tool. Words that came with a call that proposes nothing, cut in the middle or
 // not taken, may say it is done: they never go out without a note that nothing was made (proposal-refusals.ts).
 //
+// A wiki page (wiki-proposals.ts): a call carries create_wiki_page for whoever calls an agent that reads the wiki, and
+// edit_wiki_page once it read a page. They are the only ones that follow a lookup, and only while it read nothing but the
+// wiki: what it finds in a document, a thread, a note or a service never leads to a write. A page read and edited before
+// the proposal goes out starts the answer over, as below.
+//
 // Connected services (connector-use.ts, docs/adr/0011): an agent that was given one reads it between rounds, outside
 // any transaction, and asks for anything else as a proposal. An answer has one source: once a service was sent
 // something, it reads that service and nothing else. What it knows in private goes only in rounds before a service first
@@ -92,7 +97,7 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { besidesFile, bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
+import { besidesFile, bothRefusals, missesPage, onlyMemory, proposalRefusal, proposalRefusalNote, untold } from '../../shared/proposal-refusals'
 import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
@@ -132,9 +137,10 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { askedIn, asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { readStep, ReplySteps, serviceStep } from './reply-steps'
-import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
+import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
+import { placedInWiki } from './wiki-proposals'
 
 // The round after an answer reached one of its limits (AgentReplies.closing).
 const LAST_ROUND = '\nYou can look nothing more up for this answer. Answer now with what you already found, and say what you could not check.'
@@ -887,17 +893,18 @@ export class AgentReplies implements ChatAgents {
         state.exchanges.push(exchange)
         state.looked.push(...looked)
       }
-      // External text cannot start a write here or pose a question. The final
-      // round only answers, with no additional tool offered.
+      // External text cannot start a write here or pose a question, but for what
+      // the team's own wiki says and a change to it. The final round only
+      // answers, with no additional tool offered.
       const untouched = !state.looked.length
+      state.last = this.closing(state)
       const dm = a.conversation.kind === 'dm'
-      const holds = alone || !untouched ? [] : await offeredTools(c, a.person.id, dm)
+      const writing = state.file !== undefined
+      const holds = alone ? [] : heldAfter(await offeredTools(c, a), { ...state, last: state.last || writing })
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
       const asks = dm && !alone && untouched
       const personal = state.uses.length ? undefined : withheld.background
-      state.last = this.closing(state)
-      const writing = state.file !== undefined
       const services = offerServices(alone || writing || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, personal: personal !== undefined })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
       const reads = !state.last && !writing && readFrom(state.uses) === undefined ? known : []
@@ -916,7 +923,7 @@ export class AgentReplies implements ChatAgents {
       // and nobody waits for a routine's.
       const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
-      return { response, draft, tools, offered, asks, dm, reads, services: services.tools, connected: services.names, files }
+      return { response, draft, tools, offered, asks, dm, wiki: a.agent.wiki === 'read', reads, services: services.tools, connected: services.names, files }
     })
   }
 
@@ -1321,7 +1328,10 @@ export class AgentReplies implements ChatAgents {
       // Measure whether the proposed call passed validation. Executing an
       // approved action later is a separate event, outside the service round.
       const calls = outcome.ok ? outcome.calls : undefined
-      const proposal = calls ? proposalOf(calls, dispatched.offered) : undefined
+      const called = calls ? proposalOf(calls, dispatched.offered) : undefined
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
+      const placed = called?.tool === 'create_wiki_page' || called?.tool === 'edit_wiki_page' ? await transaction(this.pool, async (c) => await placedInWiki(c, called, state.results)) : called
+      const proposal = typeof placed === 'string' ? undefined : placed
       const question = dispatched.asks && calls ? questionOf(calls, this.questionLimits) : undefined
       const file = calls && dispatched.files ? fileCall(calls) : undefined
       const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
@@ -1369,23 +1379,28 @@ export class AgentReplies implements ChatAgents {
       }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
-      const missedNow = proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
+      // Only the database tells that a page's title is taken, or that the passage it changes isn't there.
+      const missedNow = called !== undefined && typeof placed === 'string'
+        ? { called: [called.tool], why: placed }
+        : proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 })
       const cutAt = missedNow?.why === 'cut' && !onlyMemory(missedNow)
-      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
-      // Cut at something it was making, what it says may call that done.
-      const leadFound = row.picked !== null && state.looked.length > 0 && !cutAt
-      // A memory goes along with what it says, which may call the rest done.
-      const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const turnedBack = state.refused !== undefined
       const both = bothRefusals(state.refused, missedNow)
+      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
+      // Cut at something it was making, what it says may call that done. So may it, having read the wiki, over a page of
+      // it that wasn't taken: it stays quiet then too.
+      const leadFound = row.picked !== null && state.looked.length > 0 && !cutAt && !(both && missesPage(both))
+      // A memory goes along with what it says, which may call the rest done.
+      const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const refused = both && (file !== undefined || state.file !== undefined) ? besidesFile(both) : both
       // Nor does anyone hear of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || leadFound || settled ? undefined : refused
       const missed = state.refused ? proposalRefusalNote(state.refused) : ''
+      const quiet = row.picked !== null && state.refused !== undefined && missesPage(state.refused)
       // A file or a memory still goes out, with the note.
-      const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
-      if (state.refused && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
+      const goesOn = !quiet && (proposal !== undefined || file !== undefined || state.file !== undefined)
+      if (state.refused !== undefined && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await (untold(state.refused, outcome.calls) ? this.fail(row, 'incomplete') : this.refuseProposal(row, state, missed, outcome))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
@@ -1416,7 +1431,13 @@ export class AgentReplies implements ChatAgents {
       const { recalled } = state
       if (proposal) {
         const note = proposalNote(proposal, dispatched.dm)
-        return this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal, recalled })
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
+        await this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal, reads: state.results, recalled, state })
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+        if (state.edited === true && (await this.startOver(row, state))) {
+          continue
+        }
+        return
       }
       // What it says next to a question may call done what it was turned back over.
       if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, recalled })
@@ -1536,7 +1557,7 @@ export class AgentReplies implements ChatAgents {
           // Left out of the allowed destinations meanwhile: approving it says so, and sends nothing.
           return may === 'yes' || may === 'blocked'
         }
-        return !proposal || (await offeredTools(c, row.requested_by, a.conversation.kind === 'dm')).includes(proposal.tool)
+        return !proposal || (await offeredTools(c, a)).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, message.id, now, !!carries.truncated])

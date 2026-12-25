@@ -49,6 +49,9 @@ export interface KnowledgeRead {
   selectedFolder?: string
 }
 
+// Whether the wiki is all these read: words everyone on the team has.
+export const readsOnlyWiki = (reads: readonly KnowledgeRead[]): boolean => reads.every(r => WIKI.includes(r.call.name))
+
 export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
   if (a.conversation.kind === 'dm') return { kind: 'dm', personal }
   // Offline people are readers too. Use the same access data as an opening.
