@@ -14822,7 +14822,7 @@
       "count": 1
     },
     "curly": {
-      "count": 46
+      "count": 45
     },
     "no-await-in-loop": {
       "count": 1
@@ -27543,9 +27543,6 @@
     },
     "no-plusplus": {
       "count": 2
-    },
-    "no-use-before-define": {
-      "count": 3
     },
     "promise/avoid-new": {
       "count": 1

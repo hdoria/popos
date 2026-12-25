@@ -102,7 +102,20 @@ async function toResponse(res: IncomingMessage, url: string, signal?: AbortSigna
   const headers = new Headers()
   for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
   const status = res.statusCode ?? 500
-  const out = new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status, headers })
+  // As it came, and joined only when it is read: a Response made from the bytes keeps copies of its own, and a page may
+  // wait here for its turn to be opened (src/server/document-reader.ts).
+  const pieces = chunks.values()
+  const body = new ReadableStream<Uint8Array>({
+    pull: (to) => {
+      const piece = pieces.next()
+      if (piece.done === true) {
+        to.close()
+      } else {
+        to.enqueue(piece.value)
+      }
+    }
+  }, { highWaterMark: 0 })
+  const out = new Response([204, 205, 304].includes(status) ? null : body, { status, headers })
   Object.defineProperty(out, 'url', { value: url })
   return out
 }
