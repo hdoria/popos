@@ -166,6 +166,7 @@ import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
 import { PickedReason, useAnswersHint, useGoesOn } from './ChannelAnswers'
 import { StarterQuestions } from './StarterQuestions'
+import { CallButton, CallCard } from './ConversationCall'
 import { ArrivalCard, useArrivalHere } from './ArrivalCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { DelegationActions } from './DelegationActions'
@@ -396,6 +397,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             {conv.topic && <span className="topbar__topic">{conv.topic}</span>}
           </div>
           <div className="topbar__actions">
+            <CallButton conversation={conv} />
             {dmAgent && routinesHere > 0 && (
               <button className="btn btn--ghost" title={L('ui.conversation.nameSRoutinesThatPostHere', { name: dmAgent.name })} onClick={() => navigate({ kind: 'routines' })}>
                 <Icon name="clock" size={14} /> {L('ui.conversation.routineshereRoutines', { routinesHere })}
@@ -441,6 +443,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           : <SummaryPanel conv={conv} messages={timeline} onClose={() => setSummaryFor(null)} />
         )}
 
+        {pgChannel && <CallCard conversationId={id} />}
         {pgChannel && <ArrivalCard conversationId={id} />}
         <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
