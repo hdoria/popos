@@ -198,7 +198,7 @@ The owner and administrators connect providers in **People and roles**, under **
 - **The server's own settings**, `TUCANO_OPENAI_API_KEY` and `TUCANO_OPENAI_MODEL` (`gpt-5.4-mini` when unset), work as before and appear in the list as the server's key. A key for OpenAI saved in the page takes the place of the server's key until it is removed. With no default chosen, the model is still the server's. While the saved key waits for a check or can't be read, the server's key doesn't answer in its place.
 - **A change in the middle of a reply.** A call already sent ends with the key it left with. One still waiting to go when its key is removed or replaced isn't sent. The next round of the same reply uses the new key. If the model changed, the reply ends as `interrupted`.
 
-Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend, and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
+Every provider follows the rules on this page: [several lookups](#several-lookups-at-once) or one other tool call per answer, the same limits, one attempt with no automatic resend but [for one case](#an-answer-while-it-is-written), and the same reasons when there is no answer. An answer longer than 4 MB is dropped as `unavailable`, and so is one that comes in parts once they pass 32 MB in all, or 4 MB in one part. The note an agent leaves in place of an answer is in the installation's language (`TUCANO_LOCALE`). Each round's receipt (`reply_receipts`) records the provider, the model and the tokens, when the provider reports them. The audit records `ai.connected`, `ai.replaced`, `ai.checked`, `ai.removed` and `ai.default` with the provider and the model, never the key. `ai.limit` records the month's limit before and after a change.
 
 ## Subscriptions
 
@@ -441,13 +441,15 @@ Who may see what is checked again before each call and before the answer is publ
 
 ## An answer while it is written
 
-Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. The words show [where the answer will be](#in-the-browser), over what the agent is doing, and only in the thread when it goes to one. This works on a [subscription](#subscriptions). A provider's key still sends its whole answer at the end.
+Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. The words show [where the answer will be](#in-the-browser), over what the agent is doing, and only in the thread when it goes to one. This works on a [subscription](#subscriptions) and with the key of any [provider](#ai-providers) but MiniMax, whose documentation doesn't say how a call to a tool comes in parts: its answer comes whole, at the end.
 
 - Before each time new words show, the server checks the same access as at dispatch. When the person may no longer have the answer, the call ends there, the reply is `refused` and the words leave the page. While no new words come, access is checked when a page reads the replies and before the answer goes out.
 - An agent that goes to read something, use a service or propose an action takes back what it had written. From then on only the step shows, and the answer comes whole at the end, after the server has [checked every source again](adr/0006-leitura-pelos-agentes.md#execução).
 - A channel's lead that may stay quiet, and a routine, show no words before the message.
 - The words live in the server's memory with the call in progress (`reply-drafts.ts`), never in the database or the log. A page that opens again gets the words so far. The message takes their place when it is published.
 - Stopping the answer, or a server that stops, throws away what wasn't published.
+- With a key, an answer that stops coming before the provider says how it ended is a failure (`unavailable`), whatever words had shown. Its use stays unknown, as with any call that breaks on the way. A provider that says it is overloaded, or that there were too many requests, before anything of the answer came counts as if it had said so without starting.
+- When a provider turns away a request only because it asks for the answer in parts, the server asks once more for the whole answer. No other request with a key is sent twice, and the first one never ran.
 
 ## Several lookups at once
 

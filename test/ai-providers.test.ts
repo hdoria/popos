@@ -11,6 +11,7 @@ import { createServer as createSecureServer } from "node:https";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { eventsOf } from "../src/core/ai/event-stream";
 import { checkKey, serviceFor } from "../src/core/ai/providers";
 import type { KeyCheck } from "../src/core/ai/providers";
 import { fetchTransport, isRecord, records } from "../src/core/ai/service";
@@ -34,7 +35,7 @@ import {
   modelOf,
 } from "../src/shared/ai-providers";
 import type { KeyProvider } from "../src/shared/ai-providers";
-import { ok, says } from "./helpers/provider-answers";
+import { ok, partsSay, says } from "./helpers/provider-answers";
 import type { Said } from "./helpers/provider-answers";
 
 const KEY = "test-key-that-opens-nothing-1234";
@@ -793,6 +794,489 @@ describe("the way out", () => {
     ).resolves.toBe("ok");
     await expect.poll(() => counted.closed).toBeTruthy();
     expect(failing.counted.sent + counted.sent).toBeLessThan(40 * MB);
+  });
+});
+
+// A provider that sends these events, with its bytes cut where no letter or
+// line ends, and what each request asked for.
+const streaming = async (
+  provider: KeyProvider,
+  events: unknown[],
+  { done = true, line = "\n" } = {}
+) => {
+  const bodies: Record<string, unknown>[] = [];
+  const url = await reaching((req, res) => {
+    let body = "";
+    req.setEncoding("utf-8");
+    req.on("data", (part: string) => {
+      body += part;
+    });
+    req.on("end", () => {
+      bodies.push(bodyOf(body));
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+      });
+      const said = [
+        `: PROCESSING${line}${line}`,
+        ...events.map(
+          (event) =>
+            `event: x${line}data: ${JSON.stringify(event)}${line}${line}`
+        ),
+        ...(done ? [`data: [DONE]${line}${line}`] : []),
+      ].join("");
+      const bytes = Buffer.from(said);
+      const next = (from: number): void => {
+        if (from >= bytes.length) {
+          res.end();
+          return;
+        }
+        res.write(bytes.subarray(from, from + 61), () => {
+          setImmediate(next, from + 61);
+        });
+      };
+      next(0);
+    });
+  });
+  const { ask } = serving(
+    provider,
+    async ({ body, headers }) =>
+      await fetchTransport(url, {
+        body: JSON.stringify(body),
+        headers,
+        method: "POST",
+        signal: AbortSignal.timeout(20_000),
+      })
+  );
+  const told: string[] = [];
+  const hear = async (request: Partial<ReplyRequest> = {}) =>
+    await ask({
+      ...request,
+      wrote: (text) => {
+        told.push(text);
+      },
+    });
+  return { ask, bodies, hear, told };
+};
+
+const WORDS = "Maçã, não: é açaí.";
+const HALF = WORDS.slice(0, WORDS.length / 2);
+// MiniMax doesn't say how a call to a tool comes in parts.
+const IN_PARTS = KEY_PROVIDERS.filter((p) => p !== "minimax");
+
+describe.each(IN_PARTS)("%s, answering in parts", (provider) => {
+  it("tells the text as it comes, and ends as an answer that came whole", async () => {
+    const other = { args: { page: "Açaí" }, id: "call_2", name: WIKI.name };
+    const cases: Said[] = [
+      { text: WORDS },
+      { calls: [read] },
+      { calls: [read, other], text: WORDS },
+      { end: "cut", text: WORDS },
+      { end: "odd", text: WORDS },
+      { end: "refused" },
+      {},
+    ];
+    for (const said of cases) {
+      const whole = await serving(provider, () => says(provider, said)).ask({
+        tools: [WIKI],
+      });
+      const { bodies, hear, told } = await streaming(
+        provider,
+        partsSay(provider, said)
+      );
+      await expect(hear({ tools: [WIKI] })).resolves.toStrictEqual(whole);
+      expect(told).toStrictEqual(said.text === undefined ? [] : [HALF, WORDS]);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]?.stream).toBeTruthy();
+    }
+  });
+
+  it("comes whole when no one reads it as it is written", async () => {
+    const { ask, sent } = serving(provider, () =>
+      says(provider, { text: WORDS })
+    );
+    await ask();
+    expect(sent[0]?.body.stream ?? false).toBeFalsy();
+  });
+
+  it("takes a whole answer all the same", async () => {
+    const told: string[] = [];
+    const { ask } = serving(provider, () => says(provider, { text: WORDS }));
+    await expect(
+      ask({
+        wrote: (text) => {
+          told.push(text);
+        },
+      })
+    ).resolves.toMatchObject({ ok: true, text: WORDS, tokens: 22 });
+    expect(told).toStrictEqual([]);
+  });
+
+  it("is no answer when it stops before its end", async () => {
+    const events = partsSay(provider, { text: WORDS });
+    // Up to its last word: neither how it ended nor what it used.
+    const last = events.findLastIndex((e) =>
+      JSON.stringify(e).includes("açaí")
+    );
+    const { hear, told } = await streaming(
+      provider,
+      events.slice(0, provider === "openai" ? -1 : last + 1),
+      { done: false }
+    );
+    await expect(hear()).resolves.toStrictEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    expect(told).toStrictEqual([HALF, WORDS]);
+  });
+
+  it("is no answer when the provider says it failed on the way", async () => {
+    const error = { code: "server_error", message: KEY, type: "server_error" };
+    const events = partsSay(provider, { text: WORDS });
+    const { hear } = await streaming(provider, [
+      ...events.slice(0, provider === "openai" ? -1 : 4),
+      { ...error, error, event_type: "error", type: "error" },
+    ]);
+    const outcome = await hear();
+    expect(outcome).toStrictEqual({ ok: false, reason: "unavailable" });
+  });
+
+  it("reads lines that end in any of the three ways", async () => {
+    for (const line of ["\r\n", "\r"]) {
+      const { hear, told } = await streaming(
+        provider,
+        partsSay(provider, { text: WORDS }),
+        { line }
+      );
+      await expect(hear()).resolves.toMatchObject({ ok: true, text: WORDS });
+      expect(told).toStrictEqual([HALF, WORDS]);
+    }
+  });
+});
+
+const thought = (part: Record<string, unknown>) => ({
+  choices: [{ delta: { reasoning_details: [part] }, index: 0 }],
+});
+
+// How each says it failed once a 200 is out.
+const openaiFails = (code: string) => ({ code, message: KEY, type: "error" });
+const anthropicFails = (type: string) => ({
+  error: { message: KEY, type },
+  type: "error",
+});
+const geminiFails = (code: string) => ({
+  error: { code, message: KEY },
+  event_type: "error",
+});
+const nestedFails = (code: string) => ({
+  error: { code, message: KEY },
+  type: "error",
+});
+const responseFails = (code: string) => ({
+  response: { error: { code, message: KEY }, output: [], status: "failed" },
+  type: "response.failed",
+});
+// The code is the status itself.
+const openrouterFails = (code: string) => ({
+  choices: [{ delta: { content: "" }, finish_reason: "error", index: 0 }],
+  error: { code: Number(code), message: KEY },
+});
+
+describe("an answer in parts", () => {
+  it("fails as it would have whole when its provider says so before it began", async () => {
+    const cases: [KeyProvider, (code: string) => unknown, string, number][] = [
+      ["anthropic", anthropicFails, "overloaded_error", 529],
+      ["anthropic", anthropicFails, "api_error", 500],
+      ["anthropic", anthropicFails, "rate_limit_error", 429],
+      ["anthropic", anthropicFails, "timeout_error", 504],
+      ["openai", openaiFails, "rate_limit_exceeded", 429],
+      ["openai", openaiFails, "server_error", 500],
+      ["openai", nestedFails, "rate_limit_exceeded", 429],
+      ["openai", responseFails, "rate_limit_exceeded", 429],
+      ["openai", responseFails, "server_error", 500],
+      ["openrouter", openrouterFails, "429", 429],
+      ["openrouter", openrouterFails, "502", 502],
+      ["openrouter", openrouterFails, "503", 503],
+      ["anthropic", anthropicFails, "billing_error", 402],
+      ["gemini", geminiFails, "quota_exceeded", 429],
+      ["gemini", geminiFails, "permission_denied", 403],
+      ["gemini", geminiFails, "service_unavailable", 503],
+      ["gemini", geminiFails, "too_many_requests", 429],
+      ["gemini", geminiFails, "gateway_timeout", 504],
+    ];
+    for (const [provider, failing, code, status] of cases) {
+      const whole = await serving(provider, () => ({
+        json: async () => ({}),
+        status,
+      })).ask();
+      const events = partsSay(provider, { text: WORDS });
+      const early = await streaming(provider, [events[0], failing(code)]);
+      await expect(early.hear()).resolves.toStrictEqual(whole);
+      // Once it began, nobody knows what it used.
+      const late = await streaming(provider, [
+        ...events.slice(0, -2),
+        failing(code),
+      ]);
+      await expect(late.hear()).resolves.toStrictEqual({
+        ok: false,
+        reason: "unavailable",
+      });
+    }
+  });
+
+  it("is whole at its last event, whatever becomes of the connection", async () => {
+    for (const provider of ["anthropic", "gemini", "openai"] as const) {
+      const url = await reaching((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        // It never ends.
+        res.write(
+          partsSay(provider, { text: WORDS })
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join("")
+        );
+      });
+      const { ask } = serving(
+        provider,
+        async ({ body, headers }) =>
+          await fetchTransport(url, {
+            body: JSON.stringify(body),
+            headers,
+            method: "POST",
+            signal: AbortSignal.timeout(20_000),
+          })
+      );
+      await expect(ask({ wrote: () => {} })).resolves.toStrictEqual({
+        cut: false,
+        ok: true,
+        text: WORDS,
+        tokens: 22,
+      });
+    }
+  });
+
+  it("leaves usage unknown when only its start was counted", async () => {
+    const { hear } = await streaming(
+      "anthropic",
+      partsSay("anthropic", { text: WORDS }).map((event) =>
+        isRecord(event) && event.type === "message_delta"
+          ? { delta: event.delta, type: event.type }
+          : event
+      )
+    );
+    await expect(hear()).resolves.toStrictEqual({
+      cut: false,
+      ok: true,
+      text: WORDS,
+    });
+  });
+
+  it("keeps apart calls that share a place, and arguments that come whole", async () => {
+    const calls = (id: string, page: string) => ({
+      choices: [
+        {
+          delta: {
+            tool_calls: [
+              { function: { arguments: { page }, name: WIKI.name }, id },
+            ],
+          },
+        },
+      ],
+    });
+    const { hear } = await streaming("zai", [
+      calls("call_1", "Fruit"),
+      calls("call_2", "Açaí"),
+      { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
+    ]);
+    await expect(hear({ tools: [WIKI] })).resolves.toMatchObject({
+      calls: [
+        { arguments: '{"page":"Fruit"}', name: WIKI.name },
+        { arguments: '{"page":"Açaí"}', name: WIKI.name },
+      ],
+      ok: true,
+    });
+  });
+
+  it("is read the same wherever its bytes are cut", async () => {
+    const bytes = Buffer.from(
+      ': hi\r\n\r\ndata:\r\n\r\ndata: \r\n\r\nevent: x\r\ndata: {"a":\r\ndata: "é"}\r\n\r\ndata:[1]\r\n\r\ndata: [DONE]\r\n\r\ndata: 2\r\n\r\n'
+    );
+    for (let size = 1; size <= bytes.length; size += 1) {
+      const cut = async function* cut() {
+        for (let from = 0; from < bytes.length; from += size) {
+          yield bytes.subarray(from, from + size);
+        }
+      };
+      const found: unknown[] = [];
+      for await (const event of eventsOf(cut())) {
+        found.push(event);
+      }
+      expect(found).toStrictEqual([{ a: "é" }, [1]]);
+    }
+  });
+
+  it("isn't asked of MiniMax", async () => {
+    const told: string[] = [];
+    const { ask, sent } = serving("minimax", () =>
+      says("minimax", { text: WORDS })
+    );
+    await expect(
+      ask({
+        wrote: (text) => {
+          told.push(text);
+        },
+      })
+    ).resolves.toMatchObject({ ok: true, text: WORDS });
+    expect(sent[0]?.body).toMatchObject({ stream: false });
+    expect(told).toStrictEqual([]);
+  });
+
+  it("is asked for with its count where the provider leaves it out", async () => {
+    for (const provider of IN_PARTS) {
+      const { ask, sent } = serving(provider, () =>
+        says(provider, { text: WORDS })
+      );
+      await ask({ wrote: () => {} });
+      expect(sent[0]?.body.stream_options).toStrictEqual(
+        provider === "deepseek" || provider === "moonshot"
+          ? { include_usage: true }
+          : undefined
+      );
+    }
+  });
+
+  it("is asked for whole when OpenAI turns away only the parts", async () => {
+    const refusing = (param: string) =>
+      serving("openai", ({ body }) =>
+        body.stream === true
+          ? { json: async () => ({ error: { param } }), status: 400 }
+          : says("openai", { text: WORDS })
+      );
+    const parts = refusing("stream");
+    await expect(parts.ask({ wrote: () => {} })).resolves.toMatchObject({
+      ok: true,
+      text: WORDS,
+    });
+    expect(parts.sent.map(({ body }) => body.stream)).toStrictEqual([
+      true,
+      undefined,
+    ]);
+    // Stopped meanwhile, it isn't asked for again, and used nothing.
+    for (const body of ["whole", "cut"]) {
+      const stop = new AbortController();
+      const stopped = serving("openai", () => ({
+        json: async () => {
+          stop.abort();
+          if (body === "cut") {
+            throw new Error("aborted");
+          }
+          return { error: { param: "stream" } };
+        },
+        status: 400,
+      }));
+      await expect(
+        stopped.ask({ wrote: () => {} }, stop.signal)
+      ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+      expect(stopped.sent).toHaveLength(1);
+    }
+    // Anything else it turns away is asked for once.
+    const model = refusing("model");
+    await expect(model.ask({ wrote: () => {} })).resolves.toStrictEqual({
+      ok: false,
+      reason: "rejected",
+    });
+    expect(model.sent).toHaveLength(1);
+  });
+
+  it("keeps OpenRouter's thinking as it would have come whole", async () => {
+    const text = { format: "x", index: 0, type: "reasoning.text" };
+    const sealed = { data: "abc", index: 1, type: "reasoning.encrypted" };
+    const { hear } = await streaming("openrouter", [
+      thought({ ...text, text: "One " }),
+      thought({ ...text, text: "two" }),
+      thought({ ...text, signature: "opaque", text: "" }),
+      thought(sealed),
+      thought(sealed),
+      ...partsSay("openrouter", { calls: [read] }),
+    ]);
+    const outcome = await hear({ tools: [WIKI] });
+    const items = outcome.ok ? records(outcome.continuation?.items) : [];
+    expect(items[0]?.reasoning_details).toStrictEqual([
+      { ...text, signature: "opaque", text: "One two" },
+      sealed,
+      sealed,
+    ]);
+  });
+
+  it("stops at an answer, or an event, that has no end", async () => {
+    const run = async (chunk: string) => {
+      const state = { closed: false, sent: 0 };
+      const url = await reaching((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.on("close", () => {
+          state.closed = true;
+        });
+        const more = (): void => {
+          while (!res.destroyed && state.sent < 64 * MB) {
+            state.sent += chunk.length;
+            if (!res.write(chunk)) {
+              res.once("drain", more);
+              return;
+            }
+          }
+          res.end();
+        };
+        more();
+      });
+      const { ask } = serving(
+        "anthropic",
+        async ({ body, headers }) =>
+          await fetchTransport(url, {
+            body: JSON.stringify(body),
+            headers,
+            method: "POST",
+            signal: AbortSignal.timeout(20_000),
+          })
+      );
+      await expect(
+        ask({ wrote: () => {} }, AbortSignal.timeout(20_000))
+      ).resolves.toStrictEqual({ ok: false, reason: "unavailable" });
+      await expect.poll(() => state.closed).toBeTruthy();
+      return state.sent;
+    };
+    const ping = `data: ${JSON.stringify({ pad: "x".repeat(60_000), type: "ping" })}\n\n`;
+    await expect(run(ping)).resolves.toBeLessThan(48 * MB);
+    await expect(run("x".repeat(60_000))).resolves.toBeLessThan(16 * MB);
+  });
+
+  it("is a timeout when it is ended on the way, and tells nothing more", async () => {
+    const ending = new AbortController();
+    const url = await reaching((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const [first, ...rest] = partsSay("openai", { text: WORDS });
+      res.write(
+        [first, rest[0]].map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")
+      );
+    });
+    const service = serviceFor(
+      { model: firstModel("openai"), provider: "openai" },
+      KEY,
+      async (_url, init) => await fetchTransport(url, init)
+    );
+    const told: string[] = [];
+    await expect(
+      service?.reply(
+        {
+          input: [{ role: "user", text: "Hello" }],
+          instructions: "Be brief.",
+          maxOutputTokens: 500,
+          wrote: (text) => {
+            told.push(text);
+            ending.abort();
+          },
+        },
+        ending.signal
+      )
+    ).resolves.toStrictEqual({ ok: false, reason: "timeout" });
+    expect(told).toStrictEqual([HALF]);
   });
 });
 

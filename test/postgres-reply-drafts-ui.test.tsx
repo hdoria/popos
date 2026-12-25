@@ -177,6 +177,23 @@ describe("an answer while it is written, on the page", () => {
     expect(wasDraft("m2")).toBeTruthy();
   });
 
+  it("gives a message to the one that was writing it, not to an older one at work", async () => {
+    await opens();
+    await hears(() => {
+      agentNews(
+        news(
+          reply({ draft: "Good morning", id: "r2" }),
+          reply({ step: { kind: "wiki" } })
+        )
+      );
+      answerCame(answer());
+    });
+    expect(shown()).toStrictEqual([]);
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    expect(doing()).toBe(L("ui.replyRows.wiki"));
+    expect(wasDraft("m2")).toBeTruthy();
+  });
+
   it("never goes back to words a read brought late", async () => {
     await opens();
     await hears(() => {
