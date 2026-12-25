@@ -308,10 +308,12 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
   await drizzleOn(c).insert(conversations).values({ id, kind: 'channel', name, agentIds, label: typed || null, topic: p.topic?.trim() || null, threads: !!p.threads, closed: !!people, createdBy: at.person.id, createdAt: now })
   if (people) await join(c, id, people, now)
   // As grantOwnChannel on SQLite, open or closed: someone who sees only the channels picked for them keeps the one
-  // they made if it opens later. Appended to the row as it is when written, so two channels made at once both stay.
+  // they made if it opens later. An administrator's selection waits, with no effect, for the day they are a member
+  // again (setBaseRole in administration.ts), so it gets the channel too: the change of role doesn't take it from them.
+  // Appended to the row as it is when written, so two channels made at once both stay.
   const granted = await c.query(
     `UPDATE people SET access = jsonb_set(access, '{channels}', (CASE WHEN jsonb_typeof(access->'channels') = 'array' THEN access->'channels' ELSE '[]'::jsonb END) || to_jsonb($2::text))
-      WHERE id = $1 AND role = 'member' AND access->>'mode' = 'picked'`,
+      WHERE id = $1 AND access->>'mode' = 'picked'`,
     [at.person.id, id]
   )
   return { id, events: await madeFor(c, granted.rowCount ? await reread(c, at) : at, id) }
