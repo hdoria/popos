@@ -3,6 +3,7 @@
 // up has to be within reach of both. In a channel every reader has to have
 // it, whoever it runs for included. This is the writer's part: they still
 // read the conversation, see the agent and could run the routine themselves.
+// Whoever saves the routine during a run answers for it from there on.
 import type { PoolClient } from "pg";
 
 import type { Asked } from "./agent-access";

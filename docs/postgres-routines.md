@@ -32,7 +32,7 @@ A routine reads by itself what its agent reads for a person: [the wiki, the docu
 
 A shared routine has two people: whoever saved it last wrote the request, and Run now runs it for whoever clicks. A run reads only what both may have:
 
-- **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A personal folder, a note, the summary of the DM and what the agent remembers never go into a run.
+- **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
 - **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included.
 - **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine.
 

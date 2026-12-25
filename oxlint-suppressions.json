@@ -44590,7 +44590,7 @@
   },
   "test/postgres-agent-knowledge.test.ts": {
     "curly": {
-      "count": 48
+      "count": 47
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -44698,7 +44698,7 @@
       "count": 69
     },
     "vitest/prefer-strict-equal": {
-      "count": 89
+      "count": 88
     },
     "vitest/prefer-to-be-truthy": {
       "count": 3

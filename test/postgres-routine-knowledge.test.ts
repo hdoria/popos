@@ -6,7 +6,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import type {
   AgentService,
@@ -109,8 +117,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       routines = new PostgresRoutines(pool);
       wiki = new PostgresWiki(pool);
-      await wiki.save(owner, { body: OLD, kind: "Project", title: PAGE });
     }, 300_000);
+
+    const edit = async (body: string): Promise<void> => {
+      await wiki.save(owner, { body, kind: "Project", title: PAGE });
+    };
+
+    beforeEach(async () => {
+      await edit(OLD);
+    });
 
     afterEach(async () => {
       await server?.replies.stop();
@@ -152,10 +167,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           `${thread}-answer`,
         ]
       );
-    };
-
-    const edit = async (body: string): Promise<void> => {
-      await wiki.save(owner, { body, kind: "Project", title: PAGE });
     };
 
     // An agent that reads the wiki, every request the provider got, and how a routine of that agent runs to its end.
@@ -376,7 +387,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(second.failed).toMatchObject({ reason: "page-edited" });
       expect(second.reply?.text).toContain(NEW);
       expect(tools(d.sent[6])).toStrictEqual(WIKI);
-      await edit(OLD);
     }, 60_000);
 
     it("reads in a channel only what every reader has, as they are at each run", async () => {
@@ -503,10 +513,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it.each([
       {
-        lose: async (person: string, channel: string) => {
+        // The channel is a closed one: they still read it, and see no agent.
+        lose: async (person: string) => {
           await admin.setPersonAccess(owner, person, {
             ...EVERYTHING,
-            channels: [channel],
             mode: "picked",
           });
         },
