@@ -245,6 +245,26 @@ test.each(FORMS)(
   }
 );
 
+// The code may have been used, have run out, or be of a request that is gone: the
+// page doesn't tell which, so what it says is true of them all.
+const OVER: Record<string, string>[] = [
+  { code: "654321", do: "code" },
+  { do: "resend" },
+];
+
+test.each(OVER)(
+  "says the code no longer works and starts at the address once the request is over: $do",
+  async (form) => {
+    flowOf.mockResolvedValue(undefined);
+    use.mockResolvedValue({ status: "gone" });
+    const answer = await sendsForm(form, cookie);
+    expect(answer.status).toBe(400);
+    const html = await answer.text();
+    expect(html).toContain("That code no longer works. Ask for another one.");
+    expect(html).toContain('name="email"');
+  }
+);
+
 // The request is read after the answer: a refusal of one already used ends it, and
 // there is no code of it left to ask for.
 test("starts at the address when the name is refused on a request that is over", async () => {

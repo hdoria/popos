@@ -1800,7 +1800,7 @@
   "shared.signIn.emailText": "E-postanı yaz, sana bir kod gönderelim.",
   "shared.signIn.enter": "Giriş yap",
   "shared.signIn.joinTitle": "Adın ne?",
-  "shared.signIn.late": "Bu kodun süresi doldu. Yenisini iste.",
+  "shared.signIn.late": "Bu kod artık geçerli değil. Yenisini iste.",
   "shared.signIn.limited": "Şimdilik çok fazla istek var. {minutes, plural, one {# dakika} other {# dakika}} sonra tekrar dene.",
   "shared.signIn.noEmail": "Girmek için sana gönderilen daveti aç ya da bu {product} sunucusunu yöneten kişiden bağlantı iste.",
   "shared.signIn.noTriesLeft": "Bu kod doğru değil ve deneme hakkı bitti. Yenisini iste.",

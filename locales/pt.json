@@ -3698,7 +3698,7 @@
   "shared.signIn.emailText": "Digite seu e-mail e enviamos um código.",
   "shared.signIn.enter": "Entrar",
   "shared.signIn.joinTitle": "Como você se chama?",
-  "shared.signIn.late": "Esse código passou do prazo. Peça outro.",
+  "shared.signIn.late": "Esse código não vale mais. Peça outro.",
   "shared.signIn.limited": "Muitos pedidos por agora. Tente de novo em {minutes, plural, one {# minuto} other {# minutos}}.",
   "shared.signIn.noEmail": "Para entrar, abra o convite que mandaram para você ou peça um link a quem cuida deste {product}.",
   "shared.signIn.noTriesLeft": "Esse código não confere e não dá mais para tentar com ele. Peça outro.",
