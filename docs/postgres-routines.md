@@ -71,12 +71,12 @@ Runs still wait for each other, and an account that answers one call at a time m
 
 Saving a routine ends what it is running, whatever changed: its request, its time, or only being turned off. A run that was waiting or under way posts nothing, looks nothing else up and calls the provider no more. Whoever it ran for reads that the answer was cancelled. The next run, on its schedule or with Run now, asks what the routine says by then. A provider can still charge for the call that was dropped.
 
-- **A new attempt** at an answer from before the save is refused, and so is continuing one that was cut. The page offers neither. One under way ends with the runs.
+- **A new attempt** at an answer from before the save is refused, and so is continuing one that was cut. A page that opens the conversation after the save offers neither. One under way ends with the runs.
 - **What was already posted** stays.
 - **What ends nothing:** watching the routine or not, the clock turning off one that runs only once, and another run of the same routine.
-- **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up).
+- **When whoever saved it leaves or is suspended,** the routine is turned off without being saved. Their own runs end. One that another administrator started goes on with [its request alone](#what-a-run-looks-up), if it had looked nothing up and taken no other message. Otherwise it ends too.
 
-Each save adds one to `routines.revision` ([migration 0098](../db/migrations/0098_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns` in `src/core/postgres/routine-runs.ts`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision: a save still ends its run, but one that had already ended can be tried again.
+Each save adds one to `routines.revision` ([migration 0098](../db/migrations/0098_routine_revisions.sql)) and ends those answers in its own transaction (`endRuns` in `src/core/postgres/routine-runs.ts`). The request of a run keeps the revision it began with, in `messages.routine_revision`, which no page gets. `stillAsked` compares the two before each call to the provider, each reading and the post, and for a new attempt. A request from before that migration has no revision and counts as 0, which every routine had until its next save.
 
 ## Dispatch and recovery
 

@@ -681,6 +681,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("goes on with the messages it had when whoever wrote it reads more meanwhile", async () => {
+      let change = nothing;
+      const d = await setup(
+        // It calls for what it wasn't offered, and is asked again.
+        during(async () => {
+          await change();
+        }, open),
+        quote
+      );
+      const { id, writer } = await cameLater(d);
+      await admin.suspendPerson(owner, writer);
+      change = async () => {
+        await admin.reactivatePerson(owner, writer);
+      };
+      await expect(d.run(owner, id)).resolves.toMatchObject({ status: "done" });
+      expect(d.sent.map(given)).toStrictEqual([[PROMPT], [PROMPT]]);
+    }, 60_000);
+
     it("goes on when whoever wrote it comes back meanwhile, if it took nothing but its request", async () => {
       let change = nothing;
       const d = await setup(

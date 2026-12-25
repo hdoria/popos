@@ -178,12 +178,13 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   // Only a routine turned on takes a place: a new one, one that was off, or one that comes from another agent.
   // An agent already past the limit keeps its routines, which can still be edited, turned off and deleted.
   const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
+  // Before the agent's turn, which waits for no other lock afterwards.
+  const ended = prev ? await endRuns(db, prev.row, now) : []
   if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   const cleaned = { ...target, name, prompt, schedule, enabled }
-  if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended: [] }
+  if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended }
   const fields = { ...scheduleFields(personId, cleaned, now), revision: sql`${routines.revision} + 1` }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
-  const ended = await endRuns(db, prev.row, now)
   await record(db, personId, now, 'routine.updated', updated!)
   const routine = routineFromRow(updated!)
   if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))

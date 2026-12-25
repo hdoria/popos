@@ -602,34 +602,43 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
     }, 60_000);
 
-    it("ends one from before runs kept which version they are of, and lets one that failed be tried again", async () => {
+    it("goes by the first version for a run from before they kept one", async () => {
       let change = nothing;
       const d = await setup(
         during(async (signal) => {
           await change(signal);
         }, failing),
+        answer,
+        failing,
         during(async (signal) => {
           await change(signal);
-        }, answer),
-        answer
+        }, answer)
       );
       // As the version before wrote them: without the new column.
-      change = async () =>
+      const old = async (): Promise<void> => {
         await pool.query(
           "UPDATE messages SET routine_revision = NULL WHERE conversation_id = $1",
           [d.channel]
         );
+      };
+      change = old;
       const first = await d.start();
       const failed = await d.settled(first);
       expect(failed?.status).toBe("failed");
-      const without = change;
-      change = async (signal) => {
-        await without(signal);
+      // Nobody saved it since: it goes on, and can be tried again.
+      await d.replies.retry(owner, failed?.id ?? "");
+      await expect(d.settled(first)).resolves.toMatchObject({ status: "done" });
+
+      const second = await d.settled(await d.start());
+      change = async () => {
+        await old();
         await d.save();
       };
       await expect(d.settled(await d.start())).resolves.toMatchObject(GONE);
-      await d.replies.retry(owner, failed?.id ?? "");
-      await expect(d.settled(first)).resolves.toMatchObject({ status: "done" });
+      await expect(
+        d.replies.retry(owner, second?.id ?? "")
+      ).rejects.toMatchObject({ code: "not-found" });
+      expect(d.sent).toHaveLength(4);
     }, 60_000);
 
     it("tells no page which version of the routine a run is of", async () => {
