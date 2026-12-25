@@ -111,3 +111,12 @@ test('what the server answers is cached, so that offline the app offers what it 
   box.cache(Snapshot.decode({}))
   expect(box.recent()?.served.all('saveAgent')).toBe(true)
 })
+
+test('an agent deleted for good stays so offline, not just archived', () => {
+  const box = new Offline('one')
+  box.cache(Snapshot.decode({ agents: [{ id: 'gone', archived: true, deleted: true }, { id: 'away', archived: true }] }))
+  expect(box.recent()?.agents.map((a) => [a.id, a.archived, a.deleted])).toEqual([
+    ['gone', true, true],
+    ['away', true, false],
+  ])
+})

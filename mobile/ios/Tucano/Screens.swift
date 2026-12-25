@@ -479,7 +479,7 @@ struct AgentScreen: View {
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if a.kind != "tuca" && store.isAdmin {
+                if a.kind != "tuca" && !a.deleted && store.isAdmin {
                     ToolbarItem(placement: .primaryAction) {
                         if store.serves("saveAgent") {
                             Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))

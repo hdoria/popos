@@ -307,7 +307,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           onBack={() => nav.back()}
           background="transparent"
           actions={
-            a.kind !== 'tuca' && store.isAdmin ? (
+            a.kind !== 'tuca' && !a.deleted && store.isAdmin ? (
               store.serves('saveAgent') ? (
                 <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
               ) : store.serves('archiveAgent') ? (
