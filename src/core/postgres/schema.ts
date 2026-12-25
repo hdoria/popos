@@ -181,7 +181,7 @@ export const activity = pgTable(
   (t) => [index('activity_by_time').on(t.at)]
 )
 
-// 0087: only the AI's own choice brings a reason.
+// 0090: only the AI's own choice brings a reason.
 const PICKED_WHY_CHECK = sql.raw(`((picked_why IS NULL) OR ((picked IS NOT NULL) AND (picked = 'auto'::text) AND ((length(picked_why) >= 1) AND (length(picked_why) <= 120))))`)
 
 // closed: only its people read it. pair: a conversation between two people.
@@ -204,7 +204,7 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0079, 0087: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    // 0079, 0090: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
     answers: text('answers', { enum: ['mention', 'lead', 'auto'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
@@ -263,7 +263,7 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0079, 0087: why the agent that wrote it was called, when no one had mentioned it.
+    // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why')
   },
@@ -463,7 +463,7 @@ export const agents = pgTable(
 )
 
 const REPLY_STATUSES = ['pending', 'running', 'done', 'failed', 'refused', 'cancelled'] as const
-const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit'] as const
+const REPLY_REASONS = ['not-configured', 'timeout', 'rate-limited', 'unavailable', 'rejected', 'refusal', 'incomplete', 'empty', 'network', 'interrupted', 'revoked', 'provider-unavailable', 'files-unsupported', 'signed-out', 'plan-limit', 'program-missing', 'account-managed', 'account-private', 'spending-limit', 'page-edited'] as const
 
 // 0006, 0034: one first reply per message and agent, then at most one successor per attempt.
 export const agentReplies = pgTable(
@@ -484,7 +484,7 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0079, 0087: why this agent, when no one had mentioned it.
+    // 0079, 0090: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
     pickedWhy: text('picked_why'),
     createdAt: int8('created_at').notNull(),
@@ -515,6 +515,11 @@ export const agentReplies = pgTable(
 
 // 0040: the service calls of each reply attempt, without their content.
 const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file'] as const
+// One tool a round asked for, by its name alone, and whether its arguments made sense.
+export interface ReceiptCall {
+  tool: (typeof RECEIPT_TOOLS)[number]
+  status: 'ok' | 'failed'
+}
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -528,7 +533,9 @@ export const replyReceipts = pgTable(
     // 0055
     provider: text('provider', { enum: AI_PROVIDERS }),
     // 0068: an ai_accounts id, or the one an account since removed had
-    account: text('account')
+    account: text('account'),
+    // 0089: what the round asked for when it was more than one tool. `tool` is unset then, and `status` says only whether the service answered.
+    calls: jsonb('calls').$type<ReceiptCall[]>()
   },
   (t) => [
     primaryKey({ columns: [t.replyId, t.round] }),
@@ -538,7 +545,8 @@ export const replyReceipts = pgTable(
     check('reply_receipts_tokens_check', sql.raw('(tokens >= 0)')),
     check('reply_receipts_ms_check', sql.raw('(ms >= 0)')),
     check('reply_receipts_tool_check', sql.raw(`(tool = ANY (${textArray(RECEIPT_TOOLS)}))`)),
-    check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`))
+    check('reply_receipts_status_check', sql.raw(`(status = ANY (ARRAY['ok'::text, 'failed'::text]))`)),
+    check('reply_receipts_calls_check', sql.raw(`((calls IS NULL) OR ((jsonb_typeof(calls) = 'array'::text) AND (tool IS NULL)))`))
   ]
 )
 
@@ -967,6 +975,7 @@ export const callPeople = pgTable(
   {
     callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
     device: text('device'),
+    entry: text('entry'),
     joinedAt: int8('joined_at'),
     personId: text('person_id').notNull().references(() => people.id),
     ringsUntil: int8('rings_until'),
@@ -975,6 +984,7 @@ export const callPeople = pgTable(
     primaryKey({ columns: [t.callId, t.personId] }),
     check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+    check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
 )
 

@@ -9455,10 +9455,10 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-boolean-expressions": {
-      "count": 29
+      "count": 28
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -9764,7 +9764,7 @@
       "count": 22
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 21
@@ -27813,7 +27813,7 @@
       "count": 10
     },
     "typescript/strict-void-return": {
-      "count": 3
+      "count": 2
     },
     "unicorn/catch-error-name": {
       "count": 2
@@ -49180,7 +49180,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 18
+      "count": 16
     },
     "vitest/prefer-strict-equal": {
       "count": 4

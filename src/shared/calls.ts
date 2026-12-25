@@ -19,6 +19,12 @@ export interface Call {
   startedBy: string;
 }
 
+// For whoever came in: their page reaches the media at /calls/<id>/<entry>, and
+// leaves with that `entry`. Coming in again, from any page, makes another one.
+export interface EnteredCall extends Call {
+  entry: string;
+}
+
 // `missed`: nobody answered, or whoever called gave up before.
 export type CallEnd = "declined" | "missed" | "over";
 

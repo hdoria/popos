@@ -11,6 +11,7 @@ import { cleanProof, defaultRevocations, discardRevocations, FIXTURE, loadProof,
 
 const { owner, member, general, closed } = FIXTURE
 const now = new Date(2026, 11, 17, 12, 30).getTime()
+const step = (tool: string, id: string, status = 'done') => ({ id, label: tool, tool, status })
 
 describe('report rules', () => {
   it('uses six calendar weeks ending with the selected Monday to Sunday, including a year boundary', () => {
@@ -229,6 +230,35 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('operation reports on Pos
     await pool.query("UPDATE reply_receipts SET tokens = NULL WHERE reply_id = 'multi' AND round = 2")
     expect((await reports.executions(owner, { days: 1 }, at)).rows[0]!.tokens).toBeUndefined()
     expect((await reports.usage(owner, at)).total).toBe(45)
+  })
+
+  it('counts each tool a round asked for at once, and what the round used once', async () => {
+    const at = new Date(2027, 9, 17, 12, 30).getTime()
+    await attempt('one', at - 1, { tool: 'wiki_read', tokens: 7 })
+    await attempt('several', at, { tokens: 30 })
+    await pool.query("INSERT INTO reply_receipts (reply_id, round, model, tokens, ms, status) VALUES ('several', 2, 'small', 15, 90, 'ok')")
+    // Tokens, time and attempts, whatever the tools.
+    const spent = async () => {
+      const [usage, report, page] = await Promise.all([reports.usage(owner, at), reports.report(owner, {}, at), reports.executions(owner, { days: 1 }, at)])
+      return { usage, agents: report.agents, page: { ...page, rows: page.rows.map(r => ({ ...r, tools: 0 })) } }
+    }
+    const used = async () => {
+      const { rows } = await reports.executions(owner, { days: 1 }, at)
+      return rows.map(r => r.tools)
+    }
+    const before = await spent()
+    expect(before.usage).toMatchObject({ total: 52, replies: 2 })
+    await expect(used()).resolves.toStrictEqual([0, 1])
+    const calls = [...Array.from({ length: 5 }, (_, i) => ({ tool: 'wiki_read', status: i === 3 ? 'failed' : 'ok' })), { tool: 'docs_read', status: 'ok' }]
+    await pool.query("UPDATE reply_receipts SET calls = $1 WHERE reply_id = 'several' AND round = 1", [JSON.stringify(calls)])
+    await expect(spent()).resolves.toStrictEqual(before)
+    await expect(used()).resolves.toStrictEqual([6, 1])
+    const { tools } = await reports.report(owner, {}, at)
+    expect(tools).toStrictEqual([{ tool: 'docs_read', uses: 1, errorRate: 0, p95: 10 }, { tool: 'wiki_read', uses: 6, errorRate: 1 / 6, p95: 10 }])
+    await expect(reports.executionSteps(owner, { messageId: 'answer-several' })).resolves.toStrictEqual([
+      { ...step('wiki_read', '1'), ms: 10 }, step('wiki_read', '1.2'), step('wiki_read', '1.3'), step('wiki_read', '1.4', 'error'), step('wiki_read', '1.5'), step('docs_read', '1.6')
+    ])
+    await expect(pool.query("UPDATE reply_receipts SET tool = 'wiki_read' WHERE reply_id = 'several' AND round = 1")).rejects.toMatchObject({ code: '23514' })
   })
 
   it('names the account the last round went through as it is called now, and reads on once it is gone', async () => {

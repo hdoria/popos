@@ -73,14 +73,26 @@ function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
       )`
 }
 
+// Every tool each round asked for: its one, or each of several at once (0089).
+// Those came in the one call to the service that `ms` is of.
+const asked = sql`
+  SELECT x.reply_id, x.round, x.ms, t.n::int AS n, t.tool, t.status
+    FROM ${replyReceipts} x CROSS JOIN LATERAL (
+      SELECT 1 AS n, x.tool, x.status WHERE x.calls IS NULL
+      UNION ALL
+      SELECT c.n, c.call ->> 'tool', c.call ->> 'status' FROM jsonb_array_elements(x.calls) WITH ORDINALITY AS c (call, n)
+    ) t
+   WHERE t.tool = ANY(${sql.param(toolNames)}::text[])`
+
 // One attempt can have several rounds. A partial token total is not a known
-// total. Count tool calls independently from model-only rounds.
+// total. Count tool calls independently from model-only rounds, and what a
+// round used once, however many tools it asked for.
 const totals = sql`
   SELECT x.reply_id, sum(x.ms)::bigint AS ms,
          CASE WHEN count(x.tokens) = count(*) THEN sum(x.tokens) END AS tokens,
          (array_agg(x.model ORDER BY x.round DESC))[1] AS model,
          (array_agg(x.account ORDER BY x.round DESC))[1] AS account,
-         count(*) FILTER (WHERE x.tool = ANY(${sql.param(toolNames)}::text[])) AS tools
+         (SELECT count(*) FROM (${asked}) t WHERE t.reply_id = x.reply_id) AS tools
     FROM ${replyReceipts} x JOIN readable v ON v.reply_id = x.reply_id
    GROUP BY x.reply_id`
 
@@ -128,8 +140,7 @@ export class PostgresReports {
         SELECT x.tool, count(*)::int AS uses,
                (percentile_disc(0.95) WITHIN GROUP (ORDER BY x.ms))::float8 AS p95,
                count(*) FILTER (WHERE x.status = 'failed')::float8 / count(*) AS "errorRate"
-          FROM readable JOIN ${replyReceipts} x USING (reply_id)
-         WHERE x.tool = ANY(${sql.param(toolNames)}::text[])
+          FROM readable JOIN (${asked}) x USING (reply_id)
          GROUP BY x.tool ORDER BY p95 DESC, x.tool`)
       return { since, until, agents: agentReports(team.map(a => a.id), starts, weeks.rows), tools: tools.rows, skills: [], work: [] }
     })
@@ -203,14 +214,16 @@ export class PostgresReports {
     return this.read(personId, async (db, reader) => {
       if (!validId(messageId)) return unavailable()
       const match = sql`r.answer_id = ${messageId} OR (r.answer_id IS NULL AND r.id = ${messageId})`
-      const { rows } = await db.execute<{ round: number | null; tool: string | null; ms: string; status: string }>(sql`
+      const { rows } = await db.execute<{ round: number | null; n: number; tool: string | null; ms: string; status: string }>(sql`
         WITH readable AS (${visible(reader, match, Date.now())})
-        SELECT x.round, x.tool, x.ms, x.status FROM readable
-          LEFT JOIN ${replyReceipts} x ON x.reply_id = readable.reply_id AND x.tool = ANY(${sql.param(toolNames)}::text[])
-         ORDER BY x.round`)
+        SELECT x.round, x.n, x.tool, x.ms, x.status FROM readable
+          LEFT JOIN (${asked}) x ON x.reply_id = readable.reply_id
+         ORDER BY x.round, x.n`)
       if (!rows.length) return unavailable()
-      return rows.flatMap(r => r.tool ? [{
-        id: String(r.round), label: r.tool, tool: r.tool, ms: Number(r.ms), status: r.status === 'ok' ? 'done' : 'error'
+      // What was asked for at once took one call: the first says how long, and the others don't say it again.
+      return rows.flatMap((r, i) => r.tool ? [{
+        id: r.n > 1 ? `${r.round}.${r.n}` : String(r.round), label: r.tool, tool: r.tool,
+        ...(rows[i - 1]?.round === r.round ? {} : { ms: Number(r.ms) }), status: r.status === 'ok' ? 'done' : 'error'
       }] : [])
     })
   }
