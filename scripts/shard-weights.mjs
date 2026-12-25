@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf-8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 })
-// Which list a job's times go in, by its name: "Two isolated installations (1/2)", "ubuntu-latest (1/2)",
+// Which list a job's times go in, by its name: "Two isolated installations (1/3)", "ubuntu-latest (1/3)",
 // "test-macos (macos-latest, 1/4)". The first that fits: the proof's own files take their own time.
 /** @type {[RegExp, string | undefined][]} */
 const LISTS = [
