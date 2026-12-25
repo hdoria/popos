@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { areKeys, encrypted } from "../src/core/web-push/encrypt";
 import { PushQueue } from "../src/core/web-push/queue";
-import { isPushService, pushSender } from "../src/core/web-push/send";
+import {
+  isPushService,
+  pushSender,
+  pushService,
+} from "../src/core/web-push/send";
 import type { Sent } from "../src/core/web-push/send";
 import { PushIdentity } from "../src/core/web-push/vapid";
 import { pushBrowser } from "./helpers/push-browser";
@@ -132,6 +136,17 @@ describe("who this server says it is", () => {
     });
   });
 
+  // Apple's service refuses `localhost`, and takes a note without an address.
+  it("gives no address when only this machine answers there", () => {
+    const me = new PushIdentity(Buffer.alloc(32, 7), "one", undefined);
+    const note = me.authorization("https://web.push.apple.com/Qx", 0);
+    const [, claims = ""] = note.split(".");
+    expect(JSON.parse(bytes(claims).toString("utf-8"))).toStrictEqual({
+      aud: "https://web.push.apple.com",
+      exp: 12 * 60 * 60,
+    });
+  });
+
   it("names a topic that gives nothing away", () => {
     const topic = identity().topic(ENDPOINT, "mention:c-1");
     expect(topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/u);
@@ -142,6 +157,17 @@ describe("who this server says it is", () => {
 });
 
 describe("the address", () => {
+  it.each([
+    [ENDPOINT, "google"],
+    ["https://updates.push.services.mozilla.com/wpush/v2/x", "mozilla"],
+    ["https://wns2-by3p.notify.windows.com/w/?token=x", "microsoft"],
+    ["https://wns2-pn1p.notify.windows.com/w/?token=x", "microsoft"],
+    ["https://web.push.apple.com/Qx", "apple"],
+    ["https://127.0.0.1/x", undefined],
+  ])("is of one service, whichever its machine: %s", (endpoint, service) => {
+    expect(pushService(endpoint)).toBe(service);
+  });
+
   it.each([
     ENDPOINT,
     "https://updates.push.services.mozilla.com/wpush/v2/x",
@@ -247,6 +273,10 @@ describe("the sending", () => {
   });
 });
 
+const SENT: Sent = { status: "sent" };
+const busy = (after: number) => says({ after, code: 429, status: "later" });
+const place = (key: string) => ({ key, service: "one" });
+
 describe("the waiting line", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: 0 });
@@ -259,7 +289,7 @@ describe("the waiting line", () => {
     const gaveUp = vi.fn<(code: number | undefined) => void>();
     const line = new PushQueue({ gaveUp });
     const attempt = says({ code: 503, status: "later" });
-    line.add("a", attempt);
+    line.add(place("a"), attempt);
     await settle();
     expect(attempt).toHaveBeenCalledOnce();
     await settle(4999);
@@ -281,8 +311,8 @@ describe("the waiting line", () => {
       .fn<() => Promise<Sent | undefined>>()
       .mockRejectedValueOnce(new Error("database"))
       .mockResolvedValue({ status: "sent" });
-    line.add("a", refused);
-    line.add("b", crashed);
+    line.add(place("a"), refused);
+    line.add(place("b"), crashed);
     await settle(600_000);
     expect(refused).toHaveBeenCalledOnce();
     expect(crashed).toHaveBeenCalledTimes(2);
@@ -293,9 +323,9 @@ describe("the waiting line", () => {
     const line = new PushQueue();
     const old = says({ status: "later" });
     const newer = says({ status: "sent" });
-    line.add("a", old);
+    line.add(place("a"), old);
     await settle();
-    line.add("a", newer);
+    line.add(place("a"), newer);
     await settle(600_000);
     expect(old).toHaveBeenCalledOnce();
     expect(newer).toHaveBeenCalledOnce();
@@ -313,9 +343,9 @@ describe("the waiting line", () => {
         })
     );
     const newer = says({ status: "sent" });
-    line.add("a", old);
+    line.add(place("a"), old);
     await settle();
-    line.add("a", newer);
+    line.add(place("a"), newer);
     ends[0]?.();
     await settle(600_000);
     expect(old).toHaveBeenCalledOnce();
@@ -334,9 +364,9 @@ describe("the waiting line", () => {
         })
     );
     for (let i = 0; i < 10; i += 1) {
-      line.add(`${i}`, slow);
+      line.add({ key: `${i}`, service: `${i}` }, slow);
     }
-    line.add("0", slow);
+    line.add(place("0"), slow);
     await settle();
     expect(slow).toHaveBeenCalledTimes(8);
     ends[1]?.();
@@ -348,11 +378,102 @@ describe("the waiting line", () => {
     expect(slow).toHaveBeenCalledTimes(11);
   });
 
+  it("keeps the others moving while one service doesn't answer", async () => {
+    const line = new PushQueue();
+    const stuck = vi.fn<() => Promise<Sent>>(
+      async () =>
+        await new Promise<Sent>((resolve) => {
+          setTimeout(() => {
+            resolve({ status: "later" });
+          }, 10_000);
+        })
+    );
+    for (let i = 0; i < 40; i += 1) {
+      line.add({ key: `stuck ${i}`, service: "down" }, stuck);
+    }
+    const good = says({ status: "sent" });
+    for (let i = 0; i < 20; i += 1) {
+      line.add({ key: `good ${i}`, service: "up" }, good);
+    }
+    await settle();
+    expect(good).toHaveBeenCalledTimes(20);
+    expect(stuck).toHaveBeenCalledTimes(3);
+    // Its own still go, three at a time.
+    await settle(10_000);
+    expect(stuck).toHaveBeenCalledTimes(6);
+  });
+
+  describe("when the service asks for time", () => {
+    it("makes a newer one with the same key wait too", async () => {
+      const line = new PushQueue();
+      const [old, newer, last] = [busy(60_000), says(SENT), says(SENT)];
+      line.add(place("a"), old);
+      await settle();
+      line.add(place("a"), newer);
+      await settle(30_000);
+      line.add(place("a"), last);
+      await settle(29_999);
+      expect(last).not.toHaveBeenCalled();
+      await settle(1);
+      expect(last).toHaveBeenCalledOnce();
+      expect(old).toHaveBeenCalledOnce();
+      expect(newer).not.toHaveBeenCalled();
+    });
+
+    it("makes one that came during the sending wait too", async () => {
+      const line = new PushQueue();
+      const ends: (() => void)[] = [];
+      const old = vi.fn<() => Promise<Sent>>(
+        async () =>
+          await new Promise<Sent>((resolve) => {
+            ends.push(() => {
+              resolve({ after: 60_000, code: 429, status: "later" });
+            });
+          })
+      );
+      const newer = says(SENT);
+      line.add(place("a"), old);
+      await settle();
+      line.add(place("a"), newer);
+      ends[0]?.();
+      await settle(59_999);
+      expect(newer).not.toHaveBeenCalled();
+      await settle(1);
+      expect(newer).toHaveBeenCalledOnce();
+    });
+
+    it("still waits after the last try, and then lets go of the key", async () => {
+      const line = new PushQueue();
+      const [old, newer, last] = [busy(60_000), says(SENT), says(SENT)];
+      line.add(place("a"), old);
+      await settle(120_000);
+      expect(old).toHaveBeenCalledTimes(3);
+      line.add(place("a"), newer);
+      await settle(59_999);
+      expect(newer).not.toHaveBeenCalled();
+      await settle(1);
+      expect(newer).toHaveBeenCalledOnce();
+      line.add(place("a"), last);
+      await settle();
+      expect(last).toHaveBeenCalledOnce();
+    });
+
+    it("holds nothing else", async () => {
+      const line = new PushQueue();
+      const other = says(SENT);
+      line.add(place("a"), busy(60_000));
+      await settle();
+      line.add(place("b"), other);
+      await settle();
+      expect(other).toHaveBeenCalledOnce();
+    });
+  });
+
   it("stops with nothing waiting, and cuts short what was on its way", async () => {
     const line = new PushQueue();
     let cut = false;
     line.add(
-      "a",
+      place("a"),
       async (signal) =>
         await new Promise<Sent>((resolve) => {
           signal.addEventListener("abort", () => {
@@ -362,10 +483,10 @@ describe("the waiting line", () => {
         })
     );
     const next = says({ status: "sent" });
-    line.add("a", next);
+    line.add(place("a"), next);
     await settle();
     await line.stop();
-    line.add("b", next);
+    line.add(place("b"), next);
     await settle(600_000);
     expect(cut).toBeTruthy();
     expect(next).not.toHaveBeenCalled();

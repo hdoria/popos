@@ -15,6 +15,7 @@ import {
 } from "../push";
 import type { PushPlace } from "../push";
 import { toast, useStore } from "../store";
+import { LoadFailed } from "./AccessOrigins";
 import { Card } from "./Pages";
 import { Icon } from "./ui";
 
@@ -31,15 +32,6 @@ const WHY_NOT: Record<Exclude<PushPlace, "ready">, () => string> = {
   unsupported: () => L("ui.pushCard.unsupported"),
 };
 
-// Undefined when it can't be told: nothing can be chosen then.
-async function levelNow(): Promise<PushLevel | undefined> {
-  try {
-    return await pushLevel();
-  } catch {
-    return undefined;
-  }
-}
-
 function Choice({
   answered,
 }: {
@@ -47,21 +39,30 @@ function Choice({
 }): ReactNode {
   const [level, setLevel] = useState<PushLevel>();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
   const language = useStore((s) => s.settings.language);
 
   useEffect(() => {
     let live = true;
     const read = async (): Promise<void> => {
-      const now = await levelNow();
-      if (live) {
-        setLevel(now);
+      try {
+        const now = await pushLevel();
+        if (live) {
+          setLevel(now);
+        }
+      } catch {
+        if (live) {
+          setFailed(true);
+        }
       }
     };
     void read();
     return () => {
       live = false;
     };
-  }, []);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- it says the person asked again
+  }, [tries]);
 
   // The notices come in the language of the app.
   useEffect(() => {
@@ -83,6 +84,16 @@ function Choice({
     setBusy(false);
   };
 
+  if (failed) {
+    return (
+      <LoadFailed
+        retry={() => {
+          setFailed(false);
+          setTries((n) => n + 1);
+        }}
+      />
+    );
+  }
   return (
     <div className="key-row people-roles__theme">
       <Icon name="bell" />
