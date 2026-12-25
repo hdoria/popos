@@ -35,7 +35,7 @@ import { leaving, passing, restoring } from './channel-keeping'
 import { conversationAt, conversationEvents, suspendedAmong, type ChatDelivery, type PostgresChat } from './chat'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
-import { keeperLine } from './channel-keeper'
+import { systemLine } from './channel-keeper'
 import { activity, conversations } from './schema'
 import { releasedAgents } from './agent-rows'
 import { activeMembers, sees } from './opening'
@@ -321,7 +321,7 @@ export async function makeChannel(c: PoolClient, who: Pick<Person, 'id'>, p: { n
 // SQLite; whoever reads the channel hears it.
 async function keepChannel(c: PoolClient, id: string, to: string, text: string, now: number): Promise<Message> {
   await c.query('UPDATE conversations SET created_by = $2, kept_at = $3 WHERE id = $1', [id, to, now])
-  return keeperLine(c, id, text, now)
+  return systemLine(c, id, text, now)
 }
 
 function currentGroup(conv: Conversation | undefined, at: People): Conversation | undefined {

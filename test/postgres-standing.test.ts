@@ -141,13 +141,13 @@ describe('what a restore takes away', () => {
     // What a device is told of while the app is closed goes with its key.
     // A subscription waits for a new sign-in: the old one is in no copy. An AI provider's key waits for a check, so the default model it answers for waits too. So does a connector, and its tools with it.
     const cleared = [
-      'connectors', 'connector_tools', 'connector_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
+      'call_people', 'connectors', 'connector_tools', 'connector_access', 'ai_accounts', 'ai_connections', 'ai_default', 'person_keys', 'push_devices', 'person_emails', 'company_sign_in', 'company_accounts', 'email_codes', 'email_limits', 'known_browsers', 'email_outbox', 'invites', 'invite_teams', 'document_folder_agent_access', 'skills', 'routines', 'agent_replies', 'agent_questions', 'tool_approvals',
       'whatsapp_numbers', 'whatsapp_access', 'whatsapp_chats', 'whatsapp_events', 'whatsapp_messages'
     ]
     const registry = ['conversations', 'conversation_people', 'channel_revocations', 'agent_revocations']
     // Read by whoever reads where it is, or by its owner alone. What was deleted or moved since is back (docs/backup.md).
     const content = [
-      'activity', 'agent_memories', 'agent_pause', 'ai_limit', 'ai_months', 'ai_usage', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_notices', 'message_reactions', 'message_receipts', 'messages',
+      'activity', 'agent_memories', 'agent_pause', 'ai_limit', 'ai_months', 'ai_usage', 'calls', 'channel_summaries', 'document_arrivals', 'document_attachments', 'document_dates', 'document_events', 'document_versions', 'documents', 'message_attachments', 'message_notices', 'message_reactions', 'message_receipts', 'messages',
       'personal_memories', 'read_state', 'reply_receipts', 'routine_watchers', 'skill_versions', 'tasks', 'team_cards', 'team_columns', 'unread', 'wiki_changes', 'wiki_findings', 'wiki_instructions', 'wiki_pages', 'wiki_review_state', 'wiki_sources',
       'wiki_versions', 'workspace_picture'
     ]
