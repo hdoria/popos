@@ -37,7 +37,7 @@ function graph(entry: string, resolveLocal: (from: string, spec: string) => stri
 const sourceFile = (from: string, spec: string): string | undefined => {
   const base = resolve(dirname(from), spec)
   if (/\.(json|md|css|svg|png)$/.test(base) && existsSync(base)) return undefined
-  const found = [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((f) => existsSync(f))
+  const found = [...(base.endsWith('.ts') ? [base] : []), `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')].find((f) => existsSync(f))
   if (!found) throw new Error(`${spec}, imported by ${from}, is not there`)
   return found
 }

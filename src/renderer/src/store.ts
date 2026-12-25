@@ -190,6 +190,7 @@ export interface State {
   // Goes up when the AI providers or the default change (PostgreSQL): what shows them reads again.
   aiRev: number
   connectionsRev: number
+  computersRev: number
   myEmailRev: number
   // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
   teamBoardRevs: Record<string, number>
@@ -262,6 +263,7 @@ let state: State = {
   wikiRev: 0,
   aiRev: 0,
   connectionsRev: 0,
+  computersRev: 0,
   myEmailRev: 0,
   teamBoardRevs: {},
   companySignInRev: 0,
@@ -1274,6 +1276,9 @@ function apply(e: CoreEvent): void {
       }
       case 'connections': {
         return { ...s, connectionsRev: s.connectionsRev + 1 }
+      }
+      case 'agent_computers': {
+        return { ...s, computersRev: s.computersRev + 1 }
       }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }

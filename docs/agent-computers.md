@@ -2,13 +2,13 @@
 
 The runner gives agents an isolated place to run code, convert files and work on large spreadsheets. It is a separate program from the server. The [decision](adr/0016-computador-dos-agentes.md) explains the choices.
 
-> The runner doesn't talk to a PopOS server yet, so agents can't use it. What exists is the isolated environment, its check and its proof.
+> Agents don't use it in their answers yet. What works today is connecting a runner, testing it, and choosing who will use it. Until someone connects one, nothing here is on.
 
 ## What it is made of
 
 | Container | What it does | Network |
 | --- | --- | --- |
-| `link` | Checks the boxes and talks to them | The Compose project's own |
+| `link` | Checks the boxes, and asks the server what to do | The Compose project's own |
 | `code-1`, `code-2` | Run code, one environment each | None |
 
 Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl and matplotlib, Node, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
@@ -36,7 +36,7 @@ Then, from the root of the repository:
 docker build --file docker/runner/Dockerfile --target link --tag popos-runner-link .
 docker build --file docker/runner/Dockerfile --target code --tag popos-runner-code .
 docker compose --file deploy/runner.yaml up --detach code-1 code-2
-docker compose --file deploy/runner.yaml run --rm link
+docker compose --file deploy/runner.yaml run --rm link node link.ts check
 ```
 
 The last command says whether each box is closed, and exits with 1 if one isn't. A box that an agent is using says `in use`: it was checked when it was opened.
@@ -46,7 +46,66 @@ code 1: closed
 code 2: it reaches: a way to the network, network interfaces
 ```
 
-A box that isn't closed is never used. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it. Don't give a box a device, or let it share processes or shared memory (`devices`, `pid`, `ipc`) with another container either: the check can't see all of those.
+A box that isn't closed is never used. While the link is connected to a server, it checks such a box again every minute, and one that didn't answer too. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it. Don't give a box a device, or let it share processes or shared memory (`devices`, `pid`, `ipc`) with another container either: the check can't see all of those.
+
+## Connect it to a server
+
+It needs a server [on PostgreSQL](server.md). The owner and administrators do this in **People and roles**, under **Agents' computer**:
+
+1. Choose **Connect a computer** and give it a name. The page shows the runner's key once. The server keeps only its hash.
+2. On the runner's machine, save the two lines the page shows in a file only you can read, such as `runner.env` with mode 600:
+
+   ```sh
+   POPOS_SERVER_URL=https://popos.example.com
+   POPOS_RUNNER_KEY=popos-runner-...
+   ```
+
+   If the page warns that the program can't use the address, change it to the one people open, with `https`.
+
+3. Start it:
+
+   ```sh
+   docker compose --env-file runner.env --file deploy/runner.yaml up --detach
+   ```
+
+4. On the page, choose **Test**. The server opens an environment, runs a small sum in it and closes it.
+5. Turn on the agents that may use it.
+
+A person also needs the permission to use the agents' computer (`use_computers`), which no member has until a [role](postgres-administration.md#permissions) gives it. The owner and administrators have it.
+
+The link calls the server, so nothing has to reach the runner's machine. It uses `https`. It accepts `http` only for a name inside your network, such as `http://server:7337`, and it never follows a redirect. One link uses a key at a time: a second one with the same key waits. A server takes up to five runners.
+
+If the server is behind a proxy, let requests to `/runner/` take 60 seconds and carry 33 MB. Caddy already does. In nginx, set `proxy_read_timeout` and `client_max_body_size`.
+
+To see what the link says, run `docker compose --file deploy/runner.yaml logs link`. It never writes the key, a command or a file there.
+
+| The page says | What to do |
+| --- | --- |
+| Not connected | See the link's log. A wrong key, a wrong address and a second link with the same key each have a line of their own |
+| Not isolated | Run the check above on that machine. It says what each box reaches |
+| An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
+
+## Who may use it
+
+An agent uses a computer only while all of these hold: a runner is connected, an administrator turned it on for that agent, the person who asked has the permission and may see the agent, and agents aren't paused. The server checks all of it in the transaction that hands each step to the runner, and again every 5 seconds while the environment is open, between steps too. When one stops being true, the environment ends with everything in it.
+
+The [history](postgres-administration.md) records who connected and removed a runner, who changed an agent's access, and each time an agent used one. It never records what was run.
+
+If the server or the link goes away for 60 seconds, each ends what was open. The server never repeats a step by itself.
+
+A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has no runner, and no agent has access.
+
+## Remove it
+
+**Remove** on the page ends the key and what is running there. Then stop the program on its machine:
+
+```sh
+docker compose --file deploy/runner.yaml down --volumes
+```
+
+### Going back to a version without it
+
+A version from before this one doesn't start on a database that has its tables. [`update`](new-client.md#move-to-another-version) puts the database back when the new version doesn't open. After that, the way back is a [restore](backup.md#restore) of a backup made before the update, which loses what was written since. Nothing has to be taken out of the roles first. Stop the runner's program too: its key is no longer known.
 
 ## Limits
 
@@ -80,7 +139,18 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | --- | --- |
 | `src/runner/box.ts` | Holds a box and runs what the link asks, as another user |
 | `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `close` |
-| `src/runner/protocol.ts` | What the two say to each other, and its limits |
+| `src/runner/serve.ts` | The link's side with the server |
+| `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 
 Node runs these files as they are, with no packages and no build. They import nothing from the rest of the repository.
+
+On the server:
+
+| File | What it does |
+| --- | --- |
+| `src/server/runner-door.ts` | Answers the link, at `/runner/` |
+| `src/core/runners/` | What each runner is doing, in memory |
+| `src/core/postgres/computers.ts`, `open-computer.ts` | Who may do what, and a computer open for an agent |
+
+`test/runner-line.test.ts` has the real link and the server's door talk to each other. `test/postgres-computers.test.ts` adds the database.

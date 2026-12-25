@@ -3,9 +3,15 @@
 // published Compose file, on an ordinary kernel with Docker's own seccomp and
 // AppArmor profiles. Needs Docker and runs only with RUNNER_PROOF=1.
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { Runners } from "../src/core/runners/runners.ts";
+import { BOX_LIMITS } from "../src/runner/protocol.ts";
+import { answerRunner } from "../src/server/runner-door.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-runner-proof-${process.pid}`;
@@ -44,6 +50,8 @@ const must = (ended: Ended): string => {
   }
   return ended.stdout.trim();
 };
+
+const CHECK = ["--rm", "-T", "link", "node", "link.ts", "check"];
 
 const compose = (
   args: readonly string[],
@@ -84,6 +92,14 @@ const opened = async (which, env, life = 120_000) => {
   }
 };
 const sh = async (env, command, timeoutMs = 30_000) => await box.run(env, { command, timeoutMs });
+// One that was just killed is counted until the kernel lets go of it.
+const sleeping = async (env) => {
+  for (let n = 0; ; n += 1) {
+    const left = (await sh(env, "pgrep -c sleep; true")).stdout.trim();
+    if (left === "0" || n === 10) return left;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+};
 const answer = await (async () => { ${body} })();
 await problem(box.close(now));
 console.log(JSON.stringify(answer));`,
@@ -162,7 +178,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   }, 120_000);
 
   it("are closed, by the runner's own check", () => {
-    const said = compose(["run", "--rm", "-T", "link"]);
+    const said = compose(["run", ...CHECK]);
     expect(said.stdout.trim().split("\n")).toStrictEqual([
       "code 1: closed",
       "code 2: closed",
@@ -177,7 +193,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
     const boxes = Array.from({ length: 6 }, (_, i) => `code-${i + 1}`);
     try {
       must(compose([...files, "up", "--detach", ...boxes], o));
-      const said = compose([...files, "run", "--rm", "-T", "link"], o);
+      const said = compose([...files, "run", ...CHECK], o);
       const lines = said.stdout.trim().split("\n");
       expect(lines).toStrictEqual([
         "code 1: it reaches: a way to the network, network interfaces",
@@ -280,7 +296,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
       const from = Date.now();
       const { code, timedOut } = await sh("time", "(setsid nohup sleep 300 >/dev/null 2>&1 &); trap '' TERM; while :; do :; done", 1500);
       const took = Date.now() - from;
-      const left = (await sh("time", "pgrep -c sleep; true")).stdout.trim();
+      const left = await sleeping("time");
       return { code, timedOut, soon: took < 5000, left };`);
     expect(said).toStrictEqual({
       code: null,
@@ -294,7 +310,7 @@ describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
     const said = inLink(`await opened(box, "after");
       const from = Date.now();
       await sh("after", "setsid sleep 300 >/dev/null 2>&1 & echo started");
-      const left = (await sh("after", "pgrep -c sleep; true")).stdout.trim();
+      const left = await sleeping("after");
       const cut = sh("after", "sleep 60");
       await new Promise((r) => setTimeout(r, 300));
       const stranger = await problem(box.close("before"));
@@ -428,7 +444,7 @@ for (let n = 0; n < 60; n += 1) {
       const found = await checked(again("/boxes")[0]);
       return { found, still: (await sh("mine", "echo here")).stdout };`);
     expect(said).toStrictEqual({
-      found: { ok: true, says: "in use" },
+      found: { says: "in use" },
       still: "here\n",
     });
   }, 60_000);
@@ -665,4 +681,99 @@ print(int(by["sold"].sum()))`;
       zip: "PK",
     });
   }, 240_000);
+
+  it("do what a server asks through the link", async () => {
+    const key = `popos-runner-${"a".repeat(43)}`;
+    const runners = new Runners();
+    const runnerOf = async (tried: string): Promise<string | undefined> =>
+      await Promise.resolve(tried === key ? "runner" : undefined);
+    const server = createServer((req, res) => {
+      const at = new URL(req.url ?? "/", "http://x");
+      void answerRunner({ runnerOf, runners }, req, res, at);
+    });
+    server.listen(0, "0.0.0.0");
+    await once(server, "listening");
+    const at = server.address();
+    const port = typeof at === "object" ? at?.port : undefined;
+    const env = {
+      POPOS_RUNNER_KEY: key,
+      POPOS_SERVER_URL: `http://host.docker.internal:${port}`,
+    };
+    // Docker on Linux has no such name until it is given one.
+    const named =
+      process.platform === "linux"
+        ? ["--file", "test/fixtures/runner-host.yaml"]
+        : [];
+    try {
+      must(compose([...named, "up", "--detach", "link"], { env }));
+      const line = runners.line("runner");
+      await vi.waitFor(
+        () => {
+          expect(line.boxes.map((box) => box.standing)).toStrictEqual([
+            "closed",
+            "closed",
+          ]);
+        },
+        { interval: 200, timeout: 60_000 }
+      );
+      const o = { ms: 60_000 };
+      await line.ask({ env: "one", lifeMs: 60_000, op: "open" }, "code", o);
+      const data = Buffer.from("store,sold\na,1\nb,41\n");
+      const size = data.length;
+      const put = { env: "one", op: "put", path: "sales.csv", size } as const;
+      await line.ask(put, "code", { ...o, data });
+      const command = `python3 -c "import pandas as pd; d = pd.read_csv('sales.csv'); d.to_excel('out.xlsx'); print(d['sold'].sum())"`;
+      const { ran } = await line.ask(
+        { command, env: "one", op: "run", output: 1000, timeoutMs: 30_000 },
+        "code",
+        o
+      );
+      expect(ran).toMatchObject({ code: 0, stderr: "", stdout: "42\n" });
+      const { file } = await line.ask(
+        { env: "one", most: 1_000_000, op: "get", path: "out.xlsx" },
+        "code",
+        o
+      );
+      expect(Buffer.from(file ?? []).subarray(0, 2)).toStrictEqual(
+        Buffer.from("PK")
+      );
+      // Both boxes at once, with the largest file each can take: the link has
+      // little memory.
+      await line.ask({ env: "two", lifeMs: 60_000, op: "open" }, "code", o);
+      const large = Buffer.alloc(BOX_LIMITS.file, "popos");
+      for (let n = 0; n < 3; n += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one round after the other
+        const back = await Promise.all(
+          ["one", "two"].map(async (name) => {
+            const to = { env: name, op: "put", path: "large" } as const;
+            const sent = { ...to, size: large.length };
+            await line.ask(sent, "code", { ...o, data: large });
+            return await line.ask(
+              { env: name, most: large.length, op: "get", path: "large" },
+              "code",
+              o
+            );
+          })
+        );
+        expect(
+          back.map((done) => large.equals(done.file ?? new Uint8Array()))
+        ).toStrictEqual([true, true]);
+      }
+      line.close("one");
+      line.close("two");
+      const logs = must(docker(["logs", `${PROJECT}-link-1`]));
+      expect(
+        logs.split("\n").toSorted((a, b) => a.localeCompare(b))
+      ).toStrictEqual([
+        "code 1: closed",
+        "code 2: closed",
+        "Connected to the server",
+      ]);
+    } finally {
+      compose(["rm", "--force", "--stop", "link"]);
+      runners.stop();
+      server.closeAllConnections();
+      server.close();
+    }
+  }, 180_000);
 });
