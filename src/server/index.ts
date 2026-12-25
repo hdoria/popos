@@ -1040,6 +1040,8 @@ try {
     // Their links hold a request open.
     runners.stop()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+    // A request that never ends, such as a body that stops half way, must not keep the rest from being put away.
+    setTimeout(() => { server.closeAllConnections() }, 10_000).unref()
     void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
