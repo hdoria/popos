@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, Share, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
 import { useNav } from '../app/Nav'
 import { Servers } from '../app/Servers'
-import { Refusal, type Store, useStore } from '../app/Store'
+import { Refusal, useStore } from '../app/Store'
 import { obj, plain, type Person } from '../core/Models'
 import { PersonFace } from '../ui/Components'
 import { BigButton, GroupLabel, Icon, IconTile, Icons, QuietButton, SoftButton, card } from '../ui/Design'
@@ -13,13 +13,13 @@ import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, display, useTheme } from '../ui/Theme'
 import { LocalServersHolder } from './Home'
 import { NameSheet } from './Join'
-import { DropdownMenu, FormColumn, FormPicker, FormRow, FormSection, MenuChoice, Refreshable, rememberHaptics } from './TeamKit'
-import { YouDateTimeDialog, youCopy } from './YouForms'
+import { DropdownMenu, MenuChoice, Refreshable, rememberHaptics } from './TeamKit'
+import { youCopy } from './YouForms'
 
-// A Tucano shared by several people (src/core/people.ts): who they are, covering for each other,
+// A Tucano shared by several people (src/core/people.ts): who they are,
 // and inviting someone. (People.swift; the questions agents ask people are in Asked.tsx.)
 
-/** Who has access, who covers for me while I'm away, and (admins) inviting someone. (PeopleScreen) */
+/** Who has access, and (admins) inviting someone. (PeopleScreen) */
 export function PeopleScreen() {
   const store = useStore()
   const nav = useNav()
@@ -54,7 +54,7 @@ export function PeopleScreen() {
 }
 
 /**
- * The people, as soft cards: me (and who covers for me), the team, and leaving. Its own sheets and
+ * The people, as soft cards: me, the team, and leaving. Its own sheets and
  * dialogs come with it, so a screen can show it inside its own scroll (the Team tab's Pessoas). (PeopleContent)
  */
 export function PeopleContent({ inviting = false, onInviting = () => {} }: { inviting?: boolean; onInviting?: (on: boolean) => void }) {
@@ -62,14 +62,12 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const T = useTheme()
   const [leaving, setLeaving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [covering, setCovering] = useState(false)
   const [editingMe, setEditingMe] = useState(false)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
 
   const me = store.me
   const others = store.people.filter((p) => p.id !== store.you)
-  const canCover = store.people.length >= 2
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 
   return (
@@ -95,24 +93,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 </View>
                 <Icon name={chevron} size={20} color={T.text3} />
               </Pressable>
-              {store.serves('setDelegation') ? <Pressable
-                onPress={() => setCovering(true)}
-                disabled={!canCover}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !canCover }}
-                style={{ marginTop: 6, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: canCover ? 1 : 0.5 }}
-              >
-                <IconTile icon={Icons.ManageAccounts} size={40} />
-                <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{t('Quem me cobre')}</Text>
-                <Text numberOfLines={1} style={[body(14), { color: T.text3, flexShrink: 1 }]}>{coverLine(store, me)}</Text>
-                <Icon name={chevron} size={20} color={T.text3} />
-              </Pressable> : null}
             </View>
-            {store.serves('setDelegation') ? (
-              <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
-                {t('Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.')}
-              </Text>
-            ) : null}
           </>
         ) : null}
 
@@ -244,7 +225,6 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
         />
       ) : null}
       {inviting ? <InviteMaker onDismiss={() => onInviting(false)} /> : null}
-      {covering ? <CoverSheet onDismiss={() => setCovering(false)} /> : null}
       {editingMe ? <NameSheet onDismiss={() => setEditingMe(false)} /> : null}
     </>
   )
@@ -257,93 +237,6 @@ function role(r: string): string | null {
     case 'member': return t('membro')
     default: return null
   }
-}
-
-/** A date as the phone writes it, with these parts (Android's getBestDateTimePattern). */
-function dateText(ms: number, options: Intl.DateTimeFormatOptions): string {
-  try {
-    return new Intl.DateTimeFormat(L10n.locale, options).format(new Date(ms))
-  } catch {
-    return new Date(ms).toDateString()
-  }
-}
-
-/** "15 de nov", "Nov 15": a day and its month, short. */
-function dayMonth(ms: number): string {
-  return dateText(ms, { day: 'numeric', month: 'short' })
-}
-
-function coverLine(store: Store, me: Person): string {
-  const to = me.covering()
-  if (to == null) return t('ninguém')
-  const until = me.delegateUntil
-  if (until == null) return t('ninguém')
-  return t('%@ até %@', store.name(to), dayMonth(until))
-}
-
-/** A calendar day: that day's midnight, here. */
-function dayOf(ms: number): Date {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
-}
-
-/** Someone answers and approves for me until a day; or no one. (CoverSheet) */
-export function CoverSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const me = useRef(store.me).current
-  const [who, setWho] = useState(me?.covering() ?? '')
-  const [until, setUntil] = useState<Date>(() => {
-    const ms = me != null && me.covering() != null ? me.delegateUntil : null
-    if (ms != null) return dayOf(ms)
-    const d = dayOf(Date.now())
-    d.setDate(d.getDate() + 7)
-    return d
-  })
-  const [problem, setProblem] = useState<string | null>(null)
-  const [picking, setPicking] = useState(false)
-
-  const save = () => {
-    store.launch(async () => {
-      try {
-        const end = new Date(until.getFullYear(), until.getMonth(), until.getDate(), 23, 59).getTime()
-        await store.delegate(who.length > 0 ? who : null, who.length === 0 ? null : end)
-        onDismiss()
-      } catch (e) {
-        if (e instanceof Refusal) setProblem(e.why)
-        else throw e
-      }
-    })
-  }
-
-  const options: [string, string][] = [['', t('Ninguém')], ...store.people.filter((p) => p.id !== store.you).map((p): [string, string] => [p.id, p.name])]
-  return (
-    <Sheet onDismiss={onDismiss} title={t('Quem me cobre')} confirm={t('Salvar')} onConfirm={save}>
-      <FormColumn>
-        <FormSection>
-          <FormPicker title={t('Quem')} selected={who} options={options} onSelect={setWho} />
-          {who.length > 0 ? (
-            <FormRow onClick={() => setPicking(true)}>
-              <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Até')}</Text>
-              <Text style={[body(16, 'medium'), { color: T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
-                {dateText(until.getTime(), { day: 'numeric', month: 'short', year: 'numeric' })}
-              </Text>
-            </FormRow>
-          ) : null}
-          {problem != null ? <Text style={[body(15), { color: T.danger, paddingVertical: 12 }]}>{problem}</Text> : null}
-        </FormSection>
-      </FormColumn>
-      {picking ? (
-        <YouDateTimeDialog
-          mode="date"
-          value={until}
-          minimumDate={new Date(Date.now() - 1000)}
-          onPick={(d) => setUntil(new Date(d.getFullYear(), d.getMonth(), d.getDate()))}
-          onDismiss={() => setPicking(false)}
-        />
-      ) : null}
-    </Sheet>
-  )
 }
 
 /**

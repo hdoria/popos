@@ -108,7 +108,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
           const a = store.team[0];
           const c = a != null ? await store.dm(a) : null;
           if (c != null) store.go(Route.Chat(c));
-          else if (store.serves('saveAgent')) setMakingAgent(true);
+          else if (store.managesAgents) setMakingAgent(true);
         });
         return;
       // The invite maker lives in Pessoas (People.kt).
@@ -145,9 +145,9 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'ai':
         return needsAi && advancedSections(store).ai;
       case 'agent':
-        return store.serves('saveAgent');
+        return store.managesAgents;
       case 'task':
-        return store.team.length > 0 || store.serves('saveAgent');
+        return store.team.length > 0 || store.managesAgents;
       case 'invite':
         return store.you != null;
       case 'tool':

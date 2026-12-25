@@ -22,7 +22,6 @@ const EXCEPTIONS: Record<string, string[]> = {
   "#493: the agents' computers aren't on the phone yet": ["agent_computers"],
   "#501 hears it: who was invited": ["invites"],
   "#508 hears it: a reply while it is written": ["agent_draft"],
-  "#509 hears it: the AIs an agent may use": ["ai"],
   "#512 hears it: the skills": ["skills_changed"],
   "the apps draw no reactions": ["message_reactions"],
   "the apps have no calls": ["call", "call_ended"],
