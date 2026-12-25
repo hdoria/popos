@@ -283,6 +283,30 @@ describe('RepliesTests', () => {
     expect(ids(b.going('c', null))).toEqual(['r1'])
   })
 
+  test('the words that became a message are not shown again, even if their reply is still at work', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom dia')
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    // It answered someone else: this one goes on.
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'Bom dia' })])
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+    expect(b.words('c', 'r1')).toBe('')
+  })
+
+  test('the message ends a reply still said to be waiting', () => {
+    const b = book(reply('r1', 'pending'))
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    expect(b.going('c', null)).toEqual([])
+  })
+
+  test('words of a conversation this person left are not kept for when they come back', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'De antes')
+    b.forget('c')
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'De agora' })])
+    expect(b.words('c', 'r1')).toBe('De agora')
+  })
+
   test('who is at work, wherever it is: from the opening, then from the news', () => {
     const opening = decodeWith(
       {

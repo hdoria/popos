@@ -355,6 +355,37 @@ struct RepliesTests {
         #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
     }
 
+    @Test("the words that became a message are not shown again, even if their reply is still at work")
+    func wordsGone() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "Bom dia")
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        // It answered someone else: this one goes on.
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"Bom dia""#)])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r1"])
+        #expect(b.words("c", "r1").isEmpty)
+    }
+
+    @Test("the message ends a reply still said to be waiting")
+    func answeredWaiting() throws {
+        var b = book(try reply("r1", "pending"))
+        let went = try b.answered(message("Bom dia, Ana."))
+        #expect(went)
+        #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("words of a conversation this person left are not kept for when they come back")
+    func wordsLeft() throws {
+        var b = book(try reply("r1", "running"))
+        _ = b.wrote("c", "r1", "De antes")
+        b.forget("c")
+        let since = b.reading()
+        b.read("c", since: since, [try reply("r1", "running", #""draft":"De agora""#)])
+        #expect(b.words("c", "r1") == "De agora")
+    }
+
     @Test("who is at work, wherever it is: from the opening, then from the news")
     func working() throws {
         let opening = try JSONDecoder().decode(Snapshot.self, from: Data(#"""
