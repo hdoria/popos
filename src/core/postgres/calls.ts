@@ -244,10 +244,14 @@ export class PostgresCalls {
   // Only from the page that is in it: one they came in from later stays.
   async leaveCall(
     personId: string,
-    { callId, entry }: { callId: string; entry: string }
+    { callId, entry }: { callId: string; entry: string },
+    unless: () => boolean = () => false
   ): Promise<void> {
     let out = false;
     await this.change(callId, personId, async (c, here) => {
+      if (unless()) {
+        return [];
+      }
       const { rowCount } = await c.query(
         "DELETE FROM call_people WHERE call_id = $1 AND person_id = $2 AND entry = $3",
         [callId, personId, entry]
@@ -418,7 +422,10 @@ export class PostgresCalls {
     });
     await Promise.all(
       absent.map(async ([personId, { entry }]) => {
-        await this.leaveCall(personId, { callId, entry });
+        // Asked again in the conversation's turn: they may be back by then.
+        await this.leaveCall(personId, { callId, entry }, () =>
+          this.rooms.connected(callId).includes(personId)
+        );
       })
     );
   }
