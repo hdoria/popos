@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Browser } from "../src/runner/browser/browser.ts";
 import { Devtools } from "../src/runner/browser/devtools.ts";
+import { FOCUSED, LOOK } from "../src/runner/browser/page-scripts.ts";
 import { Screen } from "../src/runner/browser/screen.ts";
 import { Tab } from "../src/runner/browser/tab.ts";
 import { TypedSecrets } from "../src/runner/browser/typed-secrets.ts";
@@ -515,6 +516,39 @@ describe("what whoever watches sees", () => {
     const picture = await watching;
     expect(String(picture?.jpeg)).toBe("the agent's");
   });
+});
+
+describe("what a person types while the page moves on", () => {
+  it("is hidden when it went into a password field after all", async () => {
+    let inserted = false;
+    const valueOf = (expression: string): unknown => {
+      if (expression === FOCUSED) {
+        return { secret: inserted, value: "" };
+      }
+      return expression === LOOK ? { title: "Hi hunter2xyz" } : "complete";
+    };
+    const { from, say, to } = chromeThat(({ method, params }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      }
+      inserted ||= method === "Input.insertText";
+      const results: Record<string, Record<string, unknown>> = {
+        "Runtime.evaluate": {
+          result: { value: valueOf(text(params?.expression)) },
+        },
+        "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+      };
+      return { result: results[method] ?? {} };
+    });
+    const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+    await browser.take(1);
+    await browser.input(1, [{ kind: "text", text: "hunter2xyz" }]);
+    const view = await browser.handBack(2);
+    expect(view.title).toBe("Hi ••••");
+  }, 30_000);
 });
 
 describe("a browser given back halfway", () => {

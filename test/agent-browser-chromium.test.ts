@@ -388,6 +388,17 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     }
   );
 
+  it("hides one corrected in a frame of the same site", async () => {
+    await open("/within?page=/login-plain");
+    await take();
+    await press("tab");
+    await write("Xhunter2");
+    await press("home", "delete");
+    await handBack();
+    const page = await open("/welcome?password=hunter2");
+    expect(page.title).toBe("Hi ••••");
+  });
+
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");
     await take();

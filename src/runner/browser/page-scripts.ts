@@ -94,10 +94,10 @@ export const PICK = (ref: number, words: string): string => `(() => {
 // this can't see into, such as a sign-in in a frame of another site.
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
-  const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.type === 'password') known.add(el); if (el.shadowRoot) walk(el.shadowRoot) } }
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.type === 'password') known.add(el); const inside = el.shadowRoot || el.contentDocument; if (inside) walk(inside) } }
   walk(document)
   let el = document.activeElement
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
+  for (let inside = el; inside; inside = (el.shadowRoot || el.contentDocument || {}).activeElement) el = inside
   if (!el || !('value' in el)) return { secret: !(el && el.isContentEditable), value: '' }
   const says = [el.autocomplete, el.name, el.id].join(' ')
   const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)

@@ -619,9 +619,11 @@ export class Browser {
     const { secret } = await focused(tab);
     if (input.kind === "text") {
       await write(tab, input.text);
-      if (secret) {
+      // The page may have moved to a password field in between.
+      const after = await focused(tab);
+      if (secret || after.secret) {
         this.#secrets.typed(input.text);
-        await this.#shown(tab);
+        this.#shown(after);
       }
     } else if (input.kind === "scroll") {
       await scroll(tab, input, input.down);
@@ -634,12 +636,13 @@ export class Browser {
         this.#secrets.done();
       }
       await press(tab, input.key);
+      const after = await focused(tab);
       if (input.key === "backspace") {
         this.#secrets.erased();
-      } else if (input.key === "space" && secret) {
+      } else if (input.key === "space" && (secret || after.secret)) {
         this.#secrets.typed(" ");
       }
-      await this.#shown(tab);
+      this.#shown(after);
     }
   }
 
@@ -655,8 +658,7 @@ export class Browser {
     await Promise.race([noted(), wait(FOCUS_MS)]);
   }
 
-  async #shown(tab: Tab): Promise<void> {
-    const { secret, value } = await focused(tab);
+  #shown({ secret, value }: { secret: boolean; value: string }): void {
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }
