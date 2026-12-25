@@ -61,14 +61,18 @@ export function pushService(endpoint: string): string | undefined {
 export const isPushService = (endpoint: string): boolean =>
   pushService(endpoint) !== undefined;
 
-// Retry-After, in seconds or as a date.
-function waitAsked(header: string | null, now: number): number | undefined {
-  if (header === null) {
+// Retry-After, in seconds or as a date. A date is by the clock of the service,
+// which the answer's own Date tells: this server's may be wrong, and only
+// counts when that one is missing or can't be read.
+function waitAsked(headers: Headers, now: number): number | undefined {
+  const asked = headers.get("retry-after");
+  if (asked === null) {
     return undefined;
   }
-  const ms = /^\d+$/u.test(header)
-    ? Number(header) * 1000
-    : Date.parse(header) - now;
+  const answered = Date.parse(headers.get("date") ?? "");
+  const ms = /^\d+$/u.test(asked)
+    ? Number(asked) * 1000
+    : Date.parse(asked) - (Number.isNaN(answered) ? now : answered);
   return Number.isNaN(ms)
     ? undefined
     : Math.min(Math.max(ms, 0), MOST_LATER_MS);
@@ -83,7 +87,7 @@ function outcome(answer: Response, now: number): Sent {
     return { status: "gone" };
   }
   if (code === 429 || code >= 500) {
-    const after = waitAsked(headers.get("retry-after"), now);
+    const after = waitAsked(headers, now);
     return {
       code,
       status: "later",
