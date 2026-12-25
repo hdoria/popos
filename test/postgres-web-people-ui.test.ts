@@ -25,7 +25,7 @@ const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(
 const FIELD = '.composer__field textarea'
 // Where the pictures of the page go, when asked (a run's evidence); nothing is written otherwise.
 const SHOTS = process.env['PEOPLE_UI_SHOTS'] ?? ''
-const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush']
+const SERVED = ['snapshot', 'firstSetup', 'putOffFirstSetup', 'arrival', 'endArrival', 'listRoutines', 'listSkills', 'leave', 'purgePerson', 'activity', 'removedPeople', 'inbox', 'myDevices', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'markRead', 'peopleAndRoles', 'openInvites', 'invitePerson', 'joinedNoticeSeen', 'revokeInvite', 'renewInvite', 'saveRole', 'deleteRole', 'setPersonRoles', 'setPersonAccess', 'setRole', 'removePerson', 'suspendPerson', 'reactivatePerson', 'setMemberPermissions', 'setMyTheme', 'setMyLanguage', 'setMyFold', 'setMyName', 'setMyPicture', 'setWorkspacePicture', 'teams', 'teamLosses', 'effectiveAccess', 'saveTeam', 'deleteTeam', 'setTeamPeople', 'setTeamManagers', 'setTeamGrants', 'aiSettings', 'aiOptions', 'agentComputers', 'connections', 'companySignIn', 'myCompanyAccount', 'webPush']
 // The one call only a member's page makes: the subscriptions they connected while they ran the installation. It
 // answers with the caller's own alone (test/postgres-ai-audience.test.ts, test/postgres-web-ai-accounts-ui.test.ts).
 const MEMBER_ONLY = ['myAiAccounts']
@@ -376,8 +376,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     expect(await permissionsOf(member)).toEqual(['Escrever nas conversas', 'Chamar agentes nos canais', 'Conversar com agentes em DM', 'Criar canais'])
     await card(owner, 'Atividade').getByRole('listitem').first().waitFor()
     await card(owner, 'Quem saiu').waitFor()
-    for (const title of ['Atividade', 'Quem saiu', 'Convites']) expect(await card(member, title).count()).toBe(0)
-    for (const method of ['activity', 'removedPeople']) {
+    for (const title of ['Atividade', 'Quem saiu', 'Convites', 'Computador dos agentes']) expect(await card(member, title).count()).toBe(0)
+    for (const method of ['activity', 'removedPeople', 'agentComputers']) {
       expect(ownerWatch.methods.has(method)).toBe(true)
       expect(memberWatch.methods.has(method)).toBe(false)
     }

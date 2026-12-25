@@ -370,8 +370,8 @@ export const agentRevocations = pgTable('agent_revocations', {
 
 // A list of text values as PostgreSQL prints it back.
 const textArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `'${k}'::text`).join(', ')}]`
-const ROLE_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
-const MEMBER_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'invite_members', 'manage_agents'] as const
+const ROLE_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'use_computers', 'invite_members', 'manage_agents', 'manage_members', 'manage_roles'] as const
+const MEMBER_PERMISSIONS = ['post', 'talk_to_agents', 'dm_agents', 'create_channels', 'use_computers', 'invite_members', 'manage_agents'] as const
 
 // 0005: custom roles and the permissions they give.
 export const roles = pgTable(
@@ -764,6 +764,14 @@ export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 
 export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
+export { runners } from './computers-schema'
+// 0091: the agents that may run code on a computer. No row: it may not.
+export const computerAccess = pgTable('computer_access', {
+  agentId: text('agent_id')
+    .primaryKey()
+    .references(() => agents.id, { onDelete: 'cascade' }),
+  grantedAt: int8('granted_at').notNull()
+})
 // 0056: what each agent may do with a connector. No row: nothing.
 export const connectorAccess = pgTable(
   'connector_access',

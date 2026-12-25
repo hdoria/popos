@@ -29,6 +29,7 @@ import { PROVIDER_LOGOS } from "../engine-logos";
 import { call } from "../rpc";
 import { Refused } from "../rpc-errors";
 import { toast, useStore, youPerson } from "../store";
+import { useCopy } from "../use-copy";
 import { KeyForm, keyTitle } from "./AiKeyDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
@@ -347,24 +348,6 @@ function Choose({
       <Foot onClose={onClose} />
     </>
   );
-}
-
-function useCopy(text: string): [boolean, () => void] {
-  const [copied, setCopied] = useState(false);
-  const copy = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-    } catch {
-      toast(L("ui.harnessKeys.couldntCopySelectTheText"));
-    }
-  };
-  return [
-    copied,
-    () => {
-      copy().catch(failed);
-    },
-  ];
 }
 
 // The provider's page, opened by the person's own click so no browser takes it

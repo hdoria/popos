@@ -1,0 +1,4 @@
+# On Linux, the name of the machine the containers run on (test/runner-docker.test.ts).
+services:
+  link:
+    extra_hosts: ["host.docker.internal:host-gateway"]

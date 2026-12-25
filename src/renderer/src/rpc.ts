@@ -57,6 +57,8 @@ declare global {
         // This server's name and picture, for the others' rail. An older app has none.
         face?: (face: ServerFace) => void
       }
+      // A browser only: starts the page over once the server answers, and keeps what's typed.
+      reload?: () => void
       onCoreDown?: (cb: () => void) => void // desktop only: a browser reloads on its own
       // desktop, on a Mac: a mouse whose side buttons play the page swipe (Logi Options+) arrives
       // as the window's gesture, not as a click; left is back, right is forward (nav-keys.ts)
