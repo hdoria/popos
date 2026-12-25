@@ -924,6 +924,14 @@ describe("what to look at before sharing", () => {
     expect(reading / hiding).toBeLessThan(3);
   });
 
+  it("answers fast to short rows under a title of very many columns", () => {
+    const text = `${"|senha".repeat(8000)}|\n|-|\n${filled("|a|\n")}`;
+    const reading = taken(() => {
+      findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+    }, 1);
+    expect(reading / hiding).toBeLessThan(60);
+  });
+
   it.each(["a", "1 ", "@", "a.", "https://", "senha:", "-"])(
     "answers fast to a long text of %j",
     (piece) => {

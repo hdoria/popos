@@ -237,38 +237,44 @@ const looseIn = (text: string): number[] =>
       : -1;
   }).filter((spot) => spot !== -1);
 
-interface Column {
-  at: number;
-  sure: boolean;
-}
+// Where the cells that hold passwords are in a row, and whether the label of each is
+// sure.
+type Columns = ReadonlyMap<number, boolean>;
+
 interface Table {
-  columns: Column[];
+  columns: Columns;
   row: string;
 }
 
+const NO_COLUMNS: Columns = new Map();
+
 // In a table, a password is beside its label, or in the column under it.
-const tableRow = (row: string, next: string, columns: Column[]): Table => {
+const tableRow = (row: string, next: string, columns: Columns): Table => {
   if (!row.includes("|")) {
-    return { columns: [], row };
+    return { columns: NO_COLUMNS, row };
   }
   if (RULE.test(row)) {
     return { columns, row };
   }
   const cells = row.split(BAR);
-  const labels = cells.flatMap((cell, at) => {
+  const labels = new Map<number, boolean>();
+  for (const [at, cell] of cells.entries()) {
     const label = LABELED.test(cell) ? CELL.exec(cell) : null;
-    return label ? [{ at, sure: isSure(label) }] : [];
-  });
+    if (label) {
+      labels.set(at, isSure(label));
+    }
+  }
   if (next.includes("|") && next.includes("-") && RULE.test(next)) {
     return { columns: labels, row };
   }
-  const values = labels.map(({ at, sure }) => ({ at: at + 1, sure }));
-  for (const { at, sure } of [...columns, ...values]) {
-    if (looksGiven(cells[at]?.trim() ?? "", sure)) {
-      cells[at] = ` ${MASK} `;
-    }
-  }
-  return { columns, row: cells.join("|") };
+  // By cell: a row may have few, under a title with a great many.
+  const hiding = cells.map((cell, at) => {
+    const sure = columns.get(at) ?? labels.get(at - 1);
+    return sure !== undefined && looksGiven(cell.trim(), sure)
+      ? ` ${MASK} `
+      : cell;
+  });
+  return { columns, row: hiding.join("|") };
 };
 
 // The line that announced a password and ended there: what follows it is one if it
@@ -305,17 +311,17 @@ const announcedBy = (line: string): Announced | null => {
 // A line with its keys masked, and where in it a password starts: in `spots`, or
 // after the sign of `label`.
 interface Line {
-  columns: Column[];
+  columns: Columns;
   label: RegExpExecArray | null;
   labeled: boolean;
   safe: string;
   spots: number[];
 }
 
-const readLine = (line: string, next: string, over: Column[]): Line => {
+const readLine = (line: string, next: string, over: Columns): Line => {
   const labeled = LABELED.test(line);
   const { columns, row } =
-    labeled || over.length > 0
+    labeled || over.size > 0
       ? tableRow(hidden(line), next, over)
       : { columns: over, row: hidden(line) };
   const held = row.includes(MASK) ? heldIn(row) : [];
@@ -376,14 +382,14 @@ const masked = (text: string): Masked => {
   const sure: string[] = [];
   const lines = text.split(LINE);
   let head: Announced | null = null;
-  let columns: Column[] = [];
+  let columns = NO_COLUMNS;
   for (const [at, written] of lines.entries()) {
     // The list holds no more, and these come first.
     if (secrets.size === MOST) {
       break;
     }
     if (written.trim() === "") {
-      columns = [];
+      columns = NO_COLUMNS;
       continue;
     }
     const line = readLine(written, lines[at + 1] ?? "", columns);
