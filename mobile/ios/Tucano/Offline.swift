@@ -120,7 +120,8 @@ final class Offline {
             case .routine(let id): author = ["kind": "routine", "id": id]
             }
             return ["id": message.id, "at": message.at, "conversationId": message.conversationId,
-                    "text": message.text, "author": author, "threadId": message.threadId as Any]
+                    "text": message.text, "author": author, "threadId": message.threadId as Any,
+                    "failed": message.failed, "asked": message.asked]
         }
         let data: [String: Any] = [
             "messages": messages, "you": snap.you as Any,

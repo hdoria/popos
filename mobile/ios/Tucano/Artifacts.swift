@@ -153,7 +153,6 @@ struct CitedFiles: View {
     }
 
     private func look() async {
-        guard message.run?.isWorking != true else { return }
         let paths = Self.paths(message.text)
         guard !paths.isEmpty else { return }
         var found: [(String, URL, String)] = []

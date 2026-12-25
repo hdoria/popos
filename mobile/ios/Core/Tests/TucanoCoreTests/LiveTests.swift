@@ -43,21 +43,19 @@ struct LiveReplyTests {
         let dm = try #require(try await link.call("openDm", ["agentId": .string(vera.id)])?.plain)
         let sentAt = Date()
         try await link.call("sendMessage", ["conversationId": .string(dm), "text": .string("[teste do app iOS] Responda só: ok")])
-        var mine = false, working = false, deltas = 0, final: Message?
+        var mine = false, working = false, drafts = 0, final: Message?
         while final == nil, Date().timeIntervalSince(sentAt) < 120, let next = await events.next() {
             guard case .event(let e) = next else { continue }
             switch e {
             case .message(let m) where m.conversationId == dm:
                 if m.author == .me || (snap.you != nil && m.author.personId == snap.you) { mine = true }
-                if m.author.agentId == vera.id, let run = m.run {
-                    if run.isWorking { working = true }
-                    if run.status == "done" { final = m }
-                }
-            case .delta: deltas += 1
+                if m.author.agentId == vera.id, m.isAnswer { final = m }
+            case .agentReplies(dm, let list): if list.contains(where: { $0.agentId == vera.id && $0.going }) { working = true }
+            case .agentDraft(dm, _, _): drafts += 1
             default: break
             }
         }
-        print("my message: \(mine) | working seen: \(working) | text pieces live: \(deltas) | reply in \(Int(Date().timeIntervalSince(sentAt))) s: \(final?.text.prefix(60) ?? "none")")
+        print("my message: \(mine) | working seen: \(working) | drafts live: \(drafts) | reply in \(Int(Date().timeIntervalSince(sentAt))) s: \(final?.text.prefix(60) ?? "none")")
         #expect(mine && working && final != nil)
         await link.stop()
     }

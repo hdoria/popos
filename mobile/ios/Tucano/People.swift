@@ -88,7 +88,7 @@ struct AnswerSheet: View {
                     }
                     if !question.decisions.isEmpty {
                         // With decisions, their card: answered there.
-                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: .answer,
+                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
                     } else {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
