@@ -101,7 +101,8 @@ describe("a request answered before all of it came", () => {
 
   it("is cut as well when a part had come before its answer", async () => {
     const { answered, flood, socket } = await sender(port, 8 * MB, "/later");
-    socket.write(Buffer.alloc(MB));
+    // Less than is still read, or the answer could be lost with the connection.
+    socket.write(Buffer.alloc(128 * KB));
     await expect(answered()).resolves.toMatch(/^HTTP\/1\.1 401 /u);
     await flood();
     expect(asked?.bytesRead).toBeLessThan(ANYONE + 2 * SLACK);

@@ -678,6 +678,10 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
       await expect.poll(heard).toMatch(/HTTP\/1\.1 401 /u)
     }
     await Promise.all([goesOn(page), goesOn(computer)])
+    // Left open, they would hold it past this test, and the next one couldn't start.
+    for (const { socket } of [long, page, computer]) {
+      socket.destroy()
+    }
     await server.stop()
   }, 300_000)
 
