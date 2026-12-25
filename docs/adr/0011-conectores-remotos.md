@@ -111,7 +111,18 @@ Também fica aceito o que o modelo leva de uma rodada para a seguinte. Na primei
 
 A resposta num canal é lida por todos ali. Os serviços só entram se todos os que leem o canal veem o agente, a mesma regra das receitas. Só quem pediu vê o pedido de alteração e decide. A nota no canal não diz o serviço nem a ferramenta.
 
-Rotinas e novas tentativas de uma resposta não usam serviços. Numa rotina não há quem peça na hora, e uma nova tentativa poderia repetir uma leitura com permissões de outro momento.
+Uma nova tentativa de uma resposta não usa serviços, porque poderia repetir uma leitura com permissões de outro momento.
+
+## Rotinas
+
+**Desde 25/12/2026, uma rotina lê serviços sozinha.** Antes ela não usava nenhum, porque não há quem peça na hora. A [tarefa 155](https://github.com/hdoria/popos/issues/155) pede essa leitura: sem ela, uma rotina como "resuma os chamados abertos toda segunda" não funciona. Agora quem salvou a rotina responde pelo pedido, e o servidor confere essa pessoa a cada execução.
+
+- **Só leitura.** Mesmo que o agente possa escrever no serviço, a rotina não recebe `service_propose`, e o servidor recusa se ela vier mesmo assim. Nenhum pedido fica esperando: ninguém está ali para ler os argumentos.
+- **Duas pessoas.** Numa rotina de canal, quem salvou por último escreveu o pedido, e quem clica em Rodar agora é por quem ela roda. As duas precisam ter acesso, como na [leitura da wiki e das pastas](0006-leitura-pelos-agentes.md#acesso). Se quem escreveu não pode mais rodar a rotina, nenhum serviço é oferecido nem lido, e o que já foi lido não é publicado.
+- **Nada passa de uma execução para a outra.** O acesso é lido de novo em cada uma, antes de cada leitura e antes de publicar.
+- **O resto é igual a qualquer resposta:** uma fonte, os mesmos limites e, num canal, só enquanto todos os que o leem veem o agente.
+
+Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-vazamento), com uma diferença: a rotina se repete sem ninguém olhando. Um texto malicioso num chamado pode convencer o modelo a pôr parte do que recebeu nos argumentos da leitura seguinte, até 2.000 caracteres, para o mesmo serviço. Numa conversa particular, a rotina leva só o próprio pedido, sem notas, resumo nem mensagens anteriores. Num canal, leva também as mensagens recentes que quem a roda pode ler. Cada leitura fica no histórico da equipe, no nome dessa pessoa.
 
 ## Perda de acesso
 
