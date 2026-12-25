@@ -1,17 +1,25 @@
 // The call this person is in, over whatever page they are on, so the chat stays
 // at hand (docs/postgres-calls.md). Who is here, and their names, come from
 // PopOS; from the media, only what they look and sound like.
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import type { CallPerson } from "../../../shared/calls";
 import { L } from "../../../shared/lang";
 import { cameraOffered } from "../call-devices";
 import type { DeviceKind } from "../call-devices";
 import type { Seat } from "../call-media";
-import { enterCall, leaveCall, playSound, turn, useMine } from "../call-room";
+import {
+  enterCall,
+  leaveCall,
+  mineNow,
+  playSound,
+  turn,
+  useMine,
+} from "../call-room";
 import type { Mine } from "../call-room";
 import { useCallIn } from "../calls";
+import { stayAwake } from "../stay-awake";
 import {
   conversationTitle,
   getState,
@@ -58,26 +66,40 @@ const Picture = ({
   );
 };
 
-// In the call, and not in its media: coming in, until it takes too long.
+// In the call, and not in its media: coming in, until it takes too long. Since
+// when, for each time someone came in: drawn again, it counts on. By this page's
+// own clock, which may not agree with the server's.
 const COMING_MS = 10_000;
-const Missing = (): ReactNode => {
-  const [late, setLate] = useState(false);
+const missedSince = new Map<string, number>();
+const missedFor = (entry: string): number => {
+  const now = performance.now();
+  const since = missedSince.get(entry) ?? now;
+  missedSince.set(entry, since);
+  return now - since;
+};
+const Missing = ({ entry }: { entry: string }): ReactNode => {
+  const [late, setLate] = useState(() => missedFor(entry) >= COMING_MS);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setLate(true);
-    }, COMING_MS);
+    const timer = setTimeout(
+      () => {
+        setLate(true);
+      },
+      Math.max(0, COMING_MS - missedFor(entry))
+    );
     return () => {
       clearTimeout(timer);
     };
-  }, []);
+  }, [entry]);
   return late ? L("ui.calls.noLine") : L("ui.calls.connecting");
 };
 
 const Person = ({
+  callId,
   line,
   person,
   seat,
 }: {
+  callId: string;
   line: Mine["line"];
   person: CallPerson;
   seat: Seat | undefined;
@@ -90,10 +112,20 @@ const Person = ({
     label = L("ui.calls.ringing", { name });
   }
   const muted = seat?.muted === true;
+  // LiveKit goes on saying so for a moment after they mute.
+  const speaking = seat?.speaking === true && !muted;
+  const entry =
+    "joinedAt" in person ? `${callId}/${id}/${person.joinedAt}` : undefined;
+  const here = seat !== undefined;
+  useEffect(() => {
+    if (here && entry !== undefined) {
+      missedSince.delete(entry);
+    }
+  }, [entry, here]);
   // While this page has no line of its own, it knows nothing of theirs.
-  const missing = line === "on" && "joinedAt" in person && seat === undefined;
+  const missing = line === "on" && !here ? entry : undefined;
   return (
-    <li className={`call-seat ${seat?.speaking === true ? "is-speaking" : ""}`}>
+    <li className={`call-seat ${speaking ? "is-speaking" : ""}`}>
       {seat?.picture ? (
         <Picture mirrored={self} picture={seat.picture} />
       ) : (
@@ -101,17 +133,60 @@ const Person = ({
           <PersonAvatar id={id} initials={initials(name)} size={56} />
         </span>
       )}
+      {speaking && (
+        <span className="call-seat__speaking">
+          <Icon name="volume" size={14} />
+          <span className="sr-only">{L("ui.calls.speaking")}</span>
+        </span>
+      )}
       <span className="call-seat__name">
-        {muted && <Icon name="micOff" size={13} />}
-        {muted && <span className="sr-only">{L("ui.calls.muted")}</span>}
-        <span className="call-seat__words">{label}</span>
-        {(missing || seat?.unheard === true) && (
+        <span className="call-seat__who">
+          {muted && <Icon name="micOff" size={13} />}
+          {muted && <span className="sr-only">{L("ui.calls.muted")}</span>}
+          <span className="call-seat__words">{label}</span>
+        </span>
+        {(missing !== undefined || seat?.unheard === true) && (
           <span className="call-seat__state">
-            {missing ? <Missing /> : L("ui.calls.unheard")}
+            {missing === undefined ? (
+              L("ui.calls.unheard")
+            ) : (
+              <Missing entry={missing} key={missing} />
+            )}
           </span>
         )}
       </span>
     </li>
+  );
+};
+
+// Who came in and who left, for whoever doesn't see the faces change.
+const Comings = ({ people }: { people: readonly CallPerson[] }): ReactNode => {
+  const you = useStore((s) => s.you);
+  const inside = people.filter((p) => "joinedAt" in p).map(({ id }) => id);
+  const [before, setBefore] = useState(inside);
+  const [said, setSaid] = useState("");
+  if (inside.join("/") !== before.join("/")) {
+    setBefore(inside);
+    // Whoever was here before this person isn't news to them.
+    if (before.includes(you) && inside.includes(you)) {
+      const s = getState();
+      const words = [
+        ...inside
+          .filter((id) => !before.includes(id))
+          .map((id) => L("ui.calls.cameIn", { name: personName(s, id) })),
+        ...before
+          .filter((id) => !inside.includes(id))
+          .map((id) => L("ui.calls.wentOut", { name: personName(s, id) })),
+      ];
+      if (words.length > 0) {
+        setSaid(words.join(" "));
+      }
+    }
+  }
+  return (
+    <span className="sr-only" role="status">
+      {said}
+    </span>
   );
 };
 
@@ -133,8 +208,19 @@ const run = async (work: () => Promise<void>): Promise<void> => {
   }
 };
 
+// The device goes on showing it in use: letting go of it would cost the first
+// words of each turn, and make a wireless headset change its sound every time.
+// Said once in each call.
+let toldIn: string | undefined;
+const tellStillOpen = (callId: string): void => {
+  if (toldIn !== callId && mineNow()?.callId === callId) {
+    toldIn = callId;
+    toast(L("ui.calls.stillOpen"));
+  }
+};
+
 const Controls = ({ mine }: { mine: Mine }): ReactNode => {
-  const { line, seats, silent } = mine;
+  const { callId, line, seats, silent } = mine;
   const you = useStore((s) => s.you);
   const own = seats.get(you);
   // Each by itself: a camera slow to open doesn't keep anyone from muting.
@@ -142,6 +228,9 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
   const flip = async (kind: DeviceKind, on: boolean): Promise<void> => {
     setTurning((now) => new Set(now).add(kind));
     await turn(kind, on);
+    if (kind === "microphone" && !on) {
+      tellStillOpen(callId);
+    }
     setTurning((now) => new Set([...now].filter((one) => one !== kind)));
   };
   return (
@@ -179,6 +268,48 @@ const Controls = ({ mine }: { mine: Mine }): ReactNode => {
   );
 };
 
+// The window or the button that led into the call goes as the call comes, and the
+// call's own buttons go with it: whoever uses the keyboard goes on from what took
+// their place, not from the top of the page. `out`: the line is lost, and other
+// buttons took the place of the call's.
+const nowhere = (): boolean =>
+  document.activeElement === null || document.activeElement === document.body;
+const useKeyboardPlace = (
+  inside: boolean,
+  out: boolean
+): RefObject<HTMLElement | null> => {
+  const stage = useRef<HTMLElement>(null);
+  const asked = useStore((s) => s.dialog !== null);
+  const placed = useRef<boolean>(undefined);
+  useEffect(() => {
+    if (inside && !asked && placed.current !== out) {
+      placed.current = out;
+      if (nowhere()) {
+        stage.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [inside, asked, out]);
+  useLayoutEffect(() => {
+    const here = stage.current;
+    return () => {
+      const page = document.querySelector("main");
+      if (page && here?.contains(document.activeElement) === true) {
+        // Only now: a page that always takes the focus takes it at every click.
+        page.tabIndex = -1;
+        page.addEventListener(
+          "blur",
+          () => {
+            page.removeAttribute("tabindex");
+          },
+          { once: true }
+        );
+        page.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  return stage;
+};
+
 const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const { callId, conversationId, line, seats, trouble, wants } = mine;
   const call = useCallIn(conversationId);
@@ -212,6 +343,12 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const people = call?.people ?? [];
   const words = lineWords(line, people.length === 1);
   const out = line === "lost" || line === "elsewhere";
+  useEffect(() => (out ? undefined : stayAwake()), [out]);
+  const you = useStore((s) => s.you);
+  const stage = useKeyboardPlace(
+    people.some(({ id }) => id === you),
+    out
+  );
   // In it from another page, there is nothing to leave here.
   const away = line === "elsewhere" ? L("ui.modal.close") : L("ui.calls.leave");
   const comeBack = async (): Promise<void> => {
@@ -225,6 +362,8 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
     <section
       aria-label={L("ui.calls.yourCall")}
       className={`call-stage ${wide ? "is-wide" : ""}`}
+      ref={stage}
+      tabIndex={-1}
     >
       <header className="call-stage__bar">
         <button
@@ -246,6 +385,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
             {words}
           </span>
         )}
+        <Comings people={people} />
         <span className="grow" />
         {out ? (
           <button
@@ -296,6 +436,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
         >
           {people.map((person) => (
             <Person
+              callId={callId}
               key={person.id}
               line={line}
               person={person}

@@ -241,6 +241,67 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('member access, invitatio
     }
   }, 60_000)
 
+  it('keeps the channels someone made as an administrator once their selection applies again, and gives nothing else to anyone', async () => {
+    const { id: maker } = await newcomer()
+    const { id: peer } = await newcomer()
+    const { id: free } = await newcomer()
+    const { id: all } = await newcomer()
+    const selection = async (id: string) => {
+      const { rows } = await sql.query<{ access: PersonAccess | null }>('SELECT access FROM people WHERE id = $1', [id])
+      return rows[0]?.access
+    }
+    const seen = async (id: string) => {
+      const list = await ids(id)
+      return list.toSorted()
+    }
+    await admin.setPersonAccess(owner, maker, picked([selected], [room]))
+    await admin.setPersonAccess(owner, peer, picked([selected], [room]))
+    // Everything, written out instead of left empty.
+    await sql.query('UPDATE people SET access = $2 WHERE id = $1', [all, EVERYTHING])
+    await admin.setBaseRole(owner, maker, 'admin')
+    await admin.setBaseRole(owner, free, 'admin')
+    await admin.setBaseRole(owner, all, 'admin')
+    const other = await channels.createChannel({ id: owner }, { name: 'someone-elses' })
+    await chat.idle()
+    delivered.length = 0
+    const open = await channels.createChannel({ id: maker }, { name: 'made-as-admin' })
+    const shut = await channels.createChannel({ id: maker }, { name: 'made-closed', people: [] })
+    const others = [
+      other,
+      await channels.createChannel({ id: free }, { name: 'made-with-no-selection' }),
+      await channels.createChannel({ id: all }, { name: 'made-with-everything' })
+    ]
+    await chat.idle()
+    // Being an administrator still decides what they see, and a new channel reaches whoever it reached before.
+    const heard = (id: string) => delivered.flatMap((d) => (d.event.type === 'conversation' && d.event.conversation.id === id ? [d.to] : []))
+    expect(heard(open)).toStrictEqual(expect.arrayContaining([maker, owner, member, free, all]))
+    expect(heard(open)).not.toContain(peer)
+    expect(heard(shut)).toStrictEqual([maker])
+    await expect(ids(maker)).resolves.toStrictEqual(expect.arrayContaining([general, room, open, shut, ...others]))
+    // The selection already holds the closed one. Whoever edits access isn't told of it.
+    const roster = await people.snapshot({ id: owner })
+    expect(JSON.stringify(roster)).toContain(open)
+    expect(JSON.stringify(roster)).not.toContain(shut)
+
+    await admin.setBaseRole(owner, maker, 'member')
+    await admin.setBaseRole(owner, free, 'member')
+    await admin.setBaseRole(owner, all, 'member')
+    const theirs = [room, open, shut].toSorted()
+    await expect(seen(maker)).resolves.toStrictEqual(theirs)
+    await expect(selection(maker)).resolves.toStrictEqual(picked([selected], [room, open, shut]))
+    await expect(chat.sendMessage({ id: maker }, { conversationId: other, text: 'Not mine' })).rejects.toBeInstanceOf(Refusal)
+    // The closed one, opened to the team later, stays theirs too.
+    await chat.setChannelPeople({ id: maker }, { id: shut, people: null })
+    await expect(seen(maker)).resolves.toStrictEqual(theirs)
+    await expect(ids(peer)).resolves.toStrictEqual([room])
+    await expect(selection(peer)).resolves.toStrictEqual(picked([selected], [room]))
+    // Whoever had no selection gets none.
+    await expect(selection(free)).resolves.toBeNull()
+    await expect(selection(all)).resolves.toStrictEqual(EVERYTHING)
+    await expect(ids(free)).resolves.toStrictEqual(expect.arrayContaining([general, room, open, shut, ...others]))
+    await expect(ids(all)).resolves.toStrictEqual(expect.arrayContaining([general, room, open, shut, ...others]))
+  }, 60_000)
+
   it('preserves hidden grants and rejects stale edits, including a newly created channel', async () => {
     const target = await newcomer()
     const bot = (await agents.create(owner, { name: 'Pearl' })).id

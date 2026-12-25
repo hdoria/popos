@@ -5598,6 +5598,7 @@
   "ui.myEmail.change": "Değiştir",
   "ui.myEmail.changed": "Hesabın artık {email} ile açılıyor",
   "ui.myEmail.changedHelp": "Bu başka bir cihazda yapıldı. Sen değilsen e-postayı değiştir ve tanımadığın cihazların bağlantısını kes.",
+  "ui.myEmail.changedUnread": "Hesabını açan e-posta değiştirildi",
   "ui.myEmail.check": "Şimdi kontrol et",
   "ui.myEmail.confirm": "Onayla",
   "ui.myEmail.done": "Tamam. Artık {email} ile giriş yapıyorsun.",
