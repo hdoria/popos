@@ -551,6 +551,45 @@ describe('the connected services', () => {
     expect(await b).toBe(true)
   })
 
+  test('what was asked for before the right was lost, or before signing out, says nothing when it ends', async () => {
+    const losses = [() => people('member'), async () => { await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null }) }]
+    for (const lose of losses) {
+      await as('admin')
+      const c = found('c1')
+      const checks = held('checkConnection')
+      const accesses = held('setConnectionAccess')
+      const connects = held('connectService')
+      const ends = held('GET connectors/callback')
+      const check = store.checkConnection(c)
+      const access = store.setConnectionAccess(c, 'a', 'read')
+      const connect = store.connect({ kind: 'address' }, {})
+      const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+      store.notice = null
+      store.problem = null
+      await lose()
+      await line.hear({ kind: 'hello', client: 'z' })
+      await settled()
+      expect(store.phase).toBe('live')
+      checks[0]!.bring(null)
+      accesses[0]!.fail('No.')
+      connects[0]!.fail('No.')
+      ends[0]!.bring({ kind: 'connected', name: 'Linear' })
+      expect(await Promise.all([check, access, connect, end])).toEqual([false, false, null, undefined])
+      expect([store.notice, store.problem]).toEqual([null, null])
+      expect(store.changingConnection('c1')).toBe(false)
+    }
+  })
+
+  test('a link that comes back to someone who never managed them still gets its answer', async () => {
+    await as('member')
+    const ends = held('GET connectors/callback')
+    const end = store.finishSignIn({ origin: 'http://localhost', code: 'c', state: 's' })
+    await people('member')
+    ends[0]!.bring({ kind: 'refused', why: 'Not yours.' })
+    await end
+    expect(store.problem).toBe('Not yours.')
+  })
+
   test('a sign-in that came back by the browser is finished here, and says how it ended', async () => {
     await as('admin')
     const back = { origin: 'http://localhost', code: 'c', state: 's' }

@@ -1198,12 +1198,17 @@ export class Store {
   /** Being changed now: the service itself, or what one agent may do with it. */
   changingConnection(id: string, agentId?: string): boolean { return this.s.changingConnections.has(agentId === undefined ? id : `${id} ${agentId}`) }
 
-  /** Once at a time for each thing changed, from the first tap and not from the next drawing. Null: it is on its way already. */
+  /** Once at a time for each thing changed, from the first tap and not from the next drawing. Null: it is on its way already, or whoever asked has since lost the right or left. */
   private async changeConnection<T>(key: string, change: () => Promise<T>): Promise<T | null> {
     if (this.s.changingConnections.has(key)) return null
     this.set('changingConnections', new Set([...this.s.changingConnections, key]))
+    const session = this.connectionReads
     try {
-      return await change()
+      const done = await change()
+      return session === this.connectionReads ? done : null
+    } catch (e) {
+      if (session === this.connectionReads) throw e
+      return null
     } finally {
       this.set('changingConnections', new Set([...this.s.changingConnections].filter((k) => k !== key)))
     }
@@ -1243,8 +1248,9 @@ export class Store {
   }
   /** Ends a sign-in whose page sent the person back to the app (SignInReturn). */
   async finishSignIn(back: SignInReturn): Promise<void> {
+    const session = this.managesConnections ? this.connectionReads : null
     const end = await this.link.finishSignIn(back, L10n.isEnglish ? 'en' : 'pt-BR')
-    if (this.closed || this.phase === 'signedOut') return
+    if (this.closed || this.phase === 'signedOut' || (session !== null && session !== this.connectionReads)) return
     if (end.kind === 'connected') this.notice = t('%@ foi conectado.', end.name)
     else if (end.kind === 'refused') this.problem = end.why
     else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')

@@ -904,11 +904,18 @@ final class Store {
     /// Being changed now: the service itself, or what one agent may do with it.
     func changingConnection(_ id: String, agent: String? = nil) -> Bool { changingConnections.contains(agent.map { "\(id) \($0)" } ?? id) }
 
-    /// Once at a time for each thing changed. Nil: it is on its way already.
+    /// Once at a time for each thing changed. Nil: it is on its way already, or whoever asked has since lost the right or left.
     private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
         guard changingConnections.insert(key).inserted else { return nil }
         defer { changingConnections.remove(key) }
-        return try await change()
+        let session = connectionSession
+        do {
+            let done = try await change()
+            return session == connectionSession ? done : nil
+        } catch {
+            guard session == connectionSession else { return nil }
+            throw error
+        }
     }
 
     /// The same, with a banner when it fails: whether it went through.
@@ -952,8 +959,9 @@ final class Store {
     func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
     /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
     func finishSignIn(_ back: SignInReturn) async {
+        let session = managesConnections ? connectionSession : nil
         let end = await link.finishSignIn(back, language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en" : "pt-BR")
-        guard !stopped, phase != .signedOut else { return }
+        guard !stopped, phase != .signedOut, session == nil || session == connectionSession else { return }
         switch end {
         case .connected(let name): notice = String(localized: "\(name) foi conectado.")
         case .refused(let why): problem = why
