@@ -131,7 +131,29 @@ describe("the addresses in a message", () => {
     const [found] = addressesIn(`Look: https://example.com/a${"!".repeat(50)}`);
     expect(found).toContain("https://example.com/a");
     // Each one is a choice more for whoever asks.
-    expect(found).toHaveLength(4);
+    expect(found).toHaveLength(3);
+  });
+
+  it.each([
+    ["dots", "Read https://example.com/Java_(language)..."],
+    ["bold", "Read **https://example.com/Java_(language)**."],
+    ["a link", "Read **[this](https://example.com/Java_(language))**"],
+    ["brackets", "(see [this](https://example.com/Java_(language)))."],
+  ])("has one that ends with a bracket before %s", (_, text) => {
+    const [found = []] = addressesIn(text);
+    expect(found).toContain("https://example.com/Java_(language)");
+    expect(found.length).toBeLessThanOrEqual(4);
+  });
+
+  it("has them in the order they were written, also one right after another", () => {
+    const found = addressesIn(
+      "[![logo](https://example.com/logo)](https://example.com/1) https://example.com/2"
+    );
+    expect(found.map((place) => place.at(-1))).toStrictEqual([
+      "https://example.com/logo",
+      "https://example.com/1",
+      "https://example.com/2",
+    ]);
   });
 });
 

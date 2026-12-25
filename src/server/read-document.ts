@@ -1,14 +1,18 @@
 // One file or link. The server uses the public page reader's guarded fetch.
-import { parentPort, workerData } from 'node:worker_threads'
+import { publicAddress } from '../core/remote-mcp/reach'
 import { DestinationError, safeFetch } from '../core/safe-fetch'
 import { extractFile, extractPublicPage } from '../core/wiki-extract'
 import type { ReadRequest } from './document-reader'
+import { readOne } from './reader-process'
 
-async function read(request: ReadRequest) {
+const isAsked = (request: unknown): request is ReadRequest => typeof request === 'object' && request !== null && ('url' in request || 'name' in request)
+
+export async function read(request: ReadRequest): Promise<unknown> {
   if ('url' in request) {
     const { url, destinations } = request
     try {
-      return await extractPublicPage(url, safeFetch({ standardPortsOnly: true, destinations }))
+      // The same addresses a connector may reach.
+      return await extractPublicPage(url, safeFetch({ blocked: (ip) => !publicAddress(ip), standardPortsOnly: true, destinations }))
     } catch (error) {
       if (error instanceof DestinationError) {
         return { blocked: error.place }
@@ -20,7 +24,5 @@ async function read(request: ReadRequest) {
   return extractFile(name, Buffer.from(data.buffer, data.byteOffset, data.byteLength))
 }
 
-void read(workerData).then(
-  (result) => parentPort!.postMessage(result),
-  () => parentPort!.postMessage(undefined)
-)
+// Only document-reader.ts starts this file, and says what to read.
+void readOne(async (request) => isAsked(request) ? await read(request) : undefined)

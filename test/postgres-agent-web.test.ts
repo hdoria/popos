@@ -541,6 +541,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(said?.pages).toBeNull();
     }, 60_000);
 
+    it("asks no site twice when the answer starts over", async () => {
+      const wiki = new PostgresWiki(pool);
+      const page = { kind: "Project" as const, title: "Vault" };
+      await wiki.save(owner, { ...page, body: "It is on the left" });
+      const edit = async (): Promise<void> => {
+        await wiki.save(owner, { ...page, body: "It is on the right" });
+      };
+      const none = vi.fn<ReadPage>();
+      const d = await setup(
+        [
+          open(PLANS),
+          calls(["wiki_read", { page: "Vault" }]),
+          during(edit, quote),
+          open(PLANS),
+          quote,
+        ],
+        { read: none }
+      );
+      const { reply, said } = await d.ask(`What does ${PLANS} say?`);
+      expect(reply?.status).toBe("done");
+      expect(said?.text).toContain("already_opened");
+      expect(d.opened).toStrictEqual([PLANS]);
+    });
+
     it("forgets the addresses with the message they came from", async () => {
       const d = await setup([open(PLANS), says("Ten a month.")]);
       const { reply, said } = await d.ask(`Read ${PLANS}`);

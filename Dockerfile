@@ -1,7 +1,8 @@
 # The server runs the PostgreSQL chat and serves the renderer. It starts no
-# local agent tools, browser or desktop process. Its only children are the
-# programs of the subscriptions agents answer through (docs/adr/0012): fetched
-# to /state on first use, never carried here, and held by Landlock.
+# local agent tools, browser or desktop process. Its only children are its own
+# readers of links and files (src/server/reader-process.ts) and the programs of
+# the subscriptions agents answer through (docs/adr/0012): fetched to /state on
+# first use, never carried here, and held by Landlock.
 FROM node:24-trixie-slim AS build
 WORKDIR /src
 COPY package.json package-lock.json ./

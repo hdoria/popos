@@ -1128,7 +1128,7 @@ export class AgentReplies implements ChatAgents {
     state.found = false
     state.uses = []
     state.pages = []
-    state.visited = new Set()
+    // What it asked the sites for stays asked: it opens no more pages than an answer that never started over.
     state.file = undefined
     // Nor what it left on its computer.
     state.computer?.reset()

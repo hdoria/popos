@@ -11,6 +11,8 @@ import { zipFromBuffer } from './zip'
 
 export const MAX_FILE = MAX_WIKI_FILE
 export const MAX_TEXT = 400_000 // characters kept from one source
+// A public page's HTML takes many times its size to read, and one with words to keep is far smaller.
+export const MAX_PAGE = 5 * 1024 * 1024
 const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yaml'])
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
@@ -281,12 +283,12 @@ export function extractPublicPage(url: string, fetcher: Fetcher = safeFetch({ st
     const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
     if (type?.startsWith('text/') || type === 'application/xhtml+xml' || type === 'application/pdf') return response
     throw new Error(L('core.postgresWiki.pageUnreadable'))
-  })
+  }, MAX_PAGE)
 }
 
 // A web page's main content, and its title. Fetched through the guard against the inside (see
 // safe-fetch) unless the caller passes the plain fetch: the desktop's own person, on their computer.
-export async function extractLink(url: string, fetcher: Fetcher = safeFetch()): Promise<{ title: string; text: string }> {
+export async function extractLink(url: string, fetcher: Fetcher = safeFetch(), maxPage = MAX_FILE): Promise<{ title: string; text: string }> {
   if (!/^https?:\/\//i.test(url)) throw new Error(L('core.wikiExtract.linkMustStartWithHttpOrHttps'))
   const res = await fetcher(url, { headers: { 'user-agent': 'Mozilla/5.0 (Tucano wiki)', accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' }, signal: AbortSignal.timeout(30_000) })
   if (!res.ok) throw new Error(L('core.wikiExtract.pageAnsweredStatus', { status: res.status }))
@@ -296,6 +298,9 @@ export async function extractLink(url: string, fetcher: Fetcher = safeFetch()): 
   const last = new URL(res.url || url).pathname.split('/').pop() || 'arquivo'
   if (type.includes('pdf')) return { title: decodeURIComponent(last), text: await extractFile(`${last}.pdf`, buf) }
   if (!type.includes('html')) return { title: decodeURIComponent(last), text: clip(buf.toString('utf8')) }
+  if (buf.length > maxPage) {
+    throw new Error(L('core.postgresWiki.pageUnreadable'))
+  }
   const { parseHTML } = await import('linkedom')
   const { Readability } = await import('@mozilla/readability')
   const { document } = parseHTML(buf.toString('utf8'))

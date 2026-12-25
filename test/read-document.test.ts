@@ -1,25 +1,38 @@
-// The worker that reads a link for the wiki (src/server/read-document.ts), run
-// here in place of its thread: it goes only where it is told it may.
+// What reads a link for the wiki (src/server/read-document.ts), run here in place of its process: it goes only where it
+// is told it may, and never to an address that isn't the public internet's.
 import { expect, test, vi } from "vitest";
 
-const sent = vi.hoisted(() => vi.fn<(message: unknown) => void>());
-vi.mock(import("node:worker_threads"), async (original) => {
-  const { MessageChannel } = await original();
-  const { port1 } = new MessageChannel();
-  return {
-    parentPort: Object.assign(port1, { postMessage: sent }),
-    workerData: {
-      destinations: { domains: ["example.com"], restricted: true, revision: 1 },
-      // No such name anywhere: asked for by mistake, it still reaches nothing.
-      url: "https://other.invalid/private-path?token=private",
-    },
-  };
-});
+import { read } from "../src/server/read-document";
+import { ANY_DESTINATION } from "../src/shared/destinations";
+
+vi.mock(import("../src/server/reader-process"), async (original) => ({
+  ...(await original()),
+  readOne: vi.fn<() => Promise<void>>(),
+}));
 
 test("says only where a link would have gone when the team leaves it out", async () => {
-  await import("../src/server/read-document");
-  await vi.waitFor(() => {
-    expect(sent).toHaveBeenCalledOnce();
+  const asked = read({
+    destinations: { domains: ["example.com"], restricted: true, revision: 1 },
+    // No such name anywhere: asked for by mistake, it still reaches nothing.
+    url: "https://other.invalid/private-path?token=private",
   });
-  expect(sent).toHaveBeenCalledWith({ blocked: "other.invalid" });
+  await expect(asked).resolves.toStrictEqual({ blocked: "other.invalid" });
+});
+
+// The last six pass for public in blockedAddress, which the desktop app keeps.
+test.each([
+  "127.0.0.1",
+  "169.254.169.254",
+  "168.63.129.16",
+  "192.0.2.1",
+  "[64:ff9b:1::1]",
+  "[2001::1]",
+  "[::ffff:0:a00:1]",
+  "[fec0::1]",
+])("never asks %s for a page", async (host) => {
+  const asked = read({
+    destinations: ANY_DESTINATION,
+    url: `http://${host}/`,
+  });
+  await expect(asked).rejects.toThrow(/rede interna/u);
 });

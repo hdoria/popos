@@ -1,0 +1,58 @@
+// The other end of document-reader.ts: a process that does one reading, says what came of it and ends. What it reads is
+// anybody's, and may take all the memory there is: a page of nothing but "<", or a PDF of 1 MB that opens into
+// gigabytes. V8 bounds only its own part, and when that runs out it ends the whole process, whatever thread it was. So
+// here nothing but this reading is lost.
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { Worker } from "node:worker_threads";
+
+export const READER_LIMITS = {
+  // What V8 may hold.
+  heapMb: 192,
+  // All the process may hold, with what is outside V8. Two read at once (document-reader.ts), and together they leave the
+  // server more than a third of what its container has (deploy/compose.yaml).
+  memoryMb: 320,
+  // Longer than whoever asked ever waits, for a server that ended without a word.
+  ms: 60_000,
+} as const;
+
+// On a thread of its own, since opening a file keeps the main one busy from beginning to end.
+const WATCH = `
+const { workerData } = require("node:worker_threads");
+const end = Date.now() + workerData.ms;
+setInterval(() => {
+  if (process.memoryUsage.rss() > workerData.most || Date.now() > end) {
+    process.kill(process.pid, "SIGKILL");
+  }
+}, 10);
+`;
+
+export async function readOne(
+  read: (request: unknown) => Promise<unknown>
+): Promise<void> {
+  // oxlint-disable-next-line promise/avoid-new -- what the server asks comes as an event
+  const asked = new Promise<unknown>((resolve) => {
+    process.once("message", resolve);
+  });
+  // Nobody waits any more.
+  process.once("disconnect", () => process.exit());
+  // On Linux, when the memory of the container ends first, this is what goes, and not the server.
+  await writeFile("/proc/self/oom_score_adj", "1000").catch(() => null);
+  const watch = new Worker(WATCH, {
+    eval: true,
+    workerData: {
+      ms: READER_LIMITS.ms,
+      most: READER_LIMITS.memoryMb * 1024 * 1024,
+    },
+  });
+  await once(watch, "online");
+  const request = await asked;
+  let said: unknown;
+  try {
+    said = await read(request);
+  } catch {
+    // Why stays here: the words may be the page's, or a private address.
+  }
+  // Whoever asked ends this process once it has the answer.
+  process.send?.(said ?? null);
+}
