@@ -17,9 +17,10 @@ function checked<M extends Method>(method: M, params: unknown): Params<M> {
 
 // Invalidate after commit. A change of destination can affect two different
 // sets of readers. No ids, prompts or subscriber lists go in the event.
-export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool): PostgresRoutines {
+// `replies`: whose calls to the provider a save drops. Left out where no agent answers.
+export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'> & { replies?: Pick<PostgresChatPages['replies'], 'archived'> }, pool: Pool): PostgresRoutines {
   const store = new PostgresRoutines(pool, (ended) => {
-    pages.replies.archived(ended)
+    pages.replies?.archived(ended)
   })
   const changed = (personId?: string): void => pages.tell({ type: 'routines_changed' }, personId)
   pages.register('listRoutines', async ({ person, params }) => {
