@@ -44,6 +44,7 @@ private struct InviteAccessReader: ViewModifier {
                 show()
                 read()
             }
+            .onChange(of: store.me) { show() } // signed out, there is no one to have them
     }
 
     private func read() {

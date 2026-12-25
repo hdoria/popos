@@ -194,3 +194,8 @@ it('the iPhone reads the invites and the rights again when the server says so', 
   expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
   expect(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')).toMatch(/Moment\(people: store\.peopleRevision, invites: store\.invitesRevision/)
 })
+
+it('the iPhone drops the rights, and the open invites with them, when the person signs out', () => {
+  const reader = /struct InviteAccessReader[\s\S]*?\n}\n/.exec(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8'))?.[0]
+  expect(reader).toMatch(/\.onChange\(of: store\.me\) \{ show\(\) \}/)
+})
