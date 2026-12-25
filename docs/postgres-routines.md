@@ -64,10 +64,10 @@ The mark says that the run ended with nothing new, and not what it read, where, 
 Anything more than the phrase is an answer and is posted as any other. These never end quietly:
 
 - **A run that failed**, ran out of time or came back empty leaves its [note](#dispatch-and-recovery).
-- **A run that didn't get what it asked a connected service for.** The agent is told to say what it could not check. If it answers only the phrase all the same, the phrase is posted.
+- **A run that didn't get something it looked up**, in a connected service or in the team's own knowledge: the service was down or refused, the team doesn't allow it, the page isn't there, or the answer had no room or time left for it. The agent is told to say what it could not check. If it answers only the phrase all the same, the phrase is posted. Asking for the same again and getting it makes up for it. So does the reading it was after, when the first try only had a wrong name or wrong arguments.
 - **A new attempt or a continuation** at a routine's answer. Whoever asked for it waits for an answer.
 
-A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there.
+A quiet run passes the same checks as an answer about to be posted. If someone lost access, a source went or the agent left the channel meanwhile, the run ends without the mark. If a wiki page it read was edited meanwhile, it [reads the page again](postgres-agents.md#a-page-edited-meanwhile) first. It counts in the agent's usage, and Usage and limits lists it as any other run, for whoever reads the request there, and opens that request.
 
 The phrase is recognized in Portuguese, English and Turkish, whatever the case, accents or punctuation (`isNoNews` in `src/shared/routine-news.ts`). An agent whose instructions ask it to always report something still does.
 

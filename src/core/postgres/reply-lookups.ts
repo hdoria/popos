@@ -29,6 +29,8 @@ export interface Lookup {
   // The same thing asked earlier in this round: looked up once, for both.
   same?: Lookup;
   output?: string;
+  // Not made, though its arguments made sense: what it would have looked up.
+  wanted?: Ask;
   // An action its service can't take: why, for whoever asked. `output` tells the model.
   refused?: ProposalRefusal["why"];
 }
@@ -199,7 +201,7 @@ export function roundOf(
     }
     const output = against(call, ask);
     if (output !== undefined || ask === undefined) {
-      return { callId, output: output ?? NOT_MADE.invalid };
+      return { callId, output: output ?? NOT_MADE.invalid, wanted: ask };
     }
     source ??= sourceOf(ask);
     const lookup = { ask, callId };

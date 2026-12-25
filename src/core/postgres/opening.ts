@@ -113,12 +113,15 @@ export function threadSummaryColumn(reader: '$3' | '$6' | 'viewer.id', floor: '$
     ) END)) END AS thread_summary`
 }
 
+// Whether the run behind a routine's request found nothing new and said nothing.
+const noNews = (request: string): string => `EXISTS (SELECT 1 FROM agent_replies n WHERE n.request_id = ${request} AND ${quietRun('n')})`
+
 // What an agent's message is when it is no answer: the note its failed reply left, or a question it asked. And what a
 // routine's request came to when its run found nothing new and said nothing. The reply and the question know it; the
 // message doesn't keep it.
 export const KIND_COLUMNS = `(m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_replies f WHERE f.answer_id = m.id AND f.status = 'failed')) AS failed,
   (m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM agent_questions q WHERE q.message_id = m.id)) AS asked,
-  (m.author_kind = 'routine' AND EXISTS (SELECT 1 FROM agent_replies n WHERE n.request_id = m.id AND ${quietRun('n')})) AS no_news`
+  (m.author_kind = 'routine' AND ${noNews('m.id')}) AS no_news`
 
 export interface MessageRow {
   thread_summary?: Message['threadSummary'] | null
@@ -335,13 +338,14 @@ async function pagedMessages(db: PoolClient, pages: PageRow[], page: number, lim
        SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id
         WHERE a.author_kind = 'routine' AND a.conversation_id = ANY($1)
      ),
+     -- A run with nothing new left no answer to look for among all that was said since.
      answers AS (
        SELECT (SELECT r.id FROM messages r
                 WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at
                   AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id)
                 ORDER BY r.at, r.seq LIMIT 1) AS id,
               asks.conversation_id
-         FROM asks
+         FROM asks WHERE NOT ${noNews('asks.id')}
      ),
      -- A busy channel can push pending work off the first page. Include the
      -- caller's own open requests and decisions, under the same visibility cut.

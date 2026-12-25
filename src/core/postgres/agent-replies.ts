@@ -162,7 +162,7 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, asksWeb, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
-import { isQuiet, noteReading, quietRule } from './routine-quiet'
+import { isQuiet, noteRound, quietRule } from './routine-quiet'
 import type { Missed } from './routine-quiet'
 import { BY_ROUTINE } from './routine-runs'
 import { endQuietly } from './routine-silence'
@@ -275,7 +275,7 @@ interface Reading {
   tokens: number
   // The connected services whose words are in the exchanges.
   uses: ServiceUse[]
-  // What it asked one of them for and didn't get.
+  // What a routine's run looked up and didn't get.
   missed: Missed
   // The computer it may run code on, found once: null, none. What the first round was told of its files stays.
   computer?: ComputerUse | null
@@ -1051,6 +1051,9 @@ export class AgentReplies implements ChatAgents {
         state.results.push(...knowledge.results)
         state.exchanges.push(exchange)
         state.looked.push(...looked)
+        if (row.by_routine) {
+          noteRound(state.missed, state.next, exchange.results.map(r => r.output))
+        }
       }
       // External text cannot start a write here or pose a question, but for what
       // the team's own wiki says and a change to it. The final round only
@@ -1296,7 +1299,6 @@ export class AgentReplies implements ChatAgents {
         const { ask } = l
         if (begun && this.short(state)) {
           outOfTime(l)
-          noteReading(state.missed, ask, l.output)
           continue
         }
         begun = true
@@ -1308,7 +1310,6 @@ export class AgentReplies implements ChatAgents {
           return
         }
         l.output = served.output
-        noteReading(state.missed, ask, served.output)
         if (served.refused !== undefined) {
           l.refused = served.refused
         }
@@ -1449,7 +1450,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private freshRead(call: AbortController): Reading {
-    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], missed: new Set(), pages: [], visited: new Set(), time: new CallTime(waitLimit(this.limits), () => call.abort()) }
+    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], missed: new Map(), pages: [], visited: new Set(), time: new CallTime(waitLimit(this.limits), () => call.abort()) }
   }
 
   // What the AI reads to choose who answers, and who it chooses among, while the reply is still theirs to have. Until

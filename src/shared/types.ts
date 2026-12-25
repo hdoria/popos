@@ -1894,6 +1894,8 @@ export interface ExecutionRow {
   tools: number
   routine?: true // a routine's run: what the team did alone (Leve counts it apart)
   noWork?: true // it stopped to ask (an ok, a question) or had nothing new: Leve doesn't count it as work done
+  // A run with nothing new left no message: the request that says so.
+  ask?: string
   askedBy?: string // work another agent handed it: that agent's id
   blocked?: string // it said it couldn't do that work, and why (cant_do)
 }

@@ -59,14 +59,17 @@ const failing =
   (reason: "timeout" | "unavailable"): Step =>
   () => ({ ok: false, reason });
 let asked = 0;
-const open: Step = () => ({
-  calls: [{ arguments: JSON.stringify({ page: PAGE }), name: "wiki_read" }],
-  continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
-  cut: false,
-  ok: true,
-  text: "",
-  tokens: 10,
-});
+const openPage =
+  (page: string): Step =>
+  () => ({
+    calls: [{ arguments: JSON.stringify({ page }), name: "wiki_read" }],
+    continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
+    cut: false,
+    ok: true,
+    text: "",
+    tokens: 10,
+  });
+const open = openPage(PAGE);
 // An answer with what the last lookup came to, word for word.
 const quote: Step = ({ reads }) => ({
   cut: false,
@@ -449,6 +452,40 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(opened(reader, id)).resolves.not.toHaveProperty("noNews");
     }, 60_000);
 
+    it("says so when the page it asked for isn't there, unless it found the one it was after", async () => {
+      const gone = openPage("Calls of last year");
+      const d = await setup(gone, quiet, gone, open, quiet);
+      const { person, routine } = await d.personal();
+      for (const text of [QUIET, null]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        const { end } = await d.run(person, routine);
+        expect(end).toMatchObject({ status: "done", text });
+      }
+    }, 60_000);
+
+    it("brings no later answer to the page as if it were the run's", async () => {
+      const d = await setup(quiet, say("Two calls wait"), say("Seven wait"));
+      const { dm, person, routine } = await d.personal();
+      const { id } = await d.run(person, routine);
+      for (const text of ["How many calls wait?", "And now?"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+        await d.settled(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one message after the other
+          await d.chat.sendMessage({ id: person }, { conversationId: dm, text })
+        );
+      }
+      // A page with room for the newest message alone still shows that the run went by.
+      const { messages } = await openingFor(pool, { id: person }, 1);
+      expect(
+        messages
+          .filter((m) => m.conversationId === dm)
+          .map((m) => [m.id === id ? "the run" : m.text, m.noNews])
+      ).toStrictEqual([
+        ["the run", true],
+        ["Seven wait", undefined],
+      ]);
+    }, 60_000);
+
     it("reads a page edited meanwhile again before it says there is nothing new", async () => {
       const d = await setup(
         open,
@@ -478,12 +515,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("counts in what the agent used and in the team's report as any other run", async () => {
-      const d = await setup(quiet);
+      const d = await setup(quiet, quiet);
       const reader = await join("admin");
       const outsider = await join("admin");
       const channel = await d.channel(reader);
       const routine = await d.save(owner, channel, "channel");
-      const { end } = await d.run(owner, routine.id);
+      const { end, id } = await d.run(owner, routine.id);
       const { rows } = await pool.query<{ status: string; tokens: number }>(
         "SELECT status, tokens::int AS tokens FROM reply_receipts WHERE reply_id = $1",
         [end?.id]
@@ -493,6 +530,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const reports = new PostgresReports(pool);
       const query = { agentId: d.agent.id, days: 7 };
       const listed = {
+        ask: id,
         id: end?.id,
         noWork: true,
         preview: noNewsPhrase(),
@@ -507,6 +545,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       const page = await reports.executions(outsider, query);
       expect(page.rows).toStrictEqual([]);
+      // One in someone's own conversation with the agent is theirs alone.
+      const { person, routine: own } = await d.personal();
+      await expect(d.run(person, own)).resolves.toMatchObject({
+        end: { status: "done", text: null },
+      });
+      for (const admins of [owner, reader]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one reader after the other
+        const seen = await reports.executions(admins, query);
+        expect(seen.rows.map((r) => r.id)).toStrictEqual([end?.id]);
+      }
     }, 60_000);
   }
 );

@@ -208,6 +208,7 @@ export class PostgresReports {
                  'status', s.status, 'model', s.model, 'ms', s.ms, 'tokens', s.tokens, 'tools', s.tools,
                  'account', CASE WHEN s.account IS NOT NULL THEN jsonb_build_object('name', k.name) END,
                  'routine', nullif(s.routine, false), 'noWork', nullif(s.no_work, false),
+                 'ask', CASE WHEN s.quiet THEN s.request_id END,
                  'preview', coalesce(left(a.text, 400), CASE WHEN s.quiet THEN ${noNewsPhrase()} END, '')
                )) ORDER BY s.at DESC, s.id DESC), '[]')
                  FROM shown s LEFT JOIN ${messages} a ON a.id = s.answer_id

@@ -129,6 +129,13 @@ let calls = 0;
 const calling =
   (name: string, args: Record<string, unknown>): Step =>
   () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
+// Several calls in one answer.
+const together =
+  (...steps: Step[]): Step =>
+  async (sent) => {
+    const said = await Promise.all(steps.map(async (step) => await step(sent)));
+    return { calls: said.flatMap((each) => each.calls ?? []) };
+  };
 const list = (query = "", service = "Tracker"): Step =>
   calling("service_tools", { query, service });
 const read = (
@@ -2143,19 +2150,83 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           text: "Nothing new.",
         });
       }
-      // It asked again and got it.
+      // It asked for the same again and got it. Another one that worked doesn't
+      // make up for the one that didn't.
+      const again = { q: "plum" };
+      for (const [next, said] of [
+        [PEAR, null],
+        [again, "Nothing new."],
+      ] as const) {
+        let tries = 0;
+        fake.answers[READ.name] = () => {
+          tries += 1;
+          return tries === 1 ? refusing() : text("No pears");
+        };
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([read(), read(next), quiet])).resolves.toMatchObject({
+          status: "done",
+          text: said,
+        });
+      }
+      // A slip in how it asked is made up for by the reading it was after.
+      fake.answers[READ.name] = () => text("No pears");
+      const slips = [
+        read(PEAR, "Traker"),
+        read(PEAR, "TRACKER", "nowhere"),
+        calling("service_read", {
+          arguments: "not json",
+          service: "Tracker",
+          tool: READ.name,
+        }),
+      ];
+      for (const slip of slips) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([slip, read(), quiet])).resolves.toMatchObject({
+          status: "done",
+          text: null,
+        });
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([slip, list(), quiet])).resolves.toMatchObject({
+          status: "done",
+          text: "Nothing new.",
+        });
+      }
+    }, 60_000);
+
+    it("says so when one of the readings a run asked for at once wasn't made, or its service is off limits", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const run = await scheduled(s, d.agent.id, {
+        conversationId: d.dm.id,
+        person: d.actor,
+      });
+      const quiet = say("Nothing new.");
+      const posted = { status: "done", text: "Nothing new." };
+      const plum = read({ q: "plum" });
+
+      // An answer reads one service: what it asked the other for was never read.
+      await expect(
+        run([together(read(), read(PEAR, "Board")), quiet])
+      ).resolves.toMatchObject(posted);
+      // The one that worked came back last, and hides nothing of the other.
       let tries = 0;
       fake.answers[READ.name] = () => {
         tries += 1;
-        return tries === 1 ? refusing() : text("No pears");
+        return tries === 1
+          ? { content: [{ text: "No", type: "text" }], isError: true }
+          : text("No pears");
       };
-      await expect(
-        run([read(), read({ q: "pears" }), quiet])
-      ).resolves.toMatchObject({ status: "done", text: null });
-      // One that worked doesn't make up for another that didn't.
-      await expect(
-        run([read(), read(PEAR, "Tracker", "nowhere"), quiet])
-      ).resolves.toMatchObject({ status: "done", text: "Nothing new." });
+      await expect(run([together(read(), plum), quiet])).resolves.toMatchObject(
+        posted
+      );
+      fake.answers[READ.name] = () => text("No pears");
+      await expect(run([together(read(), plum), quiet])).resolves.toMatchObject(
+        { status: "done", text: null }
+      );
+      // The team left the service out: the list of its tools is as far as it got.
+      await allow(s, ["example.com"]);
+      await expect(run([list(), quiet])).resolves.toMatchObject(posted);
     }, 60_000);
 
     it("says in the history that a routine was what the server kept from a service", async () => {
