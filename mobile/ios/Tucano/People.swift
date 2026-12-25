@@ -1,7 +1,6 @@
 import SwiftUI
 import TucanoCore
 import UIKit
-import CoreImage.CIFilterBuiltins
 
 // A Tucano shared by several people (src/core/people.ts): who they are, the questions agents ask
 // them, joining by an invite, and covering for each other.
@@ -88,7 +87,7 @@ struct AnswerSheet: View {
                     }
                     if !question.decisions.isEmpty {
                         // With decisions, their card: answered there.
-                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: .answer,
+                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
                     } else {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
@@ -166,11 +165,11 @@ struct PeopleScreen: View {
         .background(Theme.bg)
         .refreshable { await store.reload() }
         .navigationTitle("Pessoas")
-        .toolbar { if store.isAdmin { ToolbarItem(placement: .primaryAction) { Button("Convidar", systemImage: "person.badge.plus") { inviting = true } } } }
+        .toolbar { if store.startsInvites { ToolbarItem(placement: .primaryAction) { Button("Convidar", systemImage: "person.badge.plus") { inviting = true } } } }
     }
 }
 
-/// The people, as soft cards: me (and who covers for me), the team, and leaving. Its own sheets and
+/// The people, as soft cards: me, the team, and leaving. Its own sheets and
 /// dialogs come with it, so a screen can show it inside its own scroll (the Team tab's Pessoas).
 struct PeopleContent: View {
     @Binding var inviting: Bool
@@ -178,9 +177,9 @@ struct PeopleContent: View {
     @Environment(Servers.self) private var servers
     @State private var leaving = false
     @State private var problem: String?
-    @State private var covering = false
     @State private var editingMe = false
     @State private var removing: Person?
+    @State private var access = InviteAccess()
 
     init(inviting: Binding<Bool> = .constant(false)) { _inviting = inviting }
 
@@ -203,26 +202,8 @@ struct PeopleContent: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Mudar seu nome")
-                    if store.serves("setDelegation") { Button { covering = true } label: {
-                        HStack(spacing: 12) {
-                            IconTile(systemImage: "person.2.badge.gearshape", size: 40)
-                            Text("Quem me cobre").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                            Spacer(minLength: 4)
-                            Text(coverLine(me)).font(.system(size: 14)).foregroundStyle(Theme.text3).lineLimit(1)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
-                        }
-                        .frame(minHeight: 52).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.people.count < 2)
-                    .opacity(store.people.count < 2 ? 0.5 : 1)
-                    .padding(.top, 6) }
                 }
                 .card()
-                if store.serves("setDelegation") {
-                    Text("Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.")
-                        .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.horizontal, 4)
-                }
             }
 
             GroupLabel(text: String(localized: "No time")).padding(.top, 14)
@@ -260,7 +241,7 @@ struct PeopleContent: View {
                     Text("Só você por enquanto.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                if store.isAdmin {
+                if store.serves("invitePerson"), access.rights?.issues ?? store.startsInvites {
                     Button { inviting = true } label: {
                         HStack(spacing: 12) {
                             IconTile(systemImage: "person.badge.plus", size: 40)
@@ -274,6 +255,8 @@ struct PeopleContent: View {
                 }
             }
             .card()
+
+            if let rights = access.rights, rights.reads, store.serves("openInvites") { InvitesCard(store: store, rights: rights) }
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
@@ -313,203 +296,10 @@ struct PeopleContent: View {
         } message: {
             Text("O acesso acaba na hora, em todos os aparelhos dessa pessoa.")
         }
+        .inviteAccess($access)
         .sheet(isPresented: $inviting) { InviteMaker() }
-        .sheet(isPresented: $covering) { CoverSheet() }
         .sheet(isPresented: $editingMe) { NameSheet() }
     }
 
     private func role(_ r: String) -> String? { ["owner": String(localized: "dono"), "admin": String(localized: "admin"), "member": String(localized: "membro")][r] }
-
-    private func coverLine(_ me: Person) -> String {
-        guard let to = me.covering(), let until = me.delegateUntil else { return String(localized: "ninguém") }
-        return String(localized: "\(store.name(ofPerson: to)) até \(Date(timeIntervalSince1970: until / 1000).formatted(.dateTime.day().month(.abbreviated)))")
-    }
-}
-
-/// Someone answers and approves for me until a day; or no one.
-struct CoverSheet: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var who: String = ""
-    @State private var until = Calendar.current.date(byAdding: .day, value: 7, to: .now) ?? .now
-    @State private var problem: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Picker("Quem", selection: $who) {
-                    Text("Ninguém").tag("")
-                    ForEach(store.people.filter { $0.id != store.you }) { p in Text(p.name).tag(p.id) }
-                }
-                if !who.isEmpty { DatePicker("Até", selection: $until, in: Date.now..., displayedComponents: .date) }
-                if let problem { Text(problem).foregroundStyle(Theme.danger) }
-            }
-            .navigationTitle("Quem me cobre").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Salvar") {
-                        Task {
-                            do {
-                                let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 0, of: until) ?? until
-                                try await store.delegate(to: who.isEmpty ? nil : who, until: who.isEmpty ? nil : end)
-                                dismiss()
-                            } catch { problem = error.localizedDescription }
-                        }
-                    }
-                    .fontWeight(.semibold)
-                }
-            }
-        }
-        .tint(Theme.accent)
-        .presentationDetents([.medium])
-        .onAppear {
-            if let me = store.me, let to = me.covering() { who = to; if let u = me.delegateUntil { until = Date(timeIntervalSince1970: u / 1000) } }
-        }
-    }
-}
-
-/// An admin invites someone: a link good once, for a week, to send however they like, or a QR
-/// code for someone right there. The link is made as the sheet opens, and again for another role.
-struct InviteMaker: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var role = "member"
-    @State private var link: URL?
-    @State private var qr: UIImage?
-    @State private var problem: String?
-    @State private var copied = false
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button("Fechar") { dismiss() }
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                Text("Chame seu time").font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 4)
-                Text("Cada pessoa tem conversas próprias com os agentes, e as perguntas e aprovações que são dela.")
-                    .font(.system(size: 15)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-
-                Text("Entra como").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2).padding(.top, 20)
-                HStack(spacing: 8) {
-                    roleCard("member", title: String(localized: "Membro"), detail: String(localized: "Conversa e pede"))
-                    if store.isOwner { roleCard("admin", title: String(localized: "Admin"), detail: String(localized: "Também cria agentes")) }
-                }
-                .padding(.top, 8)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Entra como")
-
-                HStack(spacing: 16) {
-                    ZStack {
-                        if let qr {
-                            Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
-                                .padding(6)
-                                .background(Color(hex: 0xFFFDF9), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .accessibilityLabel("QR code do convite")
-                        } else if problem == nil {
-                            ProgressView()
-                        } else {
-                            Button { Task { await make() } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 22, weight: .semibold)) }
-                                .frame(width: 44, height: 44).accessibilityLabel("Tentar de novo")
-                        }
-                    }
-                    .frame(width: 112, height: 112)
-                    Text("Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.")
-                        .font(.system(size: 14)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .card()
-                .padding(.top, 18)
-                if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 10) }
-            }
-            .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 16)
-        }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 4) {
-                if let link {
-                    ShareLink(item: link, message: Text("Entre no nosso Tucano por este link (vale uma vez, por 7 dias)")) {
-                        Label("Mandar o convite", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.big)
-                } else {
-                    Button {} label: { Label("Mandar o convite", systemImage: "square.and.arrow.up") }.buttonStyle(.big).disabled(true).opacity(0.5)
-                }
-                Button(copied ? String(localized: "Link copiado") : String(localized: "Copiar o link")) {
-                    guard let link else { return }
-                    UIPasteboard.general.url = link
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    withAnimation { copied = true }
-                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation { copied = false } }
-                }
-                .buttonStyle(QuietButtonStyle(color: Theme.text))
-                .disabled(link == nil)
-                Text("Vale por 7 dias, pra uma pessoa.").font(.system(size: 13)).foregroundStyle(Theme.text3)
-            }
-            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
-            .background(Theme.bg)
-        }
-        .background(Theme.bg.ignoresSafeArea())
-        .tint(Theme.accent)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(34)
-        .task(id: role) { await make() }
-    }
-
-    private func roleCard(_ id: String, title: String, detail: String) -> some View {
-        let on = role == id
-        return Button {
-            guard !on else { return }
-            UISelectionFeedbackGenerator().selectionChanged()
-            role = id
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Theme.onInk : Theme.text)
-                Text(detail).font(.system(size: 12)).foregroundStyle(on ? Theme.onInk.opacity(0.75) : Theme.text2)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(on ? Theme.ink : Theme.sunk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func make() async {
-        link = nil
-        qr = nil
-        problem = nil
-        do {
-            guard case .object(let o)? = try await store.request("createInvite", ["role": .string(role)]), let code = o["code"]?.plain else { throw Refusal(String(localized: "O servidor não devolveu o convite.")) }
-            var c = URLComponents(url: store.server.origin, resolvingAgainstBaseURL: false)!
-            c.path = "/"
-            c.queryItems = [URLQueryItem(name: "invite", value: code)]
-            guard !Task.isCancelled else { return } // the role changed meanwhile: that one's link wins
-            link = c.url
-            qr = c.url.flatMap { QRCode.image(for: $0.absoluteString) }
-        } catch {
-            if !Task.isCancelled { problem = error.localizedDescription }
-        }
-    }
-}
-
-/// A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too.
-enum QRCode {
-    static func image(for text: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        let color = CIFilter.falseColor()
-        color.inputImage = filter.outputImage
-        color.color0 = CIColor(red: 0x1D / 255, green: 0x1A / 255, blue: 0x16 / 255)
-        color.color1 = CIColor(red: 1, green: 0xFD / 255, blue: 0xF9 / 255)
-        guard let out = color.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
-              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
-        return UIImage(cgImage: cg)
-    }
 }

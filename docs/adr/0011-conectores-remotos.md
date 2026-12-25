@@ -97,7 +97,7 @@ A regra é **uma fonte por resposta**:
 - Depois de ler algo da equipe, a resposta não lê serviço nenhum. Rodar código no [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) conta como fonte da equipe.
 - As [páginas da web](0018-paginas-da-web.md#o-texto-é-dado-nunca-ordem) são mais uma fonte, separada das outras duas.
 - Quando o modelo pede várias consultas na mesma rodada, a primeira define a fonte. As que pedem outra não são feitas, e o modelo recebe o motivo.
-- Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. As notas e o resumo saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
+- Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. Os dois saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. Os caminhos das pastas em que [um documento pode entrar](../postgres-agents.md#a-document) não vão em nenhuma rodada de uma resposta que tem um serviço, e a resposta que os levou não lê nenhum. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
 - Criar canal e fazer perguntas também saem.
 - Um pedido de alteração pode vir depois de qualquer leitura, porque a pessoa lê os argumentos antes.
 
@@ -127,7 +127,7 @@ Fica o risco descrito em [texto do serviço e vazamento](#texto-do-serviço-e-va
 - **Nas leituras seguintes da mesma execução.** Ele pode convencer o modelo a pôr nos argumentos, para o mesmo serviço, parte do que a execução recebeu: as instruções do agente, o pedido da rotina, o que o serviço já respondeu e, num canal, as mensagens recentes que quem a roda pode ler. O limite de 2.000 caracteres é de cada leitura. Uma execução faz até 12, então podem sair perto de 24.000.
 - **Na mensagem publicada.** Ele influencia o que o agente escreve, com os links que estiverem ali, e quem lê pode não saber de onde aquilo veio.
 
-**O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte ainda pode procurar aquela conversa, como qualquer [conversa antiga](../postgres-agents.md#looking-up-an-earlier-thread), mas aí não lê serviço nenhum.
+**O que uma execução publica não vai para a seguinte.** A resposta sai numa conversa embaixo do pedido da rotina, e do canal só são levadas as mensagens de fora dessas conversas. Numa conversa particular, a rotina não leva mensagem anterior nenhuma, nem as notas ou o resumo. A execução seguinte também não acha aquela conversa: a [busca](../postgres-agents.md#looking-up-an-earlier-thread) só encontra as que uma pessoa abriu.
 
 **Um serviço que marca errado uma ferramenta** como só leitura [já ganhava leituras que alteram coisas dele mesmo](#leitura-e-escrita). Agora elas também rodam numa rotina, a cada horário, sem ninguém olhando. Conectar o serviço e dar o acesso continuam sendo decisões de quem administra.
 

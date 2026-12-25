@@ -141,15 +141,15 @@ struct ChatsScreen: View {
 
     private func writer(_ c: Conversation) -> String? {
         if !c.isChannel { return store.agent(c.name)?.name }
-        let busy = c.members.filter(store.isWorking).compactMap { store.agent($0)?.name }
+        let busy = store.workingIn(c.id).compactMap { store.agent($0)?.name }
         return busy.count > 1 ? String(localized: "\(busy[0]) e mais \(busy.count - 1)") : busy.first
     }
 
     private func row(_ c: Conversation) -> some View {
         let last = store.last(in: c.id)
         let author = last.flatMap { store.agent($0.author.agentId) }
-        let busy = c.isChannel ? c.members.contains(where: store.isWorking) : store.isWorking(c.name)
-        let run = store.working.first { $0.conversationId == c.id }?.run
+        let work = store.working.first { $0.conversationId == c.id }
+        let busy = work != nil
         return HStack(spacing: 14) {
             face(c, busy)
             VStack(alignment: .leading, spacing: 2) {
@@ -163,8 +163,8 @@ struct ChatsScreen: View {
                     if let last { Text(When.ago(last.at)).font(.system(size: 13)).foregroundStyle(c.unread > 0 ? Theme.actionText : Theme.text3) }
                 }
                 HStack(spacing: 8) {
-                    if busy {
-                        let word = Activity.word(run)
+                    if let work {
+                        let word = Activity.word(work)
                         Text(c.isChannel ? writer(c).map { "\($0) · \(word)" } ?? word : word)
                             .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.actionText).lineLimit(1)
                             .contentTransition(.opacity)
@@ -210,7 +210,7 @@ struct ChatsScreen: View {
         let inChannel = store.conversation(m.conversationId)?.isChannel == true
         let who = store.isMine(m.author) ? String(localized: "Você") : m.author.personId.map { store.name(ofPerson: $0) } ?? (inChannel ? author?.name : nil)
         let text = m.text.replacingOccurrences(of: #"[*_`#>]"#, with: "", options: .regularExpression).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let shown = text.isEmpty ? (m.run?.isWorking == true ? String(localized: "trabalhando…") : "…") : text
+        let shown = text.isEmpty ? "…" : text
         guard let who else { return Text(verbatim: shown) }
         return Text(verbatim: "\(who): ").fontWeight(.semibold).foregroundStyle(Theme.text) + Text(verbatim: shown)
     }
@@ -276,7 +276,7 @@ struct TeamScreen: View {
         .background(Theme.bg)
         .navigationTitle("Time")
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { store.go(.agent($0)) } }
+        .sheet(isPresented: $creating) { AgentEditor(existing: nil) { if let id = $0 { store.go(.agent(id)) } } }
         .sheet(isPresented: $meeting) { FirstAgentFlow(done: { meeting = false }).environment(store) }
     }
 
@@ -314,23 +314,16 @@ struct TeamScreen: View {
     @ViewBuilder private var action: some View {
         switch part {
         case 1:
-            if store.isAdmin {
+            if store.startsInvites {
                 Button { inviting = true } label: { round("person.badge.plus") }.accessibilityLabel("Convidar")
             }
         case 2:
             WikiAddMenu { round("plus") }.accessibilityLabel("Adicionar à wiki")
         default:
-            if makesAgents || store.serves("ensureTuca") {
+            if store.managesAgents {
                 Menu {
-                    if makesAgents { Button("Novo agente com a Tuca", systemImage: "sparkles") { meeting = true } }
-                    if store.serves("ensureTuca") {
-                        Button("Criar conversando com a Tuca", systemImage: "bubble.left.and.text.bubble.right") {
-                            Task {
-                                do { if let c = try await store.tuca() { store.go(.chat(c)) } } catch { store.problem = error.localizedDescription }
-                            }
-                        }
-                    }
-                    if makesAgents { Button("Criar do zero", systemImage: "square.and.pencil") { creating = true } }
+                    Button("Novo agente com a Tuca", systemImage: "sparkles") { meeting = true }
+                    Button("Criar do zero", systemImage: "square.and.pencil") { creating = true }
                 } label: { round("plus") }
                 .accessibilityLabel("Novo agente")
             }
@@ -342,23 +335,18 @@ struct TeamScreen: View {
             .frame(width: 44, height: 44).background(Theme.ink, in: Circle())
     }
 
-    private var makesAgents: Bool { store.isAdmin && store.serves("saveAgent") }
-
     private var agents: some View {
         ScrollView {
-            if store.team.isEmpty, !makesAgents { ContentUnavailableView("Nenhum agente ainda", systemImage: "person.2") }
-            if store.org, store.team.count > 1, store.serves("saveAgent") || store.team.contains(where: { $0.reportsTo != nil }) {
-                NavigationLink(value: Route.org) { OrgEntry() }.buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 18)
-            }
+            if store.team.isEmpty, !store.managesAgents { ContentUnavailableView("Nenhum agente ainda", systemImage: "person.2") }
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(store.team) { a in
                     NavigationLink(value: Route.agent(a.id)) { card(a) }.buttonStyle(.plain)
                 }
-                if makesAgents {
+                if store.managesAgents {
                     Button { meeting = true } label: { newAgent }.buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, store.team.count > 1 ? 12 : 18).padding(.bottom, 20)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 20)
         }
         .refreshable { await store.reload() }
     }
@@ -432,7 +420,7 @@ struct AgentScreen: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
-    @State private var archiving = false
+    @State private var restoring = false
     @State private var opening = false
     @State private var routine: Routine?
 
@@ -442,7 +430,7 @@ struct AgentScreen: View {
                 VStack(spacing: 0) {
                     hero(a)
                     VStack(alignment: .leading, spacing: 22) {
-                        if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.run?.status == "done" && !$0.text.isEmpty }).max(by: { $0.at < $1.at }) {
+                        if let last = store.messages.values.filter({ $0.author.agentId == a.id && $0.isAnswer }).max(by: { $0.at < $1.at }) {
                             Button { store.openResult(last) } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
@@ -460,7 +448,6 @@ struct AgentScreen: View {
                         }
                         month(a)
                         tools(a)
-                        if a.kind != "tuca", store.serves("saveAgent") { autonomy(a) }
                         routines(a)
                         let computer = a.computer && store.serves("computerAction")
                         let browser = store.browsers[a.id] != nil && store.serves("browserAction", "browserInput")
@@ -479,30 +466,25 @@ struct AgentScreen: View {
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if a.kind != "tuca" && !a.deleted && store.isAdmin {
+                if let change = store.offers(a) {
                     ToolbarItem(placement: .primaryAction) {
-                        if store.serves("saveAgent") {
+                        if change == .edit {
                             Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))
                         } else if store.serves("archiveAgent") {
-                            // Archiving lives in the editor: without the editor, it stays at hand here.
-                            Button { archiving = true } label: { Image(systemName: a.archived ? "arrow.uturn.backward" : "archivebox") }
-                                .accessibilityLabel(a.archived ? String(localized: "Trazer de volta pro time") : String(localized: "Arquivar \(a.name)"))
+                            // Archiving is in the editor.
+                            Button { restoring = true } label: { Image(systemName: "arrow.uturn.backward") }.accessibilityLabel("Trazer de volta pro time")
                         }
                     }
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .sheet(isPresented: $editing) { AgentEditor(existing: a) }
-            .confirmationDialog(a.archived ? "Trazer de volta pro time" : "Arquivar \(a.name)", isPresented: $archiving, titleVisibility: .visible) {
-                Button(a.archived ? "Trazer de volta" : "Arquivar", role: a.archived ? nil : .destructive) {
-                    Task { do { try await store.archiveAgent(a.id, !a.archived) } catch { store.problem = error.localizedDescription } }
-                }
-            } message: {
-                if !a.archived { Text("Sai do time: as respostas em andamento param e as rotinas desligam. Dá pra trazer de volta.") }
+            .confirmationDialog("Trazer de volta pro time", isPresented: $restoring, titleVisibility: .visible) {
+                Button("Trazer de volta") { Task { do { try await store.archiveAgent(a.id, false) } catch { store.problem = error.localizedDescription } } }
             }
             .sheet(item: $routine) { RoutineEditor(existing: $0) }
             #if DEBUG
-            .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil { editing = true } }
+            .onAppear { if ProcessInfo.processInfo.environment["TUCANO_EDIT"] != nil, store.offers(a) == .edit { editing = true } }
             #endif
         } else {
             // Removed while its page was open: said, and back.
@@ -570,7 +552,7 @@ struct AgentScreen: View {
     /// Este mês: the requests it took, and how much of its limit it used.
     private func month(_ a: Agent) -> some View {
         let start = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .distantPast
-        let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.run != nil && $0.date >= start }.count
+        let replies = store.messages.values.filter { $0.author.agentId == a.id && $0.isAnswer && $0.date >= start }.count
         let share = a.limit > 0 ? min(a.used / a.limit, 1) : 0
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Este mês"))
@@ -614,30 +596,6 @@ struct AgentScreen: View {
     }
 
     /// Pode usar: the web, its computer and browser, the connectors it was given and how.
-    /// How far it goes on its own (AutonomyScreen): its level, or Settings' when it follows them.
-    private func autonomy(_ a: Agent) -> some View {
-        let own = a.raw["autonomy"]?.plain
-        let level = own ?? store.settings.raw["autonomy"]?.plain ?? "normal"
-        let always: Int = { if case .array(let x)? = a.raw["autoApprove"] { x.count } else { 0 } }()
-        return VStack(alignment: .leading, spacing: 10) {
-            GroupLabel(text: String(localized: "Autonomia"))
-            NavigationLink { AutonomyScreen(agentId: a.id) } label: {
-                HStack(spacing: 12) {
-                    IconTile(systemImage: level == "free" ? "bolt.fill" : level == "careful" ? "hand.raised.fill" : "shield.lefthalf.filled", tint: Theme.actionText, fill: Theme.accentSoft, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(own == nil ? String(localized: "\(Autonomy.label(level)) (padrão)") : Autonomy.label(level)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                        Text(always > 0 ? String(localized: "\(Autonomy.short(level)) · \(always) sempre permitidas") : Autonomy.short(level)).font(.system(size: 13)).foregroundStyle(Theme.text3)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text3)
-                }
-                .frame(minHeight: 54)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     private func tools(_ a: Agent) -> some View {
         let web = a.raw["web"].map { $0 != .bool(false) } ?? true
         let grants: [(Connector, String)] = {
@@ -649,7 +607,6 @@ struct AgentScreen: View {
             .sorted { $0.0.name.localizedCompare($1.0.name) == .orderedAscending }
         }()
         let teal = Theme.agentText("teal"), tealSoft = Theme.agentSoft("teal")
-        let canGive = store.isAdmin && a.kind != "tuca" && store.serves("saveAgent")
         return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Pode usar"))
             VStack(spacing: 0) {
@@ -662,19 +619,7 @@ struct AgentScreen: View {
                     let writes = level == "read_write"
                     tool(Self.icon(c.name), Theme.actionText, Theme.accentSoft, c.name, writes ? String(localized: "Lê e escreve") : String(localized: "Só lê"), writes ? Theme.actionText : teal)
                 }
-                if canGive {
-                    Button { editing = true } label: {
-                        HStack(spacing: 12) {
-                            IconTile(systemImage: "plus", tint: Theme.text2, fill: Theme.chip, size: 32)
-                            Text("Dar acesso a outra ferramenta").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(minHeight: 54)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if !web && !a.browser && !a.computer && grants.isEmpty && !canGive {
+                if !web && !a.browser && !a.computer && grants.isEmpty {
                     Text("Só conversa: não usa ferramentas.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
@@ -741,13 +686,14 @@ struct AgentScreen: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The rest: how it's called, which model thinks for it.
+    /// The rest: how it's called, which model thinks for it (the server tells that only to who manages agents).
     private func details(_ a: Agent) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let ai = AiChoice(a.raw["ai"])
+        return VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Detalhes"))
             VStack(spacing: 0) {
                 info(String(localized: "Nome pra chamar"), "@\(a.handle)")
-                info(String(localized: "Modelo"), a.modelId.isEmpty ? String(localized: "padrão") : Models.label(a.modelId))
+                if store.managesAgents { info(String(localized: "Modelo"), ai.map { AiCatalog.shared.model($0)?.name ?? $0.model } ?? String(localized: "padrão")) }
             }
             .padding(.horizontal, 16).padding(.vertical, 4)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -856,7 +802,6 @@ enum Route: Hashable {
     case wikiHistory(String)
     case connector(String)
     case skill(String)
-    case org // who answers to whom
     case routines, memory, approvals, connectors, wikiChanges, skills, settings, inbox, usage, wikiReview, wikiSources, wikiSchema, advanced, people
 
     /// A conversation or a thread: their own bottom (the composer), no tab bar.

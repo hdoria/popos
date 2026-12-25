@@ -1,0 +1,681 @@
+{
+ "anthropic": {
+  "name": "Anthropic",
+  "key": [
+   {
+    "id": "claude-sonnet-5-6",
+    "name": "Claude Sonnet 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-opus-5-6",
+    "name": "Claude Opus 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "claude-sonnet-5-6",
+    "name": "Claude Sonnet 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-opus-5-6",
+    "name": "Claude Opus 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-fable-5-2",
+    "name": "Claude Fable 5.2",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "claude-haiku-5-5",
+    "name": "Claude Haiku 5.5",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ]
+ },
+ "deepseek": {
+  "name": "DeepSeek",
+  "key": [
+   {
+    "id": "deepseek-flash",
+    "name": "DeepSeek Flash",
+    "efforts": []
+   },
+   {
+    "id": "deepseek-v4-pro",
+    "name": "DeepSeek V4 Pro",
+    "efforts": []
+   }
+  ],
+  "account": [
+   {
+    "id": "deepseek-flash",
+    "name": "DeepSeek Flash",
+    "efforts": []
+   },
+   {
+    "id": "deepseek-v4-pro",
+    "name": "DeepSeek V4 Pro",
+    "efforts": []
+   }
+  ]
+ },
+ "gemini": {
+  "name": "Google Gemini",
+  "key": [
+   {
+    "id": "gemini-3.8-flash",
+    "name": "Gemini 3.8 Flash",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-4-carbon",
+    "name": "Gemini 4 Carbon",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-4-neon",
+    "name": "Gemini 4 Neon",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-helium",
+    "name": "Gemini Helium",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-3.5-flash-lite",
+    "name": "Gemini 3.5 Flash-Lite",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "gemini-3.8-flash",
+    "name": "Gemini 3.8 Flash",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-4-carbon",
+    "name": "Gemini 4 Carbon",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-4-neon",
+    "name": "Gemini 4 Neon",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-helium",
+    "name": "Gemini Helium",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gemini-3.5-flash-lite",
+    "name": "Gemini 3.5 Flash-Lite",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ]
+ },
+ "minimax": {
+  "name": "MiniMax",
+  "key": [
+   {
+    "id": "MiniMax-M4",
+    "name": "MiniMax M4",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "MiniMax-M4-Highspeed",
+    "name": "MiniMax M4 Highspeed",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "MiniMax-M3.1-Flash",
+    "name": "MiniMax M3.1 Flash",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "MiniMax-M4",
+    "name": "MiniMax M4",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "MiniMax-M4-Highspeed",
+    "name": "MiniMax M4 Highspeed",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "MiniMax-M3.1-Flash",
+    "name": "MiniMax M3.1 Flash",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ]
+ },
+ "moonshot": {
+  "name": "Kimi (Moonshot AI)",
+  "key": [
+   {
+    "id": "kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "kimi-k3.1-pro-highspeed",
+    "name": "Kimi K3.1 Pro Highspeed",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "kimi-k3",
+    "name": "Kimi K3",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "kimi-k3.1-pro-highspeed",
+    "name": "Kimi K3.1 Pro Highspeed",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "kimi-k3",
+    "name": "Kimi K3",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ]
+ },
+ "openai": {
+  "name": "OpenAI",
+  "key": [
+   {
+    "id": "gpt-5.4-mini",
+    "name": "GPT-5.4 mini",
+    "efforts": []
+   },
+   {
+    "id": "gpt-6.3-astra",
+    "name": "GPT-6.3 Astra",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gpt-6.1-terra",
+    "name": "GPT-6.1 Terra",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gpt-6.1-terra",
+    "name": "GPT-6.1 Terra",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ]
+ },
+ "openrouter": {
+  "name": "OpenRouter",
+  "key": [
+   {
+    "id": "anthropic/claude-sonnet-5.6",
+    "name": "Claude Sonnet 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "anthropic/claude-opus-5.6",
+    "name": "Claude Opus 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "openai/gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "google/gemini-helium",
+    "name": "Gemini Helium",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "x-ai/grok-4.7",
+    "name": "Grok 4.7",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "mistralai/mistral-large-4-0",
+    "name": "Mistral Large 4",
+    "efforts": []
+   },
+   {
+    "id": "moonshotai/kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "z-ai/glm-5.4",
+    "name": "GLM-5.4",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "minimax/minimax-m4",
+    "name": "MiniMax M4",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "deepseek/deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "anthropic/claude-sonnet-5.6",
+    "name": "Claude Sonnet 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "anthropic/claude-opus-5.6",
+    "name": "Claude Opus 5.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "openai/gpt-6.2-sol",
+    "name": "GPT-6.2 Sol",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "google/gemini-helium",
+    "name": "Gemini Helium",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "x-ai/grok-4.7",
+    "name": "Grok 4.7",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "mistralai/mistral-large-4-0",
+    "name": "Mistral Large 4",
+    "efforts": []
+   },
+   {
+    "id": "moonshotai/kimi-k3.1-pro",
+    "name": "Kimi K3.1 Pro",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "z-ai/glm-5.4",
+    "name": "GLM-5.4",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "minimax/minimax-m4",
+    "name": "MiniMax M4",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "deepseek/deepseek-v4.1-flash",
+    "name": "DeepSeek V4.1 Flash",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ]
+ },
+ "xai": {
+  "name": "xAI",
+  "key": [
+   {
+    "id": "grok-4.6",
+    "name": "Grok 4.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "grok-4.5",
+    "name": "Grok 4.5",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "grok-4.6",
+    "name": "Grok 4.6",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   },
+   {
+    "id": "grok-4.5",
+    "name": "Grok 4.5",
+    "efforts": [
+     "low",
+     "medium",
+     "high"
+    ]
+   }
+  ]
+ },
+ "zai": {
+  "name": "Z.ai",
+  "key": [
+   {
+    "id": "glm-5.4",
+    "name": "GLM-5.4",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "glm-5.3-flash",
+    "name": "GLM-5.3 Flash",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "glm-5.3-flashx",
+    "name": "GLM-5.3 FlashX",
+    "efforts": [
+     "low"
+    ]
+   },
+   {
+    "id": "glm-5.3",
+    "name": "GLM-5.3",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ],
+  "account": [
+   {
+    "id": "glm-5.4",
+    "name": "GLM-5.4",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "glm-5.3-flash",
+    "name": "GLM-5.3 Flash",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   },
+   {
+    "id": "glm-5.3-flashx",
+    "name": "GLM-5.3 FlashX",
+    "efforts": [
+     "low"
+    ]
+   },
+   {
+    "id": "glm-5.3",
+    "name": "GLM-5.3",
+    "efforts": [
+     "low",
+     "high"
+    ]
+   }
+  ]
+ }
+}

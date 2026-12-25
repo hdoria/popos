@@ -258,7 +258,6 @@ struct RootView: View {
         case .thread(let id, let root): ChatScreen(conversationId: id, threadRootId: root)
         case .agent(let id): AgentScreen(agentId: id)
         case .wiki(let title): WikiPageScreen(title: title)
-        case .org: OrgScreen()
         case .routines: RoutinesScreen()
         case .memory: MemoryScreen()
         case .approvals: ApprovalsScreen()

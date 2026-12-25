@@ -1,7 +1,7 @@
 // "Seus aparelhos" in the Leve, when the list doesn't come: it is asked for
 // again by itself, and "Você está só neste aparelho" is only said of a list that
 // was read. Whoever comes to sign out a lost phone must not be told there is
-// none.
+// none. And where the keyboard is while one leaves, and after.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -31,6 +31,26 @@ Object.assign(globalThis, {
 });
 Object.assign(document, { oninput: null });
 
+// linkedom keeps no focus: what has it here, as in a browser. What is gone or
+// disabled has none, and only a button or what has a `tabindex` takes it.
+let focused: HTMLElement | undefined;
+const focusOn = (el: HTMLElement): void => {
+  focused = el;
+};
+Object.assign(window.HTMLElement.prototype, {
+  focus(this: HTMLElement) {
+    if (this.matches("button, [tabindex]")) {
+      focusOn(this);
+    }
+  },
+});
+Object.defineProperty(document, "activeElement", {
+  get: () =>
+    focused?.isConnected === true && !focused.hasAttribute("disabled")
+      ? focused
+      : document.body,
+});
+
 const people: Person[] = [
   { about: "", id: "ana", name: "Ana", role: "member" },
   { about: "", id: "bia", name: "Bia", role: "owner" },
@@ -56,16 +76,16 @@ const TABLET: Device = { createdAt: 1, id: "tablet", label: "Tablet" };
 // What the read of the devices finds.
 let list: () => Device[];
 // What comes back of taking one out.
-let take: () => void;
+let take: () => void | Promise<void>;
 const lost = (): never => {
   throw new NoAnswer("lost");
 };
 const asked: string[] = [];
-type Answers = { [M in Method]?: () => Result<M> };
+type Answers = { [M in Method]?: () => Result<M> | Promise<Result<M>> };
 const answers: Answers = {
   myDevices: () => list(),
-  removeDevice: () => {
-    take();
+  removeDevice: async () => {
+    await take();
   },
   vaultLogins: () => [],
 };
@@ -102,12 +122,18 @@ const show = async (node: ReactNode): Promise<void> => {
   });
   await seconds(0);
 };
-const click = async (button: Element | undefined): Promise<void> => {
+// `detail`: which click of a double click it is.
+const click = async (
+  button: Element | undefined,
+  detail = 1
+): Promise<void> => {
   if (button === undefined) {
     throw new Error("no such button");
   }
   await act(async () => {
-    button.dispatchEvent(new window.Event("click", { bubbles: true }));
+    button.dispatchEvent(
+      Object.assign(new window.Event("click", { bubbles: true }), { detail })
+    );
     await Promise.resolve();
   });
   await seconds(0);
@@ -278,5 +304,133 @@ describe("my devices in the Leve", () => {
     expect(sheet()).not.toContain("Telefone antigo");
     expect(sheet()).toContain("Tablet");
     expect(count()).toBe("2");
+  });
+});
+
+const TAKE_OUT = "ui.leve.team.sharedDevices.takeOut";
+const rowOf = (label: string): Element | undefined =>
+  [...document.querySelectorAll('[role="dialog"] .lvt-acc__row')].find((row) =>
+    row.textContent.includes(label)
+  );
+const takeOut = (label: string): HTMLElement => {
+  const button = rowOf(label)?.querySelector("button");
+  if (!button) {
+    throw new Error(`no button for ${label}`);
+  }
+  return button;
+};
+// Enter on what has the focus: a browser clicks it when it is a button, and
+// does nothing on a row or a title.
+const enter = async (): Promise<void> => {
+  if (document.activeElement?.localName === "button") {
+    await click(document.activeElement, 0);
+  }
+};
+const removals = (): number =>
+  asked.filter((method) => method === "removeDevice").length;
+// Holds the answer to the next one taken out until the test gives it.
+const holdTake = (): { answer: (error?: Error) => Promise<void> } => {
+  let settle: ((error?: Error) => void) | undefined;
+  const held = new Promise<Error | undefined>((resolve) => {
+    settle = resolve;
+  });
+  take = async () => {
+    const error = await held;
+    if (error) {
+      throw error;
+    }
+  };
+  return {
+    answer: async (error) => {
+      settle?.(error);
+      await seconds(0);
+    },
+  };
+};
+
+describe("the keyboard in my devices in the Leve", () => {
+  beforeEach(async () => {
+    list = () => [HERE, PHONE, TABLET];
+    await openSheet();
+  });
+
+  it.each([
+    ["the next one", "Telefone antigo", "Tablet"],
+    ["the one before when it was the last", "Tablet", "Telefone antigo"],
+  ])("goes to %s, where Enter does nothing", async (_where, leaves, next) => {
+    takeOut(leaves).focus();
+    await enter();
+    expect(rowOf(leaves)).toBeUndefined();
+    expect(document.activeElement).toBe(rowOf(next));
+    expect(rowOf(next)?.getAttribute("aria-label")).toBe(next);
+    await enter();
+    await enter();
+    expect(removals()).toBe(1);
+    expect(rowOf(next)).toBeDefined();
+  });
+
+  it("goes to this device when no other is left", async () => {
+    list = () => [HERE, PHONE];
+    await click(inSheet(L("ui.leve.team.sharedDevices.done")));
+    await openSheet();
+    takeOut("Telefone antigo").focus();
+    await enter();
+    expect(document.activeElement).toBe(rowOf("Notebook"));
+  });
+
+  it("goes to the title when the list is empty", async () => {
+    list = () => [PHONE];
+    await show(null);
+    await openSheet();
+    takeOut("Telefone antigo").focus();
+    await enter();
+    expect(rowOf("Telefone antigo")).toBeUndefined();
+    expect(document.activeElement).toBe(
+      document.querySelector('[role="dialog"] h2')
+    );
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("stays on the button while the device leaves, and when it doesn't", async () => {
+    const held = holdTake();
+    const pressed = takeOut("Telefone antigo");
+    pressed.focus();
+    await enter();
+    expect(pressed.textContent).toBe(L("ui.leve.team.sharedDevices.takingOut"));
+    expect(pressed.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(pressed);
+    // One at a time: neither the same one again nor another.
+    await enter();
+    await click(takeOut("Tablet"));
+    expect(removals()).toBe(1);
+    await held.answer(new NoAnswer("lost"));
+    expect(document.activeElement).toBe(takeOut("Telefone antigo"));
+    expect(pressed.textContent).toBe(L(TAKE_OUT));
+    expect(pressed.getAttribute("aria-disabled")).toBe("false");
+    take = vi.fn<() => void>();
+    await enter();
+    expect(removals()).toBe(2);
+    expect(document.activeElement).toBe(rowOf("Tablet"));
+  });
+
+  it("stays where the person went while the device was leaving", async () => {
+    const held = holdTake();
+    takeOut("Telefone antigo").focus();
+    await enter();
+    const done = inSheet(L("ui.leve.team.sharedDevices.done"));
+    if (done instanceof HTMLElement) {
+      done.focus();
+    }
+    await held.answer();
+    expect(rowOf("Telefone antigo")).toBeUndefined();
+    expect(document.activeElement).toBe(done);
+  });
+
+  it("does not take out the device that took the place of the one that left", async () => {
+    await click(takeOut("Telefone antigo"));
+    await click(takeOut("Tablet"), 2);
+    expect(removals()).toBe(1);
+    await click(takeOut("Tablet"));
+    expect(removals()).toBe(2);
   });
 });

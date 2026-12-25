@@ -13,7 +13,6 @@ export type Route =
   | { readonly kind: 'connector'; readonly id: string }
   | { readonly kind: 'skill'; readonly id: string }
   /** Who answers to whom. */
-  | { readonly kind: 'org' }
   | { readonly kind: 'routines' }
   | { readonly kind: 'memory' }
   | { readonly kind: 'approvals' }
@@ -29,7 +28,7 @@ export type Route =
   | { readonly kind: 'advanced' }
   | { readonly kind: 'people' }
   | { readonly kind: 'autonomy' }
-  | { readonly kind: 'actionRules'; readonly agentId: string | null }
+  | { readonly kind: 'actionRules' }
   | { readonly kind: 'browser'; readonly agentId: string }
 
 /** Kotlin's constructors: `Route.Chat(id)`, `Route.Org`… */
@@ -42,7 +41,6 @@ export const Route = {
   WikiHistory: (title: string): Route => ({ kind: 'wikiHistory', title }),
   Connector: (id: string): Route => ({ kind: 'connector', id }),
   Skill: (id: string): Route => ({ kind: 'skill', id }),
-  Org: { kind: 'org' } as Route,
   Routines: { kind: 'routines' } as Route,
   Memory: { kind: 'memory' } as Route,
   Approvals: { kind: 'approvals' } as Route,
@@ -58,7 +56,7 @@ export const Route = {
   Advanced: { kind: 'advanced' } as Route,
   People: { kind: 'people' } as Route,
   Autonomy: { kind: 'autonomy' } as Route,
-  ActionRules: (agentId: string | null): Route => ({ kind: 'actionRules', agentId }),
+  ActionRules: { kind: 'actionRules' } as Route,
   Browser: (agentId: string): Route => ({ kind: 'browser', agentId }),
 
   /** A conversation or a thread: their own bottom (the composer), no tab bar. */

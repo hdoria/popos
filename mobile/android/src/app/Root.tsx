@@ -15,7 +15,6 @@ import { NameSheet } from '../screens/Join'
 import { MemoryScreen, UsageScreen } from '../screens/MemoryUsage'
 import { MoreScreen } from '../screens/More'
 import { OnboardingFlow } from '../screens/Onboarding'
-import { OrgScreen } from '../screens/OrgScreen'
 import { PeopleScreen } from '../screens/People'
 import { SettingsScreen } from '../screens/Settings'
 import { SkillScreen, SkillsScreen } from '../screens/Skills'
@@ -319,7 +318,6 @@ function Destination({ entry }: { entry: Entry }) {
     case 'thread': return <ChatScreen conversationId={route.conversationId} threadRootId={route.rootId} />
     case 'agent': return <AgentScreen agentId={route.id} />
     case 'wiki': return <WikiPageScreen title={route.title} />
-    case 'org': return <OrgScreen />
     case 'routines': return <RoutinesScreen />
     case 'memory': return <MemoryScreen />
     case 'approvals': return <ApprovalsScreen />
@@ -339,7 +337,7 @@ function Destination({ entry }: { entry: Entry }) {
     case 'wikiSchema': return <WikiSchemaScreen />
     case 'wikiHistory': return <WikiHistoryScreen title={route.title} />
     case 'autonomy': return <AutonomyScreen />
-    case 'actionRules': return <ActionRulesScreen agentId={route.agentId} />
+    case 'actionRules': return <ActionRulesScreen />
     case 'browser': return <BrowserScreen agentId={route.agentId} />
   }
 }

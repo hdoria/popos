@@ -23,7 +23,7 @@ globalThis.fetch = async (input, init = {}) => {
   // Strict tools, several at once only where some just read. Only DMs may ask a question or propose a routine, and summaries have no tools.
   const names = (body.tools ?? []).map((t) => t.name)
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
-  const writes = ['create_wiki_page', 'edit_wiki_page']
+  const writes = ['create_wiki_page', 'edit_wiki_page', 'create_document']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
     body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads, ...writes].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))

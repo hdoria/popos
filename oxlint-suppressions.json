@@ -9461,7 +9461,7 @@
       "count": 28
     },
     "unicorn/no-await-expression-member": {
-      "count": 13
+      "count": 12
     },
     "unicorn/no-negated-condition": {
       "count": 1
@@ -10285,9 +10285,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "no-use-before-define": {
       "count": 3
     },
@@ -10301,9 +10298,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
@@ -11218,9 +11212,6 @@
   "src/core/postgres/tool-approvals.ts": {
     "curly": {
       "count": 6
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 5
     },
     "typescript/no-non-null-assertion": {
       "count": 1
@@ -20546,7 +20537,7 @@
       "count": 31
     },
     "react/exhaustive-effect-dependencies": {
-      "count": 3
+      "count": 2
     },
     "react/no-unescaped-entities": {
       "count": 2
@@ -25297,9 +25288,6 @@
     "promise/prefer-catch": {
       "count": 1
     },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 3
     },
@@ -25497,7 +25485,7 @@
       "count": 2
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "jsx-a11y/click-events-have-key-events": {
       "count": 2
@@ -28372,9 +28360,6 @@
     "import/consistent-type-specifier-style": {
       "count": 2
     },
-    "import/no-named-as-default-member": {
-      "count": 3
-    },
     "no-use-before-define": {
       "count": 4
     },
@@ -28400,10 +28385,10 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 8
+      "count": 5
     },
     "unicorn/numeric-separators-style": {
-      "count": 4
+      "count": 1
     },
     "unicorn/text-encoding-identifier-case": {
       "count": 1
@@ -28789,9 +28774,6 @@
     "import/consistent-type-specifier-style": {
       "count": 4
     },
-    "import/no-named-as-default-member": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 1
     },
@@ -28799,9 +28781,6 @@
       "count": 1
     },
     "unicorn/no-useless-undefined": {
-      "count": 2
-    },
-    "unicorn/numeric-separators-style": {
       "count": 1
     }
   },
