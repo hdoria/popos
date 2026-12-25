@@ -444,7 +444,7 @@ for (let n = 0; n < 60; n += 1) {
       const found = await checked(again("/boxes")[0]);
       return { found, still: (await sh("mine", "echo here")).stdout };`);
     expect(said).toStrictEqual({
-      found: { says: "in use", standing: "closed" },
+      found: { says: "in use" },
       still: "here\n",
     });
   }, 60_000);

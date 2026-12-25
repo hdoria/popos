@@ -20,8 +20,10 @@ async function check(): Promise<boolean> {
   if (boxes.length === 0) {
     say("There are no boxes");
   }
+  // One in use was checked when it was opened.
   return (
-    boxes.length > 0 && found.every(({ standing }) => standing === "closed")
+    boxes.length > 0 &&
+    found.every(({ standing }) => (standing ?? "closed") === "closed")
   );
 }
 

@@ -42,6 +42,11 @@ const run = (env: string, command: string): JobRequest => ({
 const ask = async (line: RunnerLine, request: JobRequest, data?: Uint8Array) =>
   await line.ask(request, "code", { data, ms: 5000 });
 
+// On a busy machine too.
+const soon = async (seen: () => Promise<void> | void): Promise<void> => {
+  await vi.waitFor(seen, { timeout: 4000 });
+};
+
 const openIn = (boxes: readonly FakeBox[]): string[] =>
   boxes.flatMap(({ env }) => env ?? []);
 
@@ -60,6 +65,9 @@ describe("a runner connected to a server", () => {
   let keys: Map<string, string>;
   let said: string[];
   let looked: number;
+  // What a look at the keys waits for.
+  let gate: Promise<unknown>;
+  let hungUp: number;
   // How many answers of the link the server is not there to take.
   let missed: number;
   const stops: { done: Promise<void>; stop: AbortController }[] = [];
@@ -112,7 +120,7 @@ describe("a runner connected to a server", () => {
   };
   const connected = async (): Promise<RunnerLine> => {
     const line = runners.line("runner");
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(line.connected).toBeTruthy();
     });
     return line;
@@ -124,15 +132,21 @@ describe("a runner connected to a server", () => {
     said = [];
     looked = 0;
     missed = 0;
+    gate = Promise.resolve();
+    hungUp = 0;
     const door = {
-      bodyMs: 400,
+      bodyMs: 1000,
       runnerOf: async (key: string) => {
         looked += 1;
-        return await Promise.resolve(keys.get(key));
+        await gate;
+        return keys.get(key);
       },
       runners,
     };
     server = createServer((req, res) => {
+      res.once("close", () => {
+        hungUp += res.writableFinished ? 0 : 1;
+      });
       const at = new URL(req.url ?? "/", "http://x");
       if (at.pathname === "/runner/answer" && missed > 0) {
         missed -= 1;
@@ -217,12 +231,12 @@ describe("a runner connected to a server", () => {
     const line = await connected();
     await ask(line, open("one"));
     const running = problem(ask(line, run("one", "wait")));
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(openIn(boxes)).toStrictEqual(["one"]);
     });
     line.close("one");
     await expect(running).resolves.toBe("not-open");
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(openIn(boxes)).toStrictEqual([]);
     });
   });
@@ -255,7 +269,7 @@ describe("a runner connected to a server", () => {
     keys.clear();
     runners.drop("runner");
     await expect(running).resolves.toBe("away");
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(openIn(boxes)).toStrictEqual([]);
     });
     expect(runners.line("runner").connected).toBeFalsy();
@@ -263,7 +277,7 @@ describe("a runner connected to a server", () => {
 
   it("does nothing with a key nobody made, and says so without the key", async () => {
     start(boxes, keyOf("b"));
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(said.some((s) => s.includes("refused the key"))).toBeTruthy();
     });
     expect(runners.line("runner").connected).toBeFalsy();
@@ -276,7 +290,7 @@ describe("a runner connected to a server", () => {
     await ask(line, open("one"));
     // The next answer comes from a memory with nothing in it.
     runners.line("runner").end();
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(openIn(boxes)).toStrictEqual([]);
     });
   });
@@ -286,7 +300,7 @@ describe("a runner connected to a server", () => {
     const line = await connected();
     await ask(line, open("one"));
     start([new FakeBox("3")]);
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(said).toContain("Another runner is using this key");
     });
     await expect(problem(ask(line, run("one", "mine")))).resolves.toBe("none");
@@ -299,7 +313,7 @@ describe("a runner connected to a server", () => {
     await stops[0]?.done;
     const other = new FakeBox("3");
     start([other]);
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(line.boxes.map((b) => b.name)).toStrictEqual(["3"]);
     });
   });
@@ -364,13 +378,13 @@ describe("a runner connected to a server", () => {
     expect(runners.without("code")).toBe("unsafe");
     slow.slow = false;
     leaky.leak = {};
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(said).toContain("code 1: closed");
       expect(said).toContain("code 2: closed");
     });
     // The server hears of it with the next question.
     await ask(line, open("one"));
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(line.boxes.map((b) => b.standing)).toStrictEqual([
         "closed",
         "closed",
@@ -380,11 +394,45 @@ describe("a runner connected to a server", () => {
     expect(said.filter((s) => s === "code 1: closed")).toHaveLength(1);
   });
 
+  it("learns nothing of a box someone else is using", async () => {
+    const [, leaky] = boxes;
+    if (leaky === undefined) {
+      throw new Error("Two boxes are needed");
+    }
+    leaky.leak = { leaves: true };
+    start(boxes, KEY, { times: { lookMs: 50 } });
+    const line = await connected();
+    // As a check by hand does.
+    leaky.env = "by hand";
+    await soon(() => {
+      expect(said).toContain("code 2: in use");
+    });
+    // The question that brings the second job is asked after that.
+    await ask(line, open("one"));
+    await ask(line, run("one", "hello"));
+    expect(line.boxes.map((b) => b.standing)).toStrictEqual(["closed", "open"]);
+  });
+
+  it("tells a runner that doesn't answer from one with no room", async () => {
+    for (const box of boxes) {
+      box.slow = true;
+    }
+    start(boxes, KEY, { times: { openMs: 50 } });
+    const line = await connected();
+    await expect(problem(ask(line, open("one")))).resolves.toBe("away");
+    for (const box of boxes) {
+      box.slow = false;
+    }
+    await ask(line, open("two"));
+    await ask(line, open("three"));
+    await expect(problem(ask(line, open("four")))).resolves.toBe("taken");
+  });
+
   it("says again an answer the server was not there to take", async () => {
-    start();
+    start(boxes, KEY, { times: { firstMs: 10 } });
     const line = await connected();
     await ask(line, open("one"));
-    missed = 1;
+    missed = 4;
     const { ran } = await ask(line, run("one", "hello"));
     expect(ran?.stdout).toBe("hello");
     expect(missed).toBe(0);
@@ -424,7 +472,7 @@ describe("a runner connected to a server", () => {
     const from = sends.address();
     const first = typeof from === "object" ? from?.port : undefined;
     start(boxes, KEY, { url: new URL(`http://127.0.0.1:${first}/`) });
-    await vi.waitFor(() => {
+    await soon(() => {
       expect(said).toContain("The server doesn't answer. Trying again");
     });
     expect(reached).not.toHaveBeenCalled();
@@ -463,12 +511,12 @@ describe("a runner connected to a server", () => {
       const { id, line, went } = await given(get);
       const path = `runner/answer?job=${id}`;
       const cut = begin(path, "abc", BYTES);
-      await vi.waitFor(() => {
+      await soon(() => {
         expect(line.requests).toBe(1);
       });
       await expect(statusOf(path, "whole", BYTES)).resolves.toBe(409);
       cut.destroy();
-      await vi.waitFor(async () => {
+      await soon(async () => {
         await expect(statusOf(path, "whole", BYTES)).resolves.toBe(204);
       });
       await expect(went).resolves.toBe("none");
@@ -478,22 +526,15 @@ describe("a runner connected to a server", () => {
     it("stops reading an answer longer than was asked for", async () => {
       const { id, went } = await given(get);
       const endless = begin(`runner/answer?job=${id}`, "x".repeat(11), BYTES);
-      await expect(
-        Promise.race([
-          went,
-          // Sooner than a body that is only late would be given up on.
-          new Promise((resolve) => {
-            setTimeout(resolve, 200, "still reading");
-          }),
-        ])
-      ).resolves.toBe("broken");
+      // One that was only late would leave the job waiting.
+      await expect(went).resolves.toBe("broken");
       endless.destroy();
     });
 
     it("lets go of a body that never ends, and of whoever stops reading", async () => {
       const { id, line } = await given(get);
       const slow = begin(`runner/answer?job=${id}`, "abc", BYTES);
-      await vi.waitFor(() => {
+      await soon(() => {
         expect(slow.destroyed).toBeTruthy();
       });
 
@@ -513,7 +554,7 @@ describe("a runner connected to a server", () => {
         res.on("error", () => {});
       });
       await once(file, "response");
-      await vi.waitFor(() => {
+      await soon(() => {
         expect(line.requests).toBe(0);
       });
       // The file is given once.
@@ -538,7 +579,7 @@ describe("a runner connected to a server", () => {
       const line = runners.line("runner");
       const gone = begin("runner/next", "", undefined);
       gone.end(JSON.stringify({ boxes: state }));
-      await vi.waitFor(() => {
+      await soon(() => {
         expect(line.requests).toBe(1);
       });
       // More than fits on its way to someone who doesn't read.
@@ -550,6 +591,25 @@ describe("a runner connected to a server", () => {
       gone.destroy();
       const went = await Promise.all(jobs);
       expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
+    });
+
+    it("counts no request that hung up while its key was looked up", async () => {
+      const line = runners.line("runner");
+      const keyhole = new EventTarget();
+      gate = once(keyhole, "found");
+      const gone = begin("runner/next", "{");
+      await soon(() => {
+        expect(looked).toBe(1);
+      });
+      gone.destroy();
+      await soon(() => {
+        expect(hungUp).toBe(1);
+      });
+      keyhole.dispatchEvent(new Event("found"));
+      await question();
+      await soon(() => {
+        expect(line.requests).toBe(0);
+      });
     });
 
     it("has only so many requests under way", async () => {

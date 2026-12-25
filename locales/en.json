@@ -9083,7 +9083,7 @@
   "ui.computers.create": "Create key",
   "ui.computers.keyTitle": "Key for {name}",
   "ui.computers.keyLead": "Put these two lines in the program's environment and start it. The guide is in docs/agent-computers.md.",
-  "ui.computers.keyAddress": "The address above only works inside this server. Change it to the one people open, with https.",
+  "ui.computers.keyAddress": "The program can't use the address above. Change it to the one people open, with https.",
   "ui.computers.keyOnce": "The key appears only now. If you lose it, remove the computer and connect it again.",
   "ui.computers.keyLines": "Lines for the environment",
   "ui.computers.done": "Done",

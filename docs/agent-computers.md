@@ -60,7 +60,7 @@ It needs a server [on PostgreSQL](server.md). The owner and administrators do th
    POPOS_RUNNER_KEY=popos-runner-...
    ```
 
-   If the page warns that the address only works inside the server, use the address people open.
+   If the page warns that the program can't use the address, change it to the one people open, with `https`.
 
 3. Start it:
 

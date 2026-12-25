@@ -83,7 +83,7 @@ export class FakeBox implements AnyBox {
     this.mine(env);
     if (command.includes("probe")) {
       if (this.slow) {
-        throw new BoxError("timeout");
+        return { ...said(""), timedOut: true };
       }
       return said(JSON.stringify({ ...CLOSED, ...this.leak }));
     }

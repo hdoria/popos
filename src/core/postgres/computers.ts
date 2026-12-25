@@ -103,7 +103,7 @@ async function runnerNamed(
   return row ?? refuse("not-found", L("core.computers.gone"));
 }
 
-// An address the link takes (serve.ts), and that is not its own container's.
+// An address the link takes (wire.ts), and that is not its own container's.
 function reachable(server: string): boolean {
   const url = serverUrl(server);
   return (

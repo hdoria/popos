@@ -9083,7 +9083,7 @@
   "ui.computers.create": "Criar chave",
   "ui.computers.keyTitle": "Chave de {name}",
   "ui.computers.keyLead": "Coloque estas duas linhas no ambiente do programa e inicie. O guia está em docs/agent-computers.md.",
-  "ui.computers.keyAddress": "O endereço acima só funciona dentro deste servidor. Troque pelo que as pessoas abrem, com https.",
+  "ui.computers.keyAddress": "O programa não consegue usar o endereço acima. Troque pelo que as pessoas abrem, com https.",
   "ui.computers.keyOnce": "A chave só aparece agora. Se perder, remova o computador e conecte de novo.",
   "ui.computers.keyLines": "Linhas para o ambiente",
   "ui.computers.done": "Concluir",

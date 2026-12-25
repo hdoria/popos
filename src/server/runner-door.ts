@@ -164,6 +164,10 @@ export async function answerRunner(
     end(res, 401);
     return;
   }
+  // It hung up meanwhile, and nothing would say so again.
+  if (res.destroyed) {
+    return;
+  }
   const link = req.headers[WIRE.who];
   if (req.method !== "POST" || !isWireId(link)) {
     end(res, 400);

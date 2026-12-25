@@ -19,7 +19,12 @@ export interface ServeOptions {
   say: (line: string) => void;
   signal: AbortSignal;
   // Shorter waits, for a test.
-  times?: { lookMs?: number; lostMs?: number };
+  times?: {
+    firstMs?: number;
+    lookMs?: number;
+    lostMs?: number;
+    openMs?: number;
+  };
   url: URL;
 }
 
@@ -27,7 +32,9 @@ export interface ServeOptions {
 const OPEN_MS = 25_000;
 const AGAIN_MS = 500;
 const CALL_MS = 60_000;
-const ANSWERS = 3;
+// For how long an answer is said again. Longer than the server may take to see
+// that the one before broke off (runner-door.ts).
+const ANSWER_MS = 90_000;
 const FIRST_WAIT_MS = 1000;
 const LAST_WAIT_MS = 10_000;
 const REFUSED_MS = 60_000;
@@ -42,6 +49,8 @@ const problemOf = (error: unknown): JobProblem =>
 class Link {
   private readonly envs = new Map<string, AnyBox>();
   private readonly found = new Map<AnyBox, string>();
+  // Between two tries, at first.
+  private readonly firstMs: number;
   private hold = new Set<string>();
   private readonly id = randomUUID();
   private lastSaid = "";
@@ -52,13 +61,14 @@ class Link {
 
   constructor(o: ServeOptions) {
     this.o = o;
+    this.firstMs = o.times?.firstMs ?? FIRST_WAIT_MS;
   }
 
   async run(): Promise<void> {
     const { signal } = this.o;
     await this.look();
     void this.keepLooking();
-    let pause = FIRST_WAIT_MS;
+    let pause = this.firstMs;
     while (!signal.aborted) {
       // oxlint-disable-next-line no-await-in-loop -- one question at a time
       const next = await this.next().catch(() => 0);
@@ -70,7 +80,7 @@ class Link {
         await this.rest(this.turnedAway(next) ?? pause);
         pause = Math.min(pause * 2, LAST_WAIT_MS);
       } else {
-        pause = FIRST_WAIT_MS;
+        pause = this.firstMs;
         this.say("Connected to the server");
         this.obey(next);
       }
@@ -198,7 +208,9 @@ class Link {
     id: string,
     answer: string | Uint8Array<ArrayBuffer>
   ): Promise<void> {
-    for (let n = 0; n < ANSWERS && !this.o.signal.aborted; n += 1) {
+    const until = Date.now() + ANSWER_MS;
+    let pause = this.firstMs;
+    do {
       try {
         // oxlint-disable-next-line no-await-in-loop -- one try after the other
         const res = await this.call(`runner/answer?job=${id}`, answer, CALL_MS);
@@ -209,9 +221,12 @@ class Link {
         // It may not have arrived.
       }
       // oxlint-disable-next-line no-await-in-loop -- as above
-      await this.rest(FIRST_WAIT_MS);
+      await this.rest(pause);
+      pause = Math.min(pause * 2, LAST_WAIT_MS);
+    } while (Date.now() < until && !this.o.signal.aborted);
+    if (!this.o.signal.aborted) {
+      this.say("The server didn't take an answer");
     }
-    this.say("The server didn't take an answer");
   }
 
   // ---------- the boxes ----------
@@ -221,7 +236,7 @@ class Link {
     kind,
     lifeMs,
   }: Job & { op: "open" }): Promise<void> {
-    const until = Date.now() + OPEN_MS;
+    const until = Date.now() + (this.o.times?.openMs ?? OPEN_MS);
     let refused = 0;
     do {
       const free = this.free(kind);
@@ -240,7 +255,8 @@ class Link {
       // oxlint-disable-next-line no-await-in-loop -- as above
       await this.rest(AGAIN_MS);
     } while (Date.now() < until && !this.o.signal.aborted);
-    throw new JobError("taken");
+    const busy = [...this.envs.values()].some((box) => box.kind === kind);
+    throw new JobError(busy ? "taken" : "away");
   }
 
   // The ones that passed their last check first.
@@ -315,7 +331,9 @@ class Link {
         this.using.add(box);
         const { says, standing } = await checked(box);
         this.using.delete(box);
-        this.standings.set(box, standing);
+        if (standing !== undefined) {
+          this.standings.set(box, standing);
+        }
         if (this.found.get(box) !== says) {
           this.found.set(box, says);
           this.o.say(`${box.kind} ${box.name}: ${says}`);

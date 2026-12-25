@@ -124,10 +124,14 @@ export async function openClosed(
   await box.open(env, lifeMs);
   let open: string[] = [];
   try {
-    const { stdout } = await box.run(env, {
+    const { stdout, timedOut } = await box.run(env, {
       command: PROBE,
       timeoutMs: PROBE_MS,
     });
+    // A busy machine, not a door.
+    if (timedOut) {
+      throw new BoxError("timeout");
+    }
     const found = foundIn(stdout);
     open = openDoors(found);
     if (open.length === 0) {
@@ -166,10 +170,14 @@ async function openWhenBack(box: AnyBox): Promise<Opened> {
   }
 }
 
+export interface Checked {
+  says: string;
+  // Undefined: someone else is using it, so this check found nothing out.
+  standing: BoxStanding | undefined;
+}
+
 // What a check of a box found, in words, and whether it may be used.
-export async function checked(
-  box: AnyBox
-): Promise<{ says: string; standing: BoxStanding }> {
+export async function checked(box: AnyBox): Promise<Checked> {
   try {
     const opened = await openWhenBack(box);
     if ("open" in opened) {
@@ -189,9 +197,8 @@ export async function checked(
     if (!(error instanceof BoxError)) {
       return { says: "The check failed", standing: "silent" };
     }
-    // It was checked when it was opened.
     return error.code === "taken"
-      ? { says: "in use", standing: "closed" }
+      ? { says: "in use", standing: undefined }
       : { says: error.message, standing: "silent" };
   }
 }
