@@ -427,32 +427,44 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { id: owner },
         { agentId: agent.id, answers: "lead", id: room }
       );
-      const looksUp = async (n: number, words: string) => {
+      const routine = { arguments: "{}", name: "create_routine" };
+      const looksUp = async (n: number, end: ReplyOutcome) => {
         await send(room, "Where do we meet?", owner);
         const first = await call(n);
         first.answer(LOOKS_AND_ROUTINE);
         const second = await call(n + 1);
-        second.answer(says(words));
+        second.answer(end);
         await settle();
       };
-      await looksUp(1, "In the amethyst room");
-      await looksUp(3, "NOTHING_TO_ADD");
+      await looksUp(1, says("In the amethyst room"));
+      await looksUp(3, says("NOTHING_TO_ADD"));
+      // Calling for the routine once more, next to its answer, doesn't cost it the answer.
+      await looksUp(5, {
+        calls: [routine],
+        cut: false,
+        ok: true,
+        text: "The amethyst one",
+      });
       // With nothing looked up, all it says is that it made one: that goes to nobody.
       await send(room, "Remind us every day", owner);
-      const alone = await call(5);
+      const alone = await call(7);
       alone.answer({
-        calls: [{ arguments: "{}", name: "create_routine" }],
+        calls: [routine],
         cut: false,
         ok: true,
         text: "Done, every day at nine",
       });
       await settle();
-      await expect(said(room)).resolves.toStrictEqual(["In the amethyst room"]);
+      await expect(said(room)).resolves.toStrictEqual([
+        "In the amethyst room",
+        "The amethyst one",
+      ]);
       const { rows } = await pool.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
         [agent.id]
       );
       expect(rows).toStrictEqual([
+        { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
