@@ -177,45 +177,6 @@ public enum Author: Decodable, Hashable, Sendable {
     public var isHuman: Bool { switch self { case .me, .person: true; default: false } }
 }
 
-/// Work an agent handed to one below it: a thread in that one's channel (or DM), which goes back to
-/// where it was asked from when it ends.
-public struct Ask: Decodable, Identifiable, Hashable, Sendable {
-    public let id: String
-    public var from: String
-    public var to: String
-    public var conversationId: String
-    public var rootId: String
-    public var text: String
-    public var state: String // open | done | failed | cancelled
-    public var asking: String? // the message with a question that waits on whoever asked
-    public var approval: String? // the approval its work last stopped on (Tucano 0.2.34): shown, and approved, where it was asked
-    public var threadId: String? // the thread it's worked in, when asked inside another's
-    public var createdAt: Double
-    public var dueAt: Double?
-
-    /// The thread the work happens in: its own, or the one it was asked inside.
-    public var workThread: String { threadId ?? rootId }
-
-    enum K: String, CodingKey { case id, from, to, conversationId, rootId, text, state, asking, approval, threadId, createdAt, dueAt }
-    public init(from d: Decoder) throws {
-        let c = try d.container(keyedBy: K.self)
-        id = try c.decode(String.self, forKey: .id)
-        from = c.value(.from, "")
-        to = c.value(.to, "")
-        conversationId = c.value(.conversationId, "")
-        rootId = c.value(.rootId, "")
-        text = c.value(.text, "")
-        state = c.value(.state, "open")
-        asking = c.maybe(.asking)
-        approval = c.maybe(.approval)
-        threadId = c.maybe(.threadId)
-        createdAt = c.value(.createdAt, 0)
-        dueAt = c.maybe(.dueAt)
-    }
-
-    public var isOpen: Bool { state == "open" }
-}
-
 public struct Message: Decodable, Identifiable, Hashable, Sendable {
     public let id: String
     public var threadSummary: String? // on a thread's first message: what the thread covered
@@ -551,13 +512,12 @@ public struct Snapshot: Decodable, Sendable {
     public var needsName: Bool // the owner hasn't said their name yet
     public var since: [String: Double]?
     public var inbox: Inbox?
-    public var asks: [Ask] // work agents handed one another, open or just ended; none from an older server
     public var replies: ReplyAccess
     public var atWork: [AtWork]
     public var served: Served // the methods it answers: an older one sends no list at all
     public var agentAccess: AgentAccess // what this person may do with agents
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         settings = c.value(.settings, Settings())
@@ -579,7 +539,6 @@ public struct Snapshot: Decodable, Sendable {
         needsName = c.value(.needsName, false)
         since = c.maybe(.since)
         inbox = c.maybe(.inbox)
-        asks = c.value(.asks, [])
         let postgres: JSON? = c.maybe(.postgres)
         served = postgres.map { Served($0) } ?? Served()
         agentAccess = AgentAccess(postgres?["agents"])

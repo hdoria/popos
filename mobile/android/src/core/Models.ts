@@ -534,83 +534,6 @@ export const Author = {
   },
 }
 
-export type AskInit = Init<Ask, 'id', 'isOpen' | 'workThread'>
-
-/**
- * Work an agent handed to one below it: a thread in that one's channel (or DM), which goes back to
- * where it was asked from when it ends.
- */
-export class Ask {
-  readonly id: string
-  readonly from: string
-  readonly to: string
-  readonly conversationId: string
-  readonly rootId: string
-  readonly text: string
-  /** open | done | failed | cancelled */
-  readonly state: string
-  /** The message with a question that waits on whoever asked. */
-  readonly asking: string | null
-  /** The approval its work last stopped on (Tucano 0.2.34): shown, and approved, where it was asked. */
-  readonly approval: string | null
-  /** The thread it's worked in, when asked inside another's. */
-  readonly threadId: string | null
-  readonly createdAt: number
-  readonly dueAt: number | null
-
-  constructor(f: AskInit) {
-    this.id = f.id
-    this.from = f.from ?? ''
-    this.to = f.to ?? ''
-    this.conversationId = f.conversationId ?? ''
-    this.rootId = f.rootId ?? ''
-    this.text = f.text ?? ''
-    this.state = f.state ?? 'open'
-    this.asking = f.asking ?? null
-    this.approval = f.approval ?? null
-    this.threadId = f.threadId ?? null
-    this.createdAt = f.createdAt ?? 0
-    this.dueAt = f.dueAt ?? null
-  }
-
-  get isOpen(): boolean {
-    return this.state === 'open'
-  }
-
-  /** The thread the work happens in: its own, or the one it was asked inside. */
-  get workThread(): string {
-    return this.threadId ?? this.rootId
-  }
-
-  copy(p: Partial<AskInit> = {}): Ask {
-    return new Ask({ ...this, ...p })
-  }
-
-  equals(other: unknown): boolean {
-    return deepEqual(this, other)
-  }
-
-  static decode(json: JSON): Ask {
-    const c = keyed(json)
-    return new Ask({
-      id: c.need('id', Decodable.string),
-      from: c.str('from', ''),
-      to: c.str('to', ''),
-      conversationId: c.str('conversationId', ''),
-      rootId: c.str('rootId', ''),
-      text: c.str('text', ''),
-      state: c.str('state', 'open'),
-      asking: c.str('asking'),
-      approval: c.str('approval'),
-      threadId: c.str('threadId'),
-      createdAt: c.dbl('createdAt', 0),
-      dueAt: c.dbl('dueAt'),
-    })
-  }
-
-  static list: Decodable<Ask[]> = (json) => listOf(Ask)(json)
-}
-
 export type MessageInit = Init<Message, 'id', 'date' | 'isAnswer'>
 
 export class Message {
@@ -1294,7 +1217,6 @@ export class Snapshot {
   readonly needsName: boolean
   readonly inbox: Inbox | null
   /** Work handed down the tree, open or just ended; none from an older server. */
-  readonly asks: Ask[]
   readonly replies: ReplyAccess
   readonly atWork: AtWork[]
   /** The methods it answers: an older server sends no list at all. */
@@ -1322,7 +1244,6 @@ export class Snapshot {
     this.you = f.you ?? null
     this.needsName = f.needsName ?? false
     this.inbox = f.inbox ?? null
-    this.asks = f.asks ?? []
     this.replies = f.replies ?? { available: false, paused: false }
     this.atWork = f.atWork ?? []
     this.served = f.served ?? new Served()
@@ -1364,7 +1285,6 @@ export class Snapshot {
       you: c.str('you'),
       needsName: c.bool('needsName', false),
       inbox: c.maybe('inbox', Inbox),
-      asks: c.value('delegations', [], Ask.list),
       replies: { available: agentAccess.answers, paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(postgres, conversations),
       served: c.maybe('postgres', Served) ?? new Served(),

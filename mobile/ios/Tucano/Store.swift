@@ -72,7 +72,6 @@ final class Store {
     var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
-    var asks: [Ask] = [] // work agents handed one another (AskNotes), open or just ended
     var people: [Person] = []
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
@@ -308,7 +307,6 @@ final class Store {
             needsName = snap.needsName
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
-            asks = snap.asks
             replyBook.open(snap.replies, snap.atWork)
             lives.removeAll()
             replyNews += 1
@@ -376,7 +374,6 @@ final class Store {
             inboxReads.told()
             inbox = i
         case .inbox(nil): Task { await readInbox() }
-        case .asks(let list): asks = list
         case .ai: aiRevision += 1
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -838,13 +835,6 @@ final class Store {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
-    /// Where a piece of handed work was delivered, as a list names it: "#dados", or "DM".
-    func place(_ conversationId: String) -> String? {
-        guard let c = conversation(conversationId) else { return nil }
-        return c.isChannel ? "#\(c.name)" : String(localized: "DM")
-    }
-    /// Opens a request where it lives: its thread in a channel, or the direct conversation it is in.
-    func open(_ ask: Ask) { open(conversation: ask.conversationId, root: ask.workThread) }
     /// Opens where an agent is at work.
     func openWork(_ w: AtWork) {
         if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }

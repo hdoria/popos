@@ -11,7 +11,6 @@ import {
   Approval,
   WaitingDocument,
   Artifact,
-  Ask,
   Author,
   BrowserView,
   ComputerInfo,
@@ -152,7 +151,6 @@ export class Store {
     computers: {} as Record<string, ComputerInfo>, // by agent
     browsers: {} as Record<string, BrowserView>, // by agent
     isolatedComputers: false,
-    asks: [] as Ask[], // work handed down the tree (OrgScreen), open or just ended
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
     former: [] as Person[],
@@ -225,8 +223,6 @@ export class Store {
   set browsers(v: Record<string, BrowserView>) { this.set('browsers', v) }
   get isolatedComputers(): boolean { return this.s.isolatedComputers }
   set isolatedComputers(v: boolean) { this.set('isolatedComputers', v) }
-  get asks(): Ask[] { return this.s.asks }
-  set asks(v: Ask[]) { this.set('asks', v) }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -549,7 +545,6 @@ export class Store {
       this.s.needsName = snap.needsName
       this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
-      this.s.asks = snap.asks
       this.replyBook.open(snap.replies, snap.atWork)
       this.lives.clear()
       this.s.revision++
@@ -629,7 +624,6 @@ export class Store {
           this.inbox = e.inbox
         }
         break
-      case 'asks': this.asks = e.asks; break
       case 'ai': this.set('aiRevision', this.aiRevision + 1); break
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
@@ -1128,14 +1122,6 @@ export class Store {
   }
   /** What is connected here for an agent to answer through. */
   aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
-  /** Where a piece of handed work was delivered, as a list names it: "#dados", or "DM". */
-  place(conversationId: string): string | null {
-    const c = this.conversation(conversationId)
-    if (!c) return null
-    return c.isChannel ? `#${c.name}` : t('DM')
-  }
-  /** Opens a request where it lives: its thread in a channel, or the direct conversation it is in. */
-  open(ref: Ask): void { this.openAt(ref.conversationId, ref.workThread) }
   /** Opens where an agent is at work. */
   openWork(w: AtWork): void {
     if (w.threadId !== null) this.openAt(w.conversationId, w.threadId)

@@ -6,7 +6,6 @@ import {
   Agent as AgentModel,
   Approval as ApprovalModel,
   Artifact as ArtifactModel,
-  Ask,
   at,
   BrowserView,
   ComputerInfo,
@@ -160,7 +159,6 @@ export type Event =
   /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
-  | { readonly kind: 'asks'; readonly asks: Ask[] }
   /** What this person may do with agents changed. */
   | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
   /** What is connected for agents to answer through changed (`aiOptions`). */
@@ -259,8 +257,6 @@ export const Event = {
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'inbox':
         return { kind: 'inbox', inbox: field('inbox', InboxModel) }
-      case 'delegations':
-        return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
       case 'agent_access':
         return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
       case 'ai':
