@@ -14,9 +14,11 @@ import { canInvoke } from './agent-access'
 import { activeAgent, ownerIdIn, presentPerson } from './agents'
 import { conversationAt } from './chat'
 import { drizzleOn, type Tx } from './drizzle'
+import type { Ended } from './message-edits'
 import { sees } from './opening'
 import { Refusal } from './refusal'
 import { cleanRoutine, scheduleNext } from './routine-rules'
+import { endRuns } from './routine-runs'
 import { agents, conversationPeople, conversations, routines, routineWatchers } from './schema'
 import { transaction } from './transaction'
 
@@ -150,8 +152,10 @@ export async function insertRoutine(db: Tx, owner: string, input: RoutineInput, 
 }
 
 // Saves a routine by the rule of its editor, in the caller's transaction: the editor's own, or the decision on one an
-// agent proposed (tool-approvals.ts), which already holds the conversation.
-export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<Routine> {
+// agent proposed (tool-approvals.ts), which already holds the conversation. Any save of one that exists, turning it off
+// included, ends its runs: `ended` has the answers they were writing, for the caller to drop their calls once it
+// committed. A new one has none.
+export async function saveRoutine(c: PoolClient, personId: string, input: RoutineInput, now: number): Promise<{ routine: Routine; ended: Ended[] }> {
   await shareAdministration(c)
   const person = await actor(c, personId)
   const ownerId = await ownerIdIn(c)
@@ -176,9 +180,10 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
   const keepsPlace = prev && prev.row.agentId === agentId && routineFromRow(prev.row).enabled
   if (enabled && !keepsPlace) await requireRoutineRoom(db, agentId)
   const cleaned = { ...target, name, prompt, schedule, enabled }
-  if (!prev) return insertRoutine(db, personId, cleaned, now)
-  const fields = scheduleFields(personId, cleaned, now)
+  if (!prev) return { routine: await insertRoutine(db, personId, cleaned, now), ended: [] }
+  const fields = { ...scheduleFields(personId, cleaned, now), revision: sql`${routines.revision} + 1` }
   const [updated] = await db.update(routines).set(fields).where(eq(routines.id, prev.row.id)).returning()
+  const ended = await endRuns(db, prev.row, now)
   await record(db, personId, now, 'routine.updated', updated!)
   const routine = routineFromRow(updated!)
   if (moved) await db.delete(routineWatchers).where(eq(routineWatchers.routineId, routine.id))
@@ -186,11 +191,18 @@ export async function saveRoutine(c: PoolClient, personId: string, input: Routin
     const [mine] = await db.select().from(routineWatchers).where(watching(routine.id, personId))
     if (mine) routine.watchers = [personId]
   }
-  return routine
+  return { routine, ended }
 }
 
 export class PostgresRoutines {
-  constructor(private readonly pool: Pool) {}
+  private readonly pool: Pool
+  private readonly ended: ((replies: Ended[]) => void) | undefined
+
+  // `ended`: once a save committed, ends the calls of the answers that went with it, and tells whoever asked.
+  constructor(pool: Pool, ended?: (replies: Ended[]) => void) {
+    this.pool = pool
+    this.ended = ended
+  }
 
   list(personId: string): Promise<Routine[]> {
     return transaction(this.pool, (c) => routinesFor(c, personId), 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
@@ -203,8 +215,12 @@ export class PostgresRoutines {
     })
   }
 
-  save(personId: string, input: RoutineInput, now = Date.now()): Promise<Routine> {
-    return transaction(this.pool, async (c) => await saveRoutine(c, personId, input, now))
+  async save(personId: string, input: RoutineInput, now = Date.now()): Promise<Routine> {
+    const { routine, ended } = await transaction(this.pool, async (c) => await saveRoutine(c, personId, input, now))
+    if (ended.length > 0) {
+      this.ended?.(ended)
+    }
+    return routine
   }
 
   remove(personId: string, id: string, now = Date.now()): Promise<boolean> {

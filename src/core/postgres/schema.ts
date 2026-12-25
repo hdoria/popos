@@ -248,6 +248,8 @@ export const messages = pgTable(
     conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
     authorKind: text('author_kind').notNull(),
     routineRun: jsonb('routine_run').$type<import('../../shared/types').RoutineRun>(),
+    // 0098: the revision of the routine it asks for, which no page gets.
+    routineRevision: integer('routine_revision'),
     authorId: text('author_id'),
     text: text('text').notNull(),
     at: int8('at').notNull(),
@@ -339,7 +341,9 @@ export const routines = pgTable(
     enabled: boolean('enabled').notNull(),
     nextAt: int8('next_at'),
     lastAt: int8('last_at'),
-    createdAt: int8('created_at').notNull()
+    createdAt: int8('created_at').notNull(),
+    // 0098: how many times it was saved. A run goes on only while it is the one it began with.
+    revision: integer('revision').notNull().default(0)
   },
   (t) => [
     check('routines_scope_check', sql.raw(`(scope = ANY (ARRAY['me'::text, 'channel'::text]))`)),

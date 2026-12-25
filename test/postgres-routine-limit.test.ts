@@ -102,7 +102,12 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('the limit and the log of
     sql = new pg.Pool(connection(alpha, 'admin'))
     sql.on('error', () => undefined)
     const register = (key: Method, answer: PostgresMethod) => void methods.set(key, answer)
-    serveRoutines({ register, tell: () => undefined, chat: { runRoutine: async () => undefined } }, pool)
+    const replies = {
+      archived: () => {
+        // Nothing runs here.
+      }
+    }
+    serveRoutines({ register, tell: () => undefined, chat: { runRoutine: async () => undefined }, replies }, pool)
     serveDocuments({ register, tell: () => undefined }, pool, {
       extract: async () => '',
       service: { model: 'fake', reply: async () => ({ ok: true, cut: false, text: JSON.stringify({ resumo: 'Summary', nome: null, pasta: null, datas: [{ data: '2030-01-08', o_que: 'Deadline' }] }) }) }

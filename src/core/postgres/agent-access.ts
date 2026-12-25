@@ -53,8 +53,8 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   if (!(await canInvoke(c, conversation, person.id))) return undefined
   const agent = await activeAgent(c, row.agent_id)
   if (!agent || !seesAgent(person, [], agent.id) || (conversation.kind === 'dm' && conversation.name !== agent.id)) return undefined
-  const { rows } = await c.query<{ seq: string; at: string; text: string; author_kind: string; author_id: string; thread_id: string | null; sent_with_handles: boolean | null; joined_after_seq: string | null }>(
-    `SELECT m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, p.joined_after_seq FROM messages m
+  const { rows } = await c.query<{ seq: string; at: string; text: string; author_kind: string; author_id: string; thread_id: string | null; sent_with_handles: boolean | null; routine_revision: number | null; joined_after_seq: string | null }>(
+    `SELECT m.seq, m.at, m.text, m.author_kind, m.author_id, m.thread_id, m.sent_with_handles, m.routine_revision, p.joined_after_seq FROM messages m
      LEFT JOIN conversation_people p ON p.conversation_id = m.conversation_id AND p.person_id = $3
      WHERE m.id = $1 AND m.conversation_id = $2 AND m.deleted_at IS NULL AND (p.kept_access OR p.joined_after_seq IS NULL OR m.seq > p.joined_after_seq)`,
     [row.request_id, row.conversation_id, person.id]
@@ -71,12 +71,13 @@ export async function stillAsked(c: PoolClient, row: AgentRequest, purpose?: 'of
   // Recheck before dispatch and publication. An edit since then chose no other agent: what counts is how the message was sent.
   let routine: Asked['routine']
   if (rows[0].author_kind === 'routine') {
-    // The prompt never chooses an agent. Removing or moving the routine, unpinning the
-    // agent or revoking the caller's role stops both dispatch and publication.
+    // The prompt never chooses an agent. Saving, turning off, removing or moving the routine, unpinning the
+    // agent or revoking the caller's role stops both dispatch and publication, and a new attempt. A run from before
+    // they kept the routine's revision (0098) has none to compare.
     // An offer is read in a read-only snapshot, which takes no lock.
     routine = (await c.query<NonNullable<Asked['routine']>>(
-      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3${purpose === 'offer' ? '' : ' FOR SHARE'}`,
-      [rows[0].author_id, agent.id, conversation.id]
+      `SELECT id, scope, owner FROM routines WHERE id = $1 AND agent_id = $2 AND conversation_id = $3 AND revision = coalesce($4, revision)${purpose === 'offer' ? '' : ' FOR SHARE'}`,
+      [rows[0].author_id, agent.id, conversation.id, rows[0].routine_revision]
     )).rows[0]
     if (!routine || (routine.scope === 'channel' ? !isAdmin(person) : routine.owner !== person.id)) return undefined
     if (conversation.kind === 'channel' && (conversation.pair || !conversation.members.includes(agent.id))) return undefined

@@ -681,27 +681,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
-    it("goes on with the messages it had when whoever saves it meanwhile reads those too", async () => {
+    it("goes on when whoever wrote it comes back meanwhile, if it took nothing but its request", async () => {
       let change = nothing;
-      const saved = during(async () => {
-        await change();
-      }, open);
       const d = await setup(
-        saved,
-        quote,
         during(async () => {
           await change();
         }, quote)
       );
-      const { channel, id, writer } = await cameLater(d);
-      change = async () => {
-        await d.save(owner, channel, "channel", id);
-      };
-      await expect(d.run(owner, id)).resolves.toMatchObject({ status: "done" });
-      expect(given(d.sent[1])).toStrictEqual([LATER, PROMPT]);
-
-      // One that took nothing but its request has nothing to keep from them.
-      const last = await join("admin");
+      const [writer, last] = [await join("admin"), await join("admin")];
       const quiet = await d.channel(writer, last);
       const routine = await d.save(writer, quiet, "channel");
       change = async () => {
@@ -711,12 +698,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(d.run(owner, routine.id)).resolves.toMatchObject({
         status: "done",
       });
-      expect(given(d.sent[2])).toStrictEqual([PROMPT]);
+      expect(given(d.sent[0])).toStrictEqual([PROMPT]);
     }, 60_000);
 
     it("continues an answer that was cut only while whoever wrote it reads what was posted", async () => {
       const d = await setup(cut, cut);
-      const { channel, id } = await cameLater(d);
+      const { channel, id, writer } = await cameLater(d);
       const start = await d.chat.runRoutine({ id: owner }, id);
       const first = await d.settled(start);
       await d.replies.continue(owner, first?.id ?? "");
@@ -724,9 +711,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(second).toMatchObject({ status: "done", text: "The first half" });
       expect(given(d.sent[1])).toContain("The first half");
 
-      const last = await join("admin");
-      await seat(channel, last);
-      await d.save(last, channel, "channel", id);
+      // They left and came back: it is from before they came in.
+      await seat(channel);
+      await seat(channel, writer);
       await d.replies.continue(owner, second?.id ?? "");
       await expect(d.settled(start)).resolves.toMatchObject(gone);
       expect(d.sent).toHaveLength(2);
