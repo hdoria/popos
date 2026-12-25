@@ -1,8 +1,8 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel, or where a to-do, a routine or a wiki page went),
-// refused, expired, not run or failed; a memory and a wiki page show whole, as they would be kept, and a change to a page
+// again, and the card says what it heard: done (with the new channel, or where a to-do, a routine, a wiki page or a document went),
+// refused, expired, not run or failed; a memory, a wiki page and a document show whole, as they would be kept, and a change to a page
 // as the lines that go and those that come in; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 //
@@ -20,6 +20,7 @@ import type { ProposalDraft } from '../proposal-drafts'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { ProposalEditor } from './ProposalEditor'
+import { ProposedDocument } from './ProposedDocument'
 import { ProposedPage } from './ProposedPage'
 import type { OwnWords, ProposalEditorProps } from './ProposalEditor'
 import { ScrolledText } from './ScrolledText'
@@ -76,6 +77,12 @@ const PAGE_EDIT_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   changed: 'ui.toolApprovals.pageChanged',
   failed: 'ui.toolApprovals.pageEditFailed'
 }
+const DOCUMENT_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  ...PAGE_KEYS,
+  changed: 'ui.toolApprovals.documentChanged',
+  done: 'ui.toolApprovals.documentDone',
+  failed: 'ui.toolApprovals.documentFailed'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -89,7 +96,11 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_document: DOCUMENT_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+
+// How it ended, in words. A document in a folder that asks for approval is there, but isn't official yet.
+const endKey = (proposal: ToolProposalView, ended: ToolProposalView['status']): string | undefined =>
+  proposal.tool === 'create_document' && proposal.waits === true && ended === 'done' ? 'ui.toolApprovals.documentDoneWaits' : KEYS[proposal.tool][ended]
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -148,6 +159,9 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
   }
   if (proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') {
     return <ProposedPage proposal={proposal} />
+  }
+  if (proposal.tool === 'create_document') {
+    return <ProposedDocument proposal={proposal} />
   }
   if (proposal.tool === 'service_propose') {
     return (
@@ -315,6 +329,20 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
           </button>
         </>
       )}
+      {proposal.tool === 'create_document' && proposal.folderId !== undefined && serves('docs') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ folder: proposal.folderId, kind: 'documents' })
+            }}
+          >
+            {L('ui.toolApprovals.openFolder')}
+          </button>
+        </>
+      )}
       {proposal.tool === 'remember' && serves('agentMemories') && (
         <>
           {' '}
@@ -421,7 +449,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
-        {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
+        {ended && L(endKey(proposal, ended) ?? status.key)}
         {ended === 'done' && <WhereItWent proposal={proposal} />}
       </div>
     </div>

@@ -1,8 +1,7 @@
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, rmSync, writeSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
-import { claimIdentity, keyFingerprint, openInstallation, PostgresStartupError } from '../core/postgres/installation'
+import { claimIdentity, connectionRefusal, keyFingerprint, openInstallation, openPool, PostgresStartupError } from '../core/postgres/installation'
 import { migrate, type Migration } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
 import { claimRegistry } from '../core/postgres/registry-claim'
@@ -64,16 +63,15 @@ export async function checkDatabase(admin: Pick<Pool, 'query'>, at: string): Pro
 export async function startPostgres(database: PostgresDatabase, { dataDir, key, migrations }: { dataDir: string; key: Uint8Array; migrations: Migration[] }): Promise<Pool> {
   if (restorePending(dataDir)) throw new Error(`A confirmed restore is waiting in ${dataDir}/restore. It restores SQLite files, which this server does not read: move that folder out of the data directory to start`)
   const identity = { ...database.installation, keyFingerprint: keyFingerprint(key) }
-  const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
-  admin.on('error', () => undefined)
+  const admin = openPool(database.migrationConnection)
   try {
     try {
       await admin.query('SELECT 1')
     } catch (error) {
       throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(database.migrationConnection)} to migrate it: ${(error as Error).message}`, { cause: error })
     }
-    await checkDatabase(admin, where(database.migrationConnection))
     try {
+      await checkDatabase(admin, where(database.migrationConnection))
       const { rows } = await admin.query<{ named: boolean }>(`SELECT to_regclass('meta.installation') IS NOT NULL AS named`)
       const named = rows[0]?.named === true
       if (named) await claimIdentity(admin, identity)
@@ -81,7 +79,7 @@ export async function startPostgres(database: PostgresDatabase, { dataDir, key, 
       if (!named) await claimIdentity(admin, identity)
     } catch (error) {
       if (error instanceof PostgresStartupError) throw error
-      throw new PostgresStartupError('schema', `Cannot migrate the database at ${where(database.migrationConnection)}: ${(error as Error).message}`, { cause: error })
+      throw connectionRefusal(admin, error, database.migrationConnection, 'migrating it') ?? new PostgresStartupError('schema', `Cannot migrate the database at ${where(database.migrationConnection)}: ${(error as Error).message}`, { cause: error })
     }
   } finally {
     await admin.end().catch(() => undefined)
@@ -124,13 +122,12 @@ function inside(path: string, dir: string): boolean {
 // missing, damaged, started over or another installation's. Every change that takes someone out of a channel
 // is recorded there before it commits (src/core/postgres/chat.ts).
 export async function claimRevocations(database: PostgresDatabase, key: Uint8Array, dir: string): Promise<RevocationLog> {
-  const admin = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.migrationConnection })
-  admin.on('error', () => undefined)
+  const admin = openPool(database.migrationConnection)
   try {
     return await claimRegistry(admin, { ...database.installation, keyFingerprint: keyFingerprint(key) }, dir, `installation ${database.installation.id}`)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ECONNREFUSED') throw new PostgresStartupError('connection', `Cannot connect to PostgreSQL at ${where(database.migrationConnection)} to claim the revocation registry`, { cause: error })
-    throw new PostgresStartupError('schema', `Cannot use the revocation registry in ${dir}: ${(error as Error).message}`, { cause: error })
+    throw connectionRefusal(admin, error, database.migrationConnection, 'claiming the revocation registry') ?? new PostgresStartupError('schema', `Cannot use the revocation registry in ${dir}: ${(error as Error).message}`, { cause: error })
   } finally {
     await admin.end().catch(() => undefined)
   }
@@ -193,8 +190,7 @@ export async function activateOwner(database: PostgresDatabase, o: { dataDir: st
 // The person with this id or name, while they have access, or the owner when nobody is named. Names are unique
 // (person-names.ts).
 export async function personHere(database: PostgresDatabase, who: string): Promise<{ id: string; name: string; owner: boolean }> {
-  const pool = new pg.Pool({ connectionTimeoutMillis: 5_000, ...database.connection })
-  pool.on('error', () => undefined)
+  const pool = openPool(database.connection)
   try {
     const { rows } = await pool.query<{ id: string; name: string; owner: boolean; active: boolean }>(
       "SELECT id, name, role = 'owner' AS owner, active FROM people WHERE removed_at IS NULL AND CASE WHEN $1 = '' THEN role = 'owner' ELSE id = $1 OR lower(name) = lower($1) END", [who]
@@ -202,6 +198,8 @@ export async function personHere(database: PostgresDatabase, who: string): Promi
     if (rows.length !== 1) throw new Error(who ? `Nobody with access here is called ${who}. No link was made` : 'There is no owner yet: activate one with `server.js owner <name>`. No link was made')
     if (!rows[0]!.active) throw new Error(`The account of ${rows[0]!.name} is suspended. Reactivate it in People and roles, which gives its new link. No link was made`)
     return rows[0]!
+  } catch (error) {
+    throw connectionRefusal(pool, error, database.connection, 'looking up who the link is for. No link was made') ?? error
   } finally {
     await pool.end().catch(() => undefined)
   }

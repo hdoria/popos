@@ -673,7 +673,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         c.release();
       }
       const never = ["refused", "expired", "revoked", "failed", "changed"];
-      const here = [...MADE_HERE, "create_wiki_page", "edit_wiki_page"];
+      const here = [
+        ...MADE_HERE,
+        "create_wiki_page",
+        "edit_wiki_page",
+        "create_document",
+      ];
       expect(lost.toSorted()).toStrictEqual(
         ["agent", "message"]
           .flatMap((way) =>
