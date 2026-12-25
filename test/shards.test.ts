@@ -22,6 +22,12 @@ describe('the tests split across machines', () => {
     expect(Math.abs(load(first!) - load(second!))).toBeLessThan(60) // by count, four and four in this order, it would be 390 s against 13
   })
 
+  it('gives the first machine less when it has something else to do, and still every file to one', () => {
+    const shards = pack(files, weights, 2, 100)
+    expect(load(shards[0]!)).toBeLessThan(load(pack(files, weights, 2)[0]!))
+    expect(shards.flat().toSorted()).toStrictEqual(files.toSorted())
+  })
+
   it('is the same split whatever order the files were found in', () => {
     expect(pack([...files].reverse(), weights, 3)).toEqual(pack(files, weights, 3))
   })

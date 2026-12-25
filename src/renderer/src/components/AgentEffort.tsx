@@ -9,7 +9,7 @@ import type { AgentEffort } from "../../../shared/effort";
 import { L } from "../../../shared/lang";
 import { EFFORTS } from "../../../shared/types";
 
-const nameOf = (effort: AgentEffort): string =>
+export const effortName = (effort: AgentEffort): string =>
   EFFORTS.find((e) => e.id === effort)?.label ?? effort;
 
 export function AgentEffortField({
@@ -45,10 +45,10 @@ export function AgentEffortField({
         ).map((e) => (
           <option key={e} value={e}>
             {model.efforts.includes(e)
-              ? nameOf(e)
+              ? effortName(e)
               : L("ui.agentEffort.asOther", {
-                  asked: nameOf(e),
-                  used: nameOf(used),
+                  asked: effortName(e),
+                  used: effortName(used),
                 })}
           </option>
         ))}
@@ -57,8 +57,8 @@ export function AgentEffortField({
         {used === value
           ? L("ui.agentEffort.hint")
           : L("ui.agentEffort.less", {
-              asked: nameOf(value),
-              used: nameOf(used),
+              asked: effortName(value),
+              used: effortName(used),
             })}
       </span>
     </label>

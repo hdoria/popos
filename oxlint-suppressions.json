@@ -1994,7 +1994,7 @@
   },
   "scripts/shard-weights.mjs": {
     "curly": {
-      "count": 3
+      "count": 1
     },
     "no-control-regex": {
       "count": 1
@@ -2008,22 +2008,7 @@
     "require-unicode-regexp": {
       "count": 2
     },
-    "typescript/no-unsafe-argument": {
-      "count": 1
-    },
     "typescript/no-unsafe-assignment": {
-      "count": 3
-    },
-    "typescript/no-unsafe-call": {
-      "count": 1
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 7
-    },
-    "typescript/no-unsafe-return": {
-      "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
       "count": 1
     },
     "unicorn/escape-case": {
@@ -2036,9 +2021,6 @@
       "count": 1
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
       "count": 1
     }
   },
@@ -9313,9 +9295,6 @@
     "curly": {
       "count": 6
     },
-    "import/consistent-type-specifier-style": {
-      "count": 1
-    },
     "typescript/consistent-return": {
       "count": 3
     },
@@ -9476,10 +9455,10 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 9
+      "count": 8
     },
     "typescript/strict-boolean-expressions": {
-      "count": 29
+      "count": 28
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -9537,7 +9516,7 @@
       "count": 1
     },
     "no-shadow": {
-      "count": 4
+      "count": 3
     },
     "no-use-before-define": {
       "count": 1
@@ -9785,7 +9764,7 @@
       "count": 22
     },
     "typescript/return-await": {
-      "count": 3
+      "count": 2
     },
     "typescript/strict-boolean-expressions": {
       "count": 21
@@ -10555,7 +10534,7 @@
   },
   "src/core/postgres/people.ts": {
     "curly": {
-      "count": 17
+      "count": 16
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -10564,7 +10543,7 @@
       "count": 7
     },
     "prefer-destructuring": {
-      "count": 4
+      "count": 3
     },
     "require-await": {
       "count": 2
@@ -12002,7 +11981,7 @@
   },
   "src/core/router.ts": {
     "curly": {
-      "count": 27
+      "count": 26
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -12017,7 +11996,7 @@
       "count": 4
     },
     "require-unicode-regexp": {
-      "count": 3
+      "count": 2
     },
     "typescript/no-non-null-assertion": {
       "count": 6
@@ -12033,9 +12012,6 @@
     },
     "unicorn/prefer-at": {
       "count": 2
-    },
-    "unicorn/prefer-string-replace-all": {
-      "count": 1
     }
   },
   "src/core/routines.ts": {
@@ -19992,7 +19968,7 @@
       "count": 1
     },
     "curly": {
-      "count": 14
+      "count": 13
     },
     "import/consistent-type-specifier-style": {
       "count": 7
@@ -20022,7 +19998,7 @@
       "count": 3
     },
     "promise/prefer-catch": {
-      "count": 6
+      "count": 4
     },
     "react/button-has-type": {
       "count": 16
@@ -20043,7 +20019,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 36
+      "count": 33
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -21227,7 +21203,7 @@
       "count": 1
     },
     "curly": {
-      "count": 6
+      "count": 5
     },
     "eqeqeq": {
       "count": 2
@@ -21238,23 +21214,17 @@
     "no-eq-null": {
       "count": 2
     },
-    "no-plusplus": {
-      "count": 2
-    },
     "no-sequences": {
       "count": 1
     },
     "no-use-before-define": {
       "count": 1
     },
-    "promise/always-return": {
+    "promise/prefer-catch": {
       "count": 1
     },
-    "promise/prefer-catch": {
-      "count": 3
-    },
     "react-hooks/exhaustive-deps": {
-      "count": 2
+      "count": 1
     },
     "react/button-has-type": {
       "count": 5
@@ -21269,7 +21239,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 12
+      "count": 9
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
@@ -21319,7 +21289,7 @@
       "count": 7
     },
     "no-void": {
-      "count": 5
+      "count": 4
     },
     "promise/always-return": {
       "count": 1
@@ -21328,7 +21298,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 5
+      "count": 4
     },
     "react-hooks/exhaustive-deps": {
       "count": 4
@@ -21358,10 +21328,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 41
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 1
+      "count": 39
     },
     "typescript/no-non-null-assertion": {
       "count": 2
@@ -27837,7 +27804,7 @@
       "count": 10
     },
     "typescript/strict-void-return": {
-      "count": 3
+      "count": 2
     },
     "unicorn/catch-error-name": {
       "count": 2
@@ -37970,7 +37937,7 @@
       "count": 3
     },
     "no-await-in-loop": {
-      "count": 20
+      "count": 18
     },
     "no-bitwise": {
       "count": 1
@@ -49204,7 +49171,7 @@
       "count": 1
     },
     "vitest/prefer-expect-resolves": {
-      "count": 18
+      "count": 16
     },
     "vitest/prefer-strict-equal": {
       "count": 4

@@ -2,12 +2,13 @@
 import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
+import type { AgentFileExport, AgentFileImport, AgentFilePreview } from './agent-transfer'
 import type { AgentMemoryList } from './agent-memories'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
-import type { Call, CallEnd } from './calls'
+import type { Call, CallEnd, EnteredCall } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
 import type { DestinationRules } from './destinations'
 import type { PushLevel } from './push'
@@ -117,10 +118,10 @@ export interface Api {
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
   // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
-  startCall: (p: { conversationId: string }) => Call
+  startCall: (p: { conversationId: string }) => EnteredCall
   // Only this call: when it is over, no other starts.
-  joinCall: (p: { callId: string }) => Call
-  leaveCall: (p: { callId: string }) => void
+  joinCall: (p: { callId: string }) => EnteredCall
+  leaveCall: (p: { callId: string; entry: string }) => void
   // The other person of a conversation between two is calling me.
   declineCall: (p: { callId: string }) => void
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
@@ -170,6 +171,11 @@ export interface Api {
   releaseAgent: (p: { id: string }) => void
   // Instructions, a role and the access it may need, from what the person says of the agent's job. It saves nothing.
   draftAgent: (p: { job: string; ai?: AiChoice | null }) => Promise<AgentDraft>
+  // Agents and their skills in a file for another installation (docs/agent-transfer.md), what a file would bring, which
+  // saves nothing, and bringing it: every agent in test, with no access.
+  exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
+  previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
+  importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
   updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.

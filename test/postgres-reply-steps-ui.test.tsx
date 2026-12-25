@@ -271,6 +271,26 @@ describe("an agent at work, where its answer will be", () => {
     expect(row()).not.toBeNull();
   });
 
+  it("shows no agent while the AI chooses who answers, nor takes another's message for its end", async () => {
+    // The reply holds one of those it may choose.
+    await hears(reply({ picked: "choosing", reading: true }));
+    expect(doing()).toBe(L("ui.replyRows.choosing"));
+    expect(heard()).toBe(L("ui.channelAnswers.choosing"));
+    expect(row()?.querySelector(".avatar, .msg__author")).toBeNull();
+    expect(row()?.textContent).not.toContain("Desk");
+    answers = {
+      agentReplies: () => [reply({ picked: "choosing", reading: true })],
+    };
+    act(() => {
+      answerCame(answer());
+    });
+    expect(row()).not.toBeNull();
+    // Chosen: it has a face and a name from here on.
+    await hears(reply({ picked: "auto", reading: true }));
+    expect(row()?.querySelector(".msg__author")?.textContent).toBe("Desk");
+    expect(doing()).toBe(L("ui.replyRows.considering"));
+  });
+
   it("stays gone when a read asked before the answer says it is still at work", async () => {
     let old: (list: AgentReplyView[]) => void = vi.fn<() => void>();
     answers = {

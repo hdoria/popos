@@ -70,7 +70,7 @@ export function DocAccessDialog({ folder, tree, onClose }: { folder: DocFolder; 
   const everyone = num(draft.everyone)
   const level = (id: string): number => Math.max(everyone, num(draft.people[id]))
   const allAgents = num(draft.allAgents)
-  const agentLevel = (head: Agent | undefined, a: Agent): number => Math.max(allAgents, num(draft.agents[a.id]), head ? num(draft.sectors[head.id]) : 0)
+  const agentLevel = (head: Agent | undefined, a: Agent): number => Math.max(a.testing ? 0 : allAgents, num(draft.agents[a.id]), head ? num(draft.sectors[head.id]) : 0)
 
   const shown = inherit ? up : draft
   const words = accessInWords(shown, { people, agents: agents.map((a) => ({ id: a.id, name: a.name, sectorName: heads.some((h) => h.id === a.id) ? a.sectorName : undefined })), me: you })

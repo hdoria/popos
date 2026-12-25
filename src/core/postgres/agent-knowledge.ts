@@ -66,7 +66,7 @@ async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<D
      UNION ALL SELECT 1 FROM document_folders WHERE all_agents = 'read' LIMIT 1`, [a.agent.id])).rowCount) return []
   const audience = await audienceOf(c, a, personal)
   const { folders } = await loadWorld(c, a.person)
-  return folders.filter(f => canReadFolder(a.person, a.agent.id, audience, folders, f.id))
+  return folders.filter(f => canReadFolder(a.person, a.agent, audience, folders, f.id))
 }
 
 const missing = JSON.stringify({ available: false })
@@ -340,4 +340,13 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
     results.push(await lookUp(call))
   }
   return { offered, results }
+}
+
+// Whether all that keeps these reads from standing (knowledgeFor) is a wiki page edited since: each page is still there,
+// and everything else holds for the same people. Asked in the transaction that found they don't, under its locks.
+export async function onlyEdited(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next: readonly ReadCall[] = []): Promise<boolean> {
+  const pages = reads.flatMap(r => r.pages ?? [])
+  const now = await pageVersions(drizzleOn(c), pages.map(p => p.key))
+  return pages.length > 0 && pages.every(p => now.some(n => n.key === p.key))
+    && await knowledgeFor(c, a, personal, reads.map(r => ({ ...r, pages: [] })), next) !== undefined
 }

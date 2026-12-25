@@ -35,6 +35,7 @@ import {
   modelOf,
 } from "../src/shared/ai-providers";
 import type { KeyProvider } from "../src/shared/ai-providers";
+import { TOOL_SPECS } from "../src/shared/tool-approvals";
 import { ok, partsSay, says } from "./helpers/provider-answers";
 import type { Said } from "./helpers/provider-answers";
 
@@ -255,6 +256,22 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
     const answer = await ask({ tools: [SERVICE_TOOLS.service_propose] });
     expect(answer.ok && answer.calls).toHaveLength(2);
     expect(answer.ok && answer.continuation?.callIds).toHaveLength(2);
+    // Nor the only one of them that was offered.
+    const odd = serving(provider, () =>
+      says(provider, {
+        calls: [
+          { args: { title: "Call" }, id: "call_1", name: "create_task" },
+          { args: {}, id: "call_2", name: "close_everything" },
+        ],
+        text: "It is on your list",
+      })
+    );
+    await expect(
+      odd.ask({ tools: [TOOL_SPECS.create_task] })
+    ).resolves.toMatchObject({
+      calls: [{ name: "create_task" }, { name: "close_everything" }],
+      continuation: { callIds: ["call_1", "call_2"] },
+    });
   });
 
   it("ignores a call when no tool was offered", async () => {

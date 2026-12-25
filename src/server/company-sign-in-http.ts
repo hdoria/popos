@@ -1,17 +1,23 @@
 // Signing in with the company's account at the door (docs/adr/0014):
-//   GET  /sign-in/company           on to the provider's page, to sign in or,
+//   GET  /sign-in/company           on to the provider's page, to sign in, to
+//                                   accept the invite whose code it brings or,
 //                                   with a ticket from the app, to link
 //   GET  /sign-in/company/callback  where the provider sends people back to
 //   POST /sign-in/company/link      the yes that links the account shown
+//   POST /sign-in/company/join      the name of someone new, with an invite
 //
 // What the browser must bring back is in a cookie of ten minutes, sealed by this
 // server. It is Lax, unlike the other sign-in cookies: the provider's page is
-// another site, and it is the one that sends the browser back.
+// another site, and it is the one that sends the browser back. Someone new who is
+// back gets a second one, Strict, that their page's form is no good without.
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { OidcProblem } from "../core/oidc/problem";
+import { JOIN_MS } from "../core/postgres/company-sign-in";
 import type {
   CameBack,
+  Joined,
+  Leaving,
   PostgresCompanySignIn,
 } from "../core/postgres/company-sign-in";
 import { inLang } from "../shared/lang";
@@ -19,8 +25,8 @@ import type { Lang } from "../shared/lang";
 import type { PageBrand } from "./brand";
 import { companyPage, STATUS } from "./company-sign-in-page";
 import type { CompanyAnswer } from "./company-sign-in-page";
-import { body, sameOrigin } from "./guard";
-import type { Doors } from "./guard";
+import { body, sameOrigin, WINDOW_MS } from "./guard";
+import type { Door, Doors } from "./guard";
 import { browserName, deviceLabel } from "./pair-codes";
 import { cookieFor, htmlPage, prefetching } from "./pair-http";
 import { back, cookie, empty, setCookie } from "./sign-in-http";
@@ -28,10 +34,13 @@ import { back, cookie, empty, setCookie } from "./sign-in-http";
 const START = "/sign-in/company";
 // The one address the provider is told to send people back to.
 export const COMPANY_CALLBACK = `${START}/callback`;
+const JOIN = `${START}/join`;
 
 const COOKIE = "company";
 const VISIT_SECONDS = 10 * 60;
-const MAX_BODY = 8 * 1024;
+const JOIN_COOKIE = "company-join";
+const JOIN_SECONDS = JOIN_MS / 1000;
+const MAX_BODY = 12 * 1024;
 
 // Whoever is signed in on a browser.
 export interface Here {
@@ -65,7 +74,7 @@ function show(v: CompanyVisit, lang: Lang, answer: CompanyAnswer): void {
   const { brand } = v.door;
   const html = inLang(lang, () => companyPage({ brand, home, lang }, answer));
   if (answer.said === "limited") {
-    v.res.setHeader("retry-after", String(VISIT_SECONDS));
+    v.res.setHeader("retry-after", String(WINDOW_MS / 1000));
   }
   htmlPage(v.res, html, STATUS[answer.said]);
 }
@@ -82,7 +91,21 @@ function failed(v: CompanyVisit, lang: Lang, problem: OidcProblem): void {
   }
 }
 
+const browserLabel = (req: IncomingMessage): string =>
+  deviceLabel(browserName(req.headers["user-agent"] ?? ""), "browser");
+
 // ---------- there ----------
+
+const leaving = (
+  me: Here | undefined,
+  ticket: string | null,
+  invite: string | null
+): Leaving => {
+  if (me && ticket !== null) {
+    return { me, ticket };
+  }
+  return invite === null ? undefined : { invite };
+};
 
 async function leave(v: CompanyVisit): Promise<void> {
   const { door, req, res, url } = v;
@@ -103,7 +126,7 @@ async function leave(v: CompanyVisit): Promise<void> {
     return;
   }
   const left = await door.company.leave(
-    ticket !== null && me ? { me, ticket } : undefined
+    leaving(me, ticket, url.searchParams.get("invite"))
   );
   if (left.status === "go") {
     const kept = `${lang}~${left.visit}`;
@@ -119,31 +142,45 @@ async function leave(v: CompanyVisit): Promise<void> {
 
 // A provider that is down, or doesn't take this server's own id or secret, says
 // nothing about who is asking. Any other failure may be a code made up, and a
-// stranger can make up as many as they like.
+// stranger can make up as many as they like. So may be an invite that isn't one.
 const mayBeGuess = (came: CameBack): boolean =>
-  came.status === "failed" &&
-  !["client", "timeout", "unreachable"].includes(came.problem);
+  came.status === "gone" ||
+  (came.status === "failed" &&
+    !["client", "timeout", "unreachable"].includes(came.problem));
 
-// Each way back counts before the provider is asked, so that many at once count
-// too, and is taken back unless it may have been a guess. Undefined: the address
-// has to wait. Those that arrived together were all let in before any counted,
-// so this looks again, with nothing to wait for between looking and counting.
-async function counted(
-  { door, ip }: CompanyVisit,
-  comeBack: () => Promise<CameBack>
-): Promise<CameBack | undefined> {
-  if (door.doors.blocked("company", ip)) {
+// As at the invite's own form: whoever doesn't come in may be guessing.
+const notIn = (done: Joined): boolean => done.status !== "in";
+
+// The name is counted with the invite's own form: a mistyped one never keeps out
+// the people of the same office, who only sign in.
+const doorAt = ({ url }: CompanyVisit): Door =>
+  url.pathname === JOIN ? "join" : "company";
+
+// Each try counts before anything is asked of the provider or of the database,
+// so that many at once count too, and is taken back unless it may have been a
+// guess. Undefined: the address has to wait. Those that arrived together were
+// all let in before any counted, so this looks again, with nothing to wait for
+// between looking and counting.
+async function counted<T>(
+  v: CompanyVisit,
+  attempt: () => Promise<T>,
+  isGuess: (answer: T) => boolean
+): Promise<T | undefined> {
+  const { ip } = v;
+  const { doors } = v.door;
+  const at = doorAt(v);
+  if (doors.blocked(at, ip)) {
     return undefined;
   }
-  door.doors.fail("company", ip);
+  doors.fail(at, ip);
   let guess = false;
   try {
-    const came = await comeBack();
-    guess = mayBeGuess(came);
-    return came;
+    const answer = await attempt();
+    guess = isGuess(answer);
+    return answer;
   } finally {
     if (!guess) {
-      door.doors.forgive("company", ip);
+      doors.forgive(at, ip);
     }
   }
 }
@@ -163,10 +200,7 @@ async function cameBack(v: CompanyVisit): Promise<void> {
     v,
     async () =>
       await door.company.back({
-        label: deviceLabel(
-          browserName(req.headers["user-agent"] ?? ""),
-          "browser"
-        ),
+        label: browserLabel(req),
         me,
         said: {
           code: said("code"),
@@ -175,7 +209,8 @@ async function cameBack(v: CompanyVisit): Promise<void> {
           state: said("state"),
         },
         visit,
-      })
+      }),
+    mayBeGuess
   );
   if (!came) {
     show(v, lang, { said: "limited" });
@@ -191,25 +226,51 @@ async function cameBack(v: CompanyVisit): Promise<void> {
       said: "confirm",
       ...(account === undefined ? {} : { account }),
     });
+  } else if (came.status === "join") {
+    // Signed in meanwhile, in another tab: the invite is for someone who isn't.
+    if (me) {
+      back(res, "../../", [gone]);
+      return;
+    }
+    const { secret, status, ...welcome } = came;
+    // What whoever invited them wrote comes first, as on the invite's own page.
+    const name = came.info.name ?? came.name;
+    res.setHeader("set-cookie", [
+      gone,
+      setCookie(req, JOIN_COOKIE, secret, JOIN_SECONDS),
+    ]);
+    show(v, lang, {
+      ...welcome,
+      said: status,
+      ...(name === undefined ? {} : { name }),
+    });
   } else {
     show(v, lang, { said: came.status === "stale" ? "again" : came.status });
   }
 }
 
-// ---------- yes, that one is mine ----------
+// ---------- the two forms ----------
 
-async function confirm(v: CompanyVisit): Promise<void> {
-  const { door, req, res } = v;
+async function fieldsOf(v: CompanyVisit): Promise<URLSearchParams | undefined> {
+  const { req, res } = v;
   // A browser says where every form comes from: one that doesn't is refused.
   if (!sameOrigin(req) || req.headers.origin === undefined) {
     empty(res, 403);
-    return;
+    return undefined;
   }
-  let fields: URLSearchParams;
   try {
-    fields = new URLSearchParams(await body(req, MAX_BODY));
+    return new URLSearchParams(await body(req, MAX_BODY));
   } catch {
     empty(res, 400);
+    return undefined;
+  }
+}
+
+// Yes, that account is mine.
+async function confirm(v: CompanyVisit): Promise<void> {
+  const { door, req } = v;
+  const fields = await fieldsOf(v);
+  if (!fields) {
     return;
   }
   const lang = door.langOf(req, fields.get("lang"));
@@ -231,10 +292,63 @@ async function confirm(v: CompanyVisit): Promise<void> {
   }
 }
 
+// Someone new said their name.
+async function join(v: CompanyVisit): Promise<void> {
+  const { door, req, res } = v;
+  const fields = await fieldsOf(v);
+  if (!fields) {
+    return;
+  }
+  const lang = door.langOf(req, fields.get("lang"));
+  // Signed in meanwhile, by a second click or in another tab.
+  if (await door.me(req)) {
+    back(res, "../../", [setCookie(req, JOIN_COOKIE, "", 0)]);
+    return;
+  }
+  const about = fields.get("about") ?? "";
+  const name = fields.get("name") ?? "";
+  const proof = fields.get("proof") ?? "";
+  const done = await counted(
+    v,
+    async () =>
+      await door.company.join({
+        about,
+        label: browserLabel(req),
+        lang,
+        name,
+        proof,
+        secret: cookie(req, JOIN_COOKIE),
+      }),
+    notIn
+  );
+  if (!done) {
+    show(v, lang, { said: "limited" });
+  } else if (done.status === "in") {
+    back(res, "../../", [
+      cookieFor(req, done.key, door.base),
+      setCookie(req, JOIN_COOKIE, "", 0),
+    ]);
+  } else if (done.status === "again") {
+    const { account, error, info } = done;
+    show(v, lang, {
+      about,
+      error,
+      info,
+      name,
+      proof,
+      said: "join",
+      ...(account === undefined ? {} : { account }),
+    });
+  } else {
+    show(v, lang, { said: done.status === "stale" ? "again" : done.status });
+  }
+}
+
 const ROUTES = new Map([
   [`GET ${START}`, leave],
   [`GET ${COMPANY_CALLBACK}`, cameBack],
   [`POST ${START}/link`, confirm],
+  [`POST ${JOIN}`, join],
 ]);
 
 export const isCompanyPath = (pathname: string): boolean =>
@@ -246,7 +360,7 @@ export async function companySignIn(v: CompanyVisit): Promise<void> {
     empty(v.res, 404);
     return;
   }
-  if (v.door.doors.blocked("company", v.ip)) {
+  if (v.door.doors.blocked(doorAt(v), v.ip)) {
     show(v, v.door.langOf(v.req, undefined), { said: "limited" });
     return;
   }

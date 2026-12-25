@@ -1,7 +1,7 @@
 // What an installation made by ops/new-client.ts is: its names, the files in its directory and when to refuse.
 // Nothing here talks to Docker. docs/new-client.md says what each file is for.
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { INSTALLATION_ID } from '../src/core/postgres/revocations'
@@ -281,23 +281,44 @@ export function privateDir(path: string): void {
   chmodSync(path, 0o700)
 }
 
-// Whole or not at all: a run cut short never leaves half a file under its name.
+// Whole or not at all: a run cut short never leaves half a file under its name. Beside it, only one that was killed does.
 function writeBeside(path: string, text: string, mode: number): string {
   const temp = join(dirname(path), `.${basename(path)}.${randomBytes(6).toString('hex')}`)
   const fd = openSync(temp, 'wx', mode)
   try {
-    writeSync(fd, text)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
+    try {
+      writeFileSync(fd, text)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
+    chmodSync(temp, mode)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
   }
-  chmodSync(temp, mode)
   return temp
+}
+
+// What a killed run left of `path`, for who has the turn (takeTurn): nobody else is writing it.
+export function dropHalf(path: string): void {
+  const prefix = `.${basename(path)}.`
+  for (const name of readdirSync(dirname(path))) {
+    if (name.startsWith(prefix) && /^[0-9a-f]{12}$/u.test(name.slice(prefix.length))) {
+      rmSync(join(dirname(path), name), { force: true })
+    }
+  }
 }
 
 export function writeFile(path: string, text: string, mode = 0o600): void {
   if (existsSync(path) && readFileSync(path, 'utf8') === text && (statSync(path).mode & 0o777) === mode) return
-  renameSync(writeBeside(path, text, mode), path)
+  const temp = writeBeside(path, text, mode)
+  try {
+    renameSync(temp, path)
+  } catch (error) {
+    rmSync(temp, { force: true })
+    throw error
+  }
 }
 
 // A file already there stays, even one another run wrote a moment ago: a link never replaces.

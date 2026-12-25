@@ -1,6 +1,6 @@
-// How many times one address may come back from the company's provider
-// (docs/adr/0014), without a database or a provider: only the door. The whole
-// way is test/postgres-company-web.test.ts, on the built server.
+// How many times one address may come back from the company's provider, or try to
+// accept an invite (docs/adr/0014), without a database or a provider: only the
+// door. The whole way is test/postgres-company-web.test.ts, on the built server.
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -9,7 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { OidcProviders } from "../src/core/oidc/provider";
 import { PostgresCompanySignIn } from "../src/core/postgres/company-sign-in";
-import type { CameBack } from "../src/core/postgres/company-sign-in";
+import type { CameBack, Joined } from "../src/core/postgres/company-sign-in";
+import { PostgresPeople } from "../src/core/postgres/people";
 import { sealer } from "../src/core/postgres/sealing";
 import { DEFAULT_PAGE_BRAND } from "../src/server/brand";
 import {
@@ -19,12 +20,15 @@ import {
 import type { Here } from "../src/server/company-sign-in-http";
 import { Doors } from "../src/server/guard";
 
-const company = new PostgresCompanySignIn(new Pool(), {
+const pool = new Pool();
+const company = new PostgresCompanySignIn(pool, {
   callback: `https://popos.example.com${COMPANY_CALLBACK}`,
+  people: new PostgresPeople(pool),
   providers: new OidcProviders({ fetch, internal: [] }),
   sealer: sealer(Buffer.alloc(32), "installation", "test"),
 });
 const comeBack = vi.spyOn(company, "back");
+const join = vi.spyOn(company, "join");
 
 // How long the database takes to say whose browser it is.
 let lookup = 0;
@@ -51,20 +55,43 @@ const server = createServer((req, res) => {
 });
 let doors = new Doors();
 
-const burst = async (times: number): Promise<number[]> => {
+const answers = async (
+  times: number,
+  path: string,
+  form?: Record<string, string>
+): Promise<Response[]> => {
   const at = server.address();
   if (at === null || typeof at === "string") {
     throw new Error("the server is not listening");
   }
+  const origin = `http://127.0.0.1:${at.port}`;
   return await Promise.all(
-    Array.from({ length: times }, async () => {
-      const answer = await fetch(
-        `http://127.0.0.1:${at.port}${COMPANY_CALLBACK}`
-      );
-      return answer.status;
-    })
+    Array.from(
+      { length: times },
+      async () =>
+        await fetch(`${origin}${path}`, {
+          redirect: "manual",
+          ...(form === undefined
+            ? {}
+            : {
+                body: new URLSearchParams(form),
+                headers: { origin },
+                method: "POST",
+              }),
+        })
+    )
   );
 };
+const burst = async (
+  times: number,
+  path = COMPANY_CALLBACK,
+  form?: Record<string, string>
+): Promise<number[]> => {
+  const all = await answers(times, path, form);
+  return all.map(({ status }) => status);
+};
+const accept = async (times: number): Promise<number[]> =>
+  await burst(times, "/sign-in/company/join", { name: "Ana", proof: "x" });
 const waiting = (statuses: number[]): number =>
   statuses.filter((status) => status === 429).length;
 
@@ -72,6 +99,7 @@ beforeEach(async () => {
   base = "/";
   doors = new Doors();
   comeBack.mockReset();
+  join.mockReset();
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
   });
@@ -108,6 +136,89 @@ test("doesn't hold it against an address that the provider is down", async () =>
   expect(comeBack).toHaveBeenCalledTimes(31);
 });
 
+test.each([0, 50])(
+  "counts invites that aren't one the same way, when the database takes %i ms",
+  async (ms) => {
+    lookup = ms;
+    comeBack.mockImplementation(
+      async () => await sleep(20, { status: "gone" } as const)
+    );
+    expect(waiting(await burst(60))).toBe(40);
+    expect(comeBack).toHaveBeenCalledTimes(20);
+    // Those are held back while the twenty are on their way; these, only if the
+    // twenty counted.
+    expect(waiting(await burst(3))).toBe(3);
+    expect(comeBack).toHaveBeenCalledTimes(20);
+  }
+);
+
+test.each([
+  { status: "gone" },
+  { status: "stale" },
+  { status: "uninvited" },
+  { error: "That name is taken", info: { role: "member" }, status: "again" },
+] satisfies Joined[])(
+  "lets twenty tries at accepting an invite through when each ends $status",
+  async (done) => {
+    lookup = 20;
+    join.mockImplementation(async () => await sleep(20, done));
+    expect(waiting(await accept(60))).toBe(40);
+    expect(join).toHaveBeenCalledTimes(20);
+    // It is the count of the invite's own form: the way in stays open.
+    expect(doors.blocked("join", "203.0.113.7")).toBeTruthy();
+    expect(waiting(await burst(1))).toBe(0);
+  }
+);
+
+test("asks someone new for their name, on a page only this browser can answer", async () => {
+  lookup = 0;
+  const secret = "the browser's own";
+  comeBack.mockImplementation(
+    async () =>
+      await sleep(1, {
+        account: "ana@pomar.example.com",
+        info: { by: "Bia <b>", name: 'Ana "x"', role: "member" },
+        name: "Ana Prado",
+        proof: "sealed",
+        secret: encodeURIComponent(secret),
+        status: "join",
+      } as const)
+  );
+  const [answer] = await answers(1, COMPANY_CALLBACK);
+  const html = (await answer?.text()) ?? "";
+  expect(answer?.status).toBe(200);
+  expect(html).toContain("Bia &lt;b&gt; invited you");
+  expect(html).toContain("ana@pomar.example.com");
+  // What whoever invited wrote, before what the provider says.
+  expect(html).toContain('value="Ana &quot;x&quot;"');
+  expect(html).toContain('action="./join"');
+  expect(html).not.toContain(encodeURIComponent(secret));
+  const [kept, gone] = (answer?.headers.getSetCookie() ?? []).toSorted();
+  expect(kept).toMatch(
+    /^popos-company-join=\S+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=1800$/u
+  );
+  expect(gone).toMatch(/^popos-company=; .*Max-Age=0$/u);
+});
+
+test("holds nothing against who came in, or was turned down for who they are", async () => {
+  lookup = 0;
+  join.mockImplementation(
+    async () => await sleep(1, { key: "p_x", status: "in" } as const)
+  );
+  comeBack.mockImplementation(
+    async () => await sleep(1, { status: "uninvited" } as const)
+  );
+  for (let round = 0; round < 2; round += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await expect(accept(15)).resolves.toStrictEqual(
+      Array.from({ length: 15 }, () => 303)
+    );
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await burst(15);
+  }
+  expect(waiting(await burst(1))).toBe(0);
+});
+
 test.each(["/", "/os/"])(
   "keeps the key of who came in for the folder %s alone",
   async (folder) => {
@@ -126,6 +237,24 @@ test.each(["/", "/os/"])(
     expect(answer.headers.get("location")).toBe("../../");
     const [key] = answer.headers.getSetCookie();
     expect(key).toMatch(/^tucano=key-3; HttpOnly; SameSite=Lax; /u);
+    expect(key).toContain(`; Path=${folder}; `);
+  }
+);
+
+test.each(["/", "/os/"])(
+  "keeps the key of who accepted an invite for the folder %s alone",
+  async (folder) => {
+    base = folder;
+    lookup = 0;
+    join.mockResolvedValue({ key: "key-4", status: "in" });
+    const [answer] = await answers(1, "/sign-in/company/join", {
+      name: "Ana",
+      proof: "x",
+    });
+    expect(answer?.status).toBe(303);
+    expect(answer?.headers.get("location")).toBe("../../");
+    const [key] = answer?.headers.getSetCookie() ?? [];
+    expect(key).toContain("tucano=key-4; ");
     expect(key).toContain(`; Path=${folder}; `);
   }
 );

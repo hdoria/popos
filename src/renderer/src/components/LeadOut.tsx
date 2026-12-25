@@ -1,4 +1,5 @@
-// Over the field of a channel, to whoever chooses its lead: why the lead leaves messages there without an answer
+// Over the field of a channel, to whoever chooses who answers there: why its lead, or the AI that chooses among its
+// agents, leaves messages without an answer
 // (docs/postgres-agents.md#when-no-one-is-mentioned). Said once, not at each message, and with nothing to try again.
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -26,7 +27,10 @@ export const LeadOut = ({
   if (about === dismissed) {
     return null;
   }
-  const name = agent?.name ?? L("ui.postgresAgents.theAgent");
+  const name =
+    reply.picked === "choosing"
+      ? L("ui.channelAnswers.chooser")
+      : (agent?.name ?? L("ui.postgresAgents.theAgent"));
   const why =
     reply.reason === "account-private"
       ? L("ui.channelAnswers.outPrivate", { name })
