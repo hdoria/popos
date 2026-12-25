@@ -9,7 +9,7 @@ import { isLang } from "../../shared/lang";
 import type { Lang } from "../../shared/lang";
 import { CODE_DIGITS, typedCode } from "../../shared/sign-in-email";
 import type { PendingEmail } from "../../shared/sign-in-email";
-import { SECOND_CLICK_MS } from "./device-keys";
+import { isSecondClick, SECOND_CLICK_MS } from "./device-keys";
 import { sameText } from "./email-secrets";
 import type { EmailSecrets } from "./email-secrets";
 
@@ -77,6 +77,27 @@ export async function spendCode(
 }
 
 export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
+
+// The address a code proved, under an id of its own and with its time from now,
+// by the clock as it is now. It keeps nothing of the code, and takes none: it has
+// no tries.
+export async function writeProof(
+  c: PoolClient,
+  { email, lang }: CodeRow,
+  p: { expiresAt: number; id: string; now: number }
+): Promise<void> {
+  await c.query(
+    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at)
+     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5)`,
+    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt]
+  );
+}
+
+// Whether the code this request was used with, sent again, still opens.
+export const takesCodeAgain = (row: CodeRow, now: number): boolean =>
+  isSpent(row) &&
+  row.attempts < MOST_TRIES &&
+  isSecondClick(Number(row.proven_at), now);
 
 // One try less. The last one takes the code with it.
 export async function missedCode(c: PoolClient, row: CodeRow): Promise<Wrong> {

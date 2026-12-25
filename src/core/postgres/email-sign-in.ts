@@ -26,7 +26,9 @@ import {
   missedCode,
   pendingOf,
   spendCode,
+  takesCodeAgain,
   writeCode,
+  writeProof,
 } from "./email-codes";
 import type { CodeRow, Wrong } from "./email-codes";
 import { signInLimited } from "./email-limits";
@@ -244,18 +246,19 @@ export class EmailSignIn {
   }
 
   // What this browser is waiting for, to show the right step again. Opened again
-  // before the answer to its code came, it asks for the code as it did: the same
-  // one still opens, and no secret does without it.
+  // before the answer to its code came, it asks for the code as it did while the
+  // same one still opens: no secret does without it. After the name was said there
+  // is nothing left to ask for.
   async flow(flow: unknown, now = Date.now()): Promise<Flow | undefined> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
-      return (
-        row && {
-          ...pendingOf(row),
-          lang: langIn(row.lang),
-          proven: row.proven_at !== null && !isSpent(row),
-        }
-      );
+      return row && (!isSpent(row) || takesCodeAgain(row, now))
+        ? {
+            ...pendingOf(row),
+            lang: langIn(row.lang),
+            proven: row.proven_at !== null && !isSpent(row),
+          }
+        : undefined;
     });
   }
 
@@ -304,20 +307,12 @@ export class EmailSignIn {
         return { key, status: "in" };
       }
       if (await mayJoin(c, row.email, now)) {
-        // The proof is a row of its own, with its time from now by the clock as
-        // it is now. The request stays for a second click, as any that was used.
-        await c.query(
-          `INSERT INTO email_codes (id, purpose, email, code_hash, lang, created_at, expires_at, proven_at)
-           VALUES ($1, 'sign-in', $2, $3, $4, $5, $6, $5)`,
-          [
-            hashSecret(proof),
-            row.email,
-            row.code_hash,
-            row.lang,
-            now,
-            now + JOIN_MS,
-          ]
-        );
+        // The request stays for a second click, as any that was used.
+        await writeProof(c, row, {
+          expiresAt: now + JOIN_MS,
+          id: hashSecret(proof),
+          now,
+        });
         await spendCode(c, row.id, now);
         return { flow: proof, status: "join" };
       }

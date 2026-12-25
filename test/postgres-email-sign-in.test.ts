@@ -608,11 +608,13 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           { code_hash: "", stays: String(AGAIN), waiting: 0 },
         ]);
         // The page opened again asks for the code, as before it was sent, and says
-        // nothing more, even with an invite left for the address.
+        // nothing more, even with an invite left for the address. Another code may
+        // be asked for at once.
         await besides(email);
         await expect(signIn.flow(flow)).resolves.toMatchObject({
           email,
           proven: false,
+          resendAt: 0,
         });
         await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
         // Asking for another code ends it.
@@ -833,7 +835,8 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         await expect(
           sayNow(proof, `Pessoa Ficticia ${count}`)
         ).resolves.toMatchObject({ person: { role: "member" } });
-        // In by now: the code of before leads nowhere.
+        // In by now: the page starts over, and the code of before leads nowhere.
+        await expect(signIn.flow(proof)).resolves.toBeUndefined();
         await expect(signIn.use(flow, code, "x")).resolves.toStrictEqual({
           status: "gone",
         });
@@ -857,6 +860,13 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           const first = await signIn.use(flow, code, "x", at);
           expect(first).toMatchObject({ status: "join" });
+          // The page opened again asks for the code only while it still opens.
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const page = await signIn.flow(flow, now);
+          expect({ asks: page?.proven === false, at: now - at }).toStrictEqual({
+            asks: status === "join",
+            at: now - at,
+          });
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           const second = await signIn.use(flow, code, "x", now);
           expect({ at: now - at, second }).toStrictEqual({
@@ -894,6 +904,15 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         const used = await signIn.use(flow, code, "x");
         const proof = used.status === "join" ? used.flow : undefined;
         const { shown } = await signIn.invite(proof);
+        // Nothing of the code is left in either row.
+        const { rows } = await pool.query(
+          "SELECT code_hash FROM email_codes WHERE email = $1 ORDER BY 1",
+          [email]
+        );
+        expect(rows).toStrictEqual([
+          { code_hash: "" },
+          { code_hash: "proved" },
+        ]);
         // The first secret, within the ten seconds: a page that asks for the code.
         await expect(signIn.flow(flow)).resolves.toMatchObject({
           email,
