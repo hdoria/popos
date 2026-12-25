@@ -20,7 +20,7 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 
 - **Ao assumir**, o que o agente fazia para na hora, mesmo numa página travada, e o que esperava aprovação é cancelado. Até a pessoa clicar, digitar ou rolar, a página onde o agente mexeu continua sem enviar nada. Muitas páginas tentam de novo quando um envio falha, e quem assume para impedir uma compra não pode causá-la.
 - **Com a pessoa no controle**, o agente não lê nem age, e nada do que ela envia é retido.
-- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
+- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela, talvez já na página vazia. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
 
 ## Como o servidor reconhece um envio
 
@@ -42,7 +42,7 @@ No máximo dez esperam ao mesmo tempo. O que passar disso é descartado.
 
 O que a página envia antes de o agente mexer nela é o que ela envia a qualquer visitante. Amazon e Booking, por exemplo, só abrem depois de uma verificação enviada por `POST`. Um _worker_ ou um quadro de outro site não diz de que página veio, e por isso o envio dele nesse momento é descartado.
 
-Só páginas de site contam como novas: uma aba vazia aberta por um clique continua sendo obra desse clique. Uma janela que a página abriu e ainda alcança conta junto com ela, porque uma pode enviar pela outra. É assim que muitos pagamentos funcionam. Abrir um endereço novo fecha as outras abas do agente.
+Só páginas de site contam como novas: uma aba vazia aberta por um clique continua sendo obra desse clique. Uma janela que a página abriu e ainda alcança conta junto com ela, porque uma pode enviar pela outra. É assim que muitos pagamentos funcionam. Abrir um endereço novo fecha as outras abas do agente e apaga o histórico da que fica: a página anterior não volta com “voltar”.
 
 Rolar a página não conta como mexer nela. Listas longas buscam mais itens por `POST` ao rolar, e uma página que quisesse abusar disso já poderia enviar ao abrir.
 

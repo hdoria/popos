@@ -4,10 +4,12 @@
 const MASK = "••••";
 // Shorter than this, hiding it would eat the rest of the page.
 const LEAST = 4;
+// The same of one with letters an address writes in three, such as %21.
+const LEAST_READ = 3;
 
 // How much of a page's words is taken in, before what was typed is hidden in
 // them. Cut there, one may be left in half at the end: `mask` is told so.
-export const CUT = { text: 20_000, url: 4000, words: 1000 } as const;
+export const CUT = { text: 20_000, url: 4000, words: 500 } as const;
 
 // Every way to read the same words: whether %21 is a letter, and %2521 too, and
 // whether + is a space. One alone would miss a word that has a % or a + of its
@@ -20,7 +22,6 @@ interface Reading {
 const AS_WRITTEN: Reading = { address: "no", spaces: false };
 const READINGS: readonly Reading[] = [
   AS_WRITTEN,
-  { address: "no", spaces: true },
   { address: "once", spaces: false },
   { address: "once", spaces: true },
   { address: "again", spaces: false },
@@ -34,6 +35,10 @@ interface Read {
   words: string;
 }
 
+// The most an address takes to write one letter, even twice over.
+const MOST_WRITTEN = 24;
+// A + of its own, or as an address writes it.
+const PLUS = /\+|2b/iu;
 const HEX = /^[\da-f]{2}$/iu;
 const SPACE = /^\s$/u;
 // How older pages write the letters with an accent, in one byte.
@@ -131,7 +136,7 @@ function read(words: string, { address, spaces }: Reading): Read {
       // An accent goes with its letter, and many spaces are shown as one.
       to[to.length - 1] = next;
     } else {
-      // One for each place `indexOf` counts.
+      // One for each place a string counts.
       for (const unit of shown.split("")) {
         letters.push(unit);
         from.push(at);
@@ -143,18 +148,81 @@ function read(words: string, { address, spaces }: Reading): Read {
   return { from, to, words: letters.join("") };
 }
 
-// How much of the end of `words` is the beginning of the secret.
-function begun(words: string, secret: string): number {
-  let most = Math.min(words.length, secret.length);
-  while (most > 0 && !words.endsWith(secret.slice(0, most))) {
-    most -= 1;
+interface Place {
+  from: number;
+  to: number;
+}
+
+interface Secret {
+  // For each of its letters, how much of its beginning ends there again.
+  falls: Int32Array;
+  words: string;
+}
+
+// How much of the beginning of the secret ends in this letter, when `known` of
+// it came right before.
+function grown(
+  { falls, words }: Secret,
+  known: number,
+  letter: string
+): number {
+  let length = known;
+  while (length > 0 && words[length] !== letter) {
+    length = falls[length - 1] ?? 0;
   }
-  return most;
+  return words[length] === letter ? length + 1 : 0;
+}
+
+function secretOf(words: string): Secret {
+  const secret = { falls: new Int32Array(words.length), words };
+  for (let at = 1; at < words.length; at += 1) {
+    secret.falls[at] = grown(
+      secret,
+      secret.falls[at - 1] ?? 0,
+      words[at] ?? ""
+    );
+  }
+  return secret;
+}
+
+// Where the secret is in what was read. Each letter is looked at once, whatever
+// the words and the secret: a page can choose both (Knuth, Morris and Pratt).
+function placesOf(
+  secret: Secret,
+  { from, to, words }: Read,
+  // Where the words were cut, which may be in the middle of the secret.
+  end?: number
+): Place[] {
+  const places: Place[] = [];
+  const add = (place: Place): void => {
+    const last = places.at(-1);
+    if (last && place.from <= last.to) {
+      last.to = place.to;
+    } else {
+      places.push(place);
+    }
+  };
+  let known = 0;
+  for (let at = 0; at <= words.length; at += 1) {
+    const start = from[at] ?? end ?? 0;
+    // From here on it is the end, or a letter an address writes, maybe in half.
+    if (end !== undefined && known > 0 && end - start < MOST_WRITTEN) {
+      add({ from: from[at - known] ?? 0, to: end });
+    }
+    known = grown(secret, known, words[at] ?? "");
+    if (known === secret.words.length) {
+      add({ from: from[at + 1 - known] ?? 0, to: to[at] ?? 0 });
+      known = secret.falls[known - 1] ?? 0;
+    }
+  }
+  return places;
 }
 
 export class TypedSecrets {
   // As each reading has them.
-  readonly #kept = new Map(READINGS.map((way) => [way, new Set<string>()]));
+  readonly #kept = new Map(
+    READINGS.map((way) => [way, new Map<string, Secret>()])
+  );
   // What is being typed now, and what the field shows of it.
   #run = "";
   #shown = "";
@@ -173,17 +241,8 @@ export class TypedSecrets {
 
   // They went on to something else.
   done(): void {
-    for (const secret of [this.#run.trim(), this.#shown.trim()]) {
-      if (secret.length >= LEAST) {
-        for (const [way, kept] of this.#kept) {
-          const { words } = read(secret, way);
-          // Read so, %20%20 would be every space of the page.
-          if (words.trim().length >= (way === AS_WRITTEN ? 1 : LEAST)) {
-            kept.add(words);
-          }
-        }
-      }
-    }
+    this.#keep(this.#run.trim());
+    this.#keep(this.#shown.trim());
     this.#run = "";
     this.#shown = "";
   }
@@ -200,15 +259,30 @@ export class TypedSecrets {
     return masked + words.slice(at);
   }
 
+  #keep(secret: string): void {
+    const letters = secret.normalize("NFC").replaceAll(/\s+/gu, " ");
+    if (letters.length < LEAST) {
+      return;
+    }
+    for (const [way, kept] of this.#kept) {
+      const { words } = read(secret, way);
+      // Read as an address, %20%20 would be every space of the page.
+      const least = way === AS_WRITTEN ? 1 : LEAST_READ;
+      if (words.trim().length >= least && !kept.has(words)) {
+        kept.set(words, secretOf(words));
+      }
+    }
+  }
+
   // Where they are, in order, with those that touch together as one.
-  #found(words: string, cut: boolean): { from: number; to: number }[] {
-    const places: { from: number; to: number }[] = [];
+  #found(words: string, cut: boolean): Place[] {
+    const places: Place[] = [];
     // With no % and no + in them, every reading is the first.
     const pages = new Map<string, Read>();
     const readAs = ({ address, spaces }: Reading): Read => {
       const way: Reading = {
         address: words.includes("%") ? address : "no",
-        spaces: spaces && words.includes("+"),
+        spaces: spaces && PLUS.test(words),
       };
       const key = `${way.address} ${way.spaces}`;
       const page = pages.get(key) ?? read(words, way);
@@ -216,28 +290,13 @@ export class TypedSecrets {
       return page;
     };
     for (const [way, kept] of this.#kept) {
-      if (kept.size > 0) {
-        const page = readAs(way);
-        const add = (at: number, length: number): void => {
-          places.push({
-            from: page.from[at] ?? 0,
-            to: page.to[at + length - 1] ?? words.length,
-          });
-        };
-        for (const secret of kept) {
-          let at = page.words.indexOf(secret);
-          while (at !== -1) {
-            add(at, secret.length);
-            at = page.words.indexOf(secret, at + 1);
-          }
-          const half = cut ? begun(page.words, secret) : 0;
-          if (half > 0) {
-            add(page.words.length - half, half);
-          }
-        }
+      for (const secret of kept.values()) {
+        places.push(
+          ...placesOf(secret, readAs(way), cut ? words.length : undefined)
+        );
       }
     }
-    const joined: { from: number; to: number }[] = [];
+    const joined: Place[] = [];
     for (const place of places.toSorted((a, b) => a.from - b.from)) {
       const last = joined.at(-1);
       if (last && place.from <= last.to) {

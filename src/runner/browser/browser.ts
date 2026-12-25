@@ -152,6 +152,30 @@ async function back(tab: Tab): Promise<void> {
   }
 }
 
+// Goes to an empty page. A page that is busy with itself, even only once it is
+// told to leave, never does.
+async function left(tab: Tab): Promise<boolean> {
+  const until = Date.now() + LEAVE_MS;
+  try {
+    await tab.call("Page.navigate", { url: BLANK }, LEAVE_MS);
+    // oxlint-disable-next-line no-await-in-loop -- until it left the page
+    while ((await tab.address()) !== BLANK) {
+      if (Date.now() > until) {
+        return false;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await wait(STEP_MS);
+    }
+    await tab.run("0", FOCUS_MS);
+    return true;
+  } catch (error) {
+    if (isTurn(error)) {
+      throw error;
+    }
+    return false;
+  }
+}
+
 async function read(tab: Tab): Promise<Record<string, unknown>> {
   try {
     return record(await tab.run(LOOK, LOOK_MS));
@@ -533,10 +557,8 @@ export class Browser {
       if (!onSites(address.href, this.#sites)) {
         throw new RefusalError("site");
       }
-      // Nothing of where it was stays behind.
-      const fresh = await this.#answering(await this.#tab(over), over);
-      await this.#closeOthers(fresh);
-      await go(fresh, address.href);
+      const tab = await this.#empty(await this.#tab(over), over);
+      await go(tab, address.href);
       return;
     }
     const tab = await this.#tab(over);
@@ -647,20 +669,7 @@ export class Browser {
     this.#said = "";
     const before = await this.#tab(over);
     const url = await before.address();
-    const tab = await this.#answering(before, over);
-    await tab.call("Page.navigate", { url: BLANK });
-    const until = Date.now() + LEAVE_MS;
-    // oxlint-disable-next-line no-await-in-loop -- until it left the page
-    while ((await tab.address()) !== BLANK) {
-      if (Date.now() > until) {
-        throw new RefusalError("closed");
-      }
-      // oxlint-disable-next-line no-await-in-loop -- as above
-      await wait(STEP_MS);
-    }
-    await this.#closeOthers(tab);
-    // Before any page can use it: "back" would bring what the person had.
-    await forgetHistory(tab);
+    const tab = await this.#empty(before, over);
     if (over.aborted) {
       throw new RefusalError("turn");
     }
@@ -673,17 +682,22 @@ export class Browser {
           throw error;
         }
       }
-    } else if (url !== BLANK) {
+    } else if (!["", BLANK].includes(url)) {
       this.#gate.leftAt(url);
     }
   }
 
-  // This page, or an empty one in its place when it is busy with itself and
-  // would take no other address.
-  async #answering(tab: Tab, over: AbortSignal): Promise<Tab> {
-    if (!(await isStuck(tab.run("0", LEAVE_MS)))) {
-      return tab;
-    }
+  // An empty page, the only one, and nothing to go back to: "back" would bring
+  // what was there. What the site keeps for this tab stays, unless the page is
+  // busy with itself and another tab has to take its place.
+  async #empty(before: Tab, over: AbortSignal): Promise<Tab> {
+    const tab = (await left(before)) ? before : await this.#another(over);
+    await this.#closeOthers(tab);
+    await forgetHistory(tab);
+    return tab;
+  }
+
+  async #another(over: AbortSignal): Promise<Tab> {
     const { targetId } = await this.#chrome.call("Target.createTarget", {
       url: BLANK,
     });
@@ -692,12 +706,12 @@ export class Browser {
       // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
       await wait(STEP_MS);
     }
-    const fresh = this.#tabs.get(text(targetId));
-    if (!fresh) {
+    const tab = this.#tabs.get(text(targetId));
+    if (!tab) {
       throw new RefusalError("closed");
     }
-    await fresh.page.ready;
-    return fresh.until(over);
+    await tab.page.ready;
+    return tab.until(over);
   }
 
   async #closeTab(tab: Tab, busy: boolean): Promise<void> {

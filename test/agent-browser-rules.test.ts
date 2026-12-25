@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Browser } from "../src/runner/browser/browser.ts";
 import { Devtools } from "../src/runner/browser/devtools.ts";
+import { Screen } from "../src/runner/browser/screen.ts";
+import { Tab } from "../src/runner/browser/tab.ts";
 import { TypedSecrets } from "../src/runner/browser/typed-secrets.ts";
 import { record, text } from "../src/runner/browser/values.ts";
 import { WriteGate } from "../src/runner/browser/write-gate.ts";
@@ -126,7 +128,7 @@ describe("what a person is told of a request", () => {
     );
     expect(names).toHaveLength(20);
     // Cut further once what a person typed is hidden in them.
-    expect(Math.max(...names.map(({ length }) => length))).toBeLessThan(1001);
+    expect(Math.max(...names.map(({ length }) => length))).toBeLessThan(501);
   });
 });
 
@@ -185,6 +187,9 @@ describe("what a person typed into a password field", () => {
     { password: "a b+cdef", shown: "a b cdef" },
     { password: "%cafe1234", shown: "%25cafe1234" },
     { password: "abc 50%", shown: "abc%2050%25" },
+    { password: "correct horse", shown: "correct%2Bhorse" },
+    { password: "%AB1!", shown: "%25AB1!" },
+    { password: "%cc2x", shown: "%25cc2x" },
   ])("hides $password shown as $shown", ({ password, shown }) => {
     const secrets = new TypedSecrets();
     secrets.typed(password);
@@ -205,15 +210,42 @@ describe("what a person typed into a password field", () => {
     expect(secrets.mask(rest.shown)).toBe(hidden);
   });
 
-  it.each(["%20%20", "\u0301\u0301\u0301\u0301", "+ + +"])(
-    "leaves the spaces of a page after someone typed %j",
-    (password) => {
-      const secrets = new TypedSecrets();
-      secrets.typed(password);
-      secrets.done();
-      expect(secrets.mask("a  b c")).toBe("a  b c");
+  it.each([
+    "%20%20",
+    "\u0301\u0301\u0301\u0301",
+    "+ + +",
+    "a\u0301\u0301",
+    "e\u0301e\u0301",
+    "a    b",
+  ])("leaves a page readable after someone typed %j", (password) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(password);
+    secrets.done();
+    expect(secrets.mask("a  b free")).toBe("a  b free");
+  });
+
+  it("is hidden wherever an address was cut", () => {
+    const secrets = new TypedSecrets();
+    const password = "hunter2 & Zé9 $x#";
+    secrets.typed(password);
+    secrets.done();
+    const address = `?p=${encodeURIComponent(password).repeat(3)}`;
+    for (let end = 4; end < address.length; end += 1) {
+      expect(secrets.mask(address.slice(0, end), true)).toBe("?p=••••");
     }
-  );
+  });
+
+  // A page chooses what its own field shows, and so what is looked for.
+  it("takes no longer for a page that chose the words", () => {
+    const secrets = new TypedSecrets();
+    for (let typed = 0; typed < 20; typed += 1) {
+      secrets.shows(`${"a".repeat(3900 + typed)}%+`);
+      secrets.done();
+    }
+    const began = Date.now();
+    secrets.mask(`${"a".repeat(19_990)}${"%+".repeat(5)}`, true);
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
 
   it("is hidden where the words were cut in the middle of it", () => {
     const secrets = new TypedSecrets();
@@ -454,6 +486,34 @@ describe("what waits for a person", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("what whoever watches sees", () => {
+  it("is never a picture asked for before it was hidden", async () => {
+    const { chrome, from, to } = line();
+    const page = { ready: Promise.resolve() };
+    const tab = new Tab(chrome, { session: "S", target: "page" }, page);
+    const screen = new Screen({ height: 800, width: 1280 });
+    const answer = async (data: string): Promise<void> => {
+      await vi.waitFor(() => {
+        const asked = String(to.read()).split("\0").at(-2) ?? "";
+        expect(asked).toContain("Page.captureScreenshot");
+        const { id } = record(JSON.parse(asked));
+        from.write(`${JSON.stringify({ id, result: { data } })}\0`);
+      }, 5000);
+    };
+    const following = screen.follow(tab);
+    from.write('{"id":1,"result":{}}\0');
+    await following;
+    to.read();
+    const watching = screen.after(0, 5000);
+    screen.hide();
+    screen.show();
+    await answer(Buffer.from("the person's").toString("base64"));
+    await answer(Buffer.from("the agent's").toString("base64"));
+    const picture = await watching;
+    expect(String(picture?.jpeg)).toBe("the agent's");
   });
 });
 

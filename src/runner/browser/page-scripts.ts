@@ -101,7 +101,7 @@ export const FOCUSED = `(() => {
   if (!el || !('value' in el)) return { secret: !(el && el.isContentEditable), value: '' }
   const says = [el.autocomplete, el.name, el.id].join(' ')
   const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)
-  return { secret, value: secret ? String(el.value).slice(0, ${CUT.text}) : '' }
+  return { secret, value: secret ? String(el.value).slice(0, ${CUT.url}) : '' }
 })()`;
 
 export const SIZE = "({ width: innerWidth, height: innerHeight })";

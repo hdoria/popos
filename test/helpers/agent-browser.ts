@@ -122,6 +122,10 @@ const PAGES: Record<string, string> = {
   // Opens a page it can't reach, that is then busy with itself.
   "/loop-aside": button("window.open('/loops','_blank','noopener')"),
   "/loops": "<h1>Busy</h1><script>setTimeout(()=>{for(;;);},300)</script>",
+  "/loop-leaving":
+    "<h1>Busy</h1><script>addEventListener('pagehide',()=>{for(;;);})</script>",
+  // Opens a page that never comes.
+  "/never-aside": button("window.open('/never')"),
   // Words of a size nobody reads, in one piece.
   "/long":
     "<title>Long</title><p></p><script>document.querySelector('p').textContent='word '.repeat(4e6)</script>",

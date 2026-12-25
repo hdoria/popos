@@ -315,7 +315,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     const link = await clickIt(before);
     expect(link).toMatchObject({ away: "localhost", url: before.url });
     const moved = await open("/gone");
-    expect(moved).toMatchObject({ away: "localhost", url: before.url });
+    expect(moved).toMatchObject({ away: "localhost", url: "about:blank" });
   });
 
   it.each([
@@ -481,6 +481,20 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     const again = await open("/");
     expect(again.title).toBe("Home");
   }, 120_000);
+
+  it.each([
+    { after: "/loop-leaving", page: "/loop-leaving" },
+    { after: "", page: "/never-aside" },
+  ])("goes on when $page is not left like others", async ({ after, page }) => {
+    await open(page);
+    await take();
+    await press("tab", "enter");
+    await wait(500);
+    const view = await handBack();
+    expect(view.url).toBe(after === "" ? "about:blank" : site.url(after));
+    const home = await open("/");
+    expect(home.title).toBe("Home");
+  });
 
   it("reads a page of any size without stopping for it", async () => {
     const page = await open("/long");
