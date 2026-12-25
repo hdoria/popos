@@ -30,6 +30,7 @@ import { agentsPaused } from "./agent-pause";
 import { activeAgent, presentPerson } from "./agents";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
+import { OneEachError } from "./one-each-error";
 import { CODE, Computer } from "./open-computer";
 import type { Permit } from "./open-computer";
 import { SaidRefusal } from "./said-refusal";
@@ -129,6 +130,8 @@ const newRunnerKey = (): string =>
 export class PostgresComputers {
   private readonly o: ComputersOptions;
   private readonly pool: Pool;
+  // What each person has open. It may have ended since.
+  private readonly theirs = new Map<string, Computer | "opening">();
 
   constructor(pool: Pool, o: ComputersOptions) {
     this.pool = pool;
@@ -338,11 +341,32 @@ export class PostgresComputers {
       : [];
   }
 
-  // On whichever runner has room. Whoever opens it closes it, and signal does
-  // too. permit: what else has to hold at each step.
+  // One at a time for each person, so that no one takes them all with a few
+  // answers. Whoever opens it closes it, and signal does too. permit: what else
+  // has to hold at each step.
   async open(
     who: ComputerUser,
     o: { permit?: Permit; signal?: AbortSignal } = {}
+  ): Promise<Computer> {
+    const theirs = this.theirs.get(who.personId);
+    if (theirs === "opening" || theirs?.isOpen === true) {
+      throw new OneEachError();
+    }
+    this.theirs.set(who.personId, "opening");
+    try {
+      const computer = await this.openAnywhere(who, o);
+      this.theirs.set(who.personId, computer);
+      return computer;
+    } catch (error) {
+      this.theirs.delete(who.personId);
+      throw error;
+    }
+  }
+
+  // On whichever runner has room.
+  private async openAnywhere(
+    who: ComputerUser,
+    o: { permit?: Permit; signal?: AbortSignal }
   ): Promise<Computer> {
     const { runners } = this.o;
     let last = new JobError(runners.without(CODE));

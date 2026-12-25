@@ -313,14 +313,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const other = await agent(false);
       // Its link opened it to check it.
       const before = boxes[0]?.opened.length;
-      const refused = await Promise.all(
-        [
-          { agentId, personId: member },
-          { agentId: other, personId },
-          { agentId, personId: "nobody" },
-          { agentId: "nobody", personId },
-        ].map(async (who) => await outcome(computers.open(who)))
-      );
+      const refused: string[] = [];
+      for (const who of [
+        { agentId, personId: member },
+        { agentId: other, personId },
+        { agentId, personId: "nobody" },
+        { agentId: "nobody", personId },
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one at a time for each person
+        refused.push(await outcome(computers.open(who)));
+      }
       expect(refused).toStrictEqual([
         "not-allowed",
         "not-allowed",
@@ -477,8 +479,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       expect(broken.env).toBeUndefined();
       expect(sound.env).toBeDefined();
-      await expect(outcome(computers.open(who))).resolves.not.toBe("ok");
+      const other = await holder();
+      await expect(
+        outcome(computers.open({ agentId, personId: other.person }))
+      ).resolves.not.toBe("ok");
       open.close();
+    }, 60_000);
+
+    it("opens one at a time for each person, even when asked at once", async () => {
+      await connected("Main", [new FakeBox("1"), new FakeBox("2")]);
+      const agentId = await agent(true);
+      const { person } = await holder();
+      const mine = { agentId, personId: owner };
+      const [first, second] = await Promise.allSettled([
+        computers.open(mine),
+        computers.open(mine),
+      ]);
+      expect(second).toMatchObject({
+        reason: { name: "OneEachError" },
+        status: "rejected",
+      });
+      if (first.status === "rejected") {
+        throw new Error("The first one opens");
+      }
+      const theirs = await computers.open({ agentId, personId: person });
+      first.value.close();
+      const again = await computers.open(mine);
+      again.close();
+      theirs.close();
     }, 60_000);
 
     it("refuses what the computer would not take, and goes on", async () => {

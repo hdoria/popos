@@ -65,6 +65,10 @@ export class Computer {
     );
   }
 
+  get isOpen(): boolean {
+    return this.line.holds(this.env);
+  }
+
   async start(lifeMs: number): Promise<void> {
     await this.step({ env: this.env, lifeMs, op: "open" }, { ms: OPEN_MS });
   }

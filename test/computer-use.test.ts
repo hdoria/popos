@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ComputerUse } from "../src/core/postgres/computer-use";
 import type { ComputerFile } from "../src/core/postgres/computer-use";
+import { OneEachError } from "../src/core/postgres/one-each-error";
 import type { Computer } from "../src/core/postgres/open-computer";
 import type { Ran } from "../src/runner/protocol.ts";
 import { JobError } from "../src/runner/wire.ts";
@@ -49,6 +50,16 @@ const setup = (left = () => 60_000) => {
 const time = () => 30_000;
 
 describe("the computer of an answer", () => {
+  it("says that another answer of the same person has it", async () => {
+    const { open, use } = setup();
+    open.mockRejectedValueOnce(new OneEachError());
+    const said = told(await use.run("one", time));
+    expect(said.error).toBe("computer_busy");
+    expect(said.fix).toContain("Each person has one at a time");
+    // The next one asks again.
+    expect(told(await use.run("two", time))).toMatchObject({ stdout: "42" });
+  });
+
   it("opens with the first script, with the files, and is the same for the next", async () => {
     const { close, open, put, run, use } = setup();
     expect(use.used).toBeFalsy();
