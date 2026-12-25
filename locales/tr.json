@@ -2966,6 +2966,7 @@
   "ui.docs.docAccess.everything": "Her şey",
   "ui.docs.docAccess.gotIt": "Anladım",
   "ui.docs.docAccess.ifTheOneAboveChangesThis": "Yukarıdaki değişirse bu da değişir.",
+  "ui.docs.docAccess.inTest": "Test aşamasında: yayınlanana kadar tüm ajanlara açık olanı okuyamaz.",
   "ui.docs.docAccess.itWillFollowTheFolderAbove": "Yukarıdaki klasörü izler. ",
   "ui.docs.docAccess.nameAndNamescountMore": "{name} ve {namesCount, plural, =1 {{names}} other {{namesCount} kişi daha}}",
   "ui.docs.docAccess.nameYou": "{name} (sen)",
