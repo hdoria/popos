@@ -460,6 +460,13 @@
   font-size: 13px;
   font-weight: 600;
 }
+.destinations {
+  display: grid;
+  gap: 12px;
+}
+.destinations > * {
+  margin: 0;
+}
 .connection__agent select {
   flex: none;
   max-width: 60%;

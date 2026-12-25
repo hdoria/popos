@@ -1,12 +1,15 @@
 // Signing in with the company's account (docs/adr/0014): the provider the owner
 // connects, the accounts people link to themselves and who each one lets in.
 //
-// An account opens only the person who linked it, already signed in here. The
-// provider's word for an email never links or finds anyone: some let people
-// write any address in their profile.
+// An account opens only the person who linked it, already signed in here, or who
+// came in with it by an invite (company-invites.ts). The provider's word for an
+// email never links or finds anyone who is here: some let people write any
+// address in their profile.
 //
 // What a browser carries on its way there and back is sealed by this server and
 // kept nowhere, so a stranger who starts a thousand visits fills no table.
+import { randomBytes } from "node:crypto";
+
 import type { Pool, PoolClient } from "pg";
 
 import { COMPANY_LIMITS } from "../../shared/company-sign-in";
@@ -15,11 +18,13 @@ import type {
   MyCompanyAccount,
 } from "../../shared/company-sign-in";
 import { L } from "../../shared/lang";
+import type { Lang } from "../../shared/lang";
+import type { InviteInfo } from "../../shared/types";
 import { oidcProblem, sentBack } from "../oidc/problem";
 import type { OidcProblem } from "../oidc/problem";
 import { typedIssuer } from "../oidc/provider";
 import type { CompanyClient, Departure, OidcProviders } from "../oidc/provider";
-import { newKey } from "../people-rules";
+import { hashSecret, newKey } from "../people-rules";
 import { INTERNAL_ENV } from "../remote-mcp/reach";
 import {
   actorOf,
@@ -29,8 +34,11 @@ import {
   shareAdministration,
 } from "./administration";
 import { forgetCompanyAccount } from "./company-accounts";
+import { inviteFor } from "./company-invites";
+import type { Newcomer, NoInvite } from "./company-invites";
 import { keepKey } from "./device-keys";
 import type { MyDevice } from "./my-email";
+import type { PostgresPeople } from "./people";
 import { openSince } from "./person-suspension";
 import { Refusal } from "./refusal";
 import type { Sealer } from "./sealing";
@@ -40,7 +48,10 @@ import { transaction } from "./transaction";
 const TICKET_MS = 2 * 60_000;
 // How long they may take there, and to say yes back here.
 const VISIT_MS = 10 * 60_000;
+// Once back, how long someone new has to say their name, as with a code by email.
+export const JOIN_MS = 30 * 60_000;
 const LONGEST_SEALED = 6000;
+const LONGEST_CODE = 200;
 
 interface Row {
   client_id: string;
@@ -49,12 +60,14 @@ interface Row {
   sealed: string | null;
 }
 
-// A browser on its way to the provider and back. `link`: to link the account
-// that comes back to the person signed in on that device, not to sign in.
+// A browser on its way to the provider and back. `invite`: they left from its
+// link, to accept it. `link`: to link the account that comes back to the person
+// signed in on that device, not to sign in.
 interface Visit {
   at: number;
   clientId: string;
   departure: Departure;
+  invite?: string;
   issuer: string;
   link?: MyDevice;
 }
@@ -67,6 +80,15 @@ interface Proof {
   subject: string;
 }
 
+// The same for someone new, who left for the provider at `at`.
+type Arrival = Newcomer & Proof & { at: number };
+
+// Why someone leaves for the provider, when it isn't only to sign in.
+export type Leaving =
+  | { invite: string }
+  | { me: MyDevice; ticket: unknown }
+  | undefined;
+
 export type Left =
   | { status: "failed"; problem: OidcProblem }
   | { status: "go"; url: string; visit: string }
@@ -74,12 +96,43 @@ export type Left =
   | { status: "off" | "stale" };
 
 // `elsewhere`: the person who started linking isn't the one signed in now.
-// `stranger`: nobody here linked that account, or they may not come in now.
+// `gone` and `uninvited`: the invite they left from lets no one in, or not that
+// account. `stranger`: nobody here linked that account, or they may not come in
+// now, and no invite waits for it.
 export type CameBack =
   | { account?: string; proof: string; status: "confirm" }
   | { key: string; status: "in" }
   | { problem: OidcProblem; status: "failed" }
-  | { status: "denied" | "elsewhere" | "stale" | "stranger" };
+  | {
+      status:
+        | "denied"
+        | "elsewhere"
+        | "gone"
+        | "stale"
+        | "stranger"
+        | "uninvited";
+    }
+  | Welcomed;
+
+// Someone new, with an invite for them: what its page shows, and what their
+// browser brings with their name. `secret` goes in a cookie and `proof` in the
+// page, and neither is good without the other.
+export interface Welcomed {
+  account?: string;
+  info: InviteInfo;
+  name?: string;
+  proof: string;
+  secret: string;
+  status: "join";
+}
+
+export type Joined =
+  // Something about the name, which can be typed again.
+  | { account?: string; error: string; info: InviteInfo; status: "again" }
+  | { key: string; status: "in" }
+  | { status: "gone" | "stale" | "uninvited" };
+
+type Entered = { key: string; status: "in" } | { status: "stranger" };
 
 export type Linked =
   | { account?: string; status: "linked" }
@@ -126,13 +179,37 @@ const stillThere = (
   then: { clientId: string; issuer: string }
 ): row is Row => row?.issuer === then.issuer && row.client_id === then.clientId;
 
+const named = (account: string | undefined): { account?: string } =>
+  account === undefined ? {} : { account };
+
 async function ownerOf(c: PoolClient, actorId: string): Promise<string> {
   const actor = await actorOf(c, actorId);
   return actor.role === "owner" ? actor.id : refuse("owner-only");
 }
 
+// From now on this account opens this person's. The caller holds the
+// administration lock and knows it is nobody else's.
+async function keepCompanyAccount(
+  c: PoolClient,
+  personId: string,
+  p: { account?: string; issuer: string; now: number; subject: string }
+): Promise<void> {
+  await c.query(
+    `INSERT INTO company_accounts (person_id, issuer, subject, account, linked_at) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (person_id) DO UPDATE SET issuer = $2, subject = $3, account = $4, linked_at = $5`,
+    [personId, p.issuer, p.subject, p.account ?? null, p.now]
+  );
+  await audit(c, {
+    actor: personId,
+    at: p.now,
+    kind: "person.company_linked",
+    target: personId,
+  });
+}
+
 export class PostgresCompanySignIn {
   private readonly callback: string;
+  private readonly people: PostgresPeople;
   private readonly pool: Pool;
   private readonly providers: OidcProviders;
   private readonly sealer: Sealer;
@@ -140,9 +217,15 @@ export class PostgresCompanySignIn {
   // `callback`: the one address the provider sends people back to.
   constructor(
     pool: Pool,
-    o: { callback: string; providers: OidcProviders; sealer: Sealer }
+    o: {
+      callback: string;
+      people: PostgresPeople;
+      providers: OidcProviders;
+      sealer: Sealer;
+    }
   ) {
     this.callback = o.callback;
+    this.people = o.people;
     this.pool = pool;
     this.providers = o.providers;
     this.sealer = o.sealer;
@@ -308,11 +391,10 @@ export class PostgresCompanySignIn {
   // ---------- there and back ----------
 
   // Where the provider's page is for this browser, and what the browser keeps
-  // until it is back.
-  async leave(
-    link: { me: MyDevice; ticket: unknown } | undefined,
-    now = Date.now()
-  ): Promise<Left> {
+  // until it is back. An invite is not looked at yet: whoever makes codes up
+  // learns nothing here, and has to come back as someone first.
+  async leave(why: Leaving, now = Date.now()): Promise<Left> {
+    const link = why && "ticket" in why ? why : undefined;
     if (
       link &&
       !this.read(["ticket", link.me.personId, link.me.device], link.ticket, now)
@@ -335,6 +417,9 @@ export class PostgresCompanySignIn {
         departure,
         issuer: client.issuer,
         ...(link ? { link: link.me } : {}),
+        ...(why && "invite" in why
+          ? { invite: hashSecret(why.invite.slice(0, LONGEST_CODE)) }
+          : {}),
       };
       return {
         status: "go",
@@ -376,7 +461,7 @@ export class PostgresCompanySignIn {
         : { problem, status: "failed" };
     }
     try {
-      const { account, subject } = await this.providers.whoCame(
+      const { account, email, name, subject } = await this.providers.whoCame(
         this.clientOf(row),
         {
           code: o.said.code,
@@ -389,19 +474,34 @@ export class PostgresCompanySignIn {
         clientId: visit.clientId,
         issuer: visit.issuer,
         subject,
-        ...(account === undefined ? {} : { account }),
+        ...named(account),
       };
-      return visit.link
-        ? {
-            proof: this.keep(
-              ["proof", visit.link.personId, visit.link.device],
-              proof,
-              now + VISIT_MS
-            ),
-            status: "confirm",
-            ...(account === undefined ? {} : { account }),
-          }
-        : await this.enter(proof, { at: visit.at, label: o.label, now });
+      if (visit.link) {
+        return {
+          proof: this.keep(
+            ["proof", visit.link.personId, visit.link.device],
+            proof,
+            now + VISIT_MS
+          ),
+          status: "confirm",
+          ...named(account),
+        };
+      }
+      const came = await this.enter(proof, {
+        at: visit.at,
+        label: o.label,
+        now,
+      });
+      if (came.status === "in") {
+        return came;
+      }
+      const arrival: Arrival = {
+        ...proof,
+        at: visit.at,
+        ...(email === undefined ? {} : { email }),
+        ...(visit.invite === undefined ? {} : { invite: visit.invite }),
+      };
+      return await this.welcome(arrival, name, now);
     } catch (error) {
       return PostgresCompanySignIn.failed(error);
     }
@@ -435,20 +535,103 @@ export class PostgresCompanySignIn {
       if (holder && holder.person_id !== actor.id) {
         return { status: "taken" };
       }
-      await c.query(
-        `INSERT INTO company_accounts (person_id, issuer, subject, account, linked_at) VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (person_id) DO UPDATE SET issuer = $2, subject = $3, account = $4, linked_at = $5`,
-        [actor.id, proof.issuer, proof.subject, proof.account ?? null, now]
-      );
-      await audit(c, {
-        actor: actor.id,
-        at: now,
-        kind: "person.company_linked",
-        target: actor.id,
-      });
+      await keepCompanyAccount(c, actor.id, { ...proof, now });
+      return { status: "linked", ...named(proof.account) };
+    });
+  }
+
+  // Someone new said their name, on the browser that came back from the
+  // provider: they come in by the invite, as by its link or a code by email, and
+  // their account there is linked in the same transaction. Everything the page
+  // was shown for is looked at again: it may have been open for half an hour.
+  async join(
+    p: {
+      about?: string | undefined;
+      label: string;
+      lang: Lang;
+      name: string;
+      proof: unknown;
+      secret: string | undefined;
+    },
+    now = Date.now()
+  ): Promise<Joined> {
+    const arrival =
+      p.secret === undefined
+        ? undefined
+        : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sealed by welcome() below, as an Arrival
+          (this.read(["join", p.secret], p.proof, now) as Arrival | undefined);
+    if (!arrival) {
+      return { status: "stale" };
+    }
+    const seen: { info: InviteInfo; refused?: NoInvite | "stale" } = {
+      info: {},
+    };
+    const joined = await this.people.accept(
+      async (c) => {
+        const invite = stillThere(await connected(c), arrival)
+          ? await inviteFor(c, arrival, now, true)
+          : "stale";
+        if (typeof invite === "string") {
+          seen.refused = invite;
+          return null;
+        }
+        seen.info = await this.people.infoOf(c, invite);
+        return {
+          came: async (personId) => {
+            await keepCompanyAccount(c, personId, { ...arrival, now });
+          },
+          invite,
+          // The address whoever invited wrote and the provider vouched for is
+          // theirs, as after a code sent to it: no other invite for it stays
+          // open, and none brings them back once they are suspended or removed.
+          ...(invite.email === null ? {} : { email: invite.email }),
+        };
+      },
+      p.name,
+      now,
+      { about: p.about, label: p.label, lang: p.lang }
+    );
+    if ("key" in joined) {
+      return { key: joined.key, status: "in" };
+    }
+    if (seen.refused === undefined) {
       return {
-        status: "linked",
-        ...(proof.account === undefined ? {} : { account: proof.account }),
+        error: joined.error,
+        info: seen.info,
+        status: "again",
+        ...named(arrival.account),
+      };
+    }
+    // This same account may have come in already, in another tab or on a second
+    // click.
+    const { at } = arrival;
+    const came = await this.enter(arrival, { at, label: p.label, now });
+    return came.status === "in" ? came : { status: seen.refused };
+  }
+
+  // Nobody the account opens for: whether an invite does, for the person to say
+  // their name and accept it. Nothing is written until they do.
+  private async welcome(
+    arrival: Arrival,
+    name: string | undefined,
+    now: number
+  ): Promise<CameBack> {
+    return await transaction<CameBack>(this.pool, async (c) => {
+      const invite = await inviteFor(c, arrival, now);
+      if (typeof invite === "string") {
+        if (arrival.invite === undefined) {
+          return { status: "stranger" };
+        }
+        return { status: invite };
+      }
+      const secret = randomBytes(32).toString("base64url");
+      return {
+        info: await this.people.infoOf(c, invite),
+        proof: this.keep(["join", secret], arrival, now + JOIN_MS),
+        secret,
+        status: "join",
+        ...named(arrival.account),
+        ...(name === undefined ? {} : { name }),
       };
     });
   }
@@ -460,8 +643,8 @@ export class PostgresCompanySignIn {
   private async enter(
     proof: Proof,
     o: { at: number; label: string; now: number }
-  ): Promise<CameBack> {
-    return await transaction<CameBack>(this.pool, async (c) => {
+  ): Promise<Entered> {
+    return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
       const { rows } = await c.query<{ id: string }>(
         `SELECT p.id FROM company_accounts a

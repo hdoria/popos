@@ -67,6 +67,7 @@ import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { openEventStream } from './event-stream'
 import { serveAgentDrafts } from './postgres-agent-drafts'
+import { serveAgentTransfer } from './postgres-agent-transfer'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
@@ -151,6 +152,8 @@ export class PostgresChatPages {
   // Devices their person disconnected while this server ran (closeDevice), the same way: their keys are refused at
   // sign-in from the commit on.
   private readonly goneDevices = new Set<string>()
+  // Told after each commit that may have taken someone's access away (onAccess).
+  private readonly watching = new Set<() => void>()
   private accessRevision = 0
   // The latest news of access and of teams on their way out, so the older of the two never arrives last.
   private accessNews: Promise<void> = Promise.resolve()
@@ -181,6 +184,9 @@ export class PostgresChatPages {
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
       receiptFailed: (e) => this.log('reply-receipt', e),
+      fileFailed: (e) => {
+        this.log('made-file', e)
+      },
       actionFailed: (e) => {
         this.log('service-action', e)
       },
@@ -190,6 +196,7 @@ export class PostgresChatPages {
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
+    serveAgentTransfer(this, pool, built.agents)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })
@@ -225,6 +232,7 @@ export class PostgresChatPages {
     // what their lines still hold of that conversation (queued before the commit, waiting for an opening) goes.
     // The removal itself comes after, in its own batch.
     this.chat.onLeave((personId, conversationId) => {
+      this.accessMoved()
       this.agentPages.forget(personId, conversationId)
       for (const line of this.lines.values()) {
         if (line.person !== personId) continue
@@ -239,6 +247,18 @@ export class PostgresChatPages {
   register(method: Method, answer: PostgresMethod): void {
     if (this.methods.has(method)) throw new Error(`${method} already answers on PostgreSQL`)
     this.methods.set(method, answer)
+  }
+
+  // `fn` hears, at once, that who may be where or do what may have changed: someone taken out of a conversation, a
+  // change of teams, roles or people, a removal, a suspension or a disconnected device. It asks the database what.
+  onAccess(fn: () => void): void {
+    this.watching.add(fn)
+  }
+
+  private accessMoved(): void {
+    for (const told of this.watching) {
+      told()
+    }
   }
 
   // Once, before the server listens: replies a stopped server left with the service end as interrupted, and those
@@ -346,6 +366,7 @@ export class PostgresChatPages {
   // instructions only for whoever still manages agents). If the refresh fails, withdraw management until
   // a fresh opening or another refresh confirms access.
   peopleChanged(): Promise<void> {
+    this.accessMoved()
     return (this.accessNews = this.tellAccess())
   }
 
@@ -462,6 +483,7 @@ export class PostgresChatPages {
   // whose sign-in was checked before the removal committed opens nothing after this either.
   closePerson(personId: string, leaving = false): void {
     this.gone.add(personId)
+    this.accessMoved()
     for (const line of [...this.lines.values()]) {
       if (line.person !== personId) continue
       line.muted = true
@@ -490,6 +512,7 @@ export class PostgresChatPages {
   // disconnected the device it is on). Its requests are refused from now on, like a removed person's.
   closeDevice(personId: string, device: string): void {
     this.goneDevices.add(device)
+    this.accessMoved()
     for (const line of [...this.lines.values()]) {
       if (line.person !== personId || line.device !== device) continue
       line.muted = true

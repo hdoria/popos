@@ -3,8 +3,8 @@
 // conversation with it from the sidebar, watches the answer being written and finds the same conversation after a
 // reload, and the owner calls it by @handle in the channel. Without an AI service the page says agents don't answer
 // and promises nothing. The server's AI service is answered inside the server process by test/helpers/
-// fake-openai.mjs, which refuses anything leaving the machine: nothing reaches OpenAI. fake-agent-draft.ts writes the
-// draft of a new agent.
+// fake-openai.mjs, which refuses anything leaving the machine: nothing reaches OpenAI. openai-in-parts.ts sends the
+// answers asked for in parts, and fake-agent-draft.ts writes the draft of a new agent.
 // Needs `npm run build`, Chromium (Playwright) and Docker: runs only with POSTGRES_PROOF=1.
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -22,7 +22,7 @@ import { cleanProof, connection, discardRevocations, ensureRoot, ensureServer, f
 const PROOF = process.env['POSTGRES_PROOF'] === '1'
 const REPO = join(import.meta.dirname, '..')
 const BUILT = join(REPO, 'out', 'main', 'server.js')
-const FAKES = ['fake-openai.mjs', 'fake-agent-draft.ts'].map((name) => join(REPO, 'test', 'helpers', name))
+const FAKES = ['fake-openai.mjs', 'openai-in-parts.ts', 'fake-agent-draft.ts'].map((name) => join(REPO, 'test', 'helpers', name))
 const ready = PROOF && (process.env['GITHUB_ACTIONS'] === 'true' || (existsSync(BUILT) && existsSync(chromium.executablePath())))
 const FIELD = '.composer__field textarea'
 const SECRET = 'PLAYBOOK-INTERNO: nunca citar as margens'
@@ -349,6 +349,23 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await member.getByText('Oi Lia, me responde devagar', { exact: true }).waitFor()
     expect(await owner.content()).not.toContain('me responde devagar')
 
+    // With a provider's key, the words show as they come, also to a page that opens again, and the message takes their
+    // place.
+    rmSync(join(data, 'allow-reply'))
+    await say(member, 'Me conta palavra por palavra, por favor')
+    const whole = 'Resposta simulada para: Me conta palavra por palavra, por favor'
+    const begun = member.locator('.reply-rows .msg', { hasText: whole.slice(0, 32) })
+    await begun.waitFor()
+    await expect(begun.textContent()).resolves.not.toContain(whole)
+    await shot(member, 'member-dm-key-words-390')
+    await member.reload()
+    await begun.waitFor()
+    writeFileSync(join(data, 'allow-reply'), '')
+    await member.locator('.messages').getByText(whole).waitFor()
+    await begun.waitFor({ state: 'detached' })
+    await expect(member.getByText(whole).count()).resolves.toBe(1)
+    await expect(owner.content()).resolves.not.toContain('palavra por palavra')
+
     // The member can choose how to receive replies in their own DM without editing Lia.
     const preferences = async () => {
       await member.locator('button.topbar__name').click()
@@ -550,7 +567,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     expect(memberWatch.methods.has('setMyFold')).toBe(false)
     const served = ['snapshot', 'setMyFold', 'inbox', 'listRoutines', 'listSkills', 'olderMessages', 'threadMessages', 'searchMessages', 'setChannelPeople', 'sendMessage', 'typing', 'markRead', 'openDm', 'createAgent', 'draftAgent', 'updateAgent', 'releaseAgent', 'archiveAgent', 'agentReplies', 'setThreads', 'aiOptions']
     // The agent's page asks these, and only of the owner here, who is also the one the answer in the channel calls.
-    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices']
+    const page = ['peopleAndRoles', 'connections', 'docs', 'readNotices', 'agentMemories']
     // Came in with an invite: the card that receives them asks who answers them, and ends once they write.
     for (const [who, w, asks] of [['owner', ownerWatch, [...served, ...page]], ['member', memberWatch, [...served, 'arrival', 'endArrival']]] as const) {
       expect([...w.methods].filter((m) => !asks.includes(m)), who).toEqual([])
@@ -558,7 +575,7 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
       expect(w.errors, who).toEqual([])
     }
     const stored = (await admin.query<{ status: string }>('SELECT status FROM agent_replies ORDER BY created_at')).rows.map((r) => r.status)
-    expect(stored).toEqual(['done', 'done', 'done', 'done'])
+    expect(stored).toEqual(['done', 'done', 'done', 'done', 'done'])
 
     // Without an AI service: the page says so, people still talk, and no answer is promised or comes.
     // Both pages start over by themselves, and that would cut short a `goto` of the test at that moment.

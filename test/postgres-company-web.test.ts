@@ -10,6 +10,7 @@ import { chromium } from "playwright";
 import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { PostgresAdministration } from "../src/core/postgres/administration";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FakeOidc } from "./helpers/fake-oidc";
@@ -23,6 +24,8 @@ const PROVIDER = '[data-testid="company-provider"]';
 const WAY_IN = "Entrar com a conta da empresa";
 const ANA = { email: "ana@pomar.example.com", name: "Ana", sub: "ana-0001" };
 const BIA = { email: "bia@pomar.example.com", name: "Bia", sub: "bia-0002" };
+const CAIO = { email: "caio@pomar.example.com", name: "Caio", sub: "caio-3" };
+const DORA = { email: "dora@pomar.example.com", name: "Dora", sub: "dora-4" };
 
 let server: BuiltServer;
 let provider: FakeOidc;
@@ -121,6 +124,18 @@ async function left(): Promise<{ cookie: string; state: string }> {
     cookie: cookieOf(answer, "popos-company"),
     state: to.searchParams.get("state") ?? "",
   };
+}
+
+// An invite as its link has it: whoever is signed in makes them in the app.
+async function inviteCode(email?: string): Promise<string> {
+  const { rows } = await server.admin.query<{ id: string }>(
+    "SELECT id FROM people WHERE role = 'owner'"
+  );
+  const { code } = await new PostgresAdministration(server.admin).createInvite(
+    rows[0]?.id ?? "",
+    { role: "member", ...(email === undefined ? {} : { email }) }
+  );
+  return code;
 }
 
 const ready = builtServerReady && existsSync(chromium.executablePath());
@@ -241,6 +256,125 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
   );
 
   it(
+    "lets whoever was invited in with it, by the invite's link",
+    async () => {
+      const code = await inviteCode(CAIO.email);
+      // Another account at the company: it can't, and isn't told whose it is.
+      provider.account = DORA;
+      const phone = await newPage(390);
+      await phone.goto(`${server.url}/?invite=${code}`);
+      await shoot(phone, "phone-invite");
+      await phone.getByRole("link", { name: WAY_IN }).click();
+      await phone
+        .getByText("Essa conta não pode aceitar este convite")
+        .waitFor();
+      await shoot(phone, "phone-uninvited");
+      const said = await phone.textContent("body");
+      expect(said).not.toContain(CAIO.email);
+      expect(said).not.toContain("Ana Prado");
+
+      provider.account = CAIO;
+      await phone.goto(`${server.url}/?invite=${code}`);
+      await phone.getByRole("link", { name: WAY_IN }).click();
+      await phone.getByText(`entrar aqui com ${CAIO.email}`).waitFor();
+      await expect(phone.locator("#name").inputValue()).resolves.toBe("Caio");
+      await shoot(phone, "phone-join");
+      await phone.locator("#name").fill("Ana Prado");
+      await phone.getByRole("button", { name: "Entrar no time" }).click();
+      await phone.getByRole("alert").waitFor();
+      await shoot(phone, "phone-join-wrong");
+      await phone.locator("#name").fill("Caio Reis");
+      await phone.getByRole("button", { name: "Entrar no time" }).click();
+      await phone.locator(APP).waitFor();
+      expect(new URL(phone.url()).pathname).toBe("/");
+      const cookies = await phone.context().cookies(server.url);
+      expect(cookies.map(({ name }) => name)).toStrictEqual(["tucano"]);
+      await phone.context().close();
+
+      // From then on it is their way in, and the invite is over.
+      const desk = await newPage();
+      await desk.goto(server.url);
+      await desk.getByRole("link", { name: WAY_IN }).click();
+      await desk.locator(APP).waitFor();
+      await expect(desk.context().cookies(server.url)).resolves.toMatchObject([
+        { name: "tucano" },
+      ]);
+      await desk.context().close();
+      const late = await get(`?invite=${code}`);
+      expect(late.status).toBe(410);
+      await expect(late.text()).resolves.not.toContain("sign-in/company");
+    },
+    LATE
+  );
+
+  it(
+    "lets them in from the sign-in page too, for the email the invite names",
+    async () => {
+      await inviteCode(DORA.email);
+      provider.account = DORA;
+      const desk = await newPage();
+      await desk.goto(server.url);
+      await desk.getByRole("link", { name: WAY_IN }).click();
+      await desk.getByText(`entrar aqui com ${DORA.email}`).waitFor();
+      await shoot(desk, "company-join");
+      // Pressing Enter twice makes one person.
+      await desk.locator("#name").fill("Dora Lins");
+      await desk.locator("form.main").evaluate((form) => {
+        if (form instanceof HTMLFormElement) {
+          form.requestSubmit();
+          form.requestSubmit();
+        }
+      });
+      await desk.locator(APP).waitFor();
+      const { rows } = await server.admin.query<{ name: string }>(
+        "SELECT name FROM people WHERE name LIKE 'Dora%'"
+      );
+      expect(rows).toStrictEqual([{ name: "Dora Lins" }]);
+
+      const open = await inviteCode();
+      const other = await newPage();
+      await other.goto(`${server.url}/?invite=${open}`);
+      await shoot(other, "company-invite");
+      // Someone already in keeps their account, and the invite stays.
+      await desk.goto(`${server.url}/sign-in/company?invite=${open}`);
+      await desk.locator(APP).waitFor();
+      await other.reload();
+      await other.getByRole("link", { name: WAY_IN }).waitFor();
+      await Promise.all(
+        [desk, other].map(async (page) => {
+          await page.context().close();
+        })
+      );
+    },
+    LATE
+  );
+
+  it(
+    "takes the name only from the page that asked for it",
+    async () => {
+      const join = async (headers: Record<string, string>): Promise<number> => {
+        const answer = await fetch(`${server.url}/sign-in/company/join`, {
+          body: new URLSearchParams({ lang: "pt", name: "Eva", proof: "x" }),
+          headers,
+          method: "POST",
+          redirect: "manual",
+        });
+        return answer.status;
+      };
+      await expect(join({})).resolves.toBe(403);
+      await expect(join({ origin: "https://evil.example" })).resolves.toBe(403);
+      const cookie = "popos-company-join=made-up";
+      await expect(join({ cookie, origin: server.url })).resolves.toBe(410);
+      // The door says nothing of an invite before someone comes back as someone.
+      const answer = await get("sign-in/company?invite=made-up");
+      expect(answer.status).toBe(303);
+      expect(answer.headers.get("location")).toContain(provider.issuer);
+      expect(answer.headers.get("location")).not.toContain("made-up");
+    },
+    LATE
+  );
+
+  it(
     "links nothing another site asks for, or without a page of the person's",
     async () => {
       const desk = await ownerPage();
@@ -336,9 +470,10 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       await openPeople(desk);
       await button(desk.locator(MINE), "Desvincular").click();
       await button(desk.locator(MINE), "Vincular").waitFor();
+      // Caio and Dora, who came in by an invite, still have theirs.
       await desk
         .locator(PROVIDER)
-        .getByText("ninguém vinculou a conta ainda")
+        .getByText("2 pessoas vincularam a conta")
         .waitFor();
       provider.account = ANA;
       const { cookie, state } = await left();
@@ -426,6 +561,9 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       ANA.email,
       ANA.sub,
       BIA.email,
+      CAIO.email,
+      CAIO.sub,
+      DORA.email,
       "made-up",
       provider.clientSecret ?? "",
     ]) {

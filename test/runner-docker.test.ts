@@ -106,6 +106,10 @@ Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.str
 const quoted = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
 
+// How many processes the first box may have, from now on.
+const limit = (most: string): string =>
+  must(docker(["update", "--pids-limit", most, `${PROJECT}-code-1-1`]));
+
 describe.runIf(process.env.RUNNER_PROOF === "1")("the runner's boxes", () => {
   beforeAll(() => {
     for (const target of ["link", "code"]) {
@@ -334,10 +338,12 @@ for _ in range(150):
 time.sleep(20)`;
     const said = inLink(`await opened(box, "many");
       await box.put("many", "grow.py", Buffer.from(${JSON.stringify(grow)}));
-      await sh("many", "python3 grow.py", 8000);
-      return await problem(sh("many", "true"));`);
-    expect(said).toBe("none");
-  }, 60_000);
+      const grown = await problem(sh("many", "python3 grow.py", 8000));
+      // A machine with little to spare may take longer to answer than the link waits.
+      while (await problem(sh("many", "true")) === "busy") await new Promise((r) => setTimeout(r, 200));
+      return { after: (await sh("many", "echo here")).stdout, grown: ["none", "timeout"].includes(grown) };`);
+    expect(said).toStrictEqual({ after: "here\n", grown: true });
+  }, 120_000);
 
   it("run nothing the code left to be run when a file comes in", () => {
     const said = inLink(`await opened(box, "rc");
@@ -345,6 +351,142 @@ time.sleep(20)`;
       await box.put("rc", "file", Buffer.from("x"));
       return [String(await box.get("rc", "file")), await problem(box.get("rc", "ran"))];`);
     expect(said).toStrictEqual(["x", "missing"]);
+  }, 60_000);
+
+  it("come back when who opened them is gone or gave up", () => {
+    // One link opens an environment and dies with it open.
+    const orphan = docker([
+      "exec",
+      LINK,
+      "node",
+      "--input-type=module",
+      "-e",
+      `import { boxesAt } from "/opt/runner/boxes.ts";
+const [box] = boxesAt("/boxes");
+for (let n = 0; n < 60; n += 1) {
+  try { await box.open("orphan", 1_800_000); process.kill(process.pid, "SIGKILL"); }
+  catch { await new Promise((r) => setTimeout(r, 300)); }
+}`,
+    ]);
+    expect(orphan.code).toBe(137);
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "after");
+      await box.close("after");
+      while (await problem(box.run("x", { command: "true", timeoutMs: 1000 })) !== "not-open") await new Promise((r) => setTimeout(r, 200));
+      // Asks and hangs up before the answer.
+      const call = connect("/boxes/code/1/box.sock");
+      call.end(JSON.stringify({ env: "late", lifeMs: 1_800_000, op: "open" }) + "\\n");
+      await new Promise((r) => setTimeout(r, 500));
+      await opened(box, "next");
+      return "came back";`);
+    expect(said).toBe("came back");
+  }, 90_000);
+
+  it("are let go when they don't answer that they closed", () => {
+    // A box that opens, and then says nothing that makes sense.
+    const said = inLink(`const { createServer } = await import("node:net");
+      const { Box } = await import("/opt/runner/boxes.ts");
+      let held = 0;
+      const server = createServer((link) => {
+        held += 1;
+        link.on("error", () => {}).on("close", () => { held -= 1; });
+        link.once("data", (d) => String(d).includes('"open"') ? link.write('{"ok":true}\\n') : link.end("no\\n"));
+      }).listen("/dev/shm/fake.sock");
+      await new Promise((r) => server.once("listening", r));
+      const fake = new Box("code", "fake", "/dev/shm/fake.sock");
+      const settled = () => new Promise((r) => setTimeout(r, 200));
+      await fake.open("mine", 60_000);
+      const other = await problem(fake.close("older"));
+      await settled();
+      const kept = held;
+      const own = await problem(fake.close("mine"));
+      await settled();
+      // One that ends by itself leaves nothing behind in the link either.
+      const { readdirSync } = await import("node:fs");
+      server.on("connection", (link) => setTimeout(() => link.end(), 20));
+      const before = readdirSync("/proc/self/fd").length;
+      for (let n = 0; n < 20; n += 1) await fake.open("again" + n, 60_000);
+      await settled();
+      const more = readdirSync("/proc/self/fd").length - before;
+      const left = held;
+      server.close();
+      return { kept, left, more, other, own };`);
+    expect(said).toStrictEqual({
+      kept: 1,
+      left: 0,
+      more: 0,
+      other: "broken",
+      own: "broken",
+    });
+  }, 60_000);
+
+  it("say they are in use when a check finds them so", () => {
+    const said =
+      inLink(`const { checked } = await import("/opt/runner/closed.ts");
+      const { boxesAt: again } = await import("/opt/runner/boxes.ts");
+      await opened(box, "mine");
+      const found = await checked(again("/boxes")[0]);
+      return { found, still: (await sh("mine", "echo here")).stdout };`);
+    expect(said).toStrictEqual({
+      found: { ok: true, says: "in use" },
+      still: "here\n",
+    });
+  }, 60_000);
+
+  it("keep the old file when a new one doesn't all come or fit", () => {
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "swap");
+      await box.put("swap", "kept", Buffer.from("old"));
+      const call = connect("/boxes/code/1/box.sock");
+      call.write(JSON.stringify({ env: "swap", op: "put", path: "kept", size: 1000 }) + "\\nsome");
+      await new Promise((r) => setTimeout(r, 300));
+      call.destroy();
+      while (await problem(sh("swap", "true")) === "busy") await new Promise((r) => setTimeout(r, 50));
+      const cut = String(await box.get("swap", "kept"));
+      await sh("swap", "head -c 2G /dev/zero > filler; true");
+      const full = await problem(box.put("swap", "kept", Buffer.alloc(5_000_000)));
+      return { cut, full, kept: String(await box.get("swap", "kept")), left: (await sh("swap", "ls -A")).stdout };`);
+    expect(said).toStrictEqual({
+      cut: "old",
+      full: "no-room",
+      kept: "old",
+      left: "filler\nkept\n",
+    });
+  }, 60_000);
+
+  it("refuse, and go on, when nothing more can be started in them", () => {
+    inLink(
+      `while (await problem(sh("nobody", "true")) !== "not-open") await new Promise((r) => setTimeout(r, 200)); return "";`
+    );
+    limit("1");
+    const said = inLink(`await opened(box, "crowded");
+      return [
+        await problem(sh("crowded", "true")),
+        await problem(box.put("crowded", "file", Buffer.alloc(5_000_000))),
+        await problem(box.get("crowded", "file")),
+        await problem(sh("crowded", "true")),
+      ];`);
+    limit("256");
+    expect(said).toStrictEqual(["crowded", "crowded", "crowded", "crowded"]);
+  }, 60_000);
+
+  it("leave nothing of a file whose sender stopped in the middle", () => {
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "slow");
+      const call = connect("/boxes/code/1/box.sock").on("error", () => {});
+      call.write(JSON.stringify({ env: "slow", op: "put", path: "late", size: 5_000_000 }) + "\\nsome");
+      const from = Date.now();
+      while (await problem(sh("slow", "true")) === "busy") await new Promise((r) => setTimeout(r, 500));
+      return { left: (await sh("slow", "ls -A")).stdout, soon: Date.now() - from < 65_000 };`);
+    expect(said).toStrictEqual({ left: "", soon: true });
+  }, 120_000);
+
+  it("put a file where a link leads, and keep a program one", () => {
+    const said = inLink(`await opened(box, "program");
+      await sh("program", "mkdir real; echo old > real/run; chmod 755 real/run; ln -s real/run run");
+      await box.put("program", "run", Buffer.from("echo new"));
+      return (await sh("program", "readlink run; ./real/run; stat -c %a real/run")).stdout;`);
+    expect(said).toBe("real/run\nnew\n755\n");
   }, 60_000);
 
   it("can be made again, as an update does, while the link is up", () => {

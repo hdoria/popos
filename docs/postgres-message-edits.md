@@ -27,6 +27,7 @@ Para quem não lê a mensagem, a recusa é a mesma de uma mensagem que nunca exi
 | Chamada de agente | Nenhum agente é chamado de novo, nem se o texto novo citar um | A resposta que estava na fila ou em andamento é cancelada |
 | Ação já aprovada ou recusada | Não muda | Não muda. A aprovada que ainda não saiu para o serviço é retirada |
 | Ação à espera de aprovação | Continua, mesmo que o texto novo não cite mais o agente | É retirada: some da caixa de entrada e da conversa e não pode mais ser aprovada. O que ela faria sai do banco |
+| O que um agente [guardou](postgres-agent-memories.md) a partir dela | Fica como foi aprovado | Sai do banco, também se alguém tiver mudado o texto depois |
 | Pergunta aberta do agente | Continua | Fecha, e o texto e as opções saem do cartão no banco |
 | Orientação dada numa nova tentativa da resposta | Fica | Sai do banco |
 

@@ -4,12 +4,12 @@
 // SQLite core the dialog stays as it was, sectors and "reads and saves" included. Made-up people, agents and folders.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
 
 type P = { id: string; name: string; role: 'owner' | 'admin' | 'member' }
-type A = { id: string; name: string; reportsTo?: string | null; kind?: string }
+type A = { id: string; name: string; reportsTo?: string | null; kind?: string; testing?: true }
 let state: { you: string; people: P[]; agents: A[] }
 const calls: [string, unknown][] = []
 vi.mock('../src/renderer/src/store', async (original) => ({
@@ -136,4 +136,18 @@ it('shows no agent row for a personal folder', async () => {
   await draw(folder({ id: 'mine', privateTo: 'dono', access: null }))
   expect(document.querySelectorAll('[role="radiogroup"]').length).toBe(0)
   expect(document.body.textContent).toContain(L('ui.docs.docAccess.onlyYouCanSeeThisFolder'))
+})
+
+const picked = (label: string): string | undefined => document.querySelector(`[role="radiogroup"][aria-label="${label}"] [aria-checked="true"]`)?.textContent?.trim()
+describe('an agent in test', () => {
+  it('is not reached by the grant for all agents, and can be named', async () => {
+    state.agents = state.agents.map((a) => (a.id === 'agente-ajuda' ? { ...a, testing: true } : a))
+    await draw(folder({ access: { ...noAccess(), everyone: 'view', allAgents: 'read' } }))
+    expect(picked(L('ui.docs.docAccess.allAgents'))).toBe(L('ui.docs.docAccess.reads'))
+    expect(picked('Ajuda Ficticia')).toBe(L('ui.docs.docAccess.cantRead'))
+    await pick('Ajuda Ficticia', L('ui.docs.docAccess.reads'))
+    await save()
+    const access = { everyone: 'view', people: {}, sectors: {}, agents: { 'agente-ajuda': 'read' }, allAgents: 'read' }
+    expect(calls).toStrictEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access }]])
+  })
 })

@@ -2,15 +2,22 @@
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
 // again, and the card says what it heard: done (with the new channel, or where a to-do or a routine went), refused, expired,
-// not run or failed; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// not run or failed; a memory shows whole, as the agent would keep it; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
-import { useState, type ReactNode } from 'react'
+//
+// They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
+// be approved, with those words.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
+import { previewOf, typedIn } from '../../../shared/proposal-edits'
+import type { ProposalTexts } from '../../../shared/proposal-edits'
 import type { ToolProposalView } from '../../../shared/tool-approvals'
 import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
+import { ProposalEditor } from './ProposalEditor'
+import type { OwnWords, ProposalEditorProps } from './ProposalEditor'
 import { Icon } from './ui'
 
 const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait' | 'ok' | 'error' | 'muted' }> = {
@@ -23,7 +30,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
   unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' },
-  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
+  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' },
+  blocked: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
 }
 
 // What the card says once it is decided, by what it would do.
@@ -39,6 +47,13 @@ const TASK_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.taskDone',
   failed: 'ui.toolApprovals.taskFailed'
 }
+const MEMORY_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.memoryDone',
+  expired: 'ui.toolApprovals.memoryExpired',
+  failed: 'ui.toolApprovals.memoryFailed',
+  refused: 'ui.toolApprovals.memoryRefused',
+  revoked: 'ui.toolApprovals.memoryRevoked'
+}
 const ROUTINE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   ...CHANNEL_KEYS,
   done: 'ui.toolApprovals.routineDone',
@@ -53,10 +68,11 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   running: 'ui.toolApprovals.serviceRunning',
   changed: 'ui.toolApprovals.serviceChanged',
   unknown: 'ui.toolApprovals.serviceUnknown',
-  reconnected: 'ui.toolApprovals.serviceReconnected'
+  reconnected: 'ui.toolApprovals.serviceReconnected',
+  blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -101,6 +117,19 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
   if (proposal.tool === 'create_task') {
     return <ProposedTask agent={agent} proposal={proposal} />
   }
+  if (proposal.tool === 'remember') {
+    return (
+      <>
+        <h3 className="approval__title" tabIndex={-1}>
+          {L('ui.toolApprovals.remember', { agent: agent ?? L('ui.pages.agent') })}
+        </h3>
+        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.memoryWords')}>
+          {proposal.text}
+        </p>
+        {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.memoryHere')}</p>}
+      </>
+    )
+  }
   if (proposal.tool === 'create_routine') {
     return <ProposedRoutine agent={agent} proposal={proposal} />
   }
@@ -129,15 +158,165 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
   )
 }
 
+const TITLE = '.approval__title'
+const focusOn = (card: HTMLElement | null, what: string): void => {
+  card?.querySelector<HTMLElement>(what)?.focus()
+}
+
+// What someone wrote on a card, kept by proposal: it's still there when they leave the conversation and come back.
+interface Draft {
+  // In the fields, while they are open.
+  typed?: ProposalTexts | undefined
+  words?: OwnWords | undefined
+}
+const drafts = new Map<string, Draft>()
+
+function useDraft(id: string): [Draft, (next: Draft) => void] {
+  const [draft, setDraft] = useState<Draft>(() => drafts.get(id) ?? {})
+  const keep = (next: Draft): void => {
+    if (next.typed || next.words) {
+      drafts.set(id, next)
+    } else {
+      drafts.delete(id)
+    }
+    setDraft(next)
+  }
+  return [draft, keep]
+}
+
+// The fields in place of the card. Where a call goes stays in sight, and is not theirs to change here.
+function EditedProposal({ proposal, ...editor }: ProposalEditorProps & { proposal: ToolProposalView }): ReactNode {
+  return (
+    <>
+      {proposal.tool === 'service_propose' && (
+        <h3 className="approval__title">
+          {L('ui.toolApprovals.runInService', { service: proposal.service })} <code>{proposal.call}</code>
+        </h3>
+      )}
+      <ProposalEditor {...editor} />
+    </>
+  )
+}
+
+// What it would do, in the words they put in place of the agent's once they did.
+function Reading({ agent, asking, onUndo, own, proposal }: { agent?: string; asking: boolean; onUndo: () => void; own: OwnWords | undefined; proposal: ToolProposalView }): ReactNode {
+  return (
+    <>
+      <Proposed agent={agent} proposal={own ? previewOf(proposal, own.proposal) : proposal} />
+      {own && (
+        <p className="approval__why approval__edited">
+          {L('ui.toolApprovals.editedNow')}{' '}
+          <button type="button" className="link" disabled={asking} onClick={onUndo}>
+            {L('ui.toolApprovals.undoEdit')}
+          </button>
+        </p>
+      )}
+      {proposal.status !== 'pending' && proposal.edited && <p className="approval__why approval__edited">{L('ui.toolApprovals.editedThen')}</p>}
+    </>
+  )
+}
+
+function Decision({ asking, onDecide, onEdit, unconfirmed }: { asking: boolean; onDecide: (how: 'approved' | 'refused') => void; onEdit: (() => void) | undefined; unconfirmed: boolean }): ReactNode {
+  return (
+    <div className="approval__actions">
+      <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => onDecide('approved')}>
+        {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
+      </button>
+      {onEdit && (
+        <button type="button" className="btn approval__edit" disabled={asking} onClick={onEdit}>
+          {L('ui.toolApprovals.edit')}
+        </button>
+      )}
+      <button className="btn approval__refuse-btn" disabled={asking} onClick={() => onDecide('refused')}>
+        {L('ui.conversation.refuse')}
+      </button>
+      {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
+    </div>
+  )
+}
+
+// Where what it made is now, for whoever may open that page.
+function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
+  return (
+    <>
+      {proposal.tool === 'create_channel' && proposal.channelId && (
+        <>
+          {' '}
+          <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
+            {L('ui.toolApprovals.open', { name: proposal.channelName })}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'create_task' && serves('tasks') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'board' })
+            }}
+          >
+            {L('ui.toolApprovals.openBoard')}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'create_routine' && serves('listRoutines') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'routines' })
+            }}
+          >
+            {L('ui.toolApprovals.openRoutines')}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'remember' && serves('agentMemories') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'memory' })
+            }}
+          >
+            {L('ui.toolApprovals.openMemory')}
+          </button>
+        </>
+      )}
+    </>
+  )
+}
+
 export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposalView; agentId: string }): ReactNode {
   const agent = useStore((s) => agentById(s, agentId))
   const [asking, setAsking] = useState(false)
   const [unconfirmed, setUnconfirmed] = useState(false)
+  const [{ typed, words }, keep] = useDraft(proposal.id)
+  // What may change now: nothing once it is decided, or on a server that doesn't take it.
+  const editable = proposal.status === 'pending' ? proposal.editable : undefined
+  const own = editable && words
+  const open = editable !== undefined && typed !== undefined
+  const card = useRef<HTMLDivElement>(null)
+  const wasOpen = useRef(open)
+  // Into the fields and out of them, a keyboard or a screen reader goes on from there. Never on arriving: the
+  // conversation has its own field.
+  useEffect(() => {
+    if (wasOpen.current !== open) {
+      focusOn(card.current, open ? 'form input, form textarea' : TITLE)
+    }
+    wasOpen.current = open
+  }, [open])
   const decide = (how: 'approved' | 'refused'): void => {
     if (asking) return
     setAsking(true)
     setUnconfirmed(false)
-    void decideApproval(proposal.id, how).then((ok) => {
+    void decideApproval(proposal.id, how, undefined, undefined, undefined, how === 'approved' ? own?.texts : undefined).then((ok) => {
       setAsking(false)
       setUnconfirmed(!ok)
     })
@@ -145,7 +324,7 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
   const status = STATUS_KEYS[proposal.status]
   const ended = proposal.status === 'pending' ? undefined : proposal.status
   return (
-    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id}>
+    <div className={`approval approval--${proposal.state} ${status.tone === 'error' ? 'approval--error' : ''} ${proposal.result === 'not_run' ? 'approval--not-run' : ''}`} data-proposal={proposal.id} ref={card}>
       <div className="approval__head">
         <span className="approval__badge">
           <Icon name="shield" size={13} />
@@ -153,57 +332,53 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
         </span>
         {agent && <span className="approval__who">{agent.name}</span>}
       </div>
-      <Proposed agent={agent?.name} proposal={proposal} />
-      {!ended && (
-        <div className="approval__actions">
-          <button className="btn btn--primary approval__approve" disabled={asking} onClick={() => decide('approved')}>
-            {asking ? L('ui.conversation.submitting') : L('ui.conversation.approve')}
-          </button>
-          <button className="btn approval__refuse-btn" disabled={asking} onClick={() => decide('refused')}>
-            {L('ui.conversation.refuse')}
-          </button>
-          {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
-        </div>
+      {open ? (
+        <EditedProposal
+          editable={editable}
+          proposal={proposal}
+          typed={typed}
+          onCancel={() => {
+            keep({ words })
+          }}
+          onType={(next) => {
+            keep({ typed: next, words })
+          }}
+          onUse={(next) => {
+            setUnconfirmed(false)
+            keep({ words: next })
+          }}
+        />
+      ) : (
+        <>
+          <Reading
+            agent={agent?.name}
+            asking={asking}
+            own={own}
+            proposal={proposal}
+            onUndo={() => {
+              keep({})
+              focusOn(card.current, TITLE)
+            }}
+          />
+          {!ended && (
+            <Decision
+              asking={asking}
+              unconfirmed={unconfirmed}
+              onDecide={decide}
+              onEdit={
+                editable &&
+                (() => {
+                  keep({ typed: typedIn(own?.proposal ?? editable), words })
+                })
+              }
+            />
+          )}
+        </>
       )}
       {/* Here from the start: a screen reader says what changes in it. */}
       <div className="approval__decided" role="status">
         {ended && L(KEYS[proposal.tool][ended] ?? status.key)}
-        {ended && proposal.tool === 'create_channel' && proposal.channelId && (
-          <>
-            {' '}
-            <button className="link" onClick={() => navigate({ kind: 'conversation', id: proposal.channelId! })}>
-              {L('ui.toolApprovals.open', { name: proposal.channelName })}
-            </button>
-          </>
-        )}
-        {proposal.tool === 'create_task' && ended === 'done' && serves('tasks') && (
-          <>
-            {' '}
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                navigate({ kind: 'board' })
-              }}
-            >
-              {L('ui.toolApprovals.openBoard')}
-            </button>
-          </>
-        )}
-        {proposal.tool === 'create_routine' && ended === 'done' && serves('listRoutines') && (
-          <>
-            {' '}
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                navigate({ kind: 'routines' })
-              }}
-            >
-              {L('ui.toolApprovals.openRoutines')}
-            </button>
-          </>
-        )}
+        {ended === 'done' && <WhereItWent proposal={proposal} />}
       </div>
     </div>
   )

@@ -21,7 +21,7 @@ export async function insertAttachments(c: PoolClient, message: Pick<Message, 'i
 // These messages, each with the details of its attachments (never their bytes), in one query. A reader gets only
 // messages they may read, so only their attachments.
 export async function withAttachments(c: PoolClient, list: Message[]): Promise<Message[]> {
-  const ids = list.filter((m) => m.author.kind === 'person').map((m) => m.id)
+  const ids = list.filter((m) => m.author.kind !== 'routine').map((m) => m.id)
   if (!ids.length) return list
   const rows = await drizzleOn(c)
     .select({ id: messageAttachments.id, messageId: messageAttachments.messageId, kind: messageAttachments.kind, name: messageAttachments.name, size: messageAttachments.size, createdAt: messageAttachments.createdAt })

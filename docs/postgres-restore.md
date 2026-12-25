@@ -117,7 +117,7 @@ After a restore no key opens anything. `reissueKey` in `test/helpers/postgres-ba
 
 - Recovery can leave someone with less access than they had on the original server. It skips later grants and enforces a recorded removal even if the database commit subsequently failed. A handover whose commit failed is repeated too, unless the copy holds a later change of that channel. Review access before granting it again.
 - The registry omits changes to installation membership, base and custom roles, what every member may do, what each member sees, and folder access. The commands on this page don't repeat them. A restore makes every recovered key stop working, so a person removed after the copy gets in only if someone runs `rekey` for them. Check the original's records before you do that. [`npm run restore`](backup.md#who-gets-in-afterwards) repeats them, for an installation, when it has a list of who may do what from after the backup.
-- Documents, messages and wiki pages deleted after the copy are back, and a document moved to a narrower folder is in the one it was in.
+- Documents, messages, wiki pages, what agents keep, and the cards and comments of a team's board deleted after the copy are back, and a document moved to a narrower folder is in the one it was in.
 - The checksum detects accidental damage and missing lines. It cannot establish that a complete file is current. An older file containing every id in the snapshot can omit later removals. Keep the registry separate from backups and restrict writes to the installation's server.
 - One process records to a registry at a time. The proof runs one server per installation.
 - Connected pages and their events are kept in memory by `PostgresChat` and `ChatSessions`. A restored server starts with none.
@@ -209,7 +209,7 @@ With `POSTGRES_PROOF=1`, `test/postgres-restore-revocation.test.ts` checks that 
 
 ## Continuous integration
 
-The **PostgreSQL proof** workflow runs `npx vitest run test/postgres-*.test.ts --maxWorkers=2` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script, its helper, the migrations or `src/core/postgres/` change, as well as on the paths the proof already watches.
+The **PostgreSQL proof** workflow runs `test/postgres-*.test.ts` with `POSTGRES_PROOF=1`, which includes these tests. It runs when the restore script, its helper, the migrations or `src/core/postgres/` change, as well as on the paths the proof already watches.
 
 To run only the restore tests:
 

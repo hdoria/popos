@@ -1,6 +1,7 @@
 // A team's board on PostgreSQL (docs/postgres-team-board.md): who sees it and
 // changes it as people come and go, are suspended or removed; the person on a
-// card losing the board; two people at once on the same card and the same
+// card losing the board; what is said on a card, and who changes or deletes it;
+// two people at once on the same card and the same
 // columns; refusals that write nothing and tell nothing; everyone's own to-dos
 // kept out of it; and the pages told, only those that show the board, once a
 // change commits. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
@@ -20,17 +21,23 @@ import {
   ADMINISTRATION_LOCK,
   PostgresAdministration,
 } from "../src/core/postgres/administration";
+import { formerNames } from "../src/core/postgres/former-names";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { Refusal } from "../src/core/postgres/refusal";
 import { PostgresTasks } from "../src/core/postgres/tasks";
 import { PostgresTeamBoards } from "../src/core/postgres/team-board";
 import { PostgresTeams } from "../src/core/postgres/teams";
+import { transaction } from "../src/core/postgres/transaction";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveTeamBoards } from "../src/server/postgres-team-board";
 import { setLang } from "../src/shared/lang";
 import { TEAM_BOARD_LIMITS } from "../src/shared/team-board";
-import type { TeamBoard, TeamCard } from "../src/shared/team-board";
+import type {
+  TeamBoard,
+  TeamCard,
+  TeamCardComment,
+} from "../src/shared/team-board";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -51,6 +58,10 @@ const { owner } = FIXTURE;
 const UNAVAILABLE = "That board isn't available to you.";
 const CARD_GONE = "That card no longer exists.";
 const COLUMN_GONE = "That column no longer exists.";
+const COMMENT_GONE = "That comment no longer exists.";
+const NOT_YOURS = "Only whoever wrote a comment can change it.";
+const NOT_YOURS_TO_DELETE =
+  "Only whoever wrote a comment or manages this team can delete it.";
 const CHANGED =
   "Someone else changed this while you were editing. Close it and look again before saving.";
 const INVALID = "That request isn't valid.";
@@ -122,6 +133,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { result } = await boards.saveCard(who, { card, team });
       return result;
     };
+    const comment = async (
+      who: string,
+      team: string,
+      card: string,
+      text: string
+    ): Promise<TeamCardComment> => {
+      const { result } = await boards.saveComment(who, { card, team, text });
+      return result;
+    };
+    // What is said on a card, as its reader finds it.
+    const saidOn = async (
+      who: string,
+      team: string,
+      card: string
+    ): Promise<TeamCardComment[] | undefined> => {
+      const { open } = await boards.board(who, team, card);
+      return open?.comments;
+    };
+    // Whose names a page gets, of those who no longer have access.
+    const namesFor = async (
+      id: string,
+      role: "member" | "owner" = "member"
+    ): Promise<string[]> => {
+      const viewer = { about: "", id, name: "", role };
+      const former = await transaction(
+        pool,
+        async (c) => await formerNames(c, [viewer], owner)
+      );
+      return former(viewer).map((p) => p.id);
+    };
     const written = async (): Promise<string> => {
       const { rows: cards } = await outside.query(
         "SELECT * FROM team_cards ORDER BY id"
@@ -129,7 +170,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { rows: columns } = await outside.query(
         "SELECT * FROM team_columns ORDER BY id"
       );
-      return JSON.stringify([cards, columns]);
+      const { rows: comments } = await outside.query(
+        "SELECT * FROM team_card_comments ORDER BY id"
+      );
+      return JSON.stringify([cards, columns, comments]);
     };
 
     beforeAll(async () => {
@@ -271,6 +315,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       await admin.setPersonRoles(owner, keeper, [role.id]);
       const card = await add(ana, team, { title: "Só do time" });
+      const said = await comment(ana, team, card.id, "Entre nós");
       const { columns } = await boards.board(ana, team);
       const before = await written();
 
@@ -279,6 +324,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         for (const at of [team, "team-never", "", 7]) {
           const asks = [
             boards.board(who, at),
+            boards.board(who, at, card.id),
+            boards.saveComment(who, { card: card.id, team: at, text: "Oi" }),
+            boards.saveComment(who, {
+              card: card.id,
+              id: said.id,
+              team: at,
+              text: "Oi",
+              was: said.text,
+            }),
+            boards.removeComment(who, {
+              card: card.id,
+              id: said.id,
+              team: at,
+            }),
             boards.saveCard(who, { card: { title: "Entrou" }, team: at }),
             boards.moveCard(who, {
               column: columns[1]?.id,
@@ -304,7 +363,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(boards.boards("person-never")).resolves.toStrictEqual([]);
 
       // A card, a column or a neighbour of another team is not there.
-      const theirs = await boards.board(outsider, other);
+      const theirs = await boards.board(outsider, other, card.id);
+      expect(theirs.open).toBeUndefined();
+      const own = await add(outsider, other, { title: "Do outro time" });
+      const elsewhere = [
+        { card: card.id, team: other },
+        { card: own.id, team: other },
+      ];
+      const untouched = await written();
+      for (const at of elsewhere) {
+        const gone = at.card === own.id ? COMMENT_GONE : CARD_GONE;
+        await expect(
+          Promise.all([
+            why(
+              boards.saveComment(outsider, {
+                ...at,
+                id: said.id,
+                text: "Trocado",
+                was: said.text,
+              })
+            ),
+            why(boards.removeComment(outsider, { ...at, id: said.id })),
+          ])
+        ).resolves.toStrictEqual([gone, gone]);
+      }
+      await expect(
+        why(
+          boards.saveComment(outsider, {
+            card: card.id,
+            team: other,
+            text: "De fora",
+          })
+        )
+      ).resolves.toBe(CARD_GONE);
+      await expect(written()).resolves.toBe(untouched);
+      await boards.removeCard(outsider, { id: own.id, team: other });
       await expect(
         Promise.all(
           [
@@ -352,7 +445,225 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           expect.arrayContaining([team, other])
         );
         await add(who, team, { title: `De ${who}` });
+        await expect(saidOn(who, team, card.id)).resolves.toStrictEqual([said]);
       }
+    });
+
+    it("keeps what people say on a card, in order, and counts it on the board", async () => {
+      const [ana, bia] = [await newcomer("Ana"), await newcomer("Bia")];
+      const team = await teamOf(ana, bia);
+      const card = await add(ana, team, {
+        notes: "Só com ele aberto",
+        title: "Proposta",
+      });
+      const quiet = await add(ana, team, { title: "Sem conversa" });
+      await expect(saidOn(ana, team, card.id)).resolves.toStrictEqual([]);
+      const { result: first } = await boards.saveComment(
+        ana,
+        {
+          card: card.id,
+          team,
+          text: "  Falta o valor.\r\n\u0007<b>Alguém vê?</b> ",
+        },
+        1000
+      );
+      expect(first).toStrictEqual({
+        createdAt: 1000,
+        id: first.id,
+        personId: ana,
+        text: "Falta o valor.\n<b>Alguém vê?</b>",
+      });
+      const { result: second } = await boards.saveComment(
+        bia,
+        { card: card.id, team, text: "Eu vejo" },
+        2000
+      );
+
+      const board = await boards.board(bia, team, card.id);
+      expect(board.open).toStrictEqual({
+        comments: [first, second],
+        id: card.id,
+        notes: "Só com ele aberto",
+      });
+      const { notes: _, ...listed } = card;
+      // The notes and the words come only with the card that is open.
+      expect(board.cards).toStrictEqual([quiet, { ...listed, comments: 2 }]);
+      const closed = await boards.board(bia, team);
+      expect(closed.open).toBeUndefined();
+      expect(JSON.stringify(closed)).not.toMatch(/Só com|valor|vejo/u);
+      for (const missing of ["card-never", "", 7, null, "x\0y"]) {
+        const { open } = await boards.board(bia, team, missing);
+        expect(open).toBeUndefined();
+      }
+
+      const { result: changed } = await boards.saveComment(
+        bia,
+        {
+          card: card.id,
+          id: second.id,
+          team,
+          text: "Eu vejo hoje",
+          was: "Eu vejo",
+        },
+        3000
+      );
+      expect(changed).toStrictEqual({
+        ...second,
+        editedAt: 3000,
+        text: "Eu vejo hoje",
+      });
+      // The same words again are no change.
+      const { result: same } = await boards.saveComment(
+        bia,
+        { card: card.id, id: second.id, team, text: " Eu vejo hoje " },
+        4000
+      );
+      expect(same).toStrictEqual(changed);
+      await expect(saidOn(ana, team, card.id)).resolves.toStrictEqual([
+        first,
+        changed,
+      ]);
+      await boards.removeComment(ana, { card: card.id, id: first.id, team });
+      await expect(
+        why(boards.removeComment(ana, { card: card.id, id: first.id, team }))
+      ).resolves.toBe(COMMENT_GONE);
+      await expect(saidOn(ana, team, card.id)).resolves.toStrictEqual([
+        changed,
+      ]);
+      // Nothing of a card or its comments goes to the installation's history.
+      const { rows } = await outside.query(
+        "SELECT FROM activity WHERE activity::text ~ $1",
+        [`valor|vejo|${card.id}|${first.id}|${second.id}`]
+      );
+      expect(rows).toHaveLength(0);
+    });
+
+    it("lets only its writer change a comment, and only them or whoever manages the team delete it", async () => {
+      const [ana, bia, gestora, boss] = [
+        await newcomer("Ana"),
+        await newcomer("Bia"),
+        await newcomer("Gil"),
+        await newcomer("Caio", "admin"),
+      ];
+      const team = await teamOf(ana, bia, gestora);
+      await teams.setManagers(owner, team, { add: [gestora], remove: [] });
+      const card = await add(ana, team, { title: "Proposta" });
+      const other = await add(ana, team, { title: "Outro cartão" });
+      const said: TeamCardComment[] = [];
+      for (const text of ["Um", "Dois", "Três", "Quatro"]) {
+        said.push(await comment(ana, team, card.id, text));
+      }
+      const [one, two, three, four] = said.map(({ id }) => id);
+      const before = await written();
+      for (const who of [bia, gestora, boss, owner]) {
+        await expect(
+          why(
+            boards.saveComment(who, {
+              card: card.id,
+              id: one,
+              team,
+              text: "Na boca dela",
+              was: "Um",
+            })
+          )
+        ).resolves.toBe(NOT_YOURS);
+      }
+      await expect(
+        why(boards.removeComment(bia, { card: card.id, id: one, team }))
+      ).resolves.toBe(NOT_YOURS_TO_DELETE);
+      // Through another card of the same board it is not there, not even for her.
+      await expect(
+        why(boards.removeComment(ana, { card: other.id, id: one, team }))
+      ).resolves.toBe(COMMENT_GONE);
+      await expect(
+        why(
+          boards.saveComment(ana, {
+            card: other.id,
+            id: one,
+            team,
+            text: "Pelo outro",
+            was: "Um",
+          })
+        )
+      ).resolves.toBe(COMMENT_GONE);
+      await expect(written()).resolves.toBe(before);
+      for (const [who, id] of [
+        [gestora, one],
+        [boss, two],
+        [owner, three],
+        [ana, four],
+      ] as const) {
+        await boards.removeComment(who, { card: card.id, id, team });
+      }
+      await expect(saidOn(ana, team, card.id)).resolves.toStrictEqual([]);
+    });
+
+    it("keeps a comment when its writer goes, under their name until they are erased for good", async () => {
+      const [ana, bia, dani] = [
+        await newcomer("Ana"),
+        await newcomer("Bia"),
+        await newcomer("Dani"),
+      ];
+      const team = await teamOf(ana, bia, dani);
+      const card = await add(ana, team, { title: "Proposta" });
+      const hers = await comment(bia, team, card.id, "Da Bia");
+      const last = await comment(dani, team, card.id, "Da Dani");
+      const change = async (): Promise<string> =>
+        await why(
+          boards.saveComment(bia, {
+            card: card.id,
+            id: hers.id,
+            team,
+            text: "Ainda da Bia",
+            was: "Da Bia",
+          })
+        );
+      await teams.setPeople(owner, team, { add: [], remove: [bia] });
+      await admin.removePerson(owner, dani);
+      for (const [who, id] of [
+        [bia, hers.id],
+        [dani, last.id],
+      ] as const) {
+        await expect(why(saidOn(who, team, card.id))).resolves.toBe(
+          UNAVAILABLE
+        );
+        await expect(why(comment(who, team, card.id, "Depois"))).resolves.toBe(
+          UNAVAILABLE
+        );
+        await expect(
+          why(boards.removeComment(who, { card: card.id, id, team }))
+        ).resolves.toBe(UNAVAILABLE);
+      }
+      await expect(change()).resolves.toBe(UNAVAILABLE);
+      await expect(saidOn(ana, team, card.id)).resolves.toStrictEqual([
+        hers,
+        last,
+      ]);
+      // The name goes to whoever sees the board, and to no one else.
+      await expect(namesFor(ana)).resolves.toContain(dani);
+      await expect(namesFor(owner, "owner")).resolves.toContain(dani);
+      await expect(namesFor(bia)).resolves.not.toContain(dani);
+      await expect(namesFor(ana)).resolves.not.toContain(bia);
+      // Back in the team, her words are hers again.
+      await teams.setPeople(owner, team, { add: [bia], remove: [] });
+      await expect(change()).resolves.toBe("done");
+
+      await admin.purgePerson(owner, dani);
+      await expect(namesFor(ana)).resolves.not.toContain(dani);
+      const { personId: _, ...nameless } = last;
+      const after = await saidOn(ana, team, card.id);
+      expect(after?.at(-1)).toStrictEqual(nameless);
+      // With no writer left, whoever manages the team may still take it away.
+      const lone = { card: card.id, id: last.id, team };
+      await expect(
+        why(boards.saveComment(owner, { ...lone, text: "De ninguém" }))
+      ).resolves.toBe(NOT_YOURS);
+      await expect(why(boards.removeComment(ana, lone))).resolves.toBe(
+        NOT_YOURS_TO_DELETE
+      );
+      await expect(why(boards.removeComment(owner, lone))).resolves.toBe(
+        "done"
+      );
     });
 
     it("closes to whoever leaves the team, is suspended or is removed, and takes them off its cards", async () => {
@@ -397,6 +708,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
       const { people } = await boards.board(ana, team);
       expect(people).not.toStrictEqual(expect.arrayContaining([bia]));
+      // The cards they added keep their names, suspended and removed alike, for
+      // whoever sees the board.
+      await expect(namesFor(ana)).resolves.toStrictEqual(
+        expect.arrayContaining([caio, dani])
+      );
+      const elsewhere = await namesFor(await newcomer("Edu"));
+      expect(elsewhere).not.toContain(caio);
+      expect(elsewhere).not.toContain(dani);
 
       // Changing something else keeps who was on it, for when they are back.
       await boards.saveCard(ana, {
@@ -446,18 +765,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           why(
             boards.saveCard(ana, { card: { id: card.id, personId: bia }, team })
           ),
+          why(comment(bia, team, card.id, "Tarde")),
         ]);
         await vi.waitFor(async () => {
           const { rowCount } = await outside.query(
             "SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
           );
-          expect(rowCount).toBe(3);
+          expect(rowCount).toBe(4);
         });
         await holder.query("COMMIT");
         await expect(asked).resolves.toStrictEqual([
           UNAVAILABLE,
           UNAVAILABLE,
           "Pick someone who sees this board.",
+          UNAVAILABLE,
         ]);
       } finally {
         await holder.query("ROLLBACK");
@@ -470,8 +791,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("goes with its team, cards and all, and leaves the others as they were", async () => {
       const ana = await newcomer("Ana");
       const [team, other] = [await teamOf(ana), await teamOf(ana)];
-      await add(ana, team, { title: "Vai junto" });
+      const goes = await add(ana, team, { title: "Vai junto" });
       const stays = await add(ana, other, { title: "Fica" });
+      const gone = await comment(ana, team, goes.id, "Vai também");
+      const kept = await comment(ana, other, stays.id, "Fica também");
+      // A card deleted takes what was said on it, and nothing else.
+      const early = await add(ana, other, { title: "Sai antes" });
+      const said = await comment(ana, other, early.id, "Sai com ele");
+      await boards.removeCard(ana, { id: early.id, team: other });
       await teams.deleteTeam(owner, team);
       await expect(why(boards.board(ana, team))).resolves.toBe(UNAVAILABLE);
       await expect(why(boards.board(owner, team))).resolves.toBe(UNAVAILABLE);
@@ -483,8 +810,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [team]
       );
       expect(rows).toStrictEqual([]);
+      const { rows: left } = await outside.query(
+        "SELECT id FROM team_card_comments WHERE id = ANY ($1)",
+        [[gone.id, said.id, kept.id]]
+      );
+      expect(left).toStrictEqual([{ id: kept.id }]);
       const { cards } = await boards.board(ana, other);
-      expect(cards).toStrictEqual([stays]);
+      expect(cards).toStrictEqual([{ ...stays, comments: 1 }]);
     });
 
     it("never shows anyone's own to-dos, not even to the owner", async () => {
@@ -553,6 +885,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const after = await boards.board(ana, team);
       expect(after.cards).toHaveLength(5);
 
+      // Something said on a card while it is deleted: it goes along, or is refused.
+      const [spoken] = cards.slice(-1);
+      const talk = await Promise.all([
+        why(comment(ana, team, spoken?.id ?? "", "Espera")),
+        why(boards.removeCard(bia, { id: spoken?.id, team })),
+        why(comment(bia, team, spoken?.id ?? "", "Espera também")),
+      ]);
+      expect(talk[1]).toBe("done");
+      expect(
+        talk.every((answer) => ["done", CARD_GONE].includes(answer))
+      ).toBeTruthy();
+      const { rows: orphans } = await outside.query(
+        "SELECT FROM team_card_comments WHERE card_id = $1",
+        [spoken?.id]
+      );
+      expect(orphans).toHaveLength(0);
+      cards.push(await add(ana, team, { title: "No lugar dele" }));
+
       // A column that goes while a card comes in: one of them is refused.
       const [out, into] = await Promise.all([
         why(
@@ -615,9 +965,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(detail("Outros")).resolves.toBe(CHANGED);
       await boards.removeCard(ana, { id: bare.id, team });
 
-      const board = await boards.board(bia, team);
+      // One person changing the same comment on two screens.
+      const said = await comment(ana, team, card.id, "Um");
+      const reword = async (text: string, before?: string): Promise<string> =>
+        await why(
+          boards.saveComment(ana, {
+            card: card.id,
+            id: said.id,
+            team,
+            text,
+            was: before,
+          })
+        );
+      const screens = await Promise.all([
+        reword("Pelo celular", "Um"),
+        reword("Pelo computador", "Um"),
+      ]);
+      expect(screens.toSorted()).toStrictEqual([CHANGED, "done"].toSorted());
+      await expect(reword("Às cegas")).resolves.toBe(CHANGED);
+
+      const board = await boards.board(bia, team, card.id);
       expect(board.right).toBe("columns");
-      expect(board.cards[0]).toMatchObject({ notes: "Dois" });
+      expect(board.open).toMatchObject({ notes: "Dois" });
       const [todo, doing, done] = board.columns;
       const { result: columns } = await boards.setColumns(bia, {
         columns: [
@@ -685,6 +1054,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const [asked, said] of cards) {
         const answer = await why(boards.saveCard(ana, { card: asked, team }));
         expect({ answer, asked }).toStrictEqual({ answer: said, asked });
+      }
+      const long = "x".repeat(TEAM_BOARD_LIMITS.comment + 1);
+      const comments: [Record<string, unknown>, string][] = [
+        [{}, INVALID],
+        [{ text: null }, INVALID],
+        [{ text: ["Oi"] }, INVALID],
+        [{ text: " \n\u0000 " }, "Write the comment first."],
+        [{ text: long }, "That comment is too long."],
+        [{ card: "nunca", text: "Oi" }, CARD_GONE],
+        [{ card: undefined, text: "Oi" }, CARD_GONE],
+        [{ id: 7, text: "Oi" }, INVALID],
+        [{ id: "nunca", text: "Oi" }, COMMENT_GONE],
+      ];
+      for (const [asked, said] of comments) {
+        const answer = await why(
+          boards.saveComment(ana, {
+            card: card.id,
+            team,
+            text: undefined,
+            ...asked,
+          })
+        );
+        expect({ answer, asked }).toStrictEqual({ answer: said, asked });
+      }
+      for (const id of [undefined, "", 7, "nunca", "x\0y"]) {
+        await expect(
+          why(boards.removeComment(ana, { card: card.id, id, team }))
+        ).resolves.toBe(COMMENT_GONE);
       }
       const move = { column: columns[1]?.id, id: card.id, team };
       await expect(
@@ -760,6 +1157,41 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const packed = await boards.board(ana, team);
       expect(packed.cards).toHaveLength(TEAM_BOARD_LIMITS.cards);
       expect(packed.cards.at(-1)?.id).toBe(card.id);
+
+      const longest = await comment(ana, team, card.id, ` ${long.slice(1)} `);
+      expect(longest.text).toHaveLength(TEAM_BOARD_LIMITS.comment);
+      await outside.query(
+        `INSERT INTO team_card_comments (id, card_id, person_id, text, created_at)
+         SELECT 'said-' || n, $1, $2, 'Muitos', n FROM generate_series(1, $3::int) AS n`,
+        [card.id, ana, TEAM_BOARD_LIMITS.comments - 2]
+      );
+      const talk = await Promise.all(
+        ["Penúltimo", "Último", "Depois"].map(
+          async (text) => await why(comment(ana, team, card.id, text))
+        )
+      );
+      expect(talk.filter((said) => said === "done")).toHaveLength(1);
+      expect(
+        talk.filter(
+          (said) =>
+            said === "This card has too many comments. Delete one first."
+        )
+      ).toHaveLength(2);
+      const talked = await boards.board(ana, team, card.id);
+      expect(talked.cards.at(-1)?.comments).toBe(TEAM_BOARD_LIMITS.comments);
+      expect(talked.open?.comments).toHaveLength(TEAM_BOARD_LIMITS.comments);
+      // Full of comments, one of them can still be changed.
+      await expect(
+        why(
+          boards.saveComment(ana, {
+            card: card.id,
+            id: longest.id,
+            team,
+            text: "Curto",
+            was: longest.text,
+          })
+        )
+      ).resolves.toBe("done");
     }, 60_000);
 
     it("gives the starting columns to the teams that were already here", async () => {
@@ -853,6 +1285,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           expect(heard(page)).toStrictEqual([team]);
         }
         const move = { column: board.columns[1]?.id, id: card.id, team };
+        const said = await his.call<TeamCardComment>("saveTeamCardComment", {
+          card: card.id,
+          team,
+          text: "Combinado em segredo",
+        });
+        await waitFor("the news of a comment", () => heard(hers).length === 2);
+        // It says that the board changed, and nothing of what was said.
+        expect(JSON.stringify(hers.events())).not.toContain("segredo");
+        await expect(
+          hers.call("teamBoard", { card: card.id, team })
+        ).resolves.toMatchObject({ open: { comments: [said] } });
+        await his.call("removeTeamCardComment", {
+          card: card.id,
+          id: said.id,
+          team,
+        });
         await his.call("moveTeamCard", move);
         await boss.call("setTeamColumns", {
           columns: [...board.columns, { name: "Em revisão" }],
@@ -860,7 +1308,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           was: board.columns,
         });
         await his.call("removeTeamCard", { id: card.id, team });
-        await waitFor("the last change", () => heard(hers).length === 4);
+        await waitFor("the last change", () => heard(hers).length === 6);
         // Refused: no page hears a thing.
         await expect(his.call("moveTeamCard", move)).rejects.toMatchObject({
           code: "not-found",
@@ -873,11 +1321,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(theirs.call("saveTeamCard", { team })).rejects.toThrow(
           "Invalid request (card)."
         );
+        await expect(
+          theirs.call("saveTeamCardComment", {
+            card: card.id,
+            team,
+            text: "De fora",
+          })
+        ).rejects.toMatchObject({ code: "not-allowed", message: UNAVAILABLE });
+        await expect(
+          hers.call("saveTeamCardComment", { card: card.id, team, text: 7 })
+        ).rejects.toThrow("Invalid request (text).");
         await expect(hers.call("teamBoards")).resolves.toMatchObject([
           { id: team },
         ]);
         await expect(theirs.call("teamBoards")).resolves.toStrictEqual([]);
-        expect(heard(hers)).toHaveLength(4);
+        expect(heard(hers)).toHaveLength(6);
         expect(heard(theirs)).toStrictEqual([]);
       } finally {
         for (const page of opened) {

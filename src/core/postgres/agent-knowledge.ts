@@ -66,7 +66,7 @@ async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<D
      UNION ALL SELECT 1 FROM document_folders WHERE all_agents = 'read' LIMIT 1`, [a.agent.id])).rowCount) return []
   const audience = await audienceOf(c, a, personal)
   const { folders } = await loadWorld(c, a.person)
-  return folders.filter(f => canReadFolder(a.person, a.agent.id, audience, folders, f.id))
+  return folders.filter(f => canReadFolder(a.person, a.agent, audience, folders, f.id))
 }
 
 const missing = JSON.stringify({ available: false })

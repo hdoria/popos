@@ -226,6 +226,9 @@ describe('B. with people', () => {
     expect(stored().accounts.some((a) => a.person === carlaId)).toBe(false)
     expect(await err(carla.call('decideApproval', { id: 'req-token', decision: 'approved' }))).not.toBe('ok')
     expect(state('req-token')).toBe('pending')
+    // Words changed on a card run on PostgreSQL alone: refused here, never dropped for the agent's own.
+    await expect(err(carla.call('decideApproval', { id: 'none', decision: 'approved' }))).resolves.toBe('ok')
+    await expect(err(carla.call('decideApproval', { id: 'none', decision: 'approved', texts: { title: 'Mine' } }))).resolves.not.toBe('ok')
     // Her token, pasted in the card.
     await carla.call('setMyConnectorToken', { id: shared, token: 'at-carla', approval: 'req-token' })
     await expect.poll(() => state('req-token')).toBe('approved')

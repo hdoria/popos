@@ -9,7 +9,10 @@ import type {
 } from "../../shared/team-board";
 
 // What the server said of a change, once the board was read again after it.
-export type Saved<T> = { ok: true; value: T } | { ok: false; wrong: unknown };
+// `told`: the page already said that the board is no longer theirs to see.
+export type Saved<T> =
+  | { ok: true; value: T }
+  | { ok: false; told?: boolean; wrong: unknown };
 
 // `meanwhile`: the board as it will be, shown until the server answers.
 export type ChangeBoard = <T>(
@@ -71,12 +74,15 @@ export const withChanges = (
       ? {
           ...card,
           dueAt: changed(card.dueAt, changes.dueAt),
-          notes: changed(card.notes, changes.notes),
           personId: changed(card.personId, changes.personId),
           title: changes.title ?? card.title,
         }
       : card
   ),
+  open:
+    board.open?.id === id
+      ? { ...board.open, notes: changed(board.open.notes, changes.notes) }
+      : board.open,
 });
 
 export const withoutCard = (board: TeamBoard, id: string): TeamBoard => ({
