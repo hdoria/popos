@@ -3765,6 +3765,7 @@
   "shared.toolApprovals.notMadeTogether": "Só consigo propor uma coisa de cada vez, sozinha. Peça cada uma numa mensagem só para ela.",
   "shared.toolApprovals.notMadeUnclear": "Não consegui montar a proposta. Confira os detalhes, como o nome e a data, e peça de novo.",
   "shared.toolApprovals.nothingDone": "Nada foi feito.",
+  "shared.toolApprovals.partNotDone": "Parte do que tentei fazer não foi feita.",
   "shared.types.and": " e ",
   "shared.types.customName": "Nome próprio",
   "shared.types.dayNames": "domingo,segunda,terça,quarta,quinta,sexta,sábado",

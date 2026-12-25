@@ -3765,6 +3765,7 @@
   "shared.toolApprovals.notMadeTogether": "I can only propose one thing at a time, on its own. Ask me for each one in a message just for it.",
   "shared.toolApprovals.notMadeUnclear": "I couldn’t put the proposal together. Check the details, such as the name and the date, and ask me again.",
   "shared.toolApprovals.nothingDone": "Nothing was done.",
+  "shared.toolApprovals.partNotDone": "Part of what I tried wasn’t done.",
   "shared.types.and": " and ",
   "shared.types.customName": "Custom name",
   "shared.types.dayNames": "Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday",

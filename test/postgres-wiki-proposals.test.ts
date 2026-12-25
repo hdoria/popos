@@ -551,7 +551,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([{ title: TITLE }]);
     }, 90_000);
 
-    it("keeps a channel's lead quiet when it calls a change done that was never proposed", async () => {
+    it("puts the note under what a channel's lead found when it calls a change done that was never proposed, and nowhere else", async () => {
       const d = await setup([]);
       const { agent, boss } = d;
       await boss.call("wikiSave", { body: BODY, title: TITLE });
@@ -577,6 +577,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             { new: "Friday", old: "Sunday", page: TITLE },
           ]),
         ],
+        // The note never makes it speak: neither with no words of its own, nor when it has nothing to add.
         [open, edit({ old: "Sunday" })],
         [both, inWords(done)],
         [both, inWords("NOTHING_TO_ADD")],
@@ -588,18 +589,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(d.say(boss, room)).resolves.toBeUndefined();
       }
       const { rows } = await sql.query<{ text: string }>(
-        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq",
         [room]
       );
-      expect(rows).toStrictEqual([{ text: "On Monday, early." }]);
+      const note = (why: string): string =>
+        `${done}\n\n${L(`shared.toolApprovals.${why}`, { max: TOOL_LIMITS.pageCall })}`;
+      expect(rows.map(({ text }) => text)).toStrictEqual([
+        note("pagePassage"),
+        note("pageTogether"),
+        "On Monday, early.",
+      ]);
       const { rows: ends } = await sql.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
         [agent.id]
       );
       expect(ends).toStrictEqual([
+        { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
-        { reason: "incomplete", status: "failed" },
-        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: null, status: "done" },
       ]);

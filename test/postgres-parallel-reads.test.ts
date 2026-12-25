@@ -35,6 +35,7 @@ import { MEMBER_DEFAULTS } from "../src/shared/administration";
 import { failureNote } from "../src/shared/agents";
 import type { AgentLimits, ReplyStep } from "../src/shared/agents";
 import { AI_CATALOG } from "../src/shared/ai-providers";
+import { L } from "../src/shared/lang";
 import { fakeRemote, text } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import {
@@ -414,8 +415,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Having looked nothing up, it may still do all it could.
       expect(offeredIn(d.sent[3])).toStrictEqual(offeredIn(d.sent[2]));
       expect(offeredIn(d.sent[3])).toContain("ask_question");
-      expect(both).toMatchObject({ reason: "incomplete", status: "failed" });
+      // Then the person hears it.
+      expect(both).toMatchObject({ status: "done" });
       expect(both).not.toHaveProperty("proposal");
+      await expect(d.last()).resolves.toBe(
+        `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.notMadeTogether")}`
+      );
       expect(d.sent).toHaveLength(4);
       // Nothing changed in the service.
       expect(d.tracker.calls.map((c) => c.name)).toStrictEqual([FIND.name]);
