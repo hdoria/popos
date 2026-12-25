@@ -866,25 +866,187 @@ describe("what to look at before sharing", () => {
 
   it.each([
     ["Senha Wi-Fi", "tucano2024"],
-    ["Senha (atual)", "tucano azul bem forte mesmo"],
+    ["Senha (atual)", "11912345678"],
     ["Password current", "tucano@example.com"],
+    ["Usuário/Senha", "bia 11912345678"],
+    ["Usuário / Senha", "bia/tucano2024"],
+    ["Login e senha", "bia tucano2024"],
   ])(
-    "hides the column under %s in a row that holds a password",
+    "finds the password in the column under %s, by itself too",
     (title, value) => {
       const table = (last: string): string =>
         `| Rede | ${title} | ${last} |\n| --- | --- | --- |\n| Loja | ${value} | 4821 |`;
       expect(kinds(table("PIN"))).toStrictEqual([
         ["secret", "| Loja | •••• | •••• |"],
       ]);
-      // By itself such a title says too little to warn of every cell under it.
-      expect(
-        kinds(table("Andar")).filter(([kind]) => kind === "secret")
-      ).toStrictEqual([]);
+      expect(kinds(table("Andar"))).toStrictEqual([
+        ["secret", "| Loja | •••• | 4821 |"],
+      ]);
       expect(kinds(`| ${title} | ${value} | PIN | 4821 |`)).toStrictEqual([
         ["secret", expect.not.stringContaining("tucano")],
       ]);
     }
   );
+
+  it.each([
+    ["Chave primária", "id_1"],
+    ["Token budget", "4000"],
+    ["Senha Wi-Fi", "ver o cofre"],
+  ])("warns of no cell under %s that says %s", (title, value) => {
+    expect(
+      kinds(`| Rede | ${title} |\n| --- | --- |\n| Loja | ${value} |`)
+    ).toStrictEqual([]);
+  });
+
+  it.each([
+    ["| Loja | Senha |\n| - | - |\n| Centro | tuc|ano2024 |"],
+    ["| Loja | Senha |\n| - | - |\n| Centro | tucano | 11912345678 |"],
+    ["|Senha|Loja|\n|-|-|\n|tuc|ano|azul9|Centro|"],
+    ["| Senha | tuc|ano2024 |"],
+    ["| Senha | tuc|ano|11912345678 | Loja | Centro |"],
+    ["| Loja | Senha |\n| - | - |\n| Centro | tucano azul bem forte mesmo |"],
+  ])("shows no part of the password in the cells of %j", (text) => {
+    const found = kinds(text);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.[0]).toBe("secret");
+    expect(found[0]?.[1]).not.toMatch(/tuc|ano|azul|\d/u);
+  });
+
+  it("takes no label for the rest of a password, in a row with more cells", () => {
+    expect(
+      kinds(
+        "| Chave | Valor |\n| --- | --- |\n| x | **Senha** - | tucano azul |"
+      )
+    ).toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      "> | Loja | Senha |\n> | --- | --- |\n> | Centro | 11912345678 |",
+      "> | Centro | •••• |",
+    ],
+    [">Loja | Senha\n>--- | ---\n>Centro | tucano", ">Centro | ••••"],
+    [
+      "> > | Senha | Loja |\n> > | --- | --- |\n> > | tucano@example.com | Centro |",
+      "> > | •••• | Centro |",
+    ],
+  ])("reads the table in the quotation %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["senha: |\n  11912345678", "senha: ••••"],
+    ["senha: >\n  tucano@example.com", "senha: ••••"],
+    ["senha: |\n11912345678", "senha: ••••"],
+    ["password: >-\n  um 11912345678\n  dois 11987654321", "password: ••••"],
+    ["- senha: |2+ # a do cofre\n    Caio\n\n    11912345678", "- senha: ••••"],
+    ['- "senha": |\n    11912345678', '- "senha": ••••'],
+    ["DB_PASS: |\n  tucano azul bem forte\n  Caio", "DB_PASS: ••••"],
+    ["password: |\n  tucano, PIN: 4821\n  11912345678", "password: ••••"],
+  ])("shows none of the block of YAML in %j", (text, shown) => {
+    expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it("still finds what comes after a block of YAML", () => {
+    expect(
+      kinds(
+        "- senha: |\n    tucano\n    11912345678\n  email: vendas@example.com\nfone: 11987654321"
+      )
+    ).toStrictEqual([
+      ["secret", "- senha: ••••"],
+      ["email", "vendas@example.com"],
+      ["number", "11987654321"],
+    ]);
+  });
+
+  it.each([
+    ["Senhas:\n- Wi-Fi: tucano\n- Portão: 11912345678", "Senhas: ••••"],
+    ["Senhas:\n- 11912345678\n- 11987654321", "Senhas: ••••"],
+    [
+      "As senhas:\n1. Wi-Fi: tucano. Portão: 11912345678\n2) Loja - Caio",
+      "As senhas: ••••",
+    ],
+    [
+      "**Passwords:**\n\n* Wi-Fi: blue\n\n* Gate: vendas@example.com",
+      "**Passwords:** ••••",
+    ],
+    ["> Senhas:\n> - Wi-Fi: tucano\n> - Portão: 11912345678", "> Senhas: ••••"],
+    ["senhas:\n  wifi: tucano\n  portao: 11912345678", "senhas: ••••"],
+    [
+      "- Senhas da loja:\n  - Sala do fundo da loja 11912345678\n  - Cofre\n    - Caio 2024",
+      "- Senhas da loja: ••••",
+    ],
+    ["## Senhas\n\n- Wi-Fi: x9\n- **Portão:** 11912345678", "## Senhas ••••"],
+    [
+      "Senhas:\n- [ ] Wi-Fi: x9\n- [x] https://example.com/join/tucano",
+      "Senhas: ••••",
+    ],
+    ["Senhas\n- Portão: 11912345678", "Senhas ••••"],
+  ])("shows none of the passwords in the list %j", (text, shown) => {
+    expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it("keeps the label of an item, and goes on to the next ones", () => {
+    expect(
+      kinds(
+        "Senhas:\n- Senha do Wi-Fi:\n  tucano\n- PIN do cofre: 4821\n- Portão: 11912345678"
+      )
+    ).toStrictEqual([
+      ["secret", "- Senha do Wi-Fi: ••••"],
+      ["secret", "- PIN do cofre: ••••"],
+      ["secret", "Senhas: ••••"],
+    ]);
+  });
+
+  it("ends a list of passwords where the list ends", () => {
+    expect(
+      kinds(
+        "- Senhas:\n  - Wi-Fi: tucano\n  - Portão: ipê\n- Contato: vendas@example.com"
+      )
+    ).toStrictEqual([
+      ["secret", "- Senhas: ••••"],
+      ["email", "vendas@example.com"],
+    ]);
+    expect(
+      kinds("Senhas:\n- Wi-Fi: tucano\n\nLigue para 11987654321")
+    ).toStrictEqual([
+      ["secret", "Senhas: ••••"],
+      ["number", "11987654321"],
+    ]);
+  });
+
+  it("takes no advice about passwords for a list of them", () => {
+    const people = ["Caio Lima"];
+    for (const text of [
+      "## Senhas\n\n- Nunca peça a senha de alguém numa conversa aberta\n- Dúvidas: fale com Caio",
+      "How to reset the passwords of a store:\n- Go to its page\n- Ask Caio",
+    ]) {
+      expect(kinds(text, people)).toStrictEqual([["person", "Caio"]]);
+    }
+    expect(
+      kinds("Senhas e contatos:\n- Wi-Fi: x9\n- Portaria: Caio", people)
+    ).toStrictEqual([
+      ["secret", "Senhas ••••"],
+      ["person", "Caio"],
+    ]);
+  });
+
+  it.each([
+    ['senha: "ab tucano@example.com"', "senha: ••••"],
+    ["senha: 'ab. 11912345678'", "senha: ••••"],
+    ["senha: `ab tucano@example.com`", "senha: ••••"],
+    ["senha: **ab tucano@example.com**", "senha: ••••"],
+    ["Password: “ab tucano@example.com”", "Password: ••••"],
+    ["DB_PASSWORD=`ab https://example.com/tucano`", "DB_PASSWORD=••••"],
+    ["A senha é «ab tucano@example.com»", "A senha é ••••"],
+    ['Senha:\n"ab tucano@example.com"', "Senha: ••••"],
+  ])("masks all that the quotes hold in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    expect(kinds(`${text} ou vendas@example.com`)).toStrictEqual([
+      ["secret", expect.not.stringContaining("tucano")],
+      ["email", "vendas@example.com"],
+    ]);
+  });
 
   it("takes no step under a sentence for a password", () => {
     expect(
