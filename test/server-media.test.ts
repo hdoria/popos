@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "../src/shared/lang";
 import { mediaGiven } from "../src/shared/server-media";
+import { latch } from "./helpers/latch";
 
 interface Details {
   isMainFrame: boolean;
@@ -23,6 +24,7 @@ type Handler = (
 
 // A page, as far as these tests go.
 const contents = (): object => ({
+  close: vi.fn<() => void>(),
   focus: vi.fn<() => void>(),
   isDestroyed: () => false,
   loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
@@ -31,6 +33,8 @@ const contents = (): object => ({
 });
 
 const fake = vi.hoisted(() => ({
+  // Until when the person thinks about it.
+  answering: Promise.resolve(),
   asked: [] as string[],
   handlers: new Map<string, unknown>(),
   // What the person answers, and what the system does.
@@ -67,7 +71,7 @@ vi.mock(import("electron"), () => {
     dialog: {
       showMessageBox: async (_window: unknown, asks: { message: string }) => {
         fake.asked.push(asks.message);
-        await Promise.resolve();
+        await fake.answering;
         return { response: fake.says };
       },
     },
@@ -154,6 +158,7 @@ beforeEach(async () => {
   setLang("en");
   fake.asked.length = 0;
   fake.systemAsked.length = 0;
+  fake.answering = Promise.resolve();
   fake.says = 0;
   fake.system = true;
   on("linux");
@@ -234,6 +239,19 @@ describe("the question about a server's camera", () => {
     expect(readFileSync(file(), "utf-8")).not.toContain("camera");
     fake.says = 0;
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+  });
+
+  it("answered after the server was paired again, lets the new access nothing", async () => {
+    const answer = latch();
+    fake.answering = answer.opened;
+    const old = ask("ana", ["video"]);
+    await servers.keep(ANA, "another");
+    answer.open();
+    await expect(old).resolves.toBeFalsy();
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    const sender = fake.views.at(-1);
+    await expect(ask("ana", ["video"], { sender })).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
   });
 
   it("never comes from a server out of sight", async () => {

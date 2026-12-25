@@ -522,9 +522,11 @@ export class Servers {
     if (window === null || this.active !== id) {
       return false
     }
-    const asking = this.askingCamera.get(id) ?? askForCamera(window, serverName(saved.origin)).finally(() => { this.askingCamera.delete(id) })
-    this.askingCamera.set(id, asking)
-    const allowed = await asking
+    // About this access: paired again meanwhile, the yes isn't the new one's.
+    const access = `${id} ${saved.token}`
+    const asking = this.askingCamera.get(access) ?? askForCamera(window, serverName(saved.origin)).finally(() => { this.askingCamera.delete(access) })
+    this.askingCamera.set(access, asking)
+    const allowed = (await asking) && this.list().some((s) => `${s.id} ${s.token}` === access)
     if (allowed) {
       this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
     }
