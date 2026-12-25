@@ -94,6 +94,13 @@ const inWords =
   (text: string): Step =>
   () => ({ cut: false, ok: true, text, tokens: 1 });
 const fails: Step = () => ({ ok: false, reason: "unavailable" });
+// An answer in words that asks for something along with them.
+const wordsWith =
+  (text: string, name: string, args: object): Step =>
+  async (request) => {
+    const asks = await calling([name, args])(request);
+    return { ...asks, text };
+  };
 const document = (folder: string, more: object = {}): Step =>
   calling(["create_document", { folder, name: "Monday", text: TEXT, ...more }]);
 
@@ -364,6 +371,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows;
     };
 
+    // The file this proposal, just approved, was saved as.
+    const fileOf = async (id: string): Promise<string> => {
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT d.id FROM documents d JOIN tool_approvals t ON t.decided_at = d.created_at WHERE t.id = $1",
+        [id]
+      );
+      expect(rows).toHaveLength(1);
+      return rows[0]?.id ?? "";
+    };
+    // As they were kept before the proposal had the number of its file.
+    const older = async (id: string): Promise<void> => {
+      await sql.query(
+        "UPDATE tool_approvals SET args = args - 'document' WHERE id = $1",
+        [id]
+      );
+    };
+
     beforeAll(async () => {
       root = path.join(mkdtempSync(path.join(tmpdir(), "pg-papers-")), "proof");
       mkdirSync(root);
@@ -529,6 +553,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(told).toContain(minutes.name);
       expect(told).not.toContain(`rule ${serial}`);
       expect(told).toContain("There are others");
+      // Names people give in their own language, with an acronym or a word in Latin letters, are as good as any.
+      const real = [
+        "PDF\u30D5\u30A1\u30A4\u30EB",
+        "\u8D22\u52A1ERP",
+        "\uC778\uC0AC\uD300HR",
+        "\u03A0\u03C9\u03BB\u03AE\u03C3\u03B5\u03B9\u03C2 CRM",
+        "SMM\u0449\u0438\u043A\u0438",
+        "\u041A\u0430\u0434\u0440\u044B IT",
+      ];
+      for (const name of real) {
+        await d.folder(name);
+      }
+      await d.say(page, dm);
+      const all = JSON.stringify(d.sent.at(-1)?.tools);
+      for (const name of real) {
+        expect(all).toContain(name);
+      }
       // It is still theirs to use, by the path as they copy it.
       d.steps.push(document(sly.name));
       expect(cardOf(await d.say(page, dm)).folderId).toBe(sly.id);
@@ -540,6 +581,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [`Notes ${serial}`, `Notes\u200D ${serial}`, true],
         // One the agent doesn't read is on the card's side only.
         [`Lists ${serial}`, `Lists ${serial}\u0085`, false],
+        // In letters of another alphabet, some of them or all.
+        [`Payroll ${serial}`, `P\u0430yroll ${serial}`, true],
+        [`COPA ${serial}`, `\u0421\u041E\u0420\u0410 ${serial}`, true],
+        [`Zoo ${serial}`, `\u0396\u03BF\u03BF ${serial}`, true],
         [`${minutes.name}/Weekly`, `${minutes.name} › Weekly`, true],
       ];
       for (const [name, twin, reads] of twins) {
@@ -896,6 +941,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.say(page, dm);
       expect(d.steps).toStrictEqual([]);
       await expect(said(dm)).resolves.toBe("");
+      // Nor in the name of that file.
+      await back();
+      d.steps.push(
+        calling(["make_file", { ...file, name: minutes.name }]),
+        loses(inWords("# Places"))
+      );
+      await d.say(page, dm);
+      expect(d.steps).toStrictEqual([]);
+      await expect(said(dm)).resolves.toBe("");
       // One that names no folder, or one that is still theirs, goes out.
       await back();
       d.steps.push(loses(inWords(`In ${kept.name}, yes`)));
@@ -910,6 +964,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nothing after the one before.
       await expect(said(dm)).resolves.toBe(`In ${kept.name}, yes`);
     }, 90_000);
+
+    it("publishes the name of a folder they lost in no other spelling that reads the same, nor in what it proposes", async () => {
+      const d = await setup();
+      const { dm, minutes, page } = d;
+      const short = await Promise.all(
+        ["TI", "C++", "\u8CA1\u52D9"].map(async (name) => await d.folder(name))
+      );
+      const kept = await d.folder(`Kept ${serial}`);
+      await d.boss.call("updateAgent", { id: d.agent.id, wiki: "read" });
+      const access = async (people: Record<string, Level>): Promise<void> => {
+        for (const one of [minutes, ...short]) {
+          await d.change(one, { access: d.accessOf(people, true) });
+        }
+      };
+      const after = async (then: Step): Promise<string> => {
+        await sql.query("DELETE FROM messages WHERE author_kind = 'agent'");
+        d.steps.push(async (request) => {
+          await access({});
+          return await then(request);
+        });
+        await d.say(page, dm);
+        expect(d.steps).toStrictEqual([]);
+        expect(JSON.stringify(d.sent.at(-1)?.tools)).toContain(minutes.name);
+        await access({ [member.id]: "edit" });
+        return await said(dm);
+      };
+      const n = String(serial);
+      for (const spelled of [
+        `Minutes  ${n}`,
+        `minutes\n${n}`,
+        `minutes_${n}`,
+        `Minutes\\_${n}`,
+        `minutes-${n}`,
+        `**Minutes** ${n}`,
+        `Min\u200Butes\u00A0${n}`,
+        `Minu\uFEFFtes ${n}`,
+        `Minut\u0435s ${n}`,
+        `\u041CINUTES ${n}`,
+        `Min\u03C5tes ${n}`,
+        "ask TI.",
+        "**T\u0406**",
+        // Joined to a script without spaces.
+        "\u305D\u308C\u306FTI\u306B\u3042\u308A\u307E\u3059",
+        "TI\uD300\uC5D0",
+        "\u0E14\u0E39\u0E17\u0E35\u0E48TI",
+        "\u8CA1\u52D9\u90E8",
+      ]) {
+        const out = await after(inWords(`It is in ${spelled}`));
+        expect([spelled, out]).toStrictEqual([spelled, ""]);
+      }
+      // Whoever reads the conversation would read it from then on, and the others are on a card.
+      const asks: [name: string, args: object][] = [
+        ["remember", { text: `Pears go in minutes_${n}` }],
+        [
+          "create_task",
+          {
+            agent_does_it: false,
+            due: null,
+            notes: null,
+            title: `Sort Minutes ${n}`,
+          },
+        ],
+        ["create_wiki_page", { text: `In Minutes  ${n}`, title: "Pears" }],
+        [
+          "create_document",
+          { folder: kept.name, name: minutes.name, text: "x" },
+        ],
+      ];
+      for (const [name, args] of asks) {
+        const out = await after(wordsWith("Noted", name, args));
+        expect([name, out]).toStrictEqual([name, ""]);
+      }
+      // One that names neither goes out, however common the letters of a name are.
+      const free = `The notice, "partial", has article ${n}, grade C and minutes`;
+      await expect(after(inWords(free))).resolves.toBe(free);
+      await expect(
+        after(wordsWith(free, "remember", { text: free }))
+      ).resolves.toContain(free);
+    }, 150_000);
 
     it("publishes no proposal once the last folder went between the call and the message", async () => {
       const d = await setup();
@@ -1227,6 +1360,171 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       }
     }, 240_000);
+
+    it("loses the words of one that was saved once its file is gone for good, and not while it is in the trash", async () => {
+      const d = await setup();
+      const { boss, dm, minutes, page } = d;
+      const elsewhere = await d.folder(`Elsewhere ${serial}`);
+      const makes = async (more: object = {}): Promise<string> => {
+        d.steps.push(document(minutes.name, more));
+        const { id } = cardOf(await d.say(page, dm));
+        await expect(decide(page, id)).resolves.toBe("ok");
+        return id;
+      };
+      const words = async (id: string): Promise<string> => {
+        const [row] = await left([id]);
+        expect(row).toMatchObject({ agent_id: d.agent.id, status: "done" });
+        return JSON.stringify(row?.args);
+      };
+      const stays = await makes();
+      const plain = await makes();
+      const changed = await makes();
+      const before = await makes();
+      const beforeChanged = await makes();
+      const files = new Map<string, string>();
+      for (const id of [plain, changed, before, beforeChanged]) {
+        files.set(id, await fileOf(id));
+      }
+      await older(before);
+      await older(beforeChanged);
+      for (const id of [changed, beforeChanged]) {
+        const file = files.get(id);
+        await boss.call("docRename", { id: file, name: `Other ${id}.md` });
+        await boss.call("docAddVersion", {
+          data: Buffer.from("Now of apples").toString("base64"),
+          expectedVersion: 1,
+          folderId: minutes.id,
+          id: file,
+          name: `Other ${id}.md`,
+        });
+        await sql.query("UPDATE documents SET folder_id = $2 WHERE id = $1", [
+          file,
+          elsewhere.id,
+        ]);
+      }
+      for (const [id, file] of files) {
+        await boss.call("docTrash", { id: file });
+        await expect(words(id)).resolves.toContain("pears");
+        await expect(cardIn(page, dm, id)).resolves.toMatchObject({
+          content: TEXT,
+          status: "done",
+        });
+        const told = page.events().length;
+        await boss.call("docPurge", { id: file });
+        // When it was proposed, by which agent and how it ended: all that is left.
+        await expect(words(id)).resolves.toBe("{}");
+        await expect(cardIn(page, dm, id)).rejects.toThrow("No document");
+        // A page that is open loses the card as well.
+        await waitFor("the card gone", () =>
+          page
+            .events()
+            .slice(told)
+            .some(
+              (e) =>
+                e.type === "agent_replies" && !JSON.stringify(e).includes(id)
+            )
+        );
+      }
+      await expect(words(stays)).resolves.toContain("pears");
+      // What the agent is told of them later names none that went.
+      d.steps.push(inWords("Noted"));
+      await d.say(page, dm);
+      const told = JSON.stringify(d.sent.at(-1));
+      expect(told.match(/they approved it/gu)).toHaveLength(1);
+    }, 150_000);
+
+    it("keeps the words of an older one while it can't tell which file was its own", async () => {
+      const d = await setup();
+      const { boss, dm, minutes, page } = d;
+      const ids: string[] = [];
+      for (const text of [TEXT, TEXT, "Of apples"]) {
+        d.steps.push(document(minutes.name, { text }));
+        const { id } = cardOf(await d.say(page, dm));
+        await decide(page, id);
+        ids.push(id);
+      }
+      // Three approved at one moment, two of them alike.
+      await sql.query("UPDATE documents SET created_at = 5");
+      await sql.query(
+        "UPDATE tool_approvals SET decided_at = 5, args = args - 'document' WHERE id = ANY($1)",
+        [ids]
+      );
+      const whose = async (): Promise<boolean[]> => {
+        const rows = await left(ids);
+        return rows.map(({ args }) => Object.keys(args).length > 0);
+      };
+      const { rows } = await sql.query<{ id: string }>(
+        "SELECT id FROM documents ORDER BY name"
+      );
+      const seenAt: boolean[][] = [];
+      for (const { id } of rows) {
+        await boss.call("docTrash", { id });
+        await boss.call("docPurge", { id });
+        seenAt.push(await whose());
+      }
+      // When the last goes, all three are of no file any more.
+      expect(seenAt).toStrictEqual([
+        [true, true, true],
+        [true, true, true],
+        [false, false, false],
+      ]);
+    }, 90_000);
+
+    it("loses the words of one whose file went with the person it had come to", async () => {
+      const d = await setup();
+      const { dm, minutes, page, pool } = d;
+      const heir = "person-heir";
+      await sql.query(
+        "INSERT INTO people (id, name, role, created_at) VALUES ($1, 'Ivo', 'member', 1)",
+        [heir]
+      );
+      d.steps.push(document(minutes.name), document(minutes.name));
+      const ids: string[] = [];
+      while (ids.length < 2) {
+        const { id } = cardOf(await d.say(page, dm));
+        await decide(page, id);
+        ids.push(id);
+      }
+      await sql.query(
+        `WITH home AS (INSERT INTO document_folders (id, owner, name, created_at, team) VALUES ('heir-home', $1, 'Mine', 1, false) RETURNING id)
+         UPDATE documents SET owner = $1, team = false, folder_id = 'heir-home' WHERE created_at = (SELECT decided_at FROM tool_approvals WHERE id = $2)`,
+        [heir, ids[0]]
+      );
+      const staff = new PostgresAdministration(pool);
+      await staff.removePerson(owner.id, heir);
+      const kept = await left(ids);
+      expect(JSON.stringify(kept[0]?.args)).toContain("pears");
+      await staff.purgePerson(owner.id, heir);
+      const rows = await left(ids);
+      expect(rows[0]?.args).toStrictEqual({});
+      expect(rows[0]?.status).toBe("done");
+      expect(JSON.stringify(rows[1]?.args)).toContain("pears");
+    }, 90_000);
+
+    it("takes Markdown and plain text, and no other kind of text", async () => {
+      const d = await setup();
+      const { dm, minutes, page } = d;
+      const names: Record<string, string> = {
+        "a.markdown": "a.markdown",
+        "b.TXT": "b.TXT",
+        "c.md": "c.md",
+        "v1.2": "v1.2.md",
+      };
+      for (const [name, kept] of Object.entries(names)) {
+        d.steps.push(document(minutes.name, { name }));
+        expect(cardOf(await d.say(page, dm)).name).toBe(kept);
+      }
+      for (const end of ["json", "yml", "yaml", "LOG", "csv", "html"]) {
+        d.steps.push(document(minutes.name, { name: `a.${end}` }));
+        const proposed = await d.say(page, dm);
+        expect([end, proposed]).toStrictEqual([end, undefined]);
+        await expect(said(dm)).resolves.toBe(
+          L("shared.toolApprovals.documentUnclear", {
+            max: TOOL_LIMITS.pageCall,
+          })
+        );
+      }
+    }, 90_000);
 
     it("forgets the proposal with the person, not the team's file", async () => {
       const d = await setup([], leaver);

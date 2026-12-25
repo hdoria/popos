@@ -284,10 +284,10 @@ export interface PageEditProposal {
 export type WikiWrite = PageProposal | PageEditProposal
 // A file as Documentos would keep it, byte by byte. folder: its folder's id. place: that folder as it was when this was
 // proposed. Only the server knows both (src/core/postgres/document-proposals.ts): until then, folder is the path as the
-// agent wrote it, and without a place no folder matches.
+// agent wrote it, and without a place no folder matches. document: the file it was saved as, once it was.
 export interface DocumentProposal {
   tool: 'create_document'
-  args: { content: string; folder: string; name: string; place: string }
+  args: { content: string; document?: string; folder: string; name: string; place: string }
 }
 // What an agent proposes by a tool of its own.
 export type ToolProposal = ChannelProposal | TaskProposal | RoutineProposal | MemoryProposal | WikiWrite | DocumentProposal
