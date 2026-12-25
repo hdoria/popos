@@ -15,9 +15,11 @@ import { isOutsideLink } from '../shared/links'
 import { frameMayLeave } from '../shared/mini-app-kit'
 import { CALM_MS, isPreviewOf, isServerFile, onServer, pairProblem, parsePairing, retryIn, serverMayHave, serverName, unreachablePage } from '../shared/servers'
 import type { ServerFace, ServerNote } from '../shared/servers'
+import { mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { finishSignIn } from './finish-sign-in'
+import { askForCamera, giveMedia } from './server-media'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -29,6 +31,8 @@ interface Saved {
   node?: boolean // this computer is lent to it: its agents use this computer's terminal, files, browser and apps (core/node-link.ts)
   // Its key came ready-made in the link, so other devices may use it too: forgetting never ends it there.
   given?: boolean
+  // The person let its page use the camera.
+  camera?: boolean
 }
 
 // The app's bar above a server's page (the renderer's ServerBar): where to go back. A page that
@@ -69,14 +73,21 @@ export interface ServersDeps {
   showLocal: () => void // the app's window, on screen
 }
 
-// What a server's page may ask for: notifications, writing to the clipboard, the microphone for
-// dictation (audio only), full screen. Never the camera, the screen, files, devices or the location.
-function guard(ses: Session, origin: string): void {
-  ses.setPermissionRequestHandler((_c, permission, done, details) => {
-    if (!onServer((details as { requestingUrl?: string }).requestingUrl ?? '', origin)) return done(false)
+// What a server's page may ask for: notifications, writing to the clipboard, the microphone, full
+// screen, and the camera for calls, which only its own page gets, if the person lets this server
+// (server-media.ts). Never the screen, files, devices or the location.
+interface Page {
+  is: (sender: WebContents) => boolean
+  mayUseCamera: () => Promise<boolean>
+}
+function guard(ses: Session, origin: string, page: Page): void {
+  ses.setPermissionRequestHandler((sender, permission, done, details) => {
+    const { isMainFrame: mainFrame, requestingUrl: frameUrl } = details
+    if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
-      const types = (details as { mediaTypes?: string[] }).mediaTypes ?? []
-      return done(types.length > 0 && types.every((t) => t === 'audio'))
+      const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
+      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), page.mayUseCamera, done)
+      return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
   })
@@ -97,6 +108,7 @@ export class Servers {
   private host: BrowserWindow | null = null // the window the view is in now
   private guarded = new WeakSet<Session>()
   private quitting = false
+  private readonly askingCamera = new Map<string, Promise<boolean>>()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
@@ -351,7 +363,7 @@ export class Servers {
     }
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
-      guard(ses, s.origin)
+      guard(ses, s.origin, { is: (sender) => this.views.get(s.id)?.webContents === sender, mayUseCamera: async () => await this.mayUseCamera(s.id) })
       this.follow(ses, s)
       this.guarded.add(ses)
     }
@@ -498,6 +510,25 @@ export class Servers {
         }
       }
     })
+  }
+
+  // Asked once, and only by the server on screen: one out of sight waits until it is seen.
+  private async mayUseCamera(id: string): Promise<boolean> {
+    const saved = this.list().find((s) => s.id === id)
+    if (saved === undefined || saved.camera === true) {
+      return saved?.camera === true
+    }
+    const window = this.deps.window()
+    if (window === null || this.active !== id) {
+      return false
+    }
+    const asking = this.askingCamera.get(id) ?? askForCamera(window, serverName(saved.origin)).finally(() => { this.askingCamera.delete(id) })
+    this.askingCamera.set(id, asking)
+    const allowed = await asking
+    if (allowed) {
+      this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
+    }
+    return allowed
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.

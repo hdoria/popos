@@ -1,0 +1,281 @@
+// The camera and the microphone in the desktop app: only the server's own page
+// gets the camera, and only after the person let that server, once.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { setLang } from "../src/shared/lang";
+import { mediaGiven } from "../src/shared/server-media";
+
+interface Details {
+  isMainFrame: boolean;
+  mediaTypes?: string[];
+  requestingUrl: string;
+}
+type Handler = (
+  sender: unknown,
+  permission: string,
+  done: (given: boolean) => void,
+  details: Details
+) => void;
+
+// A page, as far as these tests go.
+const contents = (): object => ({
+  focus: vi.fn<() => void>(),
+  isDestroyed: () => false,
+  loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
+  on: vi.fn<() => void>(),
+  setWindowOpenHandler: vi.fn<() => void>(),
+});
+
+const fake = vi.hoisted(() => ({
+  asked: [] as string[],
+  handlers: new Map<string, unknown>(),
+  // What the person answers, and what the system does.
+  says: 0,
+  system: true,
+  systemAsked: [] as string[],
+  views: [] as unknown[],
+}));
+
+// Hoisted with the mock that uses it.
+const { sessionOf } = vi.hoisted(() => ({
+  sessionOf: (name: string): unknown => ({
+    cookies: { on: vi.fn<() => void>(), set: vi.fn<() => void>() },
+    on: vi.fn<() => void>(),
+    setDevicePermissionHandler: vi.fn<() => void>(),
+    setPermissionCheckHandler: vi.fn<() => void>(),
+    setPermissionRequestHandler: (handler: unknown): void => {
+      fake.handlers.set(name, handler);
+    },
+  }),
+}));
+
+vi.mock(import("electron"), () => {
+  const sessions = new Map<string, unknown>();
+  const electron: unknown = {
+    BrowserWindow: vi.fn<() => void>(),
+    WebContentsView: class {
+      setBounds = vi.fn<() => void>();
+      webContents = contents();
+      constructor() {
+        fake.views.push(this.webContents);
+      }
+    },
+    dialog: {
+      showMessageBox: async (_window: unknown, asks: { message: string }) => {
+        fake.asked.push(asks.message);
+        await Promise.resolve();
+        return { response: fake.says };
+      },
+    },
+    session: {
+      fromPartition: (name: string): unknown => {
+        const known = sessions.get(name) ?? sessionOf(name);
+        sessions.set(name, known);
+        return known;
+      },
+    },
+    shell: {},
+    systemPreferences: {
+      askForMediaAccess: async (kind: string) => {
+        fake.systemAsked.push(kind);
+        await Promise.resolve();
+        return fake.system;
+      },
+    },
+  };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a stand-in for what servers.ts uses
+  return electron as typeof import("electron");
+});
+
+const { BrowserWindow } = await import("electron");
+const { Servers } = await import("../src/main/servers");
+
+const ANA = "https://ana.example.com";
+const BIA = "https://bia.example.com";
+const window = Object.assign(new BrowserWindow(), {
+  contentView: {
+    addChildView: vi.fn<() => void>(),
+    removeChildView: vi.fn<() => void>(),
+  },
+  getContentBounds: () => ({ height: 800, width: 1000 }),
+  isDestroyed: () => false,
+  setTitle: vi.fn<() => void>(),
+  setWindowButtonPosition: vi.fn<() => void>(),
+});
+
+let dir = "";
+let servers: InstanceType<typeof Servers>;
+const file = (): string => path.join(dir, "servers.json");
+const open = async (): Promise<void> => {
+  fake.handlers.clear();
+  fake.views.length = 0;
+  servers = new Servers({
+    changed: vi.fn<() => void>(),
+    dataDir: () => dir,
+    seal: (text) => text,
+    showLocal: vi.fn<() => void>(),
+    unseal: () => "token",
+    window: () => window,
+  });
+  await servers.show("bia");
+  await servers.show("ana");
+};
+const pageOf = (id: string): unknown => fake.views[id === "bia" ? 0 : 1];
+
+async function ask(
+  id: string,
+  mediaTypes: string[],
+  more: Partial<Details> & { sender?: unknown } = {}
+): Promise<boolean> {
+  const { sender = pageOf(id), ...details } = more;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- kept by the stand-in above
+  const handler = fake.handlers.get(`persist:server-${id}`) as Handler;
+  // oxlint-disable-next-line promise/avoid-new -- Electron answers by a callback
+  return await new Promise((resolve) => {
+    handler(sender, "media", resolve, {
+      isMainFrame: true,
+      mediaTypes,
+      requestingUrl: `${id === "ana" ? ANA : BIA}/`,
+      ...details,
+    });
+  });
+}
+
+const { platform } = process;
+const on = (value: string): void => {
+  Object.defineProperty(process, "platform", { value });
+};
+
+beforeEach(async () => {
+  setLang("en");
+  fake.asked.length = 0;
+  fake.systemAsked.length = 0;
+  fake.says = 0;
+  fake.system = true;
+  on("linux");
+  dir = mkdtempSync(path.join(tmpdir(), "popos-server-media-"));
+  writeFileSync(
+    file(),
+    JSON.stringify([
+      { id: "ana", origin: ANA, token: "sealed" },
+      { id: "bia", origin: BIA, token: "sealed" },
+    ])
+  );
+  await open();
+});
+
+afterEach(() => {
+  on(platform);
+  rmSync(dir, { force: true, recursive: true });
+});
+
+describe("the devices a server's page gets", () => {
+  const own = { origin: ANA, own: true };
+  const page = { frameUrl: `${ANA}/`, mainFrame: true };
+
+  it("gives its own page both", () => {
+    expect(
+      mediaGiven({ ...page, types: ["audio", "video"] }, own)
+    ).toStrictEqual(["microphone", "camera"]);
+  });
+
+  it.each([
+    ["a frame inside it", { ...page, mainFrame: false }, own],
+    ["an agent's page", { ...page, frameUrl: `${ANA}/preview/5173/` }, own],
+    ["a window of its own", page, { ...own, own: false }],
+  ])("gives %s the microphone, never the camera", (_who, asking, where) => {
+    expect(mediaGiven({ ...asking, types: ["audio"] }, where)).toStrictEqual([
+      "microphone",
+    ]);
+    expect(mediaGiven({ ...asking, types: ["video"] }, where)).toStrictEqual(
+      []
+    );
+    expect(
+      mediaGiven({ ...asking, types: ["audio", "video"] }, where)
+    ).toStrictEqual([]);
+  });
+
+  it("gives another address nothing, nor what it doesn't know", () => {
+    const other = { ...page, frameUrl: `${BIA}/` };
+    expect(mediaGiven({ ...other, types: ["audio"] }, own)).toStrictEqual([]);
+    expect(
+      mediaGiven({ ...page, frameUrl: "", types: ["audio"] }, own)
+    ).toStrictEqual([]);
+    expect(mediaGiven({ ...page, types: ["screen"] }, own)).toStrictEqual([]);
+  });
+});
+
+describe("the question about a server's camera", () => {
+  it("is asked once for each server, by its address, and kept", async () => {
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toStrictEqual(["Let ana.example.com use your camera?"]);
+    await open();
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(1);
+    await servers.show("bia");
+    await expect(ask("bia", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked.at(-1)).toBe("Let bia.example.com use your camera?");
+  });
+
+  it("is one, however many times the page asks meanwhile", async () => {
+    const both = [ask("ana", ["video"]), ask("ana", ["video"])];
+    await expect(Promise.all(both)).resolves.toStrictEqual([true, true]);
+    expect(fake.asked).toHaveLength(1);
+  });
+
+  it("answered no, gives no camera and is asked again", async () => {
+    fake.says = 1;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+    fake.says = 0;
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+  });
+
+  it("never comes from a server out of sight", async () => {
+    await expect(ask("bia", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toStrictEqual([]);
+  });
+
+  it("is about the camera alone", async () => {
+    await expect(ask("ana", ["audio"])).resolves.toBeTruthy();
+    expect(fake.asked).toStrictEqual([]);
+  });
+
+  it("isn't asked for who may not have it, nor for the screen", async () => {
+    const inFrame = { isMainFrame: false };
+    await expect(ask("ana", ["video"], inFrame)).resolves.toBeFalsy();
+    const elsewhere = { sender: contents() };
+    await expect(ask("ana", ["video"], elsewhere)).resolves.toBeFalsy();
+    // The screen comes without a type.
+    await expect(ask("ana", [])).resolves.toBeFalsy();
+    expect(fake.asked).toStrictEqual([]);
+  });
+});
+
+describe("what a Mac asks the person", () => {
+  beforeEach(() => {
+    on("darwin");
+  });
+
+  it("comes after the server's question, for each device", async () => {
+    await expect(ask("ana", ["audio", "video"])).resolves.toBeTruthy();
+    expect(fake.systemAsked).toStrictEqual(["microphone", "camera"]);
+  });
+
+  it("refused, is a refusal to the page", async () => {
+    fake.system = false;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    await expect(ask("ana", ["audio"])).resolves.toBeFalsy();
+  });
+
+  it("isn't asked for a server the person refused", async () => {
+    fake.says = 1;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.systemAsked).toStrictEqual([]);
+  });
+});
