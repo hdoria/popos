@@ -157,7 +157,7 @@ export class Offline {
     const data: JSON = {
       you: s.you,
       people: s.people.map(({ id, name, role }) => ({ id, name, role })),
-      agents: s.agents.map(({ id, name, handle, color, kind, archived }) => ({ id, name, handle, color, kind, archived })),
+      agents: s.agents.map(({ id, name, handle, color, kind, archived, deleted }) => ({ id, name, handle, color, kind, archived, deleted })),
       conversations: s.conversations.map(({ id, name, kind, members }) => ({ id, name, kind, members })),
       messages,
       // What it answers: offline, the app offers what it did.

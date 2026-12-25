@@ -274,7 +274,7 @@ export function AgentScreen({ agentId }: { agentId: string }) {
           background="transparent"
           actions={
             // Archiving is in the editor. The server doesn't edit an archived one: here it only comes back.
-            !store.managesAgents ? null : !a.archived ? (
+            !store.managesAgents || a.deleted ? null : !a.archived ? (
               <HeroAction icon={Icons.Edit} label={t('Editar %@', a.name)} onClick={() => setEditing(true)} />
             ) : store.serves('archiveAgent') ? (
               <HeroAction icon={Icons.Undo} label={t('Trazer de volta pro time')} onClick={() => setRestoring(true)} />

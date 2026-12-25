@@ -323,6 +323,8 @@ export class Agent {
   readonly limit: number
   readonly used: number
   readonly archived: boolean
+  /** Deleted for good: always archived too, and it doesn't come back. */
+  readonly deleted: boolean
   readonly computer: boolean
   readonly computerKind: string | null
   readonly browser: boolean
@@ -344,6 +346,7 @@ export class Agent {
     this.limit = f.limit ?? 0
     this.used = f.used ?? 0
     this.archived = f.archived ?? false
+    this.deleted = f.deleted ?? false
     this.computer = f.computer ?? false
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
@@ -385,6 +388,7 @@ export class Agent {
       limit: c.dbl('limit', 0),
       used: c.dbl('used', 0),
       archived: c.bool('archived', false),
+      deleted: c.bool('deleted', false),
       computer: c.bool('computer', false),
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),

@@ -1,14 +1,18 @@
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // What the phone apps call against what the server answers. The server has one list: the root's
 // test/fixtures/tucano-rpc.json, which test/postgres-web-chat.test.ts holds to the running server.
+//
+// It reads the source and draws no screen, so it doesn't see:
+// - a `serves` that names the wrong method, or whose answer hides nothing;
+// - a gate gone from a file that asks about the same method somewhere else;
+// - a new name that isn't one of Tucano's and reaches one of the PASSED_ON calls in a variable.
 
 /**
- * What the apps still call and the server doesn't answer, by the issue that will replace it. Their
- * entries are hidden (`serves`). A new absent method fails here, and so does one that no longer
- * belongs: each issue takes its own out.
+ * What the apps still call and the server doesn't answer, by the issue that will replace it. A new
+ * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
   '#485 stop, retry and continue a reply': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
@@ -30,6 +34,48 @@ const EXCEPTIONS: Record<string, string[]> = {
   '#150 push notifications': ['setPush'],
 }
 
+/** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
+const UNGATED: Record<string, string[]> = {
+  'on screen on purpose: #485 and #486 are changing these calls': ['confirmQuestion', 'continueRun', 'createInvite', 'retryRun', 'stopRun'],
+  'in the connectors, which open with connectorCatalog, addCatalogConnector and addConnector': [
+    'authorizeConnector', 'finishConnectorAuth', 'ownApp', 'ownAppGuide', 'reconnectConnector', 'removeConnector',
+    'setConnectorToken', 'setOwnApp', 'updateTool',
+  ],
+  'in the sign-in sheet, which loginEngine and loginAccount open': ['loginInput', 'loginScreen', 'stopLogin'],
+}
+
+/** The exceptions with a way in from more than one file: each of these files has to ask. */
+const WAYS_IN: Record<string, Record<string, string[]>> = {
+  iPhone: {
+    decideMemory: ['MemoryUsage.swift', 'Root.swift'],
+    decideSkill: ['Root.swift', 'SkillScreens.swift'],
+    setPush: ['Chat.swift', 'FirstSteps.swift', 'Root.swift', 'Store.swift'],
+    updateSettings: ['Onboarding.swift', 'Root.swift'],
+  },
+  Android: {
+    decideMemory: ['MemoryUsage.tsx', 'More.tsx'],
+    decideSkill: ['More.tsx', 'Skills.tsx'],
+    setPush: ['Chat.tsx', 'More.tsx', 'StartFirstSteps.tsx', 'Store.ts', 'Today.tsx'],
+    updateSettings: ['More.tsx', 'Onboarding.tsx'],
+  },
+}
+
+/**
+ * The calls whose method isn't written there: the wrappers of the Store and the Link, and the
+ * sign-ins, which choose between two. A new one hides its names from this test: write the name in
+ * the call, or add the place here once you know what goes through it.
+ */
+const PASSED_ON: Record<string, string[]> = {
+  iPhone: [
+    'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'Store.swift: act(method)',
+    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)',
+  ],
+  Android: [
+    'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
+    'Store.ts: call(method)',
+  ],
+}
+
 type Inventory = { sameName: string[]; forkOnly: string[]; areas: Record<string, string[]> }
 
 const mobile = join(__dirname, '../../../..')
@@ -44,27 +90,41 @@ function sources(folder: string, extension: RegExp): string[] {
 }
 
 const GATE = /\bserves\(([^()]*)\)/g
-const LITERAL = /(["'])([A-Za-z]+)\1/g
-const CALL = /\b(?:request|call|perform)(?:<[^()]*?>)?\(\s*(["'])([A-Za-z]+)\1/g
-const ACT = /\bact\(\s*(["'])([A-Za-z]+)\1/g
+const NAME = /(["'`])([A-Za-z][A-Za-z0-9]*)\1/g
+const CALL = /\b(request|call|perform|act)(?:<[^()]*?>)?\(/g
+/** The first argument, when it is the whole name. */
+const WRITTEN = /^\s*(["'`])([A-Za-z][A-Za-z0-9]*)\1\s*[,)]/
+/** `func call(`, and in TypeScript `call(method: string` or `request(req) {`. */
+const DEFINED = { before: /\bfunc $/, after: /^(?:\w+\??:|\w+\) \{)/ }
+/** Same words, not the server's methods: others' functions, and calls with nothing to name one. */
+const ELSEWHERE = { before: /\b(?:hasOwnProperty|http|Http\.default)\.$/, after: /^\s*\)/ }
 
-const names = (code: string, pattern: RegExp): string[] => [...code.matchAll(pattern)].map((found) => found[2])
+const names = (code: string): string[] => [...code.matchAll(NAME)].map((found) => found[2])
 
 function read(files: string[]) {
   const called = new Set<string>()
-  const gated = new Set<string>()
-  for (const file of files) {
-    const text = readFileSync(file, 'utf8')
-    for (const gate of text.matchAll(GATE)) for (const name of names(gate[1], LITERAL)) gated.add(name)
+  const gates = new Map<string, Set<string>>()
+  const passedOn: string[] = []
+  for (const path of files) {
+    const file = basename(path)
+    const text = readFileSync(path, 'utf8')
+    for (const gate of text.matchAll(GATE)) for (const name of names(gate[1])) gates.set(name, (gates.get(name) ?? new Set()).add(file))
     // A gate names a method without calling it.
     const code = text.replace(GATE, '')
-    for (const name of names(code, CALL)) called.add(name)
-    // `act` is the Store's own; a screen has another, for its browser.
-    if (/[/\\]Store\.\w+$/.test(file)) for (const name of names(code, ACT)) called.add(name)
+    for (const call of code.matchAll(CALL)) {
+      // `act` is the Store's own; a screen has another, for its browser.
+      if (call[1] === 'act' && !/^Store\.\w+$/.test(file)) continue
+      const before = code.slice(Math.max(0, call.index - 30), call.index)
+      const after = code.slice(call.index + call[0].length)
+      if ([ELSEWHERE, DEFINED].some((other) => other.before.test(before) || other.after.test(after))) continue
+      const written = WRITTEN.exec(after)
+      if (written) called.add(written[2])
+      else passedOn.push(`${file}: ${call[1]}(${after.trimStart().split(/[,)\n]/, 1)[0]})`)
+    }
     // The name may reach the call through a variable (`method = … ? "loginEngine" : "loginAccount"`).
-    for (const name of names(code, LITERAL)) if (inherited.has(name)) called.add(name)
+    for (const name of names(code)) if (inherited.has(name)) called.add(name)
   }
-  return { called, gated }
+  return { called, gates, passedOn: passedOn.sort() }
 }
 
 const apps = {
@@ -72,19 +132,32 @@ const apps = {
   Android: read(sources(join(mobile, 'android/src'), /\.tsx?$/)),
 }
 
-describe.each(Object.entries(apps))('the methods the %s app calls', (_, { called, gated }) => {
+const exceptions = Object.values(EXCEPTIONS).flat().sort()
+
+describe.each(Object.entries(apps))('the methods the %s app calls', (app, { called, gates, passedOn }) => {
   it('are found in its source', () => {
     expect(called.size).toBeGreaterThan(60)
     expect(called).toContain('snapshot')
   })
 
+  it('are written in the call, but for the wrappers', () => {
+    expect(passedOn).toEqual(PASSED_ON[app])
+  })
+
   it('are answered by the server, but for the exceptions', () => {
-    const absent = [...called].filter((name) => !answered.has(name)).sort()
-    expect(absent).toEqual(Object.values(EXCEPTIONS).flat().sort())
+    expect([...called].filter((name) => !answered.has(name)).sort()).toEqual(exceptions)
+  })
+
+  it('are asked about when the server lacks them', () => {
+    expect(exceptions.filter((name) => !gates.has(name))).toEqual(Object.values(UNGATED).flat().sort())
+  })
+
+  it('are asked about by each way in', () => {
+    const many = exceptions.filter((name) => (gates.get(name)?.size ?? 0) > 1)
+    expect(Object.fromEntries(many.map((name) => [name, [...gates.get(name)!].sort()]))).toEqual(WAYS_IN[app])
   })
 
   it('are the ones its screens ask about', () => {
-    expect(gated.size).toBeGreaterThan(0)
-    expect([...gated].filter((name) => !called.has(name))).toEqual([])
+    expect([...gates.keys()].filter((name) => !called.has(name))).toEqual([])
   })
 })

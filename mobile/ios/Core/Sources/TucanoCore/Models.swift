@@ -63,6 +63,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public var limit: Double
     public var used: Double
     public var archived: Bool
+    public var deleted: Bool // for good: always archived too, and it doesn't come back
     public var computer: Bool
     public var computerKind: String?
     public var browser: Bool
@@ -71,7 +72,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
 
     /// Everything the server sent: the form reads from it what no list shows (AgentForm.swift).
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, computer, computerKind, browser, kind, avatar }
+    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -86,6 +87,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
         limit = c.value(.limit, 0)
         used = c.value(.used, 0)
         archived = c.value(.archived, false)
+        deleted = c.value(.deleted, false)
         computer = c.value(.computer, false)
         computerKind = c.maybe(.computerKind)
         browser = c.value(.browser, false)
@@ -96,7 +98,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public init(id: String, name: String, role: String = "", color: String = "graphite", archived: Bool = false, kind: String? = nil) {
         self.id = id; self.name = name; handle = name.lowercased(); self.role = role; self.color = color
         self.kind = kind
-        modelId = ""; limit = 0; used = 0; self.archived = archived; computer = false; browser = false
+        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false; computer = false; browser = false
     }
 
     /// The color as the drawn character takes it (#rrggbb), as the desktop does (ui.tsx HEX).

@@ -29,4 +29,14 @@ struct ServedTests {
     @Test func aNullListIsNoList() throws {
         #expect(try served(#"{"postgres":null}"#).all(["send"]))
     }
+
+    /// The few fields the app keeps to open offline (Offline.swift, `cache`).
+    @Test func whatIsKeptForOfflineSaysWhatIsAnsweredAndWhoIsGone() throws {
+        let kept = #"{"messages":[],"you":null,"people":[],"conversations":[],"agents":[{"id":"gone","name":"Vera","archived":true,"deleted":true},{"id":"away","name":"Nico","archived":true}],"postgres":{"methods":["send"]}}"#
+        let snap = try JSONDecoder().decode(Snapshot.self, from: Data(kept.utf8))
+        #expect(snap.served.all(["send"]))
+        #expect(!snap.served.all(["saveAgent"]))
+        #expect(snap.agents.map(\.archived) == [true, true])
+        #expect(snap.agents.map(\.deleted) == [true, false])
+    }
 }

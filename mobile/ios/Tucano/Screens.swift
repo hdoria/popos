@@ -466,7 +466,7 @@ struct AgentScreen: View {
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if store.managesAgents {
+                if store.managesAgents && !a.deleted {
                     ToolbarItem(placement: .primaryAction) {
                         if !a.archived {
                             Button { editing = true } label: { Image(systemName: "pencil") }.accessibilityLabel(String(localized: "Editar \(a.name)"))
