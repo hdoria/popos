@@ -227,6 +227,10 @@ struct RootView: View {
             open(.wiki(url.absoluteString.dropFirst("tucano-wiki:".count).removingPercentEncoding ?? ""), in: i)
             return .handled
         })
+        // What a screen shows is gone: out of the tab it is in, and every other screen stays where it is.
+        .environment(\.closeRoute) { gone in
+            for t in paths.indices where paths[t].contains(gone) { paths[t].removeAll { $0 == gone } }
+        }
     }
 
     /// The app's own bar (TabBar.swift), part of each screen's layout so lists end above it and it
@@ -319,7 +323,7 @@ struct MoreScreen: View {
                 group {
                     link(.routines, String(localized: "Rotinas"), "clock.arrow.circlepath", String(localized: "\(store.routines.filter(\.enabled).count) ligadas"))
                     link(.memory, String(localized: "Memória"), "brain.head.profile", store.serves("decideMemory") && store.memories.contains { $0.state == "pending" } ? String(localized: "\(store.memories.filter { $0.state == "pending" }.count) esperando") : "\(store.memories.filter { $0.state == "active" }.count)")
-                    link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.skills.filter { $0.state == "active" }.count)")
+                    link(.skills, String(localized: "Skills"), "wand.and.stars", "\(store.library.active.count)")
                     link(.approvals, String(localized: "Aprovações"), "checkmark.shield.fill", store.pendingApprovals.isEmpty ? "" : String(localized: "\(store.pendingApprovals.count) esperando"))
                 }
                 // The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'.

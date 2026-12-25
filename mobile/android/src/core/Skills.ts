@@ -1,4 +1,6 @@
-import type { Agent, JSON, Skill, SkillVersion } from './Models'
+import { type Agent, type JSON, Skill, SkillVersion } from './Models'
+import { Reread } from './Reread'
+import type { Event } from './Wire'
 
 // The same rules as the web page's (src/renderer/src/components/skills): what a change to a skill
 // sends, and who may follow one.
@@ -106,35 +108,155 @@ export class SkillForm implements Written {
   }
 }
 
-/** Reads of one list that overlap: what was asked for last stands, in whatever order they come back. */
-export class Reads {
-  private asked = 0
-  private kept = 0
+export type SkillAction = 'edit' | 'archive' | 'unarchive' | 'remove'
 
-  ask(): number {
-    this.asked += 1
-    return this.asked
+/** What a person sees of the skills and may do with them: everyone reads the ones in use; the rest is an admin's. */
+export class SkillLibrary {
+  readonly active: readonly Skill[]
+  readonly archived: readonly Skill[]
+
+  constructor(
+    skills: readonly Skill[],
+    /** Writes new ones, and reads the history. */
+    readonly admin: boolean
+  ) {
+    const named = [...skills].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    this.active = named.filter((s) => s.state === 'active')
+    this.archived = admin ? named.filter((s) => s.state === 'archived') : []
   }
 
-  /** Whether the answer to this read is still news. */
-  keeps(read: number): boolean {
-    if (read < this.kept) return false
-    this.kept = read
-    return true
+  find(id: string): Skill | null {
+    return [...this.active, ...this.archived].find((s) => s.id === id) ?? null
+  }
+
+  /** Saving brings an archived one back into use: that is asked for by its own name. */
+  actions(s: Skill): readonly SkillAction[] {
+    if (!this.admin) return []
+    return s.state === 'archived' ? ['unarchive', 'remove'] : ['edit', 'archive', 'remove']
   }
 }
 
-/** One change at a time to each thing: a second tap finds the first still going. */
-export class InFlight {
-  private readonly going = new Set<string>()
+/** What came of a change. Busy: an earlier one to the same skill is still going, and this one wasn't sent. */
+export type SkillChange = { readonly kind: 'done' } | { readonly kind: 'busy' } | { readonly kind: 'failed'; readonly error: unknown }
 
-  begin(id: string): boolean {
-    if (this.going.has(id)) return false
-    this.going.add(id)
-    return true
+/** The skills this person sees, kept as the server has them, and the changes to them. (Skills.swift) */
+export class SkillBook {
+  private list: readonly Skill[] = []
+  private open = true
+  private readonly reads = new Reread()
+  private reading: Promise<void> = Promise.resolve()
+  private readonly changing = new Set<string>()
+
+  constructor(
+    private readonly request: (method: string, params: Record<string, JSON>) => Promise<JSON | null>,
+    private readonly changed: () => void
+  ) {}
+
+  get skills(): readonly Skill[] {
+    return this.list
   }
 
-  end(id: string): void {
-    this.going.delete(id)
+  /** A snapshot came, with the skills in it. */
+  opened(skills: readonly Skill[]): void {
+    this.open = true
+    this.reads.told()
+    this.list = skills
+  }
+
+  /** Signed out: nothing stays, nor what is still on its way. */
+  left(): void {
+    this.open = false
+    this.reads.told()
+    this.list = []
+  }
+
+  /**
+   * News from the server that may change what this person sees. `was`: the agent as it was here.
+   * Whoever lost access may not keep a skill because the read failed: what is here goes at once.
+   */
+  heard(e: Event, was: Agent | null = null): void {
+    if (e.kind === 'skillsChanged') void this.read()
+    else if (e.kind === 'people') this.withdraw()
+    else if (e.kind === 'agent') {
+      // An agent archived, brought back or deleted comes with no word about the skills only it follows.
+      if (was === null) void this.read()
+      else if (was.archived !== e.agent.archived || was.deleted !== e.agent.deleted) this.withdraw()
+    }
+  }
+
+  private withdraw(): void {
+    this.reads.told()
+    this.list = []
+    this.changed()
+    void this.read()
+  }
+
+  /** The list again. It ends when what is here is from after it was asked for. A read that fails leaves what is here. */
+  read(): Promise<void> {
+    if (this.open && this.reads.ask()) this.reading = this.take()
+    return this.reading
+  }
+
+  private async take(): Promise<void> {
+    for (;;) {
+      let list: Skill[] | null = null
+      try {
+        list = Skill.list((await this.request('listSkills', {})) ?? null)
+      } catch {
+        /* The next change, or the next opening, reads it again. */
+      }
+      const { keep, again } = this.reads.ended()
+      if (this.open && keep && list !== null) {
+        this.list = list
+        this.changed()
+      }
+      if (!again || !this.open || !this.reads.ask()) return
+    }
+  }
+
+  /** Throws what the server refused, for the form. Saved, it ends once the list has the new revision, which the next change goes over. */
+  async save(form: SkillForm): Promise<void> {
+    try {
+      await this.request('saveSkill', form.params)
+    } catch (e) {
+      void this.read() // the one here may be from before
+      throw e
+    }
+    await this.read()
+  }
+
+  /** The latest first. The history is the admins': for anyone else nothing is asked. */
+  async versions(id: string, admin: boolean): Promise<SkillVersion[]> {
+    if (!admin) return []
+    return SkillVersion.list((await this.request('skillVersions', { skillId: id })) ?? null).sort((a, b) => b.at - a.at)
+  }
+
+  archive(s: Skill, archived: boolean): Promise<SkillChange> {
+    return this.change(s, () => this.request('archiveSkill', skillParams.archive(s, archived)))
+  }
+  remove(s: Skill): Promise<SkillChange> {
+    return this.change(s, () => this.request('removeSkill', skillParams.remove(s)))
+  }
+  restore(s: Skill, v: SkillVersion): Promise<SkillChange> {
+    return this.change(s, () => this.request('restoreSkill', skillParams.restore(s, v)))
+  }
+
+  /**
+   * One at a time to each skill. It stays taken until the list is here again: until then the revision
+   * on screen is the one from before, and the server would refuse a second change over it.
+   */
+  private async change(s: Skill, go: () => Promise<unknown>): Promise<SkillChange> {
+    if (this.changing.has(s.id)) return { kind: 'busy' }
+    this.changing.add(s.id)
+    try {
+      const end = await go().then(
+        (): SkillChange => ({ kind: 'done' }),
+        (error: unknown): SkillChange => ({ kind: 'failed', error })
+      )
+      await this.read()
+      return end
+    } finally {
+      this.changing.delete(s.id)
+    }
   }
 }

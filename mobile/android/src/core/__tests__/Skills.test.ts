@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Store } from '../../app/Store'
 import type { Server } from '../../app/Servers'
 import { Agent, type JSON, Skill, SkillVersion, Snapshot } from '../Models'
-import { InFlight, Reads, SkillForm, skillText } from '../Skills'
+import { SkillForm, SkillLibrary, skillText } from '../Skills'
 import { Event } from '../Wire'
 
 const { call, Refused } = vi.hoisted(() => ({
@@ -17,6 +17,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
 vi.mock('../../app/Offline', () => ({
+  eraseOffline() {},
   Offline: class {
     pending = []
     chatPins() {
@@ -32,6 +33,7 @@ vi.mock('../../app/Offline', () => ({
       return null
     }
     cache() {}
+    reset() {}
   },
 }))
 vi.mock('../Link', () => ({
@@ -120,27 +122,27 @@ it('a version is told apart by its name and its description too', () => {
   expect(skillText(v)).toBe('old-name\nWhen running the tests\n\n# Steps')
 })
 
-it('of two reads that overlap, the one asked for last stands', () => {
-  const reads = new Reads()
-  const first = reads.ask()
-  const second = reads.ask()
-  expect(reads.keeps(second)).toBe(true)
-  expect(reads.keeps(first)).toBe(false)
-  // A last one that failed doesn't throw away what an earlier one brought.
-  const third = reads.ask()
-  reads.ask()
-  expect(reads.keeps(third)).toBe(true)
-})
+describe('what a person may see and do', () => {
+  const all = [skill(), skill({ id: 'z', name: 'a-first' }), skill({ id: 'old', state: 'archived' })]
+  const ids = (list: readonly Skill[]) => list.map((s) => s.id)
 
-it('one change at a time to each thing, and the end of one leaves the others', () => {
-  const going = new InFlight()
-  expect(going.begin('a')).toBe(true)
-  expect(going.begin('a')).toBe(false)
-  expect(going.begin('b')).toBe(true)
-  going.end('b')
-  expect(going.begin('a')).toBe(false)
-  going.end('a')
-  expect(going.begin('a')).toBe(true)
+  it('everyone reads the ones in use, and only that', () => {
+    const member = new SkillLibrary(all, false)
+    expect(ids(member.active)).toEqual(['z', 's'])
+    expect(member.archived).toEqual([])
+    expect(member.find('s')?.id).toBe('s')
+    expect(member.find('old')).toBeNull()
+    expect(member.actions(all[0]!)).toEqual([])
+    expect(member.actions(all[2]!)).toEqual([])
+  })
+
+  it('an admin has the archived ones too, and edits one only while it is in use', () => {
+    const admin = new SkillLibrary(all, true)
+    expect(ids(admin.archived)).toEqual(['old'])
+    expect(admin.find('old')?.id).toBe('old')
+    expect(admin.actions(all[0]!)).toEqual(['edit', 'archive', 'remove'])
+    expect(admin.actions(all[2]!)).toEqual(['unarchive', 'remove'])
+  })
 })
 
 describe('the store', () => {
@@ -148,68 +150,147 @@ describe('the store', () => {
   let asked: Asked[]
   let store: Store
   const raw = (s: Skill): JSON => ({ id: s.id, name: s.name, description: s.description, body: s.body, agents: s.agents, state: s.state, updatedAt: s.updatedAt })
+  const two = [skill(), skill({ id: 'z', name: 'other', updatedAt: 20 })]
+  const names = () => [...store.library.active, ...store.library.archived].map((s) => s.name)
+  const person = (role: string): JSON => ({ id: 'me', name: 'Ana', role })
   const apply = (json: JSON) => (store as unknown as { apply(e: Event): void }).apply(Event.decode(json)!)
-  const last = () => asked[asked.length - 1]!
   const next = async (n: number) => {
     await vi.waitFor(() => expect(asked).toHaveLength(n))
-    return last()
+    return asked[n - 1]!
+  }
+  const settled = () => new Promise((r) => setTimeout(r))
+
+  /** A line with these skills, seen by someone with this role. What it asks from here on is in `asked`. */
+  async function open(role = 'owner', skills = two) {
+    const opening = store.reload()
+    ;(await next(asked.length + 1)).bring(
+      Snapshot.decode({ you: 'me', people: [person(role)], agents: [{ id: 'vera', name: 'Vera' }], skills: skills.map(raw) }),
+    )
+    await opening
+    expect(store.phase).toBe('live')
+    asked = asked.filter((a) => a.method !== 'snapshot')
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     asked = []
     call.mockReset()
-    // As the Link: with a type, the answer comes decoded.
-    call.mockImplementation((method: string, a?: unknown, b?: unknown) => {
-      const type = (b ?? (typeof a === 'function' ? a : undefined)) as ((json: JSON) => unknown) | undefined
+    call.mockImplementation((method: string, a?: unknown) => {
+      if (method !== 'snapshot' && !/skill/i.test(method)) return Promise.resolve(null)
       return new Promise((resolve, reject) =>
-        asked.push({
-          method,
-          params: typeof a === 'object' ? (a as Record<string, JSON>) : {},
-          bring: (v) => resolve(typeof type === 'function' && !('decode' in type) ? type(v as JSON) : v),
-          fail: reject,
-        }),
+        asked.push({ method, params: typeof a === 'object' ? (a as Record<string, JSON>) : {}, bring: resolve, fail: reject }),
       )
     })
     store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
-    store.skills = [skill(), skill({ id: 'z', name: 'other', updatedAt: 20 })]
+    await open()
   })
 
   it('reads the list again when the server only says that it changed', async () => {
     apply({ type: 'skills_changed' })
     const read = await next(1)
     expect([read.method, read.params]).toEqual(['listSkills', {}])
-    expect(store.skills.map((s) => s.id)).toEqual(['s', 'z']) // no body is not an empty list
+    expect(names()).toEqual(['core-tests', 'other']) // no body is not an empty list
     read.bring([raw(skill({ name: 'renamed', updatedAt: 11 }))])
-    await vi.waitFor(() => expect(store.skills.map((s) => s.name)).toEqual(['renamed']))
+    await vi.waitFor(() => expect(names()).toEqual(['renamed']))
   })
 
-  it('reads it again when the people change: which agents this person sees decides it', async () => {
-    apply({ type: 'people', people: [] })
+  it('takes the skills away at once when the people change, and keeps none if the read fails', async () => {
+    apply({ type: 'people', people: [person('member')] })
+    expect(names()).toEqual([])
+    const read = await next(1)
+    expect(read.method).toBe('listSkills')
+    read.fail(new Error('timeout'))
+    await settled()
+    expect(names()).toEqual([])
+    expect(store.problem).toBeNull()
+  })
+
+  it('refuses the answer of a read asked for before the people changed', async () => {
+    apply({ type: 'skills_changed' })
+    const before = await next(1)
+    apply({ type: 'people', people: [person('member')] })
+    before.bring(two.map(raw))
+    const after = await next(2)
+    expect(names()).toEqual([])
+    after.bring([raw(two[1]!)])
+    await vi.waitFor(() => expect(names()).toEqual(['other']))
+  })
+
+  it.each([
+    ['archived', {}, { archived: true }],
+    ['brought back', { archived: true }, {}],
+    ['deleted once archived', { archived: true }, { archived: true, deleted: true }],
+  ])('reads again when an agent is %s: nothing else says which skills went with it', async (_, was, now) => {
+    store.agents = [new Agent({ id: 'vera', name: 'Vera', ...was })]
+    apply({ type: 'agent', agent: { id: 'vera', name: 'Vera', ...now } })
+    expect(names()).toEqual([])
+    const read = await next(1)
+    expect(read.method).toBe('listSkills')
+    read.bring([raw(two[1]!)])
+    await vi.waitFor(() => expect(names()).toEqual(['other']))
+  })
+
+  it('reads again for an agent this person did not have, and not for one that only changed its name', async () => {
+    apply({ type: 'agent', agent: { id: 'vera', name: 'Vera Lúcia' } })
+    await settled()
+    expect(asked).toEqual([])
+    apply({ type: 'agent', agent: { id: 'nico', name: 'Nico' } })
     expect((await next(1)).method).toBe('listSkills')
+    expect(names()).toEqual(['core-tests', 'other'])
   })
 
-  it('keeps the newer of two reads, also against a snapshot asked for before', async () => {
+  it('reads once more for news that came during a read, however much', async () => {
+    apply({ type: 'skills_changed' })
+    const first = await next(1)
+    apply({ type: 'skills_changed' })
+    apply({ type: 'skills_changed' })
+    expect(asked).toHaveLength(1)
+    first.bring([raw(skill({ name: 'older' }))])
+    ;(await next(2)).bring([raw(skill({ name: 'newer' }))])
+    await vi.waitFor(() => expect(names()).toEqual(['newer']))
+    await settled()
+    expect(asked).toHaveLength(2)
+  })
+
+  it('a read from before a snapshot does not replace what the snapshot brought', async () => {
+    apply({ type: 'skills_changed' })
+    const older = await next(1)
     const opening = store.reload()
-    const snapshot = await next(1)
-    apply({ type: 'skills_changed' })
-    const older = await next(2)
-    apply({ type: 'skills_changed' })
-    const newer = await next(3)
-    newer.bring([raw(skill({ name: 'newer' }))])
-    await vi.waitFor(() => expect(store.skills.map((s) => s.name)).toEqual(['newer']))
-    older.bring([raw(skill({ name: 'older' }))])
-    snapshot.bring(Snapshot.decode({ skills: [raw(skill({ name: 'opening' }))] }))
+    ;(await next(2)).bring(Snapshot.decode({ you: 'me', people: [person('owner')], skills: [raw(skill({ name: 'opening' }))] }))
     await opening
-    expect(store.phase).toBe('live')
-    expect(store.skills.map((s) => s.name)).toEqual(['newer'])
+    older.bring([raw(skill({ name: 'older' }))])
+    await vi.waitFor(() => expect(asked.filter((a) => a.method === 'listSkills')).toHaveLength(2))
+    expect(names()).toEqual(['opening'])
   })
 
-  it('keeps what it has when the read fails', async () => {
+  it('keeps what it has when a read that takes nothing away fails', async () => {
     apply({ type: 'skills_changed' })
     ;(await next(1)).fail(new Error('timeout'))
-    await new Promise((r) => setTimeout(r))
-    expect(store.skills).toHaveLength(2)
+    await settled()
+    expect(names()).toEqual(['core-tests', 'other'])
     expect(store.problem).toBeNull()
+  })
+
+  it('takes no answer after signing out, and asks nothing', async () => {
+    apply({ type: 'skills_changed' })
+    const read = await next(1)
+    store.phase = 'signedOut'
+    read.bring(two.map(raw))
+    await settled()
+    await store.readSkills()
+    expect(names()).toEqual([])
+    expect(asked).toHaveLength(1)
+  })
+
+  it('shows a member neither the archived ones nor the history, and offers no change', async () => {
+    const archived = [skill(), skill({ id: 'z', name: 'other', state: 'archived' })]
+    await open('member', archived)
+    expect(names()).toEqual(['core-tests'])
+    expect(store.library.admin).toBe(false)
+    expect(await store.skillVersions('s')).toEqual([])
+    expect(asked).toEqual([])
+    await open('admin', archived)
+    expect(names()).toEqual(['core-tests', 'other'])
+    expect(store.library.admin).toBe(true)
   })
 
   it.each([
@@ -225,48 +306,51 @@ describe('the store', () => {
     expect(read.method).toBe('listSkills')
     read.bring([])
     expect(await done).toBe(true)
-    expect(store.skills).toEqual([])
+    expect(names()).toEqual([])
   })
 
-  it('saves over the revision the form opened, and reads the list', async () => {
-    const done = store.saveSkill(SkillForm.of(skill()).with({ name: 'renamed' }))
+  it('saves over the revision the form opened, and ends once the list has the new one', async () => {
+    let closed = false
+    const done = store.saveSkill(SkillForm.of(skill({ agents: ['vera', 'unknown'] })).with({ name: 'renamed' }))
+    void done.then(() => { closed = true })
     const sent = await next(1)
+    // An agent this phone doesn't know goes back as it came.
     expect([sent.method, sent.params]).toEqual([
       'saveSkill',
-      { skill: { id: 's', name: 'renamed', description: 'When running the tests', body: '# Steps', agents: ['vera'] }, expectedAt: 10 },
+      { skill: { id: 's', name: 'renamed', description: 'When running the tests', body: '# Steps', agents: ['vera', 'unknown'] }, expectedAt: 10 },
     ])
     const saved = raw(skill({ name: 'renamed', updatedAt: 12 }))
     sent.bring(saved)
-    // The form closes over the skill as it is now: over the one from before, the next change would be refused.
-    let closed = false
-    void done.then(() => { closed = true })
     const read = await next(2)
     expect(read.method).toBe('listSkills')
-    await new Promise((r) => setTimeout(r))
+    await settled()
     expect(closed).toBe(false)
     read.bring([saved])
     await done
-    expect(store.skills.map((s) => s.updatedAt)).toEqual([12])
+    expect(store.library.active.map((s) => s.updatedAt)).toEqual([12])
   })
 
-  it('gives a refused save to the form, in the server’s words', async () => {
+  it('gives a refused save to the form at once, in the server’s words, and reads the list', async () => {
     const done = store.saveSkill(SkillForm.of(skill()))
     ;(await next(1)).fail(new Refused('It changed since it was opened.'))
     await expect(done).rejects.toMatchObject({ why: 'It changed since it was opened.' })
+    ;(await next(2)).bring([raw(skill({ updatedAt: 11 }))])
+    await vi.waitFor(() => expect(store.library.active.map((s) => s.updatedAt)).toEqual([11]))
   })
 
-  it('takes one tap at a time on each skill, until the list says how it ended', async () => {
+  it('takes one change at a time to each skill, until the list says how it ended', async () => {
     const first = store.archiveSkill(skill(), true)
     expect(await store.archiveSkill(skill(), true)).toBe(false)
     expect(await store.removeSkill(skill())).toBe(false)
     expect(asked).toHaveLength(1)
+    expect(store.problem).toBeNull()
 
     // Another skill goes its own way, and its failure doesn't let this one go.
-    const other = store.removeSkill(skill({ id: 'z', updatedAt: 20 }))
+    const other = store.removeSkill(two[1]!)
     const second = await next(2)
     expect(second.params).toEqual({ id: 'z', expectedAt: 20 })
     second.fail(new Refused('No.'))
-    ;(await next(3)).bring(store.skills.map(raw))
+    ;(await next(3)).bring(two.map(raw))
     expect(await other).toBe(false)
     expect(store.problem).toBe('Não consegui apagar. No.')
     expect(await store.archiveSkill(skill(), true)).toBe(false)
@@ -277,8 +361,20 @@ describe('the store', () => {
     expect(await store.archiveSkill(skill(), false)).toBe(false)
     read.bring([raw(skill({ state: 'archived', updatedAt: 11 }))])
     expect(await first).toBe(true)
-    void store.archiveSkill(store.skills[0]!, false)
+    void store.archiveSkill(store.library.archived[0]!, false)
     expect((await next(5)).params).toEqual({ id: 's', archived: false, expectedAt: 11 })
+  })
+
+  it('ends a change with a list asked for after it, not with one already on its way', async () => {
+    apply({ type: 'skills_changed' })
+    const early = await next(1)
+    const done = store.archiveSkill(skill(), true)
+    ;(await next(2)).bring(null)
+    await settled()
+    early.bring(two.map(raw))
+    ;(await next(3)).bring([raw(skill({ state: 'archived', updatedAt: 11 }))])
+    expect(await done).toBe(true)
+    expect(store.library.archived.map((s) => s.updatedAt)).toEqual([11])
   })
 
   it('reads the versions of a skill, the latest first', async () => {

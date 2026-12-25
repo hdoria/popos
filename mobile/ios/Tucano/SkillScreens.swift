@@ -10,14 +10,19 @@ extension Agent {
     var followerName: String { archived ? String(localized: "\(name) · Arquivado") : name }
 }
 
+extension EnvironmentValues {
+    /// Takes a screen out of the tab it is in (Root).
+    @Entry var closeRoute: @MainActor (Route) -> Void = { _ in }
+}
+
 /// The skills: recipes the team follows. Everyone reads the ones in use; an admin writes them.
 struct SkillsScreen: View {
     @Environment(Store.self) private var store
     @State private var adding = false
 
     var body: some View {
-        let active = store.skills.filter { $0.state == "active" }.sorted { $0.name < $1.name }
-        let archived = store.isAdmin ? store.skills.filter { $0.state == "archived" }.sorted { $0.name < $1.name } : []
+        let library = store.library
+        let (active, archived) = (library.active, library.archived)
         List {
             Section(active.isEmpty ? "" : "Em uso") {
                 ForEach(active) { s in row(s) }
@@ -30,7 +35,7 @@ struct SkillsScreen: View {
         .scrollContentBackground(.hidden).background(Theme.bg)
         .navigationTitle("Skills")
         .toolbar {
-            if store.isAdmin {
+            if library.admin {
                 ToolbarItem(placement: .primaryAction) {
                     Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Nova skill")
                 }
@@ -58,7 +63,7 @@ struct SkillsScreen: View {
 struct SkillScreen: View {
     let id: String
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeRoute) private var closeRoute
     // As they were when the person asked: what arrives meanwhile doesn't change what is saved over or deleted.
     @State private var editing: Skill?
     @State private var removing: Skill?
@@ -68,22 +73,22 @@ struct SkillScreen: View {
     @State private var busy = false
 
     var body: some View {
-        let skill = store.skills.first { $0.id == id && (store.isAdmin || $0.state == "active") }
+        let library = store.library
         // The form stays open over a skill that someone deletes meanwhile: what was written isn't lost.
         ZStack {
             Theme.bg.ignoresSafeArea()
-            if let skill { page(skill) }
+            if let skill = library.find(id) { page(skill, library.actions(skill)) }
         }
         .navigationBarTitleDisplayMode(.inline)
         .tint(Theme.accent)
         .sheet(item: $editing) { SkillEditor(existing: $0) }
         .confirmationDialog("Apagar \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { s in
-            Button("Apagar", role: .destructive) { change({ await store.removeSkill(s) }, done: { dismiss() }) }
+            Button("Apagar", role: .destructive) { change({ await store.removeSkill(s) }, done: { closeRoute(.skill(s.id)) }) }
         }
         .onChange(of: store.isAdmin) { _, admin in if !admin { editing = nil; removing = nil } }
     }
 
-    private func page(_ s: Skill) -> some View {
+    private func page(_ s: Skill, _ actions: [SkillAction]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -100,23 +105,23 @@ struct SkillScreen: View {
             .padding(20)
         }
         .toolbar {
-            if store.isAdmin {
+            if !actions.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        // Saving brings an archived one back: that is asked for by its own name.
-                        if s.state != "archived" { Button("Editar", systemImage: "pencil") { editing = s } }
-                        Button(s.state == "archived" ? "Desarquivar" : "Arquivar", systemImage: "archivebox") {
-                            change { await store.archiveSkill(s, s.state != "archived") }
+                        ForEach(actions, id: \.self) { action in
+                            switch action {
+                            case .edit: Button("Editar", systemImage: "pencil") { editing = s }
+                            case .archive: Button("Arquivar", systemImage: "archivebox") { change { await store.archiveSkill(s, true) } }
+                            case .unarchive: Button("Desarquivar", systemImage: "archivebox") { change { await store.archiveSkill(s, false) } }
+                            case .remove: Button("Apagar", systemImage: "trash", role: .destructive) { removing = s }
+                            }
                         }
-                        Button("Apagar", systemImage: "trash", role: .destructive) { removing = s }
                     } label: { Image(systemName: "ellipsis.circle") }
                     .disabled(busy)
                 }
             }
         }
         .task(id: "\(s.updatedAt)-\(retry)-\(store.isAdmin)") {
-            // Its history is the admins'.
-            guard store.isAdmin else { versions = []; failed = false; return }
             do {
                 let list = try await store.skillVersions(s.id)
                 guard !Task.isCancelled else { return }

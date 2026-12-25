@@ -70,11 +70,11 @@ const WAYS_IN: Record<string, Record<string, string[]>> = {
 const PASSED_ON: Record<string, string[]> = {
   iPhone: [
     'Advanced.swift: request(method)', 'Link.swift: call(method)', 'LoginSheet.swift: request(method)', 'Store.swift: act(method)',
-    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)',
+    'Store.swift: call(method)', 'Store.swift: call(method)', 'Store.swift: request(method)', 'Store.swift: request(method)',
   ],
   Android: [
     'Advanced.tsx: request(method)', 'Advanced.tsx: request(method)', 'Store.ts: act(method)', 'Store.ts: call(method)',
-    'Store.ts: call(method)',
+    'Store.ts: call(method)', 'Store.ts: request(method)',
   ],
 }
 

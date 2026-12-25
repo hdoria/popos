@@ -77,7 +77,7 @@ export function MoreScreen({ switchServer }: { switchServer: () => void }) {
             detail={pending > 0 ? t('%lld esperando', pending) : `${store.memories.filter((m) => m.state === 'active').length}`}
             onClick={() => nav.open(Route.Memory)}
           />
-          <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.skills.filter((s) => s.state === 'active').length}`} onClick={() => nav.open(Route.Skills)} />
+          <Link title={t('Skills')} icon={Icons.AutoFixHigh} detail={`${store.library.active.length}`} onClick={() => nav.open(Route.Skills)} />
           <Link title={t('Aprovações')} icon={Icons.VerifiedUser} detail={approvals === 0 ? '' : t('%lld esperando', approvals)} onClick={() => nav.open(Route.Approvals)} />
         </Group>
         {/* The Tucano itself (its connectors, settings, the wiki's decisions) is the admins'. */}

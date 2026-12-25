@@ -30,9 +30,6 @@ import {
 
 const Mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
-/** Kotlin's `sortedBy { it.name }`: the strings' natural order. */
-const byName = (a: Skill, b: Skill): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-
 /** Who follows a skill, by name; one that left the team says so. */
 const followers = (store: Store, s: Skill): string =>
   s.agents.map((id) => store.agent(id)).filter((a): a is Agent => a != null).map(agentName).join(', ');
@@ -44,8 +41,7 @@ export function SkillsScreen() {
   const nav = useNav();
   const T = useTheme();
   const [adding, setAdding] = useState(false);
-  const active = store.skills.filter((s) => s.state === 'active').sort(byName);
-  const archived = store.isAdmin ? store.skills.filter((s) => s.state === 'archived').sort(byName) : [];
+  const { active, archived, admin } = store.library;
 
   useEffect(() => void store.readSkills(), [store]);
 
@@ -65,7 +61,7 @@ export function SkillsScreen() {
       <Screen
         title={t('Skills')}
         onBack={() => nav.back()}
-        actions={store.isAdmin ? <YouBarIcon icon={Icons.Add} label={t('Nova skill')} onClick={() => setAdding(true)} /> : null}
+        actions={admin ? <YouBarIcon icon={Icons.Add} label={t('Nova skill')} onClick={() => setAdding(true)} /> : null}
       >
         <YouList refresh={() => store.readSkills()}>
           {active.length > 0 ? (
@@ -89,7 +85,7 @@ export function SkillsScreen() {
           ) : null}
         </YouList>
       </Screen>
-      {adding && store.isAdmin ? <SkillEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
+      {adding && admin ? <SkillEditor existing={null} onDismiss={() => setAdding(false)} /> : null}
     </>
   );
 }
@@ -107,20 +103,15 @@ export function SkillScreen({ id }: { id: string }) {
   const [compare, setCompare] = useState<number | null>(null);
   const [versions, setVersions] = useState<SkillVersion[]>([]);
   const [busy, setBusy] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const admin = store.isAdmin;
-  const s = store.skills.find((x) => x.id === id && (admin || x.state === 'active')) ?? null;
+  const library = store.library;
+  const { admin } = library;
+  const s = library.find(id);
 
   const change = (go: () => Promise<boolean>, done?: () => void): void => {
     if (busy) return;
     setBusy(true);
     store.launch(async () => {
       const went = await go();
-      if (!mounted.current) return;
       setBusy(false);
       if (went) done?.();
     });
@@ -129,12 +120,7 @@ export function SkillScreen({ id }: { id: string }) {
   const updatedAt = s?.updatedAt;
   const skillId = s?.id;
   useEffect(() => {
-    // Its history is the admins'.
-    if (skillId == null || !admin) {
-      setVersions([]);
-      setFailed(false);
-      return;
-    }
+    if (skillId == null) return;
     let alive = true;
     void (async () => {
       let list: SkillVersion[] = [];
@@ -152,13 +138,15 @@ export function SkillScreen({ id }: { id: string }) {
   }, [updatedAt, attempt, skillId, admin]);
 
   const items: YouMenuItem[] = [];
-  if (s != null && admin && !busy) {
-    // Saving brings an archived one back: that is asked for by its own name.
-    if (s.state !== 'archived') items.push(new YouMenuItem(t('Editar'), Icons.Edit, false, () => setEditing(s)));
-    items.push(new YouMenuItem(s.state === 'archived' ? t('Desarquivar') : t('Arquivar'), Icons.Archive, false, () => {
-      change(() => store.archiveSkill(s, s.state !== 'archived'));
-    }));
-    items.push(new YouMenuItem(t('Apagar'), Icons.Delete, true, () => setRemoving(s)));
+  if (s != null && !busy) {
+    for (const action of library.actions(s)) {
+      switch (action) {
+        case 'edit': items.push(new YouMenuItem(t('Editar'), Icons.Edit, false, () => setEditing(s))); break;
+        case 'archive': items.push(new YouMenuItem(t('Arquivar'), Icons.Archive, false, () => change(() => store.archiveSkill(s, true)))); break;
+        case 'unarchive': items.push(new YouMenuItem(t('Desarquivar'), Icons.Archive, false, () => change(() => store.archiveSkill(s, false)))); break;
+        case 'remove': items.push(new YouMenuItem(t('Apagar'), Icons.Delete, true, () => setRemoving(s))); break;
+      }
+    }
   }
 
   return (
@@ -226,7 +214,7 @@ export function SkillScreen({ id }: { id: string }) {
           action={t('Apagar')}
           destructive
           onDismiss={() => setRemoving(null)}
-          onConfirm={() => change(() => store.removeSkill(removing), () => nav.back())}
+          onConfirm={() => change(() => store.removeSkill(removing), () => nav.close(Route.Skill(removing.id)))}
         />
       ) : null}
     </>
