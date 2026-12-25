@@ -1,7 +1,7 @@
 // The app's own files (the page's scripts, styles, fonts, icons), served so that coming back to a
 // server costs little: the build's files under assets/ carry their content's hash in the name, so a
-// browser keeps them for good and never asks again; the rest are asked again each time, and the
-// server answers "unchanged" when they are. Text goes compressed (brotli, or gzip), made once per
+// browser keeps them for good and never asks again, as it does one asked for by its content (?v=);
+// the rest are asked again each time, and the server answers "unchanged" when they are. Text goes compressed (brotli, or gzip), made once per
 // file and kept in memory: the page's script is ~3.6 MB as is and ~1 MB compressed.
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'

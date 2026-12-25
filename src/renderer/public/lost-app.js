@@ -166,7 +166,9 @@
     }
     asking = false;
     timer = setTimeout(
-      ask,
+      () => {
+        void ask();
+      },
       WAITS_MS[Math.min(unanswered, WAITS_MS.length - 1)]
     );
     unanswered += 1;
@@ -185,7 +187,9 @@
       const tries = triesBefore();
       const wait = WAITS_MS[tries];
       if (wait !== undefined && keep(tries + 1)) {
-        timer = setTimeout(ask, wait);
+        timer = setTimeout(() => {
+          void ask();
+        }, wait);
       } else {
         say(false, ask);
       }

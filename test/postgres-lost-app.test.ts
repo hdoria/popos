@@ -130,6 +130,8 @@ const open = async (options?: BrowserContextOptions): Promise<Page> => {
   return page;
 };
 
+// Long enough for the page to load by itself, which vitest's own second isn't.
+const SOON = { timeout: 20_000 };
 // Opening a browser can take longer than vitest's 5 s, and all the tries take 31.
 const LATE = { timeout: 90_000 };
 
@@ -172,7 +174,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect
         .poll(
           async () =>
-            await page.locator("html[data-lost]").getAttribute("data-lost")
+            await page.locator("html[data-lost]").getAttribute("data-lost"),
+          SOON
         )
         .toBe("/lost-app.js /assets/index-a.js ");
       // Without this file, the page stays as it was.
@@ -210,7 +213,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await root(page).getByText("The app, a").waitFor();
       lost = (at) => at !== "/" && timesOf("/") === 2;
       await page.reload();
-      await expect.poll(() => timesOf("/")).toBe(3);
+      await expect.poll(() => timesOf("/"), SOON).toBe(3);
       await root(page).getByText("The app, a").waitFor();
       expect(timesOf("/lost-app.js")).toBe(1);
     });
@@ -237,7 +240,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       // Another tab counts on its own.
       const other = await page.context().newPage();
       await other.goto(origin);
-      await expect.poll(() => timesOf("/")).toBeGreaterThanOrEqual(8);
+      await expect.poll(() => timesOf("/"), SOON).toBeGreaterThanOrEqual(8);
       await other.close();
       // The first thing the keyboard gets to.
       await page.keyboard.press("Tab");
@@ -270,11 +273,12 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     });
 
     it("waits for a network that is gone, and opens as soon as it is back", async () => {
-      // It goes with this file, and takes all that comes after.
+      // It goes with this file, and takes all that comes after but the one that
+      // was asked for first, which another connection may bring later.
       let gone = false;
       lost = (at) => {
         gone ||= at === "/assets/part-a.js";
-        return gone;
+        return gone && at !== "/lost-app.js";
       };
       const page = await open({ locale: "pt-BR" });
       await page.goto(origin);

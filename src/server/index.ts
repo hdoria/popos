@@ -637,7 +637,7 @@ function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
   if (!path.startsWith(page + sep)) return void res.writeHead(404, BASE_HEADERS).end()
-  // The app's own files: kept by the browser (for good, the hashed ones) and sent compressed (src/server/app-files.ts).
+  // The app's own files: kept by the browser (for good, those whose address says what is in them) and sent compressed (src/server/app-files.ts).
   const out = appFile(path, page, TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream', { acceptEncoding: req.headers['accept-encoding'], ifNoneMatch: req.headers['if-none-match'], version: url.searchParams.get('v') ?? undefined })
   if (out.status === 404) return void res.writeHead(404, BASE_HEADERS).end('not found')
   res.writeHead(out.status, { ...BASE_HEADERS, ...out.headers }).end(req.method === 'HEAD' ? undefined : out.body)
