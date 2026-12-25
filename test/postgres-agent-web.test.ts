@@ -173,11 +173,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         },
       };
       server = agentChat(pool, {
-        readPage: async (url, rules, signal) => {
+        readPage: async (url, rules, signal, stands) => {
           opened.push(url);
           return o.read === undefined
             ? { text: `Ten a month at ${url}`, title: "Plans" }
-            : await o.read(url, rules, signal);
+            : await o.read(url, rules, signal, stands);
         },
         revocations: revocationsOf(alpha),
         service,
@@ -638,6 +638,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.ask("What do I earn?");
       expect(JSON.stringify(d.sent[2])).toContain(NOTE);
     }, 60_000);
+
+    it("opens no page once an answer has what it knows of the person", async () => {
+      const NOTE = "Earns 9400 a month";
+      const d = await setup([], { web: false });
+      await new PersonalMemories(pool, () => {}).save(
+        d.actor,
+        { op: "add", scope: "me", text: NOTE },
+        Date.now()
+      );
+      d.next([
+        during(async () => {
+          await d.turn(true);
+        }, open(PLANS)),
+        says("Send me the address again."),
+      ]);
+      await d.ask(`Read ${PLANS}`);
+      expect(JSON.stringify(d.sent[0])).toContain(NOTE);
+      expect(d.sent).toHaveLength(2);
+      expect(d.sent.flatMap((request) => tools(request))).not.toContain(
+        "web_read"
+      );
+      expect(d.opened).toStrictEqual([]);
+      // The next one starts with neither.
+      d.next([open(PLANS), says("Ten a month.")]);
+      await d.ask(`And now? ${PLANS}`);
+      expect(d.opened).toStrictEqual([PLANS]);
+    }, 60_000);
+
+    it("asks again whether a page may be opened when its turn comes", async () => {
+      const stood: boolean[] = [];
+      const waited = async (
+        change: (d: Awaited<ReturnType<typeof setup>>) => Promise<unknown>
+      ): Promise<void> => {
+        const d = await setup([open(PLANS), says("It didn't open.")], {
+          read: async (_url, _rules, _signal, stands) => {
+            stood.push(await stands());
+            await change(d);
+            stood.push(await stands());
+            return { text: " ", title: "" };
+          },
+        });
+        await d.ask(`Read ${PLANS}`);
+        await server?.replies.stop();
+      };
+      await waited(async (d) => {
+        await d.turn(false);
+      });
+      await waited(async (d) => {
+        await pool.query(
+          "UPDATE messages SET text = 'Never mind' WHERE conversation_id = $1 AND author_kind = 'person'",
+          [d.dm.id]
+        );
+      });
+      await waited(async (d) => {
+        await new PostgresAdministration(pool).removePerson(owner, d.actor);
+      });
+      expect(stood).toStrictEqual([true, false, true, false, true, false]);
+    }, 90_000);
 
     it("opens nothing for what nobody said to it, as a channel's lead", async () => {
       const d = await setup([open(PLANS), says("Nothing.")]);

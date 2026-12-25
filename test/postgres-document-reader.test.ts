@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, test, vi } from 'vitest'
@@ -140,6 +140,28 @@ test('leaves the line when nobody waits for a reading that has not begun', async
   // And whoever still waits is called when there is room.
   await expect(kept).resolves.toStrictEqual({ title: 'Example', text: 'Body' })
   await expect(Promise.all(busy)).resolves.toStrictEqual(['', ''])
+})
+
+test('asks whether a page may still be read when its turn comes, and starts no reader if not', async () => {
+  const stalled = documentReader(reader('setInterval(() => {}, 1000)'), 500)
+  const begun = path.join(testDir('begun'), 'reader')
+  const code = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(begun)}, ''); process.once('message', () => process.send({ title: 'Example', text: 'Body' }))`
+  const read = linkReader(reader(code))
+  const busy = [stalled('a.pdf', bytes), stalled('b.pdf', bytes)]
+  let may = true
+  const asked: boolean[] = []
+  const stands = async (): Promise<boolean> => {
+    asked.push(may)
+    return await Promise.resolve(may)
+  }
+  const waiting = read('https://example.com/', ANY_DESTINATION, undefined, stands)
+  may = false
+  await expect(waiting).resolves.toBeUndefined()
+  expect(asked).toStrictEqual([false])
+  expect(existsSync(begun)).toBeFalsy()
+  await Promise.all(busy)
+  may = true
+  await expect(read('https://example.com/', ANY_DESTINATION, undefined, stands)).resolves.toStrictEqual({ title: 'Example', text: 'Body' })
 })
 
 // Answers with when it began and when it ended.

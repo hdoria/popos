@@ -70,8 +70,8 @@ export function documentReader(entry?: string | URL, timeout?: number) {
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules, signal?: AbortSignal): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations }, signal)
+  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations }, signal, stands)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }
@@ -83,11 +83,12 @@ export function linkReader(entry?: string | URL, timeout?: number) {
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
   let active = 0
-  return async (request: ReadRequest, signal?: AbortSignal): Promise<unknown> => {
+  // `stands`: whether it may still be read, asked when its turn comes.
+  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
     if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
-      return await inTurn(async () => await readOnce(entry, request, timeout, signal), signal)
+      return await inTurn(async () => (stands === undefined || (await stands()) ? await readOnce(entry, request, timeout, signal) : undefined), signal)
     } catch {
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined

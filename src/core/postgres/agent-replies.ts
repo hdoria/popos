@@ -260,6 +260,8 @@ interface Reading {
   // The addresses of the web pages whose words are in the exchanges, each once, and all it asked for (web-use.ts).
   pages: string[]
   visited: Set<string>
+  // The person's notes or the summary went in a round: from there on it opens no page.
+  told?: boolean
   startedAt?: number
   // Its limits, and how long it waited for its turn in a subscription, which is not in its own time.
   time: CallTime
@@ -994,10 +996,11 @@ export class AgentReplies implements ChatAgents {
       const ran = state.computer?.used === true
       // Any page the message points to, while no other source is in the answer.
       const webOn = !alone && !unasked(row) && this.web !== undefined && a.agent.web === true
-      const web = webOn && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined && await offersWeb(c, a, row.request_id)
+      const web = webOn && state.told !== true && !state.last && !writing && !ran && state.results.length === 0 && readFrom(state.uses) === undefined && await offersWeb(c, a, row.request_id)
       // Neither the notes nor the summary, in a round that may open a page: which address it asks for, and in what order,
       // is told to the sites.
       const personal = state.uses.length || opened || web ? undefined : withheld.background
+      state.told = state.told === true || personal !== undefined
       const services = offerServices(alone || writing || opened || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined })
       const known = rereads ? knowledge.offered.filter(t => WIKI.includes(t)) : knowledge.offered
       const goesOn = !state.last && !writing && !opened && readFrom(state.uses) === undefined

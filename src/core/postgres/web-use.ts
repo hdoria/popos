@@ -33,7 +33,9 @@ import type { LinkRead } from "./wiki-sources";
 export type ReadPage = (
   url: string,
   destinations: DestinationRules,
-  signal: AbortSignal
+  signal: AbortSignal,
+  // Asked right before anything leaves, since a page may wait long for its turn. False: nothing does.
+  stands: () => Promise<boolean>
 ) => Promise<LinkRead | undefined>;
 
 export interface Opened {
@@ -280,7 +282,7 @@ export class WebUse {
     }
     const { address, by, rules } = found;
     o.visited.add(address);
-    const page = await this.pageAt(address, rules, o.signal);
+    const page = await this.pageAt(address, rules, o);
     if (page !== undefined && "blocked" in page) {
       const { blocked } = page;
       await transaction(this.pool, async (c) => {
@@ -322,13 +324,31 @@ export class WebUse {
   private async pageAt(
     address: string,
     rules: DestinationRules,
-    signal: AbortSignal
+    o: Opening
   ): Promise<LinkRead | undefined> {
     try {
-      return await this.readPage(address, rules, signal);
+      return await this.readPage(
+        address,
+        rules,
+        o.signal,
+        async () => await this.stands(address, o)
+      );
     } catch {
       return undefined;
     }
+  }
+
+  // Whether all that let this page be opened is as it was.
+  private async stands(address: string, o: Opening): Promise<boolean> {
+    return await transaction(this.pool, async (c) => {
+      const a = await o.permit(c);
+      if (a?.agent.web !== true) {
+        return false;
+      }
+      const written = await stillWritten(c, a, o.requestId, [address]);
+      const rules = await destinationRules(drizzleOn(c));
+      return written.length > 0 && mayReach(rules, new URL(address));
+    });
   }
 
   // Waits for room to read a page, in order. False: the answer ended first.

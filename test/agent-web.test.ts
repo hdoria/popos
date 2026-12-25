@@ -220,11 +220,11 @@ const setup = (
 ) => {
   const database = databaseWith(o);
   const opened: string[] = [];
-  const use = new WebUse(database.pool, async (url, rules, signal) => {
+  const use = new WebUse(database.pool, async (url, rules, signal, stands) => {
     opened.push(url);
     return await (
       o.read ?? (async () => await Promise.resolve(page("Ten a month")))
-    )(url, rules, signal);
+    )(url, rules, signal, stands);
   });
   const open = async (
     url: string,

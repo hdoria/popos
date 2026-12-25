@@ -34,7 +34,7 @@ Se a mensagem tem vários endereços, o agente escolhe quais abrir, entre os **c
 
 Quais ele abre, e em que ordem, chega aos sites. Um e-mail colado com 76 links curtos, um para cada letra, já serviu para soletrar um número das anotações da pessoa, numa resposta só. Duas regras cortam isso:
 
-- **A rodada que pode abrir uma página não leva as anotações do agente nem o resumo da conversa**, desde a primeira. É a regra do `service_read` nos [conectores](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O custo: a resposta a uma mensagem com endereço não conta com elas, e o agente é avisado para dizer isso se fizerem falta.
+- **A rodada que pode abrir uma página não leva as anotações do agente nem o resumo da conversa**, desde a primeira. E a resposta que já as levou, porque a web foi ligada no meio, não abre página nenhuma. É a regra do `service_read` nos [conectores](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). O custo: a resposta a uma mensagem com endereço não conta com elas, e o agente é avisado para dizer isso se fizerem falta.
 - **Só os cinco primeiros endereços abrem.** Cinco endereços dão 326 escolhas e ordens possíveis, pouco mais de 8 bits por resposta. Um endereço que termina com pontuação pode ser lido de até quatro jeitos, ou oito com sinais de Markdown no meio. Com um texto feito para isso, as escolhas chegam a uns 4,5 milhões, ou 22 bits: seis dígitos por resposta.
 
 Sobra, então, um texto colado que convence o modelo a soletrar **o que está à vista na conversa e nas instruções do agente**, seis dígitos de cada vez, a quem controla os sites dos links. Não sai nada sem que a pessoa cole o texto e o mande ao agente, e o que saiu fica à mostra em "páginas consultadas" quando a página abre. O tempo entre um pedido e outro também é visível ao site, como em qualquer leitura.
@@ -78,7 +78,7 @@ Um link no texto continua possível, como nos serviços. Só sai algo se a pesso
 
 ## Quem pode
 
-O servidor confere outra vez, antes de cada página, antes de cada chamada ao modelo e antes de publicar: a pessoa, a conversa, o agente, a web ligada e a pausa. Desligar a web no meio encerra a resposta que já leu uma página, e o texto não é publicado.
+O servidor confere outra vez, antes de cada página, quando chega a vez de ela ser lida, antes de cada chamada ao modelo e antes de publicar: a pessoa, a conversa, o agente, a web ligada e a pausa. Desligar a web no meio encerra a resposta que já leu uma página, e o texto não é publicado.
 
 Agente que já existia, novo, importado ou copiado nasce com a web desligada. Uma cópia de segurança restaurada também volta com ela desligada, como a leitura da wiki.
 
