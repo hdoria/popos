@@ -7,6 +7,8 @@ import { sectorOf } from './org'
 import type { Agent, Person } from './types'
 import { noAccess, type AgentLevel, type DocFolder, type DocLevel, type FolderAccess } from './docs'
 
+// `testing` as a page has it (only `true`) or as a row does.
+export type AgentOf = Pick<Agent, 'id'> & { testing?: boolean | undefined }
 export type Who = Pick<Person, 'id' | 'role'>
 // Who an agent works for: nobody (a routine), one person, or a group of people (a channel: everyone who reads the reply).
 export type Requester = Who | Who[] | null | undefined
@@ -57,13 +59,14 @@ export function personMay(person: Who, folders: Folders, folderId: string, need:
 
 // Whether this agent may read (`read`) or change (`write`) what is in the folder by the folder's own
 // rule: the agent itself, or its sector's head (as the org chart is now). Never in a personal folder
-// (that one opens only through agentMayFor, for the person who owns it).
-export function agentMay(agent: Pick<Agent, 'id'>, agents: AgentNode[], folders: Folders, folderId: string, need: AgentLevel): boolean {
+// (that one opens only through agentMayFor, for the person who owns it). What every agent may do is for
+// those the team has: one still in test, which may have come from a file, does only what names it.
+export function agentMay(agent: AgentOf, agents: AgentNode[], folders: Folders, folderId: string, need: AgentLevel): boolean {
   if (!folders.some((f) => f.id === folderId)) return false
   const { access, privateTo } = effectiveAccess(folders, folderId)
   if (privateTo) return false
   const head = sectorOf(agents, agent.id)
-  const level = best<AgentLevel>(access.allAgents, access.agents[agent.id], head ? access.sectors[head.id] : undefined)
+  const level = best<AgentLevel>(agent.testing === true ? undefined : access.allAgents, access.agents[agent.id], head ? access.sectors[head.id] : undefined)
   return !!level && RANK[level] >= RANK[need]
 }
 
@@ -97,7 +100,7 @@ export function mayApprove(person: Who, folders: Pick<DocFolder, 'id' | 'parentI
 // opens for them (they asked). An agent working for no one (a routine) gets what the agent may by itself.
 // A channel (two or more people) is different: the reply is read by everyone there, so the agent uses only
 // what every one of them may see, and never a personal folder.
-export function agentMayFor(agent: Pick<Agent, 'id'>, agents: AgentNode[], requester: Requester, folders: Folders, folderId: string, need: AgentLevel): boolean {
+export function agentMayFor(agent: AgentOf, agents: AgentNode[], requester: Requester, folders: Folders, folderId: string, need: AgentLevel): boolean {
   const people = requester == null ? [] : Array.isArray(requester) ? requester : [requester]
   if (!people.length) return agentMay(agent, agents, folders, folderId, need)
   const { privateTo } = effectiveAccess(folders, folderId)
@@ -115,7 +118,7 @@ export function agentMayFor(agent: Pick<Agent, 'id'>, agents: AgentNode[], reque
 export const visibleFolderIds = (person: Who, folders: Folders): Set<string> => new Set(folders.filter((f) => personMay(person, folders, f.id, 'view')).map((f) => f.id))
 
 // The folders this agent may use, working for `requester` (null: a routine; a list: a channel).
-export const agentFolderIds = (agent: Pick<Agent, 'id'>, agents: AgentNode[], requester: Requester, folders: Folders, need: AgentLevel): Set<string> =>
+export const agentFolderIds = (agent: AgentOf, agents: AgentNode[], requester: Requester, folders: Folders, need: AgentLevel): Set<string> =>
   new Set(folders.filter((f) => agentMayFor(agent, agents, requester, folders, f.id, need)).map((f) => f.id))
 
 // A stored access with what no longer exists dropped (a person or an agent removed since). Whatever

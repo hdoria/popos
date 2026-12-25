@@ -244,7 +244,7 @@ export interface AgentRecord {
 export const AGENT_COLORS: readonly AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
 
 // The same color for the same agent, everywhere.
-function colorOf(id: string): AgentColor {
+export function colorOf(id: string): AgentColor {
   let h = 0
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return AGENT_COLORS[h % AGENT_COLORS.length]!
