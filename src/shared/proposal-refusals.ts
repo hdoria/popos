@@ -221,8 +221,36 @@ const WHY: Record<ProposalRefusal["why"], string> = {
   unread: "shared.toolApprovals.notMadeUnclear",
 };
 
-// In the installation's language, as every fixed note of an agent: what wasn't made, and why. A tool with no words here
-// says that nothing was done, or not all of it, over all the others. Next to any of them, a memory goes without saying.
+// A tool with no words here says that nothing was done, or not all of it, over all the others.
+const notMade = (told: readonly string[], some: boolean): string[] => {
+  const rest = some
+    ? "shared.toolApprovals.partNotDone"
+    : "shared.toolApprovals.nothingDone";
+  // By its own words only: the model may call for a name that every object has.
+  const missed = told.map(
+    (name) => (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
+  );
+  return missed.includes(rest) ? [rest] : missed;
+};
+
+// What a routine's run says instead of the note below: whatever kept it from being made, a run is offered nothing that
+// someone would approve, and nobody is there to ask for it again. `some` as below.
+export const routineRunNote = (
+  { called }: ProposalRefusal,
+  some = false
+): string => {
+  const told = called.filter((name) => name !== "remember");
+  const said =
+    told.length > 0
+      ? notMade(told, some)
+      : ["shared.toolApprovals.nothingKept"];
+  return [...new Set(said), "shared.toolApprovals.notMadeInRoutine"]
+    .map((key) => L(key))
+    .join(" ");
+};
+
+// In the installation's language, as every fixed note of an agent: what wasn't made, and why. Next to any of them, a
+// memory goes without saying.
 export function proposalRefusalNote(
   refusal: ProposalRefusal,
   now = Date.now(),
@@ -244,14 +272,7 @@ export function proposalRefusalNote(
   if (onlyRoutine(refusal) && isRoutineRefusal(why)) {
     return routineRefusalNote(why, now);
   }
-  const rest = some
-    ? "shared.toolApprovals.partNotDone"
-    : "shared.toolApprovals.nothingDone";
-  // By its own words only: the model may call for a name that every object has.
-  const missed = told.map(
-    (name) => (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
-  );
-  const said = missed.includes(rest) ? [rest] : missed;
+  const said = notMade(told, some);
   // Asked again as it was, a page too long is only cut again.
   const reason =
     why === "cut" && onlyPage(refusal)

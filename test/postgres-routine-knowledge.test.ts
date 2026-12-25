@@ -30,7 +30,9 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { EVERYTHING } from "../src/shared/access";
+import { failureNote, routineFailureNote } from "../src/shared/agents";
 import { noAccess } from "../src/shared/docs";
+import { routineRunNote } from "../src/shared/proposal-refusals";
 import type { Message, RoutineInput } from "../src/shared/types";
 import {
   cleanProof,
@@ -56,13 +58,13 @@ const SKILLS = ["list_skills", "read_skill"];
 
 let asked = 0;
 const lookup =
-  (name: string, args: Record<string, string | null>): Step =>
+  (name: string, args: Record<string, string | null>, text = ""): Step =>
   () => ({
     calls: [{ arguments: JSON.stringify(args), name }],
     continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
     cut: false,
     ok: true,
-    text: "",
+    text,
     tokens: 10,
   });
 const open = lookup("wiki_read", { page: PAGE });
@@ -387,6 +389,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(second.failed).toMatchObject({ reason: "page-edited" });
       expect(second.reply?.text).toContain(NEW);
       expect(tools(d.sent[6])).toStrictEqual(WIKI);
+    }, 60_000);
+
+    it("says what happened to nobody in particular, and to whoever tries again as usual", async () => {
+      const task = { title: "Call them back" };
+      const d = await setup(
+        failing,
+        failing,
+        lookup("create_task", task),
+        open,
+        lookup("create_task", task, "Seven calls are open.")
+      );
+      const actor = await join("member");
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      const routine = await d.save(actor, dm.id);
+      const start = await d.chat.runRoutine({ id: actor }, routine.id);
+      const failed = await d.settled(start);
+      expect(failed?.text).toBe(routineFailureNote("unavailable"));
+      await d.replies.retry(actor, failed?.id ?? "");
+      await expect(d.settled(start)).resolves.toMatchObject({
+        status: "failed",
+        text: failureNote("unavailable"),
+      });
+
+      // It called for what a run isn't offered. Its words go out only once it read something.
+      const note = routineRunNote({ called: ["create_task"], why: "cut" });
+      await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+        status: "done",
+        text: note,
+      });
+      await expect(d.run(actor, routine.id)).resolves.toMatchObject({
+        status: "done",
+        text: `Seven calls are open.\n\n${note}`,
+      });
     }, 60_000);
 
     it("reads in a channel only what every reader has, as they are at each run", async () => {

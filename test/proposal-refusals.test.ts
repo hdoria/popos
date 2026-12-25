@@ -13,6 +13,7 @@ import {
   onlyMemory,
   proposalRefusal,
   proposalRefusalNote,
+  routineRunNote,
   untold,
 } from "../src/shared/proposal-refusals";
 import type { ProposalRefusal } from "../src/shared/proposal-refusals";
@@ -317,6 +318,42 @@ describe("a proposal that wasn't made", () => {
       called: ["remember"],
       why: "cut",
     });
+  });
+
+  it("asks nobody for it again after a routine's run, whatever the reason", () => {
+    const reason =
+      "Numa rotina eu só leio e respondo: não há ninguém ali para aprovar outra coisa.";
+    const whys: ProposalRefusal["why"][] = [
+      "blocked",
+      "cut",
+      "elsewhere",
+      "together",
+      "unavailable",
+      "unclear",
+    ];
+    for (const because of whys) {
+      const refusal = { called: ["create_task", "remember"], why: because };
+      expect(routineRunNote(refusal)).toBe(
+        `Nenhuma tarefa foi criada. ${reason}`
+      );
+    }
+    expect(
+      routineRunNote({
+        called: ["create_wiki_page", "edit_wiki_page"],
+        why: "access",
+      })
+    ).toBe(`Nada foi salvo na wiki. ${reason}`);
+    const unknown: ProposalRefusal = {
+      called: ["constructor", "create_task"],
+      why: "unavailable",
+    };
+    expect(routineRunNote(unknown)).toBe(`Nada foi feito. ${reason}`);
+    expect(routineRunNote(unknown, true)).toBe(
+      `Parte do que tentei fazer não foi feita. ${reason}`
+    );
+    expect(routineRunNote({ called: ["remember"], why: "unavailable" })).toBe(
+      `Nada foi guardado na minha memória. ${reason}`
+    );
   });
 
   it("isn't worth asking for again on its own when there is no such tool", () => {

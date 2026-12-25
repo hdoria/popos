@@ -34,13 +34,23 @@ A shared routine has two people: whoever saved it last wrote the request, and Ru
 
 - **In a DM** both are the same person: the folders they see, and nothing personal of theirs. A run never reads a personal folder, a note, the summary of the DM or what the agent remembers. An earlier thread of that DM can still quote one of them, where the same person already reads it.
 - **In a channel** everyone who reads the answer must have the source too, as in any answer there, people who are offline included.
-- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine.
+- **Whoever wrote it** must still be able to run it: they are here, administer the installation, read the channel, see the agent and may call it (`writerStillRuns` in `src/core/postgres/routine-writer.ts`). Otherwise a run by another administrator looks nothing up, until one of them reviews the routine and saves it. The clock doesn't get that far: it runs for the person who saved it, and pauses the routine. Whoever saves the routine while it runs answers for that run too. If whoever wrote the request loses their access halfway and another administrator saves the routine before it ends, the answer to the earlier request can still go out.
 
 The server checks all of this at every run, before each call to the provider and before posting. If a source or someone's access goes meanwhile, the answer isn't posted. Nothing a run read is kept for the next one.
 
 A run offers nothing else: no proposal, question, file, [script](agent-computers.md) or [connected service](postgres-connectors.md), since nobody is there to approve or to answer. A new attempt at a routine's answer looks nothing up, but for the wiki [after a page it had read was edited](postgres-agents.md#a-page-edited-meanwhile).
 
-A run that looks things up can take 5 minutes. Until it ends it holds one of the installation's four places and one of the three its person has, so several of them at the same time can keep other answers waiting. Spread their times.
+## Its place among the answers
+
+A run that looks things up can take 5 minutes, and more when it waits for its turn at a [subscription](postgres-agents.md#subscriptions). Meanwhile, runs never keep a message to an agent from being taken:
+
+- **The person it runs for** may have three runs waiting or running. They don't count toward the [three answers](postgres-agents.md#queue-and-restart) that person may be waiting for, nor do those keep a run from starting.
+- **The installation** makes two runs at once (`AGENT_LIMITS.routines` in `src/shared/agents.ts`). The other two of its four places are left for what people write. The runs that wait start in the order they came, each when another ends.
+- **A new attempt** at a routine's answer is asked by a person, and counts as any other answer of theirs.
+
+No run is lost for lack of room. A scheduled one over the three of its person stays due: the clock tries it again every 15 seconds, for as long as [a missed time](#dispatch-and-recovery) may still run. Run now is refused instead, and can be clicked again later.
+
+Runs still wait for each other, and an account that answers one call at a time makes everyone wait for the calls ahead. Spread the times of your routines.
 
 ## Dispatch and recovery
 
@@ -50,6 +60,6 @@ The conversation turn checks the stored owner, destination, permissions and exac
 
 While [every agent is paused](postgres-agents.md#pausing-every-agent) the clock runs nothing and a manual run is refused. Routines can still be created and changed. What came due meanwhile is treated as after downtime.
 
-After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md).
+After downtime only the latest missed time is eligible. A delay over two minutes marks the run late. A slot over 12 hours old passes without posting. A failed permission check pauses the routine. After access returns, review and enable the schedule to resume it. Older records without a schedule also appear paused until someone saves them. A queue failure rolls back the message and deadline together. A provider failure after commit follows the [usual reply rules](postgres-agents.md). The agent's note says what happened and, when another run may help, that the routine runs again at its next time or with Run now. It asks nobody to repeat the request, since nobody is there.
 
 The scheduled agent alone receives the request, including when the prompt mentions someone else. A DM routine sends its prompt without previous messages, personal notes or the DM summary. A channel routine can use the channel context available to the caller. [What it looks up](#what-a-run-looks-up) comes on top of that. The server checks access again before dispatch and before posting. Taking the agent out of the channel, deleting the routine or changing its destination can prevent an answer. A provider can still charge for work already sent.
