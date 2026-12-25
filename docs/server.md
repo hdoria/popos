@@ -187,9 +187,10 @@ Audio and video calls in a conversation need two more programs: [LiveKit](https:
 | `TUCANO_VOICE_TOKEN_FILE` | none | An absolute path to a file with the token, in place of the variable |
 | `TUCANO_LIVEKIT_URL` | none | LiveKit's signalling address, such as `http://10.0.0.2:7880` |
 
-Without any of them, this server offers no calls. With one set and another missing or wrong, it refuses to start and names the variable.
+Without any of them, this server offers no calls, and ends the ones in progress when it starts. With one set and another missing or wrong, it refuses to start and names the variable.
 
 - Keep both addresses on a private network. Whoever reaches LiveKit's signalling port with an old credential enters without this server knowing, until it compares the room with the call, every 5 seconds. Use `http` only inside that network.
+- LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
 - Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed.
 - A reverse proxy in front of this server must pass WebSocket connections under `/calls/`.
 - When something goes wrong with the media, the log has the status the service gave, never its words, the token or a credential. The same line comes at most once a minute.

@@ -16,7 +16,7 @@ Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala 
 
 ## Como funciona
 
-1. A credencial que o navegador manda não vale nada. Em cada conexão, o servidor pede ao serviço de voz uma credencial nova, de um minuto, e a entrega ao LiveKit no lugar da outra. O cookie da pessoa não segue adiante.
+1. A credencial que o navegador manda não vale nada. Em cada conexão, o servidor pede ao serviço de voz uma credencial nova, de um minuto, e a entrega ao LiveKit no lugar da outra. O cookie da pessoa não segue adiante. Dos parâmetros da conexão, só passa o que o cliente do LiveKit usa para dizer o que sabe fazer (`join_request`): em versões antigas do LiveKit, outro (`publish`) mudava a identidade da pessoa, e ela não seria encontrada na hora de tirar. A versão mínima é a 1.14.1, a que foi testada.
 2. Cada pessoa ocupa um lugar por reunião. Entrar com outro aparelho ou outra aba tira o anterior, que não volta sozinho.
 3. Quando alguém perde o acesso, o servidor calcula de novo quem pode ficar. Quem ainda lê a conversa por outra equipe continua.
 4. Se a saída não se confirma em poucos segundos, a reunião acaba para todos. Se nem isso se confirma, o servidor derruba todas as conexões de sinalização e tenta de novo até confirmar, também depois de reiniciar. Enquanto isso, a conversa não abre outra reunião.

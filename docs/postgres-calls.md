@@ -35,7 +35,9 @@ Cada pessoa participa de um lugar por vez. `startCall` e `joinCall` devolvem em 
 
 ## A porta da mídia
 
-O navegador se conecta a `/calls/<id da reunião>/<entry>`, no endereço da própria página. O cliente do LiveKit acrescenta `/rtc/v1`. A cada conexão e reconexão, o servidor confere a origem, a chave da pessoa, o aparelho, a entrada e a conversa. Depois pede ao serviço de voz uma credencial de um minuto e liga as duas pontas. O que o navegador manda como credencial é descartado, então uma antiga ou renovada pelo LiveKit não abre nada.
+O navegador se conecta a `/calls/<id da reunião>/<entry>`, no endereço da própria página. O cliente do LiveKit acrescenta `/rtc/v1`. A cada conexão e reconexão, o servidor confere a origem, a chave da pessoa, o aparelho, a entrada e a conversa. Depois pede ao serviço de voz uma credencial de um minuto e liga as duas pontas. O que o navegador manda como credencial é descartado, então uma antiga ou renovada pelo LiveKit não abre nada. Dos outros parâmetros, só passa `join_request`, com o que o cliente sabe fazer.
+
+O nome mostrado de cada pessoa vem da identidade (`u:<id>`), procurada na lista de pessoas do PopOS. O nome e os metadados que o LiveKit informa não servem para isso.
 
 ## Quem perde o acesso
 
@@ -66,6 +68,7 @@ A sala de mídia é aberta e fechada fora da transação da conversa, para que u
 - **A sala não abre.** Quem iniciou lê que a reunião não começou e que as mensagens continuam funcionando. Ninguém mais fica sabendo.
 - **O serviço de voz para no meio.** As mensagens continuam. Quem perde o acesso nessa hora tem a conexão cortada, e a reunião acaba para todos, porque a saída não se confirma. O aplicativo para de receber áudio e vídeo em menos de um segundo. Um cliente adulterado pode continuar recebendo até o serviço voltar.
 - **A sala não fecha.** A reunião acaba para as pessoas, e o servidor tenta fechar a sala de novo a cada 5 segundos, também depois de reiniciar. Até confirmar, a conversa não abre outra.
+- **As reuniões são desligadas.** Um servidor que inicia sem as variáveis de reunião encerra as que estavam em andamento. As salas são fechadas quando elas forem ligadas de novo.
 
 Depois que a sala abre, o servidor confere o acesso de novo antes de avisar alguém. Quem saiu do canal nesse meio-tempo não inicia nada.
 
