@@ -22,6 +22,7 @@ import type {
   ReplyRequest,
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveTeamHistory } from "../src/server/postgres-team-history";
 import { serveWiki } from "../src/server/postgres-wiki";
@@ -82,8 +83,8 @@ const BODY = "# Rules\n\n- We pick on Monday, early.\n- Ask Ana first.\n";
 const NEXT = BODY.replace("Monday", "Friday");
 
 let asked = 0;
-const calling =
-  (...calls: [name: string, args: object][]): Step =>
+const claiming =
+  (text: string, ...calls: [name: string, args: object][]): Step =>
   () => ({
     calls: calls.map(([name, args]) => ({
       arguments: JSON.stringify(args),
@@ -95,9 +96,11 @@ const calling =
     },
     cut: false,
     ok: true,
-    text: "",
+    text,
     tokens: 10,
   });
+const calling = (...calls: [name: string, args: object][]): Step =>
+  claiming("", ...calls);
 const inWords =
   (text: string): Step =>
   () => ({ cut: false, ok: true, text, tokens: 1 });
@@ -182,6 +185,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation: { name: "Pomar" },
         log: () => {},
       });
+      serveChannels(pages, pool);
       serveWiki(pages, pool);
       serveTeamHistory(pages, pool);
       await pages.start();
@@ -519,13 +523,85 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(d.say(d.page, d.dm, why)).resolves.toBeUndefined();
         const words = await said(d.dm);
         expect(words.split("\n\n")[0]).toBe(
-          L(`shared.toolApprovals.${why}`, { max: TOOL_LIMITS.pageText })
+          L(`shared.toolApprovals.${why}`, { max: TOOL_LIMITS.pageCall })
         );
       }
+      // Calling for a routine after that doesn't take the page's note away.
+      d.steps.splice(
+        0,
+        d.steps.length,
+        calling(
+          ["wiki_read", { page: TITLE }],
+          ["create_wiki_page", { text: "a", title: "b" }]
+        ),
+        claiming("Both are done.", ["create_routine", {}]),
+        inWords("Both are done.")
+      );
+      await expect(d.say(d.page, d.dm, "both")).resolves.toBeUndefined();
+      await expect(said(d.dm)).resolves.toBe(
+        [
+          "Both are done.",
+          L("shared.toolApprovals.pageTogether"),
+          L("shared.toolApprovals.routineTogether"),
+        ].join("\n\n")
+      );
       const { rows } = await sql.query<{ title: string }>(
         "SELECT title FROM wiki_pages"
       );
       expect(rows).toStrictEqual([{ title: TITLE }]);
+    }, 90_000);
+
+    it("keeps a channel's lead quiet when it calls a change done that was never proposed", async () => {
+      const d = await setup([]);
+      const { agent, boss } = d;
+      await boss.call("wikiSave", { body: BODY, title: TITLE });
+      const room = await boss.call<string>("createChannel", {
+        agentIds: [agent.id],
+        name: "led-by-a-desk",
+      });
+      await boss.call("setChannelAnswers", {
+        agentId: agent.id,
+        answers: "lead",
+        id: room,
+      });
+      const done = "I corrected the page.";
+      const both = calling(
+        ["wiki_read", { page: TITLE }],
+        ["create_wiki_page", { text: "a", title: "b" }]
+      );
+      const cases: Step[][] = [
+        [
+          open,
+          claiming(done, [
+            "edit_wiki_page",
+            { new: "Friday", old: "Sunday", page: TITLE },
+          ]),
+        ],
+        [both, inWords(done)],
+        [both, inWords("NOTHING_TO_ADD")],
+        // What it only looked up still goes out.
+        [open, inWords("On Monday, early.")],
+      ];
+      for (const steps of cases) {
+        d.steps.splice(0, d.steps.length, ...steps);
+        await expect(d.say(boss, room)).resolves.toBeUndefined();
+      }
+      const { rows } = await sql.query<{ text: string }>(
+        "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent'",
+        [room]
+      );
+      expect(rows).toStrictEqual([{ text: "On Monday, early." }]);
+      const { rows: ends } = await sql.query(
+        "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
+        [agent.id]
+      );
+      expect(ends).toStrictEqual([
+        { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+      ]);
+      await expect(pageAt(boss)).resolves.toMatchObject({ body: BODY });
     }, 90_000);
 
     it("says nothing of it where others read, and forgets the proposal with the person, not the page", async () => {
@@ -550,7 +626,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await staff.removePerson(owner.id, leaver.id);
       await staff.purgePerson(owner.id, leaver.id);
       const { rows } = await sql.query(
-        "SELECT 1 FROM tool_approvals WHERE args::text ~* 'pears|plums'"
+        "SELECT 1 FROM tool_approvals WHERE requested_by = $1",
+        [leaver.id]
       );
       expect(rows).toStrictEqual([]);
       await expect(pageAt(boss, "Pears")).resolves.toMatchObject({

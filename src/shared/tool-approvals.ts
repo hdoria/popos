@@ -33,9 +33,11 @@ export const TOOL_LIMITS = {
   routineName: 80,
   // Of a wiki page's title, as the wiki takes it.
   pageTitle: 120,
-  // And of what a page would say, or of a passage of one and of what takes its place: about what one call has room for.
-  // A longer one proposes nothing, since half a page isn't one.
+  // And of what a page would say, or of a passage of one and of what takes its place. A longer one proposes nothing,
+  // since half a page isn't one.
   pageText: 4000,
+  // What the agent and the person are told of that: about what one call has room for, both sides of a change together.
+  pageCall: 2500,
   // How long an approved call to a service has, from the server's first word to it.
   runMs: 45_000
 } as const
@@ -96,7 +98,7 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
       type: 'object',
       properties: {
         title: { type: 'string', description: `The page's title, in one line of up to ${TOOL_LIMITS.pageTitle} characters and in their language.` },
-        text: { type: 'string', description: `All the page says, in Markdown of up to ${TOOL_LIMITS.pageText} characters and in their language, without repeating the title. [[Title]] links to another page.` }
+        text: { type: 'string', description: `All the page says, in Markdown of up to ${TOOL_LIMITS.pageCall} characters and in their language, without repeating the title. [[Title]] links to another page.` }
       },
       required: ['title', 'text'],
       additionalProperties: false
@@ -112,8 +114,8 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
       type: 'object',
       properties: {
         page: { type: 'string', description: 'The title of the page, exactly as wiki_read returned it.' },
-        old: { type: 'string', description: `The passage to change, copied exactly from the page, line breaks included. It must be there only once: take as much around it as that needs, up to ${TOOL_LIMITS.pageText} characters.` },
-        new: { type: 'string', description: `What goes in its place, in Markdown of up to ${TOOL_LIMITS.pageText} characters. To add something, repeat the passage with the addition. Empty takes the passage out.` }
+        old: { type: 'string', description: `The passage to change, copied exactly from the page, line breaks included. It must be there only once: take as much around it as that needs, and no more.` },
+        new: { type: 'string', description: `What goes in its place, in Markdown. Both together have up to ${TOOL_LIMITS.pageCall} characters. To add something, repeat the passage with the addition. Empty takes the passage out.` }
       },
       required: ['page', 'old', 'new'],
       additionalProperties: false

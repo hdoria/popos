@@ -51,4 +51,4 @@ const NOTES: Record<WikiRefusal, string> = {
 
 // In the installation's language, as every fixed note of an agent.
 export const wikiRefusalNote = (why: WikiRefusal): string =>
-  L(NOTES[why], { max: TOOL_LIMITS.pageText });
+  L(NOTES[why], { max: TOOL_LIMITS.pageCall });

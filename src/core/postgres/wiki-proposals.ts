@@ -73,6 +73,11 @@ function newPage(
   }
 }
 
+// Nothing stays of those lines, and no line break beside them goes along. Theirs has to go then, or an empty line would
+// stay where they were, which ends a table there.
+const takenOut = (left: string, lines: string): boolean =>
+  /^[^\S\n]*$/u.test(left) && !/^\n|\n$/u.test(lines);
+
 function changedPage(
   p: PageEditProposal,
   page: Page | undefined,
@@ -101,9 +106,11 @@ function changedPage(
   const from = at === 0 ? 0 : body.lastIndexOf("\n", at - 1) + 1;
   const next = body.indexOf("\n", end);
   const to = next === -1 ? body.length : next;
-  const before = body.slice(from, to);
   // What stays of those lines is tidied too: they are saved as the person reads them.
-  const lines = pageText(body.slice(from, at) + after + body.slice(end, to));
+  const left = pageText(body.slice(from, at) + after + body.slice(end, to));
+  const gone = takenOut(left, body.slice(from, to));
+  const before = body.slice(from, gone && next !== -1 ? next + 1 : to);
+  const lines = gone ? "" : left;
   const args = { after: lines, before, hash, page: title };
   const saved = changedBody(page, args);
   return saved === undefined ||

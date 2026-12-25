@@ -177,6 +177,13 @@ export interface AgentRepliesOptions {
   fileFailed?: (error: unknown) => void
 }
 
+// The note of each thing it asked for that wasn't made.
+interface Refused {
+  page: string | undefined
+  routine: string | undefined
+}
+const noteOf = (refused?: Refused): string => [refused?.page, refused?.routine].filter(Boolean).join('\n\n')
+
 interface Reading {
   contextAt: number
   initial?: Pick<ReplyRequest, 'instructions' | 'input'> & { background?: ReplyTurn }
@@ -202,8 +209,8 @@ interface Reading {
   // It asked only for what goes alone or makes no sense, and was told so, once.
   turned?: true
   // One of them was a routine or a wiki page, or it came with a lookup: unless it asks, or proposes more than a memory,
-  // after, the person reads this note of it.
-  refused?: string
+  // after, the person reads this note of each.
+  refused?: Refused
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
@@ -1303,7 +1310,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a routine or a wiki page, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused !== undefined && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, state.refused) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused !== undefined && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, noteOf(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1311,21 +1318,24 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
-      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
+      // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it. Quiet
+      // too over a page that wasn't taken: having read the wiki, its words may call the page done.
       const leadFound = row.picked !== null && state.looked.length > 0
       // A memory goes along with what it says, which may call the routine or the page done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
       const noPage = typeof placed === 'string' ? placed : wikiRefusal(calls ?? [], dispatched)
       const noRoutine = routineRefusal(calls ?? [], dispatched)
-      const refused = [...(noPage ? [wikiRefusalNote(noPage)] : []), ...(noRoutine ? [routineRefusalNote(noRoutine)] : [])].join('\n\n')
-      const kept = refused === '' ? state.refused : refused
-      state.refused = instead || leadFound ? undefined : kept
-      const missed = state.refused ?? ''
+      const page = noPage === undefined ? state.refused?.page : wikiRefusalNote(noPage)
+      const routine = noRoutine === undefined ? state.refused?.routine : routineRefusalNote(noRoutine)
+      const none = instead || (leadFound && page === undefined) || (page === undefined && routine === undefined)
+      state.refused = none ? undefined : { page, routine }
+      const missed = noteOf(state.refused)
+      const quiet = row.picked !== null && state.refused?.page !== undefined
       // A file or a memory still goes out, with the note.
-      const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
+      const goesOn = !quiet && (proposal !== undefined || file !== undefined || state.file !== undefined)
       if (state.refused !== undefined && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.refuseProposal(row, state, state.refused, outcome)
+        await this.refuseProposal(row, state, missed, outcome)
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1421,7 +1431,7 @@ export class AgentReplies implements ChatAgents {
   private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     if (row.picked) {
       // Nobody called a channel's lead: no notice goes there.
-      await this.fail(row, 'incomplete')
+      await (said !== undefined && unasked(row) && nothingToAdd(said.text) ? this.end(row, 'done') : this.fail(row, 'incomplete'))
       return
     }
     const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''

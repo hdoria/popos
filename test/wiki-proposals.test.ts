@@ -211,6 +211,15 @@ describe("a new page, tied to the wiki as it is", () => {
   });
 });
 
+// The page once this passage is taken out of it, as the card shows it.
+const without = (body: string, old: string): string | undefined => {
+  const at = { ...BUYING, body };
+  const placed = placedOn(some(change({ new: "", old })), at, READ);
+  const p = some(typeof placed === "string" ? undefined : placed);
+  expect(p.args).toMatchObject({ after: "" });
+  return "before" in p.args ? changedBody(at, p.args) : undefined;
+};
+
 describe("a change, tied to the page the agent read", () => {
   it("takes the whole lines it falls in, and the hash of what it read", () => {
     const placed = placedOn(some(change()), BUYING, READ);
@@ -266,6 +275,30 @@ describe("a change, tied to the page the agent read", () => {
         READ
       )
     ).toBe("unclear");
+  });
+
+  it("takes a line out whole, and leaves no empty one in its place", () => {
+    const table = "| Day |\n| --- |\n| Mon |\n| Tue |\n| Wed |\n";
+    expect([
+      without(table, "| Tue |"),
+      without(table, "| Tue |\n| Wed |"),
+      without("- a\n  - b\n- c\n", "- b"),
+      without("- a\n- b\n", "- b"),
+      without("- a\n- b", "- b"),
+      without("a\n\nb\nc\n", "b"),
+      // The break it asked for goes, and no other: what follows stays apart.
+      without("- a\n- b\n\nc\n", "- b\n"),
+      without("a\n\n- b\nc\n", "\n- b"),
+    ]).toStrictEqual([
+      "| Day |\n| --- |\n| Mon |\n| Wed |\n",
+      "| Day |\n| --- |\n| Mon |\n",
+      "- a\n- c\n",
+      "- a\n",
+      "- a\n",
+      "a\n\nc\n",
+      "- a\n\nc\n",
+      "a\n\nc\n",
+    ]);
   });
 
   it("saves nothing over a page that is no longer the one it read", () => {
