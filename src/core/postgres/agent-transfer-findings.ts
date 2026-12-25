@@ -111,7 +111,11 @@ const ALONE = new RegExp(
 const WHOLE_SENTENCE = new RegExp(SENTENCE, "uy");
 // What opens a block of YAML at the end of a line: its value is on the lines below.
 const BLOCK =
-  /^(?<key>[^|:]{1,200}:)\s{1,3}[|>](?:[+-]?\d?|\d[+-])\s*(?:#.*)?$/u;
+  /^(?<key>[^|:]{1,200}:)\s{1,3}(?:[!&][^\s|>]{1,60}\s{1,3}){0,2}[|>](?:[+-]?\d?|\d[+-])\s*(?:#.*)?$/u;
+// The value of what the line above names: "- name: DB_PASS", "value: tucano".
+const NAMING =
+  /^\s*(?:-\s+)?["']?name["']?\s*:\s*["']?(?<name>[\w.-]{1,60})["']?\s*,?\s*$/iu;
+const VALUING = /^(?<start>\s+["']?)value(?=["']?\s*:)/iu;
 const KEYED =
   /^[\s>]{0,12}(?:-\s+)?(?<quote>["'])(?<name>[^"']{1,60})\k<quote>\s*:$/u;
 // The name of more than one password, with nothing else beside it: each item of the
@@ -307,6 +311,13 @@ const closed = (line: string, isAnnounced: boolean): string => {
   const isPair =
     found?.groups?.plain !== undefined && line.split(sign).length % 2 === 1;
   return isPair ? line : line + (CLOSES[sign] ?? sign);
+};
+
+// "value: tucano" as "DB_PASS: tucano", when that is what the line above names it.
+const valued = (line: string, above: string): string => {
+  const { start = "" } = VALUING.exec(line)?.groups ?? {};
+  const { name = "" } = (start ? NAMING.exec(above) : null)?.groups ?? {};
+  return LABELED.test(name) ? line.replace(VALUING, `$<start>${name}`) : line;
 };
 
 // What is shown of the line that announces a password.
@@ -566,7 +577,8 @@ interface Said {
 }
 
 // The cells that go with the one before: "Usuário/Senha" names two, "| bia | tucano9 |".
-// Under a title of its own, a cell is what that title says unless it looks like a code.
+// Under a title of its own a phone or an address is what that title says, and other plain
+// words are only hidden in a row that holds a password anyway.
 const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
   const paired = new Map<number, boolean | null>();
   let left = 0;
@@ -580,13 +592,13 @@ const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
     } else if (
       row.labels.has(at) ||
       /[:=]$/u.test(text) ||
-      BOTH.test(cells[at - 1] ?? "") ||
-      (over.titled.has(at) && (!CODE.test(text) || CONTACT.test(text)))
+      BOTH.test((cells[at - 1] ?? "").trim()) ||
+      (over.titled.has(at) && CONTACT.test(text))
     ) {
       left = 0;
     } else if (left > 0) {
       left -= 1;
-      paired.set(at, sure);
+      paired.set(at, over.titled.has(at) && !CODE.test(text) ? null : sure);
     }
   }
   return paired;
@@ -661,6 +673,24 @@ const TITLE_SIGN = /\s*[:=]\s*(?<marks>[*_`]{0,3})\s*$/u;
 const isGivenIn = (cell: string): boolean =>
   CODE.test(cell.trim()) || GIVEN.test(cell);
 
+// "Senha:" is a title too, unless what is beside it is the password. One that names a
+// password in other words is only for the rows that hold one anyway.
+const titlesIn = (cells: string[]): Named => {
+  const others = new Map<number, null>();
+  const plain = cells.map((cell, at) => {
+    if (!LABELED.test(cell) || isGivenIn(cells[at + 1] ?? "")) {
+      return cell;
+    }
+    const title = cell.replace(TITLE_SIGN, "$<marks>");
+    if (title !== cell) {
+      others.set(at, null);
+    }
+    return title;
+  });
+  const { labels, more } = labelsIn(plain);
+  return { labels: new Map([...others, ...labels]), more };
+};
+
 // The row that names the columns. What looks like a code, or has one in it, beside a
 // label is no name, nor is the rest of it, in a row with more cells than the rule under
 // it. With one there, the row may hold more. In a quotation, any few words
@@ -668,14 +698,7 @@ const isGivenIn = (cell: string): boolean =>
 const titleRow = (written: string, row: string, rule: string): Table => {
   const cells = row.split(BAR);
   const { labels, more } = labelsIn(cells);
-  // "Senha:" is a title too, unless what is beside it is the password.
-  const titles = labelsIn(
-    cells.map((cell, at) =>
-      isGivenIn(cells[at + 1] ?? "")
-        ? cell
-        : cell.replace(TITLE_SIGN, "$<marks>")
-    )
-  );
+  const titles = titlesIn(cells);
   const beside = new Map(
     [...pairedIn(cells, NO_COLUMNS, { labels, more })].filter(([at]) =>
       VALUED.test((cells[at] ?? "").trim())
@@ -1204,6 +1227,12 @@ const stillUnder = (
   return under.loose && isEntry(line) ? under : null;
 };
 
+// What announces a line: the one above it, or what the list or the block is under.
+const aboveOf = (
+  head: Announced | null,
+  under: Under | null
+): Announced | null => head ?? under?.head ?? null;
+
 // The lines with no mark end at an empty one, unless it comes before the first.
 const afterEmpty = (under: Under | null, first: boolean): Under | null =>
   under && !first ? { ...under, loose: false } : under;
@@ -1287,7 +1316,8 @@ const masked = (text: string): Masked => {
     secrets.set(shown, rank);
     count[rank] += 1;
   };
-  for (const [at, own] of lines.entries()) {
+  for (const [at, raw] of lines.entries()) {
+    const own = valued(raw, lines[at - 1] ?? "");
     if (own.trim() === "") {
       columns = NO_COLUMNS;
       under = afterEmpty(under, head !== null);
@@ -1299,7 +1329,7 @@ const masked = (text: string): Masked => {
       break;
     }
     under = stillUnder(under, own, head !== null);
-    const above: Announced | null = head ?? under?.head ?? null;
+    const above = aboveOf(own === raw ? head : null, under);
     const written = closed(own, above !== null);
     lines[at] = written;
     const line = readLine(lines, at, columns);

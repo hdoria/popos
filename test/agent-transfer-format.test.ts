@@ -915,12 +915,25 @@ describe("what to look at before sharing", () => {
       "| Usuário/Senha | Loja |\n|---|---|\n| bia | tucano9 |",
       "| •••• | •••• |",
     ],
+    [
+      "| Usuário/Senha | Loja |\n|---|---|\n| bia | tucano |",
+      "| •••• | •••• |",
+    ],
   ])(
     "finds both values of a label of two, each in its cell: %j",
     (text, shown) => {
       expect(kinds(text)).toStrictEqual([["secret", shown]]);
     }
   );
+
+  it.each([
+    ["Usuário/Senha Wi-Fi", [["secret", "| Loja | •••• |"]]],
+    ["Senha Wi-Fi", []],
+  ])("takes plain words under %s for what it names", (title, found) => {
+    expect(
+      kinds(`| Rede | ${title} |\n|---|---|\n| Loja | bia tucano |`)
+    ).toStrictEqual(found);
+  });
 
   it("keeps what comes after a cell with both values, and under its own title", () => {
     expect(
@@ -1070,6 +1083,15 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it("shows no cell under a title that names a password in other words", () => {
+    expect(
+      kinds("| Senha que a loja usa: | PIN: |\n|---|---|\n| tucano | 4821 |")
+    ).toStrictEqual([
+      ["secret", "| Senha ••••"],
+      ["secret", "| •••• | •••• |"],
+    ]);
+  });
+
   it("takes no label with its password beside it for a title", () => {
     expect(
       kinds("| Senha: | tucano9 |\n| --- | --- |\n| Loja 2 | 11987654321 |")
@@ -1110,8 +1132,27 @@ describe("what to look at before sharing", () => {
     ['- "senha": |\n    11912345678', '- "senha": ••••'],
     ["DB_PASS: |\n  tucano azul bem forte\n  Caio", "DB_PASS: ••••"],
     ["password: |\n  tucano, PIN: 4821\n  11912345678", "password: ••••"],
+    ["senha: !!str |\n  tucano@example.com", "senha: ••••"],
+    ["senha: &a !!str >-\n  tucano@example.com", "senha: ••••"],
+    ["- name: DB_PASS\n  value: |\n    tucano@example.com", "DB_PASS: ••••"],
   ])("shows none of the block of YAML in %j", (text, shown) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["- name: DB_PASS\n  value: tucano@example.com", "DB_PASS: ••••"],
+    [
+      '{\n  "name": "DB_PASS",\n  "value": "ab tucano@example.com"\n}',
+      '"DB_PASS": ••••',
+    ],
+  ])("reads the name of the value in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it("still finds the value of what is no password", () => {
+    expect(kinds("- name: MAIL_TO\n  value: vendas@example.com")).toStrictEqual(
+      [["email", "vendas@example.com"]]
+    );
   });
 
   it("still finds what comes after a block of YAML", () => {
@@ -1217,6 +1258,17 @@ describe("what to look at before sharing", () => {
       ["secret", expect.stringMatching(/^(?:## )?Senhas:? ••••$/u)],
       ["email", "vendas@example.com"],
     ]);
+  });
+
+  it("takes an item with a number for a password, even in a sentence", () => {
+    for (const item of [
+      "Sala do fundo da loja nova 11987654321",
+      "Se travar a porta da loja, ligue 11 91234-5678",
+    ]) {
+      expect(kinds(`Senhas:\n- Wi-Fi: x9\n- ${item}`)).toStrictEqual([
+        ["secret", "Senhas: ••••"],
+      ]);
+    }
   });
 
   it("keeps the label of an item, and goes on to the next ones", () => {
