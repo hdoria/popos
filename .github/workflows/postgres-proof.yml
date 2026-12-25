@@ -109,10 +109,18 @@ jobs:
         run: node -e "require('node:assert/strict').equal(require('node:module').isBuiltin('node:sqlite'), false)"
       - name: Build the server and the web app for the browser test
         run: npm run build
-      - uses: actions/setup-go@v7
+      # The three machines of every run build the same program, which seldom changes. Found here, it needs no Go.
+      - uses: actions/cache@v5
+        id: link
+        with:
+          path: build/whatsapp/linux-x64
+          key: whatsapp-link-linux-x64-${{ hashFiles('native/whatsapp/**', 'scripts/whatsapp-link.mjs') }}
+      - if: steps.link.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v7
         with:
           go-version-file: native/whatsapp/go.mod
           cache-dependency-path: native/whatsapp/go.sum
+      # It builds nothing when what is there was made from this source.
       - name: Build the WhatsApp link for the offline isolation tests
         run: node scripts/whatsapp-link.mjs linux x64
       - name: Install the browser for the chat test
