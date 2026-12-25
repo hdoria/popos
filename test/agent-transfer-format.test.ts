@@ -40,14 +40,19 @@ const recipe = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// The processor's time, and not the clock's: a busy machine stops the test, and that
+// is no work of what it measures.
 const taken = (work: () => void, times: number): number =>
   Math.min(
     ...Array.from({ length: times }, () => {
-      const start = performance.now();
+      const start = process.threadCpuUsage();
       work();
-      return performance.now() - start;
+      const { system, user } = process.threadCpuUsage(start);
+      return (system + user) / 1000;
     })
   );
+// Vitest's own limit does run on the clock.
+const SLOW = 60_000;
 const filled = (piece: string): string =>
   piece.repeat(AGENT_FILE.text / piece.length);
 
@@ -1397,20 +1402,28 @@ describe("what to look at before sharing", () => {
     }
   }, 5);
 
-  it("takes little more than hiding the keys of a long text of short lines", () => {
-    const reading = taken(() => {
-      findingsIn([{ text: ORDINARY, where: "Faro" }], ["Bia Souza"]);
-    }, 5);
-    expect(reading / hiding).toBeLessThan(3);
-  });
+  it(
+    "takes little more than hiding the keys of a long text of short lines",
+    () => {
+      const reading = taken(() => {
+        findingsIn([{ text: ORDINARY, where: "Faro" }], ["Bia Souza"]);
+      }, 5);
+      expect(reading / hiding).toBeLessThan(3);
+    },
+    SLOW
+  );
 
-  it("answers fast to short rows under a title of very many columns", () => {
-    const text = `${"|senha".repeat(8000)}|\n|-|\n${filled("|a|\n")}`;
-    const reading = taken(() => {
-      findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
-    }, 1);
-    expect(reading / hiding).toBeLessThan(60);
-  });
+  it(
+    "answers fast to short rows under a title of very many columns",
+    () => {
+      const text = `${"|senha".repeat(8000)}|\n|-|\n${filled("|a|\n")}`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
+    },
+    SLOW
+  );
 
   it.each(["a", "1 ", "@", "a.", "https://", "senha:", "-"])(
     "answers fast to a long text of %j",
@@ -1419,7 +1432,8 @@ describe("what to look at before sharing", () => {
         findingsIn([{ text: filled(piece), where: "Faro" }], ["Bia Souza"]);
       }, 1);
       expect(reading / hiding).toBeLessThan(60);
-    }
+    },
+    SLOW
   );
 
   it.each([
@@ -1449,11 +1463,15 @@ describe("what to look at before sharing", () => {
     ["* ", "x"],
     ["`", "x"],
     ["-", "x"],
-  ])("answers fast to a long text of %j and then %j", (piece, end) => {
-    const text = `senha:\n${filled(piece)}${end}`;
-    const reading = taken(() => {
-      findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
-    }, 1);
-    expect(reading / hiding).toBeLessThan(60);
-  });
+  ])(
+    "answers fast to a long text of %j and then %j",
+    (piece, end) => {
+      const text = `senha:\n${filled(piece)}${end}`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(60);
+    },
+    SLOW
+  );
 });
