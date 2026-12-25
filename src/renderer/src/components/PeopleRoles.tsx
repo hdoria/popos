@@ -12,6 +12,7 @@ import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type P
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
 import { readAgain } from '../read-again'
+import { NoAnswer } from '../rpc-errors'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
@@ -107,9 +108,10 @@ export function PeopleRolesPage(): ReactNode {
     if (!mayInvite) return void setInvites(NO_INVITES_YET)
     return readAgain(async () => await call('openInvites'), (list) => {
       setInvites({ list, unread: false })
-    }, (again, lost) => {
-      // The first one lost is not worth a word: the next is on its way. The list that came before stays.
-      setInvites((last) => ({ ...last, unread: last.unread || lost > 0 || !again }))
+    }, (again, lost, reason) => {
+      // The first one lost is not worth a word: the next is on its way. The list that came before stays, unless the
+      // server refused it: the reader may no longer invite.
+      setInvites((last) => ({ list: reason instanceof NoAnswer ? last.list : null, unread: last.unread || lost > 0 || !again }))
     })
   }, [mayInvite, invitesRev, people, invitesTries])
 

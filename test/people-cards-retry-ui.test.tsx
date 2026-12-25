@@ -43,8 +43,10 @@ vi.mock(import("../src/renderer/src/store"), async (original) => {
   };
 });
 
-// What reaches the page's port, and what comes back for each.
-let answer: (method: string) => object = () => ({});
+// What reaches the page's port, and what comes back for each. Null: nothing yet,
+// until the test sends it (`arrives`).
+let answer: (method: string) => object | null = () => ({});
+let waiting: number | undefined;
 const asked: string[] = [];
 interface Asked {
   id: number;
@@ -54,7 +56,12 @@ const port = {
   onmessage: (_message: { data: object }): void => undefined,
   postMessage: ({ id, method }: Asked): void => {
     asked.push(method);
-    const data = { id, ...answer(method) };
+    const found = answer(method);
+    if (found === null) {
+      waiting = id;
+      return;
+    }
+    const data = { id, ...found };
     queueMicrotask(() => {
       port.onmessage({ data });
     });
@@ -128,6 +135,55 @@ const click = async (label: string, nth = 0): Promise<void> => {
     button.dispatchEvent(new window.Event("click", { bubbles: true }));
     await Promise.resolve();
   });
+};
+
+const arrives = async (result: object): Promise<void> => {
+  await act(async () => {
+    port.onmessage({ data: { id: waiting, result } });
+    await Promise.resolve();
+  });
+};
+interface Typed {
+  onChange: (event: unknown) => void;
+}
+const isTyped = (v: unknown): v is Typed =>
+  typeof v === "object" &&
+  v !== null &&
+  "onChange" in v &&
+  typeof v.onChange === "function";
+// linkedom's fields don't reach React's onChange: its own handler, as typing
+// calls it.
+const type = async (value: string): Promise<void> => {
+  const field = document.querySelector("input") ?? {};
+  const key = Object.keys(field).find((k) => k.startsWith("__reactProps"));
+  const props: unknown =
+    key === undefined ? undefined : Reflect.get(field, key);
+  if (!isTyped(props)) {
+    throw new TypeError("no field to type in");
+  }
+  await act(async () => {
+    props.onChange({ target: { value } });
+    await Promise.resolve();
+  });
+};
+const submit = async (value: string): Promise<void> => {
+  await type(value);
+  await act(async () => {
+    document
+      .querySelector("form")
+      ?.dispatchEvent(
+        new window.Event("submit", { bubbles: true, cancelable: true })
+      );
+    await Promise.resolve();
+  });
+};
+
+const sentTo = (address: string): boolean =>
+  page().includes(L("ui.myEmail.sent", { email: address }));
+// The address changed on another device.
+const elsewhere = async (): Promise<void> => {
+  news = { myEmailRev: 1 };
+  await open(<MyEmailRow personId="ana" />);
 };
 
 beforeEach(async () => {
@@ -282,14 +338,100 @@ describe("my devices", () => {
 });
 
 describe("the address I sign in with", () => {
+  it("never says the code for a new address went to the one I left", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    expect(sentTo("nova@exemplo.com")).toBeTruthy();
+    await click(L("shared.signIn.changeEmail"));
+    const other = { ...PENDING.pending, email: "outra@exemplo.com" };
+    answer = (method) => (method === "askMyEmail" ? { result: other } : null);
+    await submit("outra@exemplo.com");
+    // Asked for, and the read of it still on its way.
+    expect(asked.slice(-2)).toStrictEqual(["askMyEmail", "myEmail"]);
+    expect(sentTo("nova@exemplo.com")).toBeFalsy();
+    await arrives({ ...EMAIL, pending: { ...other, resendAt: 2 } });
+    expect(sentTo("outra@exemplo.com")).toBeTruthy();
+  });
+
+  it("leaves the new address in its field when the read of its code is lost", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    await click(L("shared.signIn.changeEmail"));
+    answer = (method) =>
+      method === "askMyEmail" ? { result: PENDING.pending } : LOST;
+    await submit("outra@exemplo.com");
+    expect(says("ui.rpc.noConfirmation")).toBeTruthy();
+    expect(sentTo("nova@exemplo.com")).toBeFalsy();
+    expect(says("shared.signIn.sendCode")).toBeTruthy();
+  });
+
+  it("goes back to the code I left when I ask for the same one again", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    await click(L("shared.signIn.changeEmail"));
+    expect(sentTo("nova@exemplo.com")).toBeFalsy();
+    await submit("nova@exemplo.com");
+    expect(sentTo("nova@exemplo.com")).toBeTruthy();
+  });
+
+  it("holds what a code confirmed against a read that left before it", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    answer = () => null;
+    await elsewhere();
+    const done = { confirmedAt: 2, email: "nova@exemplo.com", status: "done" };
+    answer = () => ({ result: done });
+    await submit("123456");
+    expect(says("ui.myEmail.confirm")).toBeFalsy();
+    expect(page()).toContain("nova@exemplo.com");
+    await arrives(PENDING);
+    expect(says("ui.myEmail.confirm")).toBeFalsy();
+    expect(page()).toContain("nova@exemplo.com");
+  });
+
+  it("stops saying it couldn't be read once a code confirms it", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    answer = () => LOST;
+    await elsewhere();
+    await seconds(1);
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    const done = { confirmedAt: 2, email: "nova@exemplo.com", status: "done" };
+    answer = () => ({ result: done });
+    await submit("123456");
+    expect(says("ui.peopleRoles.couldntLoad")).toBeFalsy();
+    await seconds(60);
+    expect(asked).toStrictEqual([
+      "myEmail",
+      "myEmail",
+      "myEmail",
+      "confirmMyEmail",
+    ]);
+  });
+
+  it("still takes the news of a lost read after a code is over", async () => {
+    answer = () => ({ result: PENDING });
+    await open(email);
+    answer = () => LOST;
+    await elsewhere();
+    answer = () => ({ result: { status: "gone" } });
+    await submit("123456");
+    expect(says("ui.myEmail.askAgain")).toBeTruthy();
+    expect(says("ui.myEmail.confirm")).toBeFalsy();
+    answer = () => ({
+      result: { confirmedAt: 3, email: "trocado@exemplo.com" },
+    });
+    await seconds(1);
+    expect(page()).toContain("trocado@exemplo.com");
+  });
+
   it("doesn't go back to a code I left when a read comes late", async () => {
     answer = () => ({ result: PENDING });
     await open(email);
     expect(says("ui.myEmail.confirm")).toBeTruthy();
     // It changed elsewhere, and the read of it was lost.
     answer = () => LOST;
-    news = { myEmailRev: 1 };
-    await open(<MyEmailRow personId="ana" />);
+    await elsewhere();
     expect(asked).toHaveLength(2);
     await click(L("shared.signIn.changeEmail"));
     expect(says("shared.signIn.sendCode")).toBeTruthy();

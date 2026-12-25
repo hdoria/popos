@@ -882,6 +882,18 @@ describe('a read the network lost', () => {
     expect(invites()).not.toContain(L('ui.peopleRoles.noPendingInvites'))
   })
 
+  it('takes the invites off the page once the server refuses them', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockResolvedValue([{ id: 'invite', role: 'member', name: 'Davi Fictício', createdBy: reader.id, createdAt: 0, expiresAt: Date.UTC(2100, 0, 1) }])
+    await draw(['openInvites'])
+    expect(invites()).toContain('Davi Fictício')
+    change.mockRejectedValue(new Refused('no', 'not-allowed'))
+    state.people = [...state.people]
+    await draw(['openInvites'])
+    expect(invites()).not.toContain('Davi Fictício')
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+  })
+
   it('is said of the AI accounts from the second one lost on', async () => {
     change.mockRejectedValue(away())
     await draw(['aiSettings'])

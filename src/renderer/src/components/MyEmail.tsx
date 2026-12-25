@@ -208,7 +208,8 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   const rev = useStore((s) => s.myEmailRev);
   const { found: mine, keep, retry, said } = useReadAgain(askMine, rev);
   const [writing, setWriting] = useState(false);
-  // The code left to type another address: a read that comes late has it still.
+  // The code that is over here, or left to type another address: a read that
+  // comes late may still have it.
   const [left, setLeft] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -239,11 +240,12 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         const minutes = minutesTo(asked.retryAt);
         setError(L("shared.signIn.limited", { minutes }));
       } else {
-        // The same code again, if it was asked for less than a minute ago.
-        setLeft(undefined);
         // Read again, not kept from the answer: by now the message may have been
-        // refused.
-        keep(await askMine());
+        // refused. Until it comes, the code left is still the one known here.
+        const now = await askMine();
+        // Asked for again at once, the code left is the one that counts.
+        setLeft(undefined);
+        keep(now);
         setWriting(false);
       }
     });
@@ -260,7 +262,8 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       }
       setError(wrongWords(done));
       if (done.status !== "wrong" || done.left === 0) {
-        keep(confirmed);
+        // The code is over. How the address stands, only a read says.
+        setLeft(waiting?.resendAt);
         setWriting(true);
       }
     });
