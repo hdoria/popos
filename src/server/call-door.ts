@@ -20,7 +20,7 @@ import { MediaError } from "./media-error";
 import type { VoiceService } from "./voice-service";
 
 const CALL =
-  /^\/calls\/(?<callId>[\da-f-]{36})\/(?<entry>[\da-f-]{36})(?<rest>\/rtc(?:\/v1)?)(?<validate>\/validate)?$/u;
+  /^\/calls\/(?<callId>[\da-f-]{36})\/(?<entry>[\da-f-]{36})\/rtc\/v1(?<validate>\/validate)?$/u;
 // What LiveKit needs of the browser's request. Everything else stays here.
 const PASSED = [
   "sec-websocket-extensions",
@@ -29,6 +29,9 @@ const PASSED = [
   "sec-websocket-version",
   "user-agent",
 ] as const;
+// The one parameter it needs: what the client can do, and what it reconnects to.
+// Another could change who LiveKit takes them for, as `publish` did in old ones.
+const JOIN = "join_request";
 const CONNECT_MS = 8000;
 // Lines one person may have on their way at once, in one call.
 const MOST_OPENING = 4;
@@ -66,16 +69,12 @@ const callAt = (req: IncomingMessage) => {
     ? new URL(asked, "http://x")
     : undefined;
   const at = CALL.exec(url?.pathname ?? "")?.groups;
-  return url === undefined ||
-    at?.callId === undefined ||
-    at.entry === undefined ||
-    at.rest === undefined
+  return url === undefined || at?.callId === undefined || at.entry === undefined
     ? undefined
     : {
         callId: at.callId,
         entry: at.entry,
-        query: url.searchParams,
-        rest: at.rest,
+        join: url.searchParams.get(JOIN),
         validate: at.validate !== undefined,
       };
 };
@@ -216,9 +215,11 @@ export class CallDoor implements CallRooms {
         refuse(socket, "403 Forbidden");
         return;
       }
-      at.query.set("access_token", credential);
-      const path = `${at.rest}?${at.query}`;
-      const upstream = await this.reach(req, path, socket);
+      const query = new URLSearchParams({ access_token: credential });
+      if (at.join !== null) {
+        query.set(JOIN, at.join);
+      }
+      const upstream = await this.reach(req, `/rtc/v1?${query}`, socket);
       if (line.over) {
         upstream.socket.destroy();
         return;

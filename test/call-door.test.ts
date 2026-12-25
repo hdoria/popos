@@ -31,13 +31,24 @@ const listen = async (server: Server): Promise<URL> => {
   return new URL(`http://127.0.0.1:${port}`);
 };
 
+interface Reached {
+  headers: IncomingHttpHeaders;
+  socket: Duplex;
+  url: string;
+}
+
+// How many of the connections LiveKit got are over.
+const endedOf = (reached: Reached[]): number =>
+  reached.filter(({ socket }) => socket.readableEnded || socket.destroyed)
+    .length;
+
 describe("the door to a call", () => {
   let voice: FakeVoiceService;
   let livekit: Server;
   let page: Server;
   let site: URL;
   let door: CallDoor;
-  let reached: { headers: IncomingHttpHeaders; socket: Duplex; url: string }[];
+  let reached: Reached[];
   // LiveKit's answer to a connection.
   let livekitSays: "in" | "no" | "nothing";
   let admit: ReturnType<typeof vi.fn<Doorkeeper["admit"]>>;
@@ -45,12 +56,15 @@ describe("the door to a call", () => {
   let who: ReturnType<typeof vi.fn<Doorkeeper["who"]>>;
   // The connections of pages this server still holds.
   let held: Set<Duplex>;
+  // Sees a page's connection before the door does.
+  let before: ((socket: Duplex) => void) | undefined;
 
   beforeEach(async () => {
     voice = new FakeVoiceService();
     voice.rooms.set(CALL, new Set());
     reached = [];
     held = new Set();
+    before = undefined;
     livekitSays = "in";
     livekit = createServer((_req, res) => {
       res.writeHead(401).end("secret words of LiveKit");
@@ -107,6 +121,7 @@ describe("the door to a call", () => {
       }
     });
     page.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      before?.(socket);
       void door.upgrade(req, socket, head);
     });
     page.on("connection", (socket: Duplex) => {
@@ -180,7 +195,9 @@ describe("the door to a call", () => {
   };
 
   it("passes the conversation with LiveKit, with a credential made now and nothing of the browser's", async () => {
-    const one = connect(`${RTC}?access_token=theirs&auto_subscribe=1`);
+    const one = connect(
+      `${RTC}?access_token=theirs&join_request=abc-_%3D&publish=other&sid=x`
+    );
     await expect(answered(one)).resolves.toBe(101);
     one.say("hi");
     await waitFor("both ways", () => one.got.text === "helloback:hi");
@@ -190,7 +207,9 @@ describe("the door to a call", () => {
     );
     expect(reached).toHaveLength(1);
     const [{ headers, url } = { headers: {}, url: "" }] = reached;
-    expect(url).toBe("/rtc/v1?access_token=made-for-u%3Aana&auto_subscribe=1");
+    expect(url).toBe(
+      "/rtc/v1?access_token=made-for-u%3Aana&join_request=abc-_%3D"
+    );
     expect(headers).toMatchObject({ "sec-websocket-key": "abc" });
     expect(Object.keys(headers)).not.toContain("cookie");
     expect(Object.keys(headers)).not.toContain("authorization");
@@ -225,6 +244,7 @@ describe("the door to a call", () => {
     ["what is no address", "//", {}],
     ["a call that is no call", "/calls/../rtc", {}],
     ["LiveKit's own path", "/rtc/v1", {}],
+    ["the signalling of older clients", `/calls/${CALL}/${ENTRY}/rtc`, {}],
   ])(
     "refuses %s, and LiveKit never hears of it",
     async (_what, path, headers) => {
@@ -235,9 +255,9 @@ describe("the door to a call", () => {
   );
 
   // The status its page reads when its connection didn't open.
-  const why = async (): Promise<number> => {
+  const why = async (headers = {}): Promise<number> => {
     const res = await fetch(new URL(`${RTC}/validate?access_token=x`, site), {
-      headers: { cookie: "tucano=ana-laptop" },
+      headers: { cookie: "tucano=ana-laptop", ...headers },
     });
     return res.status;
   };
@@ -252,6 +272,15 @@ describe("the door to a call", () => {
     await expect(answered(connect())).resolves.toBe(503);
     await expect(why()).resolves.toBe(503);
     expect(reached).toHaveLength(1);
+  });
+
+  it("tells another site's page nothing", async () => {
+    await expect(why({ origin: site.origin })).resolves.toBe(200);
+    admit.mockClear();
+    await expect(why({ origin: "https://elsewhere.example" })).resolves.toBe(
+      403
+    );
+    expect(admit).not.toHaveBeenCalled();
   });
 
   it("cuts whoever is put out, and lets them back only once they are out", async () => {
@@ -287,11 +316,18 @@ describe("the door to a call", () => {
     });
     const one = connect();
     await waitFor("the question", () => admit.mock.calls.length === 1);
+    // Not in yet: they still count as without a line.
+    expect(door.connected(CALL)).toStrictEqual([]);
     await door.putOut(CALL, "ana");
     gate.open();
     await waitFor("the cut", () => one.got.closed);
+    // Whatever would still be asked for them is by then.
+    await expect(
+      answered(connect(RTC, { cookie: "tucano=bia-laptop" }))
+    ).resolves.toBe(101);
     expect(one.got.status).toBe(0);
-    expect(reached).toStrictEqual([]);
+    expect(reached).toHaveLength(1);
+    expect(JSON.stringify(voice.asked)).not.toContain('"identity":"u:ana"');
   });
 
   it("keeps the line of the device that is in when another one is refused, and drops it when it comes back", async () => {
@@ -339,6 +375,32 @@ describe("the door to a call", () => {
     expect(held.size).toBe(0);
   });
 
+  it("ends LiveKit's side of whoever is cut, and every line when it stops", async () => {
+    const ana = connect();
+    const bia = connect(RTC, { cookie: "tucano=bia-laptop" });
+    await Promise.all([answered(ana), answered(bia)]);
+    await door.putOut(CALL, "ana");
+    await waitFor("one of them to end", () => endedOf(reached) === 1);
+    expect(bia.got.closed).toBeFalsy();
+    door.stop();
+    await waitFor("the other to end", () => endedOf(reached) === 2);
+    await waitFor("the cut", () => bia.got.closed);
+    expect(door.connected(CALL)).toStrictEqual([]);
+  });
+
+  it("gives up on a LiveKit that never answers", async () => {
+    livekitSays = "nothing";
+    const one = connect();
+    await waitFor("an answer", () => one.got.status !== 0, 12_000);
+    expect(one.got.status).toBe(503);
+    expect(failed.mock.calls.map(([error]) => String(error))).toStrictEqual([
+      "MediaError: LiveKit took too long to answer",
+    ]);
+    await waitFor("LiveKit's side to end", () =>
+      reached.every(({ socket }) => socket.readableEnded || socket.destroyed)
+    );
+  }, 20_000);
+
   it("lets nobody in once it stopped, not even whoever was being asked about", async () => {
     const gate = new Gate();
     who.mockImplementationOnce(async () => {
@@ -373,6 +435,35 @@ describe("the door to a call", () => {
     );
     await waitFor("the cut", () => one.got.closed);
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("passes nothing on for someone cut at the moment LiveKit answers", async () => {
+    let words = "";
+    livekit.prependListener("upgrade", (_req, socket: Duplex) => {
+      socket.on("data", (data) => {
+        words += String(data);
+      });
+    });
+    let cut: Promise<void> | undefined;
+    before = (socket) => {
+      const off = socket.off.bind(socket);
+      // The door stops waiting for LiveKit: it has just answered.
+      socket.off = (event: string, listener: () => void) => {
+        cut ??= door.putOut(CALL, "ana");
+        return off(event, listener);
+      };
+    };
+    const { hostname, host, origin, port } = site;
+    const one = connectSocket({ host: hostname, port: Number(port) });
+    one.on("error", () => {});
+    one.write(
+      `GET ${RTC} HTTP/1.1\r\nhost: ${host}\r\norigin: ${origin}\r\ncookie: tucano=ana-laptop\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\nearly`
+    );
+    one.resume();
+    await once(one, "close");
+    await waitFor("LiveKit's side to end", () => endedOf(reached) === 1);
+    expect(words).toBe("");
+    await cut;
   });
 
   it("forgets a line that fell on either side", async () => {
