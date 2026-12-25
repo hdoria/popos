@@ -53,7 +53,7 @@ import { transaction } from './transaction'
 // Documentos says with no write between (an agent's reply checking its grants again) takes it shared: it waits for the
 // write under way, and the next one waits for it.
 export const DOCS_LOCK = 731_804_318
-const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
+export const lockDocs = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock($1, 0)', [DOCS_LOCK]))
 export const shareDocsLock = async (c: PoolClient): Promise<void> => void (await c.query('SELECT pg_advisory_xact_lock_shared($1, 0)', [DOCS_LOCK]))
 const READ = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
@@ -180,6 +180,8 @@ interface Upload {
   summary?: string
   source?: AttachmentSource & { audience?: string }
 }
+// What an upload is and says, read before anything is locked.
+type UploadRead = Pick<typeof documents.$inferSelect, 'body' | 'hash' | 'kind' | 'mime' | 'summary'>
 
 function checkUpload(w: World, folderId: string, copy?: { audience?: string }): void {
   if (!w.rows.has(folderId) || !may(w, folderId, 'view')) folderGone()
@@ -514,37 +516,50 @@ export class PostgresDocuments {
 
   private async addFile(actorId: string, folderId: string, upload: Upload, now: number): Promise<Doc> {
     const askedAt = Date.now()
-    const { name, data, source } = upload
+    const content = await this.readUpload(upload)
+    return (await this.write(actorId, async (x) => await this.keepFile(x, folderId, upload, content, now), upload.source, askedAt)).value
+  }
+
+  protected async readUpload(upload: Upload): Promise<UploadRead> {
+    const { name, data } = upload
     if (data.length > this.limits.bytes) refuse(L('core.docsCore.fileIsOverMaxdocbytesMb', { maxDocBytes: Math.floor(this.limits.bytes / 1024 / 1024) }))
     const { kind, mime } = fileKind(name, data)
     const body = await bodyOf(kind, name, data, this.extract)
     const hash = sha256(data)
     const summary = cleanText(upload.summary ?? '', this.limits.summary) || summaryOf(body ?? '')
-    return (await this.write(actorId, async ({ c, db, w, me }) => {
-      checkUpload(w, folderId, source)
-      if (source) {
-        await attachmentSource(c, db, me, source.id, { ...source, hash })
-        const kept = await this.keptDocument(db, w, source.id, folderId)
-        if (kept) return same(kept)
-      }
-      const team = isTeam(w, folderId)
-      await this.roomForFiles(db, team ? null : me, 1, data.length)
-      const id = randomUUID()
-      const status = statusOnSave(w, folderId, me, 1, now)
-      const [row] = await db
-        .insert(documents)
-        .values({ id, owner: team ? null : me, team, folderId, name: await uniqueName(name, this.nameTaken(db, folderId)), kind, mime, summary, size: data.length, hash, data, body, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
-        .returning(META)
-      if (upload.arrival) {
-        if (team || folderId !== personalRoot(w)) return invalid()
-        await db.insert(documentArrivals).values({
-          documentId: id, personId: me, version: 1, arrivedAt: now, note: L('core.documentCatalogue.kept')
-        })
-      }
-      if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
-      await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
-      return { value: docFromRow(row!), touched: [folderId] }
-    }, source, askedAt)).value
+    return { body, hash, kind, mime, summary }
+  }
+
+  // Under the lock of every document write, with the world as it is then.
+  protected async keepFile({ c, db, w, me }: Ctx, folderId: string, { arrival, data, name, source }: Upload, content: UploadRead, now: number): Promise<Out<Doc>> {
+    checkUpload(w, folderId, source)
+    if (source) {
+      await attachmentSource(c, db, me, source.id, { ...source, hash: content.hash })
+      const kept = await this.keptDocument(db, w, source.id, folderId)
+      if (kept) return same(kept)
+    }
+    const team = isTeam(w, folderId)
+    await this.roomForFiles(db, team ? null : me, 1, data.length)
+    const id = randomUUID()
+    const status = statusOnSave(w, folderId, me, 1, now)
+    const [row] = await db
+      .insert(documents)
+      .values({ id, owner: team ? null : me, team, folderId, name: await this.freeName(db, folderId, name), ...content, size: data.length, data, createdAt: now, updatedAt: now, createdBy: me, updatedBy: me, ...status })
+      .returning(META)
+    if (arrival) {
+      if (team || folderId !== personalRoot(w)) return invalid()
+      await db.insert(documentArrivals).values({
+        documentId: id, personId: me, version: 1, arrivedAt: now, note: L('core.documentCatalogue.kept')
+      })
+    }
+    if (source) await db.insert(documentAttachments).values({ documentId: id, attachmentId: source.id })
+    await db.insert(documentEvents).values({ documentId: id, at: now, action: 'created', byPerson: me, privateTo: team ? null : me })
+    return { value: docFromRow(row!), touched: [folderId] }
+  }
+
+  // The name a new file gets in a folder: its own, or the next free one.
+  protected async freeName(db: Tx, folderId: string, name: string): Promise<string> {
+    return await uniqueName(name, this.nameTaken(db, folderId))
   }
 
   async addVersion(actorId: string, input: Params<'docAddVersion'>, now = Date.now()): Promise<Doc> {

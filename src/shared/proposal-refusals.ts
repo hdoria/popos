@@ -5,6 +5,12 @@ import { FILE_TOOL, fileCall } from "./agent-made-files";
 import { QUESTION_TOOL } from "./agent-questions";
 import { LOOKUP_TOOLS, serviceCall } from "./agent-service-tools";
 import type { ServiceTool } from "./agent-service-tools";
+import {
+  documentRefusal,
+  documentRefusalNote,
+  isDocumentRefusal,
+} from "./document-refusals";
+import type { DocumentRefusal } from "./document-refusals";
 import { L } from "./lang";
 import {
   isRoutineRefusal,
@@ -41,12 +47,13 @@ export interface ProposalRefusal {
   called: readonly string[];
   // cut: the answer stopped at its limit, with calls that may not be whole. together: it came with another call, or in an
   // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. blocked:
-  // the team leaves its service out. reads: its tool changes nothing. The others are a routine's or a wiki page's.
+  // the team leaves its service out. reads: its tool changes nothing. The others are a routine's, a wiki page's or a document's.
   why:
     | "blocked"
     | "cut"
     | "reads"
     | "unavailable"
+    | DocumentRefusal
     | RoutineRefusal
     | WikiRefusal;
 }
@@ -66,6 +73,10 @@ export const missesPage = ({ called }: ProposalRefusal): boolean =>
 const onlyPage = (refusal: ProposalRefusal): boolean =>
   missesPage(refusal) &&
   refusal.called.every((name) => name === "remember" || writesWiki(name));
+
+const onlyDocument = ({ called }: ProposalRefusal): boolean =>
+  called.includes("create_document") &&
+  called.every((name) => name === "remember" || name === "create_document");
 
 // Only a file, or an action in a service: neither is for proposalOf to read.
 const goesAlone = (calls: readonly ToolCall[]): boolean =>
@@ -96,6 +107,29 @@ export function unreadAlone(
 export const actionBack = (refusal: ProposalRefusal | undefined): boolean =>
   refusal?.called.includes("service_propose") === true &&
   refusal.why !== "together";
+
+// The reason of a call for only a routine, a page of the wiki or a document, which have some of their own.
+function ownReason(
+  refusal: ProposalRefusal,
+  calls: readonly ToolCall[],
+  o: {
+    dm: boolean;
+    looked: boolean;
+    offered: readonly ToolName[];
+    wiki: boolean;
+  },
+  now: number
+): ProposalRefusal["why"] | undefined {
+  if (onlyRoutine(refusal)) {
+    return routineRefusal(calls, o, now) ?? "unclear";
+  }
+  if (onlyPage(refusal)) {
+    return wikiRefusal(calls, o) ?? "unclear";
+  }
+  return onlyDocument(refusal)
+    ? (documentRefusal(calls, o) ?? "unclear")
+    : undefined;
+}
 
 // Why nothing came of what this answer called for, or nothing when it proposes, or never tried to.
 export function proposalRefusal(
@@ -150,10 +184,9 @@ export function proposalRefusal(
       (MAKES.has(name) && !PROPOSES.has(name))
   );
   const refusal: ProposalRefusal = { called, why: "unclear" };
-  if (onlyRoutine(refusal)) {
-    refusal.why = routineRefusal(calls, o, now) ?? "unclear";
-  } else if (onlyPage(refusal)) {
-    refusal.why = wikiRefusal(calls, o) ?? "unclear";
+  const own = ownReason(refusal, calls, { ...o, looked }, now);
+  if (own !== undefined) {
+    refusal.why = own;
   } else if (!offered) {
     refusal.why = looked ? "together" : "unavailable";
   } else if (calls.length > 1) {
@@ -199,6 +232,7 @@ export const untold = (
 const NOTHING: Readonly<Record<string, string>> = {
   [FILE_TOOL]: "shared.toolApprovals.noFile",
   create_channel: "shared.toolApprovals.noChannel",
+  create_document: "shared.toolApprovals.noDocument",
   create_routine: "shared.toolApprovals.noRoutine",
   create_task: "shared.toolApprovals.noTask",
   create_wiki_page: "shared.toolApprovals.noPage",
@@ -210,6 +244,7 @@ const WHY: Record<ProposalRefusal["why"], string> = {
   blocked: "shared.toolApprovals.notMadeBlocked",
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
+  folder: "shared.toolApprovals.notMadeUnclear",
   long: "shared.toolApprovals.notMadeUnclear",
   passage: "shared.toolApprovals.notMadeUnclear",
   past: "shared.toolApprovals.notMadeUnclear",
@@ -268,6 +303,9 @@ export function proposalRefusalNote(
   }
   if (onlyPage(refusal) && isWikiRefusal(why)) {
     return wikiRefusalNote(why);
+  }
+  if (onlyDocument(refusal) && isDocumentRefusal(why)) {
+    return documentRefusalNote(why);
   }
   if (onlyRoutine(refusal) && isRoutineRefusal(why)) {
     return routineRefusalNote(why, now);

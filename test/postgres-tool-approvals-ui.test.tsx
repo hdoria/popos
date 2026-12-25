@@ -43,6 +43,7 @@ const serviceCard = (): Element | null => document.querySelector('[data-proposal
 const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
 const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
 const pageCard = (): Element | null => document.querySelector('[data-proposal="p5"]')
+const paperCard = (): Element | null => document.querySelector('[data-proposal="p6"]')
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 describe('a proposal over the field on PostgreSQL', () => {
@@ -281,6 +282,53 @@ describe('a proposal over the field on PostgreSQL', () => {
       expect(pageCard()?.querySelector('.approval__actions')).toBeNull()
       expect(pageCard()?.querySelector('[role="region"]')?.textContent).toBe(page.body)
     }
+  })
+
+  it('shows a document whole, with its folder while they see it, and the folder to open once it is there', async () => {
+    const paper: ToolProposalView = { content: '# Monday\n- <b>pears</b>', createdAt: 1, expiresAt: 2, folder: 'Team › Minutes', folderId: 'f1', id: 'p6', name: 'Monday.md', state: 'pending', status: 'pending', tool: 'create_document' }
+    const show = (more: Partial<typeof paper>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...paper, ...more })], type: 'agent_replies' })
+      })
+    }
+    stored = [reply(paper)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'docs'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const folder = L('ui.toolApprovals.documentFolder', { folder: 'Team › Minutes' })
+    const gone = L('ui.toolApprovals.documentNoFolder')
+    expect(paperCard()?.querySelector('h3')?.textContent).toBe(`${L('ui.toolApprovals.addDocument')} Monday.md`)
+    expect(paperCard()?.querySelector('[role="region"]')?.textContent).toBe(paper.content)
+    expect(paperCard()?.textContent).toContain(folder)
+    expect(paperCard()?.textContent).toContain(L('ui.toolApprovals.documentReaders'))
+    expect(paperCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    show({ folder: undefined, folderId: undefined })
+    expect(paperCard()?.textContent).toContain(gone)
+    expect(paperCard()?.textContent).not.toContain('Minutes')
+
+    const ends = [
+      ['done', 'documentDone'],
+      ['refused', 'pageRefused'],
+      ['expired', 'pageExpired'],
+      ['revoked', 'pageRevoked'],
+      ['changed', 'documentChanged'],
+      ['failed', 'documentFailed']
+    ] as const
+    for (const [status, key] of ends) {
+      show({ state: 'approved', status })
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openFolder')}` : ''
+      expect(paperCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(paperCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(paperCard()?.querySelector('[role="region"]')?.textContent).toBe(paper.content)
+    }
+    // Saved in a folder they no longer see: there is nothing to open.
+    show({ folder: undefined, folderId: undefined, state: 'approved', status: 'done' })
+    expect(paperCard()?.querySelector('.approval__decided')?.textContent).toBe(L('ui.toolApprovals.documentDone'))
   })
 
   it('shows what a change takes out of a page and what it puts there, and that a page changed since stays', async () => {

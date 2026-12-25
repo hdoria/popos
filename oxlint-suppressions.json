@@ -9461,7 +9461,7 @@
       "count": 28
     },
     "unicorn/no-await-expression-member": {
-      "count": 13
+      "count": 12
     },
     "unicorn/no-negated-condition": {
       "count": 1

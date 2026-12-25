@@ -425,9 +425,9 @@ const LAST = new Set(["read_thread", "search_memories", "search_threads"]);
 
 // The tools for these services in an answer's next round, and what the agent
 // is told of them. An answer has one source: it reads one service, and only
-// if it read nothing of the team's and ran nothing on its computer. A round that carries the person's own notes
-// reads none, since nobody would see them go; looking tools up asks only this
-// server, and takes the notes out of the next round. A request can follow any
+// if it read nothing of the team's and ran nothing on its computer. A round that carries the person's own notes, or the
+// names of folders, reads none, since nobody would see them go; looking tools up asks only this
+// server, and takes them out of the next round. A request can follow any
 // of these, since a person reads all of it before it goes.
 export function offerServices(
   services: readonly Service[],

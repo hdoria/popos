@@ -31,6 +31,7 @@ import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { PersonalMemories } from "../src/core/postgres/memories";
 import { loadMigrations, migrate } from "../src/core/postgres/migrations";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -1451,6 +1452,38 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).toContain('"service_read"');
       expect(s.sent[1]).not.toContain(NOTE);
       expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
+    }, 60_000);
+
+    it("reads nothing in a round that names the folders a document may go in", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const FOLDER = "Payroll 2026";
+      await new PostgresDocuments(s.pool).saveFolder(owner, {
+        access: {
+          agents: { [d.agent.id]: "read" },
+          allAgents: null,
+          everyone: null,
+          people: { [d.actor]: "edit" },
+        },
+        name: FOLDER,
+        needsApproval: false,
+        parentId: null,
+        rule: "",
+      });
+      await expect(d.ask([read({ q: FOLDER })])).resolves.toMatchObject({
+        status: "failed",
+      });
+      expect(s.sent[0]).toContain(FOLDER);
+      expect(s.sent[0]).toContain('"create_document"');
+      expect(s.sent[0]).not.toContain('"service_read"');
+      expect(fake.calls).toStrictEqual([]);
+
+      // Once it looked the tools up, no folder is named and the service can be read.
+      s.sent.length = 0;
+      await d.ask([list("find"), say("Read")]);
+      expect(s.sent[1]).toContain('"service_read"');
+      expect(s.sent[1]).not.toContain(FOLDER);
     }, 60_000);
 
     it("reads a service or a web page in one answer, never both", async () => {

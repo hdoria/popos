@@ -143,7 +143,7 @@ test('says that the words of a proposal were changed before it was approved', as
 })
 
 test('says which agent proposed what somebody approved, by what it was', async () => {
-  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit']] as const
+  const kinds = [['create_task', 'approvedTask'], ['remember', 'approvedMemory'], ['create_wiki_page', 'approvedPage'], ['edit_wiki_page', 'approvedPageEdit'], ['create_document', 'approvedDocument']] as const
   activity.mockResolvedValueOnce(kinds.map(([tool]) => ({ ...entry, detail: { agent: 'Desk', tool }, id: tool, kind: 'agent.proposal', target: 'a1' })))
   await open()
   const said = rows().map((r) => r.textContent ?? '')
