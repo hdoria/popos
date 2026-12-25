@@ -48,7 +48,7 @@ private struct FirstStepsCard: View {
         case .ai: needsAi && AdvancedSections(store).ai
         case .agent: store.managesAgents
         case .task: !store.team.isEmpty || store.managesAgents
-        case .invite: store.you != nil
+        case .invite: store.startsInvites
         case .tool: ConnectorsScreen.offered(by: store)
         case .alerts: store.serves("setPush")
         }

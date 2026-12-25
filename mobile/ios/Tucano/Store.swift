@@ -94,6 +94,8 @@ final class Store {
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
     var wikiRevision = 0 // goes up when the wiki changed
+    var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
+    var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
     private(set) var aiRevision = 0 // goes up when what agents may answer through changed
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
@@ -109,7 +111,7 @@ final class Store {
     @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
-    @ObservationIgnored private var loaded = false // a snapshot came, at least once
+    private(set) var loaded = false // a snapshot came, at least once: what is here isn't from the cache
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
@@ -314,6 +316,7 @@ final class Store {
             asks = snap.asks
             replyBook.open(snap.replies)
             revision += 1
+            invitesRevision += 1
             loaded = true
             phase = .live
             loadOpenReplies()
@@ -373,8 +376,10 @@ final class Store {
         case .browser(let b): browsers[b.agentId] = b
         case .settings(let s): settings = s
         case .wiki: wikiRevision += 1
+        case .invites: invitesRevision += 1
         case .people(let list, let gone):
             people = list
+            peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
         case .inbox(let i?):
@@ -773,6 +778,10 @@ final class Store {
     func request(_ method: String, _ params: [String: JSON] = [:], late: String? = nil) async throws -> JSON? {
         do { return try await link.call(method, params) } catch Link.Failure.refused(let why) { throw Refusal(why) } catch Link.Failure.timeout where late != nil { throw Refusal(late ?? "") } catch { throw Refusal(String(localized: "Sem conexão com o seu Tucano."), offline: true) }
     }
+
+    /// As the invites ask (InviteLine): a protocol takes no default.
+    @discardableResult
+    func request(_ method: String, _ params: [String: JSON]) async throws -> JSON? { try await request(method, params, late: nil) }
 
     func request<T: Decodable>(_ method: String, _ params: [String: JSON] = [:], as type: T.Type, late: String? = nil) async throws -> T {
         guard let json = try await request(method, params, late: late) else { throw Refusal(String(localized: "Resposta vazia do servidor.")) }
