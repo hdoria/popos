@@ -50,7 +50,13 @@ Quem clica duas vezes, ou segura Enter numa rede lenta, manda o mesmo formulári
 
 Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. A diferença é que os dois ficam com a mesma chave, e **Seus aparelhos** mostra um só: desconectá-lo tira os dois. Em `https`, outro site não consegue plantar esse cookie.
 
-O código de quem ainda vai aceitar um convite ficou de fora: ele troca o segredo do pedido por outro, e quem o envia duas vezes ainda pode precisar pedir um novo.
+**O código de quem ainda vai aceitar um convite segue a mesma regra.** Ele não abre nada: prova o endereço e leva à página do nome, sob um segredo novo. O mesmo código, com o mesmo segredo e até 10 segundos depois, leva à mesma página.
+
+- **O segredo novo sai do segredo do pedido e do código**, por HMAC com a chave do servidor, como as chaves. Quem só plantou o segredo do pedido não chega a ele: vê o passo do código, nunca o convite. Quem também leu o código poderia chegar, nesses 10 segundos, como na chave.
+- **O pedido e a prova são duas linhas.** Um código errado, ou o fim dos 10 segundos, acaba com o pedido. A prova de quem acertou continua, com os 30 minutos que tem para dizer o nome, e não guarda nada do código.
+- **Os 30 minutos contam da hora em que o código foi aceito**, pelo relógio de então. Se ele foi atrasado desde o pedido, a pessoa chega ao nome do mesmo jeito.
+
+**A página recarregada antes da resposta mostra de novo o passo do código**, enquanto ele ainda pode ser repetido. O mesmo código leva a pessoa aonde a resposta perdida levaria, no mesmo aparelho. Só o segredo não basta: a página não entra sozinha, porque quem o plantou também poderia recarregar. Depois dos 10 segundos, ou recarregada depois que o nome foi aceito, ela volta ao e-mail. O aparelho da resposta perdida fica em **Seus aparelhos**, sem uso, até a pessoa desconectá-lo.
 
 ## Não dizer quem tem conta
 
@@ -99,7 +105,7 @@ Quem fala com o servidor é o processo principal. A página só desenha o que el
 O convite aceito também é o que o app mostrou. O servidor escreve qual foi junto do segredo do pedido, no campo `flow`, que todo app devolve como veio. Por isso a regra vale para os apps já instalados, sem nada novo no banco:
 
 - **O app desta versão** recebe o outro convite, mostra com o aviso e espera outro sim.
-- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. Um app desta versão num servidor anterior a ela também não mostra o papel, que só o servidor sabe dizer. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
+- **Um app mais antigo** não sabe mostrar o outro. Ele lê que o convite mudou e que é preciso pedir outro código, e esse código já traz o convite de agora. Repetir o sim não entra. Aceitar na segunda vez seria mais curto, mas o servidor não tem como saber se a primeira resposta chegou à pessoa. Esse app diz quem convidou, e não o papel. O convite aberto pelo link também diz o papel, no idioma que o app manda ao ler o convite; um app que não manda o idioma recebe só quem convidou. Um app desta versão num servidor anterior a ela também não mostra o papel, que só o servidor sabe dizer. Quem provou o endereço por qualquer app antes de o servidor ser atualizado também pede outro código ou dá outro sim, uma vez só.
 
 O app nunca gasta um código que veio de fora sem mostrar o endereço numa caixa do sistema e receber um sim. Um convite aberto assim ainda pede o nome antes de ser usado.
 

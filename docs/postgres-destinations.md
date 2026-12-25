@@ -26,8 +26,9 @@ Two people who change the list at the same time don't undo each other: the secon
 | A [connector](postgres-connectors.md): opening it, listing its tools, calling one, ending the session | Every request |
 | A connector's sign-in: finding it, trading the code, renewing it | Every request. It is often at another domain, which has to be in the list too |
 | A page imported into the [wiki](postgres-wiki-sources.md) | The address asked for and every redirect |
+| A page an [agent opens](postgres-agents.md#reading-a-web-page) for an answer | The address the person wrote and every redirect |
 
-Agents on this server have no other way out: none searches or opens a web page, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
+Agents on this server have no other way out: none searches the web or opens a page nobody pointed to, and none sends an email or a message to an outside service on its own. There is no list of recipients because nothing here would use it. A new way out has to ask `blockedPlace` first, and has its line in this table.
 
 These are the installation's own, set by whoever runs it, and the list doesn't change them: the AI provider and its program, the company's sign-in, the email of invites and codes, the notices to people's own phones and computers, and WhatsApp, which only brings messages in. The page where a person signs in to a service opens in their own browser.
 
@@ -37,7 +38,7 @@ The list says which names may be asked for. It doesn't replace [the check of the
 
 Every request asks before its name is looked up. Connecting a service also asks about the address that trades and renews its sign-in before the server registers there, so a refusal leaves no unused app at the service. A call to a service's tool asks again in the transaction that hands it to the open connection. A change to the list waits for that transaction and the next one waits for the change. Once a change is saved, no call it leaves out is handed over, even one approved before. A call handed over just before may still be on its way.
 
-Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki follows the list of when it started, for up to 20 seconds.
+Other requests under way when the list changes, such as listing a service's tools, end as they were. A page being read for the wiki or for an answer follows the list of when it started, for up to 20 seconds.
 
 If the list can't be read, nothing goes out.
 
@@ -45,7 +46,7 @@ If the list can't be read, nothing goes out.
 
 | Who | What they see |
 | --- | --- |
-| The agent | `destination_not_allowed`, where it would have gone, and whether anything was sent: a service may get a reading, ask for a new sign-in and only then be stopped. It can answer the person with that. When it asked for a change and only words follow, the person [reads who can allow it](postgres-agents.md#when-nothing-is-proposed) |
+| The agent | `destination_not_allowed`, where it would have gone (not where a web page led it, which is the site's word), and whether anything was sent: a service may get a reading, ask for a new sign-in and only then be stopped. It can answer the person with that. When it asked for a change and only words follow, the person [reads who can allow it](postgres-agents.md#when-nothing-is-proposed) |
 | Who approved a request | The card says that nothing was sent and who can change it. The request ends as `blocked` and is not sent later |
 | Who connects a service or imports a page | The address that was refused, and where the list is |
 | The owner and administrators | **Blocked** beside a connector the list stops, with the missing domains. **Renewal blocked** when the only one missing renews its sign-in: agents use it until then |

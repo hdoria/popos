@@ -274,6 +274,8 @@ const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 const { connect } = await import("../src/renderer/src/rpc");
 const { setServed } = await import("../src/renderer/src/served");
 const { setTab } = await import("../src/renderer/src/store");
+const { discardEdits, editsOf } =
+  await import("../src/renderer/src/agent-edits");
 
 const rowsOf = (title: string): (string | null)[] | undefined => {
   const card = [...document.querySelectorAll(".agent-page > *")].find(
@@ -308,6 +310,10 @@ const ways = (): string[] =>
     .filter((n) => n.includes(L("ui.peopleRoles.title")));
 const tabs = (): (string | null)[] =>
   [...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
+const web = (): Element | null =>
+  document.querySelector(
+    `[role="switch"][aria-label="${L("ui.agentPage.readWeb")}"]`
+  );
 // The notice over its conversation, as someone who manages agents or not.
 const over = async (
   root: Root,
@@ -399,6 +405,26 @@ describe("an agent's page", () => {
     ]);
   });
 
+  it("turns the web on for the owner to save, and offers it to no one below an administrator", async () => {
+    await open("ferramentas");
+    expect(text()).toContain(L("ui.agentPage.webLead"));
+    expect(web()?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      web()?.dispatchEvent(new window.Event("click", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(web()?.getAttribute("aria-checked")).toBe("true");
+    // Nothing goes to the server before it is saved, and only what changed does.
+    expect(asked).not.toContain("updateAgent");
+    expect(editsOf("a1")).toStrictEqual({ web: true });
+    discardEdits("a1");
+
+    you = "all";
+    await open("ferramentas");
+    expect(web()).toBeNull();
+    expect(text()).not.toContain(L("ui.agentPage.web"));
+  });
+
   it("opens the screen of each thing", async () => {
     await open("ferramentas");
     await click("Folder contracts");
@@ -457,6 +483,7 @@ describe("an agent's page", () => {
 
     await open("ferramentas");
     expect(text()).toContain(L("ui.agentPage.noWiki"));
+    expect(text()).toContain(L("ui.agentPage.noWeb"));
     expect(document.querySelector('[role="switch"]')).toBeNull();
   });
 

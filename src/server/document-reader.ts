@@ -1,11 +1,62 @@
-// Each worker reads one file or link outside the chat event loop. It inherits neither
-// the server's environment nor its startup arguments.
+// Each file or link is read in a process of its own (reader-process.ts), outside the chat event loop: what it holds may
+// take all the memory a reader has, and only the reader ends with that. It inherits neither the server's environment nor
+// its startup arguments.
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { join } from 'node:path'
-import { Worker } from 'node:worker_threads'
+import { fileURLToPath } from 'node:url'
 import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
+import { READER_LIMITS } from './reader-process'
+
+// Of all the readers here, links and files alike: what these may hold together, the server's container can spare.
+const AT_ONCE = 2
+// Characters kept of an answer. The reader already cuts the text shorter than this (wiki-extract.ts), but what it read
+// may have been made to take it over.
+const MOST = { title: 1000, text: 500_000 }
+let reading = 0
+const waiting: (() => void)[] = []
+
+// False: nobody waits for this reading any more, so it leaves the line.
+async function called(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted === true) {
+    return false
+  }
+  // oxlint-disable-next-line promise/avoid-new -- whoever ends calls the one who waits
+  return await new Promise<boolean>((resolve) => {
+    const next = (): void => {
+      signal?.removeEventListener('abort', left)
+      resolve(true)
+    }
+    const left = (): void => {
+      waiting.splice(waiting.indexOf(next), 1)
+      resolve(false)
+    }
+    waiting.push(next)
+    signal?.addEventListener('abort', left, { once: true })
+  })
+}
+
+async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+  if (reading < AT_ONCE) {
+    reading += 1
+  } else if (!(await called(signal))) {
+    return undefined
+  }
+  try {
+    return await read()
+  } finally {
+    // Whoever waits first takes this place.
+    const first = waiting.shift()
+    if (first === undefined) {
+      reading -= 1
+    } else {
+      first()
+    }
+  }
+}
 
 export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
 
@@ -13,32 +64,33 @@ export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
   return async (name: string, data: Buffer): Promise<string> => {
     const text = await read({ name, data })
-    return typeof text === 'string' ? text : ''
+    return typeof text === 'string' ? text.slice(0, MOST.text) : ''
   }
 }
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations })
+  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations }, signal, stands)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }
     if (!page || typeof page !== 'object' || !('title' in page) || !('text' in page)) return undefined
     const { title, text } = page
-    return typeof title === 'string' && typeof text === 'string' ? { title, text } : undefined
+    return typeof title === 'string' && typeof text === 'string' ? { title: title.slice(0, MOST.title), text: text.slice(0, MOST.text) } : undefined
   }
 }
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
   let active = 0
-  return async (request: ReadRequest): Promise<unknown> => {
+  // `stands`: whether it may still be read, asked when its turn comes.
+  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
     if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
-      return await readOnce(entry, request, timeout)
+      return await inTurn(async () => (stands === undefined || (await stands()) ? await readOnce(entry, request, timeout, signal) : undefined), signal)
     } catch {
-      // Starting or stopping the worker can also fail. Keep those details inside the server.
+      // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
     } finally {
       active--
@@ -46,30 +98,55 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
   }
 }
 
-async function readOnce(entry: string | URL, workerData: ReadRequest, timeout: number): Promise<unknown> {
-  const reader = new Worker(entry, {
-    workerData,
-    execArgv: [],
-    env: { TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt' },
-    resourceLimits: { maxOldGenerationSizeMb: 192 },
-    stdout: true,
-    stderr: true
-  })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
+// Its language, and the certificates the operator told Node to trust: a thread had the server's.
+const HANDED = ['NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA']
+const readerEnv = (): NodeJS.ProcessEnv => ({
+  TUCANO_LOCALE: process.env['TUCANO_LOCALE'] ?? 'pt',
+  ...Object.fromEntries(HANDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])))
+})
+
+// `signal`: nobody waits for it any more, so its process ends there.
+async function readOnce(entry: string | URL, request: ReadRequest, timeout: number, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted === true) {
+    return undefined
+  }
+  const { heapMb, youngMb } = READER_LIMITS
+  const reader = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, `--max-semi-space-size=${youngMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
+    env: readerEnv(),
+    serialization: 'advanced',
     // Library warnings can contain document text or a private URL.
-    reader.stdout.resume()
-    reader.stderr.resume()
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    windowsHide: true
+  })
+  const ended = once(reader, 'exit').catch(() => null)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
+  try {
     return await new Promise<unknown>((resolve) => {
       const failed = (): void => resolve(undefined)
       timer = setTimeout(failed, timeout)
-      reader.once('error', failed)
-      reader.once('messageerror', failed)
+      stop = failed
+      signal?.addEventListener('abort', failed, { once: true })
+      // Any time, also after the answer: one nobody listens to would end the server.
+      reader.on('error', failed)
       reader.once('exit', failed)
       reader.once('message', resolve)
+      reader.send(request, (error) => {
+        if (error) {
+          failed()
+        }
+      })
     })
   } finally {
     clearTimeout(timer)
-    await reader.terminate()
+    if (stop) {
+      signal?.removeEventListener('abort', stop)
+    }
+    // One that never started has nothing to wait for, and may not be killed: with no more files to open, Node would send
+    // the signal to process 0, which is the server and all it started.
+    if (reader.pid !== undefined) {
+      reader.kill('SIGKILL')
+      await ended
+    }
   }
 }

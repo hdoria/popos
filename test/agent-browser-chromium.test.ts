@@ -1,6 +1,6 @@
 // The agents' browser on a real Chromium, against a site that tries to act
 // behind the agent's back (docs/adr/0017). What arrived at the site is the truth.
-import { existsSync } from "node:fs";
+// Only with AGENT_BROWSER_PROOF=1.
 import { setTimeout as wait } from "node:timers/promises";
 
 import { chromium } from "playwright";
@@ -20,10 +20,9 @@ import { RefusalError } from "../src/runner/browser/refusal.ts";
 import { openBrowser, openSite } from "./helpers/agent-browser.ts";
 import type { Opened, Site } from "./helpers/agent-browser.ts";
 
-// Where it is said to be there, its absence is a failure and not a reason to skip.
-const NO_CHROMIUM =
-  process.env.AGENT_BROWSER_PROOF === undefined &&
-  !existsSync(chromium.executablePath());
+// Only where it is asked for, as the PostgreSQL proofs: it takes minutes, and
+// Chromium being on a machine says nothing about wanting this.
+const NOT_ASKED = process.env.AGENT_BROWSER_PROOF !== "1";
 const PASSWORD = "hunter2 & Zé9";
 // Long enough for what a page does by itself after a click.
 const SOON = { interval: 50, timeout: 5000 };
@@ -38,7 +37,7 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
   }
 };
 
-describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
+describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
   let site: Site;
   let opened: Opened;
   let reader: BrowserOfTheTest;
@@ -89,7 +88,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
   };
   // On the picture, whose places are fractions of it.
   const point = async (x: number, y: number): Promise<void> => {
-    const picture = await opened.browser.picture(0, 5000);
+    const picture = await opened.browser.picture(turn, 0, 5000);
     expect(picture).toBeDefined();
     await opened.browser.input(turn, [
       { kind: "click", x: x / 1280, y: y / 800 },
@@ -249,7 +248,10 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
       expect(site.arrived).toStrictEqual(["POST /buy"]);
     }, SOON);
     await take();
-    await expect(deciding).resolves.toStrictEqual({ sent: [held[0]!.id] });
+    await expect(deciding).resolves.toStrictEqual({
+      sent: [held[0]!.id],
+      unsure: [],
+    });
   });
 
   it("lets go of the very request a person said yes to, once", async () => {
@@ -287,7 +289,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
       "",
     ]);
     // The person who decides sees it too.
-    await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+    await expect(opened.browser.picture(turn, 0, 5000)).resolves.toBeDefined();
     const { view: kept } = await opened.browser.decide(turn, []);
     expect(kept?.url).toBe(site.url("/fields"));
     expect(kept?.elements).toStrictEqual(view.elements);
@@ -431,6 +433,63 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     }
   });
 
+  it.each([
+    { field: 'id="user_pwd"', typed: "larch71q" },
+    { field: 'name="userPass"', typed: "birch72q" },
+    {
+      field: 'name="other" style="-webkit-text-security:disc"',
+      typed: "ash73qq",
+    },
+    { field: 'type="tel" name="code"', typed: "551974" },
+    { field: 'name="smsCode"', typed: "551975" },
+    { field: 'id="codigo-verificacao"', typed: "551976" },
+  ])("hides what is typed in $field", async ({ field, typed }) => {
+    await open(`/field?attributes=${encodeURIComponent(field)}`);
+    await take();
+    await write(typed);
+    await press("enter");
+    await vi.waitFor(async () => {
+      expect(site.arrived).toContain("welcome");
+    }, SOON);
+    const view = await handBack();
+    expect(view.title).toBe("Hi ••••");
+  });
+
+  it.each([
+    { field: 'name="passenger"', typed: "maple81q" },
+    { field: 'name="zip_code"', typed: "551981" },
+    { field: 'type="tel" name="countryCode"', typed: "551982" },
+  ])("tells the agent what is typed in $field", async ({ field, typed }) => {
+    await open(`/field?attributes=${encodeURIComponent(field)}`);
+    await take();
+    await write(typed);
+    await press("enter");
+    await vi.waitFor(async () => {
+      expect(site.arrived).toContain("welcome");
+    }, SOON);
+    const view = await handBack();
+    expect(view.title).toBe(`Hi ${typed}`);
+  });
+
+  it.each([
+    { next: "goes on", written: "Cedar91suggested" },
+    { next: "gives it back", written: "Cedar92suggested" },
+  ])(
+    "hides one the page itself wrote, when the person $next",
+    async ({ next, written }) => {
+      await open(`/suggest?password=${written}`);
+      await take();
+      await point(100, 80);
+      if (next === "goes on") {
+        await point(100, 140);
+        await wait(1000);
+      }
+      await handBack();
+      const page = await open(`/welcome?password=${written}`);
+      expect(page.title).toBe("Hi ••••");
+    }
+  );
+
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");
     await take();
@@ -491,7 +550,9 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
       await wait(after);
       await take();
       await giving;
-      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
       await handBack();
       // oxlint-enable no-await-in-loop
     }
@@ -549,13 +610,13 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
   it("shows nothing of the person's from when they give it back", async () => {
     await open("/login");
     await take();
-    const seen = await opened.browser.picture(0, 5000);
+    const seen = await opened.browser.picture(turn, 0, 5000);
     expect(seen).toBeDefined();
-    const looking = opened.browser.picture(seen!.seq, 5000);
+    const looking = codeOf(opened.browser.picture(turn, seen!.seq, 5000));
     const giving = handBack();
-    await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
     await giving;
-    await looking;
+    await expect(looking).resolves.toBe("turn");
   });
 
   it("gives up on a site that doesn't answer, and stays open", async () => {
@@ -618,17 +679,179 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     await expect(
       opened.browser.act(turn - 1, { do: "look" })
     ).rejects.toMatchObject({ code: "turn" });
-    await expect(opened.browser.take(turn + 1)).rejects.toMatchObject({
-      code: "control",
-    });
     const old = turn;
     await handBack();
+    await expect(opened.browser.handBack(turn + 1)).rejects.toMatchObject({
+      code: "control",
+    });
     await expect(
       opened.browser.input(old, [{ kind: "text", text: "late" }])
     ).rejects.toMatchObject({ code: "turn" });
     await expect(opened.browser.input(turn, [])).rejects.toMatchObject({
       code: "control",
     });
+  });
+
+  it("begins again for the agent, and stops what it did before", async () => {
+    const page = await open("/fetch");
+    const { held } = await clickIt(page);
+    expect(held).toHaveLength(1);
+    const old = turn;
+    turn += 1;
+    await opened.browser.begin(turn);
+    await expect(opened.browser.act(old, { do: "look" })).rejects.toMatchObject(
+      { code: "turn" }
+    );
+    const { sent } = await opened.browser.decide(turn, [held[0]!.id]);
+    expect(sent).toStrictEqual([]);
+    const view = await act({ do: "look" });
+    expect(view).toMatchObject({ held: [], url: page.url });
+    expect(site.arrived).toStrictEqual([]);
+  });
+
+  // What a person wrote in the page, and gave to nobody.
+  const drafted = async (): Promise<void> => {
+    await open("/search");
+    await take();
+    await point(60, 20);
+    await write("person-draft");
+  };
+  const valueNow = async (): Promise<string | undefined> => {
+    const { elements } = await act({ do: "look" });
+    return elements.at(0)?.value;
+  };
+
+  it("shows the next person nothing of the one before", async () => {
+    await drafted();
+    const before = await opened.browser.picture(turn, 0, 5000);
+    turn += 1;
+    const taking = opened.browser.take(turn);
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
+    await taking;
+    const after = await opened.browser.picture(turn, before!.seq, 5000);
+    expect(after).toBeDefined();
+    // The draft was in the page the first one had. What is typed now is alone.
+    await point(60, 20);
+    await write("mine");
+    await press("enter");
+    await vi.waitFor(async () => {
+      const picture = await opened.browser.picture(turn, 0, 2000);
+      expect(picture).toBeDefined();
+    }, SOON);
+    const view = await handBack();
+    expect(view.url).toBe(site.url("/?q=mine"));
+  });
+
+  it("shows the next person nothing though the giving back stopped halfway", async () => {
+    for (const after of [0, 200, 500]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await drafted();
+      const giving = codeOf(handBack());
+      await wait(after);
+      // It was freed in between, so the turn right after was nobody's.
+      turn += 2;
+      person = true;
+      const taking = opened.browser.take(turn);
+      await expect(giving).resolves.toBe("turn");
+      await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
+      await taking;
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
+      await point(60, 20);
+      await write("mine");
+      await press("enter");
+      await wait(1000);
+      const view = await handBack();
+      expect(view.url).toBe(site.url("/?q=mine"));
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
+  it("shows the next person nothing of what the agent did for another", async () => {
+    const page = await open("/search");
+    const [field] = page.elements;
+    await act({ do: "type", ref: field!.ref, text: "agent-draft" });
+    await opened.browser.picture(turn, 0, 5000);
+    // The answer ended, and someone else took it.
+    turn += 2;
+    person = true;
+    const taking = opened.browser.take(turn);
+    await expect(opened.browser.picture(turn, 0, 0)).resolves.toBeUndefined();
+    await taking;
+    await point(60, 20);
+    await write("mine");
+    await press("enter");
+    await wait(1000);
+    const view = await handBack();
+    expect(view.url).toBe(site.url("/?q=mine"));
+
+    const again = await open("/search");
+    await act({
+      do: "type",
+      ref: again.elements[0]!.ref,
+      text: "agent-draft",
+    });
+    turn += 2;
+    await opened.browser.begin(turn);
+    await expect(valueNow()).resolves.toBe("");
+  });
+
+  it("shows the next person nothing when their taking it was lost", async () => {
+    for (const after of [0, 100, 200]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await drafted();
+      // It was freed, someone else took it, and only their giving it back came.
+      turn += 3;
+      const giving = codeOf(opened.browser.handBack(turn));
+      await wait(after);
+      await expect(codeOf(opened.browser.take(turn - 1))).resolves.toBe("turn");
+      await take();
+      await giving;
+      await point(60, 20);
+      await write("mine");
+      await press("enter");
+      await wait(1000);
+      const view = await handBack();
+      expect(view.url).toBe(site.url("/?q=mine"));
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
+  it("begins for the agent without what a person left in the page", async () => {
+    await drafted();
+    turn += 1;
+    person = false;
+    await opened.browser.begin(turn);
+    await expect(valueNow()).resolves.toBe("");
+  });
+
+  it("begins without it though the giving back stopped halfway", async () => {
+    for (const after of [0, 200, 500]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await drafted();
+      const giving = codeOf(handBack());
+      await wait(after);
+      turn += 1;
+      await opened.browser.begin(turn);
+      await expect(giving).resolves.toBe("turn");
+      await expect(valueNow()).resolves.toBe("");
+      await expect(
+        opened.browser.picture(turn, 0, 5000)
+      ).resolves.toBeDefined();
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
+  it("tells at once what a tab of its own would send", async () => {
+    const page = await open("/blank");
+    const asked = Date.now();
+    const { held } = await clickIt(page);
+    expect(held).toHaveLength(1);
+    expect(Date.now() - asked).toBeLessThan(5000);
+    const { view } = await opened.browser.decide(turn, [held[0]!.id]);
+    expect(view?.url).toBe(site.url("/buy"));
+    expect(site.arrived).toStrictEqual(["POST /buy"]);
   });
 
   it("cancels what was held when a person takes it", async () => {
@@ -645,7 +868,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     await take();
     await press("tab", "enter");
     await vi.waitFor(async () => {
-      const picture = await opened.browser.picture(0, 2000);
+      const picture = await opened.browser.picture(turn, 0, 2000);
       expect(picture).toBeDefined();
     }, SOON);
     const view = await handBack();
@@ -690,7 +913,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     let last: Buffer | undefined;
     for (;;) {
       // oxlint-disable-next-line no-await-in-loop -- as someone who watches
-      const picture = await opened.browser.picture(seq, 2500);
+      const picture = await opened.browser.picture(turn, seq, 2500);
       if (!picture) {
         break;
       }
@@ -715,7 +938,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
   });
 });
 
-describe.skipIf(NO_CHROMIUM)(
+describe.skipIf(NOT_ASKED)(
   "a session of the agents' browser",
   { timeout: 60_000 },
   () => {
@@ -750,18 +973,22 @@ describe.skipIf(NO_CHROMIUM)(
         const { browser, close } = await openBrowser(["127.0.0.1"]);
         const view = await browser.act(0, {
           do: "open",
-          url: site.url(page === "/loop" ? page : "/"),
+          url: site.url(page === "/never" ? "/" : page),
         });
         const step: Step =
-          page === "/loop"
-            ? { do: "click", ref: view.elements[0]!.ref }
-            : { do: "open", url: site.url(page) };
+          page === "/never"
+            ? { do: "open", url: site.url(page) }
+            : { do: "click", ref: view.elements[0]!.ref };
         const going = codeOf(browser.act(0, step));
         await wait(1000);
         const asked = Date.now();
         await browser.take(1);
         expect(Date.now() - asked).toBeLessThan(5000);
         await expect(going).resolves.toBe("turn");
+        const back = await browser.handBack(2);
+        expect(back.held).toStrictEqual([]);
+        const home = await browser.act(2, { do: "open", url: site.url("/") });
+        expect(home.title).toBe("Home");
         await close();
         site.close();
       },
@@ -788,6 +1015,7 @@ describe.skipIf(NO_CHROMIUM)(
       await expect(browser.act(0, { do: "look" })).rejects.toMatchObject({
         code: "closed",
       });
+      await expect(browser.take(1)).rejects.toMatchObject({ code: "closed" });
       await close();
       site.close();
     }, 120_000);

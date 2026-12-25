@@ -1,10 +1,11 @@
 // What a reply still being written is doing, as whoever asked sees it (docs/postgres-agents.md): the kind of thing it
-// went to read, the connected service it is using, or that it runs code. Never what it looked for, found or ran.
+// went to read, the web or the connected service it is using, or that it runs code. Never what it looked for, found or
+// ran.
 import { isDeepStrictEqual } from "node:util";
 
 import type { ReadTool } from "../../shared/agent-knowledge-tools";
 import type { ReplyStep } from "../../shared/agents";
-import { asksRun, asksService } from "./reply-lookups";
+import { asksRun, asksService, asksWeb } from "./reply-lookups";
 import type { Ask } from "./reply-lookups";
 
 const WIKI = { kind: "wiki" } as const;
@@ -34,6 +35,9 @@ export function stepOf(
 ): ReplyStep | undefined {
   if (asksRun(asked)) {
     return { kind: "computer" };
+  }
+  if (asksWeb(asked)) {
+    return { kind: "web" };
   }
   if (!asksService(asked)) {
     return STEPS[asked.name];

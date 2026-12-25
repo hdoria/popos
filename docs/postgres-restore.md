@@ -65,12 +65,12 @@ Restoring reads only the copy and the revocation registry. It never opens the or
    - Refuse the registry if it lacks a revocation the copy holds. It is then older than the copy, or not complete.
    - Apply missing revocations in registry order. Record conversation changes in `channel_revocations`. For a conversation deletion, erase the whole channel or agent DM and preserve any board cards with an unavailable destination. For a membership change in a closed channel, remove the listed people. If the channel was open in the snapshot, close it and keep only people who read it in the snapshot and remained on the membership list after the change.
    - Record each agent deletion in `agent_revocations`. Keep the original author's name, messages, receipts and DM history. Clear the handle and instructions and prevent reactivation, even if the agent was active in the snapshot. If the snapshot predates the agent, record the deletion without creating an agent.
-   - Disable wiki reading for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
+   - Disable wiki reading and [web pages](adr/0018-paginas-da-web.md) for every agent, including archived agents. Remove individual agent grants and clear `all_agents` on every team folder, including nested folders.
    - Pause every personal and channel routine and clear its next run time.
    - Mark pending and running agent requests as interrupted. The original server may have sent them after the copy. Completed replies stay in the conversation.
    - Take everyone out of the calls in the copy. Any media room that is still there closes when the server starts.
    - Expire open questions in private chats. A person may already have answered them after the copy.
-   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. The to-dos and wiki pages that nobody took lose their text when the registry has their agent deleted. A call to a connected service that was running becomes `unknown`.
+   - Mark pending tool proposals as expired. Someone may already have approved or refused them on the original server. The channels, to-dos, routines and wiki pages that were never made lose their text when the registry has their agent deleted. A call to a connected service that was running becomes `unknown`.
    - Delete every key in `person_keys`.
    - Mark every unused invite as taken back. Invites are never deleted, so the history limit stays.
 10. Create the application role and its grants as `prepare` does. Until now nobody can sign in through the application's credentials.

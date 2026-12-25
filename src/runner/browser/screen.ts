@@ -1,4 +1,5 @@
 import { deferred } from "./deferred.ts";
+import { RefusalError } from "./refusal.ts";
 import type { Tab } from "./tab.ts";
 // The newest picture of the page and nothing older, in memory only. Whoever
 // watches asks for one at a time, so a slow line gets fewer pictures and never
@@ -115,8 +116,13 @@ export class Screen {
   }
 
   // The newest one after the one they have, as soon as there is one. Undefined:
-  // nothing changed in that time.
-  async after(seq: number, withinMs: number): Promise<Picture | undefined> {
+  // nothing changed in that time. Refused once `over`, even halfway: what comes
+  // next may be someone else's.
+  async after(
+    seq: number,
+    withinMs: number,
+    over: AbortSignal
+  ): Promise<Picture | undefined> {
     const until = Date.now() + withinMs;
     if (Date.now() - this.#asked > LEFT_MS) {
       this.#newest = undefined;
@@ -124,6 +130,9 @@ export class Screen {
       this.#answer?.();
     }
     for (;;) {
+      if (over.aborted) {
+        throw new RefusalError("turn");
+      }
       this.#asked = Date.now();
       if (this.#newest && this.#newest.seq > seq) {
         return this.#newest;
@@ -136,7 +145,7 @@ export class Screen {
         void this.#capture();
       }
       // oxlint-disable-next-line no-await-in-loop -- one wait after the other
-      const came = await this.#next(Math.min(left, QUIET_MS));
+      const came = await this.#next(Math.min(left, QUIET_MS), over);
       if (!came && this.#changed) {
         void this.#capture();
       }
@@ -161,18 +170,20 @@ export class Screen {
     }
   }
 
-  async #next(withinMs: number): Promise<boolean> {
+  async #next(withinMs: number, over: AbortSignal): Promise<boolean> {
     const { promise, resolve } = deferred<boolean>();
     const wake = (): void => {
       resolve(true);
     };
     this.#waiting.add(wake);
+    over.addEventListener("abort", wake);
     const timer = setTimeout(() => {
-      this.#waiting.delete(wake);
       resolve(false);
     }, withinMs);
     const came = await promise;
     clearTimeout(timer);
+    over.removeEventListener("abort", wake);
+    this.#waiting.delete(wake);
     return came;
   }
 

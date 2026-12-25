@@ -218,45 +218,70 @@ function placesOf(
   return places;
 }
 
+interface Typing {
+  // In the field they are in.
+  run: string;
+  // The same with what went into the fields before it, one after the other.
+  whole: string;
+}
+
+const NOTHING: Typing = { run: "", whole: "" };
+// They double each time. From here on nothing more is to be typed until `done`,
+// or one of them would have to be left out: see `full`.
+const MOST_WAYS = 64;
+
 export class TypedSecrets {
   // As each reading has them.
   readonly #kept = new Map(
     READINGS.map((way) => [way, new Map<string, Secret>()])
   );
-  // What is being typed now, and what the field shows of it.
-  #run = "";
+  // What is being typed now. More than one when Chrome didn't say whether
+  // something of it got there: each is hidden.
+  #ways: Typing[] = [NOTHING];
   #shown = "";
-  // The same with what went into the fields before it, one after the other.
-  #whole = "";
 
-  typed(words: string): void {
-    this.#run += words;
-    this.#whole += words;
+  // Nobody could say any more what was typed.
+  get full(): boolean {
+    return this.#ways.length >= MOST_WAYS;
   }
 
-  erased(): void {
-    this.#run = this.#run.replace(/.$/su, "");
-    this.#whole = this.#whole.replace(/.$/su, "");
+  // unsure: it may not have got there.
+  typed(words: string, unsure = false): void {
+    this.#each((so) => so + words, unsure);
   }
 
+  erased(unsure = false): void {
+    this.#each((so) => so.replace(/.$/su, ""), unsure);
+  }
+
+  // What the field holds, once it tells.
   shows(value: string): void {
     this.#shown = value;
+  }
+
+  // What other password fields of the page hold, whoever wrote it there.
+  others(values: readonly string[]): void {
+    for (const value of values) {
+      this.#keep(value.trim());
+    }
   }
 
   // The page went on to another field by itself. That may be another password,
   // or the next digit of the same code: each is hidden, and all so far too.
   moved(): void {
-    this.#keep(this.#run.trim());
     this.#keep(this.#shown.trim());
-    this.#keep(this.#whole.trim());
-    this.#run = "";
+    for (const { run, whole } of this.#ways) {
+      this.#keep(run.trim());
+      this.#keep(whole.trim());
+    }
+    this.#ways = this.#ways.map(({ whole }) => ({ run: "", whole }));
     this.#shown = "";
   }
 
   // They went on to something else.
   done(): void {
     this.moved();
-    this.#whole = "";
+    this.#ways = [NOTHING];
   }
 
   // Looked for letter by letter, and never by a pattern: a page chooses the
@@ -269,6 +294,14 @@ export class TypedSecrets {
       at = to;
     }
     return masked + words.slice(at);
+  }
+
+  #each(change: (so: string) => string, unsure: boolean): void {
+    const changed = this.#ways.map(({ run, whole }) => ({
+      run: change(run),
+      whole: change(whole),
+    }));
+    this.#ways = unsure ? [...this.#ways, ...changed] : changed;
   }
 
   #keep(secret: string): void {
