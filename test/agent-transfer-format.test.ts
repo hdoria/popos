@@ -894,6 +894,60 @@ describe("what to look at before sharing", () => {
   );
 
   it.each([
+    ["| Usuário/Senha | bia | tucano9 |", "| Usuário/Senha | •••• | •••• |"],
+    [
+      "| Login e senha | bia@example.com | 11912345678 | Loja | Centro |",
+      "| Login e senha | •••• | •••• | Loja | Centro |",
+    ],
+    [
+      "| Rede/Usuário/Senha | Centro | bia | 11912345678 |",
+      "| Rede/Usuário/Senha | •••• | •••• | •••• |",
+    ],
+    [
+      "| Usuário/Senha | bia | 11912345678 |\n|---|---|---|",
+      "| Usuário/Senha | •••• | •••• |",
+    ],
+    [
+      "| Usuário/Senha | |\n|---|---|\n| bia | tucano@example.com |",
+      "| •••• | •••• |",
+    ],
+    [
+      "| Usuário/Senha | Loja |\n|---|---|\n| bia | tucano9 |",
+      "| •••• | •••• |",
+    ],
+  ])(
+    "finds both values of a label of two, each in its cell: %j",
+    (text, shown) => {
+      expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it("keeps what comes after a cell with both values, and under its own title", () => {
+    expect(
+      kinds("| Usuário/Senha | bia / tucano9 | 11987654321 |")
+    ).toStrictEqual([
+      ["secret", "| Usuário/Senha | •••• | 11987654321 |"],
+      ["number", "11987654321"],
+    ]);
+    expect(
+      kinds("| Usuário/Senha | bia | Fone: | 11987654321 |")
+    ).toStrictEqual([["secret", "| Usuário/Senha ••••"]]);
+    for (const [title, value] of [
+      ["Telefone", "11987654321"],
+      ["Loja", "Centro"],
+    ]) {
+      expect(
+        kinds(
+          `| Usuário/Senha | ${title} |\n|---|---|\n| bia/x9 | ${value} |\n| bia | ${value} |`
+        ).slice(0, 1)
+      ).toStrictEqual([["secret", `| •••• | ${value} |`]]);
+    }
+    expect(
+      kinds("| Usuário/Senha | Loja | WhatsApp |\n|---|---|---|")
+    ).toStrictEqual([]);
+  });
+
+  it.each([
     ["Chave primária", "id_1"],
     ["Token budget", "4000"],
     ["Senha Wi-Fi", "ver o cofre"],

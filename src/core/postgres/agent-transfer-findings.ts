@@ -188,6 +188,12 @@ const TAIL = new RegExp(
 // and password".
 const JOINED = String.raw`(?<joined>(?:[*_\x60]{0,3}[\p{L}\p{N}-]{1,20}(?:[ _][\p{L}\p{N}-]{1,20}){0,2}(?:\s?[/&+,]\s?|\s(?:e|y|and|ve|ou|or)\s)){1,2})?`;
 const CELL = new RegExp(String.raw`^\s*${JOINED}${LABEL}\s*$`, "iu");
+const JOINS = /[/&+,]|\s(?:e|y|and|ve|ou|or)\s/giu;
+// A cell with the values of all that such a title names: "bia / tucano9".
+const BOTH = /\S\s*[/,;:&+]\s*\S|\s\S*\d/u;
+// An address or a phone and nothing else, under a title that may say whose it is.
+const CONTACT =
+  /^(?:[^\s@]{1,64}@\S{3,}|https?:\/\/\S+|\+?\(?\d[\d ()./-]{6,24}\d)$/iu;
 // The same with more words after it: "Senha Wi-Fi", "Password (current):".
 const WIDE = new RegExp(
   String.raw`^\s*${JOINED}${LABEL}(?:[ _/(-]{1,3}[\p{L}\p{M}\p{N}'’]{1,20}\)?){1,6}[*_\x60]{0,3}(?:${SIGN})?\s*$`,
@@ -232,6 +238,8 @@ const isProse = (text: string): boolean =>
   !INNER.test(text);
 // What is no name of a column, wherever it is in the cell.
 const GIVEN = /@|https?:\/\/|\d(?:[ ()./-]?\d){3}|\p{Ll}\p{Lu}/u;
+// The value of a cell further from its label: one word with a digit, a phone, an email.
+const VALUED = /^\S*\d\S*$|@|\d(?:[ ()./-]?\d){3}/u;
 // A fence or a rule, of a line without the spaces around it.
 const NOTHING = /^(?:[`~]{3,}\s*\w*|[*_=-]+)$/u;
 const MARK = /^\s*(?:[*+>-]|\d{1,3}[.)])\s+/u;
@@ -426,8 +434,15 @@ const looseIn = (text: string, below: () => string): Loose[] => {
 // hidden in a row that holds a password anyway.
 type Labels = ReadonlyMap<number, boolean | null>;
 
-interface Columns {
+interface Named {
   labels: Labels;
+  // How many other things a label names, "Usuário/Senha": each may have a cell of its own.
+  more: ReadonlyMap<number, number>;
+}
+
+interface Columns extends Named {
+  // The ones with a title that says something.
+  titled: ReadonlySet<number>;
   // How many cells a row has.
   width: number;
 }
@@ -440,7 +455,12 @@ interface Table {
   sure: boolean;
 }
 
-const NO_COLUMNS: Columns = { labels: new Map(), width: 0 };
+const NO_COLUMNS: Columns = {
+  labels: new Map(),
+  more: new Map(),
+  titled: new Set(),
+  width: 0,
+};
 
 // Under the title of a password a cell may still be a label, "Senha:", and the next
 // one what it says: only what comes before that label is hidden here.
@@ -460,6 +480,7 @@ const hiddenCell = (cell: string): string => {
 };
 
 interface CellLabel {
+  more: number;
   // The cell says nothing else.
   plain: boolean;
   sure: boolean | null;
@@ -470,15 +491,18 @@ const labelOf = (cell: string): CellLabel | undefined => {
     return undefined;
   }
   const label = CELL.exec(cell);
+  const wide = label ? null : WIDE.exec(cell);
+  const more = (label ?? wide)?.groups?.joined?.match(JOINS)?.length ?? 0;
   if (label) {
-    return { plain: label.groups?.joined === undefined, sure: isSure(label) };
+    return { more, plain: more === 0, sure: isSure(label) };
   }
-  const wide = WIDE.exec(cell);
   if (wide?.groups?.sure !== undefined) {
     // With more words after it, only what looks like a code counts.
-    return { plain: false, sure: wide.groups.joined !== undefined };
+    return { more, plain: false, sure: more > 0 };
   }
-  return wide || PART.test(cell) ? { plain: false, sure: null } : undefined;
+  return wide || PART.test(cell)
+    ? { more, plain: false, sure: null }
+    : undefined;
 };
 
 const isRule = (row: string): boolean =>
@@ -493,10 +517,38 @@ interface Said {
   rest: boolean;
 }
 
+// The cells that go with the one before: "Usuário/Senha" names two, "| bia | tucano9 |".
+// Under a title of its own, a cell is what that title says unless it looks like a code.
+const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
+  const paired = new Map<number, boolean | null>();
+  let left = 0;
+  let sure: boolean | null = null;
+  for (const [at, cell] of cells.entries()) {
+    const text = cell.trim();
+    const own = row.labels.get(at - 1) ?? over.labels.get(at);
+    if (own !== undefined) {
+      left = row.more.get(at - 1) ?? over.more.get(at) ?? 0;
+      sure = own;
+    } else if (
+      row.labels.has(at) ||
+      /[:=]$/u.test(text) ||
+      BOTH.test(cells[at - 1] ?? "") ||
+      (over.titled.has(at) && (!CODE.test(text) || CONTACT.test(text)))
+    ) {
+      left = 0;
+    } else if (left > 0) {
+      left -= 1;
+      paired.set(at, sure);
+    }
+  }
+  return paired;
+};
+
 // What the labels say of each cell of a row, by its place: the title over it and the
 // label before it. A "|" inside a password, with no space around it or in a row with
 // more cells than the title, ends no cell: what follows is still the same.
-const saysOf = (cells: string[], over: Columns, labels: Labels): Said[] => {
+const saysOf = (cells: string[], over: Columns, row: Named): Said[] => {
+  const paired = pairedIn(cells, over, row);
   const spaced = cells.some((cell) => /^\s+\S|\S\s+$/u.test(cell));
   const extra = over.width > 0 ? cells.length - over.width : 0;
   const says: Said[] = [];
@@ -506,9 +558,11 @@ const saysOf = (cells: string[], over: Columns, labels: Labels): Said[] => {
       last = at;
     }
     const goes = at - last <= extra && !LABELED.test(cell);
-    const own = [over.labels.get(goes ? last : at), labels.get(at - 1)].filter(
-      (label) => label !== undefined
-    );
+    const own = [
+      over.labels.get(goes ? last : at),
+      row.labels.get(at - 1),
+      paired.get(at),
+    ].filter((label) => label !== undefined);
     const tight =
       spaced && /\S$/u.test(cells[at - 1] ?? "") && /^\S/u.test(cell);
     const rest = own.length === 0 && tight;
@@ -535,21 +589,23 @@ const cited = (written: string, row: string): string =>
   written.slice(0, written.length - row.length);
 
 // The labels in the cells of a row, and which of those cells say nothing else.
-const labelsIn = (
-  cells: string[]
-): { alone: ReadonlySet<number>; labels: Labels } => {
+const labelsIn = (cells: string[]): Named & { alone: ReadonlySet<number> } => {
   const labels = new Map<number, boolean | null>();
+  const more = new Map<number, number>();
   const alone = new Set<number>();
   for (const [at, cell] of cells.entries()) {
     const label = labelOf(cell);
     if (label) {
       labels.set(at, label.sure);
+      if (label.more > 0) {
+        more.set(at, label.more);
+      }
       if (label.plain) {
         alone.add(at);
       }
     }
   }
-  return { alone, labels };
+  return { alone, labels, more };
 };
 
 // The row that names the columns. What looks like a code, or has one in it, beside a
@@ -558,8 +614,12 @@ const labelsIn = (
 // count, for a warning too many is better than a password that nobody sees.
 const titleRow = (written: string, row: string, rule: string): Table => {
   const cells = row.split(BAR);
-  const { labels } = labelsIn(cells);
-  const beside = new Map<number, boolean | null>();
+  const { labels, more } = labelsIn(cells);
+  const beside = new Map(
+    [...pairedIn(cells, NO_COLUMNS, { labels, more })].filter(([at]) =>
+      VALUED.test((cells[at] ?? "").trim())
+    )
+  );
   for (const [at, sure] of labels) {
     if (!labels.has(at + 1)) {
       beside.set(at + 1, sure);
@@ -567,9 +627,13 @@ const titleRow = (written: string, row: string, rule: string): Table => {
   }
   const all = hiddenIn(cells);
   const hiding = hiddenIn(cells);
-  const over = { labels: beside, width: rule.split(BAR).length };
+  const over = {
+    ...NO_COLUMNS,
+    labels: beside,
+    width: rule.split(BAR).length,
+  };
   let known = false;
-  for (const [at, says] of saysOf(cells, over, NO_COLUMNS.labels).entries()) {
+  for (const [at, says] of saysOf(cells, over, NO_COLUMNS).entries()) {
     const [sure] = says.labels;
     const cell = (cells[at] ?? "").trim();
     if (sure === undefined || labels.has(at) || cell === "") {
@@ -584,7 +648,12 @@ const titleRow = (written: string, row: string, rule: string): Table => {
   }
   return {
     all: cited(written, row) + all.text(),
-    columns: { labels, width: cells.length },
+    columns: {
+      labels,
+      more,
+      titled: new Set(cells.flatMap((cell, at) => (cell.trim() ? [at] : []))),
+      width: cells.length,
+    },
     row: cited(written, row) + hiding.text(),
     sure: known,
   };
@@ -592,12 +661,12 @@ const titleRow = (written: string, row: string, rule: string): Table => {
 
 const bodyRow = (written: string, row: string, over: Columns): Table => {
   const cells = row.split(BAR);
-  const { alone, labels } = labelsIn(cells);
+  const { alone, ...named } = labelsIn(cells);
   // By cell: a row may have few, under a title with a great many.
   const all = hiddenIn(cells);
   const hiding = hiddenIn(cells);
   let known = false;
-  for (const [at, says] of saysOf(cells, over, labels).entries()) {
+  for (const [at, says] of saysOf(cells, over, named).entries()) {
     const { labels: sure, rest } = says;
     const cell = (cells[at] ?? "").trim();
     if (sure.length > 0 && cell !== "") {
