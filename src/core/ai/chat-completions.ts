@@ -4,7 +4,7 @@
 // assistant's message as it came, its reasoning included, then the results.
 import type { AiModel, KeyProvider } from "../../shared/ai-providers";
 import type { AgentEffort } from "../../shared/effort";
-import { piece } from "./event-stream";
+import { failedWith, piece } from "./event-stream";
 import type { Parts } from "./event-stream";
 import {
   exchange,
@@ -253,6 +253,10 @@ function addReasoning(
   }
 }
 
+const WORDS = ["content", "reasoning", "reasoning_content", "refusal"];
+const wrote = (message: Record<string, unknown>): boolean =>
+  WORDS.some((field) => piece(message[field]) !== "");
+
 // The message put together from its deltas. The count comes with the last
 // piece, beside the choice, or after it. One cut by an `error` has no end that
 // ENDS knows.
@@ -290,17 +294,16 @@ function partsOf(): Parts {
       usage = event.usage ?? choice.usage ?? usage;
       end = choice.finish_reason ?? end;
       const delta = isRecord(choice.delta) ? choice.delta : {};
-      joined(message, delta, [
-        "content",
-        "reasoning",
-        "reasoning_content",
-        "refusal",
-      ]);
+      joined(message, delta, WORDS);
       for (const part of records(delta.reasoning_details)) {
         addReasoning(reasoning, part);
       }
       for (const [at, part] of records(delta.tool_calls).entries()) {
         called(part, at);
+      }
+      if (isRecord(event.error)) {
+        const begun = calls.length + reasoning.length > 0 || wrote(message);
+        return failedWith(event.error.code, begun);
       }
       // The count may come after the end, so only [DONE] is the last.
       return "more";

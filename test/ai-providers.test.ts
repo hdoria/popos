@@ -967,6 +967,15 @@ const geminiFails = (code: string) => ({
   error: { code, message: KEY },
   event_type: "error",
 });
+const responseFails = (code: string) => ({
+  response: { error: { code, message: KEY }, output: [], status: "failed" },
+  type: "response.failed",
+});
+// The code is the status itself.
+const openrouterFails = (code: string) => ({
+  choices: [{ delta: { content: "" }, finish_reason: "error", index: 0 }],
+  error: { code: Number(code), message: KEY },
+});
 
 describe("an answer in parts", () => {
   it("fails as it would have whole when its provider says so before it began", async () => {
@@ -977,6 +986,11 @@ describe("an answer in parts", () => {
       ["anthropic", anthropicFails, "timeout_error", 504],
       ["openai", openaiFails, "rate_limit_exceeded", 429],
       ["openai", openaiFails, "server_error", 500],
+      ["openai", responseFails, "rate_limit_exceeded", 429],
+      ["openai", responseFails, "server_error", 500],
+      ["openrouter", openrouterFails, "429", 429],
+      ["openrouter", openrouterFails, "502", 502],
+      ["openrouter", openrouterFails, "503", 503],
       ["gemini", geminiFails, "service_unavailable", 503],
       ["gemini", geminiFails, "too_many_requests", 429],
       ["gemini", geminiFails, "gateway_timeout", 504],

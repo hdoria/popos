@@ -49,6 +49,7 @@ export async function* eventsOf(
 export type Heard = "more" | "last" | number;
 
 // The status each provider documents for what it says once a 200 is out.
+// OpenRouter says the status itself.
 const STATUSES: ReadonlyMap<unknown, number> = new Map([
   ["api_error", 500],
   ["overloaded_error", 529],
@@ -60,7 +61,9 @@ const STATUSES: ReadonlyMap<unknown, number> = new Map([
 ]);
 
 export const failedWith = (code: unknown, begun: boolean): Heard =>
-  begun ? "last" : (STATUSES.get(code) ?? "last");
+  begun
+    ? "last"
+    : (STATUSES.get(code) ?? (typeof code === "number" ? code : "last"));
 
 // What an answer in parts comes to, in the words its provider would have used
 // had it come whole, so that both are read by the same rules.

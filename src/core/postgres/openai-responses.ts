@@ -16,7 +16,7 @@ import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
 import type { Parts } from '../ai/event-stream'
 import { failedWith, piece } from '../ai/event-stream'
-import { continuationOf, exchange, fetchTransport, roomyLimit, severalAtOnce } from '../ai/service'
+import { continuationOf, exchange, fetchTransport, isRecord, roomyLimit, severalAtOnce } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
 
@@ -54,7 +54,9 @@ function partsOf(): Parts {
         text += piece(delta)
       } else if (LAST.has(type)) {
         whole = response
-        return 'last'
+        // One that failed with a count is read as it is.
+        const error = isRecord(response) && !isRecord(response.usage) ? response.error : undefined
+        return isRecord(error) ? failedWith(error.code, begun) : 'last'
       } else if (type === 'error') {
         return failedWith(code, begun)
       }
