@@ -218,6 +218,31 @@ function placesOf(
   return places;
 }
 
+// By their words, each as every reading has them.
+type Kept = Map<string, { secret: Secret; way: Reading }[]>;
+
+function keep(kept: Kept, secret: string): void {
+  const letters = secret.normalize("NFC").replaceAll(/\s+/gu, " ");
+  if (letters.length < LEAST) {
+    return;
+  }
+  const known = kept.get(letters);
+  // The one seen last goes to the end.
+  kept.delete(letters);
+  kept.set(
+    letters,
+    known ??
+      READINGS.flatMap((way) => {
+        const { words } = read(letters, way);
+        // Read as an address, %20%20 would be every space of the page.
+        const least = way === AS_WRITTEN ? 1 : LEAST_READ;
+        return words.trim().length >= least
+          ? [{ secret: secretOf(words), way }]
+          : [];
+      })
+  );
+}
+
 interface Typing {
   // In the field they are in.
   run: string;
@@ -229,12 +254,14 @@ const NOTHING: Typing = { run: "", whole: "" };
 // They double each time. From here on nothing more is to be typed until `done`,
 // or one of them would have to be left out: see `full`.
 const MOST_WAYS = 64;
+// A page writes as many as it wants, and each is looked for in all the agent is
+// told. Only the last ones are, and what a person typed is never left out.
+const MOST_WRITTEN_BY_PAGE = 100;
 
 export class TypedSecrets {
-  // As each reading has them.
-  readonly #kept = new Map(
-    READINGS.map((way) => [way, new Map<string, Secret>()])
-  );
+  readonly #typed: Kept = new Map();
+  readonly #byPage: Kept = new Map();
+  #others: readonly string[] = [];
   // What is being typed now. More than one when Chrome didn't say whether
   // something of it got there: each is hidden.
   #ways: Typing[] = [NOTHING];
@@ -259,21 +286,31 @@ export class TypedSecrets {
     this.#shown = value;
   }
 
-  // What other password fields of the page hold, whoever wrote it there.
+  // What other password fields of the page hold, whoever wrote it there. Only
+  // the last of it is kept: a page may copy there what is being typed, and each
+  // beginning of it would hide other words.
   others(values: readonly string[]): void {
-    for (const value of values) {
-      this.#keep(value.trim());
-    }
+    this.#others = values;
   }
 
   // The page went on to another field by itself. That may be another password,
   // or the next digit of the same code: each is hidden, and all so far too.
   moved(): void {
-    this.#keep(this.#shown.trim());
+    keep(this.#typed, this.#shown.trim());
     for (const { run, whole } of this.#ways) {
-      this.#keep(run.trim());
-      this.#keep(whole.trim());
+      keep(this.#typed, run.trim());
+      keep(this.#typed, whole.trim());
     }
+    for (const value of this.#others) {
+      keep(this.#byPage, value.trim());
+    }
+    for (const value of this.#byPage.keys()) {
+      if (this.#byPage.size <= MOST_WRITTEN_BY_PAGE) {
+        break;
+      }
+      this.#byPage.delete(value);
+    }
+    this.#others = [];
     this.#ways = this.#ways.map(({ whole }) => ({ run: "", whole }));
     this.#shown = "";
   }
@@ -304,21 +341,6 @@ export class TypedSecrets {
     this.#ways = unsure ? [...this.#ways, ...changed] : changed;
   }
 
-  #keep(secret: string): void {
-    const letters = secret.normalize("NFC").replaceAll(/\s+/gu, " ");
-    if (letters.length < LEAST) {
-      return;
-    }
-    for (const [way, kept] of this.#kept) {
-      const { words } = read(secret, way);
-      // Read as an address, %20%20 would be every space of the page.
-      const least = way === AS_WRITTEN ? 1 : LEAST_READ;
-      if (words.trim().length >= least && !kept.has(words)) {
-        kept.set(words, secretOf(words));
-      }
-    }
-  }
-
   // Where they are, in order, with those that touch together as one.
   #found(words: string, cut: boolean): Place[] {
     const places: Place[] = [];
@@ -334,12 +356,11 @@ export class TypedSecrets {
       pages.set(key, page);
       return page;
     };
-    for (const [way, kept] of this.#kept) {
-      for (const secret of kept.values()) {
-        places.push(
-          ...placesOf(secret, readAs(way), cut ? words.length : undefined)
-        );
-      }
+    const kept = [...this.#typed.values(), ...this.#byPage.values()].flat();
+    for (const { secret, way } of kept) {
+      places.push(
+        ...placesOf(secret, readAs(way), cut ? words.length : undefined)
+      );
     }
     const joined: Place[] = [];
     for (const place of places.toSorted((a, b) => a.from - b.from)) {

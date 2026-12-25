@@ -490,6 +490,19 @@ describe.skipIf(NOT_ASKED)("the agents' browser", { timeout: 60_000 }, () => {
     }
   );
 
+  it("hides one the page copies as it is typed, and none of its beginnings", async () => {
+    await open("/copy");
+    await take();
+    for (const letter of "contato7Zq") {
+      // oxlint-disable-next-line no-await-in-loop -- in the order they are typed
+      await write(letter);
+    }
+    await handBack();
+    const others = "o contrato do contador";
+    const page = await open(`/welcome?password=${others}, contato7Zq`);
+    expect(page.title).toBe(`Hi ${others}, ••••`);
+  });
+
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");
     await take();

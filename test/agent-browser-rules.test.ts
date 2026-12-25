@@ -316,6 +316,39 @@ describe("what a person typed into a password field", () => {
     expect(secrets.mask("7391, other987later123")).toBe("••••, ••••");
   });
 
+  it.each(["done", "moved"] as const)(
+    "is hidden as the page last wrote it elsewhere, once %s",
+    (left) => {
+      const secrets = new TypedSecrets();
+      for (const written of ["cont", "contato", "contato7Zq"]) {
+        secrets.others([written, " Cedar91 "]);
+      }
+      secrets[left]();
+      secrets.others([]);
+      secrets.done();
+      expect(secrets.mask("conta contato contato7Zq cedar91")).toBe(
+        "conta contato •••• ••••"
+      );
+    }
+  );
+
+  // A page writes as many as it wants.
+  it("is hidden however many the page writes after it", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("hunter2x");
+    secrets.moved();
+    secrets.typed("yz");
+    secrets.done();
+    for (let round = 0; round < 200; round += 1) {
+      secrets.others(["again1", `page-${round}-wrote`]);
+      secrets.done();
+    }
+    expect(
+      secrets.mask("hunter2xyz again1 page-199-wrote page-150-wrote")
+    ).toBe("•••• •••• •••• ••••");
+    expect(secrets.mask("page-9-wrote")).toBe("page-9-wrote");
+  });
+
   it("leaves the page readable when it is very short", () => {
     const secrets = new TypedSecrets();
     secrets.typed("a1");

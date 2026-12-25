@@ -211,6 +211,9 @@ const MOVED: Record<string, { status: number; to: string }> = {
 
 // Pages made of what comes in the address.
 const MADE: Record<string, (said: string) => string> = {
+  // Writes what is typed in a password field in another too, letter by letter.
+  "/copy": () =>
+    `<input type="password" autofocus oninput="document.querySelector('#other').value=this.value"><input type="password" id="other">`,
   // A form with that field, which says on the next page what was typed in it.
   "/field": (attributes) =>
     `<form><input ${attributes} autofocus></form><script>document.forms[0].onsubmit=(e)=>{e.preventDefault();location.href='/welcome?password='+encodeURIComponent(document.querySelector('input').value)}</script>`,
