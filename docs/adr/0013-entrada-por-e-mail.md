@@ -77,7 +77,7 @@ Quando o servidor de e-mail recusa ou não responde, fica sabendo quem está con
 | Convites por e-mail, por quem convida | 30 por hora, 100 por dia |
 | Códigos de entrada e convites que saem pelo servidor de e-mail | 3000 por hora |
 
-O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo sorteado, e o banco guarda o hash. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
+O navegador que já entrou guarda uma prova disso, que não abre nada e só o conta à parte. É um segredo que sai, por HMAC com a chave do servidor, da chave daquele aparelho, e o banco guarda o hash. Quem envia o mesmo código duas vezes recebe a mesma. A prova deixa de valer quando a pessoa é suspensa ou removida, quando ela desconecta aquele aparelho a partir de outro, quando o mesmo navegador entra de novo e recebe outra, e depois de um ano. Se o próprio navegador se desconecta, a prova fica: é ele quem vai pedir o próximo código, e sair não é motivo de desconfiança.
 
 Passado o limite de convites por e-mail, o convite é criado do mesmo jeito, e a tela pede a quem convidou que mande o link.
 

@@ -8,8 +8,9 @@ import { hashSecret } from "../people-rules";
 export const KNOWN_MS = 365 * 24 * 60 * 60_000;
 
 // After `key` let this browser in. The secret it held before counts no more. Asked
-// again with the same key and secret, nothing more is kept. The person is held, and then the key's row, so neither a removal nor a device being
-// disconnected right now leaves one behind.
+// again with the same key and secret, nothing more is kept. The person is held,
+// and then the key's row, so neither a removal nor a device being disconnected
+// right now leaves one behind.
 export async function rememberBrowser(
   c: PoolClient,
   p: { before: unknown; key: string; now: number; secret: string }
