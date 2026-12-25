@@ -76,7 +76,7 @@ export class Devtools {
     const id = this.#count;
     const { promise, reject, resolve } = deferred<Said>();
     const timer = setTimeout(() => {
-      reject(new RefusalError("closed"));
+      reject(new RefusalError("stuck"));
     }, withinMs);
     const stop = (): void => {
       reject(new RefusalError("turn"));

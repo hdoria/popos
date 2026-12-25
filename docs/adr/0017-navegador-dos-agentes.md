@@ -20,7 +20,7 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 
 - **Ao assumir**, o que o agente fazia para na hora, mesmo numa página travada, e o que esperava aprovação é cancelado. Até a pessoa clicar, digitar ou rolar, a página onde o agente mexeu continua sem enviar nada. Muitas páginas tentam de novo quando um envio falha, e quem assume para impedir uma compra não pode causá-la.
 - **Com a pessoa no controle**, o agente não lê nem age, e nada do que ela envia é retido.
-- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se a pessoa assumir de novo no meio, ele continua aberto e é dela.
+- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela.
 
 ## Como o servidor reconhece um envio
 
@@ -34,11 +34,15 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 | O mesmo, antes de o agente mexer na página | Passa |
 | Envio para site fora da lista, ou aviso que ninguém espera (_beacon_, `ping`) | Descartado |
 
-**O que espera é o próprio pedido, parado dentro do Chrome.** Com o sim, sai aquele, uma vez só, sem clicar de novo. Se a página desistiu dele, mudou ou passaram 10 minutos, não há o que enviar, e o agente precisa refazer. Enquanto algo espera, o agente só lê.
+**O que espera é o próprio pedido, parado dentro do Chrome.** Com o sim, o navegador solta aquele, uma vez só, sem clicar de novo. Se a página desistiu dele, mudou ou passaram 10 minutos, não há o que enviar, e o agente precisa refazer. Enquanto algo espera, o agente só lê.
 
 A pessoa vê o site, o método, os nomes dos campos e a tela. Os valores dos campos não saem do navegador.
 
-O que a página envia antes de o agente mexer nela é o que ela envia a qualquer visitante. Amazon e Booking, por exemplo, só abrem depois de uma verificação enviada por `POST`. Só páginas de site contam como novas: uma aba vazia aberta por um clique continua sendo obra desse clique. Uma janela que a página abriu e ainda alcança conta junto com ela, porque uma pode enviar pela outra. É assim que muitos pagamentos funcionam. Abrir um endereço novo fecha as outras abas do agente.
+No máximo dez esperam ao mesmo tempo. O que passar disso é descartado.
+
+O que a página envia antes de o agente mexer nela é o que ela envia a qualquer visitante. Amazon e Booking, por exemplo, só abrem depois de uma verificação enviada por `POST`. Um _worker_ ou um quadro de outro site não diz de que página veio, e por isso o envio dele nesse momento é descartado.
+
+Só páginas de site contam como novas: uma aba vazia aberta por um clique continua sendo obra desse clique. Uma janela que a página abriu e ainda alcança conta junto com ela, porque uma pode enviar pela outra. É assim que muitos pagamentos funcionam. Abrir um endereço novo fecha as outras abas do agente.
 
 Rolar a página não conta como mexer nela. Listas longas buscam mais itens por `POST` ao rolar, e uma página que quisesse abusar disso já poderia enviar ao abrir.
 
@@ -56,7 +60,7 @@ A pessoa digita direto na página. O que ela digita não vai para registro nem b
 Esconder só o campo de senha não basta. No protótipo, ela apareceu para o agente depois de “mostrar senha” e no título da página. Por isso são três proteções:
 
 1. A página é aberta de novo ao devolver.
-2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com as letras escritas como num endereço (`%21`). Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha.
+2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com outras maiúsculas, espaços e acentos ou com as letras escritas como num endereço (`%21`). Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha.
 3. O agente recebe texto, nunca a imagem.
 
 ## A imagem ao vivo
@@ -81,6 +85,7 @@ Este módulo não consegue garantir sozinho:
 - **Site que muda algo com um simples link.** `GET` passa, então um site que compra ou apaga assim não é percebido.
 - **Página que envia sozinha ao abrir.** Um link pode levar a uma página da lista que envia algo antes de o agente mexer nela.
 - **WebRTC.** O Chrome 156 não tem regra que o proíba. O UDP é cortado na partida e na rede do executor, mas uma página da lista poderia abrir uma conexão TCP por ele. Um site mal-intencionado já consegue o mesmo com um `GET`. A regra que o cortaria (`Connection-Allowlist`) impede também redirecionamentos.
+- **Envio repetido pelo Chrome.** Se o site derruba a conexão antes de responder, o próprio Chrome pode enviar de novo o mesmo pedido, como faz para qualquer pessoa. Ele não avisa a trava. Num teste, um sim virou três envios iguais. Evitar a cobrança dupla fica com o site.
 - **Página que insiste.** Se ela ainda tenta reenviar depois que a pessoa que assumiu já clicou em algo, o envio sai como se fosse da pessoa.
 - **Site que mostra a senha alterada**, por exemplo com uma letra em cada lugar, ou senha com menos de 4 caracteres.
 - **Senha corrigida no meio, num quadro de outro site.** O navegador não lê esse campo, então só esconde o que foi digitado em sequência.

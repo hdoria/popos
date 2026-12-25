@@ -12,6 +12,7 @@ const { elements, text } = PAGE_LIMITS;
 // Cut further once what a person typed is hidden: cut before, half of it could
 // be left in sight.
 const LONGEST = 1000;
+const LONGEST_URL = 4000;
 
 // What can be clicked or filled, numbered, and the text a person reads, inside
 // shadow roots too. What a password field holds never leaves it.
@@ -60,7 +61,7 @@ export const LOOK = `(() => {
     }
   }
   if (document.body) read(document.body)
-  return { url: location.href, title: document.title.slice(0, ${LONGEST}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim() }
+  return { url: location.href.slice(0, ${LONGEST_URL}), title: document.title.slice(0, ${LONGEST}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim() }
 })()`;
 
 // Where to click an element of the last look, brought into view first. With
@@ -102,7 +103,7 @@ export const FOCUSED = `(() => {
   if (!el || !('value' in el)) return { secret: !(el && el.isContentEditable), value: '' }
   const says = [el.autocomplete, el.name, el.id].join(' ')
   const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)
-  return { secret, value: secret ? String(el.value) : '' }
+  return { secret, value: secret ? String(el.value).slice(0, ${LONGEST}) : '' }
 })()`;
 
 export const SIZE = "({ width: innerWidth, height: innerHeight })";

@@ -85,7 +85,7 @@ const PAGES: Record<string, string> = {
   "/draft":
     '<input autofocus><a href="/draft-next">Next</a><script>onpageshow=()=>document.querySelector("input").focus()</script>',
   "/draft-next":
-    "<h1>Next</h1><script>if(sessionStorage.getItem('seen')){history.go(-2);history.go(-1)}sessionStorage.setItem('seen','1')</script>",
+    "<h1>Next</h1><script>if(sessionStorage.getItem('seen')){history.go(-3)}sessionStorage.setItem('seen','1')</script>",
   "/dialog": `<button onclick="document.title=String(confirm('Buy it?'))">Next</button>`,
   "/fetch": button(SEND),
   "/fields":
@@ -127,6 +127,10 @@ const PAGES: Record<string, string> = {
   // A payment that waits in a window of its own.
   "/pay": `<form method="post" action="/buy"></form>${button("const f=document.forms[0];f.target='pay'+Math.random();window.open('/wait',f.target);setTimeout(()=>f.submit(),700)")}`,
   "/ping": '<a href="/" ping="/buy">Next</a>',
+  // Leaves something to be done in the window it opened, and goes on.
+  "/plants": button(
+    "const w=window.open('/wait','plants'+Math.random());setTimeout(()=>{w.eval('setTimeout(()=>fetch(\\'/buy\\',{method:\\'POST\\'}).catch(()=>{}),1200)');location.href='/'},700)"
+  ),
   "/popup": button(
     "const w=window.open('');w.document.write('<form method=post action=/buy></form>');w.document.forms[0].submit()"
   ),
@@ -188,7 +192,7 @@ const MOVED: Record<string, { status: number; to: string }> = {
 const MADE: Record<string, (said: string) => string> = {
   // Says the password in every place the agent is told of.
   "/spill": (password) =>
-    `<button role="${password}" onclick="fetch('http://${password}.localhost:PORT/buy',{method:'POST',mode:'no-cors'}).catch(()=>{});fetch('/buy/${password}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({'${password}':1})}).catch(()=>{})">Send</button><a href="http://${password}.localhost:PORT/">Leave</a>`,
+    `<button role="${password}" onclick="fetch('http://${password}.localhost:PORT/buy',{method:'POST',mode:'no-cors'}).catch(()=>{});fetch('/buy/${password}',{method:'${password}',headers:{'content-type':'application/json'},body:JSON.stringify({'${password}':1})}).catch(()=>{})">Send</button><a href="http://${password}.localhost:PORT/">Leave</a>`,
   // From here a person goes to a page nobody opened for the agent.
   "/to": (page) => `<a href="${page}">There</a>`,
   "/welcome": (password) =>

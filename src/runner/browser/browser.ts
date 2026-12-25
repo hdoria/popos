@@ -25,13 +25,17 @@ import { onSites } from "./writes.ts";
 // The first answer of a Chrome just started on a busy machine is the slow one.
 const START_MS = 90_000;
 const SETTLE_MS = 10_000;
+const ANSWER_MS = 25_000;
 const LEAVE_MS = 5000;
+const LOOK_MS = 10_000;
 const CLOSE_MS = 15_000;
 // A page that is busy with itself doesn't keep a person waiting.
 const FOCUS_MS = 1000;
 const STEP_MS = 100;
 const PAUSE_MS = 300;
 const MOST_ROLE = 30;
+// Of what a box says, what is kept until what a person typed is hidden in it.
+const MOST_HEARD = 1000;
 const MOST_SAID = 200;
 const BLANK = "about:blank";
 
@@ -99,8 +103,39 @@ const addressOf = (url: string): URL => {
   throw new RefusalError("address");
 };
 
+const isTurn = (error: unknown): boolean =>
+  error instanceof RefusalError && error.code === "turn";
+
+async function isStuck(work: Promise<unknown>): Promise<boolean> {
+  try {
+    await work;
+    return false;
+  } catch (error) {
+    if (isTurn(error)) {
+      throw error;
+    }
+    return error instanceof RefusalError && error.code === "stuck";
+  }
+}
+
+// A site that doesn't answer is given up on, and nothing of it comes later.
+async function answered(
+  tab: Tab,
+  url: string
+): Promise<Record<string, unknown>> {
+  try {
+    return await tab.call("Page.navigate", { url }, ANSWER_MS);
+  } catch (error) {
+    if (isTurn(error)) {
+      throw error;
+    }
+    await tab.call("Page.stopLoading", {}, LEAVE_MS);
+    throw new RefusalError("failed");
+  }
+}
+
 async function go(tab: Tab, url: string): Promise<void> {
-  const { errorText } = await tab.call("Page.navigate", { url });
+  const { errorText } = await answered(tab, url);
   // Cancelled is what an address outside the sites looks like: told as `away`.
   if (errorText !== undefined && !text(errorText).includes("ERR_ABORTED")) {
     throw new RefusalError("failed");
@@ -119,12 +154,9 @@ async function back(tab: Tab): Promise<void> {
   }
 }
 
-const isTurn = (error: unknown): boolean =>
-  error instanceof RefusalError && error.code === "turn";
-
 async function read(tab: Tab): Promise<Record<string, unknown>> {
   try {
-    return record(await tab.run(LOOK));
+    return record(await tab.run(LOOK, LOOK_MS));
   } catch (error) {
     if (isTurn(error)) {
       throw error;
@@ -223,16 +255,24 @@ export class Browser {
   async decide(
     turn: number,
     ids: readonly string[]
-  ): Promise<{ sent: string[]; view: View }> {
+  ): Promise<{ sent: string[]; view?: View }> {
     return await this.#inTurn(turn, false, async (over) => {
       this.#gate.forget();
       const sent = await this.#gate.send(ids);
-      await this.#gate.refuse();
-      if (sent.length === 0) {
-        await this.#leaveEmpty(over);
+      try {
+        await this.#gate.refuse();
+        if (sent.length === 0) {
+          await this.#leaveEmpty(over);
+        }
+        await this.#settle(over, SETTLE_MS);
+        return { sent, view: await this.#view(over) };
+      } catch (error) {
+        // It went, whatever came after: untold, the agent would send it again.
+        if (sent.length > 0) {
+          return { sent };
+        }
+        throw error;
       }
-      await this.#settle(over, SETTLE_MS);
-      return { sent, view: await this.#view(over) };
     });
   }
 
@@ -259,23 +299,26 @@ export class Browser {
   }
 
   // Back to the agent, on the same address opened again: what the person typed,
-  // and what the page did with it, doesn't stay behind.
+  // and what the page did with it, doesn't stay behind. When the address doesn't
+  // open, the page is empty.
   async handBack(turn: number): Promise<View> {
     const over = this.#change(turn, false);
     return await this.#next(async () => {
       try {
         await this.#settle(over, LEAVE_MS);
         await this.#reopen(over);
-        await this.#settle(over, SETTLE_MS);
-        return await this.#view(over);
       } catch (error) {
         // Halfway, the page a person used could be left for the agent to read.
         // Taken again meanwhile, it is still a person's.
-        if (!over.aborted) {
+        if (over.aborted) {
+          this.#screen.show();
+        } else {
           await this.close();
         }
         throw error;
       }
+      await this.#settle(over, SETTLE_MS);
+      return await this.#view(over);
     });
   }
 
@@ -414,7 +457,7 @@ export class Browser {
   // Nothing is confirmed for anyone: a question is answered no.
   async #dialog(said: Record<string, unknown>, session: string): Promise<void> {
     const kind = text(said.type);
-    this.#said = text(said.message);
+    this.#said = text(said.message).slice(0, MOST_HEARD);
     try {
       await this.#chrome.call(
         "Page.handleJavaScriptDialog",
@@ -485,16 +528,19 @@ export class Browser {
   }
 
   async #step(over: AbortSignal, step: Step): Promise<void> {
-    const tab = await this.#tab(over);
     if (step.do === "open") {
       const address = addressOf(step.url);
       if (!onSites(address.href, this.#sites)) {
         throw new RefusalError("site");
       }
       // Nothing of where it was stays behind.
-      await this.#closeOthers(tab);
-      await go(tab, address.href);
-    } else if (step.do === "back") {
+      const fresh = await this.#answering(over);
+      await this.#closeOthers(fresh);
+      await go(fresh, address.href);
+      return;
+    }
+    const tab = await this.#tab(over);
+    if (step.do === "back") {
       await back(tab);
     } else if (step.do === "scroll") {
       await scroll(tab, { x: 0.5, y: 0.5 }, step.down);
@@ -600,7 +646,7 @@ export class Browser {
     this.#gate.toAgent();
     this.#gate.forget();
     this.#said = "";
-    const tab = await this.#tab(over);
+    const tab = await this.#answering(over);
     const url = await tab.address();
     await tab.call("Page.navigate", { url: BLANK });
     const until = Date.now() + LEAVE_MS;
@@ -617,10 +663,27 @@ export class Browser {
     await forgetHistory(tab);
     this.#screen.show();
     if (onSites(url, this.#sites)) {
-      await tab.call("Page.navigate", { url });
+      try {
+        await go(tab, url);
+      } catch (error) {
+        if (isTurn(error)) {
+          throw error;
+        }
+      }
     } else if (url !== BLANK) {
       this.#gate.leftAt(url);
     }
+  }
+
+  // The page in use, ended when it is busy with itself and would take nothing
+  // more. Its tab stays, and opens the next address.
+  async #answering(over: AbortSignal): Promise<Tab> {
+    const tab = await this.#tab(over);
+    if (await isStuck(tab.run("0", LEAVE_MS))) {
+      // Nobody is left there to answer this one either.
+      await isStuck(tab.call("Page.crash", {}, FOCUS_MS));
+    }
+    return tab;
   }
 
   // Closing, a page may open another.
@@ -729,8 +792,9 @@ export class Browser {
         };
       }),
       held: this.#gate.held.map((held) => ({
-        ...held,
         fields: held.fields.map((field) => mask(field, PAGE_LIMITS.label)),
+        id: held.id,
+        method: mask(held.method, MOST_ROLE),
         url: mask(held.url, PAGE_LIMITS.url),
       })),
       password: page.password === true,

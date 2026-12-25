@@ -3,7 +3,7 @@ export type RefusalCode =
   | "address"
   // It asks for the other one in control: the agent or the person.
   | "control"
-  // Chrome ended, or stopped answering.
+  // Chrome ended.
   | "closed"
   | "failed"
   // The element is no longer on the page.
@@ -13,6 +13,8 @@ export type RefusalCode =
   | "option"
   // The address is not on the list of sites.
   | "site"
+  // The page doesn't answer. Another address can still be opened.
+  | "stuck"
   // Control changed hands since this was asked.
   | "turn"
   // Something the page would send waits for a person's answer.

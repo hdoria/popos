@@ -4,8 +4,10 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { Browser } from "../src/runner/browser/browser.ts";
 import { Devtools } from "../src/runner/browser/devtools.ts";
 import { TypedSecrets } from "../src/runner/browser/typed-secrets.ts";
+import { record, text } from "../src/runner/browser/values.ts";
 import { WriteGate } from "../src/runner/browser/write-gate.ts";
 import {
   describeWrite,
@@ -171,6 +173,32 @@ describe("what a person typed into a password field", () => {
     expect(secrets.mask(`<${shown}>`)).toBe("<••••>");
   });
 
+  it.each([
+    { password: "Coração 9", shown: "Cora%E7%E3o+9" },
+    { password: "Coração 9", shown: "Coração 9".normalize("NFD") },
+    { password: "Coração 9", shown: "cora%C3%A7%C3%A3o%209" },
+    { password: "100%25 sure", shown: "100%2525%20sure" },
+    { password: "a😀bc", shown: "A%F0%9F%98%80BC" },
+  ])("hides $password shown as $shown", ({ password, shown }) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(password);
+    secrets.done();
+    expect(secrets.mask(`é ${shown}é`)).toBe("é ••••é");
+  });
+
+  it("hides words of any size, whatever they are, and at once", () => {
+    const secrets = new TypedSecrets();
+    for (const words of ["Bo".repeat(5000), "a + + + b", "%25".repeat(2000)]) {
+      secrets.typed(words);
+      secrets.done();
+    }
+    const began = Date.now();
+    expect(secrets.mask(`<${"Bo".repeat(5000)}>`)).toBe("<••••>");
+    expect(secrets.mask(`a${"+".repeat(8000)}`)).toBe(`a${"+".repeat(8000)}`);
+    secrets.mask("%25".repeat(3000));
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
+
   it("is hidden whole when it was typed in parts", () => {
     const secrets = new TypedSecrets();
     secrets.typed("first");
@@ -264,7 +292,7 @@ describe("the line to Chrome", () => {
     await expect(
       chrome.call("Page.enable", {}, { withinMs: 20 })
     ).rejects.toMatchObject({
-      code: "closed",
+      code: "stuck",
     });
   });
 
@@ -288,39 +316,142 @@ describe("the line to Chrome", () => {
   );
 });
 
-describe("a request of the page before", () => {
+interface Command {
+  method: string;
+  params: Record<string, unknown>;
+}
+
+// A Chrome of the test's own, that says yes to all but what it is told not to.
+const chromeThat = (
+  answers: (command: Command) => Record<string, unknown>
+): {
+  asked: Command[];
+  from: PassThrough;
+  say: (method: string, params: Record<string, unknown>) => void;
+  to: PassThrough;
+} => {
+  const to = new PassThrough();
+  const from = new PassThrough();
+  const asked: Command[] = [];
+  to.on("data", (chunk: Buffer) => {
+    for (const words of String(chunk).split("\0").filter(Boolean)) {
+      const { id, method, params } = record(JSON.parse(words));
+      const command = { method: text(method), params: record(params) };
+      asked.push(command);
+      from.write(`${JSON.stringify({ id, ...answers(command) })}\0`);
+    }
+  });
+  const say = (method: string, params: Record<string, unknown>): void => {
+    from.write(`${JSON.stringify({ method, params, sessionId: "S" })}\0`);
+  };
+  return { asked, from, say, to };
+};
+
+const buy = (requestId: string) => ({
+  frameId: "page",
+  networkId: requestId,
+  request: { headers: {}, method: "POST", url: "https://shop.com/buy" },
+  requestId,
+  resourceType: "Fetch",
+});
+
+const gateOf = async (): Promise<{
+  answered: (id: string) => string | undefined;
+  gate: WriteGate;
+  say: (method: string, params: Record<string, unknown>) => void;
+}> => {
+  const { asked, from, say, to } = chromeThat(() => ({ result: {} }));
+  const gate = new WriteGate(new Devtools(to, from), ["shop.com"]);
+  await gate.start();
+  gate.pageAdded("page", "");
+  gate.touched("page");
+  const answered = (id: string): string | undefined =>
+    asked.find(({ params }) => params.requestId === id)?.method;
+  return { answered, gate, say };
+};
+
+describe("what waits for a person", () => {
   it.each([
     { answer: "Fetch.failRequest", document: "before" },
     { answer: "Fetch.failRequest", document: undefined },
     { answer: "Fetch.continueRequest", document: "now" },
-  ])("of $document, coming late: $answer", async ({ answer, document }) => {
-    const { chrome, from, to } = line();
-    const said = (method: string, params: Record<string, unknown>): void => {
-      from.write(`${JSON.stringify({ method, params })}\0`);
-    };
-    const gate = new WriteGate(chrome, ["shop.com"]);
-    const starting = gate.start();
-    from.write('{"id":1,"result":{}}\0');
-    await starting;
-    gate.pageAdded("page", "");
-    gate.touched("page");
-    said("Network.requestWillBeSent", { loaderId: "before", requestId: "0" });
-    if (document !== undefined) {
-      said("Network.requestWillBeSent", { loaderId: document, requestId: "1" });
+  ])(
+    "isn't of $document, come late to another page: $answer",
+    async ({ answer, document }) => {
+      const { answered, gate, say } = await gateOf();
+      const sent = "Network.requestWillBeSent";
+      say(sent, { loaderId: "before", requestId: "first" });
+      if (document !== undefined) {
+        say(sent, { loaderId: document, requestId: "late" });
+      }
+      // Until the line gave it all.
+      await setImmediate();
+      await gate.pageOpened("page", "now", "https://shop.com/next");
+      say("Fetch.requestPaused", buy("late"));
+      await vi.waitFor(() => {
+        expect(answered("late")).toBe(answer);
+      });
     }
-    // Until the line gave it all.
-    await setImmediate();
-    await gate.pageOpened("page", "now", "https://shop.com/next");
-    to.read();
-    said("Fetch.requestPaused", {
-      frameId: "page",
-      networkId: "1",
-      request: { headers: {}, method: "POST", url: "https://shop.com/buy" },
-      requestId: "paused",
-      resourceType: "Fetch",
-    });
-    await vi.waitFor(() => {
-      expect(String(to.read())).toContain(answer);
-    });
+  );
+
+  it("is ten at most, and for ten minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { answered, gate, say } = await gateOf();
+      for (let n = 0; n < 11; n += 1) {
+        say("Fetch.requestPaused", buy(`r${n}`));
+      }
+      await setImmediate();
+      expect(gate.held).toHaveLength(10);
+      expect(answered("r9")).toBeUndefined();
+      expect(answered("r10")).toBe("Fetch.failRequest");
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
+      expect(gate.held).toHaveLength(10);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(gate.held).toStrictEqual([]);
+      expect(answered("r9")).toBe("Fetch.failRequest");
+    } finally {
+      vi.useRealTimers();
+    }
   });
+});
+
+describe("a browser given back halfway", () => {
+  it("shows nothing more and closes, and never keeps a download", async () => {
+    const results: Record<string, Record<string, unknown>> = {
+      "Page.captureScreenshot": { data: "AAAA" },
+      "Runtime.evaluate": { result: { value: "complete" } },
+      "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+    };
+    const { asked, from, say, to } = chromeThat(({ method }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      } else if (method === "Browser.close") {
+        from.end();
+      }
+      return method === "Page.resetNavigationHistory"
+        ? { error: {} }
+        : { result: results[method] ?? {} };
+    });
+    const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+    const was = (wanted: string): Command | undefined =>
+      asked.find(({ method }) => method === wanted);
+    expect(was("Browser.setDownloadBehavior")?.params).toStrictEqual({
+      behavior: "deny",
+    });
+    await browser.take(1);
+    await expect(browser.picture(0, 1000)).resolves.toBeDefined();
+    const giving = Promise.allSettled([browser.handBack(2)]);
+    await vi.waitFor(() => {
+      expect(was("Page.resetNavigationHistory")).toBeDefined();
+    }, 5000);
+    await expect(browser.picture(0, 500)).resolves.toBeUndefined();
+    await expect(giving).resolves.toMatchObject([
+      { reason: { code: "failed" }, status: "rejected" },
+    ]);
+    expect(was("Browser.close")).toBeDefined();
+  }, 30_000);
 });

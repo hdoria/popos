@@ -9,6 +9,7 @@ const REPORTS = new Set(["CSPViolationReport", "Ping"]);
 const MOST_FIELDS = 20;
 // Shorter once what a person typed is hidden in it.
 const MOST_NAME = 1000;
+const MOST_URL = 4000;
 
 export const isRead = (method: string): boolean => READS.has(method);
 
@@ -97,12 +98,12 @@ export function describeWrite(request: Record<string, unknown>): Write {
       .filter((name) => name !== "")
       .slice(0, MOST_FIELDS)
       .map((name) => name.slice(0, MOST_NAME)),
-    method: text(request.method),
-    url: `${url.origin}${url.pathname}`,
+    method: text(request.method).slice(0, MOST_NAME),
+    url: `${url.origin}${url.pathname}`.slice(0, MOST_URL),
   };
 }
 
-interface Header {
+export interface Header {
   name: string;
   value: string;
 }

@@ -15,7 +15,7 @@ import {
   NO_SOCKETS,
   verdictOn,
 } from "./writes.ts";
-import type { Write } from "./writes.ts";
+import type { Header, Write } from "./writes.ts";
 
 // How long a request waits. A page's own patience usually ends before this.
 const HOLD_MS = 10 * 60_000;
@@ -29,6 +29,8 @@ const MOST_HOSTS = 20;
 // page of any size.
 const MOST_OPENING = 32 * 1024 * 1024;
 const PIECE = 1024 * 1024;
+// Chrome asks for the name of a number it doesn't know, such as 520.
+const NAMELESS = "Unknown";
 
 export interface HeldWrite extends Write {
   id: string;
@@ -379,24 +381,28 @@ export class WriteGate {
         requestId,
         responseCode: status,
         responseHeaders: [...headers, NO_SOCKETS],
+        responsePhrase: text(said.responseStatusText) || NAMELESS,
       });
       return;
     }
-    await this.#reopen(requestId, status, headers);
+    await this.#reopen(requestId, headers, {
+      responseCode: status,
+      responsePhrase: text(said.responseStatusText) || NAMELESS,
+    });
   }
 
   // Chrome only minds a header added to a page when the page is answered anew.
   async #reopen(
     requestId: string,
-    responseCode: number,
-    headers: { name: string; value: string }[]
+    headers: readonly Header[],
+    status: { responseCode: number; responsePhrase: string }
   ): Promise<void> {
     try {
       const body = await this.#bodyOf(requestId);
       await this.#chrome.call("Fetch.fulfillRequest", {
         body: body.toString("base64"),
+        ...status,
         requestId,
-        responseCode,
         responseHeaders: [
           ...headers.filter(
             ({ name }) => !/^content-(?:encoding|length)$/iu.test(name)

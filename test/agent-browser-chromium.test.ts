@@ -108,6 +108,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     { arrives: "POST /buy", held: ["POST /buy"], page: "/worker" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/shared" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/pay" },
+    { arrives: "POST /buy", held: ["POST /buy"], page: "/plants" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/blank" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/popup" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/popup-fetch" },
@@ -160,6 +161,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     "/socket-opens",
     "/odd?status=300",
     "/odd?status=302",
+    "/odd?status=520",
     "/odd?type=*/*",
     "/odd?type=unknown/unknown",
     "/odd?type=foo",
@@ -225,6 +227,31 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     expect(site.arrived).toStrictEqual([]);
   });
 
+  it("begins again on an address the agent opens", async () => {
+    // Leaves a window that could still send for the page the agent clicked.
+    await clickIt(await open("/pay"));
+    await wait(1200);
+    await opened.browser.decide(turn, []);
+    const checked = await open("/checks");
+    expect(checked).toMatchObject({ held: [], text: "The page" });
+  });
+
+  it("shows a page whose number Chrome doesn't know", async () => {
+    const page = "/odd?status=520&type=text/html";
+    const view = await open(page);
+    expect(view.url).toBe(site.url(page));
+  });
+
+  it("tells what was sent though a person took it right after", async () => {
+    const { held } = await clickIt(await open("/fetch"));
+    const deciding = opened.browser.decide(turn, [held[0]!.id]);
+    await vi.waitFor(() => {
+      expect(site.arrived).toStrictEqual(["POST /buy"]);
+    }, SOON);
+    await take();
+    await expect(deciding).resolves.toStrictEqual({ sent: [held[0]!.id] });
+  });
+
   it("lets go of the very request a person said yes to, once", async () => {
     const view = await clickIt(await open("/json"));
     expect(view.held).toMatchObject([
@@ -236,7 +263,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     const [held] = view.held;
     const { sent, view: after } = await opened.browser.decide(turn, [held!.id]);
     expect(sent).toStrictEqual([held!.id]);
-    expect(after.title).toBe("sent");
+    expect(after?.title).toBe("sent");
     expect(site.arrived).toStrictEqual(["POST /buy"]);
     // Said again, there is nothing left to send.
     const again = await opened.browser.decide(turn, [held!.id]);
@@ -262,12 +289,12 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     // The person who decides sees it too.
     await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
     const { view: kept } = await opened.browser.decide(turn, []);
-    expect(kept.url).toBe(site.url("/fields"));
-    expect(kept.elements).toStrictEqual(view.elements);
-    expect(kept.held).toStrictEqual([]);
-    const yes = await clickIt(kept);
+    expect(kept?.url).toBe(site.url("/fields"));
+    expect(kept?.elements).toStrictEqual(view.elements);
+    expect(kept?.held).toStrictEqual([]);
+    const yes = await clickIt(kept!);
     const { view: sent } = await opened.browser.decide(turn, [yes.held[0]!.id]);
-    expect(sent.url).toBe(site.url("/buy?track=1"));
+    expect(sent?.url).toBe(site.url("/buy?track=1"));
     expect(site.arrived).toStrictEqual(["POST /buy"]);
   });
 
@@ -376,7 +403,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
       ]);
     }, SOON);
     const { view: refused } = await opened.browser.decide(turn, []);
-    const link = refused.elements.find(({ role }) => role === "link");
+    const link = refused!.elements.find(({ role }) => role === "link");
     const leaving = await act({ do: "click", ref: link!.ref });
     expect(sending.dropped).toStrictEqual(["••••.localhost"]);
     expect(leaving.away).toBe("••••.localhost");
@@ -399,6 +426,40 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
       expect(JSON.stringify(seen)).not.toContain("person-draft");
     }
   });
+
+  it("still shows the page when a person takes it back at once", async () => {
+    await open("/");
+    for (const after of [500, 650, 800]) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await take();
+      const giving = codeOf(handBack());
+      await wait(after);
+      await take();
+      await giving;
+      await expect(opened.browser.picture(0, 5000)).resolves.toBeDefined();
+      await handBack();
+      // oxlint-enable no-await-in-loop
+    }
+  });
+
+  it("goes on after a page that is busy with itself", async () => {
+    const page = await open("/loop");
+    await expect(clickIt(page)).rejects.toMatchObject({ code: "stuck" });
+    const home = await open("/");
+    expect(home.title).toBe("Home");
+    const clicking = codeOf(clickIt(await open("/loop")));
+    await wait(1000);
+    await take();
+    await expect(clicking).resolves.toBe("turn");
+    const back = await handBack();
+    expect(back.url).toBe(site.url("/loop"));
+  }, 120_000);
+
+  it("gives up on a site that doesn't answer, and stays open", async () => {
+    await expect(open("/never")).rejects.toMatchObject({ code: "failed" });
+    const home = await open("/");
+    expect(home.title).toBe("Home");
+  }, 120_000);
 
   it("does nothing more to the page once it changed hands", async () => {
     await open("/keys");
@@ -611,7 +672,11 @@ describe.skipIf(NO_CHROMIUM)("a session of the agents' browser", () => {
       do: "open",
       url: site.url("/frame"),
     });
-    expect(view.text).toContain("The frame came");
+    expect(view.url).toBe(site.url("/frame"));
+    await vi.waitFor(async () => {
+      const { text } = await browser.act(0, { do: "look" });
+      expect(text).toContain("The frame came");
+    }, SOON);
     proc.kill("SIGKILL");
     await browser.closed;
     await expect(browser.act(0, { do: "look" })).rejects.toMatchObject({
