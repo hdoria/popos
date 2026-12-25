@@ -362,7 +362,7 @@ describe("agents in a file", () => {
     });
     await show(<AgentHead agent={{ ...desk, testing: true }} edits={{}} />);
     expect(
-      [...document.querySelectorAll(".agent-hero__body > .btn")].map((b) =>
+      [...document.querySelectorAll(".agent-hero__actions > .btn")].map((b) =>
         b.textContent?.trim()
       )
     ).toStrictEqual([L("ui.agentTest.release"), L("ui.agentCard.message")]);
