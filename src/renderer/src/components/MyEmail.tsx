@@ -1,7 +1,7 @@
 // The address I sign in with (docs/adr/0013), on a server that sends email: set
 // or changed here, it counts once the code sent to it is typed on this same
 // page. And the notice on my other devices when it changed.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L, locale } from "../../../shared/lang";
@@ -20,6 +20,43 @@ const mark = (mine: Pick<MyEmail, "confirmedAt">): string =>
   String(mine.confirmedAt ?? 0);
 const remember = (personId: string, seen: string): void => {
   localStorage.setItem(seenKey(personId), seen);
+};
+const seenHere = (personId: string): string | null =>
+  localStorage.getItem(seenKey(personId));
+
+// The address asked for in this browser, and until when a code typed here for it
+// may have counted: 0 while none was. The network can lose the answer to one
+// that did, and then only this tells the change was made here. Every tab of this
+// browser reads it.
+const askedKey = (personId: string): string => `${seenKey(personId)}.asked`;
+const askedHere = (
+  personId: string
+): { email: string | undefined; until: number } => {
+  const kept = localStorage.getItem(askedKey(personId)) ?? "";
+  const [until, email] = kept.split(" ");
+  return { email, until: Number(until) };
+};
+const keepAsked = (personId: string, email: string, until: number): void => {
+  try {
+    localStorage.setItem(askedKey(personId), `${until} ${email}`);
+  } catch {
+    // A full storage only costs a notice too many.
+  }
+};
+const forgetAsked = (personId: string): void => {
+  localStorage.removeItem(askedKey(personId));
+};
+// The form may show an address asked for with this device's key somewhere else: a
+// code typed here says nothing of that one.
+const codeMayCount = (personId: string, email: string, until: number): void => {
+  if (askedHere(personId).email === email) {
+    keepAsked(personId, email, until);
+  }
+};
+// Both times are the server's.
+const madeHere = (personId: string, mine: MyEmail): boolean => {
+  const { email, until } = askedHere(personId);
+  return email === mine.email && (mine.confirmedAt ?? 0) < until;
 };
 
 const askMine = async (): Promise<MyEmail> => await call("myEmail");
@@ -240,6 +277,14 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         const minutes = minutesTo(asked.retryAt);
         setError(L("shared.signIn.limited", { minutes }));
       } else {
+        // Typed in its field, not sent again from a form that may show another's,
+        // and not over a code for the same one that may have counted.
+        if (
+          pending === undefined &&
+          askedHere(personId).email !== asked.email
+        ) {
+          keepAsked(personId, asked.email, 0);
+        }
         // Read again, not kept from the answer: by now the message may have been
         // refused. Until it comes, the code left is still the one known here.
         const now = await askMine();
@@ -252,13 +297,20 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   };
   const confirm = async (code: string): Promise<void> => {
     await during(async () => {
+      const { email: to = "", expiresAt = 0 } = pending ?? {};
+      codeMayCount(personId, to, expiresAt);
       const done = await call("confirmMyEmail", { code });
       if (done.status === "done") {
         const { confirmedAt, email } = done;
         remember(personId, mark(done));
+        forgetAsked(personId);
         keep({ ...confirmed, confirmedAt, email });
         toast(L("ui.myEmail.done", { email }));
         return;
+      }
+      // Over may be the word for a code that counted, its answer lost.
+      if (done.status !== "gone") {
+        codeMayCount(personId, to, 0);
       }
       setError(wrongWords(done));
       if (done.status !== "wrong" || done.left === 0) {
@@ -322,25 +374,51 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   );
 }
 
+// My address as the server had it, and what was known here when it was asked.
+interface Read {
+  mine: MyEmail;
+  rev: number;
+  seen: string | null;
+}
+
+// Whether what was read is a change made somewhere else, for a browser whose
+// mark by now is `seen`.
+function changedElsewhere(found: Read, seen: string | null): boolean {
+  const at = found.mine.confirmedAt ?? 0;
+  // A device that never looked was told nothing: what counts is whether the
+  // address changed after it signed in.
+  if (seen === null) {
+    return at > (found.mine.signedInAt ?? 0);
+  }
+  // Any other one counts, an older one too: a backup brings it back. But a read
+  // that left before the mark changed may have the address from before it.
+  return found.seen === seen ? mark(found.mine) !== seen : at > Number(seen);
+}
+
 // Over every page, until it is answered: my address changed somewhere else.
 export function MyEmailNotice(): ReactNode {
   const personId = useStore((s) => s.you);
   const rev = useStore((s) => s.myEmailRev);
-  const { found: mine } = useReadAgain(askMine, rev);
+  const read = useCallback(async (): Promise<Read> => {
+    const seen = seenHere(personId);
+    return { mine: await askMine(), rev, seen };
+  }, [personId, rev]);
+  const { found } = useReadAgain(read, rev);
   const [answered, setAnswered] = useState("");
-  if (!mine || personId === "") {
+  if (!found || personId === "") {
     return null;
   }
+  const { mine } = found;
   const now = mark(mine);
-  const seen = localStorage.getItem(seenKey(personId));
-  // A device that never looked was told nothing: what counts is whether the
-  // address changed after it signed in.
-  const news =
-    seen === null
-      ? (mine.confirmedAt ?? 0) > (mine.signedInAt ?? 0)
-      : seen !== now;
-  if (seen === null && !news) {
+  const seen = seenHere(personId);
+  const elsewhere = changedElsewhere(found, seen);
+  const news = elsewhere && !madeHere(personId, mine);
+  if (!news && (elsewhere || seen === null)) {
     remember(personId, now);
+  }
+  // Only once the mark is there, for a tab that draws between the two.
+  if (elsewhere && !news) {
+    forgetAsked(personId);
   }
   if (mine.email === undefined || !news || answered === now) {
     return null;
@@ -352,7 +430,12 @@ export function MyEmailNotice(): ReactNode {
   return (
     <aside className="email-banner" role="alert">
       <div>
-        <strong>{L("ui.myEmail.changed", { email: mine.email })}</strong>
+        <strong>
+          {/* Read before the last news, it may be one that no longer counts. */}
+          {found.rev === rev
+            ? L("ui.myEmail.changed", { email: mine.email })
+            : L("ui.myEmail.changedUnread")}
+        </strong>
         <div>{L("ui.myEmail.changedHelp")}</div>
       </div>
       <button

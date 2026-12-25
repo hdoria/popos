@@ -57,6 +57,8 @@ const run = (script: string): Call => ["run_code", { script }];
 const TASK: Call = ["create_task", { title: "Call the shop" }];
 const open = (url: string): Call => ["web_read", { url }];
 
+const FILE = { format: "docx", message: "Here it is", name: "Prices" };
+
 const roundWith = (calls: Call[], room = 12, web = false): Round | undefined =>
   roundOf(
     calls.map(([name, args]) => ({
@@ -334,9 +336,46 @@ describe("the calls of one answer", () => {
       expect(became(round)).toStrictEqual(calls.map(() => "not_available"));
       expect(madeIn(round)).toStrictEqual([]);
     }
-    // What goes alone and makes no sense is left to what reads it.
-    expect(roundWith([["service_propose", {}]])).toBeUndefined();
-    expect(roundWith([[FILE_TOOL, "{not json"]])).toBeUndefined();
+  });
+
+  it("tell an action or a file that can't be read why, and leave a file that can to what makes it", () => {
+    const issue = { arguments: "{}", tool: "close_issue" };
+    for (const call of [
+      ["service_propose", {}],
+      ["service_propose", issue],
+      ["service_propose", { arguments: "{}", service: "Tracker" }],
+      ["service_propose", "{not json"],
+      ["service_propose", "[]"],
+      [FILE_TOOL, "{not json"],
+      [FILE_TOOL, { ...FILE, format: "exe" }],
+    ] satisfies Call[]) {
+      const round = asked([call]);
+      expect(became(round)).toStrictEqual(["not_available"]);
+      expect(madeIn(round)).toStrictEqual([]);
+      // Nothing of the call comes back in what the model is told.
+      expect(round.lookups[0]?.output).toBe(
+        asked([["wiki_search", "{not json"]]).lookups[0]?.output
+      );
+    }
+    expect(roundWith([[FILE_TOOL, FILE]])).toBeUndefined();
+  });
+
+  it("leave an action or a file that isn't offered to what reads it", () => {
+    for (const [name, args] of [PROPOSE, [FILE_TOOL, {}] as Call]) {
+      const round = roundOf(
+        [{ arguments: JSON.stringify(args), name }],
+        { callIds: ["call_0"], items: [] },
+        {
+          reads: READS,
+          room: 12,
+          runs: false,
+          services: ["service_read"],
+          tools: [SERVICE_TOOLS.service_read],
+          web: false,
+        }
+      );
+      expect(round).toBeUndefined();
+    }
   });
 
   it("say so when time ran out before one of them", () => {

@@ -262,6 +262,75 @@ describe("the sending", () => {
     });
   });
 
+  describe("when it is asked to wait until a date", () => {
+    const MINUTE_MS = 60_000;
+    const DATE = "Thu, 24 Dec 2026 12:00:00 GMT";
+    const IN_TWO = "Thu, 24 Dec 2026 12:02:00 GMT";
+    // How far off this server's clock is.
+    const clocks = [
+      ["right", 0],
+      ["3 minutes ahead", 3 * MINUTE_MS],
+      ["3 minutes behind", -3 * MINUTE_MS],
+    ] as const;
+    const waits = async (
+      headers: Record<string, string>,
+      off = 0
+    ): Promise<Sent> => {
+      vi.setSystemTime(Date.parse(DATE) + off);
+      return await sent(
+        answers(() => new Response(null, { headers, status: 503 }))
+      );
+    };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each(clocks)(
+      "counts from the date of the answer, with its own clock %s",
+      async (_, off) => {
+        await expect(
+          waits({ date: DATE, "retry-after": IN_TWO }, off)
+        ).resolves.toMatchObject({ after: 2 * MINUTE_MS });
+      }
+    );
+
+    it.each([
+      ["right", 0, 2 * MINUTE_MS],
+      ["a minute behind", -MINUTE_MS, 3 * MINUTE_MS],
+      ["3 minutes ahead", 3 * MINUTE_MS, 0],
+      ["4 minutes behind", -4 * MINUTE_MS, 5 * MINUTE_MS],
+    ])(
+      "counts from its own clock, %s, when the answer has no date that reads",
+      async (_, off, wait) => {
+        await expect(
+          waits({ "retry-after": IN_TWO }, off)
+        ).resolves.toMatchObject({ after: wait });
+        await expect(
+          waits({ date: "soon", "retry-after": IN_TWO }, off)
+        ).resolves.toMatchObject({ after: wait });
+      }
+    );
+
+    it.each([
+      ["years ahead", "Fri, 24 Dec 2066 12:00:00 GMT", 0],
+      ["years behind", "Thu, 01 Jan 1970 00:00:00 GMT", 5 * MINUTE_MS],
+    ])("stays within reason when that date is %s", async (_, date, wait) => {
+      await expect(
+        waits({ date, "retry-after": IN_TWO })
+      ).resolves.toMatchObject({ after: wait });
+    });
+
+    it.each(clocks)(
+      "takes seconds as they come, with its own clock %s",
+      async (_, off) => {
+        await expect(
+          waits({ date: DATE, "retry-after": "7" }, off)
+        ).resolves.toMatchObject({ after: 7000 });
+      }
+    );
+  });
+
   it("tries later when there is no answer", async () => {
     const request = answers(() => {
       throw new TypeError("fetch failed");
