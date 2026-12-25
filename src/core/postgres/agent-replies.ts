@@ -925,7 +925,10 @@ export class AgentReplies implements ChatAgents {
       // An explicit new attempt uses only this conversation. It cannot repeat a tool, pose a new
       // question or query external sources under the original request's permissions. After a page it
       // had read was edited, it reads the wiki, and only that: the answer comes from the page as it is.
-      const alone = Boolean(a.routine) || row.parent_reply_id !== null
+      const again = row.parent_reply_id !== null
+      // A routine looks things up as any answer does, but nobody is there to approve, to be asked, to open a file or to
+      // answer for a script.
+      const alone = Boolean(a.routine) || again
       const computes = !alone && !unasked(row) && await this.options.computers?.available(c, { agentId: a.agent.id, personId: a.person.id }) === true
       if (state.computer === undefined) {
         state.computer = computes ? this.computerFor(row, call, state) : null
@@ -944,7 +947,7 @@ export class AgentReplies implements ChatAgents {
       state.left = withheld.count
       if (notes) state.notes = notes = keepSent(notes, sent)
       const rereads = await rereadsWiki(c, row)
-      const knowledge = alone && !rereads
+      const knowledge = again && !rereads
         ? { offered: [], results: [] }
         : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next && readsIn(state.next), notes?.searchable)
       const granted = await stillGranted(c, a, state.uses)

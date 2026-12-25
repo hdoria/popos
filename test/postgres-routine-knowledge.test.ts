@@ -1,0 +1,554 @@
+// What a routine looks up by itself (docs/postgres-routines.md, "What a run looks up"), on a real queue and PostgreSQL:
+// the same sources as an answer to a person, only what both its writer and whoever it runs for may have, and nothing
+// once one of them lost access. The provider is the test's own: it does what each step says, and keeps what it was sent.
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import type { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+import type {
+  AgentService,
+  ReplyOutcome,
+  ReplyRequest,
+} from "../src/core/ai/service";
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresChannels } from "../src/core/postgres/channels";
+import { PostgresDocuments } from "../src/core/postgres/documents";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresRoutines } from "../src/core/postgres/routines";
+import { PostgresSkills } from "../src/core/postgres/skills";
+import { PostgresWiki } from "../src/core/postgres/wiki";
+import { EVERYTHING } from "../src/shared/access";
+import { noAccess } from "../src/shared/docs";
+import type { Message, RoutineInput } from "../src/shared/types";
+import {
+  cleanProof,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+type Step = (request: ReplyRequest) => Promise<ReplyOutcome> | ReplyOutcome;
+
+const { owner } = FIXTURE;
+const PAGE = "Open calls";
+const OLD = "seven calls wait";
+const NEW = "three calls wait";
+const WIKI = ["wiki_index", "wiki_read", "wiki_search"];
+const DOCS = ["docs_list", "docs_read", "docs_search"];
+const SKILLS = ["list_skills", "read_skill"];
+
+let asked = 0;
+const lookup =
+  (name: string, args: Record<string, string | null>): Step =>
+  () => ({
+    calls: [{ arguments: JSON.stringify(args), name }],
+    continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
+    cut: false,
+    ok: true,
+    text: "",
+    tokens: 10,
+  });
+const open = lookup("wiki_read", { page: PAGE });
+const files = (query: string): Step =>
+  lookup("docs_search", { folder: null, query });
+const failing: Step = () => ({ ok: false, reason: "unavailable" });
+// An answer with what the last lookup came to, word for word.
+const quote: Step = ({ reads }) => ({
+  cut: false,
+  ok: true,
+  text: `It says ${reads?.at(-1)?.results[0]?.output ?? "nothing"}`,
+  tokens: 1,
+});
+// What the provider does, with this done while it does it.
+const during =
+  (change: () => Promise<unknown>, step: Step): Step =>
+  async (request) => {
+    const outcome = await step(request);
+    await change();
+    return outcome;
+  };
+
+const data = (text: string): string => Buffer.from(text).toString("base64");
+const tools = (request?: ReplyRequest): string[] =>
+  (request?.tools ?? []).map((t) => t.name).toSorted();
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "what a routine looks up, on PostgreSQL",
+  () => {
+    let root = "";
+    let alpha: ProofInstallation;
+    let pool: Pool;
+    let admin: PostgresAdministration;
+    let docs: PostgresDocuments;
+    let routines: PostgresRoutines;
+    let wiki: PostgresWiki;
+    let server: ReturnType<typeof agentChat> | undefined;
+    let made = 0;
+
+    beforeAll(async () => {
+      root = mkdtempSync(path.join(tmpdir(), "pg-routine-knowledge-"));
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      pool = await startInstallation(alpha);
+      admin = new PostgresAdministration(pool);
+      docs = new PostgresDocuments(pool, {
+        extract: async (_name, bytes) => await Promise.resolve(String(bytes)),
+      });
+      routines = new PostgresRoutines(pool);
+      wiki = new PostgresWiki(pool);
+    }, 300_000);
+
+    const edit = async (body: string): Promise<void> => {
+      await wiki.save(owner, { body, kind: "Project", title: PAGE });
+    };
+
+    beforeEach(async () => {
+      await edit(OLD);
+    });
+
+    afterEach(async () => {
+      await server?.replies.stop();
+    });
+
+    afterAll(async () => {
+      await pool?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    const join = async (role: "admin" | "member"): Promise<string> => {
+      const { code } = await admin.createInvite(owner, { role });
+      const joined = await new PostgresPeople(pool).join(
+        code,
+        `Person ${(made += 1)}`
+      );
+      if ("error" in joined) {
+        throw new Error(joined.error);
+      }
+      return joined.person.id;
+    };
+
+    // An earlier thread of this conversation, answered.
+    const discussed = async (id: string, person: string, thread: string) => {
+      await pool.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+             ($1, $2, 'person', $3, $4, $5, NULL), ($6, $2, 'person', $3, 'It is settled', $5, $1)`,
+        [
+          thread,
+          id,
+          person,
+          `Harbour in ${thread}`,
+          Date.now(),
+          `${thread}-answer`,
+        ]
+      );
+    };
+
+    // An agent that reads the wiki, every request the provider got, and how a routine of that agent runs to its end.
+    const setup = async (...steps: Step[]) => {
+      const sent: ReplyRequest[] = [];
+      const service: AgentService = {
+        model: "test",
+        reply: async (request) => {
+          sent.push(request);
+          const step = steps.shift();
+          if (step === undefined) {
+            throw new Error("One call more than expected");
+          }
+          return await step(request);
+        },
+      };
+      server = agentChat(pool, { revocations: revocationsOf(alpha), service });
+      const { agents, chat, replies } = server;
+      await replies.start();
+      const handle = `keeper-${(made += 1)}`;
+      const agent = await agents.create(owner, {
+        handle,
+        name: handle,
+        wiki: "read",
+      });
+      const save = async (
+        person: string,
+        conversationId: string,
+        scope: NonNullable<RoutineInput["scope"]> = "me"
+      ) =>
+        await routines.save(person, {
+          agentId: agent.id,
+          conversationId,
+          enabled: true,
+          name: "Calls",
+          prompt: "Sum up the open calls",
+          schedule: { days: [1], time: "09:00" },
+          scope,
+        });
+      // The reply to this request once it ended, and what the agent said there.
+      const settled = async (start: Message | undefined) => {
+        await replies.idle();
+        await chat.idle();
+        const { rows } = await pool.query<{
+          id: string;
+          reason: string | null;
+          status: string;
+          text: string | null;
+        }>(
+          `SELECT r.id, r.reason, r.status, m.text FROM agent_replies r LEFT JOIN messages m ON m.id = r.answer_id
+            WHERE r.request_id = $1 ORDER BY r.created_at DESC, r.parent_reply_id NULLS LAST LIMIT 1`,
+          [start?.id]
+        );
+        return rows[0];
+      };
+      const run = async (person: string, id: string) =>
+        await settled(await chat.runRoutine({ id: person }, id));
+      // What the clock does with a routine that is due.
+      const due = async (person: string, id: string) => {
+        const at = Date.now();
+        await pool.query("UPDATE routines SET next_at = $2 WHERE id = $1", [
+          id,
+          at,
+        ]);
+        return await chat.runRoutine({ id: person }, id, at, at);
+      };
+      const enabled = async (id: string): Promise<boolean | undefined> => {
+        const { rows } = await pool.query<{ enabled: boolean }>(
+          "SELECT enabled FROM routines WHERE id = $1",
+          [id]
+        );
+        return rows[0]?.enabled;
+      };
+      const channel = async (...people: string[]): Promise<string> =>
+        await new PostgresChannels(pool, chat).createChannel(
+          { id: owner },
+          { agentIds: [agent.id], name: `calls-${(made += 1)}`, people }
+        );
+      // A folder of the team that these people see and the agent reads, with one file.
+      const folder = async (text: string, ...people: string[]) => {
+        const access = {
+          ...noAccess(),
+          agents: { [agent.id]: "read" as const },
+          people: Object.fromEntries(people.map((p) => [p, "view" as const])),
+        };
+        const { value } = await docs.saveFolder(owner, {
+          access,
+          name: `Calls ${(made += 1)}`,
+          needsApproval: false,
+          parentId: null,
+          rule: "",
+        });
+        await docs.add(owner, {
+          data: data(text),
+          folderId: value.id,
+          name: "calls.txt",
+        });
+        return value;
+      };
+      return {
+        agent,
+        agents,
+        channel,
+        chat,
+        due,
+        enabled,
+        folder,
+        replies,
+        run,
+        save,
+        sent,
+        settled,
+      };
+    };
+
+    it("reads what an answer to its person reads, and is offered nothing to propose, ask, make or remember", async () => {
+      const d = await setup(
+        open,
+        files("violet"),
+        lookup("read_skill", { skill: "triage" }),
+        quote
+      );
+      const actor = await join("member");
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      await d.folder("violet calls of the team", actor);
+      const tree = await docs.tree(actor);
+      const own = tree.folders.find((f) => f.privateTo === actor);
+      await docs.add(actor, {
+        data: data("violet calls of mine"),
+        folderId: own?.id,
+        name: "mine.txt",
+      });
+      const skills = new PostgresSkills(pool);
+      const skill = await skills.save(owner, {
+        agents: [d.agent.id],
+        body: "Sort them by age.",
+        description: "How calls are sorted",
+        name: "triage",
+      });
+      // An earlier thread of theirs, which it may search.
+      await pool.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id) VALUES
+           ('calls-before', $1, 'person', $2, 'The calls of last week', $3, NULL),
+           ('calls-answer', $1, 'person', $2, 'All of them closed', $3, 'calls-before')`,
+        [dm.id, actor, Date.now()]
+      );
+      const routine = await d.save(actor, dm.id);
+      const reply = await d.run(actor, routine.id);
+      await skills.remove(owner, skill.id, skill.updatedAt);
+
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(reply?.text).toContain("Sort them by age.");
+      expect(d.sent.map(tools)).toStrictEqual([
+        [...DOCS, ...SKILLS, "search_threads", ...WIKI].toSorted(),
+        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
+        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
+        [...DOCS, ...SKILLS, ...WIKI].toSorted(),
+      ]);
+      const [page, found] = d.sent.at(-1)?.reads ?? [];
+      expect(page?.results[0]?.output).toContain(OLD);
+      expect(found?.results[0]?.output).toContain("violet calls of the team");
+      expect(JSON.stringify(d.sent)).not.toContain("violet calls of mine");
+    }, 60_000);
+
+    it("searches an earlier thread of the same conversation, and only that", async () => {
+      const d = await setup(
+        lookup("search_threads", { query: "harbour" }),
+        lookup("read_thread", { thread: "1" }),
+        quote
+      );
+      const actor = await join("member");
+      const [dm, other] = [
+        await d.agents.openDm(actor, d.agent.id),
+        await d.agents.openDm(owner, d.agent.id),
+      ];
+      await discussed(dm.id, actor, "their-thread");
+      await discussed(other.id, owner, "another-dm");
+      const routine = await d.save(actor, dm.id);
+      const reply = await d.run(actor, routine.id);
+      expect(reply?.status).toBe("done");
+      expect(reply?.text).toContain("Harbour in their-thread");
+      expect(JSON.stringify(d.sent)).not.toContain("another-dm");
+    }, 60_000);
+
+    it("looks nothing up in a new attempt, but for the wiki after a page it had read was edited", async () => {
+      const d = await setup(
+        failing,
+        quote,
+        open,
+        during(async () => {
+          await edit("one");
+        }, quote),
+        open,
+        during(async () => {
+          await edit(NEW);
+        }, quote),
+        open,
+        quote
+      );
+      const actor = await join("member");
+      const dm = await d.agents.openDm(actor, d.agent.id);
+      await d.folder("violet", actor);
+      const routine = await d.save(actor, dm.id);
+      const again = async () => {
+        const start = await d.chat.runRoutine({ id: actor }, routine.id);
+        const failed = await d.settled(start);
+        await d.replies.retry(actor, failed?.id ?? "");
+        return { failed, reply: await d.settled(start) };
+      };
+      await expect(again()).resolves.toMatchObject({
+        failed: { reason: "unavailable", status: "failed" },
+        reply: { status: "done" },
+      });
+      expect(tools(d.sent[0])).toStrictEqual([...DOCS, ...WIKI]);
+      expect(tools(d.sent[1])).toStrictEqual([]);
+
+      const second = await again();
+      expect(second.failed).toMatchObject({ reason: "page-edited" });
+      expect(second.reply?.text).toContain(NEW);
+      expect(tools(d.sent[6])).toStrictEqual(WIKI);
+    }, 60_000);
+
+    it("reads in a channel only what every reader has, as they are at each run", async () => {
+      const d = await setup(files("violet"), quote, quote, quote);
+      const reader = await join("member");
+      const channel = await d.channel(reader);
+      const folder = await d.folder("violet for the team", reader);
+      const routine = await d.save(owner, channel, "channel");
+      const first = await d.run(owner, routine.id);
+      expect(first?.text).toContain("violet for the team");
+
+      // One more reader, whom the folder leaves out, and then the agent without the wiki.
+      const late = await join("member");
+      await d.chat.setChannelPeople(
+        { id: owner },
+        { id: channel, people: [owner, reader, late] }
+      );
+      await d.run(owner, routine.id);
+      expect(tools(d.sent[2])).toStrictEqual(WIKI);
+      await docs.saveFolder(owner, {
+        access: {
+          ...noAccess(),
+          agents: { [d.agent.id]: "read" },
+          people: { [late]: "view", [reader]: "view" },
+        },
+        id: folder.id,
+        name: folder.name,
+        parentId: null,
+        rule: "",
+      });
+      await d.agents.update(owner, d.agent.id, { wiki: "none" });
+      await d.run(owner, routine.id);
+      expect(tools(d.sent[3])).toStrictEqual(DOCS);
+      expect(JSON.stringify(d.sent.slice(2))).not.toContain("for the team");
+    }, 60_000);
+
+    const losses = [
+      {
+        how: "is taken out of the channel",
+        lose: async (writer: string, channel: string, reader: string) => {
+          await server?.chat.setChannelPeople(
+            { id: owner },
+            { id: channel, people: [owner, reader] }
+          );
+        },
+      },
+      {
+        how: "is no longer an administrator",
+        lose: async (writer: string) => {
+          await admin.setBaseRole(owner, writer, "member");
+        },
+      },
+      {
+        how: "is suspended",
+        lose: async (writer: string) => {
+          await admin.suspendPerson(owner, writer);
+        },
+      },
+    ];
+
+    it.each(losses)(
+      "runs for someone else without looking anything up once whoever wrote it $how",
+      async ({ lose }) => {
+        const d = await setup(open, quote, quote);
+        const [writer, reader] = [await join("admin"), await join("member")];
+        const channel = await d.channel(writer, reader);
+        const routine = await d.save(writer, channel, "channel");
+        const first = await d.run(owner, routine.id);
+        expect(first?.text).toContain(OLD);
+        await lose(writer, channel, reader);
+        const second = await d.run(owner, routine.id);
+        expect(second).toMatchObject({ reason: null, status: "done" });
+        expect(d.sent).toHaveLength(3);
+        expect(tools(d.sent[2])).toStrictEqual([]);
+        expect(JSON.stringify(d.sent[2])).not.toContain(OLD);
+      },
+      60_000
+    );
+
+    it.each(losses)(
+      "says nothing of what it read when whoever wrote it $how meanwhile",
+      async ({ lose }) => {
+        const [writer, reader] = [await join("admin"), await join("member")];
+        let channel = "";
+        const d = await setup(
+          open,
+          during(async () => {
+            await lose(writer, channel, reader);
+          }, quote)
+        );
+        channel = await d.channel(writer, reader);
+        const routine = await d.save(writer, channel, "channel");
+        await expect(d.run(owner, routine.id)).resolves.toMatchObject({
+          reason: "revoked",
+          status: "refused",
+          text: null,
+        });
+        expect(d.sent).toHaveLength(2);
+      },
+      60_000
+    );
+
+    it("says nothing on its schedule once its person lost the role, and is paused the next time", async () => {
+      const writer = await join("admin");
+      const d = await setup(
+        open,
+        during(async () => {
+          await admin.setBaseRole(owner, writer, "member");
+        }, quote)
+      );
+      const channel = await d.channel(writer);
+      const routine = await d.save(writer, channel, "channel");
+      const start = await d.due(writer, routine.id);
+      await expect(d.settled(start)).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      await expect(d.enabled(routine.id)).resolves.toBeTruthy();
+      await expect(d.due(writer, routine.id)).resolves.toBeUndefined();
+      await expect(d.enabled(routine.id)).resolves.toBeFalsy();
+      expect(d.sent).toHaveLength(2);
+    }, 60_000);
+
+    it.each([
+      {
+        // The channel is a closed one: they still read it, and see no agent.
+        lose: async (person: string) => {
+          await admin.setPersonAccess(owner, person, {
+            ...EVERYTHING,
+            mode: "picked",
+          });
+        },
+        what: "agent",
+      },
+      {
+        lose: async (_person: string, channel: string) => {
+          await server?.chat.setChannelPeople(
+            { id: owner },
+            { id: channel, people: [owner] }
+          );
+        },
+        what: "channel",
+      },
+    ])(
+      "is paused, with nothing posted, when its person no longer has the $what",
+      async ({ lose }) => {
+        const d = await setup();
+        const actor = await join("member");
+        const channel = await d.channel(actor);
+        const routine = await d.save(actor, channel);
+        await lose(actor, channel);
+        await expect(d.due(actor, routine.id)).resolves.toBeUndefined();
+        await expect(d.enabled(routine.id)).resolves.toBeFalsy();
+        const { rows } = await pool.query(
+          "SELECT id FROM messages WHERE author_id = $1",
+          [routine.id]
+        );
+        expect(rows).toStrictEqual([]);
+        expect(d.sent).toStrictEqual([]);
+      },
+      60_000
+    );
+  }
+);

@@ -19,6 +19,7 @@ import { drizzleOn, type Tx } from './drizzle'
 import { memoriesOf } from './memories'
 import { sees } from './opening'
 import { NAME_LOCK } from './person-names'
+import { writerStillRuns } from './routine-writer'
 import { shareSkillsLock, skillScope } from './skills'
 import { skills } from './skills-schema'
 import { hasOtherThread, threadKnowledge } from './thread-lookups'
@@ -261,6 +262,10 @@ async function stillReadable(db: Tx, folders: DocFolder[], reads: readonly Knowl
 }
 
 export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, reads: readonly KnowledgeRead[], next: readonly ReadCall[] = [], searchable: Memory[] = []) {
+  // A routine whose writer lost access looks nothing up, and what it had read for them goes no further.
+  if (!(await writerStillRuns(c, a))) {
+    return reads.length > 0 || next.length > 0 ? undefined : { offered: [], results: [] }
+  }
   const [only] = next
   if (only?.name === 'search_threads' || only?.name === 'read_thread' || reads[0]?.call.name === 'search_threads') {
     const found = next.length > 1 ? undefined : await threadKnowledge(c, a, reads, only)
