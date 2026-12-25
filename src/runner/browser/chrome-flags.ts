@@ -24,7 +24,10 @@ export const chromeFlags = ({ profile, proxy }: Options): string[] => [
   // As in the agents' Chrome of the desktop app (src/core/chrome.ts): sites
   // refuse a sign-in to a browser that says it is driven.
   "--disable-blink-features=AutomationControlled",
-  "--disable-features=Translate,MediaRouter,Prerender2,FetchLaterAPI",
+  // BackForwardCache: a page left behind would come back with what it was about
+  // to do. SharedWorkerExtendedLifetime: one could outlive the pages of whoever
+  // had the browser before.
+  "--disable-features=Translate,MediaRouter,Prerender2,FetchLaterAPI,BackForwardCache,SharedWorkerExtendedLifetime",
   // Nothing leaves past the proxy.
   "--disable-quic",
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",

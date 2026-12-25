@@ -1,7 +1,12 @@
 // What runs inside a page, in a world of its own that the page can't see or
 // change. Ported from src/shared/page.ts, which speaks Portuguese to the model
 // and keeps the app's saved logins; this one returns names a server translates.
-export const PAGE_LIMITS = { elements: 200, label: 100, text: 8000 } as const;
+export const PAGE_LIMITS = {
+  elements: 200,
+  label: 100,
+  text: 8000,
+  url: 2000,
+} as const;
 
 const { elements, text } = PAGE_LIMITS;
 // Cut further once what a person typed is hidden: cut before, half of it could
@@ -36,7 +41,7 @@ export const LOOK = `(() => {
     const value = tag === 'select' ? clean(el.selectedOptions[0] && el.selectedOptions[0].text) : el.isContentEditable ? clean(el.innerText) : field ? (secret ? (el.value ? '••••' : '') : clean(el.value)) : ''
     const checked = type === 'checkbox' || type === 'radio' ? el.checked : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true'
     refs.push(new WeakRef(el))
-    out.push({ ref: refs.length, role: role.slice(0, 30), label: label.slice(0, ${LONGEST}), value: value.slice(0, ${LONGEST}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
+    out.push({ ref: refs.length, role: role.slice(0, ${LONGEST}), label: label.slice(0, ${LONGEST}), value: value.slice(0, ${LONGEST}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
   }
   globalThis.__refs = refs
   const words = []
@@ -55,7 +60,7 @@ export const LOOK = `(() => {
     }
   }
   if (document.body) read(document.body)
-  return { url: location.href, title: document.title, elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim() }
+  return { url: location.href, title: document.title.slice(0, ${LONGEST}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim() }
 })()`;
 
 // Where to click an element of the last look, brought into view first. With

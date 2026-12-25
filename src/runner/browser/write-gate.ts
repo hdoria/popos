@@ -4,13 +4,15 @@
 import { setTimeout as wait } from "node:timers/promises";
 
 import type { Devtools } from "./devtools.ts";
-import { list, number, record, text } from "./values.ts";
+import { RefusalError } from "./refusal.ts";
+import { number, record, text } from "./values.ts";
 import {
   describeWrite,
+  goesOn,
   headersOf,
   isRead,
+  isServiceWorker,
   NO_SOCKETS,
-  opensAsPage,
   verdictOn,
 } from "./writes.ts";
 import type { Write } from "./writes.ts";
@@ -23,6 +25,10 @@ const ORIGIN_STEP_MS = 20;
 const MOST_ORIGINS = 2000;
 const MOST_HELD = 10;
 const MOST_HOSTS = 20;
+// Of the pages being opened, all together. A small answer can unpack into a
+// page of any size.
+const MOST_OPENING = 32 * 1024 * 1024;
+const PIECE = 1024 * 1024;
 
 export interface HeldWrite extends Write {
   id: string;
@@ -37,22 +43,34 @@ interface Held {
   write: HeldWrite;
 }
 
+interface Page {
+  // The pages that can reach one another: one opened by the other, and not told
+  // to be on its own. What one sends may be the other's doing.
+  family: string;
+  // The agent has acted on what is in it.
+  touched: boolean;
+}
+
 type Said = Record<string, unknown>;
+
+// Between the two, a person has it and hasn't done anything yet: what the page
+// sends is still about what the agent did, and there is nobody to ask.
+type Driver = "agent" | "between" | "person";
 
 export class WriteGate {
   readonly #chrome: Devtools;
   readonly #sites: readonly string[];
   readonly #held = new Map<string, Held>();
-  // The open pages, by the id Chrome gives a page's main frame, and whether the
-  // agent has acted on what is in each.
-  readonly #pages = new Map<string, boolean>();
+  // The open pages, by the id Chrome gives a page's main frame.
+  readonly #pages = new Map<string, Page>();
   // Which document each request came from, and the documents of before.
   readonly #origins = new Map<string, string>();
   #before = new Set<string>();
-  #agent = true;
   #away = "";
   #count = 0;
+  #driver: Driver = "agent";
   #dropped = new Set<string>();
+  #opening = 0;
 
   constructor(chrome: Devtools, sites: readonly string[]) {
     this.#chrome = chrome;
@@ -61,7 +79,7 @@ export class WriteGate {
 
   async start(): Promise<void> {
     this.#chrome.on("Fetch.requestPaused", (said) => {
-      void this.#paused(said);
+      void this.#heard(said);
     });
     this.#chrome.on("Network.requestWillBeSent", (said) => {
       this.#sent(said);
@@ -83,12 +101,16 @@ export class WriteGate {
   }
 
   // One opened by a page the agent acted on is that action's doing, until it
-  // shows a document of a site.
-  pageAdded(frame: string): void {
-    this.#pages.set(frame, this.#touched());
+  // shows a document of a site. `opener` is the page it can reach.
+  pageAdded(frame: string, opener: string): void {
+    this.#pages.set(frame, {
+      family: this.#pages.get(opener)?.family ?? frame,
+      touched: this.#touched(),
+    });
   }
 
   pageGone(frame: string): void {
+    this.#leaves(frame);
     this.#pages.delete(frame);
   }
 
@@ -99,7 +121,11 @@ export class WriteGate {
     if (!/^https?:/u.test(url)) {
       return;
     }
-    this.#pages.set(frame, false);
+    this.#leaves(frame);
+    const page = this.#pages.get(frame);
+    if (page) {
+      page.touched = false;
+    }
     this.#before = new Set(this.#origins.values());
     this.#before.delete(loader);
     await this.refuse();
@@ -119,8 +145,9 @@ export class WriteGate {
   // The agent acts on a page: from here on, what it sends may be the agent's
   // doing.
   touched(frame: string): void {
-    if (this.#pages.has(frame)) {
-      this.#pages.set(frame, true);
+    const page = this.#pages.get(frame);
+    if (page) {
+      page.touched = true;
     }
   }
 
@@ -130,12 +157,17 @@ export class WriteGate {
   }
 
   async toPerson(): Promise<void> {
+    this.#driver = "between";
     await this.refuse();
-    this.#agent = false;
+  }
+
+  // From here on, what the page sends is the person's doing.
+  personActs(): void {
+    this.#driver = "person";
   }
 
   toAgent(): void {
-    this.#agent = true;
+    this.#driver = "agent";
   }
 
   // Those that were still there to be sent.
@@ -212,8 +244,23 @@ export class WriteGate {
     }
   }
 
+  // Something with no page of its own, such as a worker, may be of any.
   #touched(frame = ""): boolean {
-    return this.#pages.get(frame) ?? [...this.#pages.values()].includes(true);
+    const page = this.#pages.get(frame);
+    return [...this.#pages.values()].some(
+      ({ family, touched }) => touched && (!page || page.family === family)
+    );
+  }
+
+  // What the agent set going in it may go on in those it can reach.
+  #leaves(frame: string): void {
+    const page = this.#pages.get(frame);
+    if (page?.touched !== true) {
+      return;
+    }
+    for (const other of this.#pages.values()) {
+      other.touched ||= other.family === page.family;
+    }
   }
 
   // Whether it is known to come from a document opened after the last one the
@@ -228,6 +275,15 @@ export class WriteGate {
     return origin !== undefined && !this.#before.has(origin);
   }
 
+  async #heard(said: Said): Promise<void> {
+    try {
+      await this.#paused(said);
+    } catch {
+      // What can't be judged doesn't go.
+      await this.#fail(text(said.requestId));
+    }
+  }
+
   async #paused(said: Said): Promise<void> {
     const requestId = text(said.requestId);
     if (said.responseErrorReason !== undefined) {
@@ -238,7 +294,11 @@ export class WriteGate {
       await this.#answered(said);
       return;
     }
-    if (!this.#agent) {
+    if (isServiceWorker(record(said.request))) {
+      await this.#fail(requestId);
+      return;
+    }
+    if (this.#driver === "person") {
       await this.#try("Fetch.continueRequest", { requestId });
       return;
     }
@@ -266,7 +326,11 @@ export class WriteGate {
         requestId,
         ...(runs && { interceptResponse: true }),
       });
-    } else if (verdict === "hold" && this.#held.size < MOST_HELD) {
+    } else if (
+      verdict === "hold" &&
+      this.#driver === "agent" &&
+      this.#held.size < MOST_HELD
+    ) {
       this.#hold(describeWrite(request), {
         leaves: type === "Document",
         network,
@@ -306,8 +370,7 @@ export class WriteGate {
     const requestId = text(said.requestId);
     const status = number(said.responseStatusCode);
     const headers = headersOf(said.responseHeaders);
-    const moved = status >= 300 && status < 400;
-    if (moved || !this.#agent) {
+    if (goesOn(status, headers) || this.#driver === "person") {
       await this.#try("Fetch.continueRequest", { requestId });
       return;
     }
@@ -317,10 +380,6 @@ export class WriteGate {
         responseCode: status,
         responseHeaders: [...headers, NO_SOCKETS],
       });
-      return;
-    }
-    if (!opensAsPage(headers)) {
-      await this.#try("Fetch.continueRequest", { requestId });
       return;
     }
     await this.#reopen(requestId, status, headers);
@@ -333,28 +392,54 @@ export class WriteGate {
     headers: { name: string; value: string }[]
   ): Promise<void> {
     try {
-      const { base64Encoded, body } = await this.#chrome.call(
-        "Fetch.getResponseBody",
-        { requestId }
-      );
+      const body = await this.#bodyOf(requestId);
       await this.#chrome.call("Fetch.fulfillRequest", {
-        body:
-          base64Encoded === true
-            ? body
-            : Buffer.from(text(body)).toString("base64"),
+        body: body.toString("base64"),
         requestId,
         responseCode,
         responseHeaders: [
-          ...list(headers).filter(
-            (header) =>
-              !/^content-(?:encoding|length)$/iu.test(text(record(header).name))
+          ...headers.filter(
+            ({ name }) => !/^content-(?:encoding|length)$/iu.test(name)
           ),
           NO_SOCKETS,
         ],
       });
     } catch {
       // Without the header it could open a socket, so it doesn't open.
-      await this.#fail(requestId);
+      await this.#fail(requestId, "Failed");
+    }
+  }
+
+  // In pieces, to stop at the first one too many.
+  async #bodyOf(requestId: string): Promise<Buffer> {
+    const { stream } = await this.#chrome.call(
+      "Fetch.takeResponseBodyAsStream",
+      { requestId }
+    );
+    const pieces: Buffer[] = [];
+    try {
+      for (;;) {
+        // oxlint-disable-next-line no-await-in-loop -- one piece after the other
+        const { base64Encoded, data, eof } = await this.#chrome.call(
+          "IO.read",
+          { handle: stream, size: PIECE }
+        );
+        const piece = Buffer.from(
+          text(data),
+          base64Encoded === true ? "base64" : "utf-8"
+        );
+        pieces.push(piece);
+        this.#opening += piece.length;
+        if (this.#opening > MOST_OPENING) {
+          throw new RefusalError("failed");
+        }
+        if (eof === true) {
+          return Buffer.concat(pieces);
+        }
+      }
+    } finally {
+      this.#opening -= pieces.reduce((sum, { length }) => sum + length, 0);
+      void this.#try("IO.close", { handle: stream });
     }
   }
 }

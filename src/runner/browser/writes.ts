@@ -4,10 +4,11 @@ import { list, record, text } from "./values.ts";
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 // Sent with nobody waiting for the answer: nothing on the page depends on it.
-const REPORTS = new Set(["CSPViolationReport", "Ping", "Preflight"]);
+const REPORTS = new Set(["CSPViolationReport", "Ping"]);
 
 const MOST_FIELDS = 20;
-const MOST_NAME = 60;
+// Shorter once what a person typed is hidden in it.
+const MOST_NAME = 1000;
 
 export const isRead = (method: string): boolean => READS.has(method);
 
@@ -112,24 +113,27 @@ export const headersOf = (v: unknown): Header[] =>
     return { name: text(name), value: text(value) };
   });
 
-// Chrome shows no request for a WebSocket or for what WebRTC sends, so a page
-// opened for the agent is told that it can't open them.
+// Chrome shows no request for a WebSocket, so a page opened for the agent is
+// told that it can't open one.
 export const NO_SOCKETS: Header = {
   name: "content-security-policy",
-  value: "connect-src http: https: data: blob:; webrtc 'block'",
+  value: "connect-src http: https: data: blob:",
 };
 
-const SCRIPTED = /html|xml/u;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-// Whether an answer becomes a page that can run something.
-export function opensAsPage(headers: readonly Header[]): boolean {
-  const value = (wanted: string): string =>
-    headers
-      .find(({ name }) => name.toLowerCase() === wanted)
-      ?.value.toLowerCase() ?? "";
-  const kind = value("content-type");
-  return (
-    !value("content-disposition").startsWith("attachment") &&
-    (kind === "" || SCRIPTED.test(kind))
+// Whether Chrome goes on to another address. Without one it shows the answer as
+// a page, whatever the number says.
+export const goesOn = (status: number, headers: readonly Header[]): boolean =>
+  REDIRECTS.has(status) &&
+  headers.some(
+    ({ name, value }) =>
+      name.toLowerCase() === "location" && value.trim() !== ""
   );
-}
+
+// A program a site leaves in the browser: it would answer for the pages, and be
+// there after they closed.
+export const isServiceWorker = (request: Record<string, unknown>): boolean =>
+  Object.keys(record(request.headers)).some(
+    (name) => name.toLowerCase() === "service-worker"
+  );

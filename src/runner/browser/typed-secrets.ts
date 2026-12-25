@@ -5,6 +5,26 @@ const MASK = "••••";
 // Shorter than this, hiding it would eat the rest of the page.
 const LEAST = 4;
 
+const escaped = (words: string): string =>
+  words.replaceAll(/[\\^$.*+?()[\]{}|/]/gu, String.raw`\$&`);
+
+// A letter as it is, or as an address writes it. Each browser, form and script
+// chooses which ones it writes that way, and one address inside another writes
+// them again: %21, then %2521.
+const written = (letter: string): string => {
+  const bytes = [...Buffer.from(letter)]
+    .map((byte) => `%(?:25)*${byte.toString(16).padStart(2, "0")}`)
+    .join("");
+  return `(?:${escaped(letter)}|${bytes})`;
+};
+
+const patternOf = (secret: string): string =>
+  secret
+    .split(/\s+/u)
+    .map((word) => Array.from(word, written).join(""))
+    // A page shows many spaces as one.
+    .join(String.raw`(?:\s|\+|%(?:25)*20)+`);
+
 export class TypedSecrets {
   readonly #kept = new Set<string>();
   // What is being typed now, and what the field shows of it.
@@ -35,14 +55,14 @@ export class TypedSecrets {
   }
 
   mask(words: string): string {
-    const forms = [...this.#kept].flatMap((secret) => {
-      const address = encodeURIComponent(secret);
-      return [secret, address, address.replaceAll("%20", "+")];
-    });
-    let masked = words;
-    for (const form of forms.toSorted((a, b) => b.length - a.length)) {
-      masked = masked.replaceAll(form, MASK);
+    if (this.#kept.size === 0) {
+      return words;
     }
-    return masked;
+    const longestFirst = [...this.#kept].toSorted(
+      (a, b) => b.length - a.length
+    );
+    // A page may change capitals: a site's name has none.
+    const any = new RegExp(longestFirst.map(patternOf).join("|"), "giu");
+    return words.replaceAll(any, MASK);
   }
 }

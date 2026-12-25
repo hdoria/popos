@@ -9,14 +9,23 @@ import { RefusalError } from "./refusal.ts";
 import { record, text } from "./values.ts";
 
 const ANSWER_MS = 30_000;
+// A line longer than this is let go unread. A page can send a body of any size,
+// and Chrome tells all of it: that request then stays where it is.
+const LONGEST_LINE = 32 * 1024 * 1024;
 
 type Said = Record<string, unknown>;
 type Listener = (params: Said, session: string) => void;
 
+interface Asking {
+  session?: string;
+  // Once it is over, what waits for an answer is refused, and so is the rest.
+  over?: AbortSignal;
+  withinMs?: number;
+}
+
 interface Waiting {
   fail: (error: RefusalError) => void;
   settle: (result: Said) => void;
-  timer: NodeJS.Timeout;
 }
 
 export class Devtools {
@@ -26,7 +35,9 @@ export class Devtools {
   readonly #waiting = new Map<number, Waiting>();
   #count = 0;
   #ended = false;
-  #rest = "";
+  // The line still arriving, in pieces, and how long it is so far.
+  #pieces: string[] = [];
+  #size = 0;
 
   constructor(toChrome: Writable, fromChrome: Readable) {
     this.#toChrome = toChrome;
@@ -53,47 +64,77 @@ export class Devtools {
   async call(
     method: string,
     params: Said = {},
-    session = "",
-    withinMs = ANSWER_MS
+    { over, session = "", withinMs = ANSWER_MS }: Asking = {}
   ): Promise<Said> {
     if (this.#ended) {
       throw new RefusalError("closed");
+    }
+    if (over?.aborted === true) {
+      throw new RefusalError("turn");
     }
     this.#count += 1;
     const id = this.#count;
     const { promise, reject, resolve } = deferred<Said>();
     const timer = setTimeout(() => {
-      this.#waiting.delete(id);
       reject(new RefusalError("closed"));
     }, withinMs);
-    this.#waiting.set(id, { fail: reject, settle: resolve, timer });
+    const stop = (): void => {
+      reject(new RefusalError("turn"));
+    };
+    over?.addEventListener("abort", stop);
+    this.#waiting.set(id, { fail: reject, settle: resolve });
     const line = { id, method, params, ...(session && { sessionId: session }) };
     this.#toChrome.write(`${JSON.stringify(line)}\0`);
-    return await promise;
+    try {
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      over?.removeEventListener("abort", stop);
+      this.#waiting.delete(id);
+    }
   }
 
   #end(): void {
     this.#ended = true;
-    for (const { fail, timer } of this.#waiting.values()) {
-      clearTimeout(timer);
+    for (const { fail } of this.#waiting.values()) {
       fail(new RefusalError("closed"));
     }
-    this.#waiting.clear();
   }
 
   #read(chunk: string, end: () => void): void {
-    const parts = (this.#rest + chunk).split("\0");
-    this.#rest = parts.pop() ?? "";
-    for (const part of parts) {
-      let said: unknown;
-      try {
-        said = JSON.parse(part);
-      } catch {
+    const [first = "", ...others] = chunk.split("\0");
+    this.#keep(first);
+    for (const next of others) {
+      const line = this.#pieces.join("");
+      const whole = this.#size <= LONGEST_LINE;
+      this.#pieces = [];
+      this.#size = 0;
+      this.#keep(next);
+      if (whole && !this.#understood(line)) {
         end();
         return;
       }
-      this.#heard(record(said));
     }
+  }
+
+  #keep(piece: string): void {
+    this.#size += piece.length;
+    if (this.#size > LONGEST_LINE) {
+      this.#pieces = [];
+    } else {
+      this.#pieces.push(piece);
+    }
+  }
+
+  #understood(line: string): boolean {
+    let said: unknown;
+    try {
+      said = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    this.#heard(record(said));
+    return true;
   }
 
   #heard(said: Said): void {
@@ -103,8 +144,6 @@ export class Devtools {
       return;
     }
     const waiting = this.#waiting.get(said.id);
-    this.#waiting.delete(said.id);
-    clearTimeout(waiting?.timer);
     if (said.error === undefined) {
       waiting?.settle(record(said.result));
     } else {

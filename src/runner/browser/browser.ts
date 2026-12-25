@@ -27,8 +27,11 @@ const START_MS = 90_000;
 const SETTLE_MS = 10_000;
 const LEAVE_MS = 5000;
 const CLOSE_MS = 15_000;
+// A page that is busy with itself doesn't keep a person waiting.
+const FOCUS_MS = 1000;
 const STEP_MS = 100;
 const PAUSE_MS = 300;
+const MOST_ROLE = 30;
 const MOST_SAID = 200;
 const BLANK = "about:blank";
 
@@ -108,19 +111,55 @@ async function back(tab: Tab): Promise<void> {
   const history = await tab.call("Page.getNavigationHistory");
   const at = number(history.currentIndex) - 1;
   const entry = at < 0 ? undefined : list(history.entries).at(at);
-  if (entry !== undefined) {
+  // The first one is the empty page every tab starts with.
+  if (entry !== undefined && text(record(entry).url) !== BLANK) {
     await tab.call("Page.navigateToHistoryEntry", {
       entryId: number(record(entry).id),
     });
   }
 }
 
+const isTurn = (error: unknown): boolean =>
+  error instanceof RefusalError && error.code === "turn";
+
 async function read(tab: Tab): Promise<Record<string, unknown>> {
   try {
     return record(await tab.run(LOOK));
-  } catch {
+  } catch (error) {
+    if (isTurn(error)) {
+      throw error;
+    }
     // A page with nothing to read, such as one still arriving.
     return { url: await tab.address() };
+  }
+}
+
+// Whether what is typed goes into a password field. One that can't be seen into
+// counts as one.
+async function focused(tab: Tab): Promise<{ secret: boolean; value: string }> {
+  try {
+    const { secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
+    return { secret: secret !== false, value: text(value) };
+  } catch {
+    return { secret: true, value: "" };
+  }
+}
+
+// Chrome refuses while another page is on its way.
+async function forgetHistory(tab: Tab): Promise<void> {
+  const until = Date.now() + LEAVE_MS;
+  for (;;) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      await tab.call("Page.resetNavigationHistory");
+      return;
+    } catch (error) {
+      if (isTurn(error) || Date.now() > until) {
+        throw error;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await wait(STEP_MS);
+    }
   }
 }
 
@@ -135,6 +174,8 @@ export class Browser {
   #current?: Tab;
   // What the page was just before the agent acted on it.
   #last: Record<string, unknown> = {};
+  // Over when the browser changes hands, and all that was going on with it.
+  #hands = new AbortController();
   #person = false;
   #queue: Promise<void> = Promise.resolve();
   #said = "";
@@ -163,17 +204,17 @@ export class Browser {
 
   // The agent does one thing, and is told what the page became.
   async act(turn: number, step: Step): Promise<View> {
-    return await this.#inTurn(turn, false, async () => {
+    return await this.#inTurn(turn, false, async (over) => {
       if (step.do !== "look") {
         if (this.#gate.held.length > 0) {
           throw new RefusalError("waiting");
         }
         this.#gate.forget();
         this.#said = "";
-        await this.#step(turn, step);
-        await this.#settle(turn, SETTLE_MS);
+        await this.#step(over, step);
+        await this.#settle(over, SETTLE_MS);
       }
-      return await this.#view();
+      return await this.#view(over);
     });
   }
 
@@ -183,33 +224,36 @@ export class Browser {
     turn: number,
     ids: readonly string[]
   ): Promise<{ sent: string[]; view: View }> {
-    return await this.#inTurn(turn, false, async () => {
+    return await this.#inTurn(turn, false, async (over) => {
       this.#gate.forget();
       const sent = await this.#gate.send(ids);
       await this.#gate.refuse();
       if (sent.length === 0) {
-        await this.#leaveEmpty();
+        await this.#leaveEmpty(over);
       }
-      await this.#settle(turn, SETTLE_MS);
-      return { sent, view: await this.#view() };
+      await this.#settle(over, SETTLE_MS);
+      return { sent, view: await this.#view(over) };
     });
   }
 
-  // A person takes it. What the agent was doing stops, and what was held is
-  // cancelled.
+  // A person takes it. What the agent was doing stops there, what was held is
+  // cancelled, and the page sends nothing more of it until they do something.
   async take(turn: number): Promise<void> {
-    this.#change(turn, true);
+    const over = this.#change(turn, true);
     await this.#next(async () => {
       await this.#gate.toPerson();
-      await this.#focused();
+      await this.#noteFields(over);
     });
   }
 
   async input(turn: number, inputs: readonly PersonInput[]): Promise<void> {
-    await this.#inTurn(turn, true, async () => {
+    await this.#inTurn(turn, true, async (over) => {
       for (const input of inputs) {
         // oxlint-disable-next-line no-await-in-loop -- in the order they were made
-        await this.#input(input);
+        const tab = await this.#tab(over);
+        this.#gate.personActs();
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await this.#input(tab, input);
       }
     });
   }
@@ -217,17 +261,19 @@ export class Browser {
   // Back to the agent, on the same address opened again: what the person typed,
   // and what the page did with it, doesn't stay behind.
   async handBack(turn: number): Promise<View> {
-    this.#change(turn, false);
+    const over = this.#change(turn, false);
     return await this.#next(async () => {
       try {
-        await this.#settle(turn, LEAVE_MS);
-        await this.#reopen();
-        await this.#settle(turn, SETTLE_MS);
-        await this.#forgetHistory();
-        return await this.#view();
+        await this.#settle(over, LEAVE_MS);
+        await this.#reopen(over);
+        await this.#settle(over, SETTLE_MS);
+        return await this.#view(over);
       } catch (error) {
         // Halfway, the page a person used could be left for the agent to read.
-        await this.close();
+        // Taken again meanwhile, it is still a person's.
+        if (!over.aborted) {
+          await this.close();
+        }
         throw error;
       }
     });
@@ -242,7 +288,7 @@ export class Browser {
   // the last seconds.
   async close(): Promise<void> {
     try {
-      await this.#chrome.call("Browser.close", {}, "", CLOSE_MS);
+      await this.#chrome.call("Browser.close", {}, { withinMs: CLOSE_MS });
     } catch {
       // It was already closing.
     }
@@ -272,8 +318,7 @@ export class Browser {
     const { userAgent } = await chrome.call(
       "Browser.getVersion",
       {},
-      "",
-      START_MS
+      { withinMs: START_MS }
     );
     this.#agentName = {
       userAgent: text(userAgent).replace("HeadlessChrome", "Chrome"),
@@ -290,7 +335,7 @@ export class Browser {
     if (!this.#current) {
       await chrome.call("Target.createTarget", { url: BLANK });
     }
-    await this.#tab();
+    await this.#tab(this.#hands.signal);
   }
 
   #attached(said: Record<string, unknown>): void {
@@ -299,20 +344,24 @@ export class Browser {
       return;
     }
     const target = text(info.targetId);
-    const tab = new Tab(this.#chrome, target, text(said.sessionId));
+    const session = text(said.sessionId);
+    const tab = new Tab(
+      this.#chrome,
+      { session, target },
+      { ready: Promise.resolve() }
+    );
     this.#tabs.set(target, tab);
-    this.#gate.pageAdded(target);
+    const reaches = info.canAccessOpener === true;
+    this.#gate.pageAdded(target, reaches ? text(info.openerId) : "");
     // The newest page is the one in use: a link or a sign-in opened it.
     this.#current = tab;
-    tab.ready = this.#prepare(tab);
+    tab.page.ready = this.#prepare(tab);
   }
 
   async #prepare(tab: Tab): Promise<void> {
     const calls = [
       tab.call("Page.enable"),
       tab.call("Network.enable"),
-      // A page it keeps would come without passing the gate.
-      tab.call("Network.setBypassServiceWorker", { bypass: true }),
       tab.call("Network.setUserAgentOverride", this.#agentName),
       tab.call("Emulation.setDeviceMetricsOverride", {
         ...SCREEN,
@@ -370,14 +419,15 @@ export class Browser {
       await this.#chrome.call(
         "Page.handleJavaScriptDialog",
         { accept: kind === "alert" || kind === "beforeunload" },
-        session
+        { session }
       );
     } catch {
       // It closed by itself.
     }
   }
 
-  async #tab(): Promise<Tab> {
+  // The page in use, for as long as the browser is in these hands.
+  async #tab(over: AbortSignal): Promise<Tab> {
     const until = Date.now() + LEAVE_MS;
     while (!this.#current && Date.now() < until) {
       // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
@@ -387,11 +437,11 @@ export class Browser {
     if (!tab) {
       throw new RefusalError("closed");
     }
-    await tab.ready;
-    return tab;
+    await tab.page.ready;
+    return tab.until(over);
   }
 
-  #change(turn: number, person: boolean): void {
+  #change(turn: number, person: boolean): AbortSignal {
     if (turn <= this.#turn) {
       throw new RefusalError("turn");
     }
@@ -400,12 +450,9 @@ export class Browser {
     }
     this.#turn = turn;
     this.#person = person;
-  }
-
-  #still(turn: number): void {
-    if (turn !== this.#turn) {
-      throw new RefusalError("turn");
-    }
+    this.#hands.abort();
+    this.#hands = new AbortController();
+    return this.#hands.signal;
   }
 
   // One thing at a time, in the order they were asked.
@@ -424,24 +471,28 @@ export class Browser {
   async #inTurn<T>(
     turn: number,
     person: boolean,
-    job: () => Promise<T>
+    job: (over: AbortSignal) => Promise<T>
   ): Promise<T> {
     return await this.#next(async () => {
-      this.#still(turn);
+      if (turn !== this.#turn) {
+        throw new RefusalError("turn");
+      }
       if (this.#person !== person) {
         throw new RefusalError("control");
       }
-      return await job();
+      return await job(this.#hands.signal);
     });
   }
 
-  async #step(turn: number, step: Step): Promise<void> {
-    const tab = await this.#tab();
+  async #step(over: AbortSignal, step: Step): Promise<void> {
+    const tab = await this.#tab(over);
     if (step.do === "open") {
       const address = addressOf(step.url);
       if (!onSites(address.href, this.#sites)) {
         throw new RefusalError("site");
       }
+      // Nothing of where it was stays behind.
+      await this.#closeOthers(tab);
       await go(tab, address.href);
     } else if (step.do === "back") {
       await back(tab);
@@ -451,9 +502,9 @@ export class Browser {
       await this.#touch(tab);
       await press(tab, step.key);
     } else if (step.do === "click") {
-      await this.#point(turn, tab, step.ref);
+      await this.#point(tab, step.ref);
     } else if (step.do === "type") {
-      await this.#type(turn, tab, step);
+      await this.#type(tab, step);
     }
   }
 
@@ -463,13 +514,12 @@ export class Browser {
   }
 
   // Clicks an element. Whether it is a list, which opens nothing to click on.
-  async #point(turn: number, tab: Tab, ref: number): Promise<boolean> {
+  async #point(tab: Tab, ref: number): Promise<boolean> {
     const at = await tab.run(POINT(ref, false));
     if (at === null || at === undefined) {
       throw new RefusalError("gone");
     }
     await this.#touch(tab);
-    this.#still(turn);
     const { list: isList, x, y } = record(at);
     if (isList !== true) {
       await click(tab, number(x), number(y));
@@ -478,11 +528,10 @@ export class Browser {
   }
 
   async #type(
-    turn: number,
     tab: Tab,
     step: { enter?: boolean; ref: number; text: string }
   ): Promise<void> {
-    if (await this.#point(turn, tab, step.ref)) {
+    if (await this.#point(tab, step.ref)) {
       if ((await tab.run(PICK(step.ref, step.text))) !== true) {
         throw new RefusalError("option");
       }
@@ -491,78 +540,68 @@ export class Browser {
     if (record(await tab.run(POINT(step.ref, true))).x === undefined) {
       throw new RefusalError("gone");
     }
-    this.#still(turn);
     await write(tab, step.text);
     if (step.enter === true) {
       await this.#touch(tab);
-      this.#still(turn);
       await press(tab, "enter");
     }
   }
 
-  async #input(input: PersonInput): Promise<void> {
-    const tab = await this.#tab();
+  async #input(tab: Tab, input: PersonInput): Promise<void> {
+    const { secret } = await focused(tab);
     if (input.kind === "text") {
-      const { secret } = await this.#focused();
       await write(tab, input.text);
       if (secret) {
         this.#secrets.typed(input.text);
-        await this.#shown();
+        await this.#shown(tab);
       }
     } else if (input.kind === "scroll") {
       await scroll(tab, input, input.down);
     } else if (input.kind === "click") {
       this.#secrets.done();
-      // A field stays a password field after "show password" is clicked.
-      await this.#focused();
       const { x, y } = await placeOf(tab, input);
       await click(tab, x, y);
-    } else if (input.key === "backspace") {
-      await press(tab, input.key);
-      this.#secrets.erased();
-      await this.#shown();
     } else {
       if (["enter", "tab"].includes(input.key)) {
         this.#secrets.done();
       }
       await press(tab, input.key);
+      if (input.key === "backspace") {
+        this.#secrets.erased();
+      } else if (input.key === "space" && secret) {
+        this.#secrets.typed(" ");
+      }
+      await this.#shown(tab);
     }
   }
 
-  async #focused(): Promise<{ secret: boolean; value: string }> {
-    try {
-      const tab = await this.#tab();
-      const { secret, value } = record(await tab.run(FOCUSED));
-      return { secret: secret !== false, value: text(value) };
-    } catch {
-      return { secret: true, value: "" };
-    }
+  // Which fields are of a password now: one stays so after "show password".
+  async #noteFields(over: AbortSignal): Promise<void> {
+    const noted = async (): Promise<void> => {
+      try {
+        await focused(await this.#tab(over));
+      } catch {
+        // No page to look at yet.
+      }
+    };
+    await Promise.race([noted(), wait(FOCUS_MS)]);
   }
 
-  async #shown(): Promise<void> {
-    const { secret, value } = await this.#focused();
+  async #shown(tab: Tab): Promise<void> {
+    const { secret, value } = await focused(tab);
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }
   }
 
-  async #reopen(): Promise<void> {
+  async #reopen(over: AbortSignal): Promise<void> {
     this.#secrets.done();
     this.#screen.hide();
     this.#gate.toAgent();
     this.#gate.forget();
     this.#said = "";
-    const tab = await this.#tab();
+    const tab = await this.#tab(over);
     const url = await tab.address();
-    await Promise.all(
-      [...this.#tabs.values()]
-        .filter((other) => other !== tab)
-        .map(async (other) => {
-          await this.#chrome.call("Target.closeTarget", {
-            targetId: other.target,
-          });
-        })
-    );
     await tab.call("Page.navigate", { url: BLANK });
     const until = Date.now() + LEAVE_MS;
     // oxlint-disable-next-line no-await-in-loop -- until it left the page
@@ -573,6 +612,9 @@ export class Browser {
       // oxlint-disable-next-line no-await-in-loop -- as above
       await wait(STEP_MS);
     }
+    await this.#closeOthers(tab);
+    // Before any page can use it: "back" would bring what the person had.
+    await forgetHistory(tab);
     this.#screen.show();
     if (onSites(url, this.#sites)) {
       await tab.call("Page.navigate", { url });
@@ -581,32 +623,34 @@ export class Browser {
     }
   }
 
-  // "Back" would bring the page the person used. Chrome refuses while another
-  // page is on its way.
-  async #forgetHistory(): Promise<void> {
-    const tab = await this.#tab();
+  // Closing, a page may open another.
+  async #closeOthers(tab: Tab): Promise<void> {
     const until = Date.now() + LEAVE_MS;
     for (;;) {
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- one try after the other
-        await tab.call("Page.resetNavigationHistory");
-        return;
-      } catch (error) {
-        if (Date.now() > until) {
-          throw error;
-        }
-        // oxlint-disable-next-line no-await-in-loop -- as above
-        await wait(STEP_MS);
+      const others = [...this.#tabs.keys()].filter((id) => id !== tab.target);
+      if (others.length === 0) {
+        break;
       }
+      if (Date.now() > until) {
+        throw new RefusalError("closed");
+      }
+      // oxlint-disable-next-line no-await-in-loop -- until none is left
+      await Promise.allSettled(
+        others.map(async (targetId) => {
+          await this.#chrome.call("Target.closeTarget", { targetId });
+        })
+      );
+      // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
+      await wait(STEP_MS);
     }
   }
 
   // A page opened only to send what was then refused stays empty.
-  async #leaveEmpty(): Promise<void> {
-    const tab = await this.#tab();
+  async #leaveEmpty(over: AbortSignal): Promise<void> {
+    const tab = await this.#tab(over);
     if (this.#tabs.size > 1 && ["", BLANK].includes(await tab.address())) {
       await this.#chrome.call("Target.closeTarget", { targetId: tab.target });
-      while (this.#current === tab) {
+      while (this.#current?.target === tab.target && !over.aborted) {
         // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
         await wait(STEP_MS);
       }
@@ -614,39 +658,47 @@ export class Browser {
   }
 
   // Lets what was started finish: another page, a request, a change on screen.
-  async #settle(turn: number, withinMs: number): Promise<void> {
+  async #settle(over: AbortSignal, withinMs: number): Promise<void> {
     const until = Date.now() + withinMs;
     await wait(PAUSE_MS);
-    while (Date.now() < until && this.#gate.held.length === 0) {
-      this.#still(turn);
+    while (
+      Date.now() < until &&
+      !over.aborted &&
+      this.#gate.held.length === 0
+    ) {
       // oxlint-disable-next-line no-await-in-loop -- until the page is there
-      if (await this.#loaded()) {
+      if (await this.#loaded(over)) {
         break;
       }
       // oxlint-disable-next-line no-await-in-loop -- as above
       await wait(STEP_MS);
     }
     await wait(PAUSE_MS);
-    this.#still(turn);
+    if (over.aborted) {
+      throw new RefusalError("turn");
+    }
   }
 
-  async #loaded(): Promise<boolean> {
-    const tab = await this.#tab();
+  async #loaded(over: AbortSignal): Promise<boolean> {
+    const tab = await this.#tab(over);
     try {
-      return (await tab.run("document.readyState")) === "complete";
+      return (await tab.run("document.readyState", FOCUS_MS)) === "complete";
     } catch {
       return false;
     }
   }
 
-  async #view(): Promise<View> {
-    const tab = await this.#tab();
+  // All of it passes here, and what a person typed is hidden before it is cut.
+  async #view(over: AbortSignal): Promise<View> {
+    const tab = await this.#tab(over);
     const mask = (v: unknown, most: number): string =>
       this.#secrets.mask(text(v)).slice(0, most);
     // While another page waits to be asked for, Chrome runs nothing in this one.
     const page = this.#gate.leaving ? this.#last : await read(tab);
+    const { away, dropped } = this.#gate.told();
     return {
-      ...this.#gate.told(),
+      away: mask(away, PAGE_LIMITS.label),
+      dropped: dropped.map((site) => mask(site, PAGE_LIMITS.label)),
       elements: list(page.elements).map((element) => {
         const { checked, disabled, label, ref, role, value } = record(element);
         return {
@@ -654,19 +706,20 @@ export class Browser {
           disabled: disabled === true,
           label: mask(label, PAGE_LIMITS.label),
           ref: number(ref),
-          role: text(role),
+          role: mask(role, MOST_ROLE),
           value: mask(value, PAGE_LIMITS.label),
         };
       }),
       held: this.#gate.held.map((held) => ({
         ...held,
-        url: this.#secrets.mask(held.url),
+        fields: held.fields.map((field) => mask(field, PAGE_LIMITS.label)),
+        url: mask(held.url, PAGE_LIMITS.url),
       })),
       password: page.password === true,
       said: mask(this.#said, MOST_SAID),
       text: mask(page.text, PAGE_LIMITS.text),
       title: mask(page.title, PAGE_LIMITS.label),
-      url: this.#secrets.mask(text(page.url)),
+      url: mask(page.url, PAGE_LIMITS.url),
     };
   }
 }

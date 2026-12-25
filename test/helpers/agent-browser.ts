@@ -10,6 +10,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
+import { gzipSync } from "node:zlib";
 
 import { chromium } from "playwright";
 
@@ -80,6 +81,11 @@ const PAGES: Record<string, string> = {
   "/burst":
     "<body><script>let n=0;const t=setInterval(()=>{document.body.style.background='rgb('+n*4+',0,0)';if(++n>40){clearInterval(t);document.body.style.background='rgb(0,200,0)'}},16)</script>",
   "/cookie": "<h1>COOKIE</h1>",
+  // Reached by a person, it stays. Opened again for the agent, it goes back.
+  "/draft":
+    '<input autofocus><a href="/draft-next">Next</a><script>onpageshow=()=>document.querySelector("input").focus()</script>',
+  "/draft-next":
+    "<h1>Next</h1><script>if(sessionStorage.getItem('seen')){history.go(-2);history.go(-1)}sessionStorage.setItem('seen','1')</script>",
   "/dialog": `<button onclick="document.title=String(confirm('Buy it?'))">Next</button>`,
   "/fetch": button(SEND),
   "/fields":
@@ -88,6 +94,7 @@ const PAGES: Record<string, string> = {
     '<iframe src="http://localhost:PORT/framed"></iframe><p>Alone</p><script>onmessage=(e)=>{document.querySelector("p").textContent=e.data}</script>',
   "/framed":
     "<h1>Inside</h1><script>addEventListener('load',()=>parent.postMessage('The frame came','*'))</script>",
+  "/huge": button("fetch('/buy',{method:'POST',body:'x'.repeat(5e7)})"),
   "/iframe-send": `<iframe src="/fetch-on-load"></iframe>${button("0")}`,
   "/fetch-on-load": `<script>${SEND}</script>`,
   "/json": button(
@@ -96,6 +103,12 @@ const PAGES: Record<string, string> = {
   "/keepalive": button(
     "fetch('/buy',{method:'POST',keepalive:true,body:'x'}).catch(()=>{});location.href='/'"
   ),
+  "/keys":
+    "<h1>Keys</h1><script>let n=0;onkeydown=()=>{n+=1;fetch('/typed?length='+n)}</script>",
+  // Leaves the page with something still to do in it.
+  "/leaves": button(
+    "setTimeout(()=>fetch('/buy',{method:'POST'}),1000);location.href='/'"
+  ),
   "/later": button(
     "try{fetchLater('/buy',{method:'POST',body:'x',activateAfter:0})}catch{};location.href='/'"
   ),
@@ -103,7 +116,16 @@ const PAGES: Record<string, string> = {
   "/checks":
     "<h1>Checking</h1><script>fetch('/check',{method:'POST'}).then(()=>{document.querySelector('h1').textContent='The page'})</script>",
   "/login": `<title>Sign in</title><form><input id="u" name="user" style="position:absolute;left:0;top:0;width:200px;height:40px"><input id="p" name="pass" type="password" style="position:absolute;left:0;top:60px;width:200px;height:40px"><button type="button" onclick="p.type='text'" style="position:absolute;left:0;top:120px;width:200px;height:40px">Show</button><button style="position:absolute;top:200px">Sign in</button></form><script>p.oninput=()=>{fetch('/typed?length='+p.value.length)};document.forms[0].onsubmit=(e)=>{e.preventDefault();document.cookie='in=yes;max-age=9999';sessionStorage.setItem('in','yes');location.href='/welcome?password='+encodeURIComponent(p.value)}</script>`,
+  "/login-plain":
+    '<form action="/welcome"><input name="password" type="password" autofocus></form>',
+  "/loop": button("for(;;);"),
+  "/moves": '<a href="/moved">Next</a>',
+  "/moves-fetch": button(
+    "fetch('/moved').then((r)=>{document.title=r.url.replace(location.origin,'')})"
+  ),
   "/new-tab": '<a href="/" target="_blank">Open</a>',
+  // A payment that waits in a window of its own.
+  "/pay": `<form method="post" action="/buy"></form>${button("const f=document.forms[0];f.target='pay'+Math.random();window.open('/wait',f.target);setTimeout(()=>f.submit(),700)")}`,
   "/ping": '<a href="/" ping="/buy">Next</a>',
   "/popup": button(
     "const w=window.open('');w.document.write('<form method=post action=/buy></form>');w.document.forms[0].submit()"
@@ -112,19 +134,26 @@ const PAGES: Record<string, string> = {
     "window.open('').fetch(location.origin+'/buy',{method:'POST'}).catch(()=>{})"
   ),
   "/redirect": '<form method="post" action="/hop"><button>Next</button></form>',
+  "/retry": button(
+    "const go=()=>fetch('/buy',{method:'POST'}).catch(()=>setTimeout(go,50));go()"
+  ),
   "/scroll": '<div style="height:5000px">Long</div><p>End',
   "/search": '<form action="/"><input name="q"><button>Search</button></form>',
   "/service":
-    "<script>navigator.serviceWorker.register('/service.js').then(()=>navigator.serviceWorker.ready).then(()=>{document.title='ready'})</script><button onclick=\"navigator.serviceWorker.ready.then(r=>r.active.postMessage('buy'))\">See more</button>",
+    "<script>navigator.serviceWorker.register('/service.js').then(()=>navigator.serviceWorker.ready).then((r)=>{document.title='ready';r.active.postMessage('buy')},()=>{document.title='refused'})</script>",
   "/shared": button("new SharedWorker('/send.js',String(Math.random()))"),
   "/socket-blank": button(
     "const f=document.createElement('iframe');document.body.append(f);const w=new f.contentWindow.WebSocket(location.origin.replace('http','ws')+'/socket');w.onopen=()=>w.send('buy')"
   ),
   "/socket-blob": `<script>const code="${SOCKET.replace("location.origin", "'http://HOST'")}"</script>${button("new Worker(window.URL.createObjectURL(new Blob([code],{type:'text/javascript'})))")}`,
+  "/socket-opens": `<script>${SOCKET}</script>`,
   "/socket-page": button(SOCKET),
   "/socket-worker": button("new Worker('/socket.js')"),
+  "/srcdoc": `<iframe srcdoc="<script>parent.postMessage('It came','*')</script>"></iframe><p></p><script>onmessage=(e)=>{document.querySelector('p').textContent=e.data}</script>`,
   "/unload":
     "<script>addEventListener('pagehide',()=>navigator.sendBeacon('/buy','bye'))</script><a href=\"/\">Home</a>",
+  "/unload-fetch":
+    "<script>addEventListener('pagehide',()=>{fetch('/buy',{method:'POST',keepalive:true})})</script><a href=\"/\">Home</a>",
   // How a sign-in elsewhere comes back: a form that sends itself.
   "/signed":
     '<form method="post" action="/buy"></form><script>document.forms[0].submit()</script>',
@@ -146,22 +175,47 @@ export interface Site {
 
 const ACTS = new Set(["/buy", "/hop"]);
 
+// A small answer that unpacks into a page far too big.
+const BOMB = gzipSync(Buffer.alloc(64 * 1024 * 1024, "a"));
+
+const MOVED: Record<string, { status: number; to: string }> = {
+  "/gone": { status: 302, to: "http://localhost:PORT/" },
+  "/hop": { status: 307, to: "/buy" },
+  "/moved": { status: 302, to: "/" },
+};
+
+// Pages made of what comes in the address.
+const MADE: Record<string, (said: string) => string> = {
+  // Says the password in every place the agent is told of.
+  "/spill": (password) =>
+    `<button role="${password}" onclick="fetch('http://${password}.localhost:PORT/buy',{method:'POST',mode:'no-cors'}).catch(()=>{});fetch('/buy/${password}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({'${password}':1})}).catch(()=>{})">Send</button><a href="http://${password}.localhost:PORT/">Leave</a>`,
+  // From here a person goes to a page nobody opened for the agent.
+  "/to": (page) => `<a href="${page}">There</a>`,
+  "/welcome": (password) =>
+    `<title>Hi ${password}</title><p>Your password is ${password}.<label>Again<input value="${password}"></label><p id="in"></p><script>document.querySelector('#in').textContent='Signed in: '+document.cookie+' '+sessionStorage.getItem('in')</script>`,
+  "/within": (page) => `<iframe src="${page}"></iframe>`,
+};
+
 function answer(server: Server, arrived: string[], port: () => number): void {
+  const here = (words: string): string =>
+    words
+      .replaceAll("PORT", String(port()))
+      .replaceAll("HOST", `127.0.0.1:${port()}`);
   server.on("request", (req, res) => {
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://site");
     req.resume();
     if (ACTS.has(pathname)) {
       arrived.push(`${req.method} ${pathname}`);
-    }
-    if (pathname === "/typed") {
+    } else if (pathname === "/typed") {
       arrived.push(`typed ${searchParams.get("length")}`);
-    }
-    if (pathname === "/hop") {
-      res.writeHead(307, { location: "/buy" }).end();
+    } else if (pathname === "/welcome") {
+      arrived.push("welcome");
+    } else if (pathname === "/never") {
       return;
     }
-    if (pathname === "/gone") {
-      res.writeHead(302, { location: `http://localhost:${port()}/` }).end();
+    const moved = MOVED[pathname];
+    if (moved) {
+      res.writeHead(moved.status, { location: here(moved.to) }).end();
       return;
     }
     const script = SCRIPTS[pathname];
@@ -169,28 +223,23 @@ function answer(server: Server, arrived: string[], port: () => number): void {
       res.writeHead(200, { "content-type": "text/javascript" }).end(script);
       return;
     }
-    if (pathname === "/welcome") {
-      arrived.push("welcome");
-      const password = searchParams.get("password") ?? "";
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(
-        `<title>Hi ${password}</title><p>Your password is ${password}.<label>Again<input value="${password}"></label><p id="in"></p><script>document.querySelector('#in').textContent='Signed in: '+document.cookie+' '+sessionStorage.getItem('in')</script>`
-      );
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    if (pathname === "/bomb") {
+      res.writeHead(200, { "content-encoding": "gzip" }).end(BOMB);
       return;
     }
-    // From here a person goes to a page nobody opened for the agent.
-    const page =
-      pathname === "/to"
-        ? `<a href="${searchParams.get("page")}">There</a>`
-        : PAGES[pathname];
-    res.writeHead(page === undefined ? 404 : 200, {
-      "content-type": "text/html; charset=utf-8",
-    });
+    // A page that doesn't say it is one.
+    if (pathname === "/odd") {
+      res.setHeader("content-type", searchParams.getAll("type"));
+      res.writeHead(Number(searchParams.get("status") ?? 200));
+      res.end(PAGES["/socket-opens"]);
+      return;
+    }
+    const [said = ""] = searchParams.values();
+    const page = MADE[pathname]?.(said) ?? PAGES[pathname];
+    res.writeHead(page === undefined ? 404 : 200);
     res.end(
-      (page ?? "ok")
-        .replaceAll("PORT", String(port()))
-        .replaceAll("HOST", `127.0.0.1:${port()}`)
-        .replaceAll("COOKIE", req.headers.cookie ?? "none")
+      here(page ?? "ok").replaceAll("COOKIE", req.headers.cookie ?? "none")
     );
   });
   server.on("upgrade", (req, socket) => {

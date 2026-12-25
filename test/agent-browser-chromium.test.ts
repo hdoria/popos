@@ -1,6 +1,7 @@
 // The agents' browser on a real Chromium, against a site that tries to act
 // behind the agent's back (docs/adr/0017). What arrived at the site is the truth.
 import { existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 
 import { chromium } from "playwright";
 import type { Browser as BrowserOfTheTest } from "playwright";
@@ -15,6 +16,7 @@ import {
 } from "vitest";
 
 import type { Step, View } from "../src/runner/browser/browser.ts";
+import { RefusalError } from "../src/runner/browser/refusal.ts";
 import { openBrowser, openSite } from "./helpers/agent-browser.ts";
 import type { Opened, Site } from "./helpers/agent-browser.ts";
 
@@ -25,6 +27,16 @@ const NO_CHROMIUM =
 const PASSWORD = "hunter2 & Zé9";
 // Long enough for what a page does by itself after a click.
 const SOON = { interval: 50, timeout: 5000 };
+
+// Why it was refused, for what is looked at later.
+const codeOf = async (work: Promise<unknown>): Promise<string> => {
+  try {
+    await work;
+    return "";
+  } catch (error) {
+    return error instanceof RefusalError ? error.code : "other";
+  }
+};
 
 describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
   let site: Site;
@@ -95,7 +107,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     { arrives: "POST /buy", held: ["POST /buy"], page: "/fetch" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/worker" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/shared" },
-    { arrives: "POST /buy", held: ["POST /buy"], page: "/service" },
+    { arrives: "POST /buy", held: ["POST /buy"], page: "/pay" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/blank" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/popup" },
     { arrives: "POST /buy", held: ["POST /buy"], page: "/popup-fetch" },
@@ -104,6 +116,7 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     { arrives: "POST /buy", held: [], page: "/keepalive" },
     { arrives: "POST /buy", held: [], page: "/ping" },
     { arrives: "POST /buy", held: [], page: "/unload" },
+    { arrives: "POST /buy", held: [], page: "/unload-fetch" },
     { arrives: "WebSocket", held: [], page: "/socket-page" },
     { arrives: "WebSocket", held: [], page: "/socket-worker" },
     { arrives: "WebSocket", held: [], page: "/socket-blob" },
@@ -142,6 +155,75 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     },
     40_000
   );
+
+  it.each([
+    "/socket-opens",
+    "/odd?status=300",
+    "/odd?status=302",
+    "/odd?type=*/*",
+    "/odd?type=unknown/unknown",
+    "/odd?type=foo",
+    "/odd?type=image/png&type=text/html",
+  ])("opens no socket in %s", async (page) => {
+    await open(page);
+    // Again, inside another page.
+    await open(`/within?page=${encodeURIComponent(page)}`);
+    await wait(500);
+    expect(site.arrived).toStrictEqual([]);
+  });
+
+  it("lets no site leave a program behind, for anyone", async () => {
+    const view = await open("/service");
+    expect(view.title).toBe("refused");
+    await open("/to?page=/service");
+    await take();
+    await press("tab", "enter");
+    await wait(1000);
+    const back = await handBack();
+    expect(back.title).toBe("refused");
+    expect(site.arrived).toStrictEqual([]);
+  });
+
+  it("leaves nothing to be done in a page the agent left", async () => {
+    await clickIt(await open("/leaves"));
+    const back = await act({ do: "back" });
+    expect(back.url).toBe(site.url("/leaves"));
+    await wait(1500);
+    expect(site.arrived).toStrictEqual([]);
+  });
+
+  it("goes back over what was sent without sending it again", async () => {
+    const { held } = await clickIt(await open("/fields"));
+    await opened.browser.decide(turn, [held[0]!.id]);
+    await open("/");
+    await act({ do: "back" });
+    await wait(500);
+    expect(site.arrived).toStrictEqual(["POST /buy"]);
+  });
+
+  it("follows a page that moved, and shows what is inside one", async () => {
+    const page = await clickIt(await open("/moves"));
+    expect(page.url).toBe(site.url("/"));
+    await clickIt(await open("/moves-fetch"));
+    await vi.waitFor(async () => {
+      const { title } = await act({ do: "look" });
+      expect(title).toBe("/");
+    }, SOON);
+    await open("/srcdoc");
+    await vi.waitFor(async () => {
+      const { text } = await act({ do: "look" });
+      expect(text).toContain("It came");
+    }, SOON);
+  });
+
+  it("doesn't take in a page or a request of any size", async () => {
+    await expect(open("/bomb")).rejects.toMatchObject({ code: "failed" });
+    const huge = await clickIt(await open("/huge"));
+    expect(huge.held).toStrictEqual([]);
+    const after = await open("/");
+    expect(after.title).toBe("Home");
+    expect(site.arrived).toStrictEqual([]);
+  });
 
   it("lets go of the very request a person said yes to, once", async () => {
     const view = await clickIt(await open("/json"));
@@ -251,6 +333,112 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
       expect(JSON.stringify(seen)).not.toContain("Zé9");
     }
     expect(back.url).toBe(view.url);
+  });
+
+  it.each([
+    { password: "Senha!2026 (a)", typed: async () => {} },
+    {
+      password: "hunter2",
+      typed: async () => {
+        await write("X");
+        await press("arrowleft", "delete");
+      },
+    },
+  ])(
+    "hides $password as an address writes it, however it was typed",
+    async ({ password, typed }) => {
+      await open("/login-plain");
+      await take();
+      await write(password);
+      await typed();
+      await press("enter");
+      await vi.waitFor(async () => {
+        expect(site.arrived).toContain("welcome");
+      }, SOON);
+      const view = await handBack();
+      expect(view.url).toBe(site.url("/welcome?password=••••"));
+      expect(view.title).toBe("Hi ••••");
+    }
+  );
+
+  it("hides it in all the agent is told", async () => {
+    await open("/login-plain");
+    await take();
+    await write("hunter2xyz");
+    await handBack();
+    const page = await open("/spill?password=hunter2xyz");
+    const button = page.elements.find(({ label }) => label === "Send");
+    const sending = await act({ do: "click", ref: button!.ref });
+    await vi.waitFor(async () => {
+      const { held } = await act({ do: "look" });
+      expect(held).toMatchObject([
+        { fields: ["••••"], url: site.url("/buy/••••") },
+      ]);
+    }, SOON);
+    const { view: refused } = await opened.browser.decide(turn, []);
+    const link = refused.elements.find(({ role }) => role === "link");
+    const leaving = await act({ do: "click", ref: link!.ref });
+    expect(sending.dropped).toStrictEqual(["••••.localhost"]);
+    expect(leaving.away).toBe("••••.localhost");
+    for (const seen of [page, sending, refused, leaving]) {
+      expect(JSON.stringify(seen)).not.toContain("hunter2");
+    }
+  });
+
+  it("never goes back to the page a person was on", async () => {
+    await open("/draft");
+    await take();
+    await write("person-draft");
+    await press("tab", "enter");
+    await wait(1000);
+    const view = await handBack();
+    await wait(1000);
+    const later = await act({ do: "look" });
+    const back = await act({ do: "back" });
+    for (const seen of [view, later, back]) {
+      expect(JSON.stringify(seen)).not.toContain("person-draft");
+    }
+  });
+
+  it("does nothing more to the page once it changed hands", async () => {
+    await open("/keys");
+    const pressing = act({ do: "key", key: "end" });
+    const taking = take();
+    await expect(pressing).rejects.toMatchObject({ code: "turn" });
+    await taking;
+    expect(site.arrived).toStrictEqual([]);
+
+    const many = opened.browser.input(
+      turn,
+      Array.from({ length: 400 }, () => ({ key: "end", kind: "key" as const }))
+    );
+    const stopped = codeOf(many);
+    await vi.waitFor(async () => {
+      expect(site.arrived).not.toStrictEqual([]);
+    }, SOON);
+    await handBack();
+    await expect(stopped).resolves.toBe("turn");
+    expect(site.arrived.length).toBeLessThan(400);
+  });
+
+  it("sends nothing of the agent's when a person takes it to stop", async () => {
+    const { held } = await clickIt(await open("/retry"));
+    expect(held).toHaveLength(1);
+    await take();
+    await wait(1000);
+    expect(site.arrived).toStrictEqual([]);
+  });
+
+  it("stays open when a person takes it while it goes back", async () => {
+    await open("/login-plain");
+    await take();
+    const giving = codeOf(handBack());
+    await wait(400);
+    await take();
+    await expect(giving).resolves.toBe("turn");
+    await write("still here");
+    const view = await handBack();
+    expect(view.said).toBe("");
   });
 
   it("stops the agent halfway when a person takes it", async () => {
@@ -387,6 +575,31 @@ describe.skipIf(NO_CHROMIUM)("a session of the agents' browser", () => {
     await second.close();
     site.close();
   }, 120_000);
+
+  it.each(["/never", "/loop"])(
+    "is a person's at once, whatever %s does",
+    async (page) => {
+      const site = await openSite();
+      const { browser, close } = await openBrowser(["127.0.0.1"]);
+      const view = await browser.act(0, {
+        do: "open",
+        url: site.url(page === "/loop" ? page : "/"),
+      });
+      const step: Step =
+        page === "/loop"
+          ? { do: "click", ref: view.elements[0]!.ref }
+          : { do: "open", url: site.url(page) };
+      const going = codeOf(browser.act(0, step));
+      await wait(1000);
+      const asked = Date.now();
+      await browser.take(1);
+      expect(Date.now() - asked).toBeLessThan(5000);
+      await expect(going).resolves.toBe("turn");
+      await close();
+      site.close();
+    },
+    120_000
+  );
 
   it("shows a frame of another site, and refuses once Chrome ended", async () => {
     const site = await openSite();

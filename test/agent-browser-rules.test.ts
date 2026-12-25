@@ -1,14 +1,16 @@
 // What the agents' browser decides without a Chrome (docs/adr/0017).
 import { PassThrough } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { Devtools } from "../src/runner/browser/devtools.ts";
 import { TypedSecrets } from "../src/runner/browser/typed-secrets.ts";
+import { WriteGate } from "../src/runner/browser/write-gate.ts";
 import {
   describeWrite,
+  goesOn,
   onSites,
-  opensAsPage,
   verdictOn,
 } from "../src/runner/browser/writes.ts";
 import type { Asked } from "../src/runner/browser/writes.ts";
@@ -114,39 +116,31 @@ describe("what a person is told of a request", () => {
 
   it("keeps the names short and few", () => {
     const many = new URLSearchParams(
-      Array.from({ length: 50 }, (_, n) => [`${n}${"a".repeat(100)}`, "1"])
+      Array.from({ length: 50 }, (_, n) => [`${n}${"a".repeat(5000)}`, "1"])
     );
     const names = told(
       many.toString(),
       "application/x-www-form-urlencoded;charset=UTF-8"
     );
     expect(names).toHaveLength(20);
-    expect(new Set(names.map(({ length }) => length))).toStrictEqual(
-      new Set([60])
-    );
+    // Cut further once what a person typed is hidden in them.
+    expect(Math.max(...names.map(({ length }) => length))).toBeLessThan(1001);
   });
 });
 
-describe("an answer that opens as a page", () => {
+const moved = (value: string) => [{ name: "Location", value }];
+
+describe("an answer that goes on to another address", () => {
   it.each([
-    { kind: "text/html; charset=utf-8", page: true },
-    { kind: "application/xhtml+xml", page: true },
-    { kind: "image/svg+xml", page: true },
-    { kind: undefined, page: true },
-    { kind: "application/pdf", page: false },
-    {
-      disposition: "attachment; filename=a.html",
-      kind: "text/html",
-      page: false,
-    },
-  ])("$kind $disposition: $page", ({ disposition, kind, page }) => {
-    const headers = [
-      ...(kind === undefined ? [] : [{ name: "Content-Type", value: kind }]),
-      ...(disposition === undefined
-        ? []
-        : [{ name: "content-disposition", value: disposition }]),
-    ];
-    expect(opensAsPage(headers)).toBe(page);
+    { goes: true, headers: moved("/next"), status: 302 },
+    { goes: true, headers: moved("/next"), status: 308 },
+    // Chrome shows these as pages, and a page can open a socket.
+    { goes: false, headers: [], status: 302 },
+    { goes: false, headers: moved(" "), status: 302 },
+    { goes: false, headers: moved("/next"), status: 300 },
+    { goes: false, headers: moved("/next"), status: 200 },
+  ])("$status $headers: $goes", ({ goes, headers, status }) => {
+    expect(goesOn(status, headers)).toBe(goes);
   });
 });
 
@@ -161,6 +155,20 @@ describe("what a person typed into a password field", () => {
     expect(
       secrets.mask("a my pass&word b my%20pass%26word c my+pass%26word")
     ).toBe("a •••• b •••• c ••••");
+  });
+
+  // Each browser and form writes some letters and not others.
+  it.each([
+    "Senha!2026 a+b(c)",
+    "Senha%212026+a%2Bb(c)",
+    "Senha!2026%20a+b%28c%29",
+    "Senha%25212026%2520a%252bb%2528c%2529",
+    "senha!2026 \n a+b(c)",
+  ])("is hidden as %s", (shown) => {
+    const secrets = new TypedSecrets();
+    secrets.typed("Senha!2026 a+b(c)");
+    secrets.done();
+    expect(secrets.mask(`<${shown}>`)).toBe("<••••>");
   });
 
   it("is hidden whole when it was typed in parts", () => {
@@ -199,7 +207,7 @@ describe("the line to Chrome", () => {
     const { chrome, from, to } = line();
     const heard = vi.fn<(said: unknown, session: string) => void>();
     chrome.on("Page.opened", heard);
-    const asked = chrome.call("Page.enable", { a: 1 }, "S");
+    const asked = chrome.call("Page.enable", { a: 1 }, { session: "S" });
     expect(String(to.read())).toBe(
       '{"id":1,"method":"Page.enable","params":{"a":1},"sessionId":"S"}\0'
     );
@@ -223,9 +231,39 @@ describe("the line to Chrome", () => {
     });
   });
 
+  it("refuses what is going on, and the rest, once it is over", async () => {
+    const { chrome, to } = line();
+    const hands = new AbortController();
+    const asked = chrome.call("Page.enable", {}, { over: hands.signal });
+    to.read();
+    hands.abort();
+    await expect(asked).rejects.toMatchObject({ code: "turn" });
+    await expect(
+      chrome.call("Page.enable", {}, { over: hands.signal })
+    ).rejects.toMatchObject({ code: "turn" });
+    expect(to.read()).toBeNull();
+  });
+
+  it("lets go of a line of any size, and reads the next", async () => {
+    const { chrome, from } = line();
+    const heard = vi.fn<(said: unknown, session: string) => void>();
+    chrome.on("Fetch.requestPaused", heard);
+    const asked = chrome.call("Page.enable");
+    const piece = "x".repeat(1024 * 1024);
+    from.write('{"method":"Fetch.requestPaused","params":{"n":"');
+    for (let n = 0; n < 40; n += 1) {
+      from.write(piece);
+    }
+    from.write('"}}\0{"id":1,"result":{"ok":true}}\0');
+    await expect(asked).resolves.toStrictEqual({ ok: true });
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it("gives up on an answer that doesn't come", async () => {
     const { chrome } = line();
-    await expect(chrome.call("Page.enable", {}, "", 20)).rejects.toMatchObject({
+    await expect(
+      chrome.call("Page.enable", {}, { withinMs: 20 })
+    ).rejects.toMatchObject({
       code: "closed",
     });
   });
@@ -248,4 +286,41 @@ describe("the line to Chrome", () => {
       });
     }
   );
+});
+
+describe("a request of the page before", () => {
+  it.each([
+    { answer: "Fetch.failRequest", document: "before" },
+    { answer: "Fetch.failRequest", document: undefined },
+    { answer: "Fetch.continueRequest", document: "now" },
+  ])("of $document, coming late: $answer", async ({ answer, document }) => {
+    const { chrome, from, to } = line();
+    const said = (method: string, params: Record<string, unknown>): void => {
+      from.write(`${JSON.stringify({ method, params })}\0`);
+    };
+    const gate = new WriteGate(chrome, ["shop.com"]);
+    const starting = gate.start();
+    from.write('{"id":1,"result":{}}\0');
+    await starting;
+    gate.pageAdded("page", "");
+    gate.touched("page");
+    said("Network.requestWillBeSent", { loaderId: "before", requestId: "0" });
+    if (document !== undefined) {
+      said("Network.requestWillBeSent", { loaderId: document, requestId: "1" });
+    }
+    // Until the line gave it all.
+    await setImmediate();
+    await gate.pageOpened("page", "now", "https://shop.com/next");
+    to.read();
+    said("Fetch.requestPaused", {
+      frameId: "page",
+      networkId: "1",
+      request: { headers: {}, method: "POST", url: "https://shop.com/buy" },
+      requestId: "paused",
+      resourceType: "Fetch",
+    });
+    await vi.waitFor(() => {
+      expect(String(to.read())).toContain(answer);
+    });
+  });
 });
