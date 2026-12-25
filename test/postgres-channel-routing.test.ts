@@ -1795,6 +1795,49 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(views(boss, id)).resolves.toStrictEqual([]);
     });
 
+    it("lets whoever wrote choose again, though what ended the first one couldn't be written at once", async () => {
+      const boss = await pageOf(owner);
+      // The reply held the first of them while the AI chose the second.
+      const [held, chosen] = [await make(boss), await make(boss)];
+      const id = await room(boss, [held, chosen], "auto");
+      await narrowed([held, chosen], [id]);
+      Object.assign(line, { asked: "", choice: pick(chosen), slow: true });
+      let page = await pageOf(narrow);
+      await page.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the answer", () => line.asked !== "");
+      await narrowed([held], [id]);
+      // A sequence keeps its count when what used it is undone: only the first try fails.
+      await sql.query(`
+        CREATE SEQUENCE ends;
+        CREATE FUNCTION fail_end() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+          BEGIN IF nextval('public.ends') = 1 THEN RAISE EXCEPTION 'disk full'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER fail_end BEFORE UPDATE ON agent_replies
+          FOR EACH ROW WHEN (NEW.status IN ('failed', 'refused')) EXECUTE FUNCTION fail_end();
+      `);
+      try {
+        line.slow = false;
+        await settle();
+        const { rows } = await sql.query("SELECT last_value FROM ends");
+        expect(rows).toStrictEqual([{ last_value: "2" }]);
+      } finally {
+        await sql.query(
+          "DROP TRIGGER fail_end ON agent_replies; DROP FUNCTION fail_end(); DROP SEQUENCE ends"
+        );
+      }
+      page = await pageOf(narrow);
+      const [last] = await views(page, id);
+      expect(last).toMatchObject({
+        picked: "choosing",
+        reason: "interrupted",
+        status: "failed",
+      });
+      expect(last).not.toHaveProperty("attemptUnavailable");
+      await again(page, id);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: held.id, picked: "auto" },
+      ]);
+    });
+
     it("leaves out an agent in test, and calls nobody when the AI names it", async () => {
       const boss = await pageOf(owner);
       const [first, second, testing] = [
