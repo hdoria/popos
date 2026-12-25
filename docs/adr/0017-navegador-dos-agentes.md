@@ -101,6 +101,7 @@ Este módulo não consegue garantir sozinho:
 - **Site que mostra a senha alterada**, por exemplo com uma letra em cada lugar, ou senha com menos de 4 caracteres, como o código de 3 dígitos do cartão.
 - **Senha num campo que o navegador não lê**, dentro de um quadro de outro site ou de uma parte fechada da página (_closed shadow root_). Ele só esconde o que foi digitado em sequência. Escapa a senha corrigida no meio com um clique ou com Delete, a cortada pelo limite do campo (`maxlength`) e a que a própria página escreveu. Aceitável só num piloto acompanhado.
 - **Senha escrita e enviada pela página no mesmo clique.** O campo não chega a ser lido com ela dentro.
+- **Página que recria o próprio campo a cada letra.** Cada começo do que foi digitado, a partir de 4 letras, fica escondido, e some também de palavras comuns. O navegador não distingue isso de um código com um campo por dígito, em que cada parte precisa ser escondida.
 - **Navegador que fecha no meio.** As senhas a esconder ficam só na memória. Depois de reiniciar, um site que ainda mostre uma delas a mostra ao agente. Guardá-las em disco seria pior.
 - **Quem faz login empresta aquele acesso** a todos os que podem usar a sessão. A tela precisa dizer isso.
 - **Perguntas da página** (`confirm`) são respondidas com não, também para a pessoa no controle.
