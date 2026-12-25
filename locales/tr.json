@@ -6795,7 +6795,7 @@
   "ui.teamBoard.columnsTitle": "Pano sütunları",
   "ui.teamBoard.comment": "Yorum yap",
   "ui.teamBoard.commentCount": "{comments} yorum",
-  "ui.teamBoard.commentDeleted": "Biri bu yorumu sildi. Yazdıklarınız hâlâ burada, yeni bir yorum olarak gönderebilirsiniz.",
+  "ui.teamBoard.commentDeleted": "Biri bu yorumu sildi. Yazdıkların hâlâ burada, yeni bir yorum olarak gönderebilirsin.",
   "ui.teamBoard.comments": "Yorumlar",
   "ui.teamBoard.createdBy": "Oluşturan: {name}",
   "ui.teamBoard.deleteBody": "Yorumlarıyla birlikte tüm ekip için panodan kalıcı olarak kalkar.",
