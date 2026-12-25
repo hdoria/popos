@@ -46,6 +46,7 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
+                replyBook = ReplyBook()
                 conversations = []
                 agents = []
                 revision += 1
@@ -74,6 +75,9 @@ final class Store {
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
     var needsName = false // the owner hasn't said their name yet
+    // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
+    private var replyBook = ReplyBook()
+    @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: a reply streaming in word by word changes its
@@ -159,6 +163,7 @@ final class Store {
     func opened(_ conversationId: String) {
         onScreen.append(conversationId) // counted: a thread over its channel is the same one twice
         tellViewing()
+        Task { await loadReplies(conversationId) }
     }
     func closed(_ conversationId: String) {
         guard let i = onScreen.lastIndex(of: conversationId) else { return }
@@ -304,11 +309,14 @@ final class Store {
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
+            replyBook.open(snap.replies)
             revision += 1
             loaded = true
             phase = .live
+            loadOpenReplies()
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -335,9 +343,18 @@ final class Store {
             guard stored[id] != nil, !syncing else { return }
             pendingText[id, default: ""] += text
             flushText()
-        case .agent(let a): upsert(&agents, a)
-        case .conversation(let c): upsert(&conversations, c)
-        case .conversationRemoved(let id): conversations.removeAll { $0.id == id }
+        case .agent(let a):
+            let before = agent(a.id)
+            upsert(&agents, a)
+            if let before, before.archived != a.archived { loadOpenReplies() }
+        case .conversation(let c):
+            let before = conversation(c.id)
+            upsert(&conversations, c)
+            // This comes with every message and every read: only a change in who answers is worth another read.
+            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+        case .conversationRemoved(let id):
+            conversations.removeAll { $0.id == id }
+            replyBook.forget(id)
         case .messagesRemoved(let ids):
             for id in ids { pendingText[id] = nil }
             index.remove(ids)
@@ -360,10 +377,20 @@ final class Store {
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
-        case .inbox(let i): inbox = i
+        case .inbox(let i?):
+            inboxReads.told()
+            inbox = i
+        case .inbox(nil): Task { await readInbox() }
         case .asks(let list): asks = list
-        case .agentAccess(let access): agentAccess = access
         case .ai: aiRevision += 1
+        case .agentReplies(let id, let list):
+            // A question asked, answered or closed says so only here: the server sends no inbox with it.
+            if replyBook.heard(id, list) { Task { await readInbox() } }
+        case .agentAccess(let access):
+            agentAccess = access
+            replyBook.access.available = access.answers
+            loadOpenReplies()
+        case .agentsPaused(let paused): replyBook.access.paused = paused
         case .other: break
         }
     }
@@ -502,7 +529,7 @@ final class Store {
     /// (an agent's go to its person, whoever covers for them, and the admins).
     var pendingApprovals: [Approval] { (inbox?.approvals ?? approvals).filter(\.isPending).sorted { $0.createdAt > $1.createdAt } }
 
-    /// Questions agents asked this person (or that wait for their yes to ask someone else).
+    /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
     /// On an older server: replies waiting for an answer of mine (the agent asked something).
@@ -585,9 +612,63 @@ final class Store {
         }
     }
 
-    func stop(_ message: Message) async { await act("stopRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui parar.")) }
-    func retry(_ message: Message) async { await act("retryRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui tentar de novo.")) }
-    func continueRun(_ message: Message) async { await act("continueRun", ["messageId": .string(message.id)], failed: String(localized: "Não consegui continuar.")) }
+    /// Waiting or being written, with Stop.
+    func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
+        phase == .live && serves("cancelAgentReply") ? replyBook.going(conversationId, thread: thread) : []
+    }
+
+    /// Ended without a whole answer, with another go.
+    func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
+        guard phase == .live else { return [] }
+        return replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true }
+            .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
+    }
+
+    /// The server cancelled it: there is nothing to try.
+    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+        phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+    }
+
+    /// Another go at it would be refused: it was repeated already, here or on another device.
+    func attemptGone(_ reply: AgentReply) -> Bool { phase == .live && replyBook.gone(reply) }
+
+    private func loadReplies(_ conversationId: String) async {
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
+        let since = replyBook.reading()
+        // Without it, the news of each reply still comes down the stream.
+        guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
+        replyBook.read(conversationId, since: since, list)
+    }
+
+    private func loadOpenReplies() {
+        for id in Set(onScreen) { Task { await loadReplies(id) } }
+    }
+
+    /// The inbox again, when the server only says it changed.
+    private func readInbox() async {
+        guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
+        // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
+        let read = try? await link.call("inbox", as: Inbox.self)
+        let (keep, again) = inboxReads.ended()
+        guard !stopped, phase == .live else { return }
+        if let read, keep { inbox = read }
+        if again { await readInbox() }
+    }
+
+    func stop(_ reply: AgentReply) async {
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
+        await loadReplies(reply.conversationId)
+    }
+
+    /// Another go at a reply, from the start (with a direction, if any) or from where it was cut. Throws what the server refused.
+    func attempt(_ reply: AgentReply, direction: String) async throws {
+        defer { Task { await loadReplies(reply.conversationId) } }
+        if reply.attempt == .goOn {
+            try await request("continueAgentReply", reply.named)
+        } else {
+            try await request("retryAgentReply", reply.again(direction))
+        }
+    }
 
     /// Throws the server's refusal (or no connection), for the sheet to show and keep what was typed.
     func decide(_ a: Approval, approve: Bool, reason: String? = nil, always: Bool = false) async throws {
@@ -611,7 +692,8 @@ final class Store {
 
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
-    func confirm(_ q: Question, _ ok: Bool) async throws { try await request("confirmQuestion", ["id": .string(q.id), "ok": .bool(ok)]) }
+    /// Closes the question without an answer: the agent isn't woken.
+    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", q.dismissal) }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])

@@ -17,13 +17,11 @@ export function AskedRow({ question }: { question: Question }) {
   const T = useTheme();
   const agent = store.agent(question.agentId);
   const late = question.deadlineAt > 0 && question.deadlineAt < Date.now();
-  const headline = question.needsConfirm
-    ? t('quer perguntar a %@', store.name(question.askedTo))
-    : question.askedTo === store.you
-      ? question.requestedBy === store.you || question.requestedBy.length === 0
-        ? t('perguntou')
-        : t('perguntou a você')
-      : t('perguntou a %@', store.name(question.askedTo)); // someone I cover for, or late
+  const headline = question.askedTo === store.you
+    ? question.requestedBy === store.you || question.requestedBy.length === 0
+      ? t('perguntou')
+      : t('perguntou a você')
+    : t('perguntou a %@', store.name(question.askedTo)); // someone I cover for, or late
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <AgentFace agent={agent} size={40} />
@@ -40,7 +38,7 @@ export function AskedRow({ question }: { question: Question }) {
   );
 }
 
-/** Answering a question (or saying whether the agent may ask someone else), right here. */
+/** Answering a question, or closing it without an answer, right here. */
 export function AnswerSheet({ question, openConversation, onDismiss }: { question: Question; openConversation: (id: string) => void; onDismiss: () => void }) {
   const store = useStore();
   const T = useTheme();
@@ -80,11 +78,11 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
     });
   };
 
-  const decide = (ok: boolean) => {
+  const dismissQuestion = () => {
     setBusy(true);
     store.launch(async () => {
       try {
-        await store.confirm(question, ok);
+        await store.dismissQuestion(question);
         onDismiss();
       } catch (e) {
         if (!(e instanceof Refusal)) throw e;
@@ -106,38 +104,21 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
           </View>
         </View>
         <MarkdownView text={question.text} style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16, padding: 14 }} />
-        {question.needsConfirm ? (
-          <>
-            <Text style={[body(13), { color: T.text2 }]}>
-              {t(
-                '%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa.',
-                agent?.name ?? t('O agente'),
-                store.person(question.askedTo)?.name ?? t('outra pessoa'),
-              )}
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <SoftButton title={t('Não')} style={{ flex: 1 }} enabled={!busy} onClick={() => decide(false)} />
-              <BigButton title={t('Pode perguntar')} style={{ flex: 1 }} enabled={!busy} onClick={() => decide(true)} />
-            </View>
-          </>
-        ) : (
-          <>
-            <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 14, borderWidth: 1, borderColor: T.border, padding: 11 /* 12 less the border */ }}>
-              <Field
-                value={text}
-                onValueChange={setText}
-                placeholder={t('Sua resposta')}
-                textStyle={body(16)}
-                minLines={3}
-                maxLines={10}
-                capitalization="sentences"
-                autoFocus
-                style={{ alignSelf: 'stretch' }}
-              />
-            </View>
-            <BigButton title={t('Responder')} enabled={!busy && text.trim().length > 0} busy={busy} onClick={send} />
-          </>
-        )}
+        <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 14, borderWidth: 1, borderColor: T.border, padding: 11 /* 12 less the border */ }}>
+          <Field
+            value={text}
+            onValueChange={setText}
+            placeholder={t('Sua resposta')}
+            textStyle={body(16)}
+            minLines={3}
+            maxLines={10}
+            capitalization="sentences"
+            autoFocus
+            style={{ alignSelf: 'stretch' }}
+          />
+        </View>
+        <BigButton title={t('Responder')} enabled={!busy && text.trim().length > 0} busy={busy} onClick={send} />
+        <SoftButton title={t('Dispensar')} enabled={!busy} onClick={dismissQuestion} />
         {problem != null ? <Text style={[body(13), { color: T.danger }]}>{problem}</Text> : null}
         {c != null && store.conversation(c) != null ? (
           <Pressable

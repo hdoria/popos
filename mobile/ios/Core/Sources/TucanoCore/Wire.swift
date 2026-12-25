@@ -74,10 +74,12 @@ public enum Event: Sendable {
     case settings(Settings)
     case wiki
     case people([Person], former: [Person]) // someone joined, left or changed their name
-    case inbox(Inbox) // what waits on this person changed
+    case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
     case asks([Ask]) // the work agents handed one another, as this person sees it now
+    case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
     case agentAccess(AgentAccess) // what this person may do with agents changed
     case ai // what is connected for agents to answer through changed (aiOptions)
+    case agentsPaused(Bool)
     case other(String)
 
     static func decode(_ json: JSON) -> Event? {
@@ -105,10 +107,12 @@ public enum Event: Sendable {
         case "settings": return field("settings", Settings.self).map(Event.settings)
         case "wiki": return .wiki
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
-        case "inbox": return .inbox(field("inbox", Inbox.self) ?? Inbox())
+        case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
+        case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
+        case "agents_paused": return .agentsPaused(field("paused", Bool.self) ?? false)
         default: return .other(type)
         }
     }
