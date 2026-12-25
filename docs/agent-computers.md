@@ -103,6 +103,10 @@ A [restored copy](postgres-restore.md#connecting-the-agents-computer-again) has 
 docker compose --file deploy/runner.yaml down --volumes
 ```
 
+### Going back to a version without it
+
+A version from before this one doesn't start on a database that has its tables. [`update`](new-client.md#move-to-another-version) puts the database back when the new version doesn't open. After that, the way back is a [restore](backup.md#restore) of a backup made before the update, which loses what was written since. Nothing has to be taken out of the roles first. Stop the runner's program too: its key is no longer known.
+
 ## Limits
 
 Set these in the environment of `docker compose`:
