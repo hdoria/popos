@@ -16,7 +16,9 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { PostgresTeams } from "../src/core/postgres/teams";
 import { PostgresChatPages } from "../src/server/postgres-chat";
+import { accessSummary, EVERYTHING, withTeams } from "../src/shared/access";
 import type {
   AgentFileExport,
   AgentFileImport,
@@ -64,8 +66,13 @@ const narrow = {
 };
 const alike = { ...person("person-alike", "Gil", "member"), access: only([]) };
 const member = person(FIXTURE.member, "Bia", "member");
+// A member with a selection, for a while an administrator.
+const passing = {
+  ...person("person-passing", "Igor", "member"),
+  access: only([]),
+};
 const PEOPLE = new Map<string, Person>(
-  [owner, keeper, narrow, alike, member].map((p) => [p.id, p])
+  [owner, keeper, narrow, alike, member, passing].map((p) => [p.id, p])
 );
 
 const refusal = async (p: Promise<unknown>): Promise<string> => {
@@ -118,6 +125,9 @@ const listed = async (page: Page): Promise<string[]> => {
   const { agents } = await page.call<Snapshot>("snapshot");
   return agents.map(({ id }) => id).toSorted();
 };
+// How many times a page was told of the people.
+const rosters = (page: Page): number =>
+  page.events().filter(({ type }) => type === "people").length;
 // The last thing a page was told of someone.
 const heardOf = (page: Page, who: Person): Person | undefined =>
   page
@@ -148,11 +158,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       open.push(page);
       return page;
     };
-    const select = async (who: Person, agents: string[]): Promise<void> => {
+    const store = async (who: Person, access: object): Promise<void> => {
       await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
         who.id,
-        only(agents),
+        access,
       ]);
+    };
+    const select = async (who: Person, agents: string[]): Promise<void> => {
+      await store(who, only(agents));
     };
     const selection = async (who: Person): Promise<PersonAccess | null> => {
       const { rows } = await sql.query<{ access: PersonAccess | null }>(
@@ -192,7 +205,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "INSERT INTO roles (id, name, permissions, created_at, updated_at) VALUES ('role-agents', 'Agents', '{manage_agents}', 1, 1)"
       );
-      for (const { id, name, role } of [keeper, narrow, alike]) {
+      for (const { id, name, role } of [keeper, narrow, alike, passing]) {
         await sql.query(
           "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, $3, 1)",
           [id, name, role]
@@ -616,6 +629,188 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [faro.id, ...ids].toSorted()
       );
       expect(now.conversations.map(({ id }) => id)).toContain(dm);
+      await manages(narrow, true);
+    });
+
+    it("keeps them through a time as administrator, when the selection waits", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      const secret = await make(boss, "Secret");
+      const administration = new PostgresAdministration(pool);
+      await select(passing, [faro.id]);
+      await administration.setBaseRole(owner.id, passing.id, "admin");
+      PEOPLE.set(passing.id, { ...passing, role: "admin" });
+      const chief = await pageOf(passing);
+      const [lia = "", nilo = ""] = await bring(chief, ["Lia", "Nilo"]);
+      // Only what they import: one made by hand, or that was here, stays out.
+      const rita = await make(chief, "Rita");
+      await expect(selection(passing)).resolves.toStrictEqual(
+        only([faro.id, lia, nilo])
+      );
+      // Meanwhile they see every agent, as any administrator.
+      await expect(listed(chief)).resolves.toStrictEqual(
+        [faro.id, secret.id, lia, nilo, rita.id].toSorted()
+      );
+      await boss.call("releaseAgent", { id: nilo });
+
+      await administration.setBaseRole(owner.id, passing.id, "member");
+      PEOPLE.set(passing.id, passing);
+      // A member without the permission sees none in test, not even theirs.
+      const without = await pageOf(passing);
+      await expect(listed(without)).resolves.toStrictEqual(
+        [faro.id, nilo].toSorted()
+      );
+      const now = await without.call("snapshot");
+      const told = JSON.stringify([without.events(), now]);
+      for (const id of [lia, secret.id, rita.id]) {
+        expect(told).not.toContain(id);
+      }
+      await manages(passing, true);
+      const again = await pageOf(passing);
+      await expect(listed(again)).resolves.toStrictEqual(
+        [faro.id, lia, nilo].toSorted()
+      );
+      await expect(
+        refusal(again.call("releaseAgent", { id: lia }))
+      ).resolves.toBe("ok");
+      for (const { id } of [secret, rita]) {
+        await expect(
+          refusal(again.call("openDm", { agentId: id }))
+        ).resolves.toBe(L("server.postgresAgents.notFound"));
+      }
+    });
+
+    it("adds to nothing but a selection, and to one it can't read only what came in", async () => {
+      const boss = await pageOf(owner);
+      const secret = await make(boss, "Secret");
+      // Everything, written out instead of left empty.
+      await store(narrow, EVERYTHING);
+      await bring(await pageOf(narrow), ["Lia"]);
+      await expect(selection(narrow)).resolves.toStrictEqual(EVERYTHING);
+
+      const { agents: _none, ...without } = only([]);
+      for (const access of [
+        without,
+        { ...without, agents: null },
+        { ...without, agents: secret.id },
+        { ...without, agents: { [secret.id]: true } },
+      ]) {
+        await store(narrow, access);
+        const some = await pageOf(narrow);
+        await expect(listed(some)).resolves.toStrictEqual([]);
+        const ids = await bring(some, ["Nilo"]);
+        await expect(selection(narrow)).resolves.toStrictEqual(only(ids));
+        await expect(listed(some)).resolves.toStrictEqual(ids);
+      }
+    });
+
+    it("sends the people again only to who the import or the release gave something, and who looks after them", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      await select(narrow, [faro.id]);
+      await select(alike, [faro.id]);
+      const some = await pageOf(narrow);
+      // One sees the same selection without what came in, the other everything.
+      const rest = [await pageOf(alike), await pageOf(member)];
+      const before = rest.map(rosters);
+      // One goes out to every page at once, and an answer comes after it.
+      const quiet = async (): Promise<void> => {
+        for (const page of rest) {
+          await page.call("snapshot");
+        }
+        expect(rest.map(rosters)).toStrictEqual(before);
+      };
+      const [lia = ""] = await bring(some, ["Lia"]);
+      await waitFor(
+        "the import",
+        () =>
+          heardOf(some, narrow)?.access?.agents.includes(lia) === true &&
+          heardOf(boss, narrow)?.access?.agents.includes(lia) === true
+      );
+      await quiet();
+      const heard = [some, boss].map(rosters);
+      await boss.call("releaseAgent", { id: lia });
+      await waitFor("the release", () =>
+        [some, boss].every((page, i) => rosters(page) > (heard[i] ?? 0))
+      );
+      await quiet();
+    });
+
+    it("counts the same agents for someone as the list of what they see", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      await select(narrow, [faro.id]);
+      const teams = new PostgresTeams(pool);
+      const said = async (): Promise<{ agents: number; line: string }> => {
+        const { agents, people } = await boss.call<Snapshot>("snapshot");
+        const who = people.find(({ id }) => id === narrow.id);
+        const read = await teams.effectiveAccess(owner.id, narrow.id);
+        return {
+          agents: read.agents.length,
+          line: accessSummary(who && withTeams(who), agents, []),
+        };
+      };
+      const one = {
+        agents: 1,
+        line: L("shared.access.seesParts", {
+          parts: L("shared.access.n1Agent"),
+        }),
+      };
+      await expect(said()).resolves.toStrictEqual(one);
+      const [lia = "", nilo = ""] = await bring(await pageOf(narrow), [
+        "Lia",
+        "Nilo",
+      ]);
+      await expect(said()).resolves.toStrictEqual(one);
+      await manages(narrow, false);
+      await expect(said()).resolves.toStrictEqual(one);
+      await manages(narrow, true);
+      await boss.call("releaseAgent", { id: lia });
+      const two = {
+        agents: 2,
+        line: L("shared.access.seesParts", {
+          parts: L("shared.access.teamAgents", { team: 2 }),
+        }),
+      };
+      await expect(said()).resolves.toStrictEqual(two);
+      // Deleted, still in test, it counts for nothing.
+      await boss.call("archiveAgent", { archived: true, id: nilo });
+      await boss.call("deleteAgent", { id: nilo });
+      await expect(said()).resolves.toStrictEqual(two);
+    });
+
+    it("leaves one deleted in test to whoever had it, and unknown to the others", async () => {
+      const boss = await pageOf(owner);
+      await select(narrow, []);
+      await select(alike, []);
+      const some = await pageOf(narrow);
+      const others = [await pageOf(alike), await pageOf(member)];
+      const [lia = ""] = await bring(some, ["Lia"]);
+      const dm = await some.call<string>("openDm", { agentId: lia });
+      await boss.call("archiveAgent", { archived: true, id: lia });
+      await boss.call("deleteAgent", { id: lia });
+
+      // Their conversation goes on, under its name.
+      const again = await pageOf(narrow);
+      const now = await again.call<Snapshot>("snapshot");
+      expect(now.conversations.map(({ id }) => id)).toContain(dm);
+      expect(now.agents).toMatchObject([
+        { deleted: true, id: lia, name: "Lia" },
+      ]);
+      for (const page of [
+        ...others,
+        await pageOf(alike),
+        await pageOf(member),
+      ]) {
+        // The answer comes after whatever news was on its way.
+        const opening = await page.call("snapshot");
+        const told = JSON.stringify([page.events(), opening]);
+        expect(told).not.toContain(lia);
+        expect(told).not.toContain("Lia");
+      }
+      // Without the permission, it isn't there for them either.
+      await manages(narrow, false);
+      await expect(listed(await pageOf(narrow))).resolves.toStrictEqual([]);
       await manages(narrow, true);
     });
 

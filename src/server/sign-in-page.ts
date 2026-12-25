@@ -136,11 +136,15 @@ export function newcomerFields(
   ].join("");
 }
 
-// Who invited them, when it is known.
-export const invitedText = ({ by = "" }: InviteInfo, product: string): string =>
-  by === ""
-    ? L("shared.invite.youWereInvited", { product })
-    : L("shared.invite.byInvitedYou", { by });
+// Who invited them, when it is known, and what they join as.
+export function invitedText(info: InviteInfo, product: string): string {
+  const { by = "" } = info;
+  const invited =
+    by === ""
+      ? L("shared.invite.youWereInvited", { product })
+      : L("shared.invite.byInvitedYou", { by });
+  return `${invited}. ${roleLine(info, product)}`;
+}
 
 function joinStep(
   page: SignInPage,
@@ -175,7 +179,7 @@ function joinSaid(
   }
   return {
     inner: joinStep(page, step),
-    text: `${invitedText(step.info, page.brand.name)}. ${roleLine(step.info, page.brand.name)}`,
+    text: invitedText(step.info, page.brand.name),
     title: L("shared.signIn.joinTitle"),
   };
 }

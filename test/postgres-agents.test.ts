@@ -315,7 +315,7 @@ describe.skipIf(!PROOF)('talking to agents on PostgreSQL', () => {
     expect(await pins()).toEqual([peer.id])
     expect(s.heard.get(limited)).toBeUndefined()
     expect(s.heard.get(reader.id)).toEqual(expect.arrayContaining([{ type: 'docs' }, { type: 'tasks', for: reader.id }]))
-    expect(s.heard.get(owner)?.map(e => e.type)).toEqual(['agent'])
+    expect(s.heard.get(owner)).toMatchObject([{ type: 'agent' }, { type: 'conversation', conversation: { id: room, members: [peer.id] } }])
     expect(await board.list(reader.id)).toEqual(before)
     const replacement = await s.agents.create(owner, { name: bot.name, handle: bot.handle })
     expect(replacement.id).not.toBe(bot.id)

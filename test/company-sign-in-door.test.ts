@@ -190,7 +190,9 @@ test("asks someone new for their name, on a page only this browser can answer", 
   const [answer] = await answers(1, COMPANY_CALLBACK);
   const html = (await answer?.text()) ?? "";
   expect(answer?.status).toBe(200);
-  expect(html).toContain("Bia &lt;b&gt; invited you");
+  // What they join as is there from the first page on.
+  expect(html).toContain("Bia &lt;b&gt; invited you. You join as a Member");
+  expect(html).not.toContain("The invite changed");
   expect(html).toContain("ana@pomar.example.com");
   // What whoever invited wrote, before what the provider says.
   expect(html).toContain('value="Ana &quot;x&quot;"');
@@ -230,6 +232,119 @@ test("shows an invite that changed before it counts, with what was typed", async
   // Nothing is wrong with the name, and this browser's half still serves.
   expect(html).not.toContain(`aria-invalid="true"`);
   expect(answer?.headers.getSetCookie()).toStrictEqual([]);
+});
+
+// What the page's form sends back besides what is typed.
+const keptIn = (html: string): Record<string, string> =>
+  Object.fromEntries(
+    [
+      ...html.matchAll(
+        /<input type="hidden" name="(?<name>[a-z]+)" value="(?<value>[^"]*)">/gu
+      ),
+    ].map(({ groups }) => [groups?.name ?? "", groups?.value ?? ""])
+  );
+const answered = async (form: Record<string, string>): Promise<string> => {
+  const [page] = await answers(1, "/sign-in/company/join", form);
+  return (await page?.text()) ?? "";
+};
+
+test("keeps saying that the invite changed while the name is put right", async () => {
+  lookup = 0;
+  const error = "Type your name";
+  const info = { by: "Caio", role: "admin" } as const;
+  const role =
+    "Caio invited you. You join as an Admin, and you see everything.";
+  join.mockResolvedValue({ error, info, status: "again" });
+  const plain = await answered({ name: "", proof: "sealed" });
+  expect(plain).toContain(role);
+  expect(plain).toContain(error);
+  expect(plain).not.toContain("The invite changed");
+  // Only what this page itself sends back says so.
+  await expect(
+    answered({ changed: "no", name: "", proof: "sealed" })
+  ).resolves.toBe(plain);
+
+  join.mockResolvedValueOnce({
+    info,
+    proof: "sealed again",
+    status: "changed",
+  });
+  let html = await answered({ name: "Ana", proof: "sealed" });
+  // However many times the name is wrong.
+  for (let round = 0; round < 3; round += 1) {
+    expect(html).toContain('role="alert">The invite changed');
+    expect(html).toContain(role);
+    expect(html.includes(error)).toBe(round > 0);
+    const kept = keptIn(html);
+    expect(kept.proof).toBe("sealed again");
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    html = await answered({ ...kept, name: "" });
+  }
+});
+
+test("takes who said yes too many times on to the provider's page, and holds nothing against them", async () => {
+  lookup = 0;
+  join.mockImplementation(
+    async () => await sleep(1, { status: "enough" } as const)
+  );
+  // As with Enter held down: far more than the tries an address has.
+  for (let round = 0; round < 3; round += 1) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    expect(waiting(await accept(15))).toBe(0);
+  }
+  expect(doors.blocked("join", "203.0.113.7")).toBeFalsy();
+  const [page] = await answers(1, "/sign-in/company/join", {
+    name: "Ana",
+    proof: "sealed",
+  });
+  // Never a redirect: a browser stops a form that is sent on to another site, as
+  // the provider's page is.
+  expect(page?.status).toBe(200);
+  const way = "../company?lang=en";
+  expect(page?.headers.get("refresh")).toBe(`0; url=${way}`);
+  expect(page?.headers.get("content-security-policy")).toContain(
+    "form-action 'self';"
+  );
+  // The cookie of the page stays, for a yes that is still on its way.
+  expect(page?.headers.getSetCookie()).toStrictEqual([]);
+  const html = (await page?.text()) ?? "";
+  expect(html).toContain(`href="${way}">Sign in with the company`);
+  expect(html).toContain("Your account is ready");
+});
+
+test("writes what others typed as words, never as part of the page", async () => {
+  lookup = 0;
+  const mark = '<img src="x">';
+  const safe = "&lt;img src=&quot;x&quot;&gt;";
+  const said = {
+    account: `account ${mark}`,
+    info: { access: "picked", by: `by ${mark}`, role: "member" },
+  } as const;
+  join.mockResolvedValueOnce({
+    ...said,
+    proof: `proof ${mark}`,
+    status: "changed",
+  });
+  join.mockResolvedValueOnce({
+    ...said,
+    error: `error ${mark}`,
+    status: "again",
+  });
+  for (const what of ["proof", "error"]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    const html = await answered({
+      about: `about ${mark}`,
+      name: `name ${mark}`,
+      proof: "sealed",
+    });
+    expect(html).toContain(`by ${safe} invited you.`);
+    // What they join as names whoever invited them again.
+    expect(html.split(`by ${safe}`)).toHaveLength(3);
+    for (const where of [what, "account", "name", "about"]) {
+      expect(html).toContain(`${where} ${safe}`);
+    }
+    expect(html).not.toContain("<img");
+  }
 });
 
 test("sends whoever is already in to the app, without another key", async () => {

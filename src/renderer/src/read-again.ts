@@ -11,20 +11,22 @@ export const againIn = (error: unknown, lost: number): number | undefined =>
   error instanceof NoAnswer ? AGAIN_MS[lost] : undefined;
 
 // Reads until an answer comes. Each failure is told: whether the read is asked
-// for again, and how many were lost before it. Only for what changes nothing: a
-// change that got no answer may have been made. Returns what stops it, and drops
-// an answer still to come.
+// for again, how many were lost before it, and why. Only for what changes
+// nothing: a change that got no answer may have been made. Returns what stops
+// it, and drops an answer still to come.
 export const readAgain = <Found>(
   read: () => Promise<Found>,
   came: (found: Found) => void,
-  failed: (again: boolean, lost: number) => void
+  failed: (again: boolean, lost: number, reason: unknown) => void
 ): (() => void) => {
   let live = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const start = (lost: number): void => {
-    ask(lost).catch(() => {
-      failed(false, lost);
-    });
+  const start = async (lost: number): Promise<void> => {
+    try {
+      await ask(lost);
+    } catch (error) {
+      failed(false, lost, error);
+    }
   };
   const ask = async (lost: number): Promise<void> => {
     let found: Found;
@@ -35,10 +37,10 @@ export const readAgain = <Found>(
         return;
       }
       const wait = againIn(error, lost);
-      failed(wait !== undefined, lost);
+      failed(wait !== undefined, lost, error);
       if (wait !== undefined) {
         timer = setTimeout(() => {
-          start(lost + 1);
+          void start(lost + 1);
         }, wait);
       }
       return;
@@ -47,7 +49,7 @@ export const readAgain = <Found>(
       came(found);
     }
   };
-  start(0);
+  void start(0);
   return () => {
     live = false;
     clearTimeout(timer);

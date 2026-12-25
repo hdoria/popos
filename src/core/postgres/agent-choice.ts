@@ -96,17 +96,21 @@ export async function candidatesIn(
 }
 
 // Those left to choose among for a reply, whatever became meanwhile of the agent it holds. The list stands until the
-// transaction ends. Undefined: whoever wrote it, or where, is gone.
+// transaction ends, but for an offer, read in a read-only snapshot that takes no lock. Undefined: whoever wrote it, or
+// where, is gone.
 export async function candidatesFor(
   c: PoolClient,
-  reply: { conversation_id: string; request_id: string; requested_by: string }
+  reply: { conversation_id: string; request_id: string; requested_by: string },
+  purpose?: "offer"
 ): Promise<Candidate[] | undefined> {
-  await shareAdministration(c);
+  if (purpose !== "offer") {
+    await shareAdministration(c);
+  }
   const person = await presentPerson(c, reply.requested_by);
   const conversation = await conversationAt(
     c,
     reply.conversation_id,
-    "FOR SHARE"
+    purpose === "offer" ? undefined : "FOR SHARE"
   );
   const { rows } = await c.query<{ thread_id: string | null }>(
     "SELECT thread_id FROM messages WHERE id = $1",
@@ -116,6 +120,22 @@ export async function candidatesFor(
   return person && conversation && asked
     ? await candidatesIn(c, conversation, person, asked.thread_id)
     : undefined;
+}
+
+// That reply as it may be asked for again. The agent it holds while the AI chooses says nothing: once that one isn't
+// among those left, another of them takes its place. Undefined: none is left. A reply whose agent was chosen is as it was.
+export async function heldNow<
+  R extends Parameters<typeof candidatesFor>[1] & {
+    agent_id: string;
+    picked: string | null;
+  },
+>(c: PoolClient, reply: R, purpose?: "offer"): Promise<R | undefined> {
+  if (reply.picked !== "choosing") {
+    return reply;
+  }
+  const among = await candidatesFor(c, reply, purpose);
+  const held = among?.find((a) => a.id === reply.agent_id) ?? among?.[0];
+  return held && { ...reply, agent_id: held.id };
 }
 
 // Whether everyone who reads the channel by now sees all of those. The reason comes from what the AI read about each of

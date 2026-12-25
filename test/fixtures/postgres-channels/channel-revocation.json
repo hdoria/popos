@@ -164,14 +164,10 @@
       "conversation unread=1 people=ana,owner,tito",
       "message tito: tito sets the launch date",
       "conversation unread=2 people=ana,owner,tito",
-      "conversation unread=2 people=ana,owner,tito",
-      "conversation unread=2 people=ana,owner,tito",
-      "conversation unread=2 people=ana,owner,tito",
       "conversation unread=2 people=owner,tito",
       "message owner: launch moved, ana is out",
       "conversation unread=2 people=owner,tito",
       "message tito (reply): tito confirms the launch",
-      "conversation unread=3 people=owner,tito",
       "conversation unread=3 people=owner,tito"
     ],
     "ana 1": [
@@ -182,7 +178,6 @@
       "conversation unread=1 people=ana,owner,tito",
       "message tito: tito sets the launch date",
       "conversation unread=2 people=ana,owner,tito",
-      "conversation unread=0 people=ana,owner,tito",
       "conversation unread=0 people=ana,owner,tito",
       "conversation unread=0 people=ana,owner,tito",
       "removed"
@@ -197,7 +192,6 @@
       "conversation unread=2 people=ana,owner,tito",
       "conversation unread=0 people=ana,owner,tito",
       "conversation unread=0 people=ana,owner,tito",
-      "conversation unread=0 people=ana,owner,tito",
       "removed"
     ],
     "tito": [
@@ -207,8 +201,6 @@
       "message ana (reply): ana likes the launch",
       "conversation unread=2 people=ana,owner,tito",
       "message tito: tito sets the launch date",
-      "conversation unread=2 people=ana,owner,tito",
-      "conversation unread=2 people=ana,owner,tito",
       "conversation unread=2 people=ana,owner,tito",
       "conversation unread=0 people=ana,owner,tito",
       "conversation unread=0 people=owner,tito",

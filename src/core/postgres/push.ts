@@ -23,7 +23,6 @@ interface Options {
   // The name the person knows this installation by.
   brand: string;
   log: (line: string) => void;
-  now?: () => number;
   send: PushSend;
 }
 
@@ -61,12 +60,11 @@ export class PostgresPush {
   constructor(devices: PostgresPushDevices, options: Options) {
     this.#devices = devices;
     this.#options = options;
-    const { log, now } = options;
+    const { log } = options;
     this.#queue = new PushQueue({
       gaveUp: (code) => {
         log(`push: a service refused a notice (${code ?? "no answer"})`);
       },
-      ...(now === undefined ? {} : { now }),
     });
   }
 

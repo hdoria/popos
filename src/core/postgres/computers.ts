@@ -55,29 +55,39 @@ const PROBLEMS: Partial<Record<JobProblem, () => string>> = {
   unsafe: () => L("core.computers.unsafe"),
 };
 
-// Someone here who may, an agent that may, and agents at work.
-async function mayCompute(
-  c: PoolClient,
-  { agentId, personId }: { agentId: string; personId: string }
-): Promise<boolean> {
+// Who an agent uses a computer for, and which agent.
+export interface ComputerUser {
+  agentId: string;
+  personId: string;
+}
+
+// The agents this person may have use one: someone here who may, agents that
+// may, and agents at work.
+async function agentsFor(c: PoolClient, personId: string): Promise<string[]> {
   const person = await presentPerson(c, personId);
-  const agent = await activeAgent(c, agentId);
   const holds = await permissionsIn(c, personId);
   if (
     person === undefined ||
-    agent === undefined ||
-    !seesAgent(person, [], agent.id) ||
     !holds.includes("use_computers") ||
     (await agentsPaused(c))
   ) {
-    return false;
+    return [];
   }
   const allowed = await drizzleOn(c)
-    .select({ id: computerAccess.agentId })
+    .select({ id: agents.id })
     .from(computerAccess)
-    .where(eq(computerAccess.agentId, agent.id));
-  return allowed.length > 0;
+    .innerJoin(agents, eq(agents.id, computerAccess.agentId))
+    .where(isNull(agents.archivedAt));
+  return allowed.map((a) => a.id).filter((id) => seesAgent(person, [], id));
 }
+
+const mayCompute = async (
+  c: PoolClient,
+  { agentId, personId }: ComputerUser
+): Promise<boolean> => {
+  const theirs = await agentsFor(c, personId);
+  return theirs.includes(agentId);
+};
 
 async function administrator(c: PoolClient, id: string): Promise<boolean> {
   const here = await presentPerson(c, id);
@@ -311,15 +321,38 @@ export class PostgresComputers {
 
   // ---------- for an agent ----------
 
-  // On whichever runner has room. Whoever opens it closes it.
-  async open(who: { agentId: string; personId: string }): Promise<Computer> {
+  // Whether an answer may count on one, asked in its own transaction. Every
+  // environment may still be in use when it opens one.
+  async available(c: PoolClient, who: ComputerUser): Promise<boolean> {
+    return this.o.runners.has(CODE) && (await mayCompute(c, who));
+  }
+
+  // The same for a page: the agents that could use one for this person now.
+  async usableBy(personId: string): Promise<string[]> {
+    return this.o.runners.has(CODE)
+      ? await transaction(
+          this.pool,
+          async (c) => await agentsFor(c, personId),
+          SNAPSHOT
+        )
+      : [];
+  }
+
+  // On whichever runner has room. Whoever opens it closes it, and signal does
+  // too. permit: what else has to hold at each step.
+  async open(
+    who: ComputerUser,
+    o: { permit?: Permit; signal?: AbortSignal } = {}
+  ): Promise<Computer> {
     const { runners } = this.o;
     let last = new JobError(runners.without(CODE));
     for (const [runner, line] of runners.withRoom(CODE)) {
       const computer = this.on(
         runner,
         line,
-        async (c) => await mayCompute(c, who)
+        async (c) =>
+          (await mayCompute(c, who)) && (await (o.permit?.(c) ?? true)),
+        o.signal
       );
       try {
         // oxlint-disable-next-line no-await-in-loop -- the next one only if this one had no room
@@ -338,13 +371,18 @@ export class PostgresComputers {
     throw last;
   }
 
-  private on(runner: string, line: RunnerLine, permit: Permit): Computer {
+  private on(
+    runner: string,
+    line: RunnerLine,
+    permit: Permit,
+    signal?: AbortSignal
+  ): Computer {
     const env = randomUUID();
-    return new Computer({ env, line, permit, pool: this.pool, runner });
+    return new Computer({ env, line, permit, pool: this.pool, runner, signal });
   }
 
   private async used(
-    { agentId, personId }: { agentId: string; personId: string },
+    { agentId, personId }: ComputerUser,
     runner: string
   ): Promise<void> {
     await transaction(this.pool, async (c) => {

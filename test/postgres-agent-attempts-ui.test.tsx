@@ -16,7 +16,7 @@ vi.mock('../src/renderer/src/rpc', async (original) => ({
 }))
 vi.mock('../src/renderer/src/store', async (original) => {
   const real = await original<typeof import('../src/renderer/src/store')>()
-  const agents = [{ id: 'a1', name: 'Desk' }, { id: 'a2', name: 'Help' }]
+  const agents = [{ id: 'a1', name: 'Desk' }, { id: 'a2', name: 'Help' }, { id: 'a3', name: 'Old', archived: true }]
   return { ...real, toast, useStore: <T,>(select: (s: State) => T): T => select({ ...real.getState(), agents } as State) }
 })
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
@@ -167,6 +167,28 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     expect(document.querySelector('[role=dialog]')).toBeNull()
     expect(retry()).toBeUndefined()
     expect(attempt).not.toHaveBeenCalled()
+  })
+
+  it('offers the choice again whatever became of the agent it held, and not an answer of one set aside', async () => {
+    await open([reply('r1', 'failed', { agentId: 'a3', picked: 'choosing', reason: 'incomplete' })])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))
+    await click(retry()!)
+    await click(confirm())
+    expect(attempt.mock.calls).toStrictEqual([['retryAgentReply', { id: 'r1' }]])
+    await news(reply('r2', 'failed', { agentId: 'a3', picked: 'auto', reason: 'timeout' }))
+    expect(document.body.textContent).toContain(L('ui.postgresAgents.failTimeout', { name: 'Old' }))
+    expect(retry()).toBeUndefined()
+  })
+
+  it.each(['empty', 'interrupted', 'timeout', 'unavailable'] as const)('does not send anyone to a button that is not there when a choice that ended %s has no one left', async (reason) => {
+    await open([reply('r1', 'failed', { attemptUnavailable: true, picked: 'choosing', reason })])
+    expect(document.querySelector('.agent-status')?.textContent).toBe(L('ui.channelAnswers.mentionOne'))
+    expect(retry()).toBeUndefined()
+  })
+
+  it('keeps saying what someone has to see to when a choice has no one left', async () => {
+    await open([reply('r1', 'failed', { attemptUnavailable: true, picked: 'choosing', reason: 'spending-limit' })])
+    expect(document.body.textContent).toContain(L('ui.postgresAgents.failSpendingLimit', { name: L('ui.channelAnswers.chooser') }))
   })
 
   it('offers only eligible replies to the latest request, including a second agent', async () => {

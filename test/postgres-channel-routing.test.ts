@@ -112,9 +112,16 @@ const as = async (page: Page, id: string): Promise<Conversation> => {
 const views = async (page: Page, conversationId: string) =>
   await page.call<AgentReplyView[]>("agentReplies", { conversationId });
 
+const putAside = async (boss: Page, ...gone: Agent[]): Promise<void> => {
+  for (const { id } of gone) {
+    await boss.call("archiveAgent", { archived: true, id });
+  }
+};
+
 // The service says what the test wrote, or fails, once the test lets it go on.
 // `choice` is what it says when it is asked who answers, `next` what it says from the second time on, if anything, and
-// `chose` what it read for that. While it is `busy`, what is to go waits for its turn, and nothing went yet.
+// `chose` what it read for that. While it is `busy`, what is to go waits for its turn, and nothing went yet. While it is
+// `slow`, it chooses at once and the agent's answer waits, until it is `cut`.
 const line = {
   asked: "",
   busy: false,
@@ -122,13 +129,15 @@ const line = {
   choice: "",
   choices: 0,
   chose: "",
+  cut: false,
   held: false,
   next: "",
   say: "Tudo certo.",
+  slow: false,
   turns: 0,
   up: true,
 };
-const transport: Transport = async (_url, { body }) => {
+const transport: Transport = async (_url, { body, signal }) => {
   const choosing = body.includes("You decide which AI agent");
   line.calls += 1;
   if (choosing) {
@@ -136,8 +145,12 @@ const transport: Transport = async (_url, { body }) => {
     line.chose = body;
   } else {
     line.asked = body;
+    line.cut = false;
+    signal.addEventListener("abort", () => {
+      line.cut = true;
+    });
   }
-  await waitFor("the service", () => !line.held);
+  await waitFor("the service", () => !line.held && (choosing || !line.slow));
   const said = choosing ? line.choice : line.say;
   if (choosing && line.next !== "") {
     line.choice = line.next;
@@ -170,6 +183,8 @@ const changed = (page: Page): Message[] =>
     .events()
     .flatMap((e) => (e.type === "message_changed" ? [e.message] : []))
     .filter((m) => m.author.kind === "agent");
+// What the page hears of a reply that can't be asked again.
+const GONE = "Esse agente não está disponível.";
 // What is left where a reply ended before it was written.
 const none = (status: string, reason: string | null) => [
   [{ reason, status }],
@@ -492,6 +507,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         held: false,
         next: "",
         say: "Tudo certo.",
+        slow: false,
         up: true,
       });
       leftOut.clear();
@@ -1513,6 +1529,272 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query("DELETE FROM teams WHERE id = 'desk'");
     });
 
+    // What that page wrote there, and the AI couldn't say who answers.
+    const unchosen = async (page: Page, id: string): Promise<void> => {
+      line.up = false;
+      await say(page, id, "Alguém ajuda?");
+      line.up = true;
+      const [last] = await views(page, id);
+      expect(last).toMatchObject({ picked: "choosing", status: "failed" });
+      expect(last).not.toHaveProperty("attemptUnavailable");
+    };
+    const again = async (page: Page, id: string): Promise<void> => {
+      const [last] = await views(page, id);
+      await page.call("retryAgentReply", { id: last?.id });
+      await settle();
+    };
+
+    it("chooses again among those left, whatever became of the one it held", async () => {
+      const boss = await pageOf(owner);
+      const [held, other, third] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      // The reply held the first one of them.
+      let id = await room(boss, [held, other, third], "auto");
+      await unchosen(boss, id);
+      await putAside(boss, held);
+      const [last] = await views(boss, id);
+      expect(last).not.toHaveProperty("attemptUnavailable");
+      line.choice = pick(third);
+      await again(boss, id);
+      expect(line.chose).toContain(other.handle);
+      expect(line.chose).not.toContain(held.handle);
+      await expect(said(id)).resolves.toMatchObject(spokenBy(third));
+
+      // Out of the channel is the same. With a single one left there is nothing to ask.
+      id = await room(boss, [other, third], "auto");
+      await unchosen(boss, id);
+      await boss.call("setChannelMembers", { agentIds: [third.id], id });
+      const { choices } = line;
+      await again(boss, id);
+      expect(line.choices).toBe(choices);
+      await expect(said(id)).resolves.toMatchObject(spokenBy(third));
+
+      // An agent that was chosen, and failed, is not another one's to answer for.
+      id = await room(boss, [other], "auto");
+      line.up = false;
+      await say(boss, id, "E agora?");
+      line.up = true;
+      await putAside(boss, other);
+      await expect(views(boss, id)).resolves.toMatchObject([
+        { attemptUnavailable: true, picked: "auto", status: "failed" },
+      ]);
+      await expect(again(boss, id)).rejects.toThrow(GONE);
+    });
+
+    it("chooses again only among the agents whoever wrote sees, and says nothing of the others", async () => {
+      const boss = await pageOf(owner);
+      const [hidden, held, other] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      const id = await room(boss, [hidden, held, other], "auto");
+      await narrowed([held, other], [id]);
+      await unchosen(await pageOf(narrow), id);
+      await narrowed([other], [id]);
+      let page = await pageOf(narrow);
+      const { choices } = line;
+      await again(page, id);
+      expect(line.choices).toBe(choices);
+      await expect(said(id)).resolves.toMatchObject(spokenBy(other));
+
+      // None they see is left, though the channel has them: the same as with none.
+      await narrowed([held, other], [id]);
+      await unchosen(await pageOf(narrow), id);
+      await narrowed([], [id]);
+      page = await pageOf(narrow);
+      const { calls } = line;
+      const [last] = await views(page, id);
+      expect(last).toMatchObject({ agentId: "", attemptUnavailable: true });
+      expect(JSON.stringify(await views(page, id))).not.toContain(hidden.id);
+      await expect(again(page, id)).rejects.toThrow(GONE);
+      await settle();
+      expect(line.calls).toBe(calls);
+      await expect(replies(id)).resolves.toHaveLength(3);
+    });
+
+    it("has nothing to try again while none is left, until there is one", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [first, second] = agents;
+      const id = await room(boss, agents, "auto");
+      await unchosen(boss, id);
+      await putAside(boss, ...agents);
+      await expect(views(boss, id)).resolves.toMatchObject([
+        { attemptUnavailable: true, picked: "choosing", status: "failed" },
+      ]);
+      await expect(again(boss, id)).rejects.toThrow(GONE);
+      await boss.call("archiveAgent", { archived: false, id: second?.id });
+      const [last] = await views(boss, id);
+      expect(last).not.toHaveProperty("attemptUnavailable");
+      await again(boss, id);
+      await expect(replies(id)).resolves.toMatchObject([
+        { agent_id: first?.id, picked: "choosing", status: "failed" },
+        { agent_id: second?.id, picked: "auto", status: "done" },
+      ]);
+    });
+
+    // A new channel once that changed, with the agent chosen there about to answer.
+    const whileAnswering = async (
+      boss: Page,
+      agents: Agent[],
+      change: (id: string) => Promise<unknown>
+    ): Promise<string> => {
+      const id = await room(boss, agents, "auto");
+      Object.assign(line, { asked: "", slow: true });
+      await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the answer", () => line.asked !== "");
+      await change(id);
+      line.slow = false;
+      await settle();
+      return id;
+    };
+
+    it("tells whoever wrote when the agent chosen goes before it answers, and chooses again when asked", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss), await make(boss)];
+      const [chosen, other, third] = agents;
+      const ended = {
+        picked: "choosing",
+        reason: "interrupted",
+        status: "failed",
+      };
+      const changes = [
+        async (id: string) =>
+          await boss.call("setChannelMembers", {
+            agentIds: [other?.id, third?.id],
+            id,
+          }),
+        async () => {
+          await boss.call("archiveAgent", { archived: true, id: chosen?.id });
+          // Nothing waits for an answer nobody will read.
+          await waitFor("the end of its call", () => line.cut);
+        },
+      ];
+      for (const change of changes) {
+        line.choice = pick(chosen ?? null);
+        const { choices } = line;
+        const id = await whileAnswering(boss, agents, change);
+        // Nobody else hears of it, and nothing more is spent until they ask.
+        expect(line.choices).toBe(choices + 1);
+        await expect(said(id)).resolves.toStrictEqual([]);
+        await expect(views(await pageOf(admin), id)).resolves.toStrictEqual([]);
+        await expect(replies(id)).resolves.toMatchObject([
+          { ...ended, picked_why: null },
+        ]);
+        const [last] = await views(boss, id);
+        expect(last).toMatchObject(ended);
+        expect(last).not.toHaveProperty("attemptUnavailable");
+        line.choice = pick(third ?? null);
+        await again(boss, id);
+        expect(line.chose).not.toContain(chosen?.handle);
+        await expect(said(id)).resolves.toMatchObject([
+          { author_id: third?.id, picked: "auto" },
+        ]);
+      }
+    });
+
+    it("tells them whatever ended the call of one that went, and nobody when the channel's choice changed", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [chosen, other] = agents;
+      const ended = {
+        picked: "choosing",
+        reason: "interrupted",
+        status: "failed",
+      };
+      line.choice = pick(chosen ?? null);
+      let id = await whileAnswering(boss, agents, async (channel) => {
+        await boss.call("setChannelMembers", {
+          agentIds: [other?.id],
+          id: channel,
+        });
+        line.up = false;
+      });
+      line.up = true;
+      let [last] = await views(boss, id);
+      expect(last).toMatchObject(ended);
+      expect(last).not.toHaveProperty("attemptUnavailable");
+
+      // Gone only for whoever wrote.
+      id = await room(boss, agents, "auto");
+      await narrowed(agents, [id]);
+      Object.assign(line, { asked: "", slow: true });
+      let page = await pageOf(narrow);
+      await page.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the answer", () => line.asked !== "");
+      await narrowed(agents.slice(1), [id]);
+      line.slow = false;
+      await settle();
+      page = await pageOf(narrow);
+      [last] = await views(page, id);
+      expect(last).toMatchObject({ ...ended, agentId: "" });
+      expect(last).not.toHaveProperty("attemptUnavailable");
+      await again(page, id);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: other?.id, picked: "auto" },
+      ]);
+
+      // Still there to be chosen: it was stopped, and nothing failed.
+      id = await whileAnswering(boss, agents, async (channel) => {
+        await boss.call("setChannelAnswers", {
+          answers: "mention",
+          id: channel,
+        });
+      });
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "auto", reason: "revoked", status: "refused" },
+      ]);
+    });
+
+    it("tells them too when no other is left, and leaves what already answered as it was", async () => {
+      const boss = await pageOf(owner);
+      const [only, begun, lead] = [
+        await make(boss),
+        await make(boss),
+        await make(boss),
+      ];
+      let id = await whileAnswering(boss, [only], async () => {
+        await putAside(boss, only);
+      });
+      await expect(views(boss, id)).resolves.toMatchObject([
+        { attemptUnavailable: true, picked: "choosing", reason: "interrupted" },
+      ]);
+
+      // Part of its answer is in the channel: no other agent goes on from there.
+      id = await room(boss, [begun, lead], "auto");
+      line.choice = pick(begun);
+      await say(boss, id, "Conta tudo?");
+      await sql.query(
+        "UPDATE agent_replies SET truncated = true WHERE conversation_id = $1",
+        [id]
+      );
+      const [cut] = await views(boss, id);
+      Object.assign(line, { asked: "", slow: true });
+      await boss.call("continueAgentReply", { id: cut?.id });
+      await waitFor("the rest", () => line.asked !== "");
+      await putAside(boss, begun);
+      line.slow = false;
+      await settle();
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "auto", status: "done" },
+        { picked: "auto", reason: "revoked", status: "refused" },
+      ]);
+
+      // Nor does anyone hear of a lead that went.
+      id = await room(boss, [lead]);
+      Object.assign(line, { asked: "", slow: true });
+      await boss.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the lead", () => line.asked !== "");
+      await putAside(boss, lead);
+      line.slow = false;
+      await settle();
+      await expect(views(boss, id)).resolves.toStrictEqual([]);
+    });
+
     it("leaves out an agent in test, and calls nobody when the AI names it", async () => {
       const boss = await pageOf(owner);
       const [first, second, testing] = [
@@ -1627,6 +1909,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(channel).not.toHaveProperty("lead");
       // What it said keeps the reason.
       await expect(said(id)).resolves.toMatchObject([{ picked: "lead" }]);
+    });
+
+    it("tells the open pages of whoever reads the channel that its agent was deleted", async () => {
+      const boss = await pageOf(owner);
+      const other = await pageOf(member);
+      const [lead, stays] = [await make(boss), await make(boss)];
+      const led = await room(boss, [lead, stays]);
+      const chosen = await room(boss, [stays, lead], "auto");
+      const apart = await room(boss, [stays]);
+      const unread = await room(boss, [lead]);
+      // Enzo reads the first two, and never saw the agent that goes.
+      await narrowed([stays], [led, chosen]);
+      const enzo = await pageOf(narrow);
+      await putAside(boss, lead);
+      await settle();
+      const from = new Map(
+        [boss, other, enzo].map((page) => [page, page.events().length])
+      );
+      const since = (page: Page, id: string): Conversation[] =>
+        page
+          .events()
+          .slice(from.get(page))
+          .flatMap((e) =>
+            e.type === "conversation" && e.conversation.id === id
+              ? [e.conversation]
+              : []
+          );
+
+      await boss.call("deleteAgent", { id: lead.id });
+      for (const page of [boss, other]) {
+        await waitFor("the channels without the agent", () =>
+          [led, chosen, unread].every((id) => since(page, id).length > 0)
+        );
+        // As a page opened now reads them.
+        for (const id of [led, chosen]) {
+          expect(since(page, id)).toStrictEqual([await as(page, id)]);
+        }
+        expect(since(page, led)).toMatchObject([
+          { answers: "mention", members: [stays.id] },
+        ]);
+        expect(since(page, led)[0]).not.toHaveProperty("lead");
+        expect(since(page, chosen)).toMatchObject([
+          { answers: "auto", members: [stays.id] },
+        ]);
+        expect(since(page, apart)).toStrictEqual([]);
+      }
+      // Enzo hears that no agent leads there any more, and not that one they never saw left the other.
+      await waitFor("the channel without a lead", () =>
+        since(enzo, led).some((c) => c.answers === "mention")
+      );
+      await say(boss, chosen, "@bia chegou?");
+      await waitFor("a later message", () =>
+        enzo
+          .events()
+          .some(
+            (e) => e.type === "message" && e.message.text === "@bia chegou?"
+          )
+      );
+      expect(since(enzo, led)).toStrictEqual([await as(enzo, led)]);
+      const heard = enzo.events().slice(from.get(enzo));
+      const message = heard.findIndex((e) => e.type === "message");
+      expect(
+        heard
+          .slice(0, message)
+          .flatMap((e) => (e.type === "conversation" ? e.conversation.id : []))
+      ).toStrictEqual([led]);
+      expect(since(enzo, unread)).toStrictEqual([]);
     });
 
     it("isn't called by an edit, nor lost to one", async () => {

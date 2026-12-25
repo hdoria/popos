@@ -83,7 +83,8 @@ export type ServiceFailure = Exclude<
 // An answer, `cut` when the provider stopped it at the token limit, with the
 // function calls it sent (only where tools were offered); or why there is
 // none. A failed response can also report usage. `dropped`: the tools a cut
-// answer called, by name alone, since the rest of a call may be half of it.
+// answer called, by name alone, since the rest of a call may be half of it, and
+// an empty one where there was no name to read.
 export type ReplyOutcome = { tokens?: number } & (
   | {
       ok: true;
@@ -450,7 +451,8 @@ export function continuationOf(
 }
 
 // What is left of an answer that stopped at the token limit: its words, and the
-// names of what it called.
+// names of what it called, empty where one can't be read: it was called for all
+// the same.
 export function cutShort(
   text: string,
   names: readonly unknown[]
@@ -458,7 +460,7 @@ export function cutShort(
   if (!text) {
     return { ok: false, reason: "incomplete" };
   }
-  const dropped = names.filter((name) => typeof name === "string");
+  const dropped = names.map((name) => (typeof name === "string" ? name : ""));
   return {
     cut: true,
     ok: true,

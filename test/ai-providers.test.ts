@@ -333,6 +333,20 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
       expect(plain).toMatchObject({ cut: true, ok: true, text });
       expect(plain).not.toHaveProperty("dropped");
     }
+    // One whose name can't be read was called for all the same.
+    const unread = await Promise.all(
+      [{ name: undefined }, { name: null }, { name: 7 }].map(
+        async (unnamed: object) =>
+          await outcome({
+            calls: [{ ...propose, ...unnamed }],
+            end: "cut",
+            text,
+          })
+      )
+    );
+    for (const one of unread) {
+      expect(one).toMatchObject({ cut: true, dropped: [""], text });
+    }
     // With no words either, there is nothing to say of it.
     await expect(
       outcome({ calls: [propose], end: "cut" })

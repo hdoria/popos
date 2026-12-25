@@ -115,8 +115,8 @@ const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', se
 export type KeptDraft = { text: string; clientId?: string; uploadHash?: string; personalDocs?: true }
 type Attempt = KeptDraft & { clientId: string }
 
-async function uploadHash(uploads: ReturnType<typeof uploadsOf>, shareFiles: boolean): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(shareFiles ? { ...uploads, shareFiles } : uploads))
+async function uploadHash(uploads: ReturnType<typeof uploadsOf>, shareFiles: boolean | 'any'): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(shareFiles === false ? uploads : { ...uploads, shareFiles }))
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }
@@ -145,7 +145,7 @@ export class MessageDraft {
   setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
   setNote = (note: string): void => this.update({ note })
 
-  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, shareFiles = false, personalDocs = false): Promise<boolean> {
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>, clientId: string) => Promise<boolean>, shareFiles: boolean | 'any' = false, personalDocs = false): Promise<boolean> {
     const { text, items, pending, sending } = this.state
     if (pending || sending || (!text.trim() && !items.length)) return false
     this.update({ sending: true })

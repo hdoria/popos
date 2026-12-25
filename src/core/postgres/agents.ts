@@ -26,7 +26,7 @@ import type { AskedIdentity, Identity } from './agent-identity'
 import { identityChanges, identityOf } from './agent-identity'
 import { cleanName } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
-import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
+import { type ChatDelivery, conversationAt, conversationEvents, place, type PostgresChat, readers } from './chat'
 import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
@@ -35,6 +35,7 @@ import { agentNameKey, matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
+import { endUnfinished } from './unfinished-choice'
 import { WhatsAppStore } from './whatsapp-store'
 
 // Someone here now, with what they see; undefined for someone removed, suspended or never here. `askedAt`: when they asked
@@ -112,8 +113,10 @@ const withWhereShown = async (db: Tx, id: string, news: ChatDelivery[]): Promise
 // End open work in the archive transaction. Otherwise a quick restore could publish a late
 // answer or authorize an old proposal. Keep all messages, receipts and completed decisions. A reply whose agent the AI
 // is still choosing isn't this one's, even while it holds its place: it goes on with those left (AgentReplies.choose).
+// One the AI gave it goes back unfinished, unless part of its answer is out already (unfinished-choice.ts).
 async function pauseAgent(db: Tx, id: string, now: number) {
   await db.update(routines).set({ enabled: false, nextAt: null }).where(eq(routines.agentId, id))
+  const given = await endUnfinished(db, eq(agentReplies.agentId, id), now)
   const replies = await db.update(agentReplies).set({ status: 'refused', reason: 'revoked', finishedAt: now })
     .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running']), sql`${agentReplies.picked} IS DISTINCT FROM 'choosing'`))
     .returning({ id: agentReplies.id, requestedBy: agentReplies.requestedBy, conversationId: agentReplies.conversationId })
@@ -125,7 +128,7 @@ async function pauseAgent(db: Tx, id: string, now: number) {
     .set({ status: sql`CASE WHEN ${toolApprovals.expiresAt} <= ${now} THEN 'expired' ELSE 'revoked' END`, decidedAt: now })
     .where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.status, 'pending')))
     .returning({ id: toolApprovals.replyId, requestedBy: toolApprovals.requestedBy, conversationId: toolApprovals.conversationId })
-  return [...replies, ...questions, ...approvals]
+  return [...given, ...replies, ...questions, ...approvals]
 }
 
 // An agent about to be made, each value already as it may be stored. `id`: set by a caller that named it somewhere first.
@@ -321,7 +324,7 @@ export class PostgresAgents {
   // manager may archive or restore an agent, but cannot erase its settings.
   async delete(actorId: string, id: string, now = Date.now()): Promise<void> {
     if (typeof id !== 'string' || !id.trim() || id.length > 128 || id.includes('\0')) refuseAgent('invalid')
-    const out = await transaction(this.pool, async (c) => {
+    const deleted = await transaction(this.pool, async (c) => {
       await lockAdministration(c)
       const actor = (await presentPerson(c, actorId)) ?? refuseAgent('not-allowed')
       if (!isAdmin(actor)) refuseAgent('not-allowed')
@@ -333,14 +336,36 @@ export class PostgresAgents {
       if (!affected) return
       await this.audit(c, actorId, 'agent.deleted', id, now, ['deleted'])
       const events = await this.agentEvents(c, toRecord({ ...row, deleted_at: String(now), updated_at: String(now) }))
+      const saw = new Set(events.map(({ to }) => to))
       // A personal reminder's suggested date goes with its routine. Only the
       // affected pages need a refresh, even if they no longer see the agent.
       for (const to of affected.routineOwners) events.push({ to, event: { type: 'docs' } })
       for (const to of affected.taskOwners) events.push({ to, event: { type: 'tasks', for: to } })
       await this.chat.recordAgentDeletion(c, id, now)
-      return events
+      return { events, saw, channels: affected.channels }
     })
-    if (out) this.announce(out)
+    if (!deleted) return
+    this.announce(deleted.events)
+    for (const { id: channel, led } of deleted.channels) {
+      void this.refreshChannel(channel, deleted.saw, led).catch(() => {
+        // The deletion already committed. The next opening recovers a failed refresh.
+      })
+    }
+  }
+
+  // An agent of this channel was deleted for good. If it led there, everyone who reads the channel hears how it stands
+  // now. Otherwise only whoever saw the agent (`saw`): for the others nothing changed, and they aren't told that
+  // something did.
+  private async refreshChannel(id: string, saw: ReadonlySet<string>, led: boolean): Promise<void> {
+    await this.chat.changeChannel(id, async (c) => {
+      await shareAdministration(c)
+      const at = await place(c, '', id, 'FOR SHARE')
+      if (!at.conversation) {
+        return []
+      }
+      const all = readers(at, at.conversation)
+      return await conversationEvents(c, at.conversation, all, led ? all : all.filter((p) => saw.has(p.id)))
+    })
   }
 
   // This person's DM with an agent they see, made the first time: one per person and agent, whoever asks twice or
