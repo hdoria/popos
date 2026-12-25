@@ -74,6 +74,7 @@ import { insertAttachments, withAttachments } from './attachment-store'
 import { insertNotices, seeConversation } from './notices'
 import { withReactions } from './reaction-store'
 import { type NewAttachment, toArtifact } from './attachments'
+import { callNews } from './call-store'
 import { setAsideError } from './channel-keeping'
 import { activeMembers, historyLimit, threadSummaryColumn, openingFor, forReader, sees, toConversation, unreadCounts, type ConversationRow, type Opening } from './opening'
 import type { Arrival } from './push'
@@ -252,7 +253,8 @@ export class PostgresChat {
         await c.query('UPDATE conversations SET closed = false WHERE id = $1', [conv.id])
         const opened = (await conversationAt(c, conv.id))!
         // Read the people again: a team's grant of this channel counts from here on.
-        return conversationEvents(c, opened, readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened))
+        const everyone = readers(await place(c, who.id, conv.id, 'FOR NO KEY UPDATE'), opened)
+        return [...(await conversationEvents(c, opened, everyone)), ...(await callNews(c, conv.id, everyone))]
       }
       const next = [...new Set([keeper, ...suspended, ...p.people.filter((id) => known.has(id))])]
       const before = conv.people ? conv.people.map((q) => q.id) : [...known]
@@ -274,7 +276,8 @@ export class PostgresChat {
       // Whoever read it and is left out drops it, as one that was deleted.
       const removed = before.filter((id) => !next.includes(id))
       const left = removed.map((id): ChatDelivery => ({ to: id, event: { type: 'conversation_removed', id: conv.id, for: id } }))
-      const events = [...left, ...(await conversationEvents(c, after, readers(at, after)))]
+      const staying = readers(at, after)
+      const events = [...left, ...(await conversationEvents(c, after, staying)), ...(await callNews(c, conv.id, staying))]
       // Last before the commit: recorded where a copy restored later finds it.
       // Closed with everyone still in it takes no one out now, but whoever comes later never reads it.
       if (removed.length || !conv.people || keeper !== made) {

@@ -40,7 +40,7 @@ describe('what a person may do', () => {
   })
 
   it('has the migration hold the same permissions and member defaults as the code', () => {
-    const lists = [...read('0087_agent_computers.sql').matchAll(/ARRAY\[([^\]]*)\]::text\[\]/g)].map((m) => m[1]!.split(',').map((x) => x.trim().replace(/'/g, '')))
+    const lists = [...read('0088_agent_computers.sql').matchAll(/ARRAY\[([^\]]*)\]::text\[\]/g)].map((m) => m[1]!.split(',').map((x) => x.trim().replace(/'/g, '')))
     expect(lists).toEqual([[...PERMISSIONS], PERMISSIONS.filter((p) => !SENSITIVE.includes(p))])
     const seeded = /VALUES \('\{([^}]*)\}'/.exec(read('0005_roles_and_administration.sql'))![1]!.split(',')
     expect(seeded).toEqual([...MEMBER_DEFAULTS])

@@ -1,0 +1,295 @@
+// A real LiveKit, and the voice service in front of it, for the proof of calls
+// (postgres-web-calls.test.ts). LiveKit is the program installed on this
+// machine, or its image on Linux. The voice service is a private repository, so
+// a stand-in here speaks the part of its HTTP contract this server uses, on
+// LiveKit's own API. AGENTES_VOICE_DIR=<checkout> runs the real one instead.
+import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { readBody } from "./fake-voice-service";
+import { waitFor } from "./postgres-page";
+import { freePort } from "./postgres-proof";
+
+const IMAGE = "livekit/livekit-server:v1.14.1";
+const KEY = "proof";
+
+const installed = (): boolean => {
+  try {
+    execFileSync("livekit-server", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const liveKitReady = process.platform === "linux" || installed();
+
+const part = (value: object): string =>
+  Buffer.from(JSON.stringify(value)).toString("base64url");
+
+async function stopped(child: ChildProcess | undefined): Promise<void> {
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exit = once(child, "exit");
+    child.kill("SIGTERM");
+    await exit;
+  }
+}
+
+export class LiveKit {
+  readonly url: string;
+  private readonly secret = randomBytes(24).toString("hex");
+  private readonly port: number;
+  private readonly config: string;
+  private readonly name: string;
+  private running: ChildProcess | undefined;
+
+  private constructor(port: number, tcp: number, udp: number) {
+    this.port = port;
+    this.name = `calls-proof-livekit-${port}`;
+    this.url = `http://127.0.0.1:${port}`;
+    this.config = path.join(
+      mkdtempSync(path.join(tmpdir(), "calls-livekit-")),
+      "livekit.yaml"
+    );
+    writeFileSync(
+      this.config,
+      JSON.stringify({
+        bind_addresses: ["127.0.0.1"],
+        keys: { [KEY]: this.secret },
+        logging: { level: "error" },
+        port,
+        room: { auto_create: false },
+        rtc: {
+          node_ip: "127.0.0.1",
+          tcp_port: tcp,
+          udp_port: udp,
+          use_external_ip: false,
+        },
+      })
+    );
+  }
+
+  static async start(): Promise<LiveKit> {
+    const one = new LiveKit(
+      await freePort(),
+      await freePort(),
+      await freePort()
+    );
+    one.running = installed()
+      ? spawn("livekit-server", ["--config", one.config], { stdio: "ignore" })
+      : spawn(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--network=host",
+            `--name=${one.name}`,
+            `--volume=${one.config}:/livekit.yaml:ro`,
+            IMAGE,
+            "--config=/livekit.yaml",
+          ],
+          { stdio: "ignore" }
+        );
+    await waitFor(
+      "LiveKit's start",
+      async () => {
+        try {
+          const res = await fetch(one.url);
+          return res.ok;
+        } catch {
+          return false;
+        }
+      },
+      120_000
+    );
+    return one;
+  }
+
+  async stop(): Promise<void> {
+    await stopped(this.running);
+  }
+
+  // What the voice service needs to reach it.
+  get env(): Record<string, string> {
+    return {
+      LIVEKIT_API_KEY: KEY,
+      LIVEKIT_API_SECRET: this.secret,
+      LIVEKIT_URL: `ws://127.0.0.1:${this.port}`,
+    };
+  }
+
+  token(video: object, who: object = {}, seconds = 60): string {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = {
+      exp: now + seconds,
+      iss: KEY,
+      nbf: now - 5,
+      video,
+      ...who,
+    };
+    const said = `${part({ alg: "HS256", typ: "JWT" })}.${part(claims)}`;
+    const sign = createHmac("sha256", this.secret).update(said);
+    return `${said}.${sign.digest("base64url")}`;
+  }
+
+  // Undefined: LiveKit has no such thing.
+  async ask(
+    method: string,
+    body: Record<string, unknown>
+  ): Promise<Record<string, unknown> | undefined> {
+    const room = body.room ?? body.name;
+    const token = this.token({
+      room,
+      roomAdmin: true,
+      roomCreate: true,
+      roomList: true,
+    });
+    const res = await fetch(`${this.url}/twirp/livekit.RoomService/${method}`, {
+      body: JSON.stringify(body),
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      method: "POST",
+    });
+    if (res.status === 404) {
+      return undefined;
+    }
+    if (!res.ok) {
+      throw new Error(`LiveKit answered ${res.status} to ${method}`);
+    }
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- LiveKit's own answer, read by the tests alone
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  // Undefined: there is no room.
+  async people(room: string): Promise<string[] | undefined> {
+    const rooms = await this.ask("ListRooms", { names: [room] });
+    if (!Array.isArray(rooms?.rooms) || rooms.rooms.length === 0) {
+      return undefined;
+    }
+    const found = await this.ask("ListParticipants", { room });
+    const people = Array.isArray(found?.participants) ? found.participants : [];
+    return people.map((p: { identity: string }) => p.identity).toSorted();
+  }
+}
+
+export interface Voice {
+  start: () => Promise<void>;
+  stop: () => Promise<void>;
+  token: string;
+  url: string;
+}
+
+async function standIn(
+  livekit: LiveKit,
+  req: IncomingMessage,
+  token: string
+): Promise<[number, object?]> {
+  if (req.headers.authorization !== `Bearer ${token}`) {
+    return [401];
+  }
+  const body = await readBody(req);
+  const [room = String(body.callId), what, identity = ""] = decodeURIComponent(
+    req.url ?? ""
+  )
+    .split("/")
+    .slice(3);
+  if (req.method === "POST" && what === undefined) {
+    await livekit.ask("CreateRoom", { emptyTimeout: 300, name: room });
+    return [204];
+  }
+  const people = await livekit.people(room);
+  if (!people) {
+    return [404, { code: "call_not_found" }];
+  }
+  if (what === "tokens") {
+    const grant = {
+      canPublish: true,
+      canPublishSources: ["microphone", "camera"],
+      canSubscribe: true,
+      room,
+      roomJoin: true,
+    };
+    const who = { name: body.name, sub: body.identity };
+    return [200, { token: livekit.token(grant, who, Number(body.ttlSeconds)) }];
+  }
+  if (req.method === "GET") {
+    return [200, { identities: people }];
+  }
+  const gone = await (what === "people"
+    ? livekit.ask("RemoveParticipant", { identity, room })
+    : livekit.ask("DeleteRoom", { room }));
+  return gone ? [204] : [404, { code: "not_in_call" }];
+}
+
+const spoken = (livekit: LiveKit, token: string): Server =>
+  createServer((req, res) => {
+    void (async () => {
+      let answer: [number, object?] = [500];
+      try {
+        answer = await standIn(livekit, req, token);
+      } catch {
+        // LiveKit failed: a 500, as the service answers.
+      }
+      const [status, body] = answer;
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(body && JSON.stringify(body));
+    })();
+  });
+
+export async function voiceOn(livekit: LiveKit): Promise<Voice> {
+  const port = await freePort();
+  const token = randomBytes(24).toString("hex");
+  const url = `http://127.0.0.1:${port}`;
+  const real = process.env.AGENTES_VOICE_DIR;
+  let server: Server | undefined;
+  let program: ChildProcess | undefined;
+  return {
+    start: async () => {
+      if (real === undefined) {
+        server = spoken(livekit, token).listen(port, "127.0.0.1");
+        await once(server, "listening");
+        return;
+      }
+      const run = `import uvicorn; from agentes_voice.api import create_app; uvicorn.run(create_app(), host='127.0.0.1', port=${port}, log_level='error')`;
+      program = spawn(path.join(real, ".venv/bin/python"), ["-c", run], {
+        cwd: real,
+        env: {
+          ...livekit.env,
+          DATA_DIR: mkdtempSync(path.join(tmpdir(), "calls-voice-")),
+          PATH: process.env.PATH,
+          SERVICE_TOKEN: token,
+        },
+        stdio: "inherit",
+      });
+      await waitFor(
+        "the voice service's start",
+        async () => {
+          try {
+            const res = await fetch(`${url}/v1/health`);
+            return res.ok;
+          } catch {
+            return false;
+          }
+        },
+        60_000
+      );
+    },
+    stop: async () => {
+      server?.closeAllConnections();
+      server?.close();
+      server = undefined;
+      await stopped(program);
+    },
+    token,
+    url,
+  };
+}

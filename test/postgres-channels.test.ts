@@ -214,6 +214,8 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     const before = (await sql.query('SELECT count(*)::int AS n FROM conversations')).rows[0].n
     try {
       await s.admin.setMemberPermissions(FIXTURE.owner, MEMBER_DEFAULTS.filter((p) => p !== 'create_channels' && p !== 'post'))
+      // What came before is still being delivered: let it arrive, then listen.
+      await s.chat.idle()
       s.heard.clear()
       expect(await why(s.channels.createChannel({ id: eva }, { name: 'sem-permissao' }))).toBe("You can't create channels. Ask whoever runs this installation.")
       expect(await why(s.channels.createChannel({ id: eva }, { name: 'fechado', people: [FIXTURE.member] }))).toMatch(/can't create channels/)
@@ -321,6 +323,8 @@ describe.skipIf(!PROOF)('channels and conversations between two people on Postgr
     await sql.query(`CREATE FUNCTION test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`)
     await sql.query(`CREATE TRIGGER test_refuse BEFORE INSERT ON conversation_people FOR EACH ROW WHEN (NEW.person_id = '${nico}') EXECUTE FUNCTION test_refuse()`)
     try {
+      // What came before is still being delivered: let it arrive, then listen.
+      await s.chat.idle()
       s.heard.clear()
       const count = async (): Promise<number> => (await sql.query('SELECT count(*)::int AS n FROM conversations')).rows[0].n
       const before = await count()

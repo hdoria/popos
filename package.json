@@ -54,6 +54,7 @@
     "jszip": "^3.10.2",
     "lefthook": "2.3.3",
     "linkedom": "^0.18.15",
+    "livekit-client": "^2.26.3",
     "magic-string": "^1.4.3",
     "mammoth": "^1.13.0",
     "nodemailer": "^11.1.0",

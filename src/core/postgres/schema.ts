@@ -749,7 +749,7 @@ export { wikiReviewState, wikiFindings } from './wiki-review-schema'
 export { aiAccounts, aiConnections, aiDefault, aiLimit, aiMonths, aiUsage } from './ai-schema'
 export { connectors, connectorTools } from './connectors-schema'
 export { runners } from './computers-schema'
-// 0087: the agents that may run code on a computer. No row: it may not.
+// 0088: the agents that may run code on a computer. No row: it may not.
 export const computerAccess = pgTable('computer_access', {
   agentId: text('agent_id')
     .primaryKey()
@@ -967,6 +967,7 @@ export const callPeople = pgTable(
   {
     callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
     device: text('device'),
+    entry: text('entry'),
     joinedAt: int8('joined_at'),
     personId: text('person_id').notNull().references(() => people.id),
     ringsUntil: int8('rings_until'),
@@ -975,6 +976,7 @@ export const callPeople = pgTable(
     primaryKey({ columns: [t.callId, t.personId] }),
     check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
     check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+    check('call_people_entry', sql.raw('((entry IS NULL) = (joined_at IS NULL))')),
   ]
 )
 

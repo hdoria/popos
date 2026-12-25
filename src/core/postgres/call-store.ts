@@ -1,8 +1,12 @@
 // The rows of calls and of who is in them (0082_calls.sql), read and written in
 // the caller's transaction. What to write is decided in calls.ts.
+import { randomUUID } from "node:crypto";
+
 import type { Pool, PoolClient } from "pg";
 
 import type { Call, CallPerson } from "../../shared/calls";
+import type { CoreEvent } from "../../shared/rpc";
+import type { Person } from "../../shared/types";
 
 type Db = Pick<Pool | PoolClient, "query">;
 
@@ -10,6 +14,19 @@ type Db = Pick<Pool | PoolClient, "query">;
 export interface Caller {
   device?: string;
   personId: string;
+}
+
+export interface Seat {
+  // Null when the server didn't know it.
+  device: string | null;
+  // The id of the last time they came in: a page with an older one is out.
+  entry: string;
+}
+
+export interface Entered {
+  // They were in it already, from a page that is now out.
+  again: boolean;
+  entry: string;
 }
 
 export interface StoredCall extends Call {
@@ -75,23 +92,69 @@ export async function openCalls(
   return all.filter((call) => call.state === "open").map(toCall);
 }
 
+// The call going on in a conversation, for whoever only now came to read it. The
+// others hear again what they know.
+export async function callNews(
+  db: Db,
+  conversationId: string,
+  people: Pick<Person, "id">[]
+): Promise<{ event: CoreEvent; to: string }[]> {
+  const calls = await openCalls(db, [conversationId]);
+  return calls.flatMap((call) =>
+    people.map(({ id }) => ({
+      event: { call, conversationId, type: "call" },
+      to: id,
+    }))
+  );
+}
+
 // Everyone out, and the conversation waits for its room to be gone.
 export async function markEnding(db: Db, callId: string): Promise<void> {
   await db.query("DELETE FROM call_people WHERE call_id = $1", [callId]);
   await db.query("UPDATE calls SET state = 'ending' WHERE id = $1", [callId]);
 }
 
-// In with this device, which takes the place of any other of theirs.
+// Every call is over: this server has nowhere for their media any more. Their
+// rooms are closed if it has one again.
+export async function endCalls(db: Db): Promise<void> {
+  await db.query(
+    `WITH gone AS (DELETE FROM call_people)
+     UPDATE calls SET state = 'ending' WHERE state <> 'ending'`
+  );
+}
+
+// In with this device, in the place of wherever else they were in it.
 export async function seat(
   db: Db,
   callId: string,
   who: Caller,
   at: number
-): Promise<void> {
+): Promise<Entered> {
+  const { rowCount } = await db.query(
+    "SELECT 1 FROM call_people WHERE call_id = $1 AND person_id = $2 AND joined_at IS NOT NULL",
+    [callId, who.personId]
+  );
+  const entry = randomUUID();
   await db.query(
-    `INSERT INTO call_people (call_id, person_id, joined_at, device) VALUES ($1, $2, $3, $4)
+    `INSERT INTO call_people (call_id, person_id, joined_at, device, entry) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (call_id, person_id) DO UPDATE
-       SET joined_at = coalesce(call_people.joined_at, excluded.joined_at), rings_until = NULL, device = excluded.device`,
-    [callId, who.personId, at, who.device ?? null]
+       SET joined_at = coalesce(call_people.joined_at, excluded.joined_at), rings_until = NULL,
+           device = excluded.device, entry = excluded.entry`,
+    [callId, who.personId, at, who.device ?? null, entry]
+  );
+  return { again: rowCount !== 0, entry };
+}
+
+// Each person in it.
+export async function seatsIn(
+  db: Db,
+  callId: string
+): Promise<Map<string, Seat>> {
+  const { rows } = await db.query<Seat & { person_id: string }>(
+    "SELECT person_id, device, entry FROM call_people WHERE call_id = $1 AND joined_at IS NOT NULL",
+    [callId]
+  );
+  return new Map(
+    rows.map(({ device, entry, person_id: id }) => [id, { device, entry }])
   );
 }
