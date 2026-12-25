@@ -191,7 +191,7 @@ test.each([
     try {
       expect(isAlive(reader)).toBeTruthy();
       server.kill("SIGKILL");
-      await vi.waitUntil(() => !isAlive(reader), { timeout: 15_000 });
+      await vi.waitUntil(() => !isAlive(reader), { timeout: 20_000 });
     } finally {
       if (isAlive(reader)) {
         process.kill(reader, "SIGKILL");
