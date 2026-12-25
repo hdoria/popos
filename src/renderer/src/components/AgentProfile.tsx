@@ -86,19 +86,26 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
     talkTo(agent.id);
   };
   const active = !agent.archived;
-  const more: MenuItem[] = [
+  // Archived by someone else with the dialog open: it doesn't come back with the agent.
+  if (exporting && !mayExport) {
+    setExporting(false);
+  }
+  const mayArchive = active && serves("archiveAgent");
+  const more = (button: HTMLElement): MenuItem[] => [
     ...(mayExport
       ? [
           {
             icon: "doc" as const,
             label: L("ui.agentTransfer.export"),
             onClick: () => {
+              // The menu is gone by the time the dialog closes: the focus goes back here.
+              button.focus();
               setExporting(true);
             },
           },
         ]
       : []),
-    ...(active && serves("archiveAgent")
+    ...(mayArchive
       ? [
           {
             icon: "archive" as const,
@@ -146,10 +153,14 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           // Nothing is saved before the save button.
         }}
         onMore={
-          more.length > 0
+          mayExport || mayArchive
             ? (button) => {
                 const at = button.getBoundingClientRect();
-                setMenu({ items: more, x: at.right - 230, y: at.bottom + 4 });
+                setMenu({
+                  items: more(button),
+                  x: at.right - 230,
+                  y: at.bottom + 4,
+                });
               }
             : undefined
         }
@@ -165,7 +176,7 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           }}
         />
       )}
-      {exporting && mayExport && (
+      {exporting && (
         <ExportDialog
           agent={agent}
           onClose={() => {

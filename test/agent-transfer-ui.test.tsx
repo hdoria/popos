@@ -313,6 +313,29 @@ describe("agents in a file", () => {
     expect(button(L("ui.agentTransfer.prepare"))).toBeDefined();
   });
 
+  // A dialog gives the focus back to what had it, and the menu's item is gone by then.
+  it("leaves the focus on the menu's button for the dialog to give it back", async () => {
+    await show(<AgentHead agent={desk} edits={{}} />);
+    const focused: boolean[] = [];
+    more()?.addEventListener("focus", () => {
+      focused.push(document.querySelector('[role="dialog"]') === null);
+    });
+    await click(more());
+    expect(focused).toStrictEqual([]);
+    await click(button(L("ui.agentTransfer.export")));
+    expect(focused).toStrictEqual([true]);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("doesn't come back with an agent that was archived meanwhile", async () => {
+    await startExport();
+    await show(<AgentHead agent={{ ...desk, archived: true }} edits={{}} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await show(<AgentHead agent={desk} edits={{}} />);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(more()).not.toBeNull();
+  });
+
   it("is offered only where it is served, to whoever manages agents", async () => {
     await show(<AgentHead agent={stored} edits={{}} />);
     expect(more()).toBeNull();
