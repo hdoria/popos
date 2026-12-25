@@ -124,6 +124,23 @@ it('asks the owner about the named person, then refreshes recent names and the c
   expect(rows()[1]!.textContent).toContain(`${left.name} ${L('ui.teamHistory.left')}`)
 })
 
+const own = <T extends { detail: object; id: string }>(e: T): T => ({ ...e, detail: { ...e.detail, edited: 'yes' }, id: `${e.id}-own` })
+
+test('says that the words of a proposal were changed before it was approved', async () => {
+  const task = { ...entry, detail: { agent: 'Desk', tool: 'create_task' }, id: 'task', kind: 'agent.proposal', target: 'a1' }
+  const call = { ...entry, detail: { agent: 'Desk', name: 'Tracker', outcome: 'done', tool: 'create_issue' }, id: 'call', kind: 'connector.action', target: 'c1' }
+  activity.mockResolvedValueOnce([own(task), task, own(call), call])
+  await open()
+  const approved = L('ui.teamHistory.approvedTask', { agent: 'Desk' })
+  const sent = L('ui.teamHistory.serviceAction', { agent: 'Desk', name: 'Tracker', outcome: 'done', tool: 'create_issue' })
+  const said = rows().map((r) => r.textContent ?? '')
+  for (const [at, what] of [[0, approved], [2, sent]] as const) {
+    expect(said[at]).toContain(L('ui.teamHistory.withOwnWords', { what }))
+    expect(said[at + 1]).toContain(what)
+    expect(said[at + 1]).not.toContain(L('ui.teamHistory.withOwnWords', { what: '' }).trim())
+  }
+})
+
 it('hides old names if purge is refused and retries reads only', async () => {
   readAccess.mockResolvedValueOnce({ ...access, role: 'owner' })
   purgePerson.mockRejectedValueOnce(new Error('internal details'))

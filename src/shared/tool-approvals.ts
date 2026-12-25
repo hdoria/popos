@@ -10,6 +10,7 @@ import type { ReadTool } from './agent-knowledge-tools'
 import type { ServiceAction, ServiceTool } from './agent-service-tools'
 import { shownArguments } from './agent-service-tools'
 import { AGENT_LIMITS } from './agents'
+import type { EditableProposal } from './proposal-edits'
 import { L } from './lang'
 import type { ApprovalResult, ApprovalState, Schedule } from './types'
 import { channelName, cleanTimes, dateAt, MAX_TASK_NOTES, MAX_TASK_TITLE, MAX_TIMES, nextRun, validTime } from './types'
@@ -122,10 +123,11 @@ export interface ToolCall {
 }
 
 // A proposal the server accepts: a tool on the list and its arguments, checked. service_propose: one call to a
-// connected service (src/shared/agent-service-tools.ts, src/core/postgres/connector-use.ts).
+// connected service (src/shared/agent-service-tools.ts, src/core/postgres/connector-use.ts). edited: whoever asked
+// changed its words before approving (src/shared/proposal-edits.ts).
 export interface ChannelProposal {
   tool: 'create_channel'
-  args: { name: string; topic?: string }
+  args: { name: string; topic?: string; edited?: true }
 }
 export interface ServiceProposal {
   tool: 'service_propose'
@@ -134,7 +136,7 @@ export interface ServiceProposal {
 // due: a day, as YYYY-MM-DD. byAgent: the agent that proposed it is the one picked to do it.
 export interface TaskProposal {
   tool: 'create_task'
-  args: { title: string; notes?: string; due?: string; byAgent?: true }
+  args: { title: string; notes?: string; due?: string; byAgent?: true; edited?: true }
 }
 // As the routine itself is kept (src/core/postgres/routines.ts), run by the agent that proposed it.
 export interface RoutineProposal {
@@ -151,6 +153,10 @@ const UNSEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)[\p{Cf}\p{Cs}\p{Default_Ignorable
 const JOINERS = /(?<kept>(?:\uFE0E|\uFE0F)?(?:\u200C|\u200D)?)(?:\u200C|\u200D|\uFE0E|\uFE0F)*/gu
 const SEEN = /(?!\u200C|\u200D|\uFE0E|\uFE0F)\S/u
 
+// A text without what nobody sees in it.
+export const withoutHidden = (text: string): string => text.replaceAll(UNSEEN, '').replaceAll(JOINERS, '$<kept>')
+export const hasWords = (text: string): boolean => SEEN.test(text)
+
 // A text as the agent sent it, tidied into the shape it will have, cut to its limit and with nothing hidden in it: the
 // person approves what they read. Empty when there is nothing to read, undefined when it isn't text.
 function textOf(about: unknown, max: number, tidy: (text: string) => string): string | undefined {
@@ -160,11 +166,11 @@ function textOf(about: unknown, max: number, tidy: (text: string) => string): st
   if (typeof about !== 'string') {
     return undefined
   }
-  const whole = tidy(about.replaceAll(UNSEEN, '').replaceAll(JOINERS, '$<kept>')).trim()
+  const whole = tidy(withoutHidden(about)).trim()
   // Never half of a character written in two units.
   const text = whole.length > max ? `${whole.slice(0, max - 1).replace(/\p{Cs}$/u, '')}…` : whole
   // Some models write the word where the value goes.
-  return SEEN.test(text) && text !== 'null' ? text : ''
+  return hasWords(text) && text !== 'null' ? text : ''
 }
 
 const oneLine = (text: string): string => text.replaceAll(/[\p{Cc}\s]+/gu, ' ')
@@ -286,6 +292,10 @@ export type ToolProposalView = {
   createdAt: number
   expiresAt: number
   decidedAt?: number
+  // Whoever asked changed its words before approving: what it says is what they approved.
+  edited?: true
+  // While it waits, on a server that takes a change of its words: what the card's editor starts from.
+  editable?: EditableProposal
 } & (
   | { tool: 'create_channel'; channelName: string; channelTopic?: string; channelId?: string }
   // Exactly what goes to the board. byAgent: whoever proposed it is picked to do it.
@@ -311,14 +321,14 @@ function statusAt(r: ProposalRow, now: number): ProposalStatus {
 // What it would do and, once done, the channel it made.
 function proposed(r: ProposalRow, done: boolean) {
   if (r.tool === 'service_propose') {
-    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool }
+    return { arguments: shownArguments(r.args.arguments), call: r.args.tool, service: r.args.service, tool: r.tool, ...(r.args.edited ? { edited: r.args.edited } : {}) }
   }
   if (r.tool === 'create_task') {
     return { tool: r.tool, ...r.args }
   }
   return r.tool === 'create_routine'
     ? { tool: r.tool, ...r.args }
-    : { channelName: r.args.name, tool: r.tool, ...(r.args.topic === undefined ? {} : { channelTopic: r.args.topic }), ...(done && r.channelId ? { channelId: r.channelId } : {}) }
+    : { channelName: r.args.name, tool: r.tool, ...(r.args.topic === undefined ? {} : { channelTopic: r.args.topic }), ...(r.args.edited ? { edited: r.args.edited } : {}), ...(done && r.channelId ? { channelId: r.channelId } : {}) }
 }
 
 export function proposalView(r: ProposalRow, now: number): ToolProposalView {
@@ -375,17 +385,18 @@ const ROUTINE_OUTCOMES: Partial<Record<ProposalStatus, string>> = {
   failed: 'they approved it, but you already have all the routines you may run or its date had passed. Nothing was created.'
 }
 
-// `channel`: the name the channel it made has now, while they still read it and have not set it aside.
+// `channel`: the name the channel it made has now, while they still read it and have not set it aside. The words they
+// put in place of the agent's own are theirs: it is told that they changed them, not what they wrote.
 export const outcomeLine = (p: Extract<ToolProposalView, { tool: ToolName }>, channel?: string): string | undefined => {
   if (p.tool === 'create_task') {
     const became = TASK_OUTCOMES[p.status]
-    return became === undefined ? undefined : `To-do ${JSON.stringify(p.title)}: ${became}`
+    return became === undefined ? undefined : `${p.edited ? 'The to-do proposed here, in other words of theirs' : `To-do ${JSON.stringify(p.title)}`}: ${became}`
   }
   if (p.tool === 'create_routine') {
     const became = ROUTINE_OUTCOMES[p.status]
     return became === undefined ? undefined : `Routine ${JSON.stringify(p.name)}: ${became}`
   }
-  const created = channel === undefined ? 'they approved it and the channel was created, but it is no longer in their list of channels.' : `they approved it and the channel was created.${channel === p.channelName ? '' : ` Its name is #${channel}.`}`
+  const created = channel === undefined ? 'they approved it and the channel was created, but it is no longer in their list of channels.' : `they approved it and the channel was created.${channel === p.channelName || p.edited ? '' : ` Its name is #${channel}.`}`
   const outcome = p.status === 'done' ? created : OUTCOMES[p.status]
-  return outcome === undefined ? undefined : `#${p.channelName}: ${outcome}`
+  return outcome === undefined ? undefined : `${p.edited ? 'The channel proposed here, in other words of theirs' : `#${p.channelName}`}: ${outcome}`
 }

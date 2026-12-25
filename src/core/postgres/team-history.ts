@@ -32,7 +32,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'ai.account_removed': ['name'],
   'ai.account_audience': ['name', 'audience'],
   'ai.account_renamed': ['name', 'was'],
-  'agent.proposal': ['agent', 'tool'],
+  'agent.proposal': ['agent', 'tool', 'edited'],
   'connector.connected': ['name'],
   'connector.reconnected': ['name'],
   'connector.checked': ['name'],
@@ -40,7 +40,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'connector.removed': ['name'],
   'connector.access': ['name', 'agent', 'level'],
   'connector.used': ['name', 'agent', 'tool'],
-  'connector.action': ['name', 'agent', 'tool', 'outcome'],
+  'connector.action': ['name', 'agent', 'tool', 'outcome', 'edited'],
   'destination.changed': ['mode', 'added', 'removed'],
   'destination.refused': ['destination', 'name', 'agent'],
   'company.connected': ['issuer']

@@ -688,6 +688,98 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
+    it("sends the texts they changed on the card, to the same tool with everything else as asked, once", async () => {
+      const typed = {
+        ...WRITE,
+        inputSchema: {
+          properties: {
+            copies: { type: "number" },
+            title: { type: "string" },
+            to: { items: { type: "string" }, type: "array" },
+          },
+          required: ["title"],
+          type: "object",
+        },
+      };
+      const fake = await service({ tools: [READ, typed] });
+      const s = await server();
+      const again = await server();
+      const d = await desk(s, { fake });
+      const args = { copies: 2, title: "Pear tree", to: ["ana", "bia"] };
+      const p = await d.proposal([propose(args)]);
+      expect(p.editable).toStrictEqual({
+        args: { arguments: args },
+        tool: "service_propose",
+      });
+
+      const refused = [
+        { "/title": "Plum\u202E tree" },
+        { "/title": "" },
+        { "/copies": "3" },
+        { "/to/2": "cia" },
+        { "/owner": "me" },
+        { service: "Other" },
+        { "/title": 7 },
+        "Plum tree",
+      ];
+      for (const texts of refused) {
+        await expect(
+          refusal(s.tools.decide(d.actor, p.id, "approved", Date.now(), texts))
+        ).resolves.toBe(L("core.toolApprovals.cantUseText"));
+      }
+      expect(fake.calls).toStrictEqual([]);
+
+      const texts = { "/title": "Private plum", "/to/0": "cia" };
+      const outcomes = await Promise.all(
+        [s, again].map(
+          async (one) =>
+            await refusal(
+              one.tools.decide(d.actor, p.id, "approved", Date.now(), texts)
+            )
+        )
+      );
+      await Promise.all([s.tools.idle(), again.tools.idle()]);
+      expect(outcomes.filter((o) => o === "ok")).toHaveLength(1);
+      const ran = { copies: 2, title: "Private plum", to: ["cia", "bia"] };
+      expect(fake.calls).toStrictEqual([{ args: ran, name: WRITE.name }]);
+
+      // Their card says what ran; the history, only that the words were theirs.
+      const { proposal: now } = (await d.reply()) ?? {};
+      expect(now).toMatchObject({ edited: true, status: "done" });
+      const seen = now?.tool === "service_propose" ? now.arguments : "{}";
+      expect(JSON.parse(seen)).toStrictEqual(ran);
+      const told = await history("connector.action");
+      expect(told.map((e) => e.detail)).toStrictEqual([
+        {
+          agent: d.agent.name,
+          edited: "yes",
+          name: "Tracker",
+          outcome: "done",
+          tool: WRITE.name,
+        },
+      ]);
+      const { rows } = await sql.query("SELECT * FROM activity");
+      expect(JSON.stringify([rows, logged, s.sent])).not.toContain(
+        "Private plum"
+      );
+    }, 60_000);
+
+    it("sends none of their texts once the agent lost its access", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await desk(s, { fake });
+      const texts = { "/title": "Plum tree" };
+      const kept = await d.proposal();
+      await d.grant("read", d.id);
+      await refusal(
+        s.tools.decide(d.actor, kept.id, "approved", Date.now(), texts)
+      );
+      await s.tools.idle();
+      const now = await d.reply();
+      expect(now?.proposal).toMatchObject({ status: "revoked" });
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     // What ends a request already left, or an answer already reading.
     type Desk = Awaited<ReturnType<typeof desk>>;
     const losses: [string, (s: Server, d: Desk) => Promise<unknown>][] = [

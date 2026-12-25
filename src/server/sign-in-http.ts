@@ -24,6 +24,8 @@ import { signInPage } from "./sign-in-page";
 import type { SignInStep } from "./sign-in-page";
 
 export interface SignInDoor {
+  // The folder this server answers in (src/shared/base-path.ts).
+  base: string;
   brand: PageBrand;
   // Whether people may come in with the company's account too (docs/adr/0014).
   company: boolean;
@@ -286,7 +288,7 @@ async function formAsk(p: Posted, typed: string): Promise<void> {
 async function formIn(p: Posted, key: string): Promise<void> {
   const known = await p.emails.remember(key, cookie(p.req, "known"));
   back(p.res, "./", [
-    cookieFor(p.req, key),
+    cookieFor(p.req, key, p.door.base),
     setCookie(p.req, "signin", "", 0),
     setCookie(p.req, "known", known, KNOWN_MS / 1000),
   ]);

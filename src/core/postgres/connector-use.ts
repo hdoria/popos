@@ -724,6 +724,7 @@ export async function tellAction(
       name: e.action.service,
       outcome: e.outcome,
       tool: e.action.tool,
+      ...(e.action.edited === true ? { edited: "yes" } : {}),
     },
     kind: "connector.action",
     target: e.action.connectorId,

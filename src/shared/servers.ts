@@ -10,6 +10,7 @@
 // origin: https://ana.example.com, nothing after it. A token (the server's own, `server.js link`)
 // signs in as it; a code (`server.js pair`, Settings › Pessoas › Conectar um celular) is traded,
 // once, for a key of this device's own (redeemCode, src/main/redeem.ts).
+import { basePath } from './base-path'
 import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
 import { PRODUCT } from './product'
@@ -46,9 +47,11 @@ export function parsePairing(link: string): Pairing | null {
     return offered(u.searchParams, u.origin)
   }
   if ((u.protocol !== `${IDENTITY.scheme}:` && u.protocol !== `${TUCANO_SCHEME}:`) || u.hostname !== 'connect') return null
-  const origin = safeOrigin(u.searchParams.get('url') ?? '')
+  const address = u.searchParams.get('url') ?? ''
+  const origin = safeOrigin(address)
   const token = u.searchParams.get('token')
-  if (origin === undefined || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
+  // A server in a folder of an address is not one this app reaches: it keeps the host alone, where another system answers.
+  if (origin === undefined || new URL(address).pathname !== '/' || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
   if (token !== null) {
     return { origin, token }
   }
@@ -61,12 +64,17 @@ export const inviteLink = (origin: string, invite: string): string | undefined =
   return parsePairing(url) ? url : undefined
 }
 
-// A one-time code as a page shows it: the link the desktop app opens, a phone's, and the browser's.
-export interface PairingLink {
-  code: string
-  link: string
-  phone: string
+// A one-time code as links: the one the desktop app opens, a phone's, and the browser's. The apps reach no server in a
+// folder of an address, so that one has only the browser's.
+export interface PairingLinks {
+  link?: string
+  phone?: string
   browser: string
+}
+
+// What a page shows of one.
+export interface PairingLink extends PairingLinks {
+  code: string
   expiresAt: number
 }
 
@@ -75,6 +83,12 @@ export interface PairingLink {
 // The old home network bridge used `fp` to pin its certificate. Server links omit it.
 export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string }), scheme: string = IDENTITY.scheme): string =>
   `${scheme}://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
+
+// `address`: the one people open, with no slash at the end.
+export const pairingLinks = (address: string, code: string): PairingLinks => ({
+  browser: `${address}/?code=${code}`,
+  ...(basePath(address) === '/' ? { link: pairingLink({ origin: address, code }), phone: pairingLink({ origin: address, code }, TUCANO_SCHEME) } : {})
+})
 
 // Where a server's window may go: its own pages, and nothing else.
 export function onServer(url: string, origin: string): boolean {
