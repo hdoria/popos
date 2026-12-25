@@ -260,6 +260,12 @@ describe('the sidebar in the order the person left it', () => {
     expect(store.updateSettings).toHaveBeenLastCalledWith({ agentOrder: ['a1', 'a2', 'a3'] })
   })
 
+  it('steps a whole sector with Alt+arrows from its head', async () => {
+    await render({ agents: team, conversations: [] })
+    await keyOn(document.querySelector('.agent-sector__head')!, 'ArrowDown')
+    expect(store.updateSettings).toHaveBeenLastCalledWith({ sectorOrder: ['none', 'a1'] })
+  })
+
   it('moves neither an agent nor a sector on a server that keeps no order', async () => {
     setServed({ postgres: { methods: ['snapshot'] } })
     try {
