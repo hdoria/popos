@@ -20182,7 +20182,7 @@
   },
   "src/renderer/src/components/PostgresAgents.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 1
