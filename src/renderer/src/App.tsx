@@ -197,7 +197,11 @@ export function App(): ReactNode {
   if (intro)
     return (
       <>
-        <FirstSetup />
+        <div className="setup-page">
+          <CallStage />
+          <FirstSetup />
+        </div>
+        <CallRings />
         <Dialogs />
         <Toasts />
         <CoreDown />

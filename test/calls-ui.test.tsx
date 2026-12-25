@@ -54,6 +54,7 @@ const opening = new Opening();
 Object.assign(globalThis, {
   HTMLElement: window.HTMLElement,
   IS_REACT_ACT_ENVIRONMENT: true,
+  getComputedStyle: () => ({ getPropertyValue: () => "" }),
   Node: window.Node,
   PerformanceNavigationTiming: Opening,
   cancelAnimationFrame: noop,
@@ -195,6 +196,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
 const { createRoot } = await import("react-dom/client");
 const { CallButton, CallCard } =
   await import("../src/renderer/src/components/ConversationCall");
+const { App } = await import("../src/renderer/src/App");
 const { CallPreview } =
   await import("../src/renderer/src/components/CallPreview");
 const { CallRings } = await import("../src/renderer/src/components/CallRing");
@@ -318,6 +320,10 @@ const show = async (
       prefs: { language: "en" },
     }
   );
+  // Put off, as anyone in a call before it is done did.
+  if (snapshot.postgres !== undefined) {
+    snapshot.postgres.firstSetup = { later: true };
+  }
   const entered = (people: CallPerson[]) => () => ({
     ...callIn(conversation, people, "me"),
     entry: "entry-1",
@@ -917,6 +923,28 @@ describe("the screens of a call", () => {
       "leaveCall",
       { callId: "call-sales", entry: "entry-1" },
     ]);
+  });
+
+  it("keeps the call at hand, and rings, while the first setup is open", async () => {
+    await enter(SALES);
+    await settle(() => {
+      root.render(<App />);
+    });
+    expect(document.querySelector(".first-setup")).toBeNull();
+    await settle(() => {
+      store.putOffFirstSetup(false);
+    });
+    expect(document.querySelector(".first-setup")).not.toBeNull();
+    // The microphone goes on: so does what turns it off.
+    expect(media).not.toContain("leave");
+    media.length = 0;
+    await click("Unmute the microphone");
+    expect(media).toStrictEqual(["microphone on"]);
+    await under(callIn(PAIR, [joined("ana"), rung("me")]));
+    expect(words()).toContain("Ana Prado is calling you");
+    await click("Leave the call");
+    expect(media.at(-1)).toBe("leave");
+    expect(document.querySelector(".first-setup")).not.toBeNull();
   });
 
   it("closes the preview of whoever answers a call instead", async () => {

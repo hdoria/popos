@@ -281,11 +281,24 @@
   min-height: 0;
   max-height: none;
 }
-.main:has(> .call-stage.is-wide) > :not(.call-stage) {
+:is(.main, .setup-page):has(> .call-stage.is-wide) > :not(.call-stage) {
   display: none;
 }
 .is-wide > .call-seats {
   grid-auto-rows: minmax(160px, 1fr);
+}
+
+/* The first setup, with the call over it as over any other page. */
+.setup-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.setup-page > .first-setup {
+  position: relative;
+  flex: 1;
+  min-height: 0;
 }
 
 /* The window's own buttons, or the menu's on a phone, are over the page's first
@@ -304,7 +317,8 @@
   .call-stage {
     padding: calc(env(safe-area-inset-top) + 6px) 12px 10px;
   }
-  .call-stage__bar {
+  /* The first setup has no menu button to leave room for. */
+  .main > .call-stage > .call-stage__bar {
     flex-wrap: wrap;
     padding-left: 40px;
   }

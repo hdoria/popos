@@ -19,7 +19,7 @@ import { hashSecret } from "../src/core/people-rules";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
 import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
-import { withoutFirstSetup } from "./helpers/first-setup";
+import { skipFirstSetup, withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -316,6 +316,49 @@ describe.skipIf(!ready)("calls on the page", () => {
     await expect(devicesOn(ana)).resolves.toStrictEqual([]);
     await expect(devicesOn(bia)).resolves.toStrictEqual([]);
   }, 120_000);
+
+  it("keeps the call at hand, and rings, while the first setup is open", async () => {
+    await server.admin.query("DELETE FROM activity WHERE id = 'not-new'");
+    try {
+      await ana.tab.reload();
+      await skipFirstSetup(ana.tab);
+      const id = await channel("configurando");
+      await open(ana, id, "configurando");
+      await button(ana, "Reunião").click();
+      await go(ana, "Iniciar");
+      await button(ana, "Desligar o microfone").waitFor();
+      await button(ana, "Continuar").click();
+      await ana.tab.locator(".first-setup").waitFor();
+      await shot(ana, "11-first-setup");
+      await ana.tab.setViewportSize({ height: 640, width: 375 });
+      await shot(ana, "12-first-setup-phone");
+      const place = await ana.tab
+        .locator(".first-setup__card")
+        .evaluate((card) => {
+          card.scrollIntoView();
+          const over = document
+            .querySelector(".call-stage")
+            ?.getBoundingClientRect();
+          return card.getBoundingClientRect().top - (over?.bottom ?? 0);
+        });
+      expect(place).toBeGreaterThanOrEqual(0);
+      await button(ana, "Desligar o microfone").click();
+      await button(ana, "Ligar o microfone").waitFor();
+      await open(bia, pair, "Ana Prado");
+      await button(bia, "Ligar").click();
+      await go(bia, "Ligar");
+      const ring = ana.tab.getByRole("alertdialog");
+      await ring.getByText("Bia está ligando para você").waitFor();
+      await ring.getByRole("button", { name: "Recusar" }).click();
+      await says(bia, "Ana Prado recusou a chamada.");
+      await button(ana, "Sair da reunião").click();
+      await stage(ana).waitFor({ state: "detached" });
+      await skipFirstSetup(ana.tab);
+    } finally {
+      await withoutFirstSetup(server.admin);
+      await ana.tab.setViewportSize({ height: 800, width: 1280 });
+    }
+  }, 90_000);
 
   it("reaches everyone in a call that fills a small phone", async () => {
     const id = await channel("cheia");
