@@ -75,6 +75,11 @@ private func title(_ i: OpenInvite) -> String {
 
 private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()) }
 
+/// A button of a row, for a screen reader: every row has the same ones.
+private func spoken(_ action: String, _ i: OpenInvite) -> String {
+    "\(action): \(i.whom ?? "\(title(i)), \(String(localized: "criado em \(moment(i.createdAt))"))")"
+}
+
 /// The server's no in its words; anything else is an invite whose link never came.
 private func words(_ e: any Error) -> String { (e as? Refusal)?.why ?? String(localized: "O servidor não devolveu o convite.") }
 
@@ -397,7 +402,7 @@ struct InvitesCard: View {
         }
         .task(id: store.invitesRevision) { await desk.read() }
         .closedOut(store) { ready = nil; canceling = nil }
-        .confirmationDialog(canceling.flatMap(named).map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
+        .confirmationDialog(canceling?.whom.map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
                             isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
             Button("Cancelar convite", role: .destructive) { change { try await desk.revoke(i) } }
             Button("Voltar", role: .cancel) {}
@@ -426,17 +431,17 @@ struct InvitesCard: View {
                             change { if let made = try await desk.renew(i) { ready = made } }
                         }
                         .buttonStyle(SoftButtonStyle())
+                        .accessibilityLabel(spoken(String(localized: "Gerar outro link"), i))
                     }
-                    if store.serves("revokeInvite") { Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger)) }
+                    if store.serves("revokeInvite") {
+                        Button("Cancelar convite") { canceling = i }
+                            .buttonStyle(SoftButtonStyle(text: Theme.danger))
+                            .accessibilityLabel(spoken(String(localized: "Cancelar convite"), i))
+                    }
                 }
                 .disabled(desk.holds(i.id)).opacity(desk.holds(i.id) ? 0.5 : 1)
             }
         }
-    }
-
-    private func named(_ i: OpenInvite) -> String? {
-        let n = (i.name ?? "").trimmed.ifEmpty(i.about.trimmed)
-        return n.isEmpty ? nil : n
     }
 
     private func line(_ i: OpenInvite) -> String {

@@ -98,6 +98,14 @@ describe('InvitesTests', () => {
     expect(teams.map((x) => x.gives)).toEqual([true, false, false])
   })
 
+  test('an invite is called by its name, or else by what tells it from the others', () => {
+    const all = { name: ' Júlia ', about: ' financeiro ', email: 'j@example.com' }
+    expect(invite(all).whom).toBe('Júlia')
+    expect(invite({ ...all, name: ' ' }).whom).toBe('financeiro')
+    expect(invite({ email: 'j@example.com' }).whom).toBe('j@example.com')
+    expect(invite().whom).toBeNull()
+  })
+
   test("the link is the page's, and opens the join", () => {
     const link = inviteLink('https://ana.example.com', code)
     expect(link).toBe(`https://ana.example.com/?invite=${code}`)

@@ -386,11 +386,12 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
                 {rights.renews(i) && store.serves('renewInvite') ? (
                   <SoftButton
                     title={t('Gerar outro link')}
+                    label={spoken(t('Gerar outro link'), i)}
                     enabled={!desk.holds(i.id)}
                     onClick={() => renew(i)}
                   />
                 ) : null}
-                {store.serves('revokeInvite') ? <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={!desk.holds(i.id)} onClick={() => setCanceling(i)} /> : null}
+                {store.serves('revokeInvite') ? <SoftButton title={t('Cancelar convite')} label={spoken(t('Cancelar convite'), i)} text={T.danger} enabled={!desk.holds(i.id)} onClick={() => setCanceling(i)} /> : null}
               </View>
             ) : null}
           </View>
@@ -399,7 +400,7 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
       </View>
       {canceling !== null ? (
         <Confirm
-          title={named(canceling) !== null ? t('Cancelar o convite pra %@?', named(canceling)) : t('Cancelar este convite?')}
+          title={canceling.whom !== null ? t('Cancelar o convite pra %@?', canceling.whom) : t('Cancelar este convite?')}
           message={t('O link para de funcionar. Dá pra convidar de novo quando quiser.')}
           action={t('Cancelar convite')}
           cancel={t('Voltar')}
@@ -415,9 +416,10 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
 
 const moment = (ms: number) => new Date(ms).toLocaleString(L10n.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-const named = (i: OpenInvite): string | null => i.name?.trim() || i.about.trim() || null
-
 const title = (i: OpenInvite): string => i.name?.trim() || (i.role === 'admin' ? t('Convite de admin') : t('Convite de membro'))
+
+/** A button of a row, for a screen reader: every row has the same ones. */
+const spoken = (action: string, i: OpenInvite): string => `${action}: ${i.whom ?? `${title(i)}, ${t('criado em %@', moment(i.createdAt))}`}`
 
 /** A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too. (QRCode) */
 const QRCode = {

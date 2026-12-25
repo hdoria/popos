@@ -84,6 +84,9 @@ public struct OpenInvite: Decodable, Identifiable, Equatable, Sendable {
         teams = c.value(.teams, [])
         canRenew = c.value(.canRenew, true)
     }
+
+    /// What tells it from the others: whom it is for, or nil when it says nothing of them.
+    public var whom: String? { [name ?? "", about, email ?? ""].map(\.trimmed).first { !$0.isEmpty } }
 }
 
 /// An invite just made or renewed: the only time its code comes.

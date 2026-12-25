@@ -107,6 +107,11 @@ export class OpenInvite {
     )
   }
 
+  /** What tells it from the others: whom it is for, or null when it says nothing of them. */
+  get whom(): string | null {
+    return this.name?.trim() || this.about.trim() || this.email?.trim() || null
+  }
+
   static list: Decodable<OpenInvite[]> = (json) => listOf(OpenInvite)(json)
 }
 

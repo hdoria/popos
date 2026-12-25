@@ -110,6 +110,15 @@ struct InvitesTests {
         #expect(teams.map(\.gives) == [true, false, false])
     }
 
+    @Test("an invite is called by its name, or else by what tells it from the others")
+    func whom() throws {
+        func whom(_ fields: String) throws -> String? { try decode("{\"id\":\"h1\"\(fields)}", as: OpenInvite.self).whom }
+        #expect(try whom(#","name":" Júlia ","about":"financeiro","email":"j@example.com""#) == "Júlia")
+        #expect(try whom(#","name":" ","about":" financeiro ","email":"j@example.com""#) == "financeiro")
+        #expect(try whom(#","email":"j@example.com""#) == "j@example.com")
+        #expect(try whom("") == nil)
+    }
+
     @Test("the link is the page's, and opens the join")
     func link() throws {
         let origin = try #require(URL(string: "https://ana.example.com"))
