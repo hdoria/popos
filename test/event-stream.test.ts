@@ -149,6 +149,9 @@ describe("a page's event stream", () => {
     })
     stream.write('data: after\n\n')
     await expect.poll(() => ready, { timeout: 10_000 }).toBe(1)
+    // One piece is with the socket, and no more than one.
+    await expect.poll(() => held.length, { timeout: 10_000 }).toBe(1)
+    await wait(100)
     expect(held).toHaveLength(1)
     expect(stream.unsent()).toBeGreaterThan(1024 * 1024)
 
@@ -169,18 +172,41 @@ describe("a page's event stream", () => {
   }, 30_000)
 
   // A page that leaves while a large answer is still being compressed: whoever waits on that write hears of it.
-  it('tells a page’s writer, once, when the line closes before its text is ready', async () => {
+  // The phone apps read their stream as it is, so a large answer cannot go compressed: it waits compressed instead.
+  it('keeps a phone app’s large answer compressed while it waits, and a small one as it is', async () => {
     const socket = new Writable({ write: () => {} })
-    socket.on('error', () => {})
-    const stream = openEventStream(response(Object.assign(socket, { writeHead: () => socket, flushHeaders: () => {} })), { userAgent: BROWSER, acceptEncoding: 'gzip' }, {})
+    const stream = openEventStream(response(Object.assign(socket, { writeHead: () => socket, flushHeaders: () => {} })), { userAgent: 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }, {})
+    const small = `data: ${'said '.repeat(1000)}\n\n`
+    stream.write(small)
+    expect(stream.unsent()).toBe(small.length)
+
+    const large = `data: ${'said '.repeat(400_000)}\n\n`
     let ready = 0
-    stream.write(`data: ${randomBytes(8 * 1024 * 1024).toString('base64')}\n\n`, () => {
+    stream.write(large, () => {
       ready += 1
     })
+    await expect.poll(() => ready, { timeout: 10_000 }).toBe(1)
+    expect(stream.unsent()).toBeLessThan(large.length / 10)
+  }, 15_000)
+
+  it.each([
+    ['a page', { userAgent: BROWSER, acceptEncoding: 'gzip' }],
+    ['a phone app', { userAgent: 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
+  ])('tells each of %s’s writers, once, when the line closes before their texts are ready', async (_who, req) => {
+    const socket = new Writable({ write: () => {} })
+    socket.on('error', () => {})
+    const stream = openEventStream(response(Object.assign(socket, { writeHead: () => socket, flushHeaders: () => {} })), req, {})
+    const told = [0, 0, 0]
+    // One is being compressed when the line closes, and two more wait behind it.
+    for (const nth of [0, 1, 2]) {
+      stream.write(`data: ${randomBytes(4 * 1024 * 1024).toString('base64')}\n\n`, () => {
+        told[nth] = (told[nth] ?? 0) + 1
+      })
+    }
     socket.destroy()
-    await expect.poll(() => ready, { timeout: 5000 }).toBe(1)
-    await wait(200)
-    expect(ready).toBe(1)
+    await expect.poll(() => told, { timeout: 5000 }).toStrictEqual([1, 1, 1])
+    await wait(300)
+    expect(told).toStrictEqual([1, 1, 1])
     expect(stream.unsent()).toBe(0)
   }, 15_000)
 

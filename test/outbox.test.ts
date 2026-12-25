@@ -153,3 +153,102 @@ describe(outbox, () => {
     expect(socket.writableEnded).toBeTruthy();
   });
 });
+
+// A large answer is compressed by the system's own threads, which no fake
+// clock moves: these wait for it for real.
+// Lets the socket take pieces, one after another, until something is so.
+const takeUntil = async (
+  take: () => Promise<void>,
+  done: () => boolean
+): Promise<void> => {
+  for (let i = 0; i < 10_000 && !done(); i += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- one piece after another, as a socket takes them
+    await take();
+    // The next piece is inflated by the system's threads: let it arrive.
+    // oxlint-disable-next-line no-await-in-loop -- as above
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+};
+
+describe("a large answer in the outbox", () => {
+  // Text that compresses to a small part of itself, as an opening does.
+  const large = Buffer.from(
+    Array.from({ length: 40_000 }, (_, i) => `{"n":${i},"text":"said"}`).join(
+      ","
+    )
+  );
+
+  it("keeps it compressed while it waits, hands the socket one piece at a time, and counts it until its last piece left", async () => {
+    const { got, socket, take } = socketThatWaits();
+    const changes: number[] = [];
+    const out = outbox(socket, {
+      count: (bytes) => {
+        changes.push(bytes);
+      },
+    });
+    let ready = 0;
+    out.pack(large, () => {
+      ready += 1;
+    });
+    await expect.poll(() => ready).toBe(1);
+    const held = out.unsent();
+    expect(held).toBeGreaterThan(0);
+    expect(held).toBeLessThan(large.length / 4);
+    expect(changes).toStrictEqual([held]);
+    // One piece is with the socket, and the rest is still compressed.
+    await expect.poll(() => got.length).toBe(1);
+    expect(got[0]?.length).toBeLessThanOrEqual(64 * KB);
+
+    // The socket takes it all but the last piece: still counted whole.
+    await takeUntil(take, () => Buffer.concat(got).length === large.length);
+    expect(out.unsent()).toBe(held);
+    await take();
+    await expect.poll(() => out.unsent()).toBe(0);
+    expect(changes).toStrictEqual([held, -held]);
+    expect(Buffer.concat(got).toString()).toBe(large.toString());
+    expect(ready).toBe(1);
+  });
+
+  it("keeps what was written before and after it in order", async () => {
+    const { got, socket, take } = socketThatWaits();
+    const out = outbox(socket, {});
+    out.push(Buffer.from("before "));
+    out.pack(large);
+    out.push(Buffer.from(" after"));
+    await takeUntil(take, () => out.unsent() === 0);
+    expect(Buffer.concat(got).toString()).toBe(
+      `before ${large.toString()} after`
+    );
+  });
+
+  it("lets go of everything when the line closes, and tells whoever waited once", async () => {
+    const { socket } = socketThatWaits();
+    let unsent = 0;
+    let ready = 0;
+    const out = outbox(socket, {
+      count: (bytes) => {
+        unsent += bytes;
+      },
+    });
+    const told = (): void => {
+      ready += 1;
+    };
+    // One is being sent, and one has no compressed copy yet.
+    out.pack(large, told);
+    await expect.poll(() => ready).toBe(1);
+    out.pack(large, told);
+    socket.destroy();
+    await expect.poll(() => ready).toBe(2);
+    expect(unsent).toBe(0);
+    expect(out.unsent()).toBe(0);
+
+    // The compressed copy that comes too late changes nothing.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 200);
+    });
+    expect(ready).toBe(2);
+    expect(unsent).toBe(0);
+  });
+});

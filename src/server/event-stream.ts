@@ -14,6 +14,9 @@ import { outbox } from './outbox'
 // closed before that. It never waits for the page to take a byte. `unsent`: the bytes still in that queue.
 export type EventStream = { write: (text: string, ready?: () => void) => void; end: () => void; compressed: boolean; unsent: () => number }
 
+// From this size an uncompressed answer is kept compressed while it waits to be sent.
+const LARGE = 256 * 1024
+
 export const isPage = (userAgent: string | undefined): boolean => /\bMozilla\//.test(userAgent ?? '')
 
 // `o`: who is told each change in the line's unsent bytes, and how long a line may keep some without any leaving.
@@ -26,9 +29,16 @@ export function openEventStream(res: ServerResponse, req: { acceptEncoding?: str
     res.writeHead(200, headers).flushHeaders()
     return {
       compressed: false,
-      // As bytes, which is what is counted: a string of the same text can take several times as much.
+      // Sent as it is, which the phone apps read. A large answer waits compressed in the line's queue and is
+      // inflated as the socket takes it (outbox.ts): whole, it would stand in memory for as long as a slow phone
+      // takes to read it.
       write: (text, ready) => {
-        out.push(Buffer.from(text))
+        const bytes = Buffer.from(text)
+        if (bytes.length >= LARGE) {
+          out.pack(bytes, ready)
+          return
+        }
+        out.push(bytes)
         ready?.()
       },
       end: out.end,
@@ -47,15 +57,9 @@ export function openEventStream(res: ServerResponse, req: { acceptEncoding?: str
   })
   z.on('end', out.end)
   let ended = false
-  // Who still waits to hear that what they wrote is ready. A compressor that is destroyed drops the callback of the
-  // write it was in the middle of, so they are told when the line closes too, each of them once.
-  const leaving = new Set<() => void>()
   res.on('close', () => {
     ended = true
     z.destroy()
-    for (const left of leaving) {
-      left()
-    }
   })
   return {
     compressed: true,
@@ -64,17 +68,10 @@ export function openEventStream(res: ServerResponse, req: { acceptEncoding?: str
         ready?.()
         return
       }
-      if (!ready) {
-        z.write(text)
-        return
-      }
-      const left = (): void => {
-        if (leaving.delete(left)) {
-          ready()
-        }
-      }
-      leaving.add(left)
-      z.write(text, left)
+      // The compressor answers each write once: when it took the text, or when it was destroyed before that, in
+      // the middle of it or with it still waiting. Nothing can stop it halfway, since nothing it gives out waits
+      // on the socket.
+      z.write(text, () => ready?.())
     },
     end: () => {
       if (ended) return
