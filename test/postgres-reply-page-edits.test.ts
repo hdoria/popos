@@ -1,0 +1,413 @@
+// A wiki page edited while an agent answers with it (docs/postgres-agents.md, "A page edited meanwhile"), on a real
+// queue and PostgreSQL. The provider is the test's own: it does what each step says, and keeps what it was sent.
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import type { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import type {
+  AgentService,
+  ReplyOutcome,
+  ReplyRequest,
+} from "../src/core/ai/service";
+import { PostgresAdministration } from "../src/core/postgres/administration";
+import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresReports } from "../src/core/postgres/operations-reports";
+import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresWiki } from "../src/core/postgres/wiki";
+import { EVERYTHING } from "../src/shared/access";
+import type { AgentLimits } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
+import {
+  cleanProof,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+type Step = (request: ReplyRequest) => Promise<ReplyOutcome> | ReplyOutcome;
+
+const { general, owner } = FIXTURE;
+const PAGE = "Ledger";
+const OLD = "green vault";
+const NEW = "blue vault";
+
+let asked = 0;
+const lookup =
+  (name: string, args: Record<string, string>): Step =>
+  () => ({
+    calls: [{ arguments: JSON.stringify(args), name }],
+    continuation: { callIds: [`call_${(asked += 1)}`], items: [] },
+    cut: false,
+    ok: true,
+    text: "",
+    tokens: 10,
+  });
+const open = (page = PAGE): Step => lookup("wiki_read", { page });
+const index = lookup("wiki_index", {});
+// An answer with what the last lookup came to, word for word.
+const quote: Step = ({ reads }) => ({
+  cut: false,
+  ok: true,
+  text: `It says ${reads?.at(-1)?.results[0]?.output ?? "nothing"}`,
+  tokens: 1,
+});
+
+// What the provider does, with this done while it does it.
+const during =
+  (change: () => Promise<unknown>, step: Step): Step =>
+  async (request) => {
+    const outcome = await step(request);
+    await change();
+    return outcome;
+  };
+
+const tools = (request?: ReplyRequest): string[] =>
+  (request?.tools ?? []).map((t) => t.name);
+const words = (requests: ReplyRequest[]): string =>
+  JSON.stringify(requests.map((r) => [r.input, r.reads]));
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "a wiki page edited while an agent answers with it, on PostgreSQL",
+  () => {
+    let root = "";
+    let alpha: ProofInstallation;
+    let pool: Pool;
+    let wiki: PostgresWiki;
+    let server: ReturnType<typeof agentChat> | undefined;
+    let made = 0;
+
+    beforeAll(async () => {
+      root = mkdtempSync(path.join(tmpdir(), "pg-page-edits-"));
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      pool = await startInstallation(alpha);
+      wiki = new PostgresWiki(pool);
+    }, 300_000);
+
+    const write = async (body: string, title = PAGE): Promise<void> => {
+      await wiki.save(owner, { body, kind: "Project", title });
+    };
+
+    beforeEach(async () => {
+      await write(OLD);
+      await write("A side note", "Annex");
+    });
+
+    afterEach(async () => {
+      await server?.replies.stop();
+    });
+
+    afterAll(async () => {
+      await pool?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      if (root !== "") {
+        discardRevocations(defaultRevocations(root));
+      }
+    }, 120_000);
+
+    // The same, with the page edited to say this.
+    const editing = (body: string, step: Step): Step =>
+      during(async () => {
+        await write(body);
+      }, step);
+
+    // Someone, their DM with an agent that reads the wiki, and every request the provider got.
+    const setup = async (
+      steps: Step[],
+      o: {
+        limits?: Partial<AgentLimits>;
+        // As a subscription does: told of each call before its turn comes, when what waited is checked again.
+        waiting?: (request: ReplyRequest) => Promise<void>;
+      } = {}
+    ) => {
+      const sent: ReplyRequest[] = [];
+      const service: AgentService = {
+        ...(o.waiting === undefined ? {} : { account: "plan" }),
+        model: "test",
+        reply: async (request) => {
+          await o.waiting?.(request);
+          if (o.waiting !== undefined && (await request.still?.()) !== true) {
+            return { ok: false, reason: "unavailable", unsent: true };
+          }
+          sent.push(request);
+          const step = steps.shift();
+          if (step === undefined) {
+            throw new Error("One call more than expected");
+          }
+          return await step(request);
+        },
+      };
+      server = agentChat(pool, {
+        limits: { ...o.limits },
+        revocations: revocationsOf(alpha),
+        service,
+      });
+      const { agents, chat, replies } = server;
+      await replies.start();
+      const admin = new PostgresAdministration(pool);
+      const { code } = await admin.createInvite(owner, { role: "member" });
+      const handle = `pages-${(made += 1)}`;
+      const joined = await new PostgresPeople(pool).join(code, handle);
+      if ("error" in joined) {
+        throw new Error(joined.error);
+      }
+      const actor = joined.person.id;
+      const agent = await agents.create(owner, {
+        handle,
+        name: handle,
+        wiki: "read",
+      });
+      const dm = await agents.openDm(actor, agent.id);
+      // The reply once it ended, what the agent said, and each call that was counted.
+      const ask = async () => {
+        await chat.sendMessage(
+          { id: actor },
+          { conversationId: dm.id, text: "Where is it kept?" }
+        );
+        await replies.idle();
+        await chat.idle();
+        const { rows: ended } = await pool.query<{
+          id: string;
+          reason: string | null;
+          status: string;
+        }>("SELECT id, reason, status FROM agent_replies WHERE agent_id = $1", [
+          agent.id,
+        ]);
+        const { rows: said } = await pool.query<{ text: string }>(
+          "SELECT text FROM messages WHERE conversation_id = $1 AND author_kind = 'agent' ORDER BY seq",
+          [dm.id]
+        );
+        const { rows: rounds } = await pool.query<{
+          round: number;
+          tokens: number;
+        }>(
+          "SELECT round, tokens FROM reply_receipts WHERE reply_id = $1 ORDER BY round",
+          [ended[0]?.id]
+        );
+        return {
+          reply: ended[0],
+          rounds: rounds.map((r) => [r.round, r.tokens]),
+          said: said.map((m) => m.text),
+        };
+      };
+      return { actor, admin, agent, agents, ask, dm, replies, sent };
+    };
+
+    it.each([
+      { next: quote, tokens: 1, when: "the answer goes out" },
+      { next: index, tokens: 10, when: "the next lookup" },
+    ])(
+      "answers with the page as it is now, when the edit came before $when",
+      async ({ next, tokens }) => {
+        const d = await setup([open(), editing(NEW, next), open(), quote]);
+        const { reply, rounds, said } = await d.ask();
+        expect(reply).toMatchObject({ reason: null, status: "done" });
+        expect(said).toHaveLength(1);
+        expect(said[0]).toContain(NEW);
+        expect(said[0]).not.toContain(OLD);
+        expect(d.sent).toHaveLength(4);
+        // The second try begins as the first did, with nothing of what that one read.
+        expect(d.sent[2]?.input).toStrictEqual(d.sent[0]?.input);
+        expect(tools(d.sent[2])).toStrictEqual(tools(d.sent[0]));
+        expect(words(d.sent.slice(2))).not.toContain(OLD);
+        // Every call counts, those of the try it dropped too, here and in what the reports say of the answer.
+        expect(rounds).toStrictEqual([
+          [1, 10],
+          [2, tokens],
+          [3, 10],
+          [4, 1],
+        ]);
+        const reports = new PostgresReports(pool);
+        await expect(
+          reports.executions(d.actor, { agentId: d.agent.id, days: 1 })
+        ).resolves.toMatchObject({ executions: [{ tokens: 21 + tokens }] });
+      },
+      60_000
+    );
+
+    it("starts over once: edited again, the answer ends and says why", async () => {
+      const d = await setup([
+        open(),
+        editing(NEW, quote),
+        open(),
+        editing("red vault", quote),
+      ]);
+      const { reply, rounds, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: "page-edited", status: "failed" });
+      expect(said).toStrictEqual([L("core.agentNotes.pageEdited")]);
+      expect(d.sent).toHaveLength(4);
+      expect(rounds).toHaveLength(4);
+      await expect(d.replies.replies(d.actor, d.dm.id)).resolves.toMatchObject([
+        { reason: "page-edited", status: "failed" },
+      ]);
+    }, 60_000);
+
+    const withdrawals: {
+      what: string;
+      withdraw: (d: Awaited<ReturnType<typeof setup>>) => Promise<unknown>;
+    }[] = [
+      {
+        what: "the page is deleted",
+        withdraw: async () => await wiki.remove(owner, PAGE),
+      },
+      {
+        what: "another page it read is deleted",
+        withdraw: async () => await wiki.remove(owner, "Annex"),
+      },
+      {
+        what: "the agent may no longer read the wiki",
+        withdraw: async ({ agent, agents }) =>
+          await agents.update(owner, agent.id, { wiki: "none" }),
+      },
+      {
+        what: "whoever asked no longer sees the agent",
+        withdraw: async ({ actor, admin }) => {
+          await admin.setPersonAccess(owner, actor, {
+            ...EVERYTHING,
+            channels: [general],
+            mode: "picked",
+          });
+        },
+      },
+    ];
+
+    it.each(
+      withdrawals.flatMap((w) => [
+        { ...w, next: quote, when: "the answer goes out" },
+        { ...w, next: index, when: "the next lookup" },
+      ])
+    )(
+      "ends the answer, with no second try, when it was edited and $what before $when",
+      async ({ next, withdraw }) => {
+        const steps = [open(), open("Annex"), next, open(), quote];
+        const d = await setup(steps);
+        steps[2] = during(async () => {
+          await write(NEW);
+          await withdraw(d);
+        }, next);
+        const { reply, said } = await d.ask();
+        expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+        expect(said).toStrictEqual([]);
+        expect(d.sent).toHaveLength(3);
+        expect(words(d.sent)).not.toContain(NEW);
+      },
+      60_000
+    );
+
+    it("reads the page again when the edit came while its call waited for a turn", async () => {
+      let waited = 0;
+      const d = await setup([open(), open(), quote], {
+        waiting: async () => {
+          waited += 1;
+          if (waited === 2) {
+            await write(NEW);
+          }
+        },
+      });
+      const { reply, rounds, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(said[0]).toContain(NEW);
+      expect(waited).toBe(4);
+      expect(words(d.sent)).not.toContain(OLD);
+      // The call that waited and never went is not one.
+      expect(rounds).toStrictEqual([
+        [1, 10],
+        [2, 10],
+        [3, 1],
+      ]);
+    }, 60_000);
+
+    it("ends when access goes with the edit while its call waited for a turn", async () => {
+      let waited = 0;
+      const d = await setup([open(), open(), quote], {
+        waiting: async () => {
+          waited += 1;
+          if (waited === 2) {
+            await write(NEW);
+            await d.agents.update(owner, d.agent.id, { wiki: "none" });
+          }
+        },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+      expect(said).toStrictEqual([]);
+      expect(d.sent).toHaveLength(1);
+    }, 60_000);
+
+    it("has one count of lookups and of time for both tries", async () => {
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+      try {
+        const d = await setup(
+          [
+            open(),
+            // It takes longer than an answer that looks nothing up may.
+            during(async () => {
+              await write(NEW);
+              clock.mockReturnValue(now + 40_000);
+            }, quote),
+            open(),
+            index,
+            quote,
+          ],
+          { limits: { steps: 3, timeoutMs: 20_000 } }
+        );
+        const { reply } = await d.ask();
+        expect(reply).toMatchObject({ reason: null, status: "done" });
+        expect(d.sent).toHaveLength(5);
+        expect(tools(d.sent[3])).toContain("wiki_read");
+        // The third lookup was the last of the three, over both tries.
+        expect(tools(d.sent[4])).toStrictEqual([]);
+      } finally {
+        clock.mockRestore();
+      }
+    }, 60_000);
+
+    it("ends, and says why, when nothing is left for a second try", async () => {
+      const d = await setup([open(), index, editing(NEW, quote)], {
+        limits: { steps: 2 },
+      });
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: "page-edited", status: "failed" });
+      expect(said).toStrictEqual([L("core.agentNotes.pageEdited")]);
+      expect(d.sent).toHaveLength(3);
+    }, 60_000);
+
+    it("stays stopped when whoever asked stops it while the page is edited", async () => {
+      const steps = [open(), quote, open(), quote];
+      const d = await setup(steps);
+      steps[1] = during(async () => {
+        await write(NEW);
+        const [last] = await d.replies.replies(d.actor, d.dm.id);
+        await d.replies.cancel(d.actor, last?.id ?? "");
+      }, quote);
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ status: "cancelled" });
+      expect(said).toStrictEqual([]);
+      expect(d.sent).toHaveLength(2);
+    }, 60_000);
+  }
+);

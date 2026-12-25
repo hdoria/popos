@@ -1249,6 +1249,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(other.calls).toStrictEqual([]);
     }, 60_000);
 
+    it("proposes once when a wiki page it read was edited while it wrote the proposal", async () => {
+      const fake = await service();
+      const s = await server();
+      const wiki = new PostgresWiki(s.pool);
+      const write = async (title: string): Promise<void> => {
+        await wiki.save(owner, {
+          body: `The next issue is ${title}`,
+          kind: "Project",
+          title: "Backlog",
+        });
+      };
+      await write("Plum tree");
+      const d = await desk(s, { fake, wiki: "read" });
+      const look = calling("wiki_read", { page: "Backlog" });
+      const p = await d.proposal([
+        look,
+        async (body) => {
+          await write("Pear tree");
+          return await propose({ title: "Plum tree" })(body);
+        },
+        look,
+        propose(),
+      ]);
+      expect(s.sent).toHaveLength(4);
+      expect(s.sent[3]).toContain("Pear tree");
+      expect(s.sent[3]).not.toContain("Plum tree");
+      expect(JSON.stringify(p)).toContain("Pear tree");
+      const { rows } = await s.pool.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM tool_approvals t JOIN agent_replies r ON r.id = t.reply_id WHERE r.agent_id = $1",
+        [d.agent.id]
+      );
+      expect(rows).toStrictEqual([{ n: 1 }]);
+      await expect(d.said()).resolves.toHaveLength(1);
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     it("in a channel, only whoever asked sees and decides, and only where everyone sees the agent", async () => {
       const fake = await service();
       const s = await server();

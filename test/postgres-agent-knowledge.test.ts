@@ -694,10 +694,10 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(result(bodies[1]!)).toMatchObject({ text: 'obsolete date' })
   })
 
-  it('keeps a listing valid when an unrelated page and file appear, but drops an answer to an edited source', async () => {
+  it('keeps a listing valid when an unrelated page and file appear, but drops an answer to a replaced one', async () => {
     const { ask, folder } = await setup('librarian', 'read')
     const f = await folder()
-    await docs.add(owner, { folderId: f.id, name: 'first.txt', data: data('first') })
+    const { id, version, name } = await docs.add(owner, { folderId: f.id, name: 'first.txt', data: data('first') })
     await wiki.save(owner, { title: 'Atlas', kind: 'Project', body: 'original' })
     steps.push(() => read('wiki_index'), () => read('docs_list', { folder: f.id }), async () => {
       await wiki.save(owner, { title: 'Other', kind: 'Project', body: 'unrelated' })
@@ -706,12 +706,13 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     })
     expect(await ask()).toMatchObject({ status: 'done' })
     expect(bodies).toHaveLength(3)
-    steps.push(() => read('wiki_read', { page: 'Atlas' }), async () => {
-      await wiki.save(owner, { title: 'Atlas', kind: 'Project', body: 'changed' })
+    // A page edited meanwhile is read again (postgres-reply-page-edits.test.ts).
+    steps.push(() => read('docs_read', { document: id }), async () => {
+      await docs.addVersion(owner, { id, folderId: f.id, expectedVersion: version, name, data: data('second') })
       return answer
     })
     expect(await ask()).toMatchObject({ status: 'refused', answer_id: null })
-    expect(result(bodies.at(-1)!)).toMatchObject({ title: 'Atlas', text: 'original\n' })
+    expect(result(bodies.at(-1)!)).toMatchObject({ text: 'first' })
   })
 
   it('cannot use an archived personal revision even if an old official pointer names it', async () => {
