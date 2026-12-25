@@ -192,13 +192,20 @@ export async function openMedia(
   room.on(RoomEvent.Reconnecting, now("retrying"));
   room.on(RoomEvent.Reconnected, now("on"));
   let left = false;
+  // One look at a time: many answered together would count as many.
+  let busy = false;
   const look = async (): Promise<void> => {
+    if (busy) {
+      return;
+    }
+    busy = true;
     const looked = await Promise.all(
       speakers().map(async (one) => {
         const heard = one.getTrackPublication(Track.Source.Microphone);
         return [one.identity, await bytesOf(heard?.track)] as const;
       })
     );
+    busy = false;
     if (left) {
       return;
     }

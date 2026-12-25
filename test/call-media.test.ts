@@ -49,6 +49,8 @@ let publishing: () => Promise<void>;
 let unmuting: Promise<void> = Promise.resolve();
 // LiveKit says it is out only later, or never.
 let saysItLeft = true;
+// The browser, while it counts what arrived.
+let counting: Promise<void> = Promise.resolve();
 // The others in the call, and what the browser says arrived of each one's sound.
 const others = new Map<string, object>();
 const other = (id: string, bytes: () => number | null) => {
@@ -58,7 +60,7 @@ const other = (id: string, bytes: () => number | null) => {
         ? {
             track: {
               getRTCStatsReport: async () => {
-                await Promise.resolve();
+                await counting;
                 const bytesReceived = bytes();
                 if (bytesReceived === null) {
                   throw new Error("no report");
@@ -338,6 +340,7 @@ describe("the sound of the others in a call", () => {
   beforeEach(() => {
     heard.clear();
     others.clear();
+    counting = Promise.resolve();
     vi.useFakeTimers();
   });
   afterEach(() => {
@@ -422,6 +425,19 @@ describe("the sound of the others in a call", () => {
     others.set("ana", ana);
     says("ParticipantConnected");
     expect(unheard()).toBeFalsy();
+  });
+
+  it("takes a browser slow to count for one look, not for many", async () => {
+    other("ana", () => 90);
+    media = await come();
+    const held = latch();
+    counting = held.opened;
+    await looks(5);
+    held.open();
+    await looks(1);
+    expect(unheard()).toBeFalsy();
+    await looks(2);
+    expect(unheard()).toBeTruthy();
   });
 
   it("says so of a microphone that never got here at all", async () => {
