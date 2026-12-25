@@ -10881,6 +10881,26 @@ button.rep-line__who:hover strong {
     border-left: 0;
     padding-top: env(safe-area-inset-top);
   }
+  /* A file's header: its name first; its buttons keep their icons, as in a narrow panel on a desktop. */
+  .side-panel--artifact .side-panel__head {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .side-panel--artifact .side-panel__head > :not(.side-panel__title, .grow) {
+    flex: none;
+  }
+  .side-panel--artifact .side-panel__title {
+    max-width: none;
+  }
+  /* "Open in Documents", beside it, already says that it was kept. */
+  .side-panel--artifact .side-panel__head > .chip {
+    display: none;
+  }
+  .side-panel--artifact .side-panel__head .btn:has(svg) {
+    gap: 0;
+    padding: 0 9px;
+    font-size: 0;
+  }
   /* A conversation's header: its name first; the agents' count and Summary's label go. */
   .conversation .topbar__title h1 {
     overflow: hidden;
@@ -17106,7 +17126,9 @@ button.agent-card__now:hover {
 @keyframes bd-fade { from { opacity: 0; } }
 .bd-side-body { flex: 1; overflow: auto; padding: 22px 24px 18px; }
 .bd-side-top { display: flex; align-items: center; gap: 12px; }
-.bd-side-top b { display: block; font-size: 15px; }
+/* Who does it takes the room that is left, the name in two lines at most: the close button stays in the panel. */
+.bd-side-top > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-side-top b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 15px; }
 .bd-side-top small { color: var(--text-3); font-size: 12.5px; }
 .bd-side h3 { margin: 18px 0 6px; font-weight: 750; font-size: 22px; line-height: 1.22; letter-spacing: -0.02em; text-wrap: balance; overflow-wrap: anywhere; }
 .bd-by { color: var(--text-3); font-size: 12.5px; }
@@ -17187,7 +17209,8 @@ button.agent-card__now:hover {
 .bd-help div span:last-child { display: flex; gap: 3px; }
 
 @media (max-width: 760px) {
-  .bd-top { padding-top: 14px; }
+  /* Below the menu button, which sits over the top left corner. */
+  .bd-top { padding-top: calc(env(safe-area-inset-top) + 56px); }
   .bd-head h1 { font-size: 28px; }
   .bd-field { width: 140px; }
   .bd-tally { display: none; }
@@ -17195,6 +17218,21 @@ button.agent-card__now:hover {
   .bd-wrap { scroll-snap-type: x mandatory; }
   .bd-col, .bd-ch { scroll-snap-align: start; }
   .bd-row2 { grid-template-columns: 1fr; }
+}
+/* An open card reaches the corner of the menu button, which makes way for it. On a Mac the menu button comes
+   after the window's own, which take up to a tenth of the page: the window is never narrower than 900px. */
+@media (max-width: 540px) {
+  .app:has(.bd-side) .mobile-nav { display: none; }
+}
+@media (max-width: 590px) {
+  :root[data-os='mac'] .app:has(.bd-side) .mobile-nav { display: none; }
+}
+/* Once the card fills the window, one line doesn't hold who does it (the div) and the state too: the state goes below. */
+@media (max-width: 500px) {
+  .bd-side-top:has(> div) { display: grid; grid-template-columns: fit-content(60%) minmax(0, 1fr) auto; }
+  .bd-side-top:has(> div) > .bd-grow { display: none; }
+  .bd-side-top > .bd-grow + .bd-pill { grid-area: 2 / 1 / auto / -1; justify-self: start; }
+  .bd-side-top > .bd-crew { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bd *, .bd *::before, .bd *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }

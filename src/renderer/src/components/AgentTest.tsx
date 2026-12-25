@@ -65,7 +65,8 @@ export const AgentInTest = ({ agent }: { agent: Agent }): ReactNode =>
     >
       <Icon name="eye" size={14} />
       <span className="agent-test__text">
-        {L("ui.agentTest.banner", { name: agent.name })}
+        {L("ui.agentTest.banner", { name: agent.name })}{" "}
+        {L("ui.agentTest.openToAll")}
       </span>
       <span className="agent-test__actions">
         <button

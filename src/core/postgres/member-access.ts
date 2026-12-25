@@ -38,8 +38,9 @@ const sameIds = (left: string[], right: string[]): boolean => {
 export const sameAccess = (a: PersonAccess, b: PersonAccess): boolean =>
   a.mode === b.mode && sameIds(a.agents, b.agents) && sameIds(a.channels, b.channels)
 
-// A channel can have closed, or an agent been archived, since the previous grant. Neither
-// is an editable choice. Preserve those stored grants without accepting them from the caller.
+// A channel can have closed, or an agent been archived, since the previous grant, and an agent
+// the person imported can still be in test. None of them is an editable choice. Preserve those
+// stored grants without accepting them from the caller.
 export function replaceSelection(next: PersonAccess, choices: Choices, current = EVERYTHING, was?: PersonAccess): PersonAccess | 'invalid' | 'changed' {
   if (was && !sameAccess(was, {
     mode: current.mode, sectors: [],

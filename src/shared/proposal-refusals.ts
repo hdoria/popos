@@ -1,0 +1,199 @@
+// What an agent called for and the server didn't take (src/shared/tool-approvals.ts), with no database: why nothing came
+// of it, and what the person reads for it. The agent's words may call it done, so they never go out alone: the note takes
+// their place, or stands next to what it looked up. What it asks to remember goes along with its answer, which stays.
+import { FILE_TOOL } from "./agent-made-files";
+import { QUESTION_TOOL } from "./agent-questions";
+import { LOOKUP_TOOLS } from "./agent-service-tools";
+import { L } from "./lang";
+import {
+  isRoutineRefusal,
+  routineRefusal,
+  routineRefusalNote,
+} from "./routine-refusals";
+import type { RoutineRefusal } from "./routine-refusals";
+import { proposalOf, TOOL_NAMES } from "./tool-approvals";
+import type { ToolCall, ToolName } from "./tool-approvals";
+import {
+  isWikiRefusal,
+  wikiRefusal,
+  wikiRefusalNote,
+  writesWiki,
+} from "./wiki-refusals";
+import type { WikiRefusal } from "./wiki-refusals";
+
+const PROPOSES: ReadonlySet<string> = new Set(TOOL_NAMES);
+// Nor does a cut answer make its file, or its call to a service, and it never hears so.
+const MAKES: ReadonlySet<string> = new Set([
+  ...TOOL_NAMES,
+  FILE_TOOL,
+  "service_propose",
+]);
+const exists = (name: string): boolean =>
+  MAKES.has(name) ||
+  name === QUESTION_TOOL ||
+  Object.hasOwn(LOOKUP_TOOLS, name);
+// What the person misses when nothing comes of the call. A lookup and a question are the agent's to ask again.
+const missable = (name: string): boolean => MAKES.has(name) || !exists(name);
+
+export interface ProposalRefusal {
+  // What it called for and nobody got, by name, each once: a file next to a proposal too.
+  called: readonly string[];
+  // cut: the answer stopped at its limit, with calls that may not be whole. together: it came with another call, or in an
+  // answer that had looked something up. unavailable: it isn't offered to them, here. unclear: it makes no sense. The
+  // others are a routine's or a wiki page's.
+  why: "cut" | "unavailable" | RoutineRefusal | WikiRefusal;
+}
+
+// Only a memory, which goes along with what the answer says.
+export const onlyMemory = ({ called }: ProposalRefusal): boolean =>
+  called.every((name) => name === "remember");
+
+const onlyRoutine = ({ called }: ProposalRefusal): boolean =>
+  called.includes("create_routine") &&
+  called.every((name) => name === "remember" || name === "create_routine");
+
+// A page of the wiki it would write, whatever else it called for.
+export const missesPage = ({ called }: ProposalRefusal): boolean =>
+  called.some(writesWiki);
+
+const onlyPage = (refusal: ProposalRefusal): boolean =>
+  missesPage(refusal) &&
+  refusal.called.every((name) => name === "remember" || writesWiki(name));
+
+// Why nothing came of what this answer called for, or nothing when it proposes, or never tried to.
+export function proposalRefusal(
+  {
+    calls = [],
+    dropped = [],
+    text,
+  }: {
+    calls?: readonly ToolCall[];
+    dropped?: readonly string[];
+    text: string;
+  },
+  // looked: it had looked something up, after which hardly anything is offered. wiki: whether the agent reads the wiki.
+  {
+    looked,
+    ...o
+  }: {
+    dm: boolean;
+    looked: boolean;
+    offered: readonly ToolName[];
+    wiki: boolean;
+  },
+  now = Date.now()
+): ProposalRefusal | undefined {
+  const lost = dropped.filter((name) => missable(name));
+  if (lost.length > 0) {
+    return { called: [...new Set(lost)], why: "cut" };
+  }
+  const names = [...new Set(calls.map((c) => c.name))];
+  if (text.trim() !== "" && names.length > 0 && !names.some(exists)) {
+    // Only tools there are none of: what it says next to them may call that done too.
+    return { called: names, why: "unavailable" };
+  }
+  if (
+    !names.some((name) => PROPOSES.has(name)) ||
+    proposalOf(calls, o.offered, now) !== undefined
+  ) {
+    return undefined;
+  }
+  const called = names.filter((name) => missable(name));
+  // Alone, one of them could have been made.
+  const offered = called.some(
+    (name) =>
+      o.offered.some((t) => t === name) ||
+      (MAKES.has(name) && !PROPOSES.has(name))
+  );
+  const refusal: ProposalRefusal = { called, why: "unclear" };
+  if (onlyRoutine(refusal)) {
+    refusal.why = routineRefusal(calls, o, now) ?? "unclear";
+  } else if (onlyPage(refusal)) {
+    refusal.why = wikiRefusal(calls, o) ?? "unclear";
+  } else if (!offered) {
+    refusal.why = looked ? "together" : "unavailable";
+  } else if (calls.length > 1) {
+    refusal.why = "together";
+  }
+  return refusal;
+}
+
+// Of two rounds of the same answer: all that either called for, and the last reason.
+export function bothRefusals(
+  before: ProposalRefusal | undefined,
+  now: ProposalRefusal | undefined
+): ProposalRefusal | undefined {
+  return before && now
+    ? { called: [...new Set([...before.called, ...now.called])], why: now.why }
+    : (now ?? before);
+}
+
+// What is still missed of it once the answer makes its file. A tool there is none of has no words but that nothing was
+// done, which the file denies.
+export function besidesFile({
+  called,
+  why,
+}: ProposalRefusal): ProposalRefusal | undefined {
+  const left = called.filter((name) => name !== FILE_TOOL && exists(name));
+  return left.length > 0 ? { called: left, why } : undefined;
+}
+
+// Whether what an answer says may be about something it called for that the note doesn't tell of. The words that go with a
+// memory are the answer only when it called for nothing else.
+export const untold = (
+  refusal: ProposalRefusal,
+  calls: readonly ToolCall[] = []
+): boolean =>
+  calls.some(({ name }) =>
+    onlyMemory(refusal)
+      ? name !== "remember"
+      : missable(name) && !refusal.called.includes(name)
+  );
+
+const NOTHING: Readonly<Record<string, string>> = {
+  [FILE_TOOL]: "shared.toolApprovals.noFile",
+  create_channel: "shared.toolApprovals.noChannel",
+  create_routine: "shared.toolApprovals.noRoutine",
+  create_task: "shared.toolApprovals.noTask",
+  create_wiki_page: "shared.toolApprovals.noPage",
+  edit_wiki_page: "shared.toolApprovals.noPage",
+  service_propose: "shared.toolApprovals.noServiceAction",
+};
+const WHY: Record<ProposalRefusal["why"], string> = {
+  access: "shared.toolApprovals.notMadeHere",
+  cut: "shared.toolApprovals.notMadeCut",
+  elsewhere: "shared.toolApprovals.notMadeHere",
+  passage: "shared.toolApprovals.notMadeUnclear",
+  past: "shared.toolApprovals.notMadeUnclear",
+  taken: "shared.toolApprovals.notMadeUnclear",
+  together: "shared.toolApprovals.notMadeTogether",
+  unavailable: "shared.toolApprovals.notMadeHere",
+  unclear: "shared.toolApprovals.notMadeUnclear",
+  unread: "shared.toolApprovals.notMadeUnclear",
+};
+
+// In the installation's language, as every fixed note of an agent: what wasn't made, and why. A tool with no words here
+// says that nothing was done, over all the others. Next to any of them, a memory goes without saying.
+export function proposalRefusalNote(
+  refusal: ProposalRefusal,
+  now = Date.now()
+): string {
+  const { called, why } = refusal;
+  if (onlyMemory(refusal)) {
+    return L("shared.toolApprovals.noMemory");
+  }
+  if (onlyPage(refusal) && isWikiRefusal(why)) {
+    return wikiRefusalNote(why);
+  }
+  if (onlyRoutine(refusal) && isRoutineRefusal(why)) {
+    return routineRefusalNote(why, now);
+  }
+  const missed = called
+    .filter((name) => name !== "remember")
+    .map((name) => NOTHING[name] ?? "shared.toolApprovals.nothingDone");
+  const said = missed.includes("shared.toolApprovals.nothingDone")
+    ? ["shared.toolApprovals.nothingDone"]
+    : missed;
+  // A page it would create and one it would change are told of once.
+  return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");
+}

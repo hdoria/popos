@@ -2,7 +2,7 @@
 
 Uma reunião de áudio ou vídeo acontece dentro de uma conversa, e quem lê a conversa pode entrar. Só há uma por conversa.
 
-**Nenhuma tela mostra reuniões ainda.** O servidor já faz tudo o que está aqui quando recebe [as variáveis de reunião](server.md#calls). Faltam as telas e a instalação.
+O botão de reunião só aparece quando o servidor recebe [as variáveis de reunião](server.md#calls). A instalação do LiveKit e do serviço de voz ainda não vem com o PopOS.
 
 As regras ficam em `src/core/postgres/calls.ts`, e `src/server/postgres-calls.ts` as liga às páginas. A porta da mídia é `src/server/call-door.ts`, e o serviço de voz é chamado por `src/server/voice-service.ts`. O [ADR 0015](adr/0015-porta-da-reuniao.md) explica por que é assim.
 
@@ -26,6 +26,20 @@ A reunião acaba quando uma das duas sai. Não dá para chamar quem está sem ac
 ## Canal
 
 Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enquanto houver alguém nela.
+
+## Na tela
+
+- **Começar.** O botão no topo da conversa é **Ligar** na conversa entre duas pessoas e **Reunião** no canal. Ele abre uma prévia, onde a pessoa se vê, vê se o microfone a escuta, escolhe os aparelhos e decide como entra. Na primeira vez a câmera vem desligada. Nas seguintes vale a última escolha, guardada no navegador. Quem não tem microfone, ou não deu permissão, lê o motivo e entra mesmo assim.
+- **Ser chamado.** A janela "está ligando para você" aparece sobre qualquer tela do PopOS, com som. Com a página fora de vista, aparece também o aviso do sistema, se a pessoa o permitiu. Quem atende entra com o microfone ligado e a câmera desligada, seja qual for a última escolha. Com o PopOS fechado, ninguém é avisado na hora: fica a chamada perdida.
+- **Entrar no canal.** Um cartão no topo da conversa diz que há uma reunião e quem está nela.
+- **Durante.** A reunião fica sobre a página, com as mensagens embaixo, e continua quando a pessoa vai para outra tela. Dá para ampliar. Vale também com a primeira configuração aberta: os controles ficam sobre ela, e a janela de quem liga aparece.
+- **Quem não é ouvido.** Quem está na reunião e ainda não chegou à mídia aparece como **Conectando…** e, depois de 10 segundos, como **Sem conexão**. Quem está com o microfone ligado, mas de quem não chega nada há uns 6 segundos, aparece como **Sem som**. Um microfone ligado manda alguma coisa mesmo em silêncio, então quem só está calado não recebe esse aviso. Enquanto a própria página está sem conexão, ela não diz isso de ninguém.
+- **Outra aba ou aparelho.** Entrar por um segundo lugar tira a pessoa do primeiro, que avisa e oferece **Entrar por aqui**. Ele não volta sozinho.
+- **Depois de uma queda.** Se a conexão cai, a página tenta voltar e, se não consegue, oferece **Entrar de novo**. Se a página recarrega, como acontece quando o servidor reinicia, ela volta para a reunião com a câmera e o microfone como estavam, a não ser que a pessoa já tenha ido para outra aba ou aparelho.
+
+No aplicativo para computador só há microfone. O aplicativo não dá a câmera à página do servidor, e a prévia diz para abrir o servidor no navegador. Fora de HTTPS o navegador não dá nenhum dos dois.
+
+O estado da reunião em que a página está fica em `src/renderer/src/call-room.ts`, e só `call-media.ts` usa o cliente do LiveKit, baixado quando a pessoa entra pela primeira vez.
 
 ## Duas pessoas ao mesmo tempo
 
@@ -83,9 +97,11 @@ Apagar um canal acaba com a reunião dele, e a linha espera a sala fechar. Uma c
 ## Testes
 
 ```sh
-npx vitest run test/call-door.test.ts test/voice-config.test.ts
+npx vitest run test/call-door.test.ts test/voice-config.test.ts test/calls-ui.test.tsx test/ring-tone.test.ts
 npm run build
-POSTGRES_PROOF=1 npx vitest run test/postgres-calls.test.ts test/postgres-web-calls.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-calls.test.ts test/postgres-web-calls.test.ts test/postgres-web-calls-ui.test.ts
 ```
 
 `test/postgres-web-calls.test.ts` usa o LiveKit de verdade e dois navegadores com câmera e microfone falsos. O serviço de voz é um substituto com o mesmo contrato HTTP, porque o repositório dele é privado. Com `AGENTES_VOICE_DIR` apontando para uma cópia dele com as dependências instaladas, o teste usa o verdadeiro.
+
+`test/postgres-web-calls-ui.test.ts` usa as telas do servidor construído, com duas pessoas, uma delas numa largura de celular. `CALLS_SHOTS` recebe uma pasta para guardar as imagens de cada passo.

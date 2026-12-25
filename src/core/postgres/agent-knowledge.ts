@@ -27,7 +27,7 @@ import { likeAnywhere, pageKey, searchWords } from './wiki-rules'
 import { wikiPages } from './wiki-schema'
 
 const SKILLS: ReadTool[] = ['list_skills', 'read_skill']
-const WIKI: ReadTool[] = ['wiki_index', 'wiki_search', 'wiki_read']
+export const WIKI: ReadTool[] = ['wiki_index', 'wiki_search', 'wiki_read']
 const DOCS: ReadTool[] = ['docs_list', 'docs_search', 'docs_read']
 const ITEMS = 16
 const TEXT = 8000
@@ -48,6 +48,9 @@ export interface KnowledgeRead {
   // Server only. A path must keep identifying the same readable folder.
   selectedFolder?: string
 }
+
+// Whether the wiki is all these read: words everyone on the team has.
+export const readsOnlyWiki = (reads: readonly KnowledgeRead[]): boolean => reads.every(r => WIKI.includes(r.call.name))
 
 export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Promise<KnowledgeAudience> {
   if (a.conversation.kind === 'dm') return { kind: 'dm', personal }

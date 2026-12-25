@@ -329,7 +329,7 @@ describe("a runner connected to a server", () => {
     ],
   ])("turns away a request with %s", async (_what, headers, status) => {
     const res = await fetch(new URL("runner/next", url), {
-      body: '{"boxes":"all"}',
+      body: '{"boxes":"all","hold":[]}',
       headers: { "content-type": "application/json", ...headers },
       method: "POST",
     });
@@ -463,6 +463,54 @@ describe("a runner connected to a server", () => {
     expect(runners.stopped).toBeTruthy();
   });
 
+  it("ends an environment when the answer that said so is lost on its way", async () => {
+    let lose = false;
+    const between = createServer((req, res) => {
+      const { headers, method } = req;
+      const on = requestTo(
+        new URL(req.url ?? "/", url),
+        { headers, method },
+        (answer) => {
+          answer.once("end", () => {
+            if (lose && req.url === "/runner/next") {
+              lose = false;
+              res.destroy();
+            }
+          });
+          if (lose && req.url === "/runner/next") {
+            answer.resume();
+            return;
+          }
+          res.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(res);
+        }
+      );
+      on.on("error", () => {
+        res.destroy();
+      });
+      req.pipe(on);
+    });
+    between.listen(0, "127.0.0.1");
+    await once(between, "listening");
+    const at = between.address();
+    const port = typeof at === "object" ? at?.port : undefined;
+    const stop = start(boxes, KEY, {
+      url: new URL(`http://127.0.0.1:${port}/`),
+    });
+    const line = await connected();
+    await ask(line, open("one"));
+    expect(openIn(boxes)).toStrictEqual(["one"]);
+    lose = true;
+    line.close("one");
+    await soon(() => {
+      expect(openIn(boxes)).toStrictEqual([]);
+    });
+    expect(lose).toBeFalsy();
+    stop.abort();
+    between.closeAllConnections();
+    between.close();
+  });
+
   it("takes its key nowhere the server sends it", async () => {
     const reached = vi.fn<() => void>();
     const elsewhere = createServer((_req, res) => {
@@ -496,7 +544,10 @@ describe("a runner connected to a server", () => {
   describe("facing a link of someone else's making", () => {
     const state = [{ kind: "code", name: "1", standing: "closed" }];
     const question = async () => {
-      const res = await post("runner/next", JSON.stringify({ boxes: state }));
+      const res = await post(
+        "runner/next",
+        JSON.stringify({ boxes: state, hold: [] })
+      );
       return nextOf(await res.json());
     };
     // An environment open on it, and the next job it was given.
@@ -588,7 +639,7 @@ describe("a runner connected to a server", () => {
       await given(run("one", "hello"));
       const line = runners.line("runner");
       const gone = begin("runner/next", "", undefined);
-      gone.end(JSON.stringify({ boxes: state }));
+      gone.end(JSON.stringify({ boxes: state, hold: ["one"] }));
       await soon(() => {
         expect(line.requests).toBe(1);
       });
@@ -641,6 +692,22 @@ describe("a runner connected to a server", () => {
       });
     });
 
+    it("knows nothing of a runner removed while its key was looked up", async () => {
+      const keyhole = new EventTarget();
+      gate = once(keyhole, "found");
+      const asked = statusOf(
+        "runner/next",
+        JSON.stringify({ boxes: state, hold: [] })
+      );
+      await soon(() => {
+        expect(looked).toBe(1);
+      });
+      runners.drop("runner");
+      keyhole.dispatchEvent(new Event("found"));
+      await expect(asked).resolves.toBe(401);
+      expect(runners.withRoom("code")).toStrictEqual([]);
+    });
+
     it("has only so many requests under way", async () => {
       await question();
       const line = runners.line("runner");
@@ -662,7 +729,11 @@ describe("the runners of an installation", () => {
     const { signal } = new AbortController();
     for (let n = 0; n < 100; n += 1) {
       const standing = n % 2 === 0 ? "closed" : "open";
-      void line.next("me", [{ kind: "code", name: "1", standing }], signal);
+      void line.next(
+        "me",
+        { boxes: [{ kind: "code", name: "1", standing }], hold: [] },
+        signal
+      );
     }
     await vi.advanceTimersByTimeAsync(1000);
     expect(changed).toHaveBeenCalledOnce();
@@ -674,6 +745,7 @@ describe("the runners of an installation", () => {
 describe("the server's side of a line", () => {
   const state = [{ kind: "code", name: "1", standing: "closed" }] as const;
   const never = new AbortController().signal;
+  const says = (...hold: string[]) => ({ boxes: [...state], hold });
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -684,7 +756,7 @@ describe("the server's side of a line", () => {
   const up = async (): Promise<RunnerLine> => {
     const line = new RunnerLine(vi.fn<() => void>());
     // Let in, it hears at once that there is nothing to hold.
-    const first = await line.next("me", [...state], never);
+    const first = await line.next("me", says(), never);
     expect(first).toStrictEqual({ hold: [], jobs: [] });
     return line;
   };
@@ -708,7 +780,7 @@ describe("the server's side of a line", () => {
     void problem(line.ask(open("one"), "code", { ms: 1000 }));
     const data = Buffer.from("x");
     void problem(line.ask(put, "code", { data, ms: 1000 }));
-    const next = await line.next("me", [...state], never);
+    const next = await line.next("me", says(), never);
     const id = next?.jobs[1]?.id ?? "";
     expect(line.data("other", id)).toBeUndefined();
     expect(line.data("me", id)).toStrictEqual(data);
@@ -718,29 +790,51 @@ describe("the server's side of a line", () => {
   it("gives up on a job in time, and lets go of its environment", async () => {
     const line = await up();
     const asked = problem(line.ask(open("one"), "code", { ms: 1000 }));
-    const next = await line.next("me", [...state], never);
+    const next = await line.next("me", says(), never);
     expect(next?.hold).toStrictEqual(["one"]);
     expect(next?.jobs).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1000);
     await expect(asked).resolves.toBe("timeout");
-    const after = await line.next("me", [...state], never);
+    const after = await line.next("me", says(), never);
     expect(after).toStrictEqual({ hold: [], jobs: [] });
   });
 
   it("never sends again what may not have arrived", async () => {
     const line = await up();
     const asked = problem(line.ask(open("one"), "code", { ms: 1000 }));
-    const next = await line.next("me", [...state], never);
+    const next = await line.next("me", says(), never);
     line.undelivered(next?.jobs ?? []);
     await expect(asked).resolves.toBe("not-open");
-    const after = await line.next("me", [...state], never);
+    const after = await line.next("me", says(), never);
     expect(after).toStrictEqual({ hold: [], jobs: [] });
+  });
+
+  it("answers at once a link that holds something else", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: 1000 }));
+    await line.next("me", says(), never);
+    const heard = vi.fn<(next: unknown) => void>();
+    const same = line.next("me", says("one"), never);
+    void (async () => {
+      heard(await same);
+    })();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).not.toHaveBeenCalled();
+    line.close("one");
+    await expect(same).resolves.toStrictEqual({ hold: [], jobs: [] });
+    // That answer was lost on its way, and nobody here knows.
+    void (async () => {
+      heard(await line.next("me", says("one"), never));
+    })();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(heard).toHaveBeenLastCalledWith({ hold: [], jobs: [] });
   });
 
   it("keeps the jobs for the question that is still being asked", async () => {
     const line = await up();
-    const old = line.next("me", [...state], never);
-    const now = line.next("me", [...state], never);
+    const old = line.next("me", says(), never);
+    const now = line.next("me", says(), never);
     await expect(old).resolves.toMatchObject({ jobs: [] });
     void problem(line.ask(open("one"), "code", { ms: 1000 }));
     const { jobs } = (await now) ?? {};
@@ -750,12 +844,12 @@ describe("the server's side of a line", () => {
   it("ends an environment at the end of its life", async () => {
     const line = await up();
     const asked = line.ask(open("one"), "code", { ms: 1000 });
-    const next = await line.next("me", [...state], never);
+    const next = await line.next("me", says(), never);
     line.answered(next?.jobs[0]?.id ?? "", {});
     await asked;
     expect(line.free("code")).toBe(0);
     for (let at = 0; at < LIFE; at += WIRE.waitMs) {
-      void line.next("me", [...state], never);
+      void line.next("me", says(), never);
       // oxlint-disable-next-line no-await-in-loop -- time goes by in order
       await vi.advanceTimersByTimeAsync(WIRE.waitMs);
     }

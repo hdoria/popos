@@ -119,6 +119,10 @@ const SECOND = {
   id: "fc_2",
 };
 
+// What the agent says in place of words that call it done.
+const notMade = (...keys: string[]): string =>
+  keys.map((key) => L(`shared.toolApprovals.${key}`)).join(" ");
+
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -192,11 +196,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     // `after` to anything else.
     const server = async (
       args: unknown = TASK,
-      tool: "create_routine" | "create_task" = "create_task",
+      tool:
+        | "create_channel"
+        | "create_routine"
+        | "create_task"
+        | "remember" = "create_task",
       {
         after = [inWords("Noted")],
         beside = [],
-      }: { after?: unknown[]; beside?: unknown[] } = {}
+        ended = "completed",
+      }: {
+        after?: unknown[];
+        beside?: unknown[];
+        ended?: "completed" | "incomplete";
+      } = {}
     ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
@@ -209,9 +222,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           JSON.stringify(request.input.at(-1))
         );
         const output = wants ? [...beside, proposing(args, tool)] : after;
+        const status = wants ? ended : "completed";
         return {
-          json: async () =>
-            await Promise.resolve({ output, status: "completed" }),
+          json: async () => await Promise.resolve({ output, status }),
           status: 200,
         };
       };
@@ -796,6 +809,151 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         L("shared.toolApprovals.routineUnclear", { max: MAX_TIMES }),
         L("shared.toolApprovals.routineTogether"),
       ]);
+    }, 90_000);
+
+    it("says that nothing was created, and why, in place of words that call it done", async () => {
+      const done = inWords("Done, it is on your list.");
+      const channel = { name: "supplier", topic: null };
+      const beyond = { ...proposing(channel, "create_channel"), call_id: "" };
+      const memory = { text: "Prefers PDF" };
+      const report = {
+        ...proposing(
+          { format: "pdf", message: "Here it is.", name: "Report" },
+          "make_file"
+        ),
+        call_id: "call_2",
+        id: "fc_2",
+      };
+      const cases: [
+        tool: Parameters<typeof server>[1],
+        args: unknown,
+        more: Parameters<typeof server>[2],
+      ][] = [
+        // It stopped at its limit, with the call whole or in the middle of it.
+        ["create_task", TASK, { beside: [done], ended: "incomplete" }],
+        ["create_channel", channel, { beside: [done], ended: "incomplete" }],
+        ["create_routine", ROUTINE, { beside: [done], ended: "incomplete" }],
+        // A day that isn't one.
+        ["create_task", { ...TASK, due: "2026-02-30" }, { beside: [done] }],
+        // Another call with no id: no result could go back to either.
+        ["create_task", TASK, { beside: [done, beyond] }],
+        // Told once that an answer takes one, it answers in words.
+        ["create_task", TASK, { after: [done], beside: [SECOND] }],
+        // The words that go with a memory are the answer: they stay.
+        ["remember", { text: "" }, { beside: [inWords("At nine.")] }],
+        // Not when they go with a file too, that it asks for next to it twice.
+        [
+          "remember",
+          memory,
+          {
+            after: [done, proposing(memory, "remember"), report],
+            beside: [done, report],
+          },
+        ],
+      ];
+      const told: unknown[] = [];
+      for (const [tool, args, more] of cases) {
+        const s = await server(args, tool, more);
+        const boss = await s.page(owner);
+        const page = await s.page(member);
+        const { dm } = await desk(boss, page);
+        await expect(s.say(page, dm, "note a to-do")).resolves.toBeUndefined();
+        told.push(await said(dm));
+        const [reply] = await page.call<AgentReplyView[]>("agentReplies", {
+          conversationId: dm,
+        });
+        expect(reply).toMatchObject({ status: "done" });
+        // Nothing of it is left to continue: they ask again.
+        expect(reply).not.toHaveProperty("truncated");
+        for (const one of running.splice(0)) {
+          await stop(one);
+        }
+      }
+      expect(told).toStrictEqual([
+        notMade("noTask", "notMadeCut"),
+        notMade("noChannel", "notMadeCut"),
+        notMade("noRoutine", "notMadeCut"),
+        notMade("noTask", "notMadeUnclear"),
+        notMade("noChannel", "noTask", "notMadeTogether"),
+        notMade("noRoutine", "noTask", "notMadeTogether"),
+        `At nine.\n\n${notMade("noMemory")}`,
+        notMade("noFile", "notMadeTogether"),
+      ]);
+    }, 120_000);
+
+    it("ends, to be tried again, when a memory came with a lookup that no result could go back to", async () => {
+      const search = {
+        ...proposing({ query: "PDF" }, "wiki_search"),
+        call_id: "",
+      };
+      const s = await server({ text: "Prefers PDF" }, "remember", {
+        beside: [inWords("Let me look that up."), search],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await s.say(page, dm, "note a to-do");
+      const [reply] = await page.call<AgentReplyView[]>("agentReplies", {
+        conversationId: dm,
+      });
+      expect(reply).toMatchObject({ reason: "incomplete", status: "failed" });
+      await expect(said(dm)).resolves.not.toContain("Let me");
+    }, 90_000);
+
+    it("says that no channel was created to whoever may not create one", async () => {
+      const s = await server(
+        { name: "supplier", topic: null },
+        "create_channel",
+        {
+          beside: [inWords("Done, I created #supplier.")],
+        }
+      );
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await permit(["post", "dm_agents", "talk_to_agents"]);
+      await expect(s.say(page, dm, "note a to-do")).resolves.toBeUndefined();
+      await expect(said(dm)).resolves.toBe(notMade("noChannel", "notMadeHere"));
+    }, 90_000);
+
+    it("lets no words out with a tool that doesn't exist", async () => {
+      const s = await server({}, "create_task", {
+        after: [
+          inWords("Done, I sent the email."),
+          proposing({ to: "Caio" }, "send_email"),
+        ],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      await s.say(page, dm, "write to Caio");
+      await expect(said(dm)).resolves.toBe(
+        notMade("nothingDone", "notMadeHere")
+      );
+    }, 90_000);
+
+    it("asks without the words that came along, once a proposal was turned back", async () => {
+      const ask = {
+        choices: [],
+        question: "Which time zone do you mean?",
+      };
+      const s = await server(ROUTINE, "create_routine", {
+        after: [
+          inWords("Done, every day at nine."),
+          proposing(ask, "ask_question"),
+        ],
+        beside: [{ ...proposing(TASK), call_id: "call_2", id: "fc_2" }],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      // Asked before anything was turned back, its words go with it.
+      await s.say(page, dm, "hello");
+      await expect(said(dm)).resolves.toBe(
+        `Done, every day at nine.\n\n${ask.question}`
+      );
+      await s.say(page, dm, "make me a routine");
+      await expect(said(dm)).resolves.toBe(ask.question);
     }, 90_000);
 
     it("proposes the one it sends alone once it heard that two are none", async () => {

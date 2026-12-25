@@ -29,6 +29,7 @@ import type { CodeRow, Wrong } from "./email-codes";
 import { signInLimited } from "./email-limits";
 import type { EmailSecrets } from "./email-secrets";
 import { mayJoin, openInviteFor } from "./invite-rows";
+import type { InviteRow } from "./invite-rows";
 import { knownBrowser, rememberBrowser } from "./known-browsers";
 import type { PostgresPeople } from "./people";
 import { emailTaken } from "./person-emails";
@@ -56,6 +57,17 @@ export type Used =
   | Wrong;
 
 export type Flow = PendingEmail & { lang: Lang; proven: boolean };
+
+// An invite as its page shows it. `shown` comes back with the person's yes and
+// says which one that was for.
+export interface Offer {
+  info: InviteInfo;
+  shown: string;
+}
+
+// Good only with the request it was made for, and tells nothing of the invite.
+const markOf = (row: CodeRow, invite: InviteRow): string =>
+  hashSecret(`${row.id}:${invite.hash}`);
 
 async function held(
   c: PoolClient,
@@ -225,24 +237,52 @@ export class EmailSignIn {
     });
   }
 
-  // The invite whoever proved this address may accept.
-  async invite(flow: unknown, now = Date.now()): Promise<InviteInfo> {
-    const pending = await this.flow(flow, now);
-    return pending?.proven === true
-      ? await this.people.emailInviteInfo(pending.email, now)
-      : {};
+  // The invite whoever proved this address may accept: the newest made for it.
+  async invite(
+    flow: unknown,
+    now = Date.now()
+  ): Promise<Offer | { info: InviteInfo; shown?: undefined }> {
+    return await transaction(this.pool, async (c) => {
+      const row = await held(c, flow, now);
+      if (!row || row.proven_at === null) {
+        return { info: {} };
+      }
+      const invite = await openInviteFor(c, row.email, now);
+      return invite ? await this.offer(c, row, invite) : { info: {} };
+    });
   }
 
-  // Someone new comes in by the address they proved, as an invite's link does.
+  private async offer(
+    c: PoolClient,
+    row: CodeRow,
+    invite: InviteRow
+  ): Promise<Offer> {
+    return {
+      info: await this.people.infoOf(c, invite),
+      shown: markOf(row, invite),
+    };
+  }
+
+  // Someone new comes in by the address they proved, as an invite's link does,
+  // and only by the invite they were shown. The newest one may be another by
+  // now, with another role: then nothing is written, and they see that one first.
   async join(
     flow: unknown,
     name: unknown,
-    more: { about?: unknown; label: string; lang: Lang },
+    more: {
+      about?: unknown;
+      label: string;
+      lang: Lang;
+      shown: string | undefined;
+    },
     now = Date.now()
   ): Promise<
-    { invite: Invite; key: string; person: Person } | { error: string }
+    | { changed: Offer }
+    | { error: string }
+    | { invite: Invite; key: string; person: Person }
   > {
-    return await this.people.accept(
+    const seen: { other?: Offer } = {};
+    const joined = await this.people.accept(
       async (c) => {
         const row = await held(c, flow, now);
         if (
@@ -256,6 +296,10 @@ export class EmailSignIn {
         if (!invite) {
           return null;
         }
+        if (markOf(row, invite) !== more.shown) {
+          seen.other = await this.offer(c, row, invite);
+          return null;
+        }
         await deleteCode(c, row.id);
         return { email: row.email, invite };
       },
@@ -263,6 +307,7 @@ export class EmailSignIn {
       now,
       more
     );
+    return seen.other === undefined ? joined : { changed: seen.other };
   }
 
   // What a browser that just came in keeps, so its next requests count apart from

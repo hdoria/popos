@@ -54,6 +54,14 @@ interface Call {
 
 const says = (text: string): ReplyOutcome => ({ cut: false, ok: true, text });
 
+// It stopped at its limit, with calls to these in it.
+const cut = (text: string, ...dropped: string[]): ReplyOutcome => ({
+  cut: true,
+  dropped,
+  ok: true,
+  text,
+});
+
 // A lookup, and a routine that goes alone, in one answer.
 const LOOKS_AND_ROUTINE: ReplyOutcome = {
   calls: [
@@ -479,6 +487,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     }, 60_000);
 
+    it("says that nothing was created when the answer was cut at a proposal, and keeps only what stands without it", async () => {
+      await start();
+      const dm = await dmWith("draft-cut");
+      const note = `${L("shared.toolApprovals.noTask")} ${L("shared.toolApprovals.notMadeCut")}`;
+      const kept = L("shared.toolApprovals.noMemory");
+      await send(dm, "Note that I have to call the supplier");
+      const first = await call();
+      first.request.wrote?.("Done, it is on");
+      await shows(member, dm, "Done, it is on");
+      first.answer(cut("Done, it is on your list", "create_task"));
+      await settle();
+      await expect(view(member, dm)).resolves.not.toHaveProperty("truncated");
+      // What it looked up stays, and so does the answer a memory goes with: both can go on.
+      await send(dm, "Where do we meet? Note it");
+      const second = await call(2);
+      second.answer(
+        calling({
+          arguments: JSON.stringify({ query: "amethyst" }),
+          name: "wiki_search",
+        })
+      );
+      const third = await call(3);
+      third.answer(cut("In the amethyst room, and", "create_task"));
+      await settle();
+      await expect(view(member, dm)).resolves.toMatchObject({
+        truncated: true,
+      });
+      await send(dm, "Always write to me in Portuguese");
+      const fourth = await call(4);
+      fourth.answer(cut("From now on, all of it", "remember"));
+      await settle();
+      await expect(view(member, dm)).resolves.toMatchObject({
+        truncated: true,
+      });
+      // Cut at a lookup, it is as any other.
+      await send(dm, "And where is it?");
+      const fifth = await call(5);
+      fifth.answer(cut("Let me see", "wiki_search"));
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        note,
+        `${note}\n\nIn the amethyst room, and`,
+        `${kept}\n\nFrom now on, all of it`,
+        "Let me see",
+      ]);
+      expect(heard().slice(0, 3)).toStrictEqual([
+        `${member}: Done, it is on`,
+        `${member}: `,
+        `message: ${note}`,
+      ]);
+    }, 60_000);
+
     it("still sends the file it was asked for, or the memory it proposes, with the routine that wasn't made", async () => {
       await start();
       const dm = await dmWith("draft-file");
@@ -575,9 +635,28 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: "Done, every day at nine",
       });
       await settle();
+      // Nor does a to-do it was cut at, whatever it says of it.
+      await send(room, "Someone has to call the supplier", owner);
+      const half = await call(8);
+      half.answer(cut("Done, it is on your list", "create_task"));
+      await settle();
+      // It stays quiet all the same when it says so.
+      await send(room, "Thanks, everyone", owner);
+      const silent = await call(9);
+      silent.answer({
+        calls: [{ arguments: "{}", name: "create_task" }],
+        cut: false,
+        ok: true,
+        text: "NOTHING_TO_ADD",
+      });
+      await settle();
+      // Nor does a file it was cut at, though it looked something up; cut with no such call, what it found does.
+      await looksUp(10, cut("Done, here is the file", "make_file"));
+      await looksUp(12, cut("In the amethyst room, and"));
       await expect(said(room)).resolves.toStrictEqual([
         "In the amethyst room",
         "The amethyst one",
+        "In the amethyst room, and",
       ]);
       const { rows } = await pool.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
@@ -588,6 +667,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: null, status: "done" },
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
       ]);
     }, 60_000);
 

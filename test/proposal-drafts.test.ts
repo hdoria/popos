@@ -108,6 +108,42 @@ describe("what is written over a proposal", () => {
     expect(page.proposalDraft("p1")).toStrictEqual({});
   });
 
+  // The page still goes for a moment after it hears, and the fields are open.
+  it("is not kept again by what is typed after the sign-out", () => {
+    page.keepProposalDraft("p1", typing);
+    page.stashProposalDrafts();
+    page.forgetProposalDrafts();
+    page.keepProposalDraft("p1", typing);
+    page.keepProposalDraft("p2", using);
+    expect(page.proposalDraft("p1")).toStrictEqual({});
+    page.stashProposalDrafts();
+    expect(kept.size).toBe(0);
+  });
+
+  it("is kept again once they sign in again in the same tab", async () => {
+    page.keepProposalDraft("p1", typing);
+    page.forgetProposalDrafts();
+    await reload();
+    expect(page.proposalDraft("p1")).toStrictEqual({});
+    page.keepProposalDraft("p1", using);
+    await reload();
+    expect(page.proposalDraft("p1")).toStrictEqual(using);
+  });
+
+  it("stays on the page when the tab has no room for it", async () => {
+    page.keepProposalDraft("p1", typing);
+    const full = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("No room", "QuotaExceededError");
+    });
+    page.stashProposalDrafts();
+    expect(full).toHaveBeenCalledOnce();
+    full.mockRestore();
+    expect(page.proposalDraft("p1")).toStrictEqual(typing);
+    // With room again, it goes through the next reload.
+    await reload();
+    expect(page.proposalDraft("p1")).toStrictEqual(typing);
+  });
+
   it("reads only what it can use of what an earlier version kept", async () => {
     const account = JSON.stringify(["", "ana"]);
     const drafts = {

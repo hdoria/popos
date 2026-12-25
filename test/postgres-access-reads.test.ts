@@ -11,6 +11,7 @@ const ROOT = join(import.meta.dirname, '..')
 // Who may read or write the stored selection, how many times, and why. A new read here needs a reason too.
 const ALLOWED: Record<string, { reads: number; why: string }> = {
   'src/core/postgres/administration.ts': { reads: 4, why: 'edits the selection, and says whether someone has one' },
+  'src/core/postgres/agent-transfer.ts': { reads: 1, why: 'adds the agents someone brings in to their own selection' },
   'src/core/postgres/channels.ts': { reads: 1, why: 'adds the channel someone makes to their own selection' },
   'src/core/postgres/member-access.ts': { reads: 1, why: 'accessNow, which passes it to effective_access' },
   'src/core/postgres/opening.ts': { reads: 1, why: 'the roster whoever edits the selection reads' },

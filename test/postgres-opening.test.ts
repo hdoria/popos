@@ -9,13 +9,13 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import pg from 'pg'
-import type { Pool } from 'pg'
+import pg, { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { PostgresChat, type ChatDelivery } from '../src/core/postgres/chat'
 import { openingFor, unreadCounts, type Opening } from '../src/core/postgres/opening'
 import { Refusal } from '../src/core/postgres/refusal'
 import { PostgresRoutines } from '../src/core/postgres/routines'
+import { transaction } from '../src/core/postgres/transaction'
 import { lang, setLang } from '../src/shared/lang'
 import type { Message } from '../src/shared/types'
 import views from './fixtures/chat-baseline/views.json' with { type: 'json' }
@@ -58,6 +58,12 @@ const results: {
   prepareMs: number
   people: Record<string, Measured>
 }[] = []
+
+// Whether this session compiles expensive statements (PostgreSQL's JIT).
+const jitOf = async (db: Pick<Pool, 'query'>): Promise<string | undefined> => {
+  const { rows } = await db.query<{ jit: string }>('SHOW jit')
+  return rows[0]?.jit
+}
 
 describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
   let root = ''
@@ -185,6 +191,23 @@ describe.skipIf(!PROOF)('a chat opening on PostgreSQL', () => {
       const { sent } = await counted.record(() => Promise.all([openingFor(counted.pool, { id: 'member' }), app.query('SELECT 1 AS background')]))
       expect(sent.filter((s) => s.sql.includes('WITH pages AS'))).toHaveLength(1)
       expect(sent.some((s) => s.sql.includes('background'))).toBe(false)
+    })
+
+    it('reads its messages without compiling them, and gives the connection back as it was', async () => {
+      // One connection, so the question after the transaction is put to the session that ran it.
+      const one = new Pool({ ...connection(alpha, 'app'), max: 1 })
+      try {
+        const counted = countingPool(one)
+        const { sent } = await counted.record(async () => await openingFor(counted.pool, { id: 'member' }))
+        const begin = sent[0]?.sql
+        const inside = await transaction(one, jitOf, begin)
+        const after = await jitOf(one)
+        expect(begin).toContain('SET LOCAL jit = off')
+        expect(inside).toBe('off')
+        expect(after).toBe('on')
+      } finally {
+        await one.end()
+      }
     })
 
     it('catches an opening that asks once per conversation', async () => {

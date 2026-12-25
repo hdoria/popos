@@ -1,0 +1,466 @@
+// The camera and the microphone of a call (src/renderer/src/call-media.ts) over
+// a LiveKit client of the test's own, for what a real one does too rarely to
+// wait for: it takes every track out and publishes it again when it reconnects.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { MediaNews } from "../src/renderer/src/call-media";
+import { latch } from "./helpers/latch";
+
+class Track {
+  isMuted = false;
+  stopped = false;
+  sender: { transport: { state: string } } | undefined;
+  restarted: (() => void) | undefined;
+  on(_event: string, listener: () => void): void {
+    this.restarted = listener;
+  }
+  readonly mediaStreamTrack = {
+    stop: (): void => {
+      this.stopped = true;
+    },
+  };
+  async mute(): Promise<void> {
+    await Promise.resolve();
+    this.isMuted = true;
+    this.stopped = true;
+  }
+  async unmute(): Promise<void> {
+    await unmuting;
+    this.isMuted = false;
+    this.stopped = false;
+  }
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
+const made: Track[] = [];
+type Listener = (news?: { track: Track }) => void;
+const heard = new Map<string, Listener[]>();
+const says = (event: string, news?: { track: Track }): void => {
+  for (const listener of heard.get(event) ?? []) {
+    listener(news);
+  }
+};
+// What LiveKit has in the call.
+let sent: Track[] = [];
+let opening: Promise<void> = Promise.resolve();
+let publishing: () => Promise<void>;
+let unmuting: Promise<void> = Promise.resolve();
+// LiveKit says it is out only later, or never.
+let saysItLeft = true;
+// The browser, while it counts what arrived.
+let counting: Promise<void> = Promise.resolve();
+// The others in the call, and what the browser says arrived of each one's sound.
+const others = new Map<string, object>();
+const other = (id: string, bytes: () => number | null) => {
+  const one = {
+    getTrackPublication: (source: string) =>
+      source === "microphone"
+        ? {
+            track: {
+              getRTCStatsReport: async () => {
+                await counting;
+                const bytesReceived = bytes();
+                if (bytesReceived === null) {
+                  throw new Error("no report");
+                }
+                return new Map([["a", { bytesReceived, type: "inbound-rtp" }]]);
+              },
+            },
+          }
+        : undefined,
+    identity: `u:${id}`,
+    isMicrophoneEnabled: true,
+    isSpeaking: false,
+  };
+  others.set(id, one);
+  return one;
+};
+
+// oxlint-disable-next-line vitest/prefer-import-in-mock -- its types would ask for the whole client
+vi.mock("livekit-client", () => {
+  const names = { get: (_: object, name: string) => name };
+  return {
+    LogLevel: { error: 4 },
+    // oxlint-disable-next-line eslint/prefer-arrow-callback -- made with `new`, which an arrow refuses
+    Room: vi.fn<() => object>(function room() {
+      return {
+        canPlaybackAudio: true,
+        connect: async () => {
+          await Promise.resolve();
+        },
+        disconnect: async () => {
+          await Promise.resolve();
+          if (saysItLeft) {
+            says("Disconnected");
+          }
+        },
+        localParticipant: {
+          createTracks: async () => {
+            await opening;
+            const track = new Track();
+            made.push(track);
+            return [track];
+          },
+          identity: "u:me",
+          isSpeaking: false,
+          getTrackPublications: () => sent.map((track) => ({ track })),
+          publishTrack: async (track: Track) => {
+            await publishing();
+            sent.push(track);
+          },
+          unpublishTrack: async (track: Track) => {
+            await Promise.resolve();
+            sent = sent.filter((one) => one !== track);
+            track.stop();
+          },
+        },
+        on: (event: string, listener: Listener) => {
+          heard.set(event, [...(heard.get(event) ?? []), listener]);
+        },
+        remoteParticipants: others,
+      };
+    }),
+    RoomEvent: new Proxy({}, names),
+    Track: {
+      Kind: { Audio: "audio" },
+      Source: { Camera: "camera", Microphone: "microphone" },
+    },
+    TrackEvent: new Proxy({}, names),
+    setLogLevel: () => {},
+  };
+});
+
+const { openMedia } = await import("../src/renderer/src/call-media");
+
+const WANTS = { camera: true, microphone: true };
+let news: MediaNews | undefined;
+let dropped: string[] = [];
+const come = async () =>
+  await openMedia(
+    "https://popos.test/calls/a/b",
+    WANTS,
+    (now) => {
+      news = now;
+    },
+    (kind) => {
+      dropped.push(kind);
+    }
+  );
+const mine = () => news?.seats.get("me");
+
+describe("the devices of a call", () => {
+  beforeEach(() => {
+    made.length = 0;
+    sent = [];
+    dropped = [];
+    heard.clear();
+    opening = Promise.resolve();
+    unmuting = Promise.resolve();
+    saysItLeft = true;
+    others.clear();
+    publishing = async () => {
+      await Promise.resolve();
+    };
+  });
+
+  it("has one microphone, whatever LiveKit is doing with it", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    expect(mine()?.muted).toBeFalsy();
+    // Between taking it out and publishing it again.
+    says("Reconnecting");
+    const before = sent;
+    sent = [];
+    says("LocalTrackUnpublished");
+    expect(mine()?.muted).toBeFalsy();
+    await media.turn("microphone", true);
+    expect(made).toHaveLength(1);
+    sent = before;
+    says("Reconnected");
+    await media.turn("microphone", false);
+    expect(dropped).toStrictEqual([]);
+    expect(mine()?.muted).toBeTruthy();
+    expect(made.every((track) => track.isMuted)).toBeTruthy();
+  });
+
+  it("turns off a device that didn't open again, and opens another when asked", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    const [microphone, camera] = made;
+    says("Reconnecting");
+    sent = sent.filter((one) => one === camera);
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(dropped).toStrictEqual(["microphone"]);
+    });
+    expect(mine()).toMatchObject({ muted: true, picture: camera });
+    expect(microphone?.stopped).toBeTruthy();
+    await media.turn("microphone", true);
+    expect(mine()?.muted).toBeFalsy();
+    expect(sent).toStrictEqual([camera, made[2]]);
+    // The first one opened after all: two would be heard, and one never muted.
+    if (microphone) {
+      sent.push(microphone);
+      says("LocalTrackPublished", { track: microphone });
+    }
+    await vi.waitFor(() => {
+      expect(sent).toStrictEqual([camera, made[2]]);
+    });
+  });
+
+  it("turns off a device that LiveKit still has on a closed connection", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    const [microphone] = made;
+    if (microphone) {
+      microphone.sender = { transport: { state: "closed" } };
+    }
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(dropped).toStrictEqual(["microphone"]);
+    });
+    expect(mine()?.muted).toBeTruthy();
+  });
+
+  it("stops a camera that opened again by itself after it was turned off", async () => {
+    const media = await come();
+    await media.turn("camera", true);
+    await media.turn("camera", false);
+    const [camera] = made;
+    if (camera) {
+      camera.stopped = false;
+      camera.restarted?.();
+    }
+    await vi.waitFor(() => {
+      expect(camera?.stopped).toBeTruthy();
+    });
+  });
+
+  it("stops a camera that opened again after it was turned off", async () => {
+    const media = await come();
+    await media.turn("camera", true);
+    says("Reconnecting");
+    await media.turn("camera", false);
+    const [camera] = made;
+    if (camera) {
+      camera.stopped = false;
+    }
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(camera?.stopped).toBeTruthy();
+    });
+    expect(dropped).toStrictEqual([]);
+  });
+
+  it("ends as it was asked last, however slow the device", async () => {
+    const allowed = latch();
+    opening = allowed.opened;
+    const media = await come();
+    const asked = [media.turn("camera", true), media.turn("camera", false)];
+    allowed.open();
+    await Promise.all(asked);
+    expect(mine()?.picture).toBeUndefined();
+    expect(made).toHaveLength(1);
+    expect(made[0]?.isMuted).toBeTruthy();
+    await media.turn("camera", true);
+    expect(mine()?.picture).toBe(made[0]);
+  });
+
+  it("stops a device that opens after the call was left", async () => {
+    const allowed = latch();
+    opening = allowed.opened;
+    const media = await come();
+    const asked = media.turn("camera", true);
+    media.leave();
+    allowed.open();
+    await asked;
+    expect(made).toHaveLength(1);
+    expect(made[0]?.stopped).toBeTruthy();
+  });
+
+  it("turns off every device as it leaves, without waiting for LiveKit to say so", async () => {
+    saysItLeft = false;
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    media.leave();
+    expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
+  });
+
+  it("turns off every device when LiveKit gives up on the call", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    says("Disconnected");
+    expect(news?.line).toBe("lost");
+    expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
+  });
+
+  it("stops a microphone that is back on only after the call was left", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("microphone", false);
+    const held = latch();
+    unmuting = held.opened;
+    const asked = media.turn("microphone", true);
+    media.leave();
+    held.open();
+    await asked;
+    expect(made[0]?.stopped).toBeTruthy();
+  });
+
+  it("says that a device worked and didn't reach the call, and lets go of it", async () => {
+    publishing = async () => {
+      await Promise.reject(new Error("engine not connected"));
+    };
+    const media = await come();
+    await expect(media.turn("microphone", true)).rejects.toMatchObject({
+      name: "NetworkError",
+    });
+    expect(made[0]?.stopped).toBeTruthy();
+    expect(mine()?.muted).toBeTruthy();
+    publishing = async () => {
+      await Promise.resolve();
+    };
+    await media.turn("microphone", true);
+    expect(mine()?.muted).toBeFalsy();
+  });
+});
+
+const unheard = () => news?.seats.get("ana")?.unheard;
+const looks = async (n: number): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(n * 2000);
+};
+
+describe("the sound of the others in a call", () => {
+  let media: Awaited<ReturnType<typeof come>>;
+  beforeEach(() => {
+    heard.clear();
+    others.clear();
+    counting = Promise.resolve();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    media.leave();
+    vi.useRealTimers();
+  });
+
+  it("says when nothing arrives of a microphone that is on, until it does", async () => {
+    let bytes = 0;
+    other("ana", () => bytes);
+    media = await come();
+    expect(unheard()).toBeFalsy();
+    await looks(3);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
+    bytes = 90;
+    await looks(1);
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("takes someone who says nothing for someone who is heard", async () => {
+    let bytes = 0;
+    other("ana", () => {
+      bytes += 1;
+      return bytes;
+    });
+    media = await come();
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("expects nothing of a microphone that is off, and starts over when it is on", async () => {
+    const ana = other("ana", () => 90);
+    ana.isMicrophoneEnabled = false;
+    media = await come();
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+    ana.isMicrophoneEnabled = true;
+    await looks(3);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
+    ana.isMicrophoneEnabled = false;
+    says("TrackMuted");
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("blames nobody while this page has no line, or the browser doesn't say", async () => {
+    other("ana", () => 90);
+    other("bia", () => null);
+    media = await come();
+    says("Reconnecting");
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+    says("Reconnected");
+    await looks(10);
+    expect(unheard()).toBeTruthy();
+    expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+  });
+
+  it("takes back what it said the moment it can't know, or they mute", async () => {
+    const ana = other("ana", () => 90);
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+    says("Reconnecting");
+    expect(unheard()).toBeFalsy();
+    says("Reconnected");
+    expect(unheard()).toBeFalsy();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+    // Off and on again between two looks.
+    ana.isMicrophoneEnabled = false;
+    says("TrackMuted");
+    ana.isMicrophoneEnabled = true;
+    says("TrackUnmuted");
+    expect(unheard()).toBeFalsy();
+    await looks(4);
+    others.clear();
+    says("ParticipantDisconnected");
+    others.set("ana", ana);
+    says("ParticipantConnected");
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("takes a browser slow to count for one look, not for many", async () => {
+    other("ana", () => 90);
+    media = await come();
+    const held = latch();
+    counting = held.opened;
+    await looks(5);
+    held.open();
+    await looks(1);
+    expect(unheard()).toBeFalsy();
+    await looks(2);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("says so of a microphone that never got here at all", async () => {
+    others.set("ana", {
+      getTrackPublication: vi.fn<() => undefined>(),
+      identity: "u:ana",
+      isMicrophoneEnabled: true,
+      isSpeaking: false,
+    });
+    media = await come();
+    await looks(4);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("asks nothing more once the call is left", async () => {
+    saysItLeft = false;
+    const bytes = vi.fn<() => number>(() => 0);
+    other("ana", bytes);
+    media = await come();
+    await looks(1);
+    media.leave();
+    bytes.mockClear();
+    await looks(5);
+    expect(bytes).not.toHaveBeenCalled();
+  });
+});

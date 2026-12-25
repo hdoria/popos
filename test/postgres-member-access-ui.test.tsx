@@ -19,7 +19,7 @@ const admin = { id: 'admin', name: 'Lua Fictícia', role: 'admin', about: '' } s
 const channel = { id: 'room', kind: 'channel', name: 'geral' }
 const state = {
   people: [] as Person[], settings: {}, invitesRev: 0,
-  agents: [{ id: 'bot', name: 'Apoio', archived: false }, { id: 'gone', name: 'Oculto', archived: true }, { id: 'system', name: 'Tuca', kind: 'tuca' }],
+  agents: [{ id: 'bot', name: 'Apoio', archived: false }, { id: 'gone', name: 'Oculto', archived: true }, { id: 'trial', name: 'Ensaio', archived: false, testing: true }, { id: 'system', name: 'Tuca', kind: 'tuca' }],
   conversations: [channel, { ...channel, id: 'closed', name: 'fechado', people: [] }, { ...channel, id: 'pair', name: 'par', pair: true },
     { ...channel, id: 'dm', name: 'privado', kind: 'dm' }, { ...channel, id: 'old', name: 'arquivo', archived: true }]
 }
@@ -121,10 +121,10 @@ it.each(['owner', 'admin'] as const)('lets the %s explicitly grant a member no a
 })
 
 it('edits only visible grants and includes the original selection for concurrency checks', async () => {
-  state.people = [reader, { ...member, access: { ...empty, agents: ['gone', 'bot'], channels: ['closed', 'old', 'hidden'] } }]
+  state.people = [reader, { ...member, access: { ...empty, agents: ['gone', 'trial', 'bot'], channels: ['closed', 'old', 'hidden'] } }]
   await draw()
   await edit()
-  expect(dialog()!.textContent).not.toMatch(/Oculto|#fechado|#arquivo|hidden/)
+  expect(dialog()!.textContent).not.toMatch(/Oculto|Ensaio|#fechado|#arquivo|hidden/)
   expect(checks().filter((c) => c.checked).map((c) => c.closest('label')!.textContent)).toEqual(['Apoio'])
   await toggle('Apoio')
   await toggle('#geral')

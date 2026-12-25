@@ -4,7 +4,7 @@
 // a stand-in here speaks the part of its HTTP contract this server uses, on
 // LiveKit's own API. AGENTES_VOICE_DIR=<checkout> runs the real one instead.
 import { execFileSync, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 import { readBody } from "./fake-voice-service";
 import { waitFor } from "./postgres-page";
@@ -19,6 +20,12 @@ import { freePort } from "./postgres-proof";
 
 const IMAGE = "livekit/livekit-server:v1.14.1";
 const KEY = "proof";
+const LOG = 40_000;
+// Of a line: some carry a whole offer, and what tells comes first.
+const LINE = 700;
+// What is asked over and over of every room, and was answered.
+const ASKED = /RoomService\.(?:ListRooms|ListParticipants).*"status": "200"/u;
+const SPOKEN: SpawnOptions = { stdio: ["ignore", "pipe", "pipe"] };
 
 const installed = (): boolean => {
   try {
@@ -49,6 +56,8 @@ export class LiveKit {
   private readonly config: string;
   private readonly name: string;
   private running: ChildProcess | undefined;
+  // The end of what it wrote, for a proof that fails to show.
+  log = "";
 
   private constructor(port: number, tcp: number, udp: number) {
     this.port = port;
@@ -63,10 +72,15 @@ export class LiveKit {
       JSON.stringify({
         bind_addresses: ["127.0.0.1"],
         keys: { [KEY]: this.secret },
-        logging: { level: "error" },
+        logging: { level: "info" },
         port,
         room: { auto_create: false },
+        // The browser is told to reach it at 127.0.0.1, where it doesn't listen by
+        // itself: a call would work only once LiveKit reached the browser. What
+        // the browser offers is settled in call-media.ts.
         rtc: {
+          enable_loopback_candidate: true,
+          ips: { includes: ["127.0.0.1/32"] },
           node_ip: "127.0.0.1",
           tcp_port: tcp,
           udp_port: udp,
@@ -83,7 +97,7 @@ export class LiveKit {
       await freePort()
     );
     one.running = installed()
-      ? spawn("livekit-server", ["--config", one.config], { stdio: "ignore" })
+      ? spawn("livekit-server", ["--config", one.config], SPOKEN)
       : spawn(
           "docker",
           [
@@ -95,25 +109,56 @@ export class LiveKit {
             IMAGE,
             "--config=/livekit.yaml",
           ],
-          { stdio: "ignore" }
+          SPOKEN
         );
-    await waitFor(
-      "LiveKit's start",
-      async () => {
-        try {
-          const res = await fetch(one.url);
-          return res.ok;
-        } catch {
-          return false;
-        }
-      },
-      120_000
-    );
+    for (const out of [one.running.stdout, one.running.stderr]) {
+      if (out) {
+        createInterface({ input: out }).on("line", (line) => {
+          one.wrote(line);
+        });
+      }
+    }
+    try {
+      await waitFor(
+        "LiveKit's start",
+        async () => {
+          if (one.running?.exitCode !== null) {
+            throw new Error("It ended by itself");
+          }
+          try {
+            const res = await fetch(one.url);
+            return res.ok;
+          } catch {
+            return false;
+          }
+        },
+        120_000
+      );
+    } catch (error) {
+      throw new Error(`LiveKit didn't start. ${String(error)}\n${one.log}`, {
+        cause: error,
+      });
+    }
     return one;
   }
 
+  private wrote(line: string): void {
+    if (!ASKED.test(line)) {
+      this.log = `${this.log}${line.slice(0, LINE)}\n`.slice(-LOG);
+    }
+  }
+
+  // Told once, it waits for everyone in a call to leave: twice, it goes.
   async stop(): Promise<void> {
-    await stopped(this.running);
+    const gone = stopped(this.running);
+    const again = setInterval(() => {
+      this.running?.kill("SIGTERM");
+    }, 1000);
+    try {
+      await gone;
+    } finally {
+      clearInterval(again);
+    }
   }
 
   // What the voice service needs to reach it.

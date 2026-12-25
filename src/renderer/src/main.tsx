@@ -9,6 +9,7 @@ import { paintOmarchyEarly } from './omarchy'
 import { paintBrandEarly } from './brand'
 import { tellCaughtError } from './caught-error'
 import { askLostStylesAgain } from './lost-styles'
+import { closeWithAccess } from './signed-out'
 import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/nunito/wght.css' // the first run's headings
 import '@fontsource-variable/bricolage-grotesque/opsz.css' // the Loja's cover titles
@@ -43,7 +44,9 @@ function Root(): ReactNode {
   )
 }
 
-createRoot(document.getElementById('root')!, { onCaughtError: tellCaughtError }).render(
+const root = createRoot(document.getElementById('root')!, { onCaughtError: tellCaughtError })
+closeWithAccess(root)
+root.render(
   <StrictMode>
     <Root />
   </StrictMode>

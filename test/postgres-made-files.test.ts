@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { AgentMemories, keepMemory } from "../src/core/postgres/agent-memories";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { openAiService } from "../src/core/postgres/openai-responses";
@@ -379,6 +380,51 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(ask()).resolves.toMatchObject({ status: "cancelled" });
       await expect(kept(dm)).resolves.toBe(0);
       await expect(said()).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("keeps nothing when a note it was written with is deleted meanwhile", async () => {
+      const { actor, agent, ask, dm, said } = await setup("forgetful");
+      const first = await ask(dm, "We launch on Monday");
+      const memory = {
+        id: "note-forgotten-meanwhile",
+        text: "The launch is on Monday",
+      };
+      // Kept as an approved proposal keeps it.
+      const c = await pool.connect();
+      try {
+        await keepMemory(
+          c,
+          {
+            agentId: agent.id,
+            conversationId: dm,
+            id: memory.id,
+            replyId: first.id,
+            requestedBy: actor,
+          },
+          memory.text,
+          Date.now()
+        );
+      } finally {
+        c.release();
+      }
+      bodies = [];
+      steps = [
+        () => makes(),
+        async () => {
+          await new AgentMemories(pool).remove(actor, memory.id);
+          return says("The plan");
+        },
+      ];
+      await expect(ask()).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+      });
+      // The file was being written with the note in front of the agent.
+      expect(bodies).toHaveLength(2);
+      expect(JSON.stringify(bodies[1]?.input)).toContain(memory.text);
+      await expect(kept(dm)).resolves.toBe(0);
+      const answers = await said();
+      expect(answers.map(({ text }) => text)).toStrictEqual(["Done."]);
     }, 60_000);
 
     it("keeps nothing when who asked is taken out of the channel meanwhile", async () => {

@@ -69,12 +69,13 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
 
   // DM deletion cascades through messages, files, routines, replies, approvals and question drafts.
   // In channels the private direction for a retry goes, and what they were asked to approve in a service, for their
-  // board or for an agent to remember, whose words only they could read. Published answers stay, and so does what an
+  // board, for the wiki or for an agent to remember, whose words only they could read. A page they approved stays in the
+  // wiki, as any they wrote. Published answers stay, and so does what an
   // agent keeps there, which is the channel's.
   await db.delete(conversations).where(ownDms(id))
   await db.update(agentReplies).set({ retryNote: null })
     .where(and(eq(agentReplies.requestedBy, id), isNotNull(agentReplies.retryNote)))
-  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'remember'])))
+  await db.delete(toolApprovals).where(and(eq(toolApprovals.requestedBy, id), inArray(toolApprovals.tool, ['service_propose', 'create_task', 'create_wiki_page', 'edit_wiki_page', 'remember'])))
   // So does the topic of a channel proposed to them: free text on a card only they read.
   await db.update(toolApprovals).set({ args: sql`${toolApprovals.args} - 'topic'` })
     .where(and(eq(toolApprovals.requestedBy, id), eq(toolApprovals.tool, 'create_channel')))
