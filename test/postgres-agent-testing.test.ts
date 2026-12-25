@@ -366,7 +366,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // What it was offered and read in one answer: everything the service got.
       const answer = async (...looks: typeof line.looks): Promise<string> => {
         line.asked = [];
-        line.looks = looks;
+        // A copy: the service takes each one out as it answers.
+        line.looks = [...looks];
         const dm = await boss.call<string>("openDm", { agentId: agent.id });
         await boss.call("sendMessage", { conversationId: dm, text: "Oi" });
         await settle();
