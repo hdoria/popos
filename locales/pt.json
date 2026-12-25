@@ -9589,7 +9589,7 @@
   "ui.toolApprovals.openPage": "Abrir a página",
   "ui.toolApprovals.runInService": "Executar em {service}",
   "ui.toolApprovals.serviceExactly": "É exatamente isto que vai para o serviço, uma vez, e só se você aprovar.",
-  "ui.toolApprovals.serviceAfterCode": "Antes de pedir isto, o agente rodou código e pode ter lido arquivos que você enviou. O que está escrito num arquivo pode mudar o pedido, então confira os dados abaixo.",
+  "ui.toolApprovals.serviceAfterCode": "Um agente pode ter rodado código nesta conversa antes deste pedido e lido arquivos enviados aqui. O que está escrito num arquivo pode mudar o pedido, então confira os dados abaixo.",
   "ui.toolApprovals.serviceArguments": "O que será enviado",
   "ui.toolApprovals.serviceRunning": "Executando no serviço agora.",
   "ui.toolApprovals.serviceDone": "O serviço confirmou.",

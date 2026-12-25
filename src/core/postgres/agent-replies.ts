@@ -204,6 +204,8 @@ interface Reading {
   files?: Map<string, { files: AttachmentKind[]; got: boolean }>
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
+  // The messages that went to the model, and whether a summary of older ones did.
+  read?: { messages: readonly string[]; summary: boolean }
   // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
   // and words changed: it is made up again.
   left?: number
@@ -1239,7 +1241,7 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const ranCode = state.computer?.ran === true ? { ranCode: true as const } : {}
+      const ranCode = state.computer?.ran === true || await this.ranBefore(row, state) ? { ranCode: true as const } : {}
       const proposal: Proposal = { args: { ...served.proposal, ...ranCode }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
@@ -1253,6 +1255,18 @@ export class AgentReplies implements ChatAgents {
       return true
     }
     return false
+  }
+
+  // Whether an answer among what it read asked to run code: that one may have quoted a file, and shaped what this one
+  // asks for. Behind a summary, any earlier answer of the conversation may have.
+  private async ranBefore(row: ReplyRow, { read }: Reading): Promise<boolean> {
+    const { rows } = await this.pool.query<{ ran: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
+          WHERE r.conversation_id = $1 AND r.id <> $2 AND (r.answer_id = ANY($3) OR $4)
+            AND (x.tool = 'run_code' AND x.status = 'ok' OR x.calls @> '[{"tool": "run_code", "status": "ok"}]')) AS ran`,
+      [row.conversation_id, row.id, read?.messages ?? [], read?.summary === true]
+    )
+    return rows[0]?.ran === true
   }
 
   private freshRead(call: AbortController): Reading {
@@ -1828,6 +1842,7 @@ export class AgentReplies implements ChatAgents {
     const memory = recalledText(recalled)
     const room = this.limits.context - used - memory.length
     const background = notes ? privateContext(notes, forgotten ? state.summary : conv.summary, room) : undefined
+    state.read = { messages: shown, summary: background !== undefined && Boolean(state.summary) }
     const kept = background && forgotten ? privateContext(background.sent, undefined, room) : background
     const setting = channel
       ? 'You are answering in a team chat. Your answer is posted for everyone in this conversation. Each message starts with the name of whoever wrote it.'

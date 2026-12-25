@@ -220,8 +220,8 @@ export interface ServiceAction {
   arguments: ServiceArguments;
   // Whoever asked changed its words before approving.
   edited?: true;
-  // The answer that asked for it ran code, which may have read the message's
-  // files: what is in one may have shaped the arguments.
+  // The answer that asked for it ran code, or read an earlier one that asked to.
+  // Code may read the files sent, and what is in one shape the arguments.
   ranCode?: true;
 }
 

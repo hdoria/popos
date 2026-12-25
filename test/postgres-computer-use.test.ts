@@ -798,28 +798,40 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(boxes.flatMap((b) => b.ran)).toContain("echo 4");
     }, 60_000);
 
-    it("says on what it asks of a service that code ran before", async () => {
-      await connected();
-      const s = await server();
-      const d = await desk(s);
+    // A service whose changes an agent may ask for.
+    const tracker = async (s: Server) => {
+      const name = `Tracker ${(serial += 1)}`;
       const service = await s.connectors.connect(owner, {
         auth: "none",
-        name: `Tracker ${(serial += 1)}`,
+        name,
         url: remote.url,
       });
       if (!("id" in service)) {
         throw new Error("Not connected");
       }
-      await s.connectors.setAccess(owner, {
-        agentId: d.agent.id,
-        id: service.id,
-        level: "write",
-      });
-      const propose = calling("service_propose", {
-        arguments: "{}",
-        service: `Tracker ${serial}`,
-        tool: "close_issue",
-      });
+      return {
+        allows: async (agentId: string) => {
+          await s.connectors.setAccess(owner, {
+            agentId,
+            id: service.id,
+            level: "write",
+          });
+        },
+        propose: calling("service_propose", {
+          arguments: "{}",
+          service: name,
+          tool: "close_issue",
+        }),
+      };
+    };
+
+    it("says on what it asks of a service that code ran before", async () => {
+      await connected();
+      const s = await server();
+      const [d, quiet] = [await desk(s), await desk(s)];
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      await allows(quiet.agent.id);
       const after = await d.ask(
         [runs("cat /work/sales.csv"), propose],
         withSheet
@@ -829,20 +841,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ranCode: true,
         status: "pending",
       });
-      const plain = await d.ask([propose]);
+      const plain = await quiet.ask([propose]);
       expect(plain?.proposal).toMatchObject({ call: "close_issue" });
       expect(plain?.proposal).not.toHaveProperty("ranCode");
-      // Nor when it asked for a computer and none was free.
+      // Nor when it asked for a computer and none was free, even with a summary
+      // of a conversation where nothing ran.
+      await sql.query(
+        "UPDATE conversations SET summary = 'Hello', summary_at = 1 WHERE id = $1",
+        [quiet.dm.id]
+      );
       const { id } = await joins();
       const taken = await computers.open({
         agentId: d.agent.id,
         personId: id,
       });
-      const nothingRan = await d.ask([runs("cat /work/sales.csv"), propose]);
+      const nothingRan = await quiet.ask([
+        runs("cat /work/sales.csv"),
+        propose,
+      ]);
       taken.close();
       expect(s.sent.at(-1)).toContain("Every environment is in use");
       expect(nothingRan?.proposal).toMatchObject({ call: "close_issue" });
       expect(nothingRan?.proposal).not.toHaveProperty("ranCode");
+    }, 60_000);
+
+    it("says so too when an earlier answer ran it, as long as this one reads that", async () => {
+      await connected();
+      const s = await server();
+      const d = await desk(s);
+      const { allows, propose } = await tracker(s);
+      await allows(d.agent.id);
+      await d.ask([runs("cat /work/sales.csv"), say("May I?")], withSheet);
+      const yes = await d.ask([propose], { text: "Yes" });
+      expect(yes?.proposal).toMatchObject({ ranCode: true });
+
+      // With room for one message, only a summary would bring the rest.
+      const brief = await server({ limits: { contextMessages: 1 } });
+      const later = async () => {
+        brief.steps.push(propose);
+        await answerRpc(brief.chat, { id: d.person.id }, "sendMessage", {
+          conversationId: d.dm.id,
+          text: "Another",
+        });
+        await brief.settle();
+        return await d.reply();
+      };
+      const alone = await later();
+      expect(alone?.proposal).toMatchObject({ call: "close_issue" });
+      expect(alone?.proposal).not.toHaveProperty("ranCode");
+      await sql.query(
+        "UPDATE conversations SET summary = 'They sold 1234', summary_at = 1 WHERE id = $1",
+        [d.dm.id]
+      );
+      const summed = await later();
+      expect(brief.sent.at(-1)).toContain("They sold 1234");
+      expect(summed?.proposal).toMatchObject({ ranCode: true });
     }, 60_000);
 
     it("tells the model when every one is in use, and still answers", async () => {

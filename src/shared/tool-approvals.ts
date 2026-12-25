@@ -446,8 +446,8 @@ export type ToolProposalView = {
   | { tool: 'remember'; text: string; channelName?: undefined; channelId?: undefined }
   // Exactly the routine that would run.
   | { tool: 'create_routine'; name: string; prompt: string; schedule: Schedule; channelName?: undefined; channelId?: undefined }
-  // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: the answer that
-  // asked for it ran code, on the message's files if it had any.
+  // call: the service's own name for the tool. arguments: exactly what it runs with, as text. ranCode: code
+  // may have run on files sent there, for this answer or for an earlier one it read.
   | { tool: 'service_propose'; service: string; call: string; arguments: string; ranCode?: true; channelName?: undefined; channelId?: undefined }
 )
 
