@@ -119,6 +119,10 @@ const SECOND = {
   id: "fc_2",
 };
 
+// What the agent says in place of words that call it done.
+const notMade = (...keys: string[]): string =>
+  keys.map((key) => L(`shared.toolApprovals.${key}`)).join(" ");
+
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -847,16 +851,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await stop(one);
         }
       }
-      const cut = L("shared.toolApprovals.nothingCut");
-      const together = L("shared.toolApprovals.nothingTogether");
       expect(told).toStrictEqual([
-        cut,
-        cut,
-        cut,
-        L("shared.toolApprovals.nothingUnclear"),
-        together,
-        together,
-        `At nine.\n\n${L("shared.toolApprovals.nothingKept")}`,
+        notMade("noTask", "notMadeCut"),
+        notMade("noChannel", "notMadeCut"),
+        notMade("noRoutine", "notMadeCut"),
+        notMade("noTask", "notMadeUnclear"),
+        notMade("noChannel", "noTask", "notMadeTogether"),
+        notMade("noRoutine", "noTask", "notMadeTogether"),
+        `At nine.\n\n${notMade("noMemory")}`,
       ]);
     }, 120_000);
 
@@ -873,9 +875,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { dm } = await desk(boss, page);
       await permit(["post", "dm_agents", "talk_to_agents"]);
       await expect(s.say(page, dm, "note a to-do")).resolves.toBeUndefined();
-      await expect(said(dm)).resolves.toBe(
-        L("shared.toolApprovals.nothingHere")
-      );
+      await expect(said(dm)).resolves.toBe(notMade("noChannel", "notMadeHere"));
     }, 90_000);
 
     it("lets no words out with a tool that doesn't exist", async () => {
@@ -889,7 +889,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const page = await s.page(member);
       const { dm } = await desk(boss, page);
       await s.say(page, dm, "write to Caio");
-      await expect(said(dm)).resolves.toBe(L("core.agentNotes.incomplete"));
+      await expect(said(dm)).resolves.toBe(
+        notMade("nothingDone", "notMadeHere")
+      );
     }, 90_000);
 
     it("asks without the words that came along, once a proposal was turned back", async () => {

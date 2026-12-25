@@ -27,7 +27,8 @@
 // answer. An answer with one valid structured call is written as a fixed note (after the answer itself, for a memory)
 // with one pending proposal, in the same
 // transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
-// says runs anything, and no answer runs a tool.
+// says runs anything, and no answer runs a tool. Words that came with a call that proposes nothing, cut in the middle or
+// not taken, may say it is done: they never go out without a note that nothing was made (proposal-refusals.ts).
 //
 // Connected services (connector-use.ts, docs/adr/0011): an agent that was given one reads it between rounds, outside
 // any transaction, and asks for anything else as a proposal. An answer has one source: once a service was sent
@@ -91,8 +92,8 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
-import { routineRefusal, routineRefusalNote } from '../../shared/routine-refusals'
-import type { RoutineRefusal } from '../../shared/routine-refusals'
+import { bothRefusals, onlyMemory, proposalRefusal, proposalRefusalNote } from '../../shared/proposal-refusals'
+import type { ProposalRefusal } from '../../shared/proposal-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
@@ -195,9 +196,8 @@ interface Reading {
   next?: Round
   // It asked only for what goes alone or makes no sense, and was told so, once.
   turned?: true
-  // One of them was a routine, or it came with a lookup: unless it asks, or proposes more than a memory, after, the
-  // person hears of it.
-  refused?: RoutineRefusal
+  // What it called for and wasn't taken: unless it asks, or proposes more than a memory, after, the person hears of it.
+  refused?: ProposalRefusal
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
@@ -1221,7 +1221,7 @@ export class AgentReplies implements ChatAgents {
         return this.fail(row, dispatched)
       }
       const { outcome, receipt } = await dispatched.response
-      if (dispatched.draft?.close() === true && (!outcome.ok || (outcome.calls?.length ?? 0) > 0)) {
+      if (dispatched.draft?.close() === true && (!outcome.ok || (outcome.calls ?? outcome.dropped ?? []).length > 0)) {
         // What it wrote isn't the answer: it leaves the page before what comes in its place.
         this.showDraft(row, '')
       }
@@ -1291,9 +1291,9 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (!outcome.ok) {
-        // Turned back over a routine, it may have nothing more to say.
+        // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !state.file && outcome.reason === 'empty' ? this.refuseRoutine(row, state, state.refused) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1303,15 +1303,19 @@ export class AgentReplies implements ChatAgents {
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
       const leadFound = row.picked !== null && state.looked.length > 0
-      // A memory goes along with what it says, which may call the routine done.
+      // A memory goes along with what it says, which may call the rest done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
-      state.refused = instead || leadFound ? undefined : routineRefusal(calls ?? [], dispatched) ?? state.refused
-      const missed = state.refused ? routineRefusalNote(state.refused) : ''
+      const turnedBack = state.refused !== undefined
+      const refused = bothRefusals(state.refused, proposalRefusal(outcome, { ...dispatched, looked: state.looked.length > 0 }))
+      // Nor does anyone hear of a memory a lead would keep, or of one it proposes now.
+      const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
+      state.refused = instead || leadFound || settled ? undefined : refused
+      const missed = state.refused ? proposalRefusalNote(state.refused) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       if (state.refused && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.refuseRoutine(row, state, state.refused, outcome)
+        await this.refuseProposal(row, state, missed, outcome)
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1342,7 +1346,8 @@ export class AgentReplies implements ChatAgents {
         const note = proposalNote(proposal, dispatched.dm)
         return this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal, recalled })
       }
-      if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, recalled })
+      // What it says next to a question may call done what it was turned back over.
+      if (question) return this.answer(row, questionMessage(question, turnedBack ? '' : outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, recalled })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
@@ -1396,16 +1401,16 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // A routine that wasn't taken: the person hears that nothing was created, and why, whatever the model says of it. Its
-  // words stand only next to that, and only with something it looked up.
-  private async refuseRoutine(row: ReplyRow, state: Reading, why: RoutineRefusal, said?: { cut: boolean; text: string }): Promise<void> {
+  // A proposal that wasn't taken, or that the answer was cut at: the person hears that nothing was made, and why,
+  // whatever the model says of it. Its words stand only next to that, and only with something it looked up, or as the
+  // answer a memory goes along with.
+  private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     if (row.picked) {
-      // Nobody called a channel's lead: no notice goes there.
-      await this.fail(row, 'incomplete')
+      // Nobody called a channel's lead: no notice goes there. A call with no words isn't its silence.
+      await (said !== undefined && said.text.trim() !== '' && unasked(row) && nothingToAdd(said.text) ? this.end(row, 'done') : this.fail(row, 'incomplete'))
       return
     }
-    const note = routineRefusalNote(why)
-    const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''
+    const found = said !== undefined && (state.looked.length > 0 || (state.refused !== undefined && onlyMemory(state.refused))) ? said.text.trim() : ''
     const room = this.limits.answer - note.length - 2
     const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
     const truncated = text !== '' && (said?.cut === true || found.length > room)

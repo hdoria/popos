@@ -490,8 +490,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("says that nothing was created when the answer was cut at a proposal, and keeps only what stands without it", async () => {
       await start();
       const dm = await dmWith("draft-cut");
-      const note = L("shared.toolApprovals.nothingCut");
-      const kept = L("shared.toolApprovals.nothingKept");
+      const note = `${L("shared.toolApprovals.noTask")} ${L("shared.toolApprovals.notMadeCut")}`;
+      const kept = L("shared.toolApprovals.noMemory");
       await send(dm, "Note that I have to call the supplier");
       const first = await call();
       first.request.wrote?.("Done, it is on");
