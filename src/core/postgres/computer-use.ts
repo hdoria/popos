@@ -7,6 +7,7 @@ import type { Ran } from "../../runner/protocol.ts";
 import { JobError } from "../../runner/wire.ts";
 import { AdministrationRefusal } from "../../shared/administration";
 import { RUN_LIMITS } from "../../shared/agent-computer-tools";
+import { OneEachError } from "./one-each-error";
 import type { Computer } from "./open-computer";
 
 export interface ComputerFile {
@@ -21,6 +22,10 @@ const failure = (error: string, fix: string): string =>
 const BUSY = failure(
   "computer_busy",
   "Every environment is in use, and nothing ran. Say so, and that they can ask again in a few minutes."
+);
+const ONE_EACH = failure(
+  "computer_busy",
+  "Another answer to this person is using the computer, and nothing ran. Each person has one at a time. Say so, and that they can ask again once that answer ends."
 );
 const ENDED = failure(
   "computer_ended",
@@ -49,6 +54,8 @@ const said = ({ code, cut, stderr, stdout, timedOut }: Ran): string =>
 export class ComputerUse {
   // Whether something was asked of it: the answer has its source from then on.
   used = false;
+  // Whether a script was sent to it, which may have read the files.
+  ran = false;
   private computer: Opened | undefined;
   private readonly files: () => Promise<readonly ComputerFile[]>;
   private readonly left: () => number;
@@ -80,6 +87,7 @@ export class ComputerUse {
     );
     try {
       this.computer ??= await this.started();
+      this.ran = true;
       const ran = await this.computer.run({
         command: script,
         output: RUN_LIMITS.output,
@@ -91,6 +99,9 @@ export class ComputerUse {
       this.close();
       if (error instanceof AdministrationRefusal) {
         return NOT_ALLOWED;
+      }
+      if (error instanceof OneEachError) {
+        return ONE_EACH;
       }
       if (!(error instanceof JobError)) {
         throw error;
@@ -113,6 +124,7 @@ export class ComputerUse {
   reset(): void {
     this.close();
     this.used = false;
+    this.ran = false;
   }
 
   private async started(): Promise<Opened> {

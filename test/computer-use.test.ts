@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ComputerUse } from "../src/core/postgres/computer-use";
 import type { ComputerFile } from "../src/core/postgres/computer-use";
+import { OneEachError } from "../src/core/postgres/one-each-error";
 import type { Computer } from "../src/core/postgres/open-computer";
 import type { Ran } from "../src/runner/protocol.ts";
 import { JobError } from "../src/runner/wire.ts";
@@ -49,6 +50,16 @@ const setup = (left = () => 60_000) => {
 const time = () => 30_000;
 
 describe("the computer of an answer", () => {
+  it("says that another answer of the same person has it", async () => {
+    const { open, use } = setup();
+    open.mockRejectedValueOnce(new OneEachError());
+    const said = told(await use.run("one", time));
+    expect(said.error).toBe("computer_busy");
+    expect(said.fix).toContain("Each person has one at a time");
+    // The next one asks again.
+    expect(told(await use.run("two", time))).toMatchObject({ stdout: "42" });
+  });
+
   it("opens with the first script, with the files, and is the same for the next", async () => {
     const { close, open, put, run, use } = setup();
     expect(use.used).toBeFalsy();
@@ -88,6 +99,20 @@ describe("the computer of an answer", () => {
     expect(late).toMatchObject({ stdout: "so far" });
     expect(late.error).toContain("too long");
     expect(late).not.toHaveProperty("exitCode");
+  });
+
+  it.each([
+    ["ended badly", async () => ({ ...ok, code: 1 })],
+    ["ran out of time", async () => ({ ...ok, code: 137, timedOut: true })],
+    [
+      "took the computer with it",
+      async () => await Promise.reject(new JobError("away")),
+    ],
+  ])("counts a script that %s as run", async (_how, end) => {
+    const { run, use } = setup();
+    run.mockImplementationOnce(end);
+    await use.run("x", time);
+    expect(use.ran).toBeTruthy();
   });
 
   it("tells no room apart from no answer, and tries again the next time", async () => {
@@ -140,8 +165,10 @@ describe("the computer of an answer", () => {
   it("is as new after a reset", async () => {
     const { close, use } = setup();
     await use.run("x", time);
+    expect(use.ran).toBeTruthy();
     use.reset();
     expect(use.used).toBeFalsy();
+    expect(use.ran).toBeFalsy();
     expect(close).toHaveBeenCalledOnce();
   });
 

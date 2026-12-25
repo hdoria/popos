@@ -1270,7 +1270,8 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const proposal: Proposal = { args: served.proposal, tool: 'service_propose' }
+      const ranCode = state.computer?.ran === true || await this.ranBefore(row) ? { ranCode: true as const } : {}
+      const proposal: Proposal = { args: { ...served.proposal, ...ranCode }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
     } else {
@@ -1286,6 +1287,18 @@ export class AgentReplies implements ChatAgents {
       return state.edited === true && await this.startOver(row, state)
     }
     return false
+  }
+
+  // Whether another answer of the conversation asked to run code. What it found in a file may have shaped what this one
+  // asks for, also through a summary or an answer in between, so it isn't only about the messages this one read.
+  private async ranBefore(row: ReplyRow): Promise<boolean> {
+    const { rows } = await this.pool.query<{ ran: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM agent_replies r JOIN reply_receipts x ON x.reply_id = r.id
+          WHERE r.conversation_id = $1 AND r.id <> $2
+            AND (x.tool = 'run_code' AND x.status = 'ok' OR x.calls @> '[{"tool": "run_code", "status": "ok"}]')) AS ran`,
+      [row.conversation_id, row.id]
+    )
+    return rows[0]?.ran === true
   }
 
   private freshRead(call: AbortController): Reading {
