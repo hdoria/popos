@@ -16,6 +16,7 @@ import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, 
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
 import { AccessOriginsButton } from './AccessOrigins'
+import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
 import { AiProvidersCard } from './AiProviders'
 import { CompanySignInCard, MyCompanyAccountRow } from './CompanySignIn'
@@ -46,6 +47,7 @@ const PERMISSION_LABEL: Record<Permission, () => string> = {
   talk_to_agents: () => L('ui.peopleRoles.permTalkToAgents'),
   dm_agents: () => L('ui.peopleRoles.permDmAgents'),
   create_channels: () => L('ui.peopleRoles.permCreateChannels'),
+  use_computers: () => L('ui.peopleRoles.permUseComputers'),
   invite_members: () => L('ui.peopleRoles.permInviteMembers'),
   manage_agents: () => L('ui.peopleRoles.permManageAgents'),
   manage_members: () => L('ui.peopleRoles.permManageMembers'),
@@ -129,6 +131,7 @@ export function PeopleRolesPage(): ReactNode {
         {connects && !down && onPostgres() && serves('aiSettings') && <AiProvidersCard key={`ai-${me?.id}`} />}
         {me?.role === 'member' && !down && onPostgres() && serves('myAiAccounts') && <MyAiAccountsCard key={`my-ai-${me.id}`} />}
         {connects && !down && onPostgres() && serves('connections') && <ConnectionsCard key={`connections-${me?.id}`} />}
+        {connects && !down && onPostgres() && serves('agentComputers') && <AgentComputersCard key={`computers-${me?.id}`} />}
         {connects && me?.role === 'owner' && !down && onPostgres() && serves('companySignIn') && <CompanySignInCard key={`company-${me.id}`} />}
         {admin && !down && onPostgres() && serves('whatsappState') && <TeamWhatsApp key={me.id} />}
         {error && (

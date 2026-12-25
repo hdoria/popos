@@ -56,7 +56,7 @@ describe('what a restore takes away', () => {
       { id: 'olga', role: 'owner', removed: false, purged: false, suspended: false, roles: [], access: null },
       ...['ana', 'bia', 'caio'].map((id) => ({ id, role: 'member' as const, removed: false, purged: false, suspended: random() < 0.2, roles: some(['r1', 'r2']), access: access() }))
     ],
-    members: some(PERMISSIONS.slice(0, 6)),
+    members: some(PERMISSIONS.slice(0, 7)),
     roles: ['r1', 'r2'].map((id) => ({ id, permissions: some(PERMISSIONS) })),
     folders: [folder('f1', []), folder('f2', ['f1']), folder('f3', ['f1', 'f2']), folder('f4', ['f2', 'f3'])],
     agents: some(['a1', 'a2'], 0.8),

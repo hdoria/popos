@@ -60,6 +60,20 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
   }
 }
 
+// Undefined when the entry lacks a name it is about.
+function computerChange(kind: string, { agent, level, name }: { agent: string | undefined; level: string | undefined; name: string | undefined }): string | undefined {
+  if (kind === 'computer.access') {
+    return agent === undefined ? undefined : L('ui.teamHistory.computerAccess', { agent, level: level ?? '' })
+  }
+  if (name === undefined) {
+    return undefined
+  }
+  if (kind === 'computer.used') {
+    return agent === undefined ? undefined : L('ui.teamHistory.usedComputer', { agent, name })
+  }
+  return kind === 'computer.connected' ? L('ui.teamHistory.connectedComputer', { name }) : L('ui.teamHistory.removedComputer', { name })
+}
+
 function change(e: ActivityEntry, names: Map<string, string>): string {
   const who = (e.target && names.get(e.target)) || L('ui.people.someone')
   const base = e.kind === 'person.role' ? e.detail?.to : e.detail?.role
@@ -219,6 +233,12 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.used':
     case 'connector.action': {
       return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+    }
+    case 'computer.connected':
+    case 'computer.removed':
+    case 'computer.access':
+    case 'computer.used': {
+      return computerChange(e.kind, { agent: text('agent'), level: text('level'), name }) ?? L('ui.teamHistory.updated')
     }
     case 'destination.changed': {
       const [mode, added, removed] = [text('mode'), text('added'), text('removed')]
@@ -392,6 +412,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           {serves('aiSettings') && <option value="ai">{L('ui.aiProviders.title')}</option>}
           {serves('connections') && <option value="connector">{L('ui.connections.title')}</option>}
           {serves('setDestinations') && <option value="destination">{L('ui.destinations.title')}</option>}
+          {serves('agentComputers') && <option value="computer">{L('ui.computers.title')}</option>}
           <option value="document">{L('ui.people.documents')}</option>
           <option value="routine">{L('ui.people.routines')}</option>
         </select>

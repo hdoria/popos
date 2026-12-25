@@ -7,6 +7,10 @@ export class Runners {
   changed?: () => void;
   private readonly lines = new Map<string, RunnerLine>();
 
+  get connected(): boolean {
+    return [...this.lines.values()].some((line) => line.connected);
+  }
+
   line(id: string): RunnerLine {
     const there = this.lines.get(id);
     if (there !== undefined) {

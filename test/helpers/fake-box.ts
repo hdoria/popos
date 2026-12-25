@@ -57,6 +57,8 @@ export class FakeBox implements AnyBox {
   readonly opened: string[] = [];
   // Set, the probe finds this too.
   leak: Record<string, unknown> = {};
+  // What every command writes. Its own words, unless a test says otherwise.
+  writes: string | undefined;
   env: string | undefined;
   private readonly files = new Map<string, Uint8Array>();
   private readonly ended = new Set<() => void>();
@@ -87,7 +89,7 @@ export class FakeBox implements AnyBox {
       });
       throw new BoxError("broken");
     }
-    return said(command);
+    return said(this.writes ?? command);
   }
 
   async put(env: string, to: string, data: Uint8Array): Promise<void> {

@@ -295,6 +295,11 @@ export class PostgresChatPages {
     this.tell({ type: 'connections' })
   }
 
+  // A runner came, went or changed, or which agents use one.
+  computersChanged(): void {
+    this.tell({ type: 'agent_computers' })
+  }
+
   // One that fails is tried again a minute later. A proposal past its time reads as expired meanwhile.
   private async expireProposals(): Promise<void> {
     try {
