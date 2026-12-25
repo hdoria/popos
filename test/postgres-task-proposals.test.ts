@@ -169,6 +169,18 @@ const decideWith = async (
 
 const heard = (page: Page, type: "routines_changed" | "tasks"): number =>
   page.events().filter((e) => e.type === type).length;
+// Whether, of all it has heard since then, the page was told that this request has no card.
+const withoutCard = (page: Page, since: number, requestId?: string): boolean =>
+  page
+    .events()
+    .slice(since)
+    .some(
+      (e) =>
+        e.type === "agent_replies" &&
+        e.replies.some(
+          (r) => r.requestId === requestId && r.proposal === undefined
+        )
+    );
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "a to-do and a routine an agent proposes on PostgreSQL",
@@ -491,24 +503,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const first = await three();
       for (const id of [first.done, first.refused, first.late]) {
         const requestId = await requestOf(id);
+        const since = page.events().length;
         await page.call("deleteMessage", { messageId: requestId });
         await expect(wordsOf(id)).resolves.toStrictEqual(
           id === first.done ? kept : {}
         );
+        if (id !== first.done) {
+          await waitFor("the news that takes its card away", () =>
+            withoutCard(page, since, requestId)
+          );
+        }
       }
-      // An open page takes the cards away.
-      const last = await requestOf(first.late);
-      await waitFor("the news of its card", () =>
-        page
-          .events()
-          .some(
-            (e) =>
-              e.type === "agent_replies" &&
-              e.replies.some(
-                (r) => r.requestId === last && r.proposal === undefined
-              )
-          )
-      );
       await expect(status(first.refused)).resolves.toBe("refused");
       await expect(status(first.late)).resolves.toBe("expired");
       // A page that still had the card open hears that it is over, not what it no longer says.
