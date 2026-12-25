@@ -1378,10 +1378,11 @@ export class AgentReplies implements ChatAgents {
       // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || settled ? undefined : refused
-      const missed = state.refused ? proposalRefusalNote(state.refused) : ''
+      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.looked.length > 0) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
-      if (state.refused && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
+      // What a lead says before it is done is no answer of its own.
+      if (state.refused && !goesOn && !(round && (row.picked !== null || madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
         await (untold(state.refused, outcome.calls) ? this.fail(row, 'incomplete') : this.refuseProposal(row, state, missed, outcome))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other

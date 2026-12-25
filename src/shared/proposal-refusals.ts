@@ -109,13 +109,12 @@ export function bothRefusals(
     : (now ?? before);
 }
 
-// What is still missed of it once the answer makes its file. A tool there is none of has no words but that nothing was
-// done, which the file denies.
+// What is still missed of it once the answer makes its file.
 export function besidesFile({
   called,
   why,
 }: ProposalRefusal): ProposalRefusal | undefined {
-  const left = called.filter((name) => name !== FILE_TOOL && exists(name));
+  const left = called.filter((name) => name !== FILE_TOOL);
   return left.length > 0 ? { called: left, why } : undefined;
 }
 
@@ -138,10 +137,6 @@ const NOTHING: Readonly<Record<string, string>> = {
   create_task: "shared.toolApprovals.noTask",
   service_propose: "shared.toolApprovals.noServiceAction",
 };
-// The model may call for a name that every object has.
-const nothingOf = (name: string): string =>
-  (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ??
-  "shared.toolApprovals.nothingDone";
 const WHY: Record<ProposalRefusal["why"], string> = {
   cut: "shared.toolApprovals.notMadeCut",
   elsewhere: "shared.toolApprovals.notMadeHere",
@@ -152,10 +147,12 @@ const WHY: Record<ProposalRefusal["why"], string> = {
 };
 
 // In the installation's language, as every fixed note of an agent: what wasn't made, and why. A tool with no words here
-// says that nothing was done, over all the others. Next to any of them, a memory goes without saying.
+// says that nothing was done, or not all of it, over all the others. Next to any of them, a memory goes without saying.
 export function proposalRefusalNote(
   refusal: ProposalRefusal,
-  now = Date.now()
+  now = Date.now(),
+  // The answer looked something up or makes a file: something was done, whatever else wasn't.
+  some = false
 ): string {
   const { called, why } = refusal;
   if (onlyMemory(refusal)) {
@@ -164,9 +161,16 @@ export function proposalRefusalNote(
   if (onlyRoutine(refusal) && why !== "cut" && why !== "unavailable") {
     return routineRefusalNote(why, now);
   }
-  const missed = called.filter((name) => name !== "remember").map(nothingOf);
-  const said = missed.includes("shared.toolApprovals.nothingDone")
-    ? ["shared.toolApprovals.nothingDone"]
-    : missed;
+  const rest = some
+    ? "shared.toolApprovals.partNotDone"
+    : "shared.toolApprovals.nothingDone";
+  // By its own words only: the model may call for a name that every object has.
+  const missed = called
+    .filter((name) => name !== "remember")
+    .map(
+      (name) =>
+        (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
+    );
+  const said = missed.includes(rest) ? [rest] : missed;
   return [...said, WHY[why]].map((key) => L(key)).join(" ");
 }

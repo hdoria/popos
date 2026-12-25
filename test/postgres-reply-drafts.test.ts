@@ -608,7 +608,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it.each([
       {
         call: { arguments: '{"to":"Caio"}', name: "send_email" },
-        note: ["nothingDone", "notMadeHere"],
+        note: ["partNotDone", "notMadeHere"],
         what: "a tool that doesn't exist",
       },
       { call: FILE, note: ["noFile", "notMadeTogether"], what: "a file" },
@@ -629,6 +629,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    it("says next to the file that a tool that doesn't exist, called for before it, did its part of nothing", async () => {
+      await start();
+      const dm = await dmWith("draft-file-and-email");
+      await send(dm, "Make me a file with the prices and send it to Caio");
+      const first = await call();
+      first.answer(calling(WIKI, { arguments: "{}", name: "send_email" }));
+      const second = await call(2);
+      second.answer(calling(FILE));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${notMade("partNotDone", "notMadeHere")}`,
+      ]);
+    }, 60_000);
 
     it("says that no file was made of two asked for at once, and not that they are done", async () => {
       await start();
@@ -720,6 +736,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await looksUp(18, withTask(""), calling(WIKI));
       // Nor over two files, which were all it had to say.
       await looksUp(20, says("Done, here are both"), calling(FILE, FILE));
+      // Nor over what it says while it still calls for more than one thing, and was told before that it can't.
+      const both = [FILE, { arguments: "{}", name: "create_task" }];
+      await send(room, "A file with where we meet, and a to-do", owner);
+      const turned = await call(22);
+      turned.answer(calling(...both));
+      const looks = await call(23);
+      looks.answer(calling(WIKI));
+      const again = await call(24);
+      again.answer({
+        calls: both,
+        continuation: { callIds: ["file_again", "task_again"], items: [] },
+        cut: false,
+        ok: true,
+        text: "Done, both of them",
+      });
+      await settle();
       const elsewhere = notMade("routineElsewhere");
       await expect(said(room)).resolves.toStrictEqual([
         `In the amethyst room\n\n${elsewhere}`,
@@ -744,8 +776,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: null, status: "done" },
         { reason: "incomplete", status: "failed" },
         { reason: "incomplete", status: "failed" },
+        { reason: "incomplete", status: "failed" },
       ]);
-    }, 60_000);
+    }, 90_000);
 
     it("sends the file of a channel's lead with the to-do that wasn't made", async () => {
       await start();

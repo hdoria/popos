@@ -128,10 +128,22 @@ describe("a proposal that wasn't made", () => {
     expect(
       besidesFile({ called: ["make_file", "create_task"], why: "together" })
     ).toStrictEqual({ called: ["create_task"], why: "together" });
-    // Nor does it say that nothing was done next to it.
     expect(
-      besidesFile({ called: ["send_email", "make_file"], why: "together" })
+      besidesFile({ called: ["make_file"], why: "together" })
     ).toBeUndefined();
+    // Of a tool there is none of, it says that part wasn't done: the file was.
+    const left = besidesFile({
+      called: ["send_email", "make_file"],
+      why: "unavailable",
+    });
+    expect(left).toStrictEqual({ called: ["send_email"], why: "unavailable" });
+    expect(left && proposalRefusalNote(left, NOW, true)).toBe(
+      "Parte do que tentei fazer não foi feita. Não consigo fazer isso para você nesta conversa."
+    );
+    // What has words of its own keeps them.
+    expect(
+      proposalRefusalNote({ called: ["create_task"], why: "cut" }, NOW, true)
+    ).toMatch(/^Nenhuma tarefa foi criada\. /u);
   });
 
   it("knows when the words are about something its note doesn't tell of", () => {
