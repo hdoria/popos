@@ -45,10 +45,12 @@ interface QuestionRow {
 // AgentReplies.answer). A question still waiting from this person in this DM ends as replaced, or expired.
 export async function insertQuestion(c: PoolClient, reply: { id: string; requestId: string; agentId: string; conversationId: string; requestedBy: string }, q: Question, messageId: string, now: number, limits: QuestionLimits): Promise<void> {
   // A newer user message can arrive before the model returns. Keep the older question in the
-  // transcript, but it must never replace a newer card or consume the next unrelated message.
+  // transcript, but it must never replace a newer card or consume the next unrelated message. What they go on saying
+  // in a call answers nothing here.
   const superseded = (await c.query(
     `SELECT 1 FROM messages WHERE conversation_id = $1 AND author_kind = 'person'
-      AND author_id = $2 AND seq > (SELECT seq FROM messages WHERE id = $3) LIMIT 1`,
+      AND author_id = $2 AND seq > (SELECT seq FROM messages WHERE id = $3)
+      AND NOT EXISTS (SELECT 1 FROM spoken_lines s WHERE s.message_id = messages.id) LIMIT 1`,
     [reply.conversationId, reply.requestedBy, reply.requestId]
   )).rows.length > 0
   if (!superseded) await c.query(

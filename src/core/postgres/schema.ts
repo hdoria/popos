@@ -1065,6 +1065,30 @@ export const callPeople = pgTable(
   ]
 )
 
+// 0098: what was said in a call with an agent, and what was asked for there (agent-voice.ts).
+export const spokenLines = pgTable(
+  'spoken_lines',
+  {
+    byAgent: boolean('by_agent').notNull(),
+    callId: text('call_id').notNull(),
+    messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
+    startMs: integer('start_ms').notNull(),
+  },
+  (t) => [
+    unique('spoken_lines_call_id_by_agent_start_ms_key').on(t.callId, t.byAgent, t.startMs),
+    check('spoken_lines_start_ms_check', sql.raw('(start_ms >= 0)')),
+  ]
+)
+
+export const callAsks = pgTable(
+  'call_asks',
+  {
+    callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
+    replyId: text('reply_id').primaryKey().references(() => agentReplies.id, { onDelete: 'cascade' }),
+  },
+  (t) => [index('call_asks_by_call').on(t.callId)]
+)
+
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
