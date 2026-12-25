@@ -26,6 +26,8 @@ export const AGENT_MS = 12 * 60_000;
 // The person, for as long as their page asks for pictures.
 export const PERSON_MS = 2 * 60_000;
 
+const KEEP_STEP_MS = 5000;
+
 const lasts: Record<BrowserHands, number> = {
   agent: AGENT_MS,
   person: PERSON_MS,
@@ -104,9 +106,12 @@ export function handBack(
 
 export const freed = ({ turn }: Control): Control => ({ turn: turn + 1 });
 
-// When to write that it lasts longer: past half of it, and not at every picture.
+// Until when it lasts now that it was used again. Undefined: it was written so
+// recently that it isn't worth writing at every picture.
 export const keptUntil = (
   { by, until }: Hold,
   now: number
-): number | undefined =>
-  until - now < lasts[by] / 2 ? now + lasts[by] : undefined;
+): number | undefined => {
+  const next = now + lasts[by];
+  return next - until > KEEP_STEP_MS ? next : undefined;
+};

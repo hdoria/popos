@@ -8,11 +8,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AGENT_MS, PERSON_MS } from "../src/core/browser-control";
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  lockAdministration,
+  PostgresAdministration,
+} from "../src/core/postgres/administration";
 import { retireAgent } from "../src/core/postgres/agent-deletion";
+import { setPaused } from "../src/core/postgres/agent-pause";
 import { PostgresBrowserSessions } from "../src/core/postgres/browser-sessions";
 import type { BrowserUse } from "../src/core/postgres/browser-sessions";
 import { PostgresBrowserSetups } from "../src/core/postgres/browser-setups";
@@ -108,12 +112,36 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows.map(({ kind }) => kind);
     };
 
-    const pause = async (at: number | null): Promise<void> => {
-      await sql.query(
-        `INSERT INTO agent_pause (paused_at, revision) VALUES ($1, 1)
-           ON CONFLICT (singleton) DO UPDATE SET paused_at = $1, revision = agent_pause.revision + 1`,
-        [at]
+    const pause = async (paused: boolean): Promise<void> => {
+      await transaction(pool, async (c) => {
+        await lockAdministration(c);
+        await setPaused(c, paused, NOW);
+      });
+    };
+    // Until that many queries wait for a lock someone else holds.
+    const waiting = async (count: number): Promise<void> => {
+      await vi.waitFor(
+        async () => {
+          const { rows } = await sql.query(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+          );
+          expect(rows).toHaveLength(count);
+        },
+        { interval: 20, timeout: 5000 }
       );
+    };
+    // Whether its browser, open now, is to be ended.
+    const ends = async ({ id }: BrowserUse, now: number): Promise<boolean> => {
+      const ended = await sessions.sweep([id], now);
+      return ended.length > 0;
+    };
+    const resave = async (
+      { id }: BrowserUse,
+      more: Record<string, unknown>
+    ): Promise<void> => {
+      const all = await setups.all(OWNER);
+      const was = all.find((one) => one.id === id);
+      await setups.save(OWNER, { ...was, ...more }, NOW);
     };
 
     const GONE = L("core.agentBrowser.gone");
@@ -304,12 +332,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(JSON.stringify(view)).not.toContain(first);
       await expect(refusal(sessions.watch(others, NOW))).resolves.toBe(CHANGED);
       await expect(refusal(sessions.begin(others, NOW))).resolves.toBe(BUSY);
-      // Leaving is of whoever has it.
-      await sessions.leave(others);
+      // Leaving is of whoever has it, in that turn.
+      const asPerson = { by: "person", turn: 1 } as const;
+      await sessions.leave({ ...others, ...asPerson }, NOW);
+      await sessions.leave({ ...theirs, by: "agent", turn: 1 }, NOW);
+      await sessions.leave({ ...theirs, by: "person", turn: 0 }, NOW);
       await expect(sessions.watch(theirs, NOW)).resolves.toMatchObject({
         turn: 1,
       });
-      await sessions.leave(theirs);
+      await sessions.leave({ ...theirs, ...asPerson }, NOW);
       await expect(refusal(sessions.watch(theirs, NOW))).resolves.toBe(CHANGED);
       await expect(sessions.begin(others, NOW)).resolves.toMatchObject({
         turn: 3,
@@ -329,9 +360,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
       const end = muchLater + PERSON_MS;
       await expect(refusal(sessions.watch(use, end))).resolves.toBe(CHANGED);
-      await expect(sessions.sweep([use.id], end)).resolves.toStrictEqual([
-        use.id,
-      ]);
+      await expect(ends(use, end)).resolves.toBeTruthy();
     });
 
     it("watching doesn't keep it for an agent that stopped", async () => {
@@ -341,12 +370,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(sessions.watch(use, late - 1)).resolves.toMatchObject({
         turn: 1,
       });
-      await expect(sessions.sweep([use.id], late - 1)).resolves.toStrictEqual(
-        []
-      );
-      await expect(sessions.sweep([use.id], late)).resolves.toStrictEqual([
-        use.id,
-      ]);
+      await expect(ends(use, late - 1)).resolves.toBeFalsy();
+      await expect(ends(use, late)).resolves.toBeTruthy();
     });
 
     const LOSSES: [
@@ -359,10 +384,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     ][] = [
       [
         "taken off the list",
-        async ({ agentId, id }) => {
-          const all = await setups.all(OWNER);
-          const was = all.find((one) => one.id === id);
-          return await setups.save(OWNER, { ...was, agentId, people: [] }, NOW);
+        async (use) => {
+          await resave(use, { people: [] });
         },
       ],
       [
@@ -410,9 +433,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const asked = { ...use, by, turn };
         await expect(refusal(sessions.inTurn(asked, NOW))).resolves.toBe(GONE);
         await expect(refusal(sessions.take(use, NOW))).resolves.toBe(GONE);
-        await expect(sessions.sweep([use.id], NOW)).resolves.toStrictEqual([
-          use.id,
-        ]);
+        await expect(ends(use, NOW)).resolves.toBeTruthy();
         // oxlint-enable no-await-in-loop
       }
     });
@@ -430,44 +451,225 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const id = await setUp(agentId, [], { teams: [team] });
       const use = { id, personId };
+      const outside = { id, personId: await newcomer() };
+      await expect(refusal(sessions.take(outside, NOW))).resolves.toBe(GONE);
       await expect(sessions.take(use, NOW)).resolves.toMatchObject({ turn: 1 });
       await sql.query("DELETE FROM team_people WHERE team_id = $1", [team]);
       await expect(refusal(sessions.watch(use, NOW))).resolves.toBe(GONE);
       await expect(teams.teams(OWNER)).resolves.toBeDefined();
     });
 
-    it("stops with the agents, and the person still has theirs", async () => {
+    it("isn't used without what calling the agent takes", async () => {
       const use = await given();
+      await sessions.take(use, NOW);
+      for (const permission of ["post", "talk_to_agents", "dm_agents"]) {
+        // oxlint-disable no-await-in-loop -- one permission after the other
+        const { rowCount } = await sql.query(
+          "UPDATE member_permissions SET permissions = array_remove(permissions, $1)",
+          [permission]
+        );
+        expect(rowCount).toBe(1);
+        await expect(refusal(sessions.watch(use, NOW))).resolves.toBe(GONE);
+        await sql.query(
+          "UPDATE member_permissions SET permissions = array_append(permissions, $1)",
+          [permission]
+        );
+        await expect(refusal(sessions.watch(use, NOW))).resolves.toBe("ok");
+        // oxlint-enable no-await-in-loop
+      }
+    });
+
+    it("stops with the agents, and the person still has theirs", async () => {
+      const [use, other] = [await given(), await given()];
       const { turn } = await sessions.begin(use, NOW);
-      await pause(NOW);
-      const PAUSED = L("core.agentPause.paused");
       const step = { ...use, by: "agent", turn } as const;
+      const theirs = await sessions.take(other, NOW);
+      await pause(true);
+      const PAUSED = L("core.agentPause.paused");
       await expect(refusal(sessions.inTurn(step, NOW))).resolves.toBe(PAUSED);
       await expect(refusal(sessions.begin(use, NOW))).resolves.toBe(PAUSED);
-      await expect(sessions.take(use, NOW)).resolves.toMatchObject({
-        hands: "person",
+      await expect(ends(use, NOW)).resolves.toBeTruthy();
+      await expect(sessions.watch(other, NOW)).resolves.toStrictEqual(theirs);
+      const back = { ...other, turn: theirs.turn };
+      await expect(sessions.handBack(back, NOW)).resolves.toMatchObject({
+        hands: "free",
       });
-      await pause(null);
+      await pause(false);
+      await expect(refusal(sessions.inTurn(step, NOW))).resolves.toBe(CHANGED);
+    });
+
+    const REGAINED: [string, (use: BrowserUse) => Promise<unknown>][] = [
+      [
+        "suspended and let back in",
+        async ({ personId }) => {
+          await administration.suspendPerson(OWNER, personId, NOW);
+          await sql.query(
+            "UPDATE people SET suspended_at = NULL WHERE id = $1",
+            [personId]
+          );
+        },
+      ],
+      [
+        "taken off the list and put back",
+        async (use) => {
+          await resave(use, { people: [] });
+          await resave(use, { people: [use.personId] });
+        },
+      ],
+    ];
+
+    it.each(REGAINED)("isn't still had by someone %s", async (_, regain) => {
+      const use = await given();
+      const { turn } = await sessions.take(use, NOW);
+      await regain(use);
+      const key = { ...use, by: "person", turn } as const;
+      await expect(refusal(sessions.inTurn(key, NOW))).resolves.toBe(CHANGED);
+      await expect(ends(use, NOW)).resolves.toBeTruthy();
+    });
+
+    it("doesn't keep who had it once they are removed", async () => {
+      const use = await given();
+      await sessions.take(use, NOW);
+      await administration.removePerson(OWNER, use.personId, NOW);
+      const { rows } = await sql.query(
+        "SELECT held_by, person_id FROM browser_sessions WHERE id = $1",
+        [use.id]
+      );
+      expect(rows).toStrictEqual([{ held_by: null, person_id: null }]);
+    });
+
+    it("lasts from step to step", async () => {
+      const use = await given();
+      const { turn } = await sessions.begin(use, NOW);
+      const step = { ...use, by: "agent", turn } as const;
+      const early = NOW + AGENT_MS / 4;
+      await expect(sessions.inTurn(step, early)).resolves.toMatchObject({
+        turn,
+      });
+      const late = early + AGENT_MS - 1;
+      await expect(sessions.inTurn(step, late)).resolves.toMatchObject({
+        turn,
+      });
+    });
+
+    it("a step under way doesn't make the next one's turn last", async () => {
+      const use = await given();
+      const { turn } = await sessions.begin(use, NOW);
+      const other = await sql.connect();
+      try {
+        await other.query("BEGIN");
+        await other.query(
+          "UPDATE browser_sessions SET held_by = 'person', turn = turn + 1, until = $2 WHERE id = $1",
+          [use.id, NOW + PERSON_MS]
+        );
+        const step = { ...use, by: "agent", turn } as const;
+        const going = refusal(sessions.inTurn(step, NOW + 60_000));
+        await waiting(1);
+        await other.query("COMMIT");
+        await going;
+      } finally {
+        other.release();
+      }
+      const { rows } = await sql.query<{ until: string }>(
+        "SELECT until FROM browser_sessions WHERE id = $1",
+        [use.id]
+      );
+      expect(Number(rows[0]?.until)).toBe(NOW + PERSON_MS);
+    });
+
+    it("waits for a change of who may do what, and goes by it", async () => {
+      const [use, held] = [await given(), await given()];
+      await sessions.begin(held, NOW);
+      const asked = await transaction(pool, async (c) => {
+        await lockAdministration(c);
+        await setPaused(c, true, NOW);
+        const answers = [refusal(sessions.begin(use, NOW)), ends(held, NOW)];
+        await waiting(2);
+        return { answers };
+      });
+      const [begun, ended] = await Promise.all(asked.answers);
+      expect(begun).toBe(L("core.agentPause.paused"));
+      expect(ended).toBeTruthy();
+      await pause(false);
+    });
+
+    it("ends only the browser of a turn that passed", async () => {
+      const use = await given();
+      await sessions.begin(use, NOW);
+      const [ended] = await sessions.sweep([use.id], NOW + AGENT_MS);
+      const next = await sessions.begin(use, NOW + AGENT_MS);
+      expect(ended?.turn).toBeGreaterThanOrEqual(1);
+      expect(next.turn).toBeGreaterThan(ended?.turn ?? Infinity);
+      await expect(
+        sessions.sweep(["session-nobody"], NOW)
+      ).resolves.toStrictEqual([
+        { id: "session-nobody", turn: Number.MAX_SAFE_INTEGER },
+      ]);
     });
 
     it("with other sites, ends the browser opened with the old ones", async () => {
       const use = await given();
       await sessions.begin(use, NOW);
-      const change = async (more: Record<string, unknown>): Promise<void> => {
-        const all = await setups.all(OWNER);
-        const was = all.find((one) => one.id === use.id);
-        await setups.save(OWNER, { ...was, ...more }, NOW);
-      };
-      await change({ name: "Another name" });
-      await expect(sessions.sweep([use.id], NOW)).resolves.toStrictEqual([]);
-      await change({ sites: ["another.example"] });
+      await resave(use, { name: "Another name" });
+      await expect(ends(use, NOW)).resolves.toBeFalsy();
+      await resave(use, { sites: ["another.example"] });
       await expect(refusal(sessions.watch(use, NOW))).resolves.toBe(CHANGED);
-      await expect(sessions.sweep([use.id], NOW)).resolves.toStrictEqual([
-        use.id,
-      ]);
+      await expect(ends(use, NOW)).resolves.toBeTruthy();
       await expect(sessions.begin(use, NOW)).resolves.toMatchObject({
         sites: ["another.example"],
       });
+    });
+
+    it("tells the history who let themselves use it", async () => {
+      const { id, personId } = await given();
+      const use = { id, personId };
+      await resave(use, {});
+      await resave(use, { people: [personId, OWNER] });
+      await resave(use, { people: [OWNER] });
+      await resave(use, { people: [] });
+      const { rows } = await sql.query<{ detail: string }>(
+        "SELECT detail FROM activity WHERE target = $1 AND kind = 'browser.access' ORDER BY detail",
+        [id]
+      );
+      const selves = rows.map(({ detail }) => {
+        const said: unknown = JSON.parse(detail);
+        return typeof said === "object" && said !== null && "self" in said
+          ? said.self
+          : "others";
+      });
+      expect(selves.map(String).toSorted()).toStrictEqual([
+        "in",
+        "others",
+        "out",
+      ]);
+    });
+
+    it("is one of up to ten of its agent", async () => {
+      const agentId = await newAgent();
+      const made = await Promise.all(
+        Array.from(
+          { length: BROWSER_LIMITS.sessions + 2 },
+          async () => await refusal(setUp(agentId, []))
+        )
+      );
+      expect(made.filter((words) => words === "ok")).toHaveLength(
+        BROWSER_LIMITS.sessions
+      );
+    });
+
+    it("finds nothing by an id no one could have", async () => {
+      const { agentId, personId } = await given();
+      const id = "a\0b";
+      await expect(refusal(sessions.take({ id, personId }, NOW))).resolves.toBe(
+        GONE
+      );
+      await expect(sessions.usable(personId, id, NOW)).resolves.toStrictEqual(
+        []
+      );
+      await expect(refusal(setups.remove(OWNER, id, NOW))).resolves.toBe(GONE);
+      await expect(
+        refusal(setUp(agentId, [], { agentId: id }))
+      ).resolves.not.toContain("encoding");
     });
 
     it("goes with its agent, and a list loses who left", async () => {
@@ -497,6 +699,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sessions.take(use, NOW);
       await reconcile(sql, revocationsOf(alpha), NOW);
       await expect(refusal(sessions.take(use, NOW))).resolves.toBe(GONE);
+      const { rows } = await sql.query(
+        "SELECT id FROM browser_sessions WHERE held_by IS NOT NULL"
+      );
+      expect(rows).toStrictEqual([]);
       const all = await setups.all(OWNER);
       expect(all.length).toBeGreaterThan(0);
       expect(all.flatMap((one) => [...one.people, ...one.teams])).toStrictEqual(

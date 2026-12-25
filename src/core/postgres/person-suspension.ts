@@ -3,6 +3,7 @@
 // keys: reactivating never brings back anything stopped here.
 import { and, eq, inArray } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
+import { freeHolds } from './browser-holds'
 import { deviceIdFromHash } from './devices'
 import { drizzleOn } from './drizzle'
 import { forgetBrowsers } from './known-browsers'
@@ -44,5 +45,6 @@ export async function stopEverythingOf(c: PoolClient, id: string, now: number): 
     .where(and(eq(agentQuestions.requestedBy, id), eq(agentQuestions.status, 'open')))
   await db.delete(emailCodes).where(eq(emailCodes.personId, id))
   await forgetBrowsers(c, id)
+  await freeHolds(c, { personId: id })
   return { devices: keys.map(deviceIdFromHash), replies, routines: paused.length > 0 }
 }

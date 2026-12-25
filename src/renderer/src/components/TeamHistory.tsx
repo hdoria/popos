@@ -62,10 +62,13 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
 }
 
 // As a service's: both names are kept with the entry.
-function browserChange(kind: `browser.${string}`, { agent, name }: { agent: string; name: string }): string {
+function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent: string; name: string; self: string }): string {
   switch (kind) {
     case 'browser.created': {
       return L('ui.teamHistory.createdBrowser', { agent, name })
+    }
+    case 'browser.access': {
+      return L('ui.teamHistory.browserAccess', { agent, name, self })
     }
     case 'browser.removed': {
       return L('ui.teamHistory.removedBrowser', { agent, name })
@@ -249,10 +252,11 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     }
     case 'browser.created':
     case 'browser.changed':
+    case 'browser.access':
     case 'browser.removed':
     case 'browser.taken': {
       const agent = text('agent')
-      return name === undefined || agent === undefined ? L('ui.teamHistory.updated') : browserChange(e.kind, { agent, name })
+      return name === undefined || agent === undefined ? L('ui.teamHistory.updated') : browserChange(e.kind, { agent, name, self: text('self') ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')

@@ -45,6 +45,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'destination.refused': ['destination', 'name', 'agent'],
   'browser.created': ['name', 'agent'],
   'browser.changed': ['name', 'agent'],
+  'browser.access': ['name', 'agent', 'self'],
   'browser.removed': ['name', 'agent'],
   'browser.taken': ['name', 'agent'],
   'company.connected': ['issuer']

@@ -208,6 +208,7 @@ export const AUDIT_KINDS = [
   'destination.refused',
   'browser.created',
   'browser.changed',
+  'browser.access',
   'browser.removed',
   'browser.taken',
   'company.connected',

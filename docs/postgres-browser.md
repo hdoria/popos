@@ -10,16 +10,20 @@ O dono e os administradores criam, mudam e removem sessões. Cada uma tem:
 
 - **um agente**, que não muda depois;
 - **um nome**, único entre as sessões daquele agente;
-- **de 1 a 20 sites**, onde o agente pode entrar e enviar. `example.com` vale também para `conta.example.com`. Endereço IP, porta e nome sem ponto são recusados;
+- **de 1 a 20 sites**, onde o agente pode entrar e enviar. `example.com` vale também para `conta.example.com`. Endereço IP, porta, nome sem ponto e terminações de muitos donos, como `com.br`, são recusados;
 - **quem pode usar**: pessoas, equipes ou os dois.
 
 Um agente tem até 10 sessões. Os logins de uma não aparecem em outra.
 
-Mudar os sites tira a sessão de quem a estiver usando, porque o navegador aberto segue a lista antiga. Remover a sessão apaga também os logins, que ficam com o executor e nunca no banco.
+Mudar os sites tira a sessão de quem a estiver usando e aumenta o turno, porque o navegador aberto segue a lista antiga.
+
+Os logins ficam com o executor, nunca no banco. Remover a sessão ainda não os apaga: isso entra com a ligação da caixa, antes de existir algum login guardado.
 
 ## Usar
 
-Só usa quem está na lista ou numa equipe da lista. **Ser dono ou administrador não basta**: quem quiser usar põe o próprio nome, e o histórico da equipe registra a mudança.
+Só usa quem está na lista ou numa equipe da lista. **Ser dono ou administrador não basta**: quem quiser usar põe o próprio nome, e o histórico da equipe mostra que foi a própria pessoa.
+
+**Quem cuida de uma equipe da lista também decide quem usa**, porque põe pessoas nela. Para um navegador com login delicado, liste pessoas, não equipes.
 
 A pessoa também precisa poder chamar o agente na conversa direta com ele. Quem não pode usar recebe a mesma resposta de quando a sessão não existe.
 
@@ -42,15 +46,15 @@ O tempo de cada um acaba sozinho:
 
 O servidor confere tudo de novo antes de cada passo do agente, cada tecla da pessoa e cada imagem. Para na mesma hora quem sai da lista ou da equipe, é suspenso ou removido, deixa de ver o agente ou perde a permissão de chamá-lo. Também para tudo quando o agente é arquivado ou a sessão é removida.
 
-A pausa dos agentes impede o agente de começar e de continuar. Quem assumiu segue com o navegador.
+A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele fica com ninguém.
 
-`sweep` diz ao servidor quais navegadores abertos não são mais de ninguém, para fechá-los. Ao ligar, o servidor começa sem nenhum em uso.
+`sweep` libera o que passou do tempo e diz quais navegadores abertos não são mais de ninguém, cada um com o turno conferido. Quem chama fecha só o navegador que ainda está naquele turno ou antes dele. `start` libera todos e serve para quando o servidor liga. Nenhum dos dois é chamado ainda.
 
 Uma [cópia restaurada](postgres-restore.md#agents-browsers) traz as sessões sem ninguém na lista.
 
 ## O histórico da equipe
 
-Registra quem criou, mudou, removeu e assumiu, com o nome da sessão e do agente. Nunca os sites, o que foi visitado ou o que foi digitado.
+Registra quem criou, mudou, removeu e assumiu, e quem mudou a lista de quem usa, com o nome da sessão e do agente. Nunca os sites, o que foi visitado ou o que foi digitado.
 
 ## As peças
 
@@ -58,4 +62,5 @@ Registra quem criou, mudou, removeu e assumiu, com o nome da sessão e do agente
 - `src/core/browser-control.ts`: quem está com o navegador e o turno. Não conhece o banco.
 - `src/core/postgres/browser-setups.ts`: preparar.
 - `src/core/postgres/browser-sessions.ts`: usar, assumir, devolver e conferir.
+- `src/core/postgres/browser-holds.ts`: tirar o navegador de quem o tem na pausa, na suspensão e na remoção da pessoa.
 - `src/runner/browser/`: o navegador em si, que não sabe quem é a pessoa.

@@ -3,8 +3,9 @@ import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { AdministrationRefusal } from '../../shared/administration'
 import { L } from '../../shared/lang'
+import { freeHolds } from './browser-holds'
 import { forgetCompanyAccount } from './company-accounts'
-import { drizzleOn, type Tx } from './drizzle'
+import { drizzleOn } from './drizzle'
 import { forgetEmailOf } from './person-emails'
 import {
   agentMemories, agentReplies, aiUsage, browserSessionPeople, conversations, documentEvents, documentFolderAccess, documentFolders, documents, documentVersions,
@@ -13,10 +14,11 @@ import {
 
 const ownDms = (id: string) => and(eq(conversations.owner, id), eq(conversations.kind, 'dm'))
 
-async function clearPersonalItems(db: Tx, id: string): Promise<void> {
+async function clearPersonalItems(c: PoolClient, id: string): Promise<void> {
+  const db = drizzleOn(c)
   await db.delete(personalMemories).where(eq(personalMemories.owner, id))
   await db.delete(tasks).where(eq(tasks.owner, id))
-  // One they have open ends as any that is lost (PostgresBrowserSessions.sweep).
+  await freeHolds(c, { personId: id })
   await db.delete(browserSessionPeople).where(eq(browserSessionPeople.personId, id))
 }
 
@@ -30,7 +32,7 @@ export async function clearPrivateContext(c: PoolClient, id: string): Promise<vo
   const dms = db.select({ id: conversations.id }).from(conversations).where(ownDms(id))
   await db.delete(agentMemories).where(inArray(agentMemories.conversationId, dms))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.tool, 'remember'), inArray(toolApprovals.conversationId, dms)))
-  await clearPersonalItems(db, id)
+  await clearPersonalItems(c, id)
   // The keys stay until the purge, so these browsers read that they were signed out. Where they were told of messages
   // goes now.
   await db.delete(pushDevices).where(inArray(pushDevices.keyHash, db.select({ hash: personKeys.hash }).from(personKeys).where(eq(personKeys.personId, id))))
@@ -53,7 +55,7 @@ export async function purgeRemoved(c: PoolClient, id: string, now: number): Prom
   await forgetEmailOf(c, id)
   await forgetCompanyAccount(c, id)
   await db.delete(emailOutbox).where(eq(emailOutbox.personId, id))
-  await clearPersonalItems(db, id)
+  await clearPersonalItems(c, id)
   // What the installation spent stays, without whom it was for.
   await db.update(aiUsage).set({ personId: null }).where(eq(aiUsage.personId, id))
   // So do the cards of a team's board, without who was on them or wrote them.

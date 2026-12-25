@@ -5,7 +5,7 @@ import { eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { lockAdministration, PostgresAdministration } from './administration'
 import { retireAgent } from './agent-deletion'
-import { freeAll } from './browser-sessions'
+import { freeHolds } from './browser-holds'
 import { ensureKeeper } from './channel-keeper'
 import { eraseConversation } from './conversation-removal'
 import { drizzleOn } from './drizzle'
@@ -100,7 +100,7 @@ export async function reconcile(admin: Pool, log: RevocationLog, now: number): P
     // them is given again.
     await db.delete(browserSessionPeople)
     await db.delete(browserSessionTeams)
-    await freeAll(c)
+    await freeHolds(c)
     // A phone may have been unlinked since the copy. Its grants, contacts, messages and events cascade.
     await db.delete(whatsappNumbers)
     // The recipe or its assignments may have been withdrawn after the copy.

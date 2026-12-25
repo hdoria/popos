@@ -6877,6 +6877,7 @@
   "ui.teamHistory.removedService": "{name} bağlayıcısını kaldırdı",
   "ui.teamHistory.serviceAccess": "{level, select, read {{agent} ajanına {name} için okuma erişimi verdi} write {{agent} ajanına {name} için okuma ve yazma erişimi verdi} other {{agent} ajanının {name} erişimini kaldırdı}}",
   "ui.teamHistory.createdBrowser": "{agent} ajanına “{name}” tarayıcısını verdi",
+  "ui.teamHistory.browserAccess": "{self, select, in {{agent} ajanının “{name}” tarayıcısını kendi kullanımına açtı} out {{agent} ajanının “{name}” tarayıcısını kendi kullanımına kapattı} other {{agent} ajanının “{name}” tarayıcısını kimin kullanabileceğini değiştirdi}}",
   "ui.teamHistory.changedBrowser": "{agent} ajanının “{name}” tarayıcısını değiştirdi",
   "ui.teamHistory.removedBrowser": "{agent} ajanının “{name}” tarayıcısını kaldırdı",
   "ui.teamHistory.tookBrowser": "{agent} ajanının “{name}” tarayıcısını devraldı",

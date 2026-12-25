@@ -87,12 +87,15 @@ describe("who has an agent's browser", () => {
     expect(handBack(agent, { personId: "ana", turn: 5 }, NOW)).toBe("turn");
   });
 
-  it("is written to last longer only past half of its time", () => {
-    const hold = { by: "person", personId: "ana", until: NOW + PERSON_MS };
-    const at = (now: number) => keptUntil({ ...hold, by: "person" }, now);
-    expect(at(NOW + 1000)).toBeUndefined();
-    const later = NOW + PERSON_MS / 2 + 1;
-    expect(at(later)).toBe(later + PERSON_MS);
+  it("lasts its whole time from the last use, written now and then", () => {
+    const hold = {
+      by: "person",
+      personId: "ana",
+      until: NOW + PERSON_MS,
+    } as const;
+    expect(keptUntil(hold, NOW + 1000)).toBeUndefined();
+    const later = NOW + 6000;
+    expect(keptUntil(hold, later)).toBe(later + PERSON_MS);
   });
 });
 
@@ -123,6 +126,8 @@ describe("a site an agent may visit", () => {
     "example%2ecom",
     "ftp://example.com",
     "-a.example.com",
+    "com.br",
+    "co.uk",
     `${"a".repeat(64)}.com`,
   ])("refuses %j", (typed) => {
     expect(siteOf(typed)).toBeUndefined();

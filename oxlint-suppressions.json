@@ -10584,9 +10584,6 @@
   "src/core/postgres/person-purge.ts": {
     "curly": {
       "count": 1
-    },
-    "import/consistent-type-specifier-style": {
-      "count": 1
     }
   },
   "src/core/postgres/refusal.ts": {

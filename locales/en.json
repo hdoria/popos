@@ -8782,6 +8782,7 @@
   "ui.teamHistory.removedService": "removed the connector {name}",
   "ui.teamHistory.serviceAccess": "{level, select, read {let {agent} read in {name}} write {let {agent} read and write in {name}} other {took {agent}'s access to {name}}}",
   "ui.teamHistory.createdBrowser": "gave {agent} the browser “{name}”",
+  "ui.teamHistory.browserAccess": "{self, select, in {let themselves use {agent}'s browser “{name}”} out {stopped letting themselves use {agent}'s browser “{name}”} other {changed who may use {agent}'s browser “{name}”}}",
   "ui.teamHistory.changedBrowser": "changed {agent}'s browser “{name}”",
   "ui.teamHistory.removedBrowser": "removed {agent}'s browser “{name}”",
   "ui.teamHistory.tookBrowser": "took over {agent}'s browser “{name}”",

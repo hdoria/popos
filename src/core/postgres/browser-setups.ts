@@ -14,7 +14,13 @@ import { cleanName } from "../people-rules";
 import { isAdmin } from "../policy-people";
 import { actorOf, lockAdministration, refuse } from "./administration";
 import { activeAgent } from "./agents";
-import { controlOf, mayUse, noteBrowser, putControl } from "./browser-sessions";
+import {
+  controlOf,
+  listedFor,
+  mayUse,
+  noteBrowser,
+  putControl,
+} from "./browser-sessions";
 import type { BrowserRow } from "./browser-sessions";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
@@ -83,7 +89,7 @@ function nameIn(v: unknown): string {
 
 async function rowOf(db: Tx, id: unknown): Promise<BrowserRow> {
   const [row] =
-    typeof id === "string"
+    typeof id === "string" && !id.includes("\0")
       ? await db
           .select()
           .from(browserSessions)
@@ -153,6 +159,9 @@ async function list(db: Tx, sessionId: string, setup: Kept): Promise<void> {
   }
 }
 
+const same = (some: readonly string[], others: readonly string[]): boolean =>
+  some.length === others.length && some.every((one) => others.includes(one));
+
 // A browser open now goes by the sites it was opened with, and whoever has it
 // may be out of the new list.
 async function takeBack(
@@ -160,15 +169,37 @@ async function takeBack(
   was: BrowserRow,
   sites: string[]
 ): Promise<void> {
-  const same =
-    sites.length === was.sites.length &&
-    sites.every((site) => was.sites.includes(site));
-  if (
-    was.personId !== null &&
-    !(same && (await mayUse(c, was, was.personId)))
-  ) {
+  const stays =
+    same(sites, was.sites) &&
+    (was.personId === null || (await mayUse(c, was, was.personId)));
+  if (!stays) {
     await putControl(drizzleOn(c), was.id, freed(controlOf(was)));
   }
+}
+
+// Whether someone is on its list now, themselves or by a team.
+const lists = async (
+  db: Tx,
+  sessionId: string,
+  personId: string
+): Promise<boolean> => {
+  const theirs = await listedFor(db, personId);
+  return theirs.has(sessionId);
+};
+
+async function listOf(db: Tx, sessionId: string): Promise<string[]> {
+  const persons = await db
+    .select({ id: browserSessionPeople.personId })
+    .from(browserSessionPeople)
+    .where(eq(browserSessionPeople.sessionId, sessionId));
+  const groups = await db
+    .select({ id: browserSessionTeams.teamId })
+    .from(browserSessionTeams)
+    .where(eq(browserSessionTeams.sessionId, sessionId));
+  return [
+    ...persons.map(({ id }) => `person ${id}`),
+    ...groups.map(({ id }) => `team ${id}`),
+  ];
 }
 
 export class PostgresBrowserSetups {
@@ -220,7 +251,8 @@ export class PostgresBrowserSetups {
     return await this.#change(actorId, async (c, db) => {
       const was =
         asked.id === undefined ? undefined : await rowOf(db, asked.id);
-      const agent = was ? undefined : await activeAgent(c, asked.agentId);
+      const [wanted] = was ? [] : idsIn([asked.agentId]);
+      const agent = await activeAgent(c, wanted);
       const agentId =
         was?.agentId ??
         agent?.id ??
@@ -236,16 +268,29 @@ export class PostgresBrowserSetups {
           set: { name, sites, updatedAt: now },
           target: browserSessions.id,
         });
+      const before = await listOf(db, id);
+      const inBefore = await lists(db, id, actorId);
       await list(db, id, setup);
-      if (was !== undefined) {
+      const by = { actor: actorId, at: now };
+      const row = { agentId, id, name };
+      if (was === undefined) {
+        await noteBrowser(c, "browser.created", row, by);
+      } else {
         await takeBack(c, was, sites);
+        if (was.name !== name || !same(sites, was.sites)) {
+          await noteBrowser(c, "browser.changed", row, by);
+        }
       }
-      await noteBrowser(
-        c,
-        was === undefined ? "browser.created" : "browser.changed",
-        { agentId, id, name },
-        { actor: actorId, at: now }
-      );
+      // Made with a list, it says so already, but not that its maker is on it.
+      const inNow = await lists(db, id, actorId);
+      if (inNow !== inBefore) {
+        await noteBrowser(c, "browser.access", row, {
+          ...by,
+          self: inNow ? "in" : "out",
+        });
+      } else if (was !== undefined && !same(before, await listOf(db, id))) {
+        await noteBrowser(c, "browser.access", row, by);
+      }
       return { id };
     });
   }
