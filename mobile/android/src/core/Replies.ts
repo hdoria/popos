@@ -28,6 +28,9 @@ export class AgentReply {
     readonly leadOut: boolean,
     private readonly truncated: boolean,
     private readonly unavailable: boolean,
+    /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
+    readonly now: string,
+    readonly rest: string,
   ) {}
 
   get choosing(): boolean {
@@ -48,6 +51,7 @@ export class AgentReply {
 
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
+    const { step, draft, ...rest } = c.o
     return new AgentReply(
       c.need('id', Decodable.string),
       c.str('agentId', ''),
@@ -61,6 +65,8 @@ export class AgentReply {
       c.bool('leadOut', false),
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
+      JSON.stringify([step, draft]),
+      JSON.stringify(rest),
     )
   }
 
@@ -75,12 +81,15 @@ export class ReplyBook {
   private opened = 0
   /** When what's here of each conversation was said or asked for. */
   private readonly told = new Map<string, number>()
+  /** The last news of each conversation. */
+  private readonly news = new Map<string, readonly AgentReply[]>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess): void {
     this.access = access
     this.lists.clear()
     this.told.clear()
+    this.news.clear()
     this.opened = ++this.clock
   }
 
@@ -96,14 +105,20 @@ export class ReplyBook {
     return this.access.available
   }
 
-  heard(conversationId: string, list: readonly AgentReply[]): void {
+  /** News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved). */
+  heard(conversationId: string, list: readonly AgentReply[]): boolean {
+    const last = this.news.get(conversationId)
     this.told.set(conversationId, ++this.clock)
     this.lists.set(conversationId, list)
+    this.news.set(conversationId, list)
+    if (last === undefined || last.length !== list.length) return true
+    return last.some((r, i) => r.rest !== list[i]?.rest) || last.every((r, i) => r.now === list[i]?.now)
   }
 
   forget(conversationId: string): void {
     this.told.set(conversationId, ++this.clock)
     this.lists.delete(conversationId)
+    this.news.delete(conversationId)
   }
 
   /** Taken when a read goes out; `read` gives it back with the answer. */

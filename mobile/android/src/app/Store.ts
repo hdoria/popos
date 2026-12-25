@@ -44,6 +44,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, ReplyBook } from '../core/Replies'
+import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
@@ -552,6 +553,7 @@ export class Store {
       this.s.former = snap.former
       this.s.you = snap.you
       this.s.needsName = snap.needsName
+      this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
       this.s.org = snap.org
@@ -633,9 +635,19 @@ export class Store {
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         break
-      case 'inbox': this.inbox = e.inbox; break
+      case 'inbox':
+        if (e.inbox === null) void this.readInbox()
+        else {
+          this.inboxReads.told()
+          this.inbox = e.inbox
+        }
+        break
       case 'asks': this.asks = e.asks; break
-      case 'agentReplies': this.replyBook.heard(e.conversationId, e.replies); this.changed(); break
+      case 'agentReplies':
+        // A question asked, answered or closed says so only here: the server sends no inbox with it.
+        if (this.replyBook.heard(e.conversationId, e.replies)) void this.readInbox()
+        this.changed()
+        break
       case 'agentAccess':
         this.replyBook.available(e.available)
         this.changed()
@@ -880,6 +892,21 @@ export class Store {
 
   private loadOpenReplies(): void {
     for (const id of new Set(this._onScreen)) void this.loadReplies(id)
+  }
+
+  private readonly inboxReads = new Reread()
+
+  /** The inbox again, when the server only says it changed. */
+  private async readInbox(): Promise<void> {
+    if (this.phase !== 'live' || this.inbox === null || !this.serves('inbox') || !this.inboxReads.ask()) return
+    let read: Inbox | null = null
+    try {
+      read = await this.link.call('inbox', Inbox)
+    } catch { /* What's here stays: the next news, or the next snapshot, brings it. */ }
+    const { keep, again } = this.inboxReads.ended()
+    if (this.closed || this.phase !== 'live') return
+    if (read !== null && keep) this.inbox = read
+    if (again) void this.readInbox()
   }
 
   async stopReply(reply: AgentReply): Promise<void> {

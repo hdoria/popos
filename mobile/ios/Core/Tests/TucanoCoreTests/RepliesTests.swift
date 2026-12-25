@@ -113,6 +113,22 @@ struct RepliesTests {
         #expect(b.going("c", thread: nil).isEmpty)
     }
 
+    @Test("news says whether more moved than what each one reads or writes now")
+    func steps() throws {
+        var b = ReplyBook()
+        let step = #""step":{"kind":"wiki"}"#
+        let first = b.heard("c", [try reply("r1", "running")])
+        let reads = b.heard("c", [try reply("r1", "running", step)])
+        let writes = b.heard("c", [try reply("r1", "running", step + #","draft":"So""#)])
+        #expect(first && !reads && !writes)
+        // The same again: what changed isn't in the replies.
+        let same = b.heard("c", [try reply("r1", "running", step + #","draft":"So""#)])
+        let asks = b.heard("c", [try reply("r1", "done", #""question":{"state":"open"}"#)])
+        let closed = b.heard("c", [try reply("r1", "done", #""question":{"state":"closed"}"#)])
+        let other = b.heard("d", [try reply("r1", "running", step)])
+        #expect(same && asks && closed && other)
+    }
+
     @Test("of two reads on their way, the one that went out last stands")
     func overlappingReads() throws {
         var b = book()
@@ -150,6 +166,9 @@ struct RepliesTests {
         if case .event(.agentReplies(let c, let list))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_replies","conversationId":"c","replies":[{"id":"r","agentId":"a","conversationId":"c","requestId":"m","status":"running","threadId":"t","createdAt":2}]}}"#) {
             #expect(c == "c" && list.first?.id == "r" && list.first?.requestId == "m" && list.first?.threadId == "t" && list.first?.status == "running")
         } else { Issue.record("agent_replies") }
+        if case .event(.inbox(let inbox))? = Incoming.parse(event: "message", data: #"{"event":{"type":"inbox"}}"#) {
+            #expect(inbox == nil)
+        } else { Issue.record("inbox") }
         if case .event(.agentAccess(let available))? = Incoming.parse(event: "message", data: #"{"event":{"type":"agent_access","access":{"service":"unavailable","manage":false}}}"#) {
             #expect(!available)
         } else { Issue.record("agent_access") }

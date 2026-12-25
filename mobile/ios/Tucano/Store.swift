@@ -77,6 +77,7 @@ final class Store {
     var needsName = false // the owner hasn't said their name yet
     // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
     private var replyBook = ReplyBook()
+    @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: a reply streaming in word by word changes its
@@ -305,6 +306,7 @@ final class Store {
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
             org = snap.org
@@ -373,9 +375,14 @@ final class Store {
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
-        case .inbox(let i): inbox = i
+        case .inbox(let i?):
+            inboxReads.told()
+            inbox = i
+        case .inbox(nil): Task { await readInbox() }
         case .asks(let list): asks = list
-        case .agentReplies(let id, let list): replyBook.heard(id, list)
+        case .agentReplies(let id, let list):
+            // A question asked, answered or closed says so only here: the server sends no inbox with it.
+            if replyBook.heard(id, list) { Task { await readInbox() } }
         case .agentAccess(let available):
             replyBook.access.available = available
             loadOpenReplies()
@@ -614,6 +621,17 @@ final class Store {
 
     private func loadOpenReplies() {
         for id in Set(onScreen) { Task { await loadReplies(id) } }
+    }
+
+    /// The inbox again, when the server only says it changed.
+    private func readInbox() async {
+        guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
+        // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
+        let read = try? await link.call("inbox", as: Inbox.self)
+        let (keep, again) = inboxReads.ended()
+        guard !stopped, phase == .live else { return }
+        if let read, keep { inbox = read }
+        if again { await readInbox() }
     }
 
     func stop(_ reply: AgentReply) async {

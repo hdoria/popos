@@ -30,6 +30,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
     var truncated: Bool
     var unavailable: Bool
+    var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
+    var rest: [String: JSON]
 
     enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
@@ -46,6 +48,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         leadOut = c.value(.leadOut, false)
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
+        rest = try d.singleValueContainer().decode([String: JSON].self)
+        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft")]
     }
 
     public var choosing: Bool { picked == "choosing" }
@@ -67,6 +71,7 @@ public struct ReplyBook: Sendable {
     private var clock = 0
     private var opened = 0
     private var told: [String: Int] = [:] // when what's here of each conversation was said or asked for
+    private var news: [String: [AgentReply]] = [:] // the last news of each conversation
     public init() {}
 
     /// A new snapshot: what was here is from before it.
@@ -74,20 +79,27 @@ public struct ReplyBook: Sendable {
         self.access = access
         lists = [:]
         told = [:]
+        news = [:]
         clock += 1
         opened = clock
     }
 
-    public mutating func heard(_ conversationId: String, _ list: [AgentReply]) {
+    /// News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved).
+    @discardableResult
+    public mutating func heard(_ conversationId: String, _ list: [AgentReply]) -> Bool {
+        let last = news[conversationId]
         clock += 1
         told[conversationId] = clock
         lists[conversationId] = list
+        news[conversationId] = list
+        return last?.map(\.rest) != list.map(\.rest) || last?.map(\.now) == list.map(\.now)
     }
 
     public mutating func forget(_ conversationId: String) {
         clock += 1
         told[conversationId] = clock
         lists[conversationId] = nil
+        news[conversationId] = nil
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.

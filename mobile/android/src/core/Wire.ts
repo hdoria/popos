@@ -158,7 +158,8 @@ export type Event =
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
   /** What waits on this person changed. */
-  | { readonly kind: 'inbox'; readonly inbox: InboxModel }
+  /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
+  | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
   | { readonly kind: 'asks'; readonly asks: Ask[] }
   /** The replies this person asked for in a conversation, all of them again. */
@@ -255,7 +256,7 @@ export const Event = {
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'inbox':
-        return { kind: 'inbox', inbox: field('inbox', InboxModel) ?? new InboxModel() }
+        return { kind: 'inbox', inbox: field('inbox', InboxModel) }
       case 'delegations':
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
       case 'agent_replies': {

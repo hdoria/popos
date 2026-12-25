@@ -101,6 +101,19 @@ describe('RepliesTests', () => {
     expect(b.read('c', old, [reply('r4', 'running')])).toBe(false)
   })
 
+  test('news says whether more moved than what each one reads or writes now', () => {
+    const b = new ReplyBook()
+    const step = { kind: 'wiki' }
+    expect(b.heard('c', [reply('r1', 'running')])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'running', { step })])).toBe(false)
+    expect(b.heard('c', [reply('r1', 'running', { step, draft: 'So' })])).toBe(false)
+    // The same again: what changed isn't in the replies.
+    expect(b.heard('c', [reply('r1', 'running', { step, draft: 'So' })])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'done', { question: { state: 'open' } })])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'done', { question: { state: 'closed' } })])).toBe(true)
+    expect(b.heard('d', [reply('r1', 'running', { step })])).toBe(true)
+  })
+
   test('of two reads on their way, the one that went out last stands', () => {
     const b = book()
     const [first, second] = [b.reading(), b.reading()]
@@ -135,6 +148,7 @@ describe('RepliesTests', () => {
     if (news?.kind !== 'agentReplies') throw new Error('agent_replies')
     expect(news.conversationId).toBe('c')
     expect(news.replies[0]).toMatchObject({ id: 'r', agentId: 'a', requestId: 'm', threadId: 't', status: 'running' })
+    expect(event({ type: 'inbox' })).toEqual({ kind: 'inbox', inbox: null })
     expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', available: false })
     expect(event({ type: 'agents_paused', paused: true })).toEqual({ kind: 'agentsPaused', paused: true })
   })
