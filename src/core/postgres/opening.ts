@@ -29,9 +29,11 @@ import { L } from '../../shared/lang'
 import { restricted, seesAgent, seesChannel } from '../../shared/access'
 import { visibleAgents } from './agent-rows'
 import type { AgentServiceState, BoardReplyProgress } from '../../shared/agents'
+import type { Call } from '../../shared/calls'
 import type { Agent, ChannelPerson, Conversation, Memory, Message, Person, PersonAccess, Role } from '../../shared/types'
 import { dmOwner, peopleFor } from '../people-rules'
 import { permissionsIn } from './administration'
+import { openCalls } from './call-store'
 import { formerNames } from './former-names'
 import { memoriesOf } from './memories'
 import { withAttachments } from './attachment-store'
@@ -59,6 +61,8 @@ export interface Opening {
   managesAgents: boolean
   pendingDms: string[]
   boardReplies: BoardReplyProgress[]
+  // The calls in progress in the conversations above.
+  calls?: Call[]
   // Whether agents can answer on this server, when the chat has agents (src/core/postgres/agent-replies.ts).
   agentService?: AgentServiceState
 }
@@ -81,7 +85,7 @@ export interface ConversationRow {
   archived: boolean
   kept_at: string | null
   agent_ids: string[]
-  // 0079, 0082: who answers what mentions no one (channel-routing.ts).
+  // 0079, 0083: who answers what mentions no one (channel-routing.ts).
   answers: Conversation['answers'] | null
   lead_agent_id: string | null
   people: ChannelPerson[]
@@ -229,7 +233,8 @@ async function read(db: PoolClient, personId: string, page: number): Promise<Ope
   const boardReplies = (await boardProgress(db, person.id, requests)).filter((r) => seen.has(r.agentId))
   const memories = await memoriesOf(db, person.id)
   const former = (await formerNames(db, [person], ownerId))(person)
-  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), boardReplies, you: person.id, people: rosterFor(person), former, conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
+  const calls = await openCalls(db, ids)
+  return { ...(limit ? { summaryFloor: limit } : {}), ...(memories.length ? { memories } : {}), ...(calls.length ? { calls } : {}), boardReplies, you: person.id, people: rosterFor(person), former, conversations, messages: [...lines, ...messages], since, agents, managesAgents, pendingDms }
 }
 
 // One bounded read for the whole board, on the opening's connection. Pass the ids as
