@@ -509,6 +509,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       theirs.close();
     }, 60_000);
 
+    it("holds the next one a person opens when the last ended by itself", async () => {
+      const gone = await connected("Main");
+      const agentId = await agent(true);
+      const mine = { agentId, personId: owner };
+      const first = await computers.open(mine);
+      await connected("Second", [new FakeBox("1"), new FakeBox("2")]);
+      await computers.remove(owner, gone.id);
+      const second = await computers.open(mine);
+      // Closed only now, it leaves the other alone.
+      first.close();
+      await expect(computers.open(mine)).rejects.toMatchObject({
+        name: "OneEachError",
+      });
+      second.close();
+      const third = await computers.open(mine);
+      third.close();
+    }, 60_000);
+
     it("refuses what the computer would not take, and goes on", async () => {
       await connected("Main");
       const agentId = await agent(true);

@@ -37,11 +37,15 @@ export class Computer {
   private readonly pool: Pool;
   private readonly runner: string;
   private readonly signal: AbortSignal | undefined;
+  private readonly closed: ((computer: Computer) => void) | undefined;
   // The checks above, from the first step on.
   private asking: Promise<void> | undefined;
   private refused = false;
+  private readonly end = (): void => {
+    this.close();
+  };
 
-  // signal: ends it.
+  // signal: ends it. closed: told each time close is called.
   constructor(o: {
     env: string;
     line: RunnerLine;
@@ -49,6 +53,7 @@ export class Computer {
     pool: Pool;
     runner: string;
     signal?: AbortSignal | undefined;
+    closed?: ((computer: Computer) => void) | undefined;
   }) {
     this.env = o.env;
     this.line = o.line;
@@ -56,13 +61,8 @@ export class Computer {
     this.pool = o.pool;
     this.runner = o.runner;
     this.signal = o.signal;
-    this.signal?.addEventListener(
-      "abort",
-      () => {
-        this.close();
-      },
-      { once: true }
-    );
+    this.closed = o.closed;
+    this.signal?.addEventListener("abort", this.end, { once: true });
   }
 
   get isOpen(): boolean {
@@ -106,9 +106,13 @@ export class Computer {
     return file;
   }
 
-  // With whatever is running there and every file in it.
+  // With whatever is running there and every file in it. Nothing may hold on to
+  // this one after: permit reaches the whole answer, files included, and Node
+  // keeps a signal made of others for as long as someone listens to it.
   close(): void {
+    this.signal?.removeEventListener("abort", this.end);
     this.line.close(this.env);
+    this.closed?.(this);
   }
 
   private async allowed(c: PoolClient): Promise<boolean> {

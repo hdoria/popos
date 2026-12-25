@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { queryObjects } from "node:v8";
 
 import { Pool } from "pg";
 import {
@@ -25,9 +26,11 @@ import type { Transport } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { PostgresChannels } from "../src/core/postgres/channels";
+import { ComputerUse } from "../src/core/postgres/computer-use";
 import { PostgresComputers } from "../src/core/postgres/computers";
 import { PostgresConnectors } from "../src/core/postgres/connectors";
 import { PersonalMemories } from "../src/core/postgres/memories";
+import { Computer } from "../src/core/postgres/open-computer";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { sealer } from "../src/core/postgres/sealing";
@@ -731,6 +734,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[3]).not.toContain("Fictional;1234");
       expect(box?.ran).toStrictEqual(["cat /work/sales.csv", "echo again"]);
       expect(free()).toBe(1);
+    }, 60_000);
+
+    it("keeps nothing of an answer in memory once it ended", async () => {
+      const boxes = await connected(2);
+      const s = await server();
+      const [one, two] = [await desk(s), await desk(s)];
+      await one.ask([runs("cat /work/sales.csv"), say("1234")], withSheet);
+      // Nor of one that was stopped.
+      s.steps.push(runs("wait"));
+      await two.send(withSheet);
+      await vi.waitFor(() => {
+        expect(boxes.some((b) => b.busy)).toBeTruthy();
+      }, SOON);
+      const view = await two.reply();
+      await s.replies.cancel(two.person.id, view?.id ?? "");
+      await s.settle();
+      // The check every few seconds may hold one until its next turn.
+      await vi.waitFor(
+        () => {
+          expect({
+            open: queryObjects(Computer, { format: "count" }),
+            used: queryObjects(ComputerUse, { format: "count" }),
+          }).toStrictEqual({ open: 0, used: 0 });
+        },
+        { interval: 500, timeout: 20_000 }
+      );
     }, 60_000);
 
     it("leaves room for others when one person asks for two at once", async () => {

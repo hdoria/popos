@@ -106,7 +106,7 @@ While it answers, the agent may write a bash script and get back what it printed
 - **Where it never runs.** Routines, new attempts at an answer, and answers to messages that called no one.
 - **One for each person.** While an answer to someone has a computer open, their other answers don't get one, so nobody takes every box. This includes two agents called in the same message: the second is told that the computer is in use.
 - **When there is none.** With every box in use, or with the computer gone, the agent is told so and says it in the answer. The server never repeats a script.
-- **What stays afterwards.** The box forgets everything. The server saves neither the script nor what it printed: both are in its memory while the answer is written, and go to the AI provider as part of it. What the agent copies from there does stay, in its answer or in the arguments of what it asks of a connected service (`tool_approvals.args`).
+- **What stays afterwards.** The box forgets everything. The server saves neither the script nor what it printed: both are in its memory while the answer is written, a few seconds more at most, and go to the AI provider as part of it. What the agent copies from there does stay, in its answer or in the arguments of what it asks of a connected service (`tool_approvals.args`).
 
 | Limit | Value |
 | --- | --- |
