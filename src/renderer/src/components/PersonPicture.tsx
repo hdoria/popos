@@ -2,6 +2,7 @@
 // Completo (People › Você) and in Leve (Ajustes › Você). Only my own: no one sets someone else's.
 import { useRef, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
+import { PICTURE_MAX_CHARS } from '../../../shared/workspace-picture'
 import { getState, setMyPicture, toast, updateSettings, useStore, youPerson } from '../store'
 import { squarePicture } from '../picture-file'
 import { call } from '../rpc'
@@ -78,7 +79,7 @@ export function useWorkspacePicture(): { field: ReactNode; pick: () => void; cle
         e.target.value = ''
         if (!file) return
         const choice = ++pictureChoice
-        void squarePicture(file)
+        void squarePicture(file, PICTURE_MAX_CHARS)
           .then(image => save(choice, image))
           .catch((err: unknown) => toast(err instanceof DOMException ? L('ui.personPicture.thatImageDidntOpenTryAnother') : said(err)))
       }}

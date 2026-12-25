@@ -52,6 +52,24 @@ desktop app calls it when its person [forgets the server](desktop-client.md#reco
   may still work.
 - The browser that signed in by email with this key stops being a known one, since the app clears all it kept.
 
+## A device whose key is changed
+
+A server that [moves into a folder](server.md#reaching-it) of its address changes the key of each browser that signed in
+at the root (`src/server/folder-key.ts`). In a folder the key's cookie is `tucano-folder`, and at the root it is `tucano`
+(`src/server/key-cookie.ts`), which is how the server tells one from the other. The three requests of one opening do it:
+
+1. The page puts the key in a cookie of the folder with a name for the way, `tucano-moving`. Nothing changes in the
+   database. A page that arrives late, after another tab went through all this, finds the folder's cookie as it was.
+2. The page's bridge (`/tucano-web.js`) finds the key under the root's name still, so it is kept at the root too. The browser
+   gets a new one: `renewKey` (`src/core/postgres/device-keys.ts`) writes it with the label and the date of the old
+   one, and what the device is told of and the browser it is go with it. The new key is made from the old one and the
+   server's own, so two tabs get the same.
+3. The events bring the new key and the old one. The old one is disconnected as above, and its cookie goes.
+
+Both keys work between the last two steps, so an answer lost on the way signs nobody out. A new key that was disconnected
+is not brought back by the old one, which ends as the browser next opens the page. A key that was only ever in the
+folder isn't changed: it gets the cookie's new name, and goes on in every browser that has it.
+
 ## Integration contract
 
 - Sign-in: `PostgresChatPages.handle(req, res, url, person, device?)` takes the device id from the request's key:
@@ -77,6 +95,9 @@ desktop app calls it when its person [forgets the server](desktop-client.md#reco
 - `test/postgres-devices-web.test.ts`: ids, isolation and line closing through the web server, without a database.
 - `test/postgres-devices.test.ts` checks sign-in, device ownership and revocation on PostgreSQL (`POSTGRES_PROOF=1`).
 - `test/postgres-devices-ui.test.tsx`: the card on the people page.
+- `test/folder-key.test.ts`: the change of key, with a browser's cookies and without a database.
+  `test/postgres-folder-key.test.ts` checks the database's side on PostgreSQL, and `test/postgres-web-server.test.ts`
+  moves a whole server.
 - `test/server-sign-out.test.ts`, `test/sign-out.test.ts`, `test/servers-forget.test.ts` and
   `test/servers-given-key.test.ts`: `POST /sign-out` and the desktop app's side of it, without a database.
   `test/postgres-web-server.test.ts` runs both together on PostgreSQL.

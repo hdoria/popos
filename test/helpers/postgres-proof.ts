@@ -22,10 +22,12 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 import { promisify } from 'node:util'
 import pg from 'pg'
 import type { Pool, PoolConfig } from 'pg'
+import { ownerLabel, removeLeftovers } from './postgres-leftovers'
 import { claimIdentity, type InstallationIdentity, keyFingerprint, openInstallation } from '../../src/core/postgres/installation'
 import { loadMigrations, migrate } from '../../src/core/postgres/migrations'
 import { claimRegistry as claimInstallationRegistry } from '../../src/core/postgres/registry-claim'
 import { RevocationLog } from '../../src/core/postgres/revocations'
+import { pauseBetweenTries } from './postgres-forwarding'
 
 // The version for the proof and for each installation's server. 19.0 is out, but the 18 series
 // has had seven fixes; the digest pins the exact image.
@@ -92,9 +94,9 @@ export interface IsolationReport {
 
 const run = promisify(execFile)
 
-export async function docker(args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+export async function docker(args: string[], env?: NodeJS.ProcessEnv, timeout = 0): Promise<string> {
   try {
-    const { stdout } = await run('docker', args, { env: env ?? process.env, maxBuffer: 1 << 20 })
+    const { stdout } = await run('docker', args, { env: env ?? process.env, maxBuffer: 1 << 20, timeout })
     return stdout.trim()
   } catch (error) {
     const stderr = (error as { stderr?: string }).stderr?.trim()
@@ -284,6 +286,8 @@ export async function ownedContainer(installation: ProofInstallation): Promise<v
   if ((await containerState(installation)) === 'missing') throw new Error(`Container ${installation.container} does not exist; run prepare`)
 }
 
+let leftovers: Promise<void> | undefined
+
 export async function ensureServer(installation: ProofInstallation): Promise<void> {
   const state = await containerState(installation)
   if (state !== 'missing') {
@@ -299,7 +303,9 @@ export async function ensureServer(installation: ProofInstallation): Promise<voi
     if (state === 'stopped') await startServer(installation)
     return
   }
-  const labels = ['--label', `${LABEL}=${installation.proofId}`, '--label', `${INSTALLATION_LABEL}=${installation.name}`]
+  leftovers ??= removeLeftovers(async (args) => await docker(args, undefined, 10_000))
+  await leftovers
+  const labels = ['--label', `${LABEL}=${installation.proofId}`, '--label', `${INSTALLATION_LABEL}=${installation.name}`, ...ownerLabel]
   await docker(['volume', 'create', ...labels, installation.volume])
   const owner = await docker(['volume', 'inspect', '--format', `{{index .Labels "${LABEL}"}}`, installation.volume])
   if (owner !== installation.proofId) throw new Error(`Volume ${installation.volume} is not this proof's; refusing to use it`)
@@ -337,6 +343,7 @@ export async function ensureServer(installation: ProofInstallation): Promise<voi
 // the server is up for good.
 async function waitReady(installation: ProofInstallation): Promise<void> {
   const deadline = Date.now() + READY_TIMEOUT
+  const pause = pauseBetweenTries(async (args) => await docker(args, undefined, 5000), installation)
   for (;;) {
     const client = new pg.Client({ ...connection(installation, 'admin'), connectionTimeoutMillis: 2_000 })
     client.on('error', () => undefined)
@@ -346,7 +353,7 @@ async function waitReady(installation: ProofInstallation): Promise<void> {
       return
     } catch (error) {
       if (Date.now() > deadline) throw new Error(`PostgreSQL of ${installation.name} did not start in time: ${(error as Error).message}`, { cause: error })
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await pause(error)
     } finally {
       await client.end().catch(() => undefined)
     }

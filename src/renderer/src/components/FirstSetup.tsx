@@ -33,6 +33,7 @@ import {
 import { KeyForm, keyTitle } from "./AiKeyDialog";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
+import { ScreenFailed, ScreenGuard } from "./ScreenGuard";
 import { AgentAvatar } from "./ui";
 
 import "../first-setup.css";
@@ -376,9 +377,17 @@ const AiStep = ({
         </fieldset>
       </Question>
       {open && who === "me" && (
-        <Suspense>
-          <AiAccountDialog onClose={close} />
-        </Suspense>
+        <ScreenGuard
+          failed={
+            <Modal onClose={close} title={L("ui.aiAccounts.addTitle")}>
+              <ScreenFailed />
+            </Modal>
+          }
+        >
+          <Suspense>
+            <AiAccountDialog onClose={close} />
+          </Suspense>
+        </ScreenGuard>
       )}
       {open && who === "team" && (
         <Modal onClose={close} title={keyTitle(undefined)}>

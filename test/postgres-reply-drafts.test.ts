@@ -23,6 +23,8 @@ import type { ChatDelivery } from "../src/core/postgres/chat";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import type { AgentReplyView } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
+import type { ToolCall } from "../src/shared/tool-approvals";
 import {
   cleanProof,
   defaultRevocations,
@@ -51,6 +53,18 @@ interface Call {
 }
 
 const says = (text: string): ReplyOutcome => ({ cut: false, ok: true, text });
+
+// A lookup, and a routine that goes alone, in one answer.
+const LOOKS_AND_ROUTINE: ReplyOutcome = {
+  calls: [
+    { arguments: JSON.stringify({ query: "amethyst" }), name: "wiki_search" },
+    { arguments: "{}", name: "create_routine" },
+  ],
+  continuation: { callIds: ["call_1", "call_2"], items: [] },
+  cut: false,
+  ok: true,
+  text: "",
+};
 
 describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
   "an answer while it is written on PostgreSQL",
@@ -127,6 +141,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
         return at;
       });
+    // An answer that only calls tools, with ids no other round of the test has.
+    const calling = (...asked: ToolCall[]): ReplyOutcome => ({
+      calls: asked,
+      continuation: {
+        callIds: asked.map((_, at) => `call_${calls.length}_${at}`),
+        items: [],
+      },
+      cut: false,
+      ok: true,
+      text: "",
+    });
     const settle = async (): Promise<void> => {
       await site.replies.idle();
       await site.chat.idle();
@@ -399,6 +424,171 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       second.answer(says("In the usual room"));
       await settle();
       await expect(said(dm)).resolves.toStrictEqual(["In the usual room"]);
+    }, 60_000);
+
+    it("shows no words once two routines were turned back, since they may call them done", async () => {
+      await start();
+      const dm = await dmWith("draft-routine");
+      const note = L("shared.toolApprovals.routineTogether");
+      const routine = { arguments: "{}", name: "create_routine" };
+      const turnedBack = async (n: number, end: ReplyOutcome) => {
+        await send(dm, "Send me the prices on the 1st and on the 15th");
+        const first = await call(n);
+        first.answer({
+          calls: [routine, routine],
+          continuation: { callIds: ["call_1", "call_2"], items: [] },
+          cut: false,
+          ok: true,
+          text: "",
+        });
+        const second = await call(n + 1);
+        expect(second.request.wrote).toBeUndefined();
+        second.answer(end);
+        await settle();
+      };
+      await turnedBack(1, says("Done, twice a month"));
+      await turnedBack(3, { ok: false, reason: "empty" });
+      await expect(said(dm)).resolves.toStrictEqual([note, note]);
+      expect(heard()).toStrictEqual([`message: ${note}`, `message: ${note}`]);
+    }, 60_000);
+
+    it("says next to what it looked up that the routine it called for with it wasn't made", async () => {
+      await start();
+      const dm = await dmWith("draft-both");
+      const note = L("shared.toolApprovals.routineTogether");
+      await send(dm, "Tell me every day where we meet");
+      const first = await call();
+      first.answer(LOOKS_AND_ROUTINE);
+      const second = await call(2);
+      second.answer(says("In the amethyst room. Done, every day at nine."));
+      await settle();
+      // One that was cut ends in its own words, where it may go on from.
+      await send(dm, "And how to get there, every day");
+      const third = await call(3);
+      third.answer(LOOKS_AND_ROUTINE);
+      const fourth = await call(4);
+      fourth.answer({ cut: true, ok: true, text: "Up the stairs, then" });
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `In the amethyst room. Done, every day at nine.\n\n${note}`,
+        `${note}\n\nUp the stairs, then`,
+      ]);
+      await expect(view(member, dm)).resolves.toMatchObject({
+        status: "done",
+        truncated: true,
+      });
+    }, 60_000);
+
+    it("still sends the file it was asked for, or the memory it proposes, with the routine that wasn't made", async () => {
+      await start();
+      const dm = await dmWith("draft-file");
+      const note = L("shared.toolApprovals.routineTogether");
+      const routine = { arguments: "{}", name: "create_routine" };
+      const file = {
+        arguments: JSON.stringify({
+          format: "docx",
+          message: "Here are the prices, and you get them every day",
+          name: "Prices",
+        }),
+        name: "make_file",
+      };
+      const memory = {
+        arguments: JSON.stringify({ text: "Prices go in Word" }),
+        name: "remember",
+      };
+      await send(dm, "Make me a file with the prices, every day");
+      const first = await call();
+      first.answer(calling(file, routine));
+      const second = await call(2);
+      second.answer(calling(file));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      await send(dm, "Keep that in mind, and send it every day");
+      const fourth = await call(4);
+      fourth.answer(calling(memory, routine));
+      const fifth = await call(5);
+      fifth.answer({
+        calls: [memory],
+        cut: false,
+        ok: true,
+        text: "Done, every day at nine",
+      });
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${note}`,
+        `Done, every day at nine\n\n${note}\n\n${L("shared.toolApprovals.memoryProposed")}`,
+      ]);
+      const made = sent.flatMap(({ event }) =>
+        event.type === "message" && event.message.author.kind === "agent"
+          ? (event.message.attachments ?? []).map(({ name }) => name)
+          : []
+      );
+      expect(new Set(made)).toStrictEqual(new Set(["Prices.docx"]));
+      await expect(view(member, dm)).resolves.toMatchObject({
+        proposal: { state: "pending", tool: "remember" },
+        status: "done",
+      });
+    }, 60_000);
+
+    it("lets a channel's lead answer what it looked up, or stay quiet, whatever routine it called for", async () => {
+      await start();
+      const channels = new PostgresChannels(pool, site.chat);
+      const agent = await site.agents.create(owner, {
+        handle: "draft-lead-reader",
+        name: "Lead reader",
+        wiki: "read",
+      });
+      const room = await channels.createChannel(
+        { id: owner },
+        { agentIds: [agent.id], name: "draft-led-reader" }
+      );
+      await channels.setChannelAnswers(
+        { id: owner },
+        { agentId: agent.id, answers: "lead", id: room }
+      );
+      const routine = { arguments: "{}", name: "create_routine" };
+      const looksUp = async (n: number, end: ReplyOutcome) => {
+        await send(room, "Where do we meet?", owner);
+        const first = await call(n);
+        first.answer(LOOKS_AND_ROUTINE);
+        const second = await call(n + 1);
+        second.answer(end);
+        await settle();
+      };
+      await looksUp(1, says("In the amethyst room"));
+      await looksUp(3, says("NOTHING_TO_ADD"));
+      // Calling for the routine once more, next to its answer, doesn't cost it the answer.
+      await looksUp(5, {
+        calls: [routine],
+        cut: false,
+        ok: true,
+        text: "The amethyst one",
+      });
+      // With nothing looked up, all it says is that it made one: that goes to nobody.
+      await send(room, "Remind us every day", owner);
+      const alone = await call(7);
+      alone.answer({
+        calls: [routine],
+        cut: false,
+        ok: true,
+        text: "Done, every day at nine",
+      });
+      await settle();
+      await expect(said(room)).resolves.toStrictEqual([
+        "In the amethyst room",
+        "The amethyst one",
+      ]);
+      const { rows } = await pool.query(
+        "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
+        [agent.id]
+      );
+      expect(rows).toStrictEqual([
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: null, status: "done" },
+        { reason: "incomplete", status: "failed" },
+      ]);
     }, 60_000);
 
     it("takes the words back before a note that comes in their place", async () => {

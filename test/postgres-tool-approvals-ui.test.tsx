@@ -238,4 +238,38 @@ describe('a proposal over the field on PostgreSQL', () => {
       expect(said()).toStrictEqual(about)
     }
   })
+
+  it('lets the keyboard into a request too long for its box, and past one that fits', async () => {
+    // What a page measures, which no box has here.
+    const measured: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      disconnect = vi.fn<() => void>()
+      observe = vi.fn<() => void>()
+      constructor(told: () => void) {
+        measured.push(told)
+      }
+    })
+    stored = [reply({ createdAt: 1, expiresAt: 2, id: 'p4', name: 'Prices', prompt: 'Compare the prices', schedule: { days: [1], time: '09:00' }, state: 'pending', status: 'pending', tool: 'create_routine' })]
+    setAgentAccess({ manage: false, service: 'available' })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const box = routineCard()?.querySelector('[role="region"]')
+    expect(box?.getAttribute('aria-label')).toBe(L('ui.toolApprovals.routineRequest'))
+    const tall = (scrollHeight: number): void => {
+      Object.defineProperties(box, { clientHeight: { configurable: true, value: 260 }, scrollHeight: { configurable: true, value: scrollHeight } })
+      act(() => {
+        for (const told of measured) {
+          told()
+        }
+      })
+    }
+    tall(900)
+    expect(box?.getAttribute('tabindex')).toBe('0')
+    tall(260)
+    expect(box?.getAttribute('tabindex')).toBeNull()
+    vi.unstubAllGlobals()
+  })
 })

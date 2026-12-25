@@ -19,6 +19,8 @@ To move to another version, change `POSTGRES_VERSION` and `POSTGRES_IMAGE` in `t
 - Node.js 24 and `npm ci` at the repository root.
 - A running Docker engine. The proof uses the engine selected by your Docker environment, such as `DOCKER_CONTEXT` or `DOCKER_HOST`.
 
+Preparing fails with "Docker isn't forwarding the port" when PostgreSQL runs in its container but `127.0.0.1` refuses connections. On a Mac, that is Docker's virtual machine, not the proof. Restart that machine, or select another engine. A remote engine fails the same way, because its ports are open on the other host.
+
 The proof installs nothing on the machine. It needs no credentials from outside: it generates its own and keeps them in its directory.
 
 ## Commands
@@ -43,6 +45,8 @@ NODE_OPTIONS=--no-experimental-sqlite POSTGRES_PROOF=1 npx vitest run test/postg
 ```
 
 These disposable servers run with `fsync=off`: they don't wait for the disk, so they lose data if the machine loses power. A server that is stopped or killed keeps everything it committed. An installation's own server never runs this way. In CI, three machines share these tests by how long each file takes ([`test/shard-weights.json`](../test/shard-weights.json)).
+
+Each test file removes its proof when it ends. A run that is killed, or whose setup fails, can leave it behind, so the next proof removes the servers and volumes of test processes that have ended. It finds them by the `postgres-proof.run` label, which holds the process id, the system it runs on (on Linux, also its process namespace) and the host name. It never removes a proof made with the commands above, one from a test that is still running, or one from another host or system, such as WSL beside Windows. A proof left by a killed test keeps that label if you go on with it from the command line, so the next proof can still remove it.
 
 Without `POSTGRES_PROOF=1`, only the tests that need no Docker run. The general test suite runs them that way. Add `POSTGRES_WEB_OPENING=1` to run the optional [browser measurements](postgres-opening.md).
 

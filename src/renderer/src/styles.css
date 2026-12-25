@@ -2550,11 +2550,23 @@ p.group-start__title {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-/* A to-do's details, whole and with their lines: they scroll, so nothing of them is left unsaid. */
+/* A to-do's details or a routine's request, whole and with their lines: they scroll, so nothing of them is left unsaid.
+   An edge with more past it is shaded. The first two layers move with the text and cover the shade at each end. */
 .approval__notes {
+  --shade: color-mix(in srgb, var(--text) 22%, transparent);
   max-height: 260px;
   overflow: auto;
   white-space: pre-wrap;
+  background:
+    linear-gradient(var(--panel) 50%, transparent) top / 100% 28px no-repeat local,
+    linear-gradient(transparent, var(--panel) 50%) bottom / 100% 28px no-repeat local,
+    linear-gradient(var(--shade), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(transparent, var(--shade)) bottom / 100% 10px no-repeat scroll;
+}
+.approval__notes:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 /* The connector and the exact target, as a row of their own rather than inside the title. */
 .approval__meta {

@@ -145,18 +145,17 @@ export async function choosePush(level: PushLevel): Promise<boolean> {
 }
 
 // On each opening, and once the language changes: the browser may have a new
-// address, and a device signed out of here has nothing more to be told.
+// address, and a device signed out of here has nothing more to be told. One that
+// is told but has no worker here chose it before the server moved into this
+// folder: its notices still wake the worker at the root, another system's now,
+// until this one takes their place.
 async function refreshed(): Promise<void> {
   if (!offersPush() || !pushAllowed()) {
     return;
   }
-  const worker = await ours();
-  if (!worker) {
-    return;
-  }
   const { level, publicKey } = await call("webPush");
   if (level === "off") {
-    const had = await worker.pushManager.getSubscription();
+    const had = await mine();
     await had?.unsubscribe();
     return;
   }
