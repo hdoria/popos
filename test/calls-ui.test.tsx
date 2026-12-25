@@ -929,6 +929,40 @@ describe("the screens of a call", () => {
     ]);
   });
 
+  it("leaves the media that opens only after they left", async () => {
+    const held = latch();
+    reaching = held.opened;
+    await enter(SALES);
+    await click("Leave the call");
+    expect(media).toStrictEqual(["open /calls/call-sales/entry-1"]);
+    await settle(held.open);
+    expect(media).toStrictEqual(["open /calls/call-sales/entry-1", "leave"]);
+  });
+
+  it("lets go of a device allowed only after its preview was closed", async () => {
+    await show(SALES);
+    const held = latch();
+    permitting = held.opened;
+    await click("Meet");
+    await click("Cancel");
+    await settle(held.open);
+    expect(open).toBe(0);
+  });
+
+  it("leaves the call where it went, when this page is reloaded before it noticed", async () => {
+    opening.type = "reload";
+    validate = 403;
+    kept.set(
+      "tucano.inCall",
+      '{"callId":"call-sales","entry":"entry-0","microphone":true}'
+    );
+    await show(SALES, {
+      calls: [callIn(SALES, [joined("ana"), joined("me")])],
+    });
+    expect(methods()).toStrictEqual([]);
+    expect(words()).toContain("You are in it from another tab or device.");
+  });
+
   it("keeps the call at hand, and rings, while the first setup is open", async () => {
     await enter(SALES);
     await settle(() => {

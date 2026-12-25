@@ -279,6 +279,37 @@ describe("the devices of a call", () => {
     expect(made[0]?.stopped).toBeTruthy();
   });
 
+  it("turns off every device as it leaves, without waiting for LiveKit to say so", async () => {
+    saysItLeft = false;
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    media.leave();
+    expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
+  });
+
+  it("turns off every device when LiveKit gives up on the call", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    says("Disconnected");
+    expect(news?.line).toBe("lost");
+    expect(made.map((track) => track.stopped)).toStrictEqual([true, true]);
+  });
+
+  it("stops a microphone that is back on only after the call was left", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("microphone", false);
+    const held = latch();
+    unmuting = held.opened;
+    const asked = media.turn("microphone", true);
+    media.leave();
+    held.open();
+    await asked;
+    expect(made[0]?.stopped).toBeTruthy();
+  });
+
   it("says that a device worked and didn't reach the call, and lets go of it", async () => {
     publishing = async () => {
       await Promise.reject(new Error("engine not connected"));
