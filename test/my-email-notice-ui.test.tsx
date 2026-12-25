@@ -729,6 +729,44 @@ describe("a code that could not be sent", () => {
     expect(alert()).toBe(unsent);
   });
 
+  it("is told of that same code when the news comes first", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await click(L("shared.signIn.changeEmail"));
+    await asks();
+    await news();
+    await answersLater({ result: UNSENT });
+    // The code left, for all the page knows.
+    expect(alert()).toBe("");
+    await answers("myEmail", { result: PENDING });
+    expect(alert()).toBe(unsent);
+  });
+
+  it("is over once a code counts, whatever was still being read", async () => {
+    await opensForm();
+    await asks();
+    await answers("myEmail", { result: PENDING });
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
+    await typeCode();
+    await answers("confirmMyEmail", done);
+    await answers("myEmail", { result: PENDING });
+    expect(row()).not.toContain(sent);
+    expect(row()).toContain(MINE.email);
+  });
+
+  it("leaves it said that the news couldn't be read", async () => {
+    await opensForm();
+    await asks();
+    await news();
+    await answersLater({ error: "refused" });
+    await answers("myEmail", { result: PENDING });
+    expect(row()).toContain(sent);
+    expect(row()).toContain(L("ui.peopleRoles.couldntLoad"));
+  });
+
   it("is not told by a read that left before the code was asked for", async () => {
     await opensForm();
     // The one before it could not go, and this one could.
