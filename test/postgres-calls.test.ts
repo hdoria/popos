@@ -385,6 +385,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     afterEach(async () => {
+      // A test that failed with the media server held would hold the end too.
+      rooms.slow?.open();
       await stopAll();
       await sql.query("DELETE FROM calls");
       await sql.query("DELETE FROM messages WHERE author_kind = 'system'");
@@ -1039,7 +1041,6 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await join(page, call);
       all.add(who.id);
       slow.open();
-      rooms.slow = undefined;
       // A second round starts only once the first one is over.
       await waitFor("another round", async () => {
         await s.calls.sweep();

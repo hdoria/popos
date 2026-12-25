@@ -12,6 +12,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 
 import { readBody } from "./fake-voice-service";
 import { waitFor } from "./postgres-page";
@@ -57,7 +58,6 @@ export class LiveKit {
   private running: ChildProcess | undefined;
   // The end of what it wrote, for a proof that fails to show.
   log = "";
-  private unfinished = "";
 
   private constructor(port: number, tcp: number, udp: number) {
     this.port = port;
@@ -112,9 +112,11 @@ export class LiveKit {
           SPOKEN
         );
     for (const out of [one.running.stdout, one.running.stderr]) {
-      out?.setEncoding("utf-8").on("data", (text: string) => {
-        one.wrote(text);
-      });
+      if (out) {
+        createInterface({ input: out }).on("line", (line) => {
+          one.wrote(line);
+        });
+      }
     }
     try {
       await waitFor(
@@ -130,20 +132,17 @@ export class LiveKit {
         120_000
       );
     } catch (error) {
-      throw new Error(`LiveKit didn't start: ${one.log}${one.unfinished}`, {
+      throw new Error(`LiveKit didn't start: ${one.log}`, {
         cause: error,
       });
     }
     return one;
   }
 
-  private wrote(text: string): void {
-    const lines = (this.unfinished + text).split("\n");
-    this.unfinished = lines.pop() ?? "";
-    const kept = lines
-      .filter((line) => !ASKED.test(line))
-      .map((line) => `${line.slice(0, LINE)}\n`);
-    this.log = (this.log + kept.join("")).slice(-LOG);
+  private wrote(line: string): void {
+    if (!ASKED.test(line)) {
+      this.log = `${this.log}${line.slice(0, LINE)}\n`.slice(-LOG);
+    }
   }
 
   // Told once, it waits for everyone in a call to leave: twice, it goes.
