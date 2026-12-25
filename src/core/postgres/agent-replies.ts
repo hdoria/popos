@@ -1161,7 +1161,8 @@ export class AgentReplies implements ChatAgents {
         if (!(await stillGranted(c, a, carries.uses ?? [])) || question && a.conversation.kind !== 'dm') return false
         if (proposal?.tool === 'service_propose') {
           const may = await mayAct(c, a, proposal.args)
-          return may === 'yes'
+          // Left out of the allowed destinations meanwhile: approving it says so, and sends nothing.
+          return may === 'yes' || may === 'blocked'
         }
         return !proposal || (await offeredTools(c, row.requested_by, a.conversation.kind === 'dm')).includes(proposal.tool)
       },

@@ -7,6 +7,8 @@ import { lookup } from 'node:dns/promises'
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { isIP } from 'node:net'
+import type { DestinationRules } from '../shared/destinations'
+import { mayReach, placeOf } from '../shared/destinations'
 import { L } from '../shared/lang'
 import { InsideNetworkError } from '../shared/errors'
 import { blockedAddress } from '../shared/net'
@@ -20,8 +22,20 @@ type Resolve = (host: string) => Promise<{ address: string; family: number }[]>
 const insideError = (): Error =>
   new InsideNetworkError(L('core.safeFetch.thatLinkPointsIntoTheServers'))
 
-// A fetch (the parts the wiki uses) that refuses the inside. `resolve` and `blocked` are for tests.
-export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean; standardPortsOnly?: boolean } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
+// Not among the destinations the team allows: the request stopped before this place, the address asked for or one it
+// redirected to.
+export class DestinationError extends Error {
+  readonly place: string
+  constructor(place: string) {
+    super('destination not allowed')
+    this.name = 'DestinationError'
+    this.place = place
+  }
+}
+
+// A fetch (the parts the wiki uses) that refuses the inside, and whatever `destinations` leaves out. `resolve` and
+// `blocked` are for tests.
+export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => boolean; standardPortsOnly?: boolean; destinations?: DestinationRules } = {}): (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response> {
   const resolve: Resolve = opts.resolve ?? ((host) => lookup(host, { all: true, verbatim: true }))
   const blocked = opts.blocked ?? blockedAddress
   return async (url, init = {}) => {
@@ -30,6 +44,9 @@ export function safeFetch(opts: { resolve?: Resolve; blocked?: (ip: string) => b
       if (at.protocol !== 'http:' && at.protocol !== 'https:') throw new Error(L('core.safeFetch.linkMustStartWithHttpOrHttps'))
       // URL normalizes an explicit default port to ''. Check again after each redirect.
       if (opts.standardPortsOnly && (at.port || at.username || at.password)) throw insideError()
+      if (opts.destinations && !mayReach(opts.destinations, at)) {
+        throw new DestinationError(placeOf(at))
+      }
       const host = at.hostname.replace(/^\[|\]$/g, '')
       const addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await resolve(host)
       if (!addrs.length || addrs.some((a) => blocked(a.address))) throw insideError()

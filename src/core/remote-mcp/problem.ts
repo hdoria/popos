@@ -11,9 +11,11 @@ import type { ReachProblem } from "./reach";
 // nothing. failed: it answered with an error of its own, which says nothing of
 // what it did before. protocol: what answers there does not
 // speak MCP. stranger: who it says signs people in says it is someone else.
-// unreachable: no answer, or the connection was lost.
+// unreachable: no answer, or the connection was lost. blocked: the team does
+// not let its agents reach that place, so nothing went there.
 export type RemoteProblem =
   | ReachProblem
+  | "blocked"
   | "failed"
   | "forbidden"
   | "protocol"
@@ -26,9 +28,12 @@ export type RemoteProblem =
 export class RemoteError extends Error {
   override name = "RemoteError";
   readonly problem: RemoteProblem;
-  constructor(problem: RemoteProblem) {
+  // Where, when it is blocked (placeOf in ../../shared/destinations.ts).
+  readonly place: string;
+  constructor(problem: RemoteProblem, place = "") {
     super(problem);
     this.problem = problem;
+    this.place = place;
   }
 }
 

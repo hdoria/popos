@@ -39,7 +39,7 @@ import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
 import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
-import type { ActionOutcome, ConnectorUse } from './connector-use'
+import type { ActionEnd, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import { conversationAt } from './chat'
@@ -206,7 +206,7 @@ export class ToolApprovals {
     await this.endLate(now)
     const left = await transaction(this.pool, (c) => drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.status, 'running')))
     await Promise.all(left.map(async (row) => {
-      await this.close(row, 'unknown', now)
+      await this.close(row, { outcome: 'unknown' }, now)
     }))
   }
 
@@ -279,7 +279,7 @@ export class ToolApprovals {
       }
       if (now >= row.expiresAt) return { row: await end('expired'), events: [] }
       const proposal = edited ?? proposalIn(row)
-      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected'): Promise<void> => {
+      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected' | 'blocked'): Promise<void> => {
         if (proposal.tool === 'service_propose') {
           await tellAction(c, { action: proposal.args, actor: actorId, agentId: row.agentId, at: now, outcome })
         }
@@ -335,8 +335,8 @@ export class ToolApprovals {
     const run = async (): Promise<void> => {
       try {
         const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(this.limits.runMs)])
-        const outcome = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row, revision), signal })) ?? 'revoked'
-        await this.close(row, outcome, Date.now())
+        const end = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row, revision), signal })) ?? { outcome: 'revoked' }
+        await this.close(row, end, Date.now())
       } catch (error) {
         this.o.failed?.(error)
       }
@@ -349,16 +349,16 @@ export class ToolApprovals {
   }
 
   // How a call that was running ended, once.
-  private async close(row: Row, outcome: ActionOutcome, now: number): Promise<void> {
+  private async close(row: Row, end: ActionEnd, now: number): Promise<void> {
     const closed = await transaction(this.pool, async (c) => {
       const [ended] = await drizzleOn(c)
         .update(toolApprovals)
-        .set({ status: outcome })
+        .set({ status: end.outcome })
         .where(and(eq(toolApprovals.id, row.id), eq(toolApprovals.status, 'running')))
         .returning()
       const proposal = ended && proposalIn(ended)
       if (proposal?.tool === 'service_propose') {
-        await tellAction(c, { action: proposal.args, actor: row.requestedBy, agentId: row.agentId, at: now, outcome })
+        await tellAction(c, { action: proposal.args, actor: row.requestedBy, agentId: row.agentId, at: now, ...end })
       }
       return ended
     })

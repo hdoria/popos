@@ -30,7 +30,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
   unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' },
-  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
+  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' },
+  blocked: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
 }
 
 // What the card says once it is decided, by what it would do.
@@ -60,7 +61,8 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   running: 'ui.toolApprovals.serviceRunning',
   changed: 'ui.toolApprovals.serviceChanged',
   unknown: 'ui.toolApprovals.serviceUnknown',
-  reconnected: 'ui.toolApprovals.serviceReconnected'
+  reconnected: 'ui.toolApprovals.serviceReconnected',
+  blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
 const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, service_propose: SERVICE_KEYS }
