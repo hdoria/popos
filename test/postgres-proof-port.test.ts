@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { pauseBetweenTries } from "./helpers/postgres-forwarding";
 import { ensureRoot, prepareProof } from "./helpers/postgres-proof";
 
 const STAND_IN = `#!/bin/sh
@@ -70,5 +71,43 @@ describe.skipIf(process.platform === "win32")(
       },
       20_000
     );
+
+    describe("between tries", () => {
+      const asked = vi.fn<(args: string[]) => Promise<string>>();
+
+      // Three failed tries, with time for the container to be asked after the last two.
+      const tries = async (code: string): Promise<void> => {
+        const start = Date.now();
+        const pause = pauseBetweenTries(asked, {
+          container: "alpha-server",
+          name: "alpha",
+          port: 5432,
+        });
+        for (const after of [0, 11_000, 17_000]) {
+          vi.spyOn(Date, "now").mockReturnValue(start + after);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+          await pause(Object.assign(new Error(code), { code }));
+        }
+      };
+
+      beforeEach(() => {
+        asked.mockReset().mockResolvedValue("");
+      });
+
+      it("asks the container when the port refuses", async () => {
+        await expect(tries("ECONNREFUSED")).rejects.toThrow(
+          /isn't forwarding/u
+        );
+        expect(asked).toHaveBeenCalledTimes(2);
+      });
+
+      it.each(["ECONNRESET", "ETIMEDOUT"])(
+        "doesn't ask it after %s, which says nothing of the forwarding",
+        async (code) => {
+          await tries(code);
+          expect(asked).not.toHaveBeenCalled();
+        }
+      );
+    });
   }
 );
