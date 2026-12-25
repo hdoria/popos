@@ -3,10 +3,25 @@
 // piece only when the test says so, so nothing depends on how much a system's
 // own buffers hold.
 import { Writable } from "node:stream";
+import type { InflateRaw } from "node:zlib";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { outbox } from "../src/server/outbox";
+
+// Every inflater the outbox opens, as the outbox has it.
+const { inflaters } = vi.hoisted(() => ({ inflaters: [] as InflateRaw[] }));
+vi.mock(import("node:zlib"), async (original) => {
+  const zlib = await original();
+  return {
+    ...zlib,
+    createInflateRaw: (...given: Parameters<typeof zlib.createInflateRaw>) => {
+      const made = zlib.createInflateRaw(...given);
+      inflaters.push(made);
+      return made;
+    },
+  };
+});
 
 const KB = 1024;
 const STALL = 10_000;
@@ -280,5 +295,37 @@ describe("a large answer in the outbox", () => {
     });
     expect(ready).toBe(2);
     expect(unsent).toBe(0);
+  });
+
+  // The inflater of an answer whose first piece is with the socket.
+  const inflating = async (out: ReturnType<typeof outbox>) => {
+    const before = inflaters.length;
+    out.pack(large);
+    await expect.poll(() => inflaters.length).toBe(before + 1);
+    const open = inflaters.at(-1);
+    if (open === undefined) {
+      throw new Error("no inflater");
+    }
+    return open;
+  };
+
+  it("lets go of what was inflating an answer when the line closes", async () => {
+    const { socket } = socketThatWaits();
+    const open = await inflating(outbox(socket, {}));
+    expect(open.destroyed).toBeFalsy();
+
+    socket.destroy();
+    await expect.poll(() => open.destroyed).toBeTruthy();
+  });
+
+  it("ends the line when an answer cannot be inflated", async () => {
+    const { socket } = socketThatWaits();
+    const out = outbox(socket, {});
+    const open = await inflating(out);
+    expect(socket.destroyed).toBeFalsy();
+
+    open.destroy(new Error("not what was compressed"));
+    await expect.poll(() => socket.destroyed).toBeTruthy();
+    expect(out.unsent()).toBe(0);
   });
 });

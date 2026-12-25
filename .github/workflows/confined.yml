@@ -16,6 +16,7 @@ on:
       - "src/core/ai/**"
       - "src/core/engines/**"
       - "src/core/platform.ts"
+      - "src/core/postgres/readers-busy.ts"
       - "src/core/postgres/refusal.ts"
       - "src/server/document-reader.ts"
       - "src/server/reader-process.ts"

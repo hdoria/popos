@@ -6,6 +6,25 @@
 export interface Room {
   // Above this nobody's opening is read.
   hardBytes: number;
+  // From this much unsent on one line, that line's next call waits for some of
+  // it to leave. Every other line goes on.
+  lineBytes: number;
+  // With this many calls of one line waiting so, the line is ended at its
+  // next: what the calls came with is held for them, and counted nowhere.
+  lineCalls: number;
+  // A call that waited this long is not run when its line has room again: it
+  // is told to try again.
+  lineWaitMs: number;
+  // All the calls that wait on one line may hold, as the size their bodies
+  // had when they came. One that would take them over it ends the line.
+  lineWaitingBytes: number;
+  // How long a page or file waits to be read before its person is told that
+  // the readers are busy.
+  readerWaitMs: number;
+  // From this much unsent no page or file is read: a reader is a process of
+  // its own, and the memory it takes is not in these counts. The server reads
+  // one at a time (document-reader.ts).
+  readersBelowBytes: number;
   // How many people's shares the soft ceiling is.
   shares: number;
   // Above this only someone with nothing unsent gets an opening. From half of
@@ -26,8 +45,30 @@ export const OPENING_ROOM: Room = {
   // the system's own buffers, which nothing here can count. 256 MB of unsent
   // bytes on top of the first leaves about 280 MB for the second, and nothing
   // for the processes that read pages and files (reader-process.ts, up to
-  // 384 MB each, two at once), which these numbers do not take into account.
+  // 384 MB each, one at a time on the server), which these numbers do not
+  // take into account: `readersBelowBytes` is what keeps the two apart.
   hardBytes: 256 * MB,
+  // Twice the largest opening measured as it waits to be sent (15 MB, for a
+  // person who reads every conversation), so a line with one opening on its
+  // way never reaches it.
+  lineBytes: 32 * MB,
+  // A page waits for its opening before it calls much: more than this is not
+  // a page that waits.
+  lineCalls: 16,
+  // Half of what a phone app waits for a call (60 s): what it gave up is not
+  // done behind its back.
+  lineWaitMs: 30_000,
+  // A call may come with a file, about 21 MB at most. Sixteen of them were
+  // more than the line's own ceiling; this is a quarter of it.
+  lineWaitingBytes: 8 * MB,
+  // As long as a reading itself may take once it has started.
+  readerWaitMs: 20_000,
+  // After many openings the server keeps part of their memory for a while,
+  // and a reader of a large file takes up to 320 MB beside it, measured. With
+  // no more than this unsent, one reading at a time and no second opening read
+  // meanwhile (they take the same turns), the default container of 1 GB holds
+  // them.
+  readersBelowBytes: 64 * MB,
   shares: 8,
   softBytes: 128 * MB,
   // The system takes bytes for a slow connection in bursts, measured 15 s
@@ -52,6 +93,92 @@ export const mayOpen = (
     return theirs < room.softBytes / room.shares;
   }
   return true;
+};
+
+// Whether a page or file may be read now.
+export const mayRead = (unsent: number, room: Room = OPENING_ROOM): boolean =>
+  unsent < room.readersBelowBytes;
+
+// Whether a line with this much unsent of its own gets its next call answered.
+export const lineMayAnswer = (
+  unsentOfLine: number,
+  room: Room = OPENING_ROOM
+): boolean => unsentOfLine < room.lineBytes;
+
+// One line, as the rule for its calls sees it.
+export interface FullLine {
+  end: () => void;
+  ended: boolean;
+  // Its calls that wait for some of its bytes to leave, and what they hold.
+  less: (() => void)[];
+  lessBytes: number;
+  // Whether its device was disconnected: it is told nothing more.
+  muted: boolean;
+  unsent: () => number;
+}
+
+// A call as that rule sees it: `go` runs it, `late` tells it to try again.
+export interface WaitingCall {
+  // Whether it runs whatever its line holds: what ends a session or a device
+  // must not wait behind bytes that may never leave.
+  atOnce?: boolean;
+  go: () => void;
+  late: () => void;
+  // The size its body had when it came.
+  size: number;
+}
+
+// Runs the call now, or when the line has little enough to send. Never, if
+// the line ends first, or is muted while the call waits. One that waited
+// `lineWaitMs` is not run any more and is told so: whoever made it may have
+// given it up. What waits is held for it, so it is limited: a line is ended,
+// and its page starts over, at `lineCalls` calls waiting or when one more
+// would take what they hold over `lineWaitingBytes`. A call larger than that
+// by itself never waits and runs at once: held, it would be what the limit is
+// against, and ending the line for it would lose what its person sent.
+// `at.since`: when the call began to wait.
+export const whenLess = (
+  line: FullLine,
+  room: Room,
+  call: WaitingCall,
+  at: { now?: () => number; since?: number } = {}
+): void => {
+  const now = at.now ?? Date.now;
+  if (line.ended || (at.since !== undefined && line.muted)) {
+    return;
+  }
+  if (at.since !== undefined && now() - at.since >= room.lineWaitMs) {
+    call.late();
+    return;
+  }
+  if (
+    call.atOnce === true ||
+    call.size > room.lineWaitingBytes ||
+    lineMayAnswer(line.unsent(), room)
+  ) {
+    call.go();
+    return;
+  }
+  if (
+    line.less.length >= room.lineCalls ||
+    line.lessBytes + call.size > room.lineWaitingBytes
+  ) {
+    line.end();
+    return;
+  }
+  const since = at.since ?? now();
+  line.lessBytes += call.size;
+  line.less.push(() => {
+    line.lessBytes -= call.size;
+    whenLess(line, room, call, { now, since });
+  });
+};
+
+// The calls of a line that waited look again.
+export const letOn = (line: FullLine): void => {
+  for (const look of line.less.splice(0)) {
+    look();
+  }
 };
 
 // How long a line of this person may have bytes to send with none leaving.

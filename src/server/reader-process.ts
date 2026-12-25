@@ -12,8 +12,9 @@ export const READER_LIMITS = {
   // Each half of where it puts what is new. Left to V8 it grows with the reading, and a sheet of 40 thousand lines took
   // some 70 MB more for nothing.
   youngMb: 4,
-  // All the process may hold, with what is outside V8. Two read at once (document-reader.ts), and together they leave the
-  // server a quarter of what its container has (deploy/compose.yaml).
+  // All the process may hold, with what is outside V8. The app on a person's computer reads two at once and a server one
+  // at a time (document-reader.ts), which leaves the server more than half of what its container has
+  // (deploy/compose.yaml).
   memoryMb: 384,
   // Longer than whoever asked ever waits, for a server that ended without a word.
   ms: 60_000,
