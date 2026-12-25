@@ -10,10 +10,12 @@
 // origin: https://ana.example.com, nothing after it. A token (the server's own, `server.js link`)
 // signs in as it; a code (`server.js pair`, Settings › Pessoas › Conectar um celular) is traded,
 // once, for a key of this device's own (redeemCode, src/main/redeem.ts).
+import { basePath } from './base-path'
 import { IDENTITY, TUCANO_SCHEME } from './identity'
 import { L } from './lang'
 import { PRODUCT } from './product'
 import { safeOrigin } from './server-address'
+import { isWorkspacePicture } from './workspace-picture'
 
 export type Pairing = { origin: string } & ({ token: string } | { code: string } | { invite: string })
 
@@ -45,9 +47,11 @@ export function parsePairing(link: string): Pairing | null {
     return offered(u.searchParams, u.origin)
   }
   if ((u.protocol !== `${IDENTITY.scheme}:` && u.protocol !== `${TUCANO_SCHEME}:`) || u.hostname !== 'connect') return null
-  const origin = safeOrigin(u.searchParams.get('url') ?? '')
+  const address = u.searchParams.get('url') ?? ''
+  const origin = safeOrigin(address)
   const token = u.searchParams.get('token')
-  if (origin === undefined || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
+  // A server in a folder of an address is not one this app reaches: it keeps the host alone, where another system answers.
+  if (origin === undefined || new URL(address).pathname !== '/' || (token !== null && !/^[A-Za-z0-9_-]{16,256}$/.test(token))) return null
   if (token !== null) {
     return { origin, token }
   }
@@ -60,12 +64,17 @@ export const inviteLink = (origin: string, invite: string): string | undefined =
   return parsePairing(url) ? url : undefined
 }
 
-// A one-time code as a page shows it: the link the desktop app opens, a phone's, and the browser's.
-export interface PairingLink {
-  code: string
-  link: string
-  phone: string
+// A one-time code as links: the one the desktop app opens, a phone's, and the browser's. The apps reach no server in a
+// folder of an address, so that one has only the browser's.
+export interface PairingLinks {
+  link?: string
+  phone?: string
   browser: string
+}
+
+// What a page shows of one.
+export interface PairingLink extends PairingLinks {
+  code: string
   expiresAt: number
 }
 
@@ -74,6 +83,12 @@ export interface PairingLink {
 // The old home network bridge used `fp` to pin its certificate. Server links omit it.
 export const pairingLink = (p: { origin: string; fp?: string } & ({ token: string } | { code: string }), scheme: string = IDENTITY.scheme): string =>
   `${scheme}://connect?url=${encodeURIComponent(p.origin)}&${'code' in p ? `code=${encodeURIComponent(p.code)}` : `token=${encodeURIComponent(p.token)}`}${p.fp ? `&fp=${encodeURIComponent(p.fp)}` : ''}`
+
+// `address`: the one people open, with no slash at the end.
+export const pairingLinks = (address: string, code: string): PairingLinks => ({
+  browser: `${address}/?code=${code}`,
+  ...(basePath(address) === '/' ? { link: pairingLink({ origin: address, code }), phone: pairingLink({ origin: address, code }, TUCANO_SCHEME) } : {})
+})
 
 // Where a server's window may go: its own pages, and nothing else.
 export function onServer(url: string, origin: string): boolean {
@@ -170,17 +185,42 @@ export function serverNote(raw: unknown): ServerNote | null {
 }
 
 // Where a server's page in the desktop app can take the person, from its own workspace menu: one
-// of this computer's workspaces, or a server (that one, or another). The page gets the names and
-// ids only (DesktopPlaces), and what it asks for comes through here, so nothing else does.
-export type Place = { kind: 'workspace'; id: string } | { kind: 'server'; id: string }
+// of this computer's workspaces, or a server (that one, or another). The page gets the ids,
+// the addresses and how each server shows (DesktopPlaces), and what it asks for comes through here, so nothing else does. Or the app's
+// own page (connect), to add a server.
+export type Place = { kind: 'workspace'; id: string } | { kind: 'server'; id: string } | { kind: 'connect' }
 export interface DesktopPlaces {
   workspaces: { id: string; name: string }[] // this computer's
-  servers: { id: string; name: string; open: boolean }[] // open: the one on screen
+  servers: { id: string; name: string; open: boolean; face?: ServerFace }[] // open: the one on screen
+  // On a Mac, in an app that takes its bar away once the page draws the way back: whether the window's buttons are
+  // over the page then (not in full screen). Absent: the app keeps its bar, and the buttons in it.
+  windowButtons?: boolean
+}
+// How a server shows among the others: its workspace's name and picture, as its own page tells the app.
+export interface ServerFace {
+  name: string
+  picture?: string
+}
+// The page could be anyone's, and what it says is drawn in the other servers' pages: a short name, and a picture that
+// is an inline image. Not an address, which would have those pages call wherever it points.
+export function serverFace(raw: unknown): ServerFace | undefined {
+  if (typeof raw !== 'object' || raw === null || !('name' in raw) || typeof raw.name !== 'string') {
+    return undefined
+  }
+  const name = raw.name.trim().slice(0, 80)
+  if (name === '') {
+    return undefined
+  }
+  const picture = 'picture' in raw ? raw.picture : undefined
+  return isWorkspacePicture(picture) && picture.startsWith('data:') ? { name, picture } : { name }
 }
 const PLACE_ID = /^[A-Za-z0-9-]{1,64}$/ // workspaces: uuid7; servers: randomUUID
 export function placeOf(raw: unknown): Place | null {
   if (!raw || typeof raw !== 'object') return null
   const p = raw as Record<string, unknown>
+  if (p.kind === 'connect') {
+    return { kind: 'connect' }
+  }
   if ((p.kind !== 'workspace' && p.kind !== 'server') || typeof p.id !== 'string' || !PLACE_ID.test(p.id)) return null
   return { kind: p.kind, id: p.id }
 }

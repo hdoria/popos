@@ -8,7 +8,7 @@
 //   node out/main/server.js owner <name>     the first owner of an empty installation, their key in owner.key
 //   node out/main/server.js pair [minutes] [person]   a one-time link for the owner, or for another person by name or id
 //   node out/main/server.js reconcile        takes back what a restored copy must not give (reconcile.ts)
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -17,7 +17,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn, visitorAddress } from './guard'
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
-import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -36,6 +36,8 @@ import { signInDoorPage, signInHello, signInPost } from './sign-in-http'
 import type { SignInDoor, Visit } from './sign-in-http'
 import { serveChannels } from './postgres-channels'
 import { servePeople } from './postgres-people'
+import { servePush, startPush } from './postgres-push'
+import { servePushWorker } from './push-worker'
 import { SIGN_OUT } from '../shared/sign-out'
 import { keyEndedBefore, SignOut } from './sign-out'
 import { serveWiki } from './postgres-wiki'
@@ -48,6 +50,7 @@ import { serveKnowledge } from './postgres-knowledge'
 import { serveMessageReactions } from './postgres-message-reactions'
 import { serveMessageEdits } from './postgres-message-edits'
 import { serveTasks } from './postgres-tasks'
+import { serveTeamBoards } from './postgres-team-board'
 import { serveTyping } from './postgres-typing'
 import { loadMigrations } from '../core/postgres/migrations'
 import { PostgresPeople } from '../core/postgres/people'
@@ -69,13 +72,13 @@ import { PostgresConnectors } from '../core/postgres/connectors'
 import { sealer } from '../core/postgres/sealing'
 import { INTERNAL_ENV, internalOrigins, remoteFetch } from '../core/remote-mcp/reach'
 import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } from './postgres-connectors'
-import { TUCANO_SCHEME } from '../shared/identity'
-import { inviteLink, type PairingLink, pairingLink } from '../shared/servers'
+import { basePath } from '../shared/base-path'
+import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { appFile } from './app-files'
 import { BOOT_SLOW_MS, bootScreen } from '../shared/boot-screen'
 import { invitePage, joinFields, joinRequest, noAccessPage, signinOf, unauthorizedText } from './people'
-import { brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
+import { brandAt, brandIndex, loadServerBrand, productAt, serveBrand } from './brand'
 import type { InviteInfo, Person } from '../shared/types'
 import { inLang, isLang, L, lang, langOf, setLang, setProductName, type Lang } from '../shared/lang'
 
@@ -109,7 +112,7 @@ const page = join(import.meta.dirname, '..', 'renderer')
 // A brand with problems stops the server, which says what they are.
 const brand = (() => {
   try {
-    return loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page })
+    return brandAt(loadServerBrand({ brandDir: process.env['BRAND_DIR'], product: productAt(join(import.meta.dirname, '..', '..')), pageDir: page }), basePath(process.env.TUCANO_URL))
   } catch (error) {
     return refuseToStart(error)
   }
@@ -193,8 +196,10 @@ if (process.argv[2] === 'pair') {
   const person = await personHere(database, asked).catch(refuseToStart)
   const { code } = pairCodes.make(person.owner ? null : person.id, minutes)
   console.log(`A one-time link for ${person.name}${person.owner ? ', the owner' : ''}, good for ${minutes} minute${minutes === 1 ? '' : 's'}. Whoever opens it is signed in as them:`)
-  console.log(pairingLink({ origin: publicUrl, code }))
-  console.log(`${publicUrl}/?code=${code}\nOn a phone, in the Tucano app: ${pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME)}`)
+  const { browser, link, phone } = pairingLinks(publicUrl, code)
+  // In a folder of an address, only the browser gets there.
+  const lines = [link, browser, phone === undefined ? undefined : `On a phone, in the Tucano app: ${phone}`]
+  console.log(lines.filter((line) => line !== undefined).join('\n'))
   process.exit(0)
 }
 // The installation's key: the database accepts only the one it was set up with (its fingerprint).
@@ -286,7 +291,7 @@ async function seePeople(): Promise<void> {
 function index(): string {
   return brandIndex(readFileSync(join(page, 'index.html'), 'utf8'), brand)
     .replace('frame-src tucano:', "frame-src 'self' tucano:")
-    .replace('<title>', '<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js"></script>\n    <title>')
+    .replace('<title>', `<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <script src="./tucano-web.js?v=${WEB_VERSION}"></script>\n    <title>`)
     // Shown while the app's script and the workspace come down (seconds, more on a slow connection):
     // the app draws the same screen over it as soon as it starts (src/shared/boot-screen.ts).
     .replace('<div id="root"></div>', `<div id="root">${bootScreen({ title: L('server.index.loadingYourTucano', { product }), slow: L('server.index.takingLongerThanUsual') })}</div>`)
@@ -301,7 +306,8 @@ const pairDoor: PairDoor = {
   mint: async (person, label, madeAt, by) => (await ask<{ key?: string }>({ type: 'device-key', person, label, madeAt, by }))?.key,
   owner: () => ownerName,
   nameOf: (person) => names.get(person ?? ownerId ?? ''),
-  brand: brand.page
+  brand: brand.page,
+  base: brand.base
 }
 
 // What needs the desktop's core (uploads, files, documents, a server's folders, agents' pages, MCP, a connector's
@@ -347,7 +353,7 @@ async function companyOffered(): Promise<boolean> {
   }
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
+const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -385,7 +391,7 @@ function atSignIn(visit: Omit<CompanyVisit, 'door'>): boolean {
   if (!company || !isCompanyPath(url.pathname)) {
     return false
   }
-  const door = { brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
+  const door = { base: brand.base, brand: brand.page, company, doors, langOf: pageLang, linked: companyLinked, me: signedInHere }
   companySignIn({ ...visit, door }).catch(unavailable(req, res))
   return true
 }
@@ -400,6 +406,13 @@ const server = createServer((req, res) => {
   }
 })
 
+// The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
+// Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
+// notice (push-worker.ts).
+function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
+  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || atSignIn({ ip, req, res, url })
+}
+
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const url = new URL(req.url ?? '/', 'http://x')
   const ip = addressOf(req)
@@ -409,9 +422,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') return void res.writeHead(404, BASE_HEADERS).end()
     return void checkDatabase().then(() => res.writeHead(204, BASE_HEADERS).end(), unavailable(req, res))
   }
-  // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
-  // Signing in by email or with the company's account answers there too.
-  if (serveBrand(brand, req, res, url) || atSignIn({ ip, req, res, url })) return
+  if (forAnyone(req, res, url, ip)) return
   if (!OPEN_PATHS.has(url.pathname) && !signedInPath(url.pathname)) return notOnPostgresYet(req, res)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
@@ -508,15 +519,14 @@ async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): 
     return app ? json(res, 400, { error }) : again(error)
   }
   if (app) return json(res, 200, { key: out.key })
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''
-  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': `tucano=${out.key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=31536000${secure}`, location: './', 'cache-control': 'no-store' }).end()
+  res.writeHead(302, { ...BASE_HEADERS, 'set-cookie': cookieFor(req, out.key, brand.base), location: './', 'cache-control': 'no-store' }).end()
 }
 
 // A one-time code that signs a device in as this person, as the link the phone opens and as the browser's. `by`: whoever
 // asked for it, when it is for someone else.
 function pairing(personId: string, minutes?: number, by?: string): PairingLink {
   const { code, expiresAt } = pairCodes.make(personId, minutes, by)
-  return { code, link: pairingLink({ origin: publicUrl, code }), phone: pairingLink({ origin: publicUrl, code }, TUCANO_SCHEME), browser: `${publicUrl}/?code=${code}`, expiresAt }
+  return { code, expiresAt, ...pairingLinks(publicUrl, code) }
 }
 
 // What a signed-in person reaches: who they are (/session), a pairing code for one more of their devices
@@ -552,7 +562,9 @@ function answerPerson(req: IncomingMessage, res: ServerResponse, url: URL, perso
 
 // The app's page, the bridge it runs on (WEB) and the app's own files.
 function appPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
-  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']! }).end(WEB)
+  // The page and its bridge go together, so no copy is kept: with none said, a proxy in front (Cloudflare) had browsers
+  // keep it for a day, and a new page ran on an old bridge.
+  if (url.pathname === '/tucano-web.js') return void res.writeHead(200, { ...BASE_HEADERS, 'content-type': TYPES['.js']!, 'cache-control': 'private, no-cache' }).end(WEB)
   if (url.pathname === '/' || url.pathname === '/index.html') return void res.writeHead(200, { ...PAGE_HEADERS, 'content-type': TYPES['.html']!, 'cache-control': 'no-cache' }).end(index())
   const name = decodedPath(url.pathname)
   const path = name === undefined ? '' : normalize(join(page, name))
@@ -577,12 +589,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   ${RELOAD_SHIM}
   let client = null
   // The conversation open on this page, told to the server once the line is up (and on each change),
-  // so what arrives there is read already, as on the desktop.
+  // so what arrives there is read already, as on the desktop. Out of sight (another tab, a locked phone)
+  // it isn't being read: what arrives stays unread, and the person's devices are told.
   let looking = null
+  let word = 0
   const tellViewing = () => {
     if (!client) return
-    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking }) }).catch(() => {})
+    word += 1
+    fetch('./viewing?c=' + encodeURIComponent(client), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: looking, hidden: document.visibilityState === 'hidden', word }) }).catch(() => {})
   }
+  document.addEventListener('visibilitychange', () => looking && tellViewing())
   // Starting fresh is how this page reconnects, once the server answers (reloader). What's typed in
   // the message field is kept first (App.tsx listens), so a reload on its own never costs a draft.
   // Once: the old line is closed first, so a slow reload doesn't keep two streams pulling at once.
@@ -703,11 +719,16 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // A notification of the system, as the desktop app shows, unless the person is reading that
   // conversation here. Inside the Tucano app (Settings › Servers) the app shows it as its own
   // (src/preload/server.ts), and a click brings that server and conversation back on screen.
-  // A browser asks for permission once, on the first click (it won't ask without one), and shows
-  // none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
+  // A browser asks for permission only once the person chose to be told (renderer/src/push.ts) or tries
+  // one, and shows none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
   const desktop = window.tucanoDesktop
+  // A notice that came with the app closed, touched with this page open (push-worker.ts).
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+    const to = e.data && e.data.openPush
+    if (to && to.conversationId) toConversation(to.conversationId, to.threadId || undefined)
+  })
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
@@ -809,8 +830,6 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       else go('')
       choose.focus()
     })
-  if (!desktop && notifyState() === 'ask')
-    document.addEventListener('pointerdown', () => void Notification.requestPermission().catch(() => {}), { once: true })
   window.tucano = {
     connect,
     isSignedOut: () => access.gone,
@@ -839,11 +858,13 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     // In the desktop app: its workspaces and servers, in this page's own workspace menu (the app's bar
     // over the page goes away while the menu draws them). An older app has none of it: the bar stays.
     places: desktop && desktop.places
-      ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os }
+      ? { list: () => desktop.places(), onChanged: (cb) => desktop.onPlaces(cb), go: (p) => desktop.go(p), own: (on) => desktop.own(on), os: desktop.os, face: desktop.face ? (face) => desktop.face(face) : undefined }
       : undefined
   }
 })()
 `
+// In its address, so a copy kept from before is never the one a newer page asks for.
+const WEB_VERSION = createHash('sha256').update(WEB).digest('hex').slice(0, 16)
 
 try {
   // One server per installation's database (instance-lock.ts): taken before anything migrates, recovers or
@@ -891,7 +912,8 @@ try {
     name: product,
     changed: () => postgresChat?.connectionsChanged()
   })
-  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, agents: { service, connectors } })
+  const push = startPush(pool, { brand: workspaceName, installationId: database.installation.id, key, site: publicUrl })
+  postgresChat = new PostgresChatPages(pool, registry, { installation: { name: workspaceName }, arrived: push.arrived, agents: { service, connectors } })
   serveAi(postgresChat, service)
   serveConnectors(postgresChat, connectors)
   await postgresChat.start()
@@ -899,6 +921,7 @@ try {
   serveMessageReactions(postgresChat, pool)
   serveMessageEdits(postgresChat, pool)
   serveTyping(postgresChat, pool)
+  servePush(postgresChat, push)
   signOut = new SignOut(new PostgresDevices(pool), postgresChat)
   if (mail) {
     emails = startEmails(pool, {
@@ -923,6 +946,7 @@ try {
   serveCompanySignIn(postgresChat, company)
   serveTeamHistory(postgresChat, pool)
   serveTasks(postgresChat, pool)
+  serveTeamBoards(postgresChat, pool)
   serveKnowledge(postgresChat, pool, service)
   serveWiki(postgresChat, pool)
   serveWikiMessages(postgresChat, pool)
@@ -941,7 +965,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(() => whatsapp.stop())
+    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))

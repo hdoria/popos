@@ -50,6 +50,8 @@ export interface Here {
 }
 
 export interface CompanyDoor {
+  // The folder this server answers in (src/shared/base-path.ts).
+  base: string;
   brand: PageBrand;
   company: PostgresCompanySignIn;
   doors: Doors;
@@ -213,7 +215,7 @@ async function cameBack(v: CompanyVisit): Promise<void> {
   if (!came) {
     show(v, lang, { said: "limited" });
   } else if (came.status === "in") {
-    back(res, "../../", [cookieFor(req, came.key), gone]);
+    back(res, "../../", [cookieFor(req, came.key, door.base), gone]);
   } else if (came.status === "failed") {
     failed(v, lang, came.problem);
   } else if (came.status === "confirm") {
@@ -323,7 +325,7 @@ async function join(v: CompanyVisit): Promise<void> {
     show(v, lang, { said: "limited" });
   } else if (done.status === "in") {
     back(res, "../../", [
-      cookieFor(req, done.key),
+      cookieFor(req, done.key, door.base),
       setCookie(req, JOIN_COOKIE, "", 0),
     ]);
   } else if (done.status === "again") {

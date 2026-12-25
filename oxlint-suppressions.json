@@ -9328,7 +9328,7 @@
       "count": 3
     },
     "curly": {
-      "count": 37
+      "count": 36
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -9355,7 +9355,7 @@
       "count": 1
     },
     "typescript/return-await": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 13
@@ -9376,7 +9376,7 @@
       "count": 5
     },
     "unicorn/switch-case-braces": {
-      "count": 3
+      "count": 2
     }
   },
   "src/core/postgres/agent-questions.ts": {
@@ -9461,7 +9461,7 @@
       "count": 2
     },
     "typescript/no-non-null-assertion": {
-      "count": 4
+      "count": 2
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 1
@@ -9479,7 +9479,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 31
+      "count": 30
     },
     "unicorn/no-await-expression-member": {
       "count": 13
@@ -10454,10 +10454,7 @@
       "count": 1
     },
     "require-unicode-regexp": {
-      "count": 3
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 1
+      "count": 2
     },
     "typescript/no-unsafe-argument": {
       "count": 1
@@ -10475,7 +10472,7 @@
       "count": 1
     },
     "typescript/strict-boolean-expressions": {
-      "count": 8
+      "count": 7
     }
   },
   "src/core/postgres/opening.ts": {
@@ -15920,10 +15917,10 @@
   },
   "src/main/servers.ts": {
     "curly": {
-      "count": 65
+      "count": 64
     },
     "import/consistent-type-specifier-style": {
-      "count": 4
+      "count": 3
     },
     "no-console": {
       "count": 3
@@ -16195,7 +16192,7 @@
       "count": 2
     },
     "typescript/dot-notation": {
-      "count": 5
+      "count": 4
     },
     "typescript/no-confusing-void-expression": {
       "count": 11
@@ -17229,7 +17226,7 @@
       "count": 21
     },
     "no-nested-ternary": {
-      "count": 107
+      "count": 106
     },
     "no-plusplus": {
       "count": 2
@@ -17510,7 +17507,7 @@
       "count": 5
     },
     "curly": {
-      "count": 38
+      "count": 37
     },
     "eqeqeq": {
       "count": 1
@@ -17615,7 +17612,7 @@
       "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 46
+      "count": 45
     },
     "typescript/strict-void-return": {
       "count": 6
@@ -20232,20 +20229,14 @@
     }
   },
   "src/renderer/src/components/PostgresAgents.tsx": {
-    "complexity": {
-      "count": 1
-    },
     "curly": {
-      "count": 19
+      "count": 10
     },
     "import/consistent-type-specifier-style": {
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 4
-    },
-    "no-sequences": {
-      "count": 4
+      "count": 1
     },
     "no-use-before-define": {
       "count": 1
@@ -20254,46 +20245,31 @@
       "count": 1
     },
     "prefer-destructuring": {
-      "count": 2
+      "count": 1
     },
     "promise/always-return": {
-      "count": 2
+      "count": 1
     },
     "promise/catch-or-return": {
-      "count": 4
+      "count": 1
     },
     "promise/prefer-catch": {
-      "count": 3
+      "count": 1
     },
     "react/button-has-type": {
-      "count": 12
+      "count": 5
     },
     "react/exhaustive-effect-dependencies": {
       "count": 1
     },
-    "react/hook-use-state": {
-      "count": 1
-    },
-    "require-unicode-regexp": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
-      "count": 16
-    },
-    "typescript/prefer-nullish-coalescing": {
-      "count": 1
+      "count": 5
     },
     "typescript/strict-boolean-expressions": {
-      "count": 7
-    },
-    "typescript/strict-void-return": {
-      "count": 1
-    },
-    "unicorn/catch-error-name": {
       "count": 3
     },
-    "unicorn/no-negated-condition": {
-      "count": 1
+    "unicorn/catch-error-name": {
+      "count": 2
     }
   },
   "src/renderer/src/components/PostgresToolApprovals.tsx": {
@@ -22691,7 +22667,7 @@
       "count": 1
     },
     "curly": {
-      "count": 13
+      "count": 12
     },
     "import/consistent-type-specifier-style": {
       "count": 3
@@ -22705,9 +22681,6 @@
     "jsx-a11y/interactive-supports-focus": {
       "count": 1
     },
-    "no-empty-function": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 3
     },
@@ -22715,7 +22688,7 @@
       "count": 1
     },
     "no-void": {
-      "count": 3
+      "count": 2
     },
     "promise/always-return": {
       "count": 1
@@ -22724,7 +22697,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 2
+      "count": 1
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -22739,10 +22712,10 @@
       "count": 1
     },
     "typescript/consistent-return": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-confusing-void-expression": {
-      "count": 17
+      "count": 16
     },
     "typescript/no-non-null-assertion": {
       "count": 3
@@ -27801,7 +27774,7 @@
       "count": 6
     },
     "no-console": {
-      "count": 13
+      "count": 12
     },
     "no-nested-ternary": {
       "count": 2
@@ -27858,7 +27831,7 @@
       "count": 4
     },
     "typescript/promise-function-async": {
-      "count": 7
+      "count": 6
     },
     "typescript/return-await": {
       "count": 2
@@ -35603,7 +35576,7 @@
       "count": 25
     },
     "typescript/no-unsafe-member-access": {
-      "count": 43
+      "count": 42
     },
     "typescript/no-unsafe-return": {
       "count": 17
@@ -45020,15 +44993,9 @@
   },
   "test/postgres-agent-wiki-settings-ui.test.tsx": {
     "curly": {
-      "count": 3
+      "count": 1
     },
     "no-promise-executor-return": {
-      "count": 1
-    },
-    "no-sequences": {
-      "count": 1
-    },
-    "no-unused-expressions": {
       "count": 1
     },
     "no-void": {
@@ -45038,7 +45005,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 9
+      "count": 2
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -45046,35 +45013,17 @@
     "typescript/no-unnecessary-type-assertion": {
       "count": 1
     },
-    "typescript/no-unsafe-assignment": {
-      "count": 2
-    },
-    "typescript/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "typescript/non-nullable-type-assertion-style": {
-      "count": 2
-    },
     "typescript/promise-function-async": {
       "count": 3
     },
     "typescript/strict-boolean-expressions": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-void-return": {
-      "count": 4
-    },
-    "typescript/unbound-method": {
       "count": 1
-    },
-    "unicorn/consistent-function-scoping": {
-      "count": 1
-    },
-    "unicorn/no-useless-undefined": {
-      "count": 3
     },
     "unicorn/prefer-query-selector": {
-      "count": 2
+      "count": 1
     },
     "vitest/prefer-called-once": {
       "count": 1
@@ -45087,15 +45036,6 @@
     },
     "vitest/prefer-strict-equal": {
       "count": 5
-    },
-    "vitest/prefer-to-be-falsy": {
-      "count": 1
-    },
-    "vitest/prefer-to-be-truthy": {
-      "count": 1
-    },
-    "vitest/require-mock-type-parameters": {
-      "count": 3
     }
   },
   "test/postgres-agent-wiki-settings.test.ts": {
@@ -51299,7 +51239,7 @@
       "count": 7
     },
     "no-plusplus": {
-      "count": 4
+      "count": 3
     },
     "no-promise-executor-return": {
       "count": 2
@@ -51327,9 +51267,6 @@
     },
     "typescript/no-unsafe-type-assertion": {
       "count": 4
-    },
-    "typescript/prefer-for-of": {
-      "count": 1
     },
     "typescript/promise-function-async": {
       "count": 2
@@ -61597,10 +61534,7 @@
       "count": 3
     },
     "no-inline-comments": {
-      "count": 8
-    },
-    "no-promise-executor-return": {
-      "count": 1
+      "count": 6
     },
     "no-sequences": {
       "count": 1
@@ -61611,20 +61545,14 @@
     "prefer-named-capture-group": {
       "count": 1
     },
-    "promise/param-names": {
-      "count": 1
-    },
     "require-unicode-regexp": {
       "count": 2
     },
     "typescript/promise-function-async": {
       "count": 1
     },
-    "typescript/strict-void-return": {
-      "count": 1
-    },
     "unicorn/consistent-function-scoping": {
-      "count": 4
+      "count": 3
     },
     "unicorn/import-style": {
       "count": 1

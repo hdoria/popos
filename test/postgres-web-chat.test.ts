@@ -302,7 +302,11 @@ describe.skipIf(!PROOF)('the chat on the web server on PostgreSQL', () => {
     const app = await fetch(`${origin(server)}/`, { headers: { cookie: `tucano=${key}` } })
     expect(app.status).toBe(200)
     expect(await app.text()).toContain('tucano-web.js')
-    expect((await fetch(`${origin(server)}/tucano-web.js`, { headers: { cookie: `tucano=${key}` } })).status).toBe(200)
+    const script = await fetch(`${origin(server)}/tucano-web.js`, { headers: { cookie: `tucano=${key}` } })
+    expect(script.status).toBe(200)
+    // The page never asks to send notices by itself, only when someone tries one: a "no" to a question out of nowhere is
+    // hard to undo in a browser.
+    expect((await script.text()).match(/^.*requestPermission.*$/gmu)).toStrictEqual([expect.stringContaining("if (!desktop && notifyState() === 'ask') await")])
 
     const page = await openPage(server, key)
     const snap = await page.call<Snapshot>('snapshot', {})

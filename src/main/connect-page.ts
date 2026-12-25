@@ -41,6 +41,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,
 #top{position:fixed;inset:0 0 auto 0;height:40px;-webkit-app-region:drag}
 #bar{display:none;position:fixed;z-index:1;inset:0 0 auto 0;height:40px;align-items:center;gap:10px;padding:0 12px 0 ${mac ? 84 : 12}px;background:var(--bg);border-bottom:1px solid var(--line);-webkit-app-region:drag}
 body.on-server #bar{display:flex}body.on-server .wrap{visibility:hidden}
+body.is-covered :is(#top,#bar){display:none}
 #bar button{-webkit-app-region:no-drag}#bar-name{font-weight:600}
 .wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:56px 24px 32px}
 main,section{width:100%;max-width:420px;background:var(--card);border-radius:22px;box-shadow:0 0 0 1px var(--line)}
@@ -168,6 +169,8 @@ async function render() {
   const list = await api.list()
   const open = list.find((s) => s.open)
   document.body.classList.toggle('on-server', !!open)
+  // The server's page fills the window: the strips that move it would take the clicks meant for that page.
+  document.body.classList.toggle('is-covered', !!open && open.own)
   $('bar-name').textContent = open ? open.name : ''
   $('servers').replaceChildren(...list.map((s) => {
     const li = document.createElement('li')

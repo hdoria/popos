@@ -24,7 +24,7 @@ it('continues a stateless read with its own call id and prior output, only withi
   const signal = new AbortController().signal
   const result = await service.reply(ask, signal)
   if (!result.ok || !result.continuation) throw new Error('missing continuation')
-  await service.reply({ ...ask, reads: [{ ...result.continuation, output: 'approved source' }] }, signal)
+  await service.reply({ ...ask, reads: [{ items: result.continuation.items, results: [{ callId: 'call_12', output: 'approved source' }] }] }, signal)
   await service.reply(ask, signal)
   expect(sent[1]!.input).toEqual([
     { role: 'user', content: ask.input[0]!.text }, opaque, item,
@@ -37,8 +37,8 @@ it('continues a stateless read with its own call id and prior output, only withi
   }
 })
 
-it('cannot continue a malformed or unsolicited read, or one among several calls', async () => {
-  for (const output of [[item, item], [{ ...item, call_id: null }], [{ ...item, call_id: '' }], [{ ...item, name: 'docs_read' }], [{ type: 'unrecognized' }, item]]) {
+it('cannot continue a malformed or unsolicited read, or calls it cannot tell apart', async () => {
+  for (const output of [[item, item], [item, { ...item, call_id: '' }], [item, { ...item, call_id: undefined }], [item, { ...item, call_id: 'call 7' }], [{ ...item, call_id: null }], [{ ...item, call_id: '' }], [{ ...item, name: 'docs_read' }], [{ type: 'unrecognized' }, item]]) {
     const { service } = fake(output)
     expect(await service.reply(ask, new AbortController().signal)).not.toHaveProperty('continuation')
   }

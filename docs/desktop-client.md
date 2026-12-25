@@ -74,7 +74,8 @@ ignored.
 A pairing link is either `popos://connect?url=<origin>&code=<code>` or the browser link `https://<host>/?code=<code>`.
 A `tucano://connect` link, from an older server or a phone's QR code, still works when pasted. The system hands those to
 the Tucano app, never to this one.
-`parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only. The person pastes the link on the
+`parsePairing` (`src/shared/servers.ts`) accepts https, or http on loopback only, and no address with a folder: the app
+keeps the host alone, and the root there may be another system. The person pastes the link on the
 connection page, or the system hands it over (`open-url`, or an argument on Windows and Linux).
 
 An invite's link works too: `https://<host>/?invite=<code>` pasted, or `popos://connect?url=<origin>&invite=<code>`, which
@@ -94,11 +95,18 @@ then is the invite spent.
 - The connection page reaches main through six calls: `servers:list` (no tokens), `connect:pair`, `connect:door`,
   `servers:open`, `servers:local` and `connect:forget`. Main checks that each call comes from the window's main frame at exactly
   `popos://desktop/connect`.
-- A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, and moving to
-  another server. It never gets the connection page's bridge. Its session grants notifications, clipboard writes,
-  audio-only microphone and full screen, and nothing else.
-- The app draws a 40 px bar over every server's page, with the server's address and the way back. A page asking to
-  draw its own (`server:own`) is ignored, so the address on screen always comes from the app.
+- A server's page gets `src/preload/server.ts` only: notifications, update state, the list of servers, moving to
+  another server, and saying how this one shows among them (`server:face`: its workspace's name and picture). Every
+  connected server's page gets the others' addresses, names and pictures. Main takes a name of up to 80 characters and
+  an inline image of up to 32,000, never an image's address, tells the other pages at most four times a
+  second, and keeps them in memory only. The page never gets
+  the connection page's bridge. Its session grants notifications, clipboard writes, audio-only microphone and full
+  screen, and nothing else.
+- The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose
+  workspace menu is on screen (`server:own`) fills the window, and the window's buttons go in its header. A page that doesn't send `server:face` is from an older
+  server, without a way to the connection page of its own, and keeps the bar. The address is
+  then in that menu, or in the rail with more than one server, drawn by the page. The bar comes
+  back when the menu goes or the page doesn't load. On Windows and Linux the bar always stays.
 - Lending the computer to a server (`server:lend`, `servers:node`) has no handler. A `node` flag saved by an earlier
   version stays in `servers.json` and is never used.
 
@@ -107,8 +115,12 @@ then is the invite spent.
 - A page that fails to load, hangs for 15 seconds or gets a 5xx answer shows a reconnecting page and tries again after
   1, 2, 3, 5, 8, 13 and 20 seconds, then every 30 seconds. Waking the computer, unlocking it or focusing the app tries
   at once.
-- The bar's **Servers** button, the menu's **Servers** submenu and the tray switch between servers or go back to the
+- The bar's **Servers** button (without the bar, **Connect to a server** in the page's workspace menu), the menu's
+  **Servers** submenu and the tray switch between servers or go back to the
   connection page.
+- With more than one server, the page's rail has them at its top, each by its workspace's picture or its initial, and
+  **+** to add another. The workspace menu then lists none. The simple look (Leve) has no rail and keeps them in the
+  menu, as does a page in an app from before `server:face`.
 - **Forget** asks first, then removes the server's view, clears its partition (cookies and storage) and deletes its
   entry. Before that it ends this computer's key on the server (`src/main/sign-out.ts`,
   [`POST /sign-out`](postgres-devices.md#signing-out-the-device-you-are-on)). When the server doesn't confirm that in 5

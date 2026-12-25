@@ -164,6 +164,7 @@ import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../
 import { AgentCardButton } from './AgentCard'
 import { AgentFirstSteps } from './AgentFirstSteps'
 import { AgentInTest } from './AgentTest'
+import { PickedReason, useAnswersHint, useLeadGoesOn } from './ChannelAnswers'
 import { StarterQuestions } from './StarterQuestions'
 import { ArrivalCard, useArrivalHere } from './ArrivalCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
@@ -176,9 +177,11 @@ import { toolName } from '../../../shared/tool-aliases'
 import type { ChannelSummaryView } from '../../../shared/rpc'
 import { call } from '../rpc'
 import { onPostgres, serves } from '../served'
+import { openAgentSettings } from './AgentArchive'
 import { AgentReplyStatus, talkTo } from './PostgresAgents'
+import { ReplyRows } from './ReplyRows'
 import { useAgentsOff } from '../agents-off'
-import { managesAgents, useAgentAccess } from '../postgres-agents'
+import { managesAgents, useAgentAccess, wasDraft } from '../postgres-agents'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
 export function Details({ label, initiallyOpen = false, children }: { label: string; initiallyOpen?: boolean; children: ReactNode }): ReactNode {
@@ -404,7 +407,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
               </button>
             )}
             {dmAgent && !(gone && onPostgres()) && (!agentAccess || managesAgents(false)) && (
-              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openDialog({ kind: 'agent-editor', agentId: dmAgent.id }) : navigate({ kind: 'agent', id: dmAgent.id }))}>
+              <button className="icon-btn" title={L('ui.conversation.nameSSettings', { name: dmAgent.name })} aria-label={L('ui.conversation.nameSSettings', { name: dmAgent.name })} onClick={() => (agentAccess ? openAgentSettings(dmAgent) : navigate({ kind: 'agent', id: dmAgent.id }))}>
                 <Icon name="gear" size={16} />
               </button>
             )}
@@ -439,7 +442,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         )}
 
         {pgChannel && <ArrivalCard conversationId={id} />}
-        <MessageList messages={timeline} replies={chat ? undefined : replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        <MessageList messages={timeline} replies={chat ? undefined : replies} threadOpen={chat ? undefined : thread} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
         {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
@@ -544,6 +547,7 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
   const you = useStore((s) => s.you)
   const agents = useStore((s) => s.agents)
   const leve = useStore(isLeve)
+  const answersHint = useAnswersHint(conversationId)
   if (!conv) return null
   const list = (xs: string[]): string => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(xs)
   const here = conv.people ? people.filter((p) => conv.people!.some((x) => x.id === p.id)) : people
@@ -557,7 +561,8 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
       ? L('ui.conversation.groupStartLeveTitle', { open: !conv.people })
       : L('ui.conversation.groupStartTitle', { name: conv.name })
   // On PostgreSQL no agent answers between two people (src/core/postgres/agent-replies.ts).
-  const rule = conv.pair ? (onPostgres() ? L('ui.conversation.groupStartPairRuleNoAgents') : L('ui.conversation.groupStartPairRule', { leve })) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
+  const usual = conv.pair ? (onPostgres() ? L('ui.conversation.groupStartPairRuleNoAgents') : L('ui.conversation.groupStartPairRule', { leve })) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
+  const rule = conv.lead === undefined || answersHint === undefined ? usual : `${answersHint}.`
   return (
     <div className="messages messages--empty">
       <div className="empty group-start">
@@ -579,13 +584,13 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
 const MESSAGE_BATCH = 16
 const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
 
-type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }
+type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode; threadOpen?: string }
 
 export function MessageList(props: MessageListProps): ReactNode {
   return <ConversationRows key={props.conversationId} {...props} />
 }
 
-function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: MessageListProps): ReactNode {
+function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead, threadOpen }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
@@ -861,12 +866,15 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           (m.author.kind !== 'agent' || (prev.author.kind === 'agent' && prev.author.id === m.author.id)) &&
           (m.author.kind !== 'person' || (prev.author.kind === 'person' && prev.author.id === m.author.id)) &&
           m.at - prev.at < 5 * 60_000 &&
+          // Why an agent spoke is said beside its name.
+          m.picked === prev.picked &&
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
         return <MessageRow key={m.id} message={m} grouped={grouped} replies={replies && (replies.get(m.id) ?? NO_REPLIES)} ask={item.ask} askReplies={item.ask && replies?.get(item.ask.id)} fold={m.id !== latestReply} earlier={chain.earlier.get(m.id)} />
       })}
       {windowed.bottom > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.bottom }} />}
+      <ReplyRows conversationId={conversationId} rootId={rootId} threadOpen={threadOpen} threads={!!replies} words={draftWords} />
       {farFromBottom && (
         <div className="messages__jump">
           <button className="messages__jump-btn" title={L('ui.conversation.goToTheEnd')} aria-label={L('ui.conversation.goToTheEndOfTheConversation')} onClick={() => ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: windowed.bottom || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })}>
@@ -1155,6 +1163,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             <span className="lvm__who">
               {agent.name}
               <small>{[agent.role, time(message.at)].filter(Boolean).join(' · ')}</small>
+              <PickedReason message={message} />
               {askedBy && <em>{askedBy}</em>}
             </span>
           )}
@@ -1226,7 +1235,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   return (
     <>
     {/* Someone else's message reads like any other voice in the conversation: on the left, with their name. */}
-    <article className={`msg ${agent || ghost ? 'msg--agent' : other ? 'msg--agent msg--person' : 'msg--me'} ${grouped ? 'msg--grouped' : ''} ${threadOpen && !hasTeamReply ? 'is-thread-open' : ''}`} data-id={message.id}>
+    <article className={`msg ${agent || ghost ? 'msg--agent' : other ? 'msg--agent msg--person' : 'msg--me'} ${grouped ? 'msg--grouped' : ''} ${threadOpen && !hasTeamReply ? 'is-thread-open' : ''}${wasDraft(message.id) ? ' is-settled' : ''}`} data-id={message.id}>
       <div className="msg__gutter">
         {!grouped &&
           (agent?.deleted ? (
@@ -1259,6 +1268,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
             {ask && <RoutineTag ask={ask} open={showAsk} onToggle={() => setShowAsk(!showAsk)} />}
             <span className="msg__time">{time(saidAt(message))}</span>
+            <PickedReason message={message} />
           </div>
         )}
         {ask && showAsk && <RoutineAsk ask={ask} />}
@@ -3319,6 +3329,8 @@ export function ReplyText({ text }: { text: string }): ReactNode {
 }
 const plainMarkdown = { pre: CodeBlock, a: (p: { href?: string; children?: ReactNode }) => <WikiLink href={p.href}>{p.children}</WikiLink>, span: MentionSpan }
 
+const draftWords = (text: string): ReactNode => <StreamingMarkdown urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(readable(text))}</StreamingMarkdown>
+
 // While the whole steps come (a finished reply sends them in brief): one muted line, and a retry if they did not.
 export function StepsLoading({ failed, retry }: { failed: boolean; retry: () => void }): ReactNode {
   return failed ? (
@@ -4427,6 +4439,8 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const team = useStore(teamMode)
   const people = useStore((s) => s.people)
   const calledOnly = useStore(mentionsOnly) && !isDm
+  const answersHint = useAnswersHint(conversationId)
+  const leadGoesOn = useLeadGoesOn(conversationId, threadId)
   const pair = useStore((s) => !!s.conversations.find((c) => c.id === conversationId)?.pair)
   // Between two people on PostgreSQL, an @handle calls no agent: none is offered or colored.
   const plainPair = useStore((s) => pairOnPostgres(s, conversationId))
@@ -4574,8 +4588,9 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     if (handles.length > 0) {
       return agentsMentioned(handles, allAgents)
     }
-    // Alone here, a channel's one agent is called without an @ (`called` in src/core/postgres/agent-replies.ts).
-    const pinned = calledOnly || typed.trim() === '' ? [] : members.filter(isTeam)
+    // Alone here, a channel's one agent is called without an @ (`called` in src/core/postgres/agent-replies.ts), unless
+    // someone chose who answers there. A lead reads the words alone.
+    const pinned = calledOnly || answersHint !== undefined || typed.trim() === '' ? [] : members.filter(isTeam)
     return pinned.length === 1 ? pinned : []
   }
   const callees = onPostgres() ? callsWith(text) : []
@@ -4799,7 +4814,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           )}
           {tools}
           <span className={`composer__hint ${note ? 'composer__hint--warn' : ''}`}>
-            {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? L('ui.conversation.staysInThisThreadCallsSomeone') : isDm ? '' : calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))}
+            {note || (plain || tools || (onPostgres() && !members.length) ? '' : members[0]?.kind === 'tuca' ? L('ui.conversation.tucaPassesItToWhoeverOnThe') : threadId ? ((leadGoesOn ? answersHint : undefined) ?? L('ui.conversation.staysInThisThreadCallsSomeone')) : isDm ? '' : (answersHint ?? (calledOnly ? (pair ? L('ui.conversation.agentRepliesOnlyWhenYouIt') : L('ui.conversation.agentRepliesOnlyWhenYouIt2')) : L('ui.conversation.whoeverIsInTheChannelReplies'))))}
           </span>
           {working.length > 0 ? (
             <button className="btn btn--sm" onClick={() => working.forEach((id) => stopRun(id))}>

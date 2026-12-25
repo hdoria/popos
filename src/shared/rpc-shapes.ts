@@ -10,8 +10,10 @@ import { COMPANY_LIMITS } from './company-sign-in'
 import { CONNECTION_AUTH, CONNECTION_LIMITS } from './connections'
 import { MAX_SERVER_DOC_BYTES } from './docs'
 import { L } from './lang'
+import { PUSH_LEVELS } from './push'
 import type { Method } from './rpc'
 import { SKINS } from './skins'
+import { CHANNEL_ANSWERS } from './types'
 
 const AI_AUDIENCE = `[${AI_AUDIENCES.join(',')}]`
 const PLAN_PROVIDER = `[${PLAN_PROVIDERS.join(',')}]`
@@ -23,6 +25,10 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   artifactText: { id: 's' },
   sendMessage: { conversationId: 's', text: 's', images: 'a?', files: 'a?', threadId: 's?', mode: 's?', steerTo: 's?', clientId: 's?', shareFiles: 'b?', sharePersonalDocs: 'b?' },
   react: { messageId: 's', emoji: 's', on: 'b' },
+  startCall: { conversationId: 's' },
+  joinCall: { callId: 's' },
+  leaveCall: { callId: 's' },
+  declineCall: { callId: 's' },
   typing: { conversationId: 's', threadId: 's?', opened: 'b?' },
   olderMessages: { conversationId: 's', before: 'n', through: 's?' },
   threadMessages: { rootId: 's' },
@@ -58,6 +64,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deleteAgent: { id: 's' },
   setTopic: { id: 's', topic: 's' },
   setChannelMembers: { id: 's', agentIds: 'S' },
+  setChannelAnswers: { id: 's', answers: `[${CHANNEL_ANSWERS.join(',')}]`, agentId: 's?' },
   deleteConversation: { id: 's' },
   openDm: { agentId: 's' },
   createAgent: { name: 's', handle: 's?', role: 's?', look: 'o|null?', effort: 's?', instructions: 's?', wiki: 's?', ai: 'o|null?', first: 'b?', testing: 'b?' },
@@ -363,6 +370,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setTeamGrants: { id: 's', addAgents: 'S', removeAgents: 'S', addChannels: 'S', removeChannels: 'S' },
   teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
+  teamBoards: {},
+  teamBoard: { team: 's' },
+  saveTeamCard: { team: 's', card: 'o', was: 'o?' },
+  moveTeamCard: { team: 's', id: 's', column: 's', before: 's?' },
+  removeTeamCard: { team: 's', id: 's' },
+  setTeamColumns: { team: 's', columns: 'a', was: 'a' },
   aiSettings: {},
   aiOptions: {},
   connectAiProvider: { provider: KEY_PROVIDER, key: 's' },
@@ -392,6 +405,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setMyLanguage: { language: 's' },
   setMyFold: { key: 's', marked: 'b' },
   setMyTyping: { hidden: 'b' },
+  webPush: {},
+  setWebPush: { level: `[${PUSH_LEVELS.join(',')}]`, lang: 's?', endpoint: 's?', p256dh: 's?', auth: 's?' },
   firstSetup: {},
   putOffFirstSetup: { later: 'b' },
   arrival: {},
@@ -466,7 +481,12 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   editMessage: { text: MB },
   sendMessage: { text: MB, clientId: 100 },
   react: { emoji: 16 },
+  startCall: { conversationId: 200 },
+  joinCall: { callId: 200 },
+  leaveCall: { callId: 200 },
+  declineCall: { callId: 200 },
   typing: { conversationId: 200, threadId: 200 },
+  setWebPush: { lang: 20, endpoint: 1024, p256dh: 200, auth: 100 },
   answerQuestion: { text: MB },
   setTopic: { topic: 500 },
   renameChannel: { name: 200, label: 200, topic: 500 },

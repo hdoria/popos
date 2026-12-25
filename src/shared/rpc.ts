@@ -1,15 +1,18 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { TeamBoard, TeamCard, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
 import type { FirstSetup } from './first-setup'
+import type { Call, CallEnd } from './calls'
 import type { ConnectionApp, ConnectionAuth, ConnectionLevel, ConnectionTool, ConnectionsView, ConnectOutcome } from './connections'
+import type { PushLevel } from './push'
 import type { Answer } from './questions'
 import type { ConfirmedEmail, MyEmail, PendingEmail } from './sign-in-email'
 import type { CompanySignIn, MyCompanyAccount } from './company-sign-in'
-import type { MiniApp } from './types'
+import type { ChannelAnswers, MiniApp } from './types'
 
 // What a mini-app's call comes back as (src/core/mini-apps.ts callMiniApp).
 export type MiniAppCallResult = { ok: true; result: unknown } | { ok: false; error: string; confirm?: true }
@@ -45,6 +48,8 @@ export interface Snapshot {
   agents: Agent[]
   conversations: Conversation[]
   messages: Message[] // each conversation's latest, with their threads; older ones come with olderMessages
+  // PostgreSQL: the calls in progress in what this person reads.
+  calls?: Call[]
   since?: Record<string, number> // per conversation with older messages left: from when `messages` has it whole
   connectors: Connector[]
   approvals: Approval[]
@@ -109,6 +114,13 @@ export interface Api {
   sendMessage(p: { conversationId: string; text: string; images?: ImageUpload[]; files?: FileUpload[]; threadId?: string; mode?: 'steer'; steerTo?: string; clientId?: string; shareFiles?: boolean; sharePersonalDocs?: boolean }): void // threadId: a reply in the thread that message started; mode 'steer': from a running reply's own pill, for that reply (steerTo), not a prompt
   // PostgreSQL: a reaction of mine on a message, there or not from now on (src/shared/reactions.ts).
   react: (p: { messageId: string; emoji: string; on: boolean }) => void
+  // PostgreSQL, with calls set up: starts a call in a conversation, or enters the one there is.
+  startCall: (p: { conversationId: string }) => Call
+  // Only this call: when it is over, no other starts.
+  joinCall: (p: { callId: string }) => Call
+  leaveCall: (p: { callId: string }) => void
+  // The other person of a conversation between two is calling me.
+  declineCall: (p: { callId: string }) => void
   typing(p: { conversationId: string; threadId?: string; opened?: boolean }): void // the person is writing there (or just opened it): what will answer gets ready; on PostgreSQL, the others who read it see so
   stopRun(p: { messageId: string }): void
   // On PostgreSQL both change my message where it is, for everyone: new words, or none and no files (src/server/postgres-message-edits.ts).
@@ -145,6 +157,8 @@ export interface Api {
   deleteAgent(p: { id: string }): void // an archived agent, for good: its messages stay under its name, struck out; the rest goes
   setTopic(p: { id: string; topic: string }): void
   setChannelMembers(p: { id: string; agentIds: string[] }): void
+  // PostgreSQL: who answers there when a message mentions no one; agentId: the lead, one of its agents.
+  setChannelAnswers: (p: { id: string; answers: ChannelAnswers; agentId?: string }) => void
   deleteConversation(p: { id: string }): void // a channel or a DM, with its messages and routines
   openDm(p: { agentId: string }): string
   // PostgreSQL only (src/server/postgres-agents.ts): an agent made or changed by whoever may manage agents, and the
@@ -485,6 +499,18 @@ export interface Api {
   setTeamGrants(p: { id: string; addAgents: string[]; removeAgents: string[]; addChannels: string[]; removeChannels: string[] }): void // an admin's: active agents and open channels only
   teamLosses(p: { id: string; people?: string[]; agents?: string[]; channels?: string[] }): TeamLosses // an admin's, read before it is confirmed: who loses what if these people leave the team, or it stops giving these (without a list, all of them)
   effectiveAccess(p: { personId: string }): EffectiveAccess // each agent and open channel someone sees, with everything that gives it
+  // Each team's board (src/shared/team-board.ts), for its people, the owner and admins. Pages read one again on 'team_board'.
+  // The teams whose board the caller sees.
+  teamBoards: () => { id: string; name: string }[]
+  teamBoard: (p: { team: string }) => TeamBoard
+  // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
+  saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
+  // Above another card of that column, or at its end.
+  moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
+  removeTeamCard: (p: { team: string; id: string }) => void
+  // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
+  // with cards is never taken away.
+  setTeamColumns: (p: { team: string; columns: TeamColumnInput[]; was: TeamColumn[] }) => TeamColumn[]
   // The AI providers agents answer through (src/shared/ai-providers.ts), PostgreSQL's. The owner's and administrators', but
   // for aiOptions: whoever manages agents. A key goes in and is never given back. Pages read them again on 'ai'.
   aiSettings: () => AiSettings
@@ -540,6 +566,10 @@ export interface Api {
   setMyLanguage(p: { language: string }): void // the interface on my devices
   setWorkspacePicture(p: { picture?: string }): void // the installation's inline image, or omit it to clear
   setMyFold(p: { key: string; marked: boolean }): void // one sidebar section, without editing other sections
+  // PostgreSQL: what this device is told of while the app is closed (docs/postgres-push.md), and the key its browser
+  // subscribes with; and to change it, with what the browser gave, or 'off'.
+  webPush: () => { level: PushLevel; publicKey: string }
+  setWebPush: (p: { level: PushLevel; lang?: string; endpoint?: string; p256dh?: string; auth?: string }) => void
   // PostgreSQL: whether nobody is told when I am writing.
   setMyTyping: (p: { hidden: boolean }) => void
   // What a new installation still lacks, for its owner alone (src/shared/first-setup.ts).
@@ -599,6 +629,9 @@ export type CoreEvent =
   | { type: 'message'; message: Message; attemptStart?: true }
   // PostgreSQL: every reaction on a message this person reads, as they are now.
   | { type: 'message_reactions'; conversationId: string; messageId: string; reactions: NonNullable<Message['reactions']> }
+  // PostgreSQL: the call in a conversation this person reads, as it is now, and when it is over.
+  | { type: 'call'; conversationId: string; call: Call }
+  | { type: 'call_ended'; conversationId: string; callId: string; why: CallEnd }
   // PostgreSQL: a message this person reads was edited or deleted, or lost its thread's summary. As it is now, whole.
   | { type: 'message_changed'; message: Message }
   // PostgreSQL: someone else is writing there, at `at` by the server's clock, which dates the messages too.
@@ -608,6 +641,8 @@ export type CoreEvent =
   | { type: 'agent'; agent: Agent }
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
   | { type: 'agent_replies'; conversationId: string; replies: AgentReplyView[] } // PostgreSQL: the replies this person asked for there, as they change
+  // PostgreSQL: the whole text so far of one of them, while it is written.
+  | { type: 'agent_draft'; conversationId: string; replyId: string; draft: string }
   | { type: 'agent_access'; access: AgentAccess } // PostgreSQL: whether agents answer, and whether this person manages them, as it changes
   // PostgreSQL: a provider was connected, checked or removed, or the default changed: read aiSettings() or aiOptions() again.
   | { type: 'ai' }
@@ -646,6 +681,8 @@ export type CoreEvent =
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name; `former` as in the Snapshot
   // PostgreSQL: the address this person signs in with changed: their pages read myEmail() again.
   | { type: 'my_email' }
+  // PostgreSQL: a team's board changed (id: the team's): whoever sees it reads teamBoard() again.
+  | { type: 'team_board'; id: string }
   // PostgreSQL: the company's provider was connected or not, or this person's account there changed.
   | { type: 'company_sign_in' }
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
@@ -655,7 +692,7 @@ export type CoreEvent =
   | { type: 'invites'; summaryFloor?: number } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'message', 'typing', 'message_changed', 'message_reactions', 'call', 'call_ended', 'thread_summary', 'delta', 'thinking', 'agent', 'agent_removed', 'agent_replies', 'agent_draft', 'agent_access', 'ai', 'connections', 'person_picture', 'workspace_picture', 'agents_paused', 'conversation', 'store_catalog', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routines_changed', 'skills_changed', 'channel_summary_changed', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves', 'invites', 'my_email', 'team_board', 'whatsapp', 'company_sign_in'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -388,13 +388,17 @@ export class People {
       case 'skills_changed':
       case 'thread_summary':
       case 'message_reactions':
+      case 'call':
+      case 'call_ended':
       case 'message_changed':
       case 'typing':
       case 'agent_replies':
+      case 'agent_draft':
       case 'agent_access':
       case 'ai':
       case 'connections':
       case 'my_email':
+      case 'team_board':
       case 'company_sign_in':
         return undefined
       // A number's state (its link code among it) is the admins' to read.

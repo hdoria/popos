@@ -228,7 +228,7 @@ The first line it prints says whose link it is. The minutes always come before a
 
 The three lines after it carry the same code, and the first one used spends it:
 
-- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too.
+- **`https://…/?code=…`** works everywhere: a browser opens it, and the Tucano app on a phone and the PopOS app on a computer take it pasted. The phone app's own QR reader takes it too. For a server in a [folder of an address](#reaching-it), `pair` prints this line alone, and only a browser opens it.
 - **`tucano://…`**, marked as the phone's, is for the phone's Camera. Show it as a QR code and point the Camera at it, or open it on the phone: the system hands it to the Tucano app. A QR code of the `https://` line, read by the Camera, opens the browser instead.
 - **`popos://…`** opens the PopOS app on a computer. The phone app doesn't read it.
 
@@ -251,6 +251,7 @@ By default the server only listens on the server itself (`127.0.0.1`). Pick one 
     }
   }
   ```
+- **A folder of an address already in use** (`https://example.com/os`): set `TUCANO_URL` to the whole address, folder included, and have the proxy take the folder off before it hands the request over and send `/os` to `/os/`. The cookie, the web app and the links stay inside the folder. It is meant for trying Tucano beside another system: both share the browser's origin, so a flaw in one reaches the other. The desktop and phone apps keep only the host and can't reach a folder, so there a one-time code and an invite have the browser's link alone. The short-lived cookies of a sign-in by email or with the company's account, and the one that remembers a browser that signed in by email, are for the whole host (over HTTPS they are `__Host-` cookies, which a browser takes no other way): the system at the root receives them too, and could finish a sign-in that is under way. For real use, give it an address of its own.
 
 Never expose port 7337 on a public address without HTTPS. While the process is listening, an anonymous `GET /` answers `401` even if the pool cannot reach the database. Losing the lock connection stops the process. Configure the supervisor to restart it. The container sends `HEAD /readyz` from loopback. A query on the application pool must succeed for a `204` response. A database error returns `503`. Keep this path out of the public reverse proxy.
 
@@ -336,6 +337,7 @@ To update Tucano, run `git pull && npm ci && npm run build && sudo systemctl res
 | Before sign-in | |
 |---|---|
 | `GET /brand.json`, `/brand.css`, `/manifest.webmanifest` and `/brand/*` | The installation's public brand, theme, manifest, icon and legal documents. The invitation and pairing pages use the same brand. |
+| `GET /sw.js` | The [worker a browser wakes for a notice](postgres-push.md). It is the same on every installation. |
 | `GET /?invite=<code>` and `POST /join` | The invite's page and form. Two joins with the same invite let one person in. An invite that is spent, past its week, taken back or of another installation shows the dead invite and lets no one in. |
 | `GET /?code=<code>` and `POST /pair` | Pairing a device with a one-time code. A code made by `server.js pair` is the owner's, or the person's it names. |
 | `GET /` without a key | `401`. A browser also gets the page to sign in with. |
@@ -363,13 +365,13 @@ When the database fails while answering, the request gets `503`, never a refusal
 
 - `/events` opens the page's line: `hello` with its id, then each answer and each event for its person. The server reads the opening when the page requests its first `snapshot`. Changes committed during that read follow the answer in order. Agent details from before the request are discarded because the person's role may have changed since connecting. If the person is taken out of a channel before the opening goes out, it is read again without that channel. Closing the line disconnects the page and what it had open.
 - `/rpc?c=<line>` takes one call `{ id, method, params }` of that line's person (`410` for another's line, `413` above [what that call may carry](../src/server/rpc-body.ts)) and answers it on the line. It serves the chat, channels, team management, board and agent methods listed in `postgres.methods`. An unsupported method gets the error `<method> is not available on PostgreSQL yet`. When the database fails, the page gets a plain "try again", and the log gets the error's kind and code only.
-- `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins.
+- `/viewing?c=<line>` tells `ChatSessions` which conversation the page has open. With two pages of the same person, the last one told wins. A page out of sight (`hidden`: another tab, a locked phone) counts as closed until it is back, so what arrives meanwhile stays unread.
 
 The opening includes the person's visible conversations, messages, team, agents and settings. A person can use a private agent conversation or mention an agent in a channel. A mention in a conversation between two people stays private to those two people. Only people with `manage_agents` can read or edit instructions. The server checks permissions on each operation.
 
 With a key configured, the server sends the agent's instructions, the request and recent context from the same conversation to OpenAI. A private reply outside a thread can also use personal notes and the saved DM summary. Documents in Knowledge remain separate. See [agent access and replies](postgres-agents.md) for the limits. Without a key, people can still talk to each other.
 
-The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
+The [board](postgres-tasks.md) keeps each person's to-dos private. Starting one sends it to the selected agent in a DM or in the channel the person chose. If the destination is no longer available, the to-do stays on the board. Opening a card takes you to the conversation, where you can [stop a pending or running reply](postgres-agents.md#stopping-a-reply). Each team has [a board of its own](postgres-team-board.md), whose cards its people share. You can also change or remove [your picture](postgres-administration.md#your-picture) in People.
 
 ### Sending files and retrying a message
 
@@ -393,7 +395,7 @@ The client gives each send a `clientId`. The server records a receipt for that p
 | `TUCANO_DATA` | `~/.tucano-server` | The data directory: `server.key`, pairing codes, and `owner.key` until you delete it |
 | `TUCANO_HOST` | `127.0.0.1` | The address to listen on |
 | `TUCANO_PORT` | `7337` | |
-| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`): what `pair` prints, where services send people back to, and where an [emailed invite](#who-has-an-address) sends them |
+| `TUCANO_URL` | where it listens | The address people open, behind a proxy (`https://tucano.example.com`), or a [folder of one](#reaching-it) (`https://example.com/os`), whose names may only have letters, numbers, `-` and `_`: the server doesn't start with anything else in the path. It is what `pair` prints, where services send people back to, and where an [emailed invite](#who-has-an-address) sends them |
 | `TUCANO_TRUST_PROXY` | off | `1` behind a reverse proxy: each visitor's address comes from `X-Forwarded-For` |
 | `TUCANO_PROXY_ELSEWHERE` | off | `1` when that proxy runs in another container, on another machine, or on the host in front of a port Docker publishes on `127.0.0.1` only (published on `0.0.0.0`, the program can come back in through Docker's gateway, which isn't the server's own address). The server then counts every connection from its own container or machine as one visitor and ignores its `X-Forwarded-For`, so a [subscription's](#subscriptions) program can't change address to get around the limit on wrong guesses. Leave it off when the two share a network: both straight on one machine, `--network host`, or the same pod. There the limit has no such protection |
 | `TUCANO_LOCALE` | `pt` | The installation's language for what the server names itself, such as the first channel (`en`, `pt`, `tr`) |

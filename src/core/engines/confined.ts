@@ -261,8 +261,8 @@ function endStrays(pid: number, run: string): void {
 const MAX_OUTPUT = 4 * 1024 * 1024;
 
 // Its output, a line at a time, until it ends or is closed. `over` when it
-// says more than any answer and `told`, the bytes it was given, which Codex
-// repeats: it is not read further.
+// says more than any answer and twice `told`, the bytes it was given, which
+// Codex repeats: it is not read further.
 async function* linesOf(
   output: Readable,
   told: () => number,
@@ -279,7 +279,7 @@ async function* linesOf(
     });
     for await (const piece of pieces) {
       size += piece.length;
-      if (size > MAX_OUTPUT + told()) {
+      if (size > MAX_OUTPUT + 2 * told()) {
         over();
         return;
       }

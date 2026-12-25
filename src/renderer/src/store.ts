@@ -10,6 +10,7 @@ import { expireInbox, nextDeadline } from '../../shared/inbox-expiry'
 import type { Answer } from '../../shared/questions'
 import type { Skin } from '../../shared/skins'
 import type { HermesPreview } from '../../shared/hermes-import'
+import { folderOf } from '../../shared/base-path'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import {
@@ -86,12 +87,13 @@ import { asReacted, forgetReactions, noteReactions, withReactions } from './reac
 import { asChanged, forgetChanged, noteChanged } from './changed-messages'
 import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
+import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
-import { agentNews, agentsCanAnswer, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
+import { agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToView, viewToHash } from './address'
+import { hashToThread, hashToView, viewToHash } from './address'
 
 import type { InboxNotice, MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -117,7 +119,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board' } // every agent's work as cards (components/Board.tsx)
+  | { kind: 'board'; team?: string } // every agent's work as cards (components/Board.tsx); team: that team's own board (components/TeamBoard.tsx)
   | { kind: 'settings' }
   | { kind: 'people' } // on PostgreSQL: the people, their roles and invites, and my theme (components/PeopleRoles.tsx)
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
@@ -189,6 +191,8 @@ export interface State {
   aiRev: number
   connectionsRev: number
   myEmailRev: number
+  // Per team, goes up when its board changes (PostgreSQL): the page that shows it reads again.
+  teamBoardRevs: Record<string, number>
   // The company's provider, or my account there, changed (components/CompanySignIn.tsx).
   companySignInRev: number
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
@@ -223,7 +227,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't); 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'agent-editor'; agentId?: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -259,6 +263,7 @@ let state: State = {
   aiRev: 0,
   connectionsRev: 0,
   myEmailRev: 0,
+  teamBoardRevs: {},
   companySignInRev: 0,
   whatsappRev: 0,
   messagesRev: 0,
@@ -1021,7 +1026,7 @@ function apply(e: CoreEvent): void {
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
     (e.type === 'artifact' && withdrawn(e.artifact.conversationId)) ||
-    (e.type === 'agent_replies' && withdrawn(e.conversationId))
+    ((e.type === 'agent_replies' || e.type === 'agent_draft') && withdrawn(e.conversationId))
   )) return
   if (e.type === 'message_reactions') {
     historyClock += 1
@@ -1045,8 +1050,19 @@ function apply(e: CoreEvent): void {
     }
   }
   if (e.type === 'agent_replies' || e.type === 'agent_access') return agentNews(e)
+  if (e.type === 'agent_draft') {
+    draftNews(e)
+    return
+  }
+  if (e.type === 'message') {
+    answerCame(e.message)
+  }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
+  // No screen shows a call yet (docs/postgres-calls.md).
+  if (e.type === 'call' || e.type === 'call_ended') {
+    return
+  }
   set((s) => {
     switch (e.type) {
       case 'node':
@@ -1250,6 +1266,9 @@ function apply(e: CoreEvent): void {
       case 'my_email': {
         return { ...s, myEmailRev: s.myEmailRev + 1 }
       }
+      case 'team_board': {
+        return { ...s, teamBoardRevs: { ...s.teamBoardRevs, [e.id]: (s.teamBoardRevs[e.id] ?? 0) + 1 } }
+      }
       case 'company_sign_in': {
         return { ...s, companySignInRev: s.companySignInRev + 1 }
       }
@@ -1337,7 +1356,7 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
   if (view.kind === 'memory') return serves('addMemory') ? view : undefined
   if (view.kind === 'wiki') return serves('wiki') ? view : undefined
   if (view.kind === 'documents') return serves('docs') ? view : undefined
-  if (view.kind === 'board') return serves('tasks', 'saveTask', 'removeTask') ? view : undefined
+  if (view.kind === 'board') return (view.team === undefined ? serves('tasks', 'saveTask', 'removeTask') : onPostgres() && serves('teamBoard')) ? view : undefined
   if (view.kind === 'skills') return serves('saveSkill') ? view : undefined
   if (view.kind === 'routines') return serves('listRoutines') ? view : undefined
   if (view.kind === 'report' || view.kind === 'usage') return reportAllowed(view, s) ? view : undefined
@@ -1347,6 +1366,10 @@ const stillThere = (view: View | undefined, s: Pick<State, 'conversations' | 'ag
 
 export async function start(): Promise<void> {
   window.tucano.onNavigate((id, thread) => {
+    // A notice can outlive what it was about: whoever left that conversation stays where they are.
+    if (state.ready && !stillThere({ kind: 'conversation', id }, state)) {
+      return
+    }
     navigate({ kind: 'conversation', id })
     if (thread) openThread(thread)
   })
@@ -1380,8 +1403,12 @@ export async function start(): Promise<void> {
     window.addEventListener('hashchange', () => {
       if (!state.ready) return
       const view = stillThere(hashToView(location.hash), state)
+      const thread = hashToThread(location.hash)
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
+      if (view && thread !== undefined) {
+        openThread(thread)
+      }
     })
   }
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
@@ -1421,6 +1448,7 @@ export async function start(): Promise<void> {
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
     const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
+    const besides = web ? (hashToThread(location.hash) ?? '') : thread
     const current = snap.postgres && s.view?.kind === 'conversation' ? stillThere(s.view, snap) : s.view
     const view: View = current ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : chatStart(snap.conversations))
     return recheckReports({
@@ -1434,7 +1462,7 @@ export async function start(): Promise<void> {
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
-      ...(view === resume && view.kind === 'conversation' && thread ? { panel: { kind: 'thread' as const, id: thread } } : {}),
+      ...(view === there && view.kind === 'conversation' && besides !== '' ? { panel: { kind: 'thread' as const, id: besides } } : {}),
       agents: snap.agents,
       conversations: snap.conversations,
       summaryFloor: snap.postgres?.summaryFloor,
@@ -1463,6 +1491,7 @@ export async function start(): Promise<void> {
       former: snap.former ?? []
     })
   })
+  void refreshPush()
   // On a server, whose clock is its own: where this person is, for whatever goes by their day.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (snap.zone !== undefined && zone && snap.zone !== zone) updateSettings({ timeZone: zone })
@@ -2574,7 +2603,7 @@ export const answerQuestion = (id: string, text: string): Promise<void> => call(
 export const confirmQuestion = (id: string, ok: boolean): void => void fire(L('ui.store.iCouldntAnswer'), 'confirmQuestion', { id, ok })
 export const watchRoutine = (id: string, on: boolean): void => void fire(L('ui.store.iCouldntChangeTheNotice'), 'watchRoutine', { id, on })
 // The link an invite's code makes: this page's address (a server's) with ?invite=.
-export const inviteLink = (code: string): string => `${window.location.origin}/?invite=${encodeURIComponent(code)}`
+export const inviteLink = (code: string): string => `${window.location.origin}${folderOf(window.location.pathname)}?invite=${encodeURIComponent(code)}`
 export const runRoutine = (id: string): void => void fire(L('ui.store.iCouldntRunTheRoutine'), 'runRoutine', { id })
 // "Receber de fora" on a routine started by a call: its address on the internet (src/core/hooks-outside.ts).
 export const routineOutside = (id: string, on: boolean, service?: HookService): Promise<RoutineRow> => call('routineOutside', { id, on, ...(service ? { service } : {}) })

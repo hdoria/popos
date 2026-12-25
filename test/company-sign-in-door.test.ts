@@ -32,9 +32,12 @@ const join = vi.spyOn(company, "join");
 
 // How long the database takes to say whose browser it is.
 let lookup = 0;
+// The folder the server answers in.
+let base = "/";
 const server = createServer((req, res) => {
   void companySignIn({
     door: {
+      base,
       brand: DEFAULT_PAGE_BRAND,
       company,
       doors,
@@ -93,6 +96,7 @@ const waiting = (statuses: number[]): number =>
   statuses.filter((status) => status === 429).length;
 
 beforeEach(async () => {
+  base = "/";
   doors = new Doors();
   comeBack.mockReset();
   join.mockReset();
@@ -214,3 +218,43 @@ test("holds nothing against who came in, or was turned down for who they are", a
   }
   expect(waiting(await burst(1))).toBe(0);
 });
+
+test.each(["/", "/os/"])(
+  "keeps the key of who came in for the folder %s alone",
+  async (folder) => {
+    base = folder;
+    lookup = 0;
+    comeBack.mockResolvedValue({ key: "key-3", status: "in" });
+    const at = server.address();
+    if (at === null || typeof at === "string") {
+      throw new Error("the server is not listening");
+    }
+    const answer = await fetch(
+      `http://127.0.0.1:${at.port}${COMPANY_CALLBACK}`,
+      { redirect: "manual" }
+    );
+    expect(answer.status).toBe(303);
+    expect(answer.headers.get("location")).toBe("../../");
+    const [key] = answer.headers.getSetCookie();
+    expect(key).toMatch(/^tucano=key-3; HttpOnly; SameSite=Lax; /u);
+    expect(key).toContain(`; Path=${folder}; `);
+  }
+);
+
+test.each(["/", "/os/"])(
+  "keeps the key of who accepted an invite for the folder %s alone",
+  async (folder) => {
+    base = folder;
+    lookup = 0;
+    join.mockResolvedValue({ key: "key-4", status: "in" });
+    const [answer] = await answers(1, "/sign-in/company/join", {
+      name: "Ana",
+      proof: "x",
+    });
+    expect(answer?.status).toBe(303);
+    expect(answer?.headers.get("location")).toBe("../../");
+    const [key] = answer?.headers.getSetCookie() ?? [];
+    expect(key).toContain("tucano=key-4; ");
+    expect(key).toContain(`; Path=${folder}; `);
+  }
+);
