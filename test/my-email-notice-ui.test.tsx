@@ -259,6 +259,9 @@ describe("the browser where the address was changed", () => {
       // Typed once more: that one had used the code up.
       await typeCode();
       await answers("confirmMyEmail", { result: { status: "gone" } });
+      // And told to ask for another, they do.
+      await submit(MINE.email);
+      await answers("askMyEmail", { result: CODE });
       if (page === "opened again") {
         await close("here");
         await close("tab");
@@ -354,6 +357,11 @@ describe("a change made with this device's key somewhere else", () => {
     ["the answer lost", LOST],
   ])("is told to who typed a code in its form: %s", async (_name, typed) => {
     await here();
+    await answers("myEmail", { result: PENDING });
+    // Nothing came, so it is sent again from there.
+    await seconds(1);
+    await click(L("shared.signIn.resend"));
+    await answers("askMyEmail", { result: CODE });
     await answers("myEmail", { result: PENDING });
     await typeCode();
     await answers("confirmMyEmail", typed);

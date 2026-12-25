@@ -277,7 +277,14 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         const minutes = minutesTo(asked.retryAt);
         setError(L("shared.signIn.limited", { minutes }));
       } else {
-        keepAsked(personId, asked.email, 0);
+        // Typed in its field, not sent again from a form that may show another's,
+        // and not over a code for the same one that may have counted.
+        if (
+          pending === undefined &&
+          askedHere(personId).email !== asked.email
+        ) {
+          keepAsked(personId, asked.email, 0);
+        }
         // Read again, not kept from the answer: by now the message may have been
         // refused. Until it comes, the code left is still the one known here.
         const now = await askMine();
