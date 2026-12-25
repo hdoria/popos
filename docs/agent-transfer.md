@@ -23,6 +23,7 @@ Someone who sees only some agents can export only those. To them, another agent'
 In **New agent**, choose **Import from a file**. The page shows every agent and skill with its whole text, the names they will have here, and what in the file stays out. Nothing is saved until the person confirms.
 
 - Every agent comes in [in test](postgres-agents.md#testing-before-the-team-sees-it): only people who manage agents see it until its release. It has no wiki, folder, connection, channel or routine, and answers through the installation's default AI. A folder or a skill open to every agent here stays closed to it until the release too, because nobody here wrote what it is told.
+- Someone who sees only some agents gets the ones they import added to [their selection](postgres-member-access.md), as with a channel they create. They can talk to them, edit them and release them right away. Nobody else's selection changes. If they stop managing agents, the ones still in test disappear for them, and come back with the permission or at the release.
 - A skill comes in for the imported agents alone, never for every agent. Only the owner and administrators [add skills](postgres-skills.md). For anyone else who manages agents, the skills stay out and the page says so.
 - A name that an agent, a person or a skill already has here gets a number: "Faro 2", `@faro-2`. Nothing here is replaced.
 - An import is one transaction. If any part fails, nothing comes in. The server reads and checks the file again, whatever the preview said.

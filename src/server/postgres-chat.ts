@@ -118,11 +118,13 @@ interface Read {
   value: unknown
 }
 
-// Calls that change which agents are active, which channels are open or a member's own channels: with them, what a
-// team gives and what each person sees, which their pages read again on the 'people' event. A channel made by
-// whoever sees everything changes neither. Restoring a channel isn't one: only a closed channel is ever set aside, and
-// no team gives those.
-const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'createChannel', 'setChannelPeople', 'deleteConversation'])
+// Calls that change which agents are active or in test, which channels are open or a member's own channels and agents:
+// with them, what a team gives and what each person sees, which their pages read again on the 'people' event.
+// Restoring a channel isn't one: only a closed channel is ever set aside, and no team gives those.
+const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'releaseAgent', 'createChannel', 'importAgentFile', 'setChannelPeople', 'deleteConversation'])
+
+// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing.
+const ADDS_TO_OWN: ReadonlySet<string> = new Set<Method>(['createChannel', 'importAgentFile'])
 
 // Calls after which someone may read what a person without access left there, and so need their name.
 const SHOWS_OTHERS: ReadonlySet<string> = new Set<Method>(['setChannelPeople', 'docFolderSave', 'docFolderRemove', 'docMove'])
@@ -398,7 +400,8 @@ export class PostgresChatPages {
   // What teams give changed with an agent or a channel, and nobody's rights did: only the pages of whoever reads teams
   // hear the people again. Everyone else hears of the agent or the channel itself, when they see it, and the people only
   // when it shows them something of someone who no longer has access. `toReaders`: false when nothing teams give changed.
-  private teamsChanged(toReaders = true): Promise<void> {
+  // `own`: whose own selection changed, whose pages hear it too.
+  private teamsChanged(toReaders = true, own?: string): Promise<void> {
     return (this.teamNews = this.teamNews.then(async () => {
       // After any news of access under way, which may have read before this change.
       for (let news; news !== this.accessNews; ) await (news = this.accessNews)
@@ -411,7 +414,7 @@ export class PostgresChatPages {
         const viewer = everyone.find((p) => p.id === line.person)
         if (!viewer) continue
         const former = formerFor(viewer)
-        if (readers.has(line.person) || idsOf(former) !== line.former) tellPeople(line, rosterFor(viewer), former)
+        if (readers.has(line.person) || line.person === own || idsOf(former) !== line.former) tellPeople(line, rosterFor(viewer), former)
       }
     }).catch((error: unknown) => this.log('people', error)))
   }
@@ -681,8 +684,9 @@ export class PostgresChatPages {
     this.active.add(pending)
     try {
       const result = await pending
-      const changesWhoSees = CHANGES_WHO_SEES.has(method) && (method !== 'createChannel' || restricted(person))
-      if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees)
+      const changesWhoSees = CHANGES_WHO_SEES.has(method) && (!ADDS_TO_OWN.has(method) || restricted(person))
+      // The page of whoever brought agents in says who sees each one, themself among them.
+      if (changesWhoSees || SHOWS_OTHERS.has(method)) void this.teamsChanged(changesWhoSees, method === 'importAgentFile' ? person.id : undefined)
       return result
     } finally {
       this.active.delete(pending)

@@ -75,7 +75,7 @@ A própria pessoa lê o seu. O dono, os administradores e quem tem `manage_membe
 
 Cada mudança vale por inteiro ou não vale. Uma pessoa ou um recurso inválido cancela o pedido. O nome tem até 60 caracteres e é único sem distinguir maiúsculas. Uma instalação aceita até 100 equipes, e cada lista de um pedido, até 1.000 ids.
 
-Não há um tipo novo de evento. As páginas releem pessoas, acesso e `teams` quando chega `people`. Esse evento também sai quando um agente é arquivado, restaurado ou apagado, quando um canal muda de participantes ou é apagado e quando um membro com seleção cria um canal. Essas mudanças alteram o que as equipes dão. Nesse caso, ele só vai às páginas de quem lê equipes: o dono, os administradores, os gestores e quem tem `manage_members`.
+Não há um tipo novo de evento. As páginas releem pessoas, acesso e `teams` quando chega `people`. Esse evento também sai quando um agente é arquivado, restaurado, liberado ou apagado, quando um canal muda de participantes ou é apagado e quando um membro com seleção cria um canal ou importa agentes. Essas mudanças alteram o que as equipes dão ou o que cada pessoa vê. Nesse caso, ele só vai às páginas de quem lê equipes: o dono, os administradores, os gestores e quem tem `manage_members`. Na importação, vai também às páginas de quem importou.
 
 Uma recusa de equipes ou de pessoas traz, além do texto, o código em `code`. A tela usa o código para saber qual limite explicar.
 
@@ -99,7 +99,7 @@ Se o servidor não responde, a janela continua aberta com a última lista lida, 
 
 O resumo do acesso, na lista de pessoas, abre a origem de cada agente e canal. Em Editar acesso, o que as equipes dão aparece abaixo da seleção direta. Salvar grava só a seleção.
 
-A lista de pessoas usa `sees`, que a abertura e o evento `people` mandam só ao dono e aos administradores. Ele traz a seleção direta somada às equipes e só existe quando uma equipe acrescenta algo. `access` continua sendo a seleção direta. Os dois vêm da mesma consulta. Os rostos de um canal aberto, na interface leve, também usam `sees`. Essa interface ainda não abre em servidores PostgreSQL.
+A lista de pessoas usa `sees`, que a abertura e o evento `people` mandam só ao dono e aos administradores. Ele traz a seleção direta somada às equipes, sem os agentes em teste que a pessoa não vê, e só existe quando isso difere da seleção direta. `access` continua sendo a seleção direta. Os dois vêm da mesma consulta. Os rostos de um canal aberto, na interface leve, também usam `sees`. Essa interface ainda não abre em servidores PostgreSQL.
 
 ## Persistência
 

@@ -20,6 +20,16 @@ Mais de dez lugares leem o acesso: chat, abertura, busca, agentes, resumos, mem�
 
 ## Agentes em teste (24/12/2026)
 
-A migração `0075_agent_testing.sql` usa a mesma função para esconder um [agente em teste](../postgres-agents.md#testing-before-the-team-sees-it) de quem não gerencia agentes. A soma das equipes passou a se chamar `access_with_teams`, e `effective_access` a chama. Ela muda a resposta só de quem está em `all`: enquanto houver um agente em teste que a pessoa não vê, devolve `all` com a lista `hidden`. Quem tem uma seleção nunca recebe um agente em teste, porque nenhuma concessão o aceita.
+A migração `0075_agent_testing.sql` usa a mesma função para esconder um [agente em teste](../postgres-agents.md#testing-before-the-team-sees-it) de quem não gerencia agentes. A soma das equipes passou a se chamar `access_with_teams`, e `effective_access` a chama. Para quem está em `all`, enquanto houver um agente em teste que a pessoa não vê, ela devolve `all` com a lista `hidden`. Quem tem uma seleção só recebe um agente em teste [se o importou](#agentes-importados-25122026), porque nenhuma outra concessão o aceita.
 
 `manages_agents(person)` repete em SQL a regra de `permissionsFor`. `test/postgres-agent-testing.test.ts` falha se as duas discordarem. `access_in` não mudou: ela só responde sobre canais, e um agente em teste não fica em nenhum.
+
+## Agentes importados (25/12/2026)
+
+Quem gerencia agentes e tem uma seleção pode [importar agentes de um arquivo](../agent-transfer.md). Eles chegam em teste e, até aqui, ficavam fora da seleção: a pessoa não via, não abria nem liberava o que tinha acabado de trazer.
+
+A importação passa a acrescentar os agentes à seleção de quem importou, na mesma transação, como já acontece com quem cria um canal. Assim, uma seleção pode guardar um agente em teste. Por isso a migração `0091_imported_agents.sql` troca `effective_access`: para quem tem uma seleção e não gerencia agentes, a resposta sai sem os agentes em teste. A seleção guardada não muda. O agente volta a aparecer com a permissão ou com a liberação.
+
+Foi descartado apagar a concessão quando a pessoa perde `manage_agents`. A permissão pode sair por vários caminhos (papel retirado, papel editado, padrão dos membros), e cada um teria de lembrar disso. Ela também não voltaria com a permissão.
+
+Continua valendo que ninguém escolhe um agente em teste para outra pessoa nem para uma equipe. Quem edita a seleção não o vê nela, e a edição o conserva, como faz com os agentes arquivados.
