@@ -307,6 +307,10 @@
   flex: 1;
   min-height: 0;
 }
+/* The call is what the phone's own edge is over now. */
+.setup-page > .call-stage + .first-setup {
+  padding-top: 32px;
+}
 
 /* The window's own buttons, or the menu's on a phone, are over the page's first
    line, which is the call's while there is one. */
