@@ -80,7 +80,7 @@ env -i PATH="$PATH" HOME="$tmp" TMPDIR="$tmp" \
 )
 ```
 
-Expect **four passing tests**. A difference fails the command and prints a diff. The temporary directory is removed on exit. The check never updates the fixtures.
+Expect **two passing and two failing tests**, so the command exits with an error. The invite and opening tests pass. The two channel tests fail on one deliberate difference: the historical core sent a conversation to every reader when one of them marked it read, and the fixtures keep that event only for the reader ([why](postgres-proof.md#reference-behavior)). Their diffs must show those `conversation` events and nothing else. Any other difference prints in the same way and is a real one. The temporary directory is removed on exit. The check never updates the fixtures.
 
 - The two [channel fixtures](../test/fixtures/postgres-channels/) cover the complete normalized scenarios, including refusals, events, unread counts and reconnects.
 - The [invite fixture](../test/fixtures/postgres-invites/openings.json) covers the guest's view on joining and after the keeper adds them to the closed channel.
