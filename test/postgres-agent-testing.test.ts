@@ -505,6 +505,47 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await holdRole(keeper.id, true);
     });
 
+    it("is taken from the selection of whoever does not manage agents, and nothing else is", async () => {
+      const boss = await pageOf(owner);
+      const agent = await make(boss);
+      const shown = await make(boss, false);
+      const sees = async (who: Person, access: unknown): Promise<unknown> => {
+        const { rows } = await sql.query<{ now: unknown }>(
+          "SELECT effective_access($1, $2::jsonb) AS now",
+          [who.id, JSON.stringify(access)]
+        );
+        return rows[0]?.now;
+      };
+      const given = { ...PICKED, agents: ["gone", agent.id, shown.id] };
+      await expect(sees(picked, given)).resolves.toStrictEqual({
+        ...given,
+        agents: ["gone", shown.id],
+      });
+      await expect(sees(keeper, given)).resolves.toStrictEqual(given);
+      // What its team gives stays, and a selection it can't read gives no more.
+      await sql.query(
+        "INSERT INTO teams (id, name, created_at, updated_at) VALUES ('team-kept', 'Suporte', 1, 1)"
+      );
+      await sql.query(
+        "INSERT INTO team_people (team_id, person_id, added_at) VALUES ('team-kept', $1, 1)",
+        [picked.id]
+      );
+      await sql.query(
+        "INSERT INTO team_agents (team_id, agent_id, granted_at) VALUES ('team-kept', $1, 1)",
+        [shown.id]
+      );
+      await expect(
+        sees(picked, { ...PICKED, agents: [agent.id] })
+      ).resolves.toStrictEqual({ ...PICKED, agents: [shown.id] });
+      await sql.query("DELETE FROM teams WHERE id = 'team-kept'");
+      await expect(
+        sees(picked, { ...PICKED, agents: agent.id })
+      ).resolves.toStrictEqual({ ...PICKED, agents: agent.id });
+      // Released, it is seen by whoever has it in their selection.
+      await boss.call("releaseAgent", { id: agent.id });
+      await expect(sees(picked, given)).resolves.toStrictEqual(given);
+    });
+
     it("agrees with the permissions about who manages agents", async () => {
       const boss = await pageOf(owner);
       const agent = await make(boss);

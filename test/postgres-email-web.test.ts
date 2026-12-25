@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page, Request } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { ServerDoor } from "../src/main/server-door";
@@ -30,6 +30,9 @@ const DUDA = "duda@example.com";
 const NOBODY = "nobody@example.com";
 // Where people open the server, which here answers only on 127.0.0.1.
 const SITE = "https://popos.example.com";
+// What a page throws when no answer came to what it asked.
+const NO_ANSWER =
+  "O servidor não confirmou a operação. Confira a conversa antes de tentar de novo.";
 
 let server: BuiltServer;
 let smtp: FakeSmtp;
@@ -37,6 +40,24 @@ let browser: Browser;
 // Every address the browser asked for, and what went wrong on its pages.
 const visited: string[] = [];
 const problems: string[] = [];
+// How many pages lost the first thing they ask for. A container that comes up
+// beside this test makes Chromium drop requests, and that one starts the page
+// over by itself (src/server/index.ts).
+let lostOpenings = 0;
+
+// What Chromium says when the network went. A connection the server dropped, or
+// a page that gave up waiting, reads otherwise, and is something wrong.
+const NETWORK_WENT = /^net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED)$/u;
+
+const opens = (request: Request): boolean =>
+  new URL(request.url()).pathname === "/rpc" &&
+  /"method":"snapshot"/u.test(request.postData() ?? "");
+
+// What went wrong, but for one error of each page that started over.
+const wentWrong = (): string[] => [
+  ...problems.filter((problem) => problem !== NO_ANSWER),
+  ...problems.filter((problem) => problem === NO_ANSWER).slice(lostOpenings),
+];
 
 const settings = (): Record<string, string> => ({
   TUCANO_SMTP_FROM: "popos@example.com",
@@ -74,6 +95,12 @@ async function newPage(width = 1280): Promise<Page> {
   page.setDefaultTimeout(20_000);
   page.on("request", (request) => {
     visited.push(request.url());
+  });
+  page.on("requestfailed", (request) => {
+    const why = request.failure()?.errorText ?? "";
+    if (opens(request) && NETWORK_WENT.test(why)) {
+      lostOpenings += 1;
+    }
   });
   page.on("pageerror", (error) => {
     problems.push(error.message);
@@ -457,6 +484,34 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     LATE
   );
 
+  it(
+    "starts a page over when the network loses the first thing it asks for",
+    async () => {
+      const desk = await ownerPage();
+      const [lost, thrown] = [lostOpenings, problems.length];
+      let asked = 0;
+      await desk.route("**/rpc?*", async (route) => {
+        if (opens(route.request())) {
+          asked += 1;
+          if (asked === 1) {
+            await route.abort("internetdisconnected");
+            return;
+          }
+        }
+        await route.continue();
+      });
+      await desk.reload();
+      await desk.locator(APP).waitFor();
+      await desk.unrouteAll({ behavior: "ignoreErrors" });
+      expect(asked).toBeGreaterThan(1);
+      expect(lostOpenings).toBeGreaterThan(lost);
+      expect(problems.slice(thrown)).toContain(NO_ANSWER);
+      expect(wentWrong()).toStrictEqual([]);
+      await desk.context().close();
+    },
+    LATE
+  );
+
   it("counts no form another site sends, and opens nothing with a secret it planted", async () => {
     const mine = { do: "email", email: ANA_NEW };
     const had = smtp.mails.length;
@@ -637,6 +692,6 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
     ]) {
       expect(kept).not.toContain(secret);
     }
-    expect(problems).toStrictEqual([]);
+    expect(wentWrong()).toStrictEqual([]);
   });
 });

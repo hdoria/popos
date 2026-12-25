@@ -16,7 +16,7 @@ import type { FunctionTool, ToolCall } from '../../shared/tool-approvals'
 import type { AgentService, ReplyOutcome, ReplyTurn, Transport } from '../ai/service'
 import type { Parts } from '../ai/event-stream'
 import { failedWith, piece } from '../ai/event-stream'
-import { continuationOf, exchange, fetchTransport, isRecord, roomyLimit, severalAtOnce } from '../ai/service'
+import { continuationOf, cutShort, exchange, fetchTransport, isRecord, roomyLimit, severalAtOnce } from '../ai/service'
 
 export { type AgentService, fetchTransport, type HttpAnswer, type ReadContinuation, type ReadExchange, type ReplyFile, type ReplyOutcome, type ReplyRequest, type ReplyTurn, type ServiceFailure, type Transport } from '../ai/service'
 
@@ -125,11 +125,17 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   const calls: ToolCall[] = []
   let refused = false
   const ids: unknown[] = []
+  const names: unknown[] = []
   for (const item of Array.isArray(body.output) ? body.output : []) {
     if (!item || typeof item !== 'object') continue
     const f = item as { type?: unknown; status?: unknown; name?: unknown; arguments?: unknown }
     if (f.type === 'function_call') {
       if (!tools.length) continue
+      names.push(f.name)
+      // A call cut at the token limit has arguments that may not be whole: only its name counts.
+      if (body.status === 'incomplete') {
+        continue
+      }
       ids.push((item as { call_id?: unknown }).call_id)
       // A malformed extra call must not turn a multi-call response into one valid proposal.
       if ((f.status !== undefined && f.status !== 'completed') || typeof f.name !== 'string' || typeof f.arguments !== 'string') return { ok: false, reason: 'incomplete' }
@@ -145,7 +151,7 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
     }
   }
   const text = texts.join('').trim()
-  if (refused && calls.length) return { ok: false, reason: 'refusal' }
+  if (refused && names.length) return { ok: false, reason: 'refusal' }
   const called = calls.length ? { calls } : {}
   const continuation = body.status === 'completed' && Array.isArray(body.output) && body.output.every(i => i && ['message', 'reasoning', 'function_call'].includes(i.type))
     ? continuationOf({ calls, ids, items: body.output }, tools, /^[a-zA-Z0-9_-]{1,128}$/u)
@@ -153,8 +159,8 @@ function read(raw: unknown, tools: FunctionTool[]): ReplyOutcome {
   if (continuation) {
     return { ok: true, text, cut: false, calls, continuation }
   }
-  // A call cut at the token limit has arguments that may not be whole: only a completed answer proposes.
+  // Only a completed answer proposes.
   if (body.status === 'completed') return text || calls.length ? { ok: true, text, cut: false, ...called } : { ok: false, reason: refused ? 'refusal' : 'empty' }
-  if (body.status === 'incomplete') return text ? { ok: true, text, cut: true } : { ok: false, reason: refused ? 'refusal' : 'incomplete' }
+  if (body.status === 'incomplete') return refused && !text ? { ok: false, reason: 'refusal' } : cutShort(text, names)
   return { ok: false, reason: 'unavailable' }
 }
