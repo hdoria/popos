@@ -72,9 +72,7 @@ const lose = async (
   );
 };
 const lost = (page: Page): Locator =>
-  page
-    .getByRole("alert")
-    .filter({ hasText: "Não deu pra carregar esta tela." });
+  page.getByRole("alert").filter({ hasText: "Não deu pra abrir esta tela." });
 const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
@@ -368,9 +366,31 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .filter({ has: lost(owner) })
       .waitFor();
     await expect(setup(owner).count()).resolves.toBe(1);
+    expect(errors.splice(0)).toStrictEqual([
+      expect.stringContaining("Unable to preload CSS"),
+    ]);
     await shots(owner, "5-lost");
+    // Another page with the same style has it, without loading the app again.
+    await owner.keyboard.press("Escape");
+    await press(owner, "Conectar depois");
+    await owner.getByRole("button", { name: "Pessoas e papéis" }).click();
+    await expect
+      .poll(
+        async () =>
+          await owner
+            .locator(".people-roles")
+            .evaluate((e) => getComputedStyle(e).display)
+      )
+      .toBe("flex");
+    await owner.locator(".sidebar").getByText("geral", { exact: true }).click();
+    await notice(owner, "Nina ainda não responde: falta conectar uma IA.")
+      .getByRole("button", { name: "Continuar" })
+      .click();
+    await owner.getByRole("radio", { name: "Só eu" }).check();
+    await press(owner, "Continuar");
     await lost(owner).getByRole("button", { name: "Recarregar" }).click();
     await title(owner, AI).waitFor();
+    errors.length = 0;
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
     await dialog.getByRole("list").waitFor();
@@ -560,14 +580,26 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await page.locator(FIELD).waitFor();
       await expect(lost(page).count()).resolves.toBe(0);
       await people.click();
-      // Still without network, it says so again instead of a blank page.
+      // Without network the app stays, and starts over once the server answers.
+      await page.context().setOffline(true);
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
-      await people.waitFor();
+      const waiting = page.getByText("Esperando o servidor responder.");
+      await waiting.waitFor();
+      await shots(page, `14-waiting-${kind}`);
+      await page.context().setOffline(false);
+      // The file is still lost, and it says so again instead of a blank page.
       await lost(page).waitFor();
+      await expect(waiting.count()).resolves.toBe(0);
       await page.unroute(file);
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       await page.locator(".people-roles").waitFor();
-      expect(errors).toStrictEqual([]);
+      // What the page failed at is still heard by whoever listens to its errors.
+      expect(errors.length).toBeGreaterThan(0);
+      expect(
+        errors
+          .splice(0)
+          .filter((e) => !/preload CSS|dynamically imported module/u.test(e))
+      ).toStrictEqual([]);
     },
     120_000
   );
