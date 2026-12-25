@@ -141,8 +141,9 @@ export class PostgresCalls {
   private tidying: Promise<void> | undefined;
   // Someone's access changed since the last review began.
   private stale = false;
-  // Since when each entry in a call has had no line to it.
-  private away = new Map<string, number>();
+  // Since when each entry in a call has had no line to it. Being let in again
+  // takes it out, in the conversation's turn.
+  private readonly away = new Map<string, number>();
   private timer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -230,7 +231,13 @@ export class PostgresCalls {
         at.conversation
           ? await mayStay(c, at, at.conversation, seats)
           : undefined;
-      return may?.has(who.personId) === true ? at.person?.name : undefined;
+      const name =
+        may?.has(who.personId) === true ? at.person?.name : undefined;
+      if (name !== undefined) {
+        // Whoever would take them out for being away waits for this to commit.
+        this.away.delete(entry);
+      }
+      return name;
     });
   }
 
@@ -398,33 +405,40 @@ export class PostgresCalls {
 
   // Someone without a line for a while left without saying so.
   private async dropAway(): Promise<void> {
-    const away = new Map<string, number>();
+    const absent = new Set<string>();
     await this.eachOpen(async (id) => {
-      await this.dropAwayFrom(id, away);
+      await this.dropAwayFrom(id, absent);
     });
-    this.away = away;
+    for (const entry of this.away.keys()) {
+      if (!absent.has(entry)) {
+        this.away.delete(entry);
+      }
+    }
   }
 
   private async dropAwayFrom(
     callId: string,
-    away: Map<string, number>
+    absent: Set<string>
   ): Promise<void> {
+    const seats = await seatsIn(this.pool, callId);
     const now = this.now();
     const lines = new Set(this.rooms.connected(callId));
-    const seats = await seatsIn(this.pool, callId);
-    const absent = [...seats].filter(([personId, { entry }]) => {
+    const late = [...seats].filter(([personId, { entry }]) => {
       if (lines.has(personId)) {
         return false;
       }
+      absent.add(entry);
       const since = this.away.get(entry) ?? now;
-      away.set(entry, since);
+      this.away.set(entry, since);
       return now - since >= (this.options.awayMs ?? AWAY_MS);
     });
     await Promise.all(
-      absent.map(async ([personId, { entry }]) => {
-        // Asked again in the conversation's turn: they may be back by then.
-        await this.leaveCall(personId, { callId, entry }, () =>
-          this.rooms.connected(callId).includes(personId)
+      late.map(async ([personId, { entry }]) => {
+        // They may have been let in again by the time it is their turn.
+        await this.leaveCall(
+          personId,
+          { callId, entry },
+          () => !this.away.has(entry)
         );
       })
     );

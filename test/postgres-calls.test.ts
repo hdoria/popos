@@ -1118,18 +1118,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBeUndefined();
     }, 60_000);
 
-    it("keeps whoever is back by the time they would be taken out", async () => {
-      const { id, who } = await busy();
+    it("keeps whoever is let in again by the time they would be taken out, and gives them the whole time again", async () => {
+      const { id, mine, who } = await busy();
       rooms.away.add(who.id);
       await s.calls.sweep();
       ahead = 21_000;
-      // Their line comes back right after the sweep looked.
-      const looked = rooms.connected(id);
-      rooms.away.clear();
-      vi.spyOn(rooms, "connected").mockReturnValueOnce(looked);
+      // The door lets them in right after the sweep looked, and has yet to say
+      // that they have a line.
+      const device = deviceIdFromHash(`${who.id}-laptop`);
+      const takeOut = s.calls.leaveCall.bind(s.calls);
+      let back: string | undefined;
+      vi.spyOn(s.calls, "leaveCall").mockImplementationOnce(async (...args) => {
+        back = await s.calls.admit({ device, personId: who.id }, at(mine));
+        await takeOut(...args);
+      });
       await s.calls.sweep();
+      expect(back).toBe(who.name);
       await expect(now(id)).resolves.toHaveLength(3);
       expect(rooms.out).toStrictEqual([]);
+      // Their line falls before the next look.
+      ahead = 26_000;
+      await s.calls.sweep();
+      ahead = 45_000;
+      await s.calls.sweep();
+      await expect(now(id)).resolves.toHaveLength(3);
+      ahead = 47_000;
+      await s.calls.sweep();
+      await expect(now(id)).resolves.toHaveLength(2);
     }, 60_000);
 
     it("gives whoever comes in again the whole time to connect", async () => {
