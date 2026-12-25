@@ -171,6 +171,15 @@ describe("a file an agent may send", () => {
   });
 
   it.each([
+    ["the start of a file's", `${"\u{20BB7}".repeat(100)}.json`, TEXT],
+    ["the end of a picture's", `a${"\u{20BB7}".repeat(60)}.png`, PNG],
+  ])("keeps no half of a letter at %s name", (_where, name, data) => {
+    const file = attachable(name, data);
+    expect(file?.name).toContain("\u{20BB7}");
+    expect(file?.name).not.toMatch(/\p{Surrogate}/u);
+  });
+
+  it.each([
     ["page.html", TEXT],
     ["drawing.svg", Buffer.from("<svg/>")],
     ["run.sh", TEXT],

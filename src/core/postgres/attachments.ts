@@ -100,6 +100,9 @@ export function toArtifact(a: AttachmentInfo): Artifact {
   return { id: a.id, agentId: '', conversationId: a.conversationId, messageId: a.messageId, kind: a.kind, name: a.name, title: a.name, source: 'anexo', size: a.size, createdAt: a.createdAt }
 }
 
+// Half of a letter, left by a cut in the middle of it: no address can be made with one.
+const HALF = /\p{Surrogate}/u
+
 // A file's name as it is kept and saved: no path, nothing but letters, digits and . _ ( ) - and spaces, no leading
 // dot, at most 120 characters (its end, with the extension).
 function fileName(name: string): string {
@@ -110,13 +113,14 @@ function fileName(name: string): string {
       .replace(/^\.+/, '')
       .trim()
       .slice(-120)
+      .replace(HALF, '')
       .trim() || L('core.runs.file')
   )
 }
 
 // A picture's name: its own, without its extension, then the extension of what it is.
 function pictureName(name: string, ext: string): string {
-  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60).trim() || 'imagem'
+  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60).replace(HALF, '').trim() || 'imagem'
   return `${base}.${ext}`
 }
 
@@ -124,7 +128,7 @@ function pictureName(name: string, ext: string): string {
 export const mimeOfPicture = (name: string): string => IMAGES.find((i) => name.endsWith(`.${i.ext}`))?.mime ?? ''
 
 // The name a refusal says: what the person picked, cut short and without what could make it look like something else.
-const shownName = (name: string): string => fileName(name).slice(0, 60)
+const shownName = (name: string): string => fileName(name).slice(0, 60).replace(HALF, '')
 
 const mb = (bytes: number): number => Math.round(bytes / 1024 / 1024)
 
