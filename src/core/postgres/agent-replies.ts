@@ -38,6 +38,9 @@
 // transaction. A message of theirs in that DM answers or declines the question waiting there in its own transaction,
 // with the reply it queues; that reply reads the question and the answer from the conversation, after any restart.
 //
+// A wiki page it read, edited before the answer went out: the answer starts over, once, with nothing of what it had read
+// and within the same limits (startOver). A page deleted meanwhile, or access taken away, ends it.
+//
 // Files (src/shared/agent-files.ts): a reply sends the pictures and PDFs of the message that called it only when that
 // person asked for it on that message, in a DM, within AGENT_FILES; checked when the message is written, and read
 // again from that message alone, under the dispatch's own checks, when the call starts. Never a file of an earlier
@@ -86,7 +89,7 @@ import { FILES_RULE, filesNote } from './files-note'
 import { audit, lockAdministration, shareAdministration } from './administration'
 import { agentsPaused, refuseWhilePaused, setPaused } from './agent-pause'
 import { roomFor, usedBy } from './ai-limit'
-import { knowledgeFor, type KnowledgeRead } from './agent-knowledge'
+import { knowledgeFor, onlyEdited, type KnowledgeRead } from './agent-knowledge'
 import { type Asked, canInvoke, soleActivePin, stillAsked } from './agent-access'
 import { LEAD_RULE, leadCalled, leadOut, nothingToAdd, UNASKED, unasked, WORDLESS } from './channel-routing'
 import { answeredBy, changeDecision, closed, type DecisionChange, insertQuestion, questionsOn, settleQuestion } from './agent-questions'
@@ -172,6 +175,13 @@ interface Reading {
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
   looked: string[]
+  // The rounds that came back from the service and the lookups made, over both tries when it started over.
+  rounds: number
+  made: number
+  // All that keeps it from going on, or out, is a wiki page it read, edited meanwhile.
+  edited?: boolean
+  // It started over because of one. Only once.
+  restarted?: boolean
   // It looks nothing more up: this round only answers, with what it found.
   last: boolean
   // What its calls used so far.
@@ -204,6 +214,20 @@ const outcomesFor = async (c: PoolClient, a: Asked, state: Reading, messageIds: 
 
 // What an agent knows of the person in private goes as a turn of theirs.
 const privately = (said: { text: string } | undefined): { background?: ReplyTurn } => said ? { background: { role: 'user', text: said.text } } : {}
+
+// What an answer read, for whoever would read it now: all of it stands, all that changed is a wiki page edited meanwhile,
+// or some of it is gone.
+async function sourcesNow(c: PoolClient, row: ReplyRow, a: Asked, reads: readonly KnowledgeRead[], uses: readonly ServiceUse[]): Promise<'same' | 'edited' | 'gone'> {
+  const personal = row.shares_personal_docs
+  const known = reads.length === 0 || (await knowledgeFor(c, a, personal, reads)) !== undefined
+  if (!(await stillGranted(c, a, uses))) {
+    return 'gone'
+  }
+  if (known) {
+    return 'same'
+  }
+  return (await onlyEdited(c, a, personal, reads)) ? 'edited' : 'gone'
+}
 
 const answersOf = (service: AgentService): string => `${service.provider} ${service.model} ${service.account}`
 
@@ -775,7 +799,9 @@ export class AgentReplies implements ChatAgents {
       const knowledge = alone
         ? { offered: [], results: [] }
         : await knowledgeFor(c, a, row.shares_personal_docs, state.results, state.next && readsIn(state.next), notes?.searchable)
-      if (!knowledge || !(await stillGranted(c, a, state.uses))) return undefined
+      const granted = await stillGranted(c, a, state.uses)
+      state.edited = granted && !knowledge && await onlyEdited(c, a, row.shares_personal_docs, state.results, state.next && readsIn(state.next))
+      if (!knowledge || !granted) return undefined
       if (state.next) {
         if (knowledge.results.length !== readsIn(state.next).length) return undefined
         const { exchange, looked } = exchangeOf(state.next, knowledge.results.map(r => r.output))
@@ -856,30 +882,55 @@ export class AgentReplies implements ChatAgents {
           return false
         }
         const { sent: _sent, withheld, ...context } = built
-        const same = isDeepStrictEqual(state.initial, context)
-          && (state.results.length === 0 || await knowledgeFor(c, a, row.shares_personal_docs, state.results) !== undefined)
-          && await stillGranted(c, a, state.uses)
-        state.again = same && (withheld.count !== state.left || (withheld.edited && state.exchanges.length === 0))
+        const sources = isDeepStrictEqual(state.initial, context) ? await sourcesNow(c, row, a, state.results, state.uses) : 'gone'
+        const same = sources === 'same'
+        state.edited = sources === 'edited'
+        state.again = same && (withheld.count !== state.left || (withheld.edited && state.rounds === 0))
         return same && !state.again
       })
-      state.revoked = !stands && state.moved === undefined && state.again !== true && !call.signal.aborted
+      state.revoked = !stands && state.moved === undefined && state.edited !== true && state.again !== true && !call.signal.aborted
       return stands
     } catch {
       return false
     }
   }
 
-  // Whether an answer looks nothing more up and ends with what it has: it used its steps or its tokens, what is left of
-  // its time or of its wait for a turn has no room for a lookup and then the answer, as slow as its slowest so far, or it
-  // looked the same thing up again and got the same.
+  // Whether an answer looks nothing more up and ends with what it has: nothing is left for a lookup, or it looked the
+  // same thing up again and got the same.
   private closing(state: Reading): boolean {
-    const { exchanges, looked, time, tokens } = state
+    const { exchanges, looked } = state
+    return exchanges.length > 0 && (this.spent(state) || new Set(looked).size < looked.length)
+  }
+
+  // Whether it used its steps or its tokens, or what is left of its time or of its wait for a turn has no room for a
+  // lookup and then the answer, as slow as its slowest so far.
+  private spent(state: Reading): boolean {
+    const { made, time, tokens } = state
     const { steps, workTokens } = this.limits
-    return exchanges.length > 0 && (looked.length >= steps
+    return made >= steps
       || tokens >= workTokens
       || this.short(state)
       || time.waited + time.longestTurn * 2 >= waitLimit(this.limits)
-      || new Set(looked).size < looked.length)
+  }
+
+  // Once, and while there is room for it, an answer whose wiki page was edited starts over: true to go on. It keeps the
+  // conversation as it first read it and what it used so far, and nothing it looked up: no words of the page as it was
+  // reach the answer. None of it went out, and no service was asked, since an answer that read the wiki reads no other
+  // source. Otherwise it ends here, and the agent says why.
+  private async startOver(row: ReplyRow, state: Reading): Promise<boolean> {
+    if (state.restarted === true || this.spent(state)) {
+      await this.fail(row, 'page-edited')
+      return false
+    }
+    state.restarted = true
+    state.edited = false
+    state.next = undefined
+    state.turned = undefined
+    state.results = []
+    state.exchanges = []
+    state.looked = []
+    state.uses = []
+    return true
   }
 
   // Whether what is left has no room for a lookup and then the answer, as slow as its slowest so far.
@@ -888,7 +939,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   // What is left of the whole answer's time: longer once it looked something up, and the more it thinks.
-  private left(state: Reading, looked = state.exchanges.length > 0): number {
+  private left(state: Reading, looked = state.rounds > 0): number {
     const total = looked ? this.limits.workMs : this.limits.timeoutMs
     const whole = Math.max(total, Math.min(total * EFFORT_NEEDS[state.effort ?? 'low'].times, callLimit(this.limits)))
     return (state.startedAt ?? Date.now()) + state.time.waited + whole - Date.now()
@@ -994,12 +1045,14 @@ export class AgentReplies implements ChatAgents {
       await this.fail(row, served)
     } else if ('proposal' in served) {
       const proposal: Proposal = { args: served.proposal, tool: 'service_propose' }
-      await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, uses: state.uses })
+      await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, uses: state.uses, state })
+      return state.edited === true && await this.startOver(row, state)
     } else if (state.last) {
       // After the last round nobody is left to hear why a request was not taken.
       await this.fail(row, 'incomplete')
     } else {
       state.next = round
+      state.made += madeIn(round).length
       state.uses.push(...served)
       return true
     }
@@ -1007,11 +1060,18 @@ export class AgentReplies implements ChatAgents {
   }
 
   private async run(row: ReplyRow, call: AbortController): Promise<void> {
-    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], looked: [], last: false, tokens: 0, uses: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
+    const state: Reading = { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
     for (;;) {
       const dispatched = await this.dispatch(row, call, state)
       if (!dispatched || typeof dispatched === 'string') {
         if (this.stopped || dispatched === 'ended') return
+        if (state.edited === true) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+          if (await this.startOver(row, state)) {
+            continue
+          }
+          return
+        }
         if (!dispatched) return this.end(row, 'refused', 'revoked')
         return this.fail(row, dispatched)
       }
@@ -1023,7 +1083,7 @@ export class AgentReplies implements ChatAgents {
       if (state.again === true && !call.signal.aborted && !this.stopped && !this.cancelled.has(row.id)) {
         // Nothing of it went out: this round is made up again, without what was deleted, from what it had looked up.
         state.again = false
-        if (state.exchanges.length === 0) {
+        if (state.rounds === 0) {
           // Nor of the whole answer: it reads everything anew, as when it begins.
           state.words = undefined
           state.initial = undefined
@@ -1036,6 +1096,15 @@ export class AgentReplies implements ChatAgents {
         }
         continue
       }
+      if (state.edited === true && !call.signal.aborted && !this.stopped && !this.cancelled.has(row.id)) {
+        // Nor did this round.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+        if (await this.startOver(row, state)) {
+          continue
+        }
+        return
+      }
+      state.rounds += 1
       // Measure whether the proposed call passed validation. Executing an
       // approved action later is a separate event, outside the service round.
       const calls = outcome.ok ? outcome.calls : undefined
@@ -1044,7 +1113,7 @@ export class AgentReplies implements ChatAgents {
       const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
       const used = new Set(state.exchanges.flatMap(e => e.results.map(r => r.callId)))
       const round = calls && continuation && !continuation.callIds.some(id => used.has(id))
-        ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.looked.length, services: dispatched.services })
+        ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.made, services: dispatched.services })
         : undefined
       if (receipt) {
         // Valid arguments, whether or not the answer can go on with them.
@@ -1053,7 +1122,7 @@ export class AgentReplies implements ChatAgents {
         const invalid = receipt.tool && !asked && !proposal && !question
         try {
           await recordReplyReceipt(this.pool, {
-            replyId: row.id, round: state.exchanges.length + 1, ...receipt, status: invalid ? 'failed' : receipt.status
+            replyId: row.id, round: state.rounds, ...receipt, status: invalid ? 'failed' : receipt.status
           })
         } catch (error) {
           // A missing measurement must not discard or retry an answer.
@@ -1087,7 +1156,12 @@ export class AgentReplies implements ChatAgents {
       const silent = unasked(row) && nothingToAdd(outcome.text)
       if (silent || !outcome.text.trim()) return this.nothing(row, silent)
       const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
-      return this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, uses: state.uses, truncated: outcome.cut || outcome.text.length > this.limits.answer })
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
+      await this.answer(row, text, 'done', undefined, Date.now(), { reads: state.results, uses: state.uses, state, truncated: outcome.cut || outcome.text.length > this.limits.answer })
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+      if (state.edited !== true || !(await this.startOver(row, state))) {
+        return
+      }
     }
   }
 
@@ -1138,9 +1212,10 @@ export class AgentReplies implements ChatAgents {
 
   // Writes the agent's message where the reply was asked, if it may still go there; ends the reply either way. With a
   // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
-  // With a question, only in their DM, and the question is written with the message.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; uses?: ServiceUse[]; truncated?: boolean } = {}): Promise<void> {
-    const { proposal, question } = carries
+  // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
+  // an edited wiki page keeps from going out says so there and goes on, for startOver.
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
+    const { proposal, question, state } = carries
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
@@ -1157,8 +1232,11 @@ export class AgentReplies implements ChatAgents {
         if (row.shares_files && status === 'done' && !(await everyReaderSees(c, a.conversation, row.request_id))) {
           return false
         }
-        if (carries.reads?.length && !(await knowledgeFor(c, a, row.shares_personal_docs, carries.reads))) return false
-        if (!(await stillGranted(c, a, carries.uses ?? [])) || question && a.conversation.kind !== 'dm') return false
+        const sources = await sourcesNow(c, row, a, carries.reads ?? [], carries.uses ?? [])
+        if (state) {
+          state.edited = sources === 'edited'
+        }
+        if (sources !== 'same' || question && a.conversation.kind !== 'dm') return false
         if (proposal?.tool === 'service_propose') {
           const may = await mayAct(c, a, proposal.args)
           return may === 'yes'
@@ -1172,6 +1250,7 @@ export class AgentReplies implements ChatAgents {
       }
     }
     const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked ? { picked: row.picked } : {}) }, gate, now)
+    if (!written && state?.edited === true) return
     if (!written) await this.end(row, 'refused', 'revoked', now)
     else this.tell(row.requested_by, row.conversation_id)
   }

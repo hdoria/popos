@@ -9476,10 +9476,10 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-boolean-expressions": {
-      "count": 30
+      "count": 29
     },
     "unicorn/no-await-expression-member": {
       "count": 13

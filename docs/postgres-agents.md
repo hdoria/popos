@@ -147,7 +147,7 @@ The worker reads context from the original request's thread, independently of th
 
 A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
-The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
+The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. An edited wiki page makes the answer [start over](#a-page-edited-meanwhile) instead. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
 
 With a provider's key, one more short transaction then chooses what answers again. If the provider was removed, its key replaced or its model changed during the wait, nothing is sent. The request fails, and whoever asked can try again.
 
@@ -313,9 +313,19 @@ Before each follow-up and before publication the server counts again. A count th
 
 A list for a specific folder returns its direct files and immediate subfolders. A search includes readable descendants. Without a folder the service can list visible roots and files across all allowed folders. Before each follow-up and before publication the server checks the chosen folder and the returned entries again. Moving a result outside that folder can stop the answer even when the agent can still read it elsewhere.
 
-The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and a matching `function_call_output` for every call. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, changes the path shown for a file, or withdraws access, the server drops the answer. Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
+The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and a matching `function_call_output` for every call. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone replaces the readable file version, changes the path shown for a file, deletes or renames a source page, or withdraws access, the server drops the answer. An edited page has [its own rule](#a-page-edited-meanwhile). Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
 
 Published answers remain in chat history and can become part of later conversation context. Taking access away cannot recall text the provider has received. A [proof restore](postgres-restore.md) clears wiki and folder grants for agents.
+
+### A page edited meanwhile
+
+Someone can fix a wiki page while an agent answers with it. When that is all that changed, the server drops what the agent had looked up and starts the answer over, once. Nothing of what was dropped goes with the second try, so the text from before the edit never reaches the published answer.
+
+- The second try starts from the same conversation, with the same tools, and checks access again before anything goes out.
+- Both tries share [the limits of one answer](#limits-of-an-answer-that-looks-things-up). The calls of the first one count in the [reports](postgres-reports.md#monthly-usage) and in the month's limit.
+- The answer ends as `page-edited` when a page it read changes again, or when nothing is left for a second try. The agent says so in the conversation. Sending the question again reads the page as it is then. **Try again** works too, but [that attempt](#trying-again-and-continuing-an-answer) looks nothing up.
+- A proposal is written only with the answer that carries it, so starting over never repeats one.
+- A page deleted or renamed, a file with a new version, a recipe that changed and access taken away still end the answer as `revoked`, with no second try, even when a page was edited too.
 
 ## Tools and approvals
 
@@ -501,7 +511,7 @@ The transport in these tests is local. The integration tests inspect what the pr
 
 ```sh
 npx vitest run test/agent-knowledge-*.test.ts test/postgres-agent-personal-docs-ui.test.tsx test/postgres-agent-wiki-settings-ui.test.tsx test/postgres-document-agent-access-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-reply-page-edits.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
 ```
 
 With Node.js 24, Docker and a disposable installation, run the following from the repository root.
