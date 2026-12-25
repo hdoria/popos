@@ -97,7 +97,7 @@ describe('deciding it from the phone', () => {
           you: 'me',
           conversations: [{ id: 'c', kind: 'dm', name: 'a' }, { id: 'd', kind: 'dm', name: 'b' }],
           postgres: {
-            methods: ['decideApproval'], agents: { service: 'available', manage: false },
+            methods: ['agentReplies', 'decideApproval'], agents: { service: 'available', manage: false },
             boardReplies: [{ conversationId: 'c', requestId: 'm1', agentId: 'a', status: 'done', approvalUntil: 9 }, { conversationId: 'd', requestId: 'm2', agentId: 'b', status: 'done', approvalUntil: null }],
           },
         })

@@ -43,7 +43,7 @@ describe('PeopleTests', () => {
     expect(people.event.people[0]?.role === 'admin' && people.event.former.length === 0).toBe(true)
     const inbox = Incoming.parse('message', '{"event":{"type":"inbox","inbox":{"approvals":[],"questions":[]}}}')
     if (inbox?.kind !== 'event' || inbox.event.kind !== 'inbox') throw new Error('inbox')
-    expect(inbox.event.inbox.questions.length).toBe(0)
+    expect(inbox.event.inbox?.questions.length).toBe(0)
   })
 
   test("a memory is someone's own, or an agent's", () => {

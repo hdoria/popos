@@ -43,6 +43,7 @@ import {
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
+import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
 import { Turns } from '../core/Turns'
 import type { Event, Incoming } from '../core/Wire'
@@ -546,6 +547,7 @@ export class Store {
       this.s.former = snap.former
       this.s.you = snap.you
       this.s.needsName = snap.needsName
+      this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
       this.s.org = snap.org
@@ -590,8 +592,8 @@ export class Store {
       case 'conversation': {
         const before = this.conversation(e.conversation.id)
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
-        // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
-        if (before?.unread === e.conversation.unread && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        // This comes with every message and every read: only a change in who answers is worth another read.
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
         break
       }
       case 'conversationRemoved':
@@ -621,9 +623,19 @@ export class Store {
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         break
-      case 'inbox': this.inbox = e.inbox; break
+      case 'inbox':
+        if (e.inbox === null) void this.readInbox()
+        else {
+          this.inboxReads.told()
+          this.inbox = e.inbox
+        }
+        break
       case 'asks': this.asks = e.asks; break
-      case 'agentReplies': this.replyBook.heard(e.conversationId, e.replies); this.repliesChanged(e.conversationId); break
+      case 'agentReplies':
+        // A question asked, answered or closed says so only here: the server sends no inbox with it.
+        if (this.replyBook.heard(e.conversationId, e.replies)) void this.readInbox()
+        this.repliesChanged(e.conversationId)
+        break
       case 'agentDraft':
         // Only the row that shows the words redraws.
         if (this.replyBook.wrote(e.conversationId, e.replyId, e.draft)) this.showWords(e.conversationId)
@@ -817,14 +829,27 @@ export class Store {
   // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
   private readonly replyBook = new ReplyBook()
 
-  /** Waiting or being written, with Stop. */
+  /** Waiting or being written. */
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
     return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
   }
 
   /** Ended without a whole answer, with another go. */
   replyAttempts(conversationId: string, threadId: string | null): AgentReply[] {
-    return this.phase === 'live' ? this.replyBook.attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true) : []
+    if (this.phase !== 'live') return []
+    return this.replyBook
+      .attempts(conversationId, threadId, (id) => this.agent(id)?.archived === true)
+      .filter((r) => (r.attempt === 'continue' ? this.serves('continueAgentReply') : this.serves('retryAgentReply')))
+  }
+
+  /** The server cancelled it: there is nothing to try. */
+  refusedReply(conversationId: string, threadId: string | null): AgentReply | null {
+    return this.phase === 'live' ? this.replyBook.refused(conversationId, threadId) : null
+  }
+
+  /** Another go at it would be refused: it was repeated already, here or on another device. */
+  attemptGone(reply: AgentReply): boolean {
+    return this.phase === 'live' && this.replyBook.gone(reply)
   }
 
   /** The words of a reply being written: only the views that show them follow them (`useLive`). */
@@ -847,7 +872,7 @@ export class Store {
   }
 
   private async loadReplies(conversationId: string): Promise<void> {
-    if (this.phase !== 'live' || !this.replyBook.answers) return
+    if (this.phase !== 'live' || !this.replyBook.answers || !this.serves('agentReplies')) return
     const since = this.replyBook.reading()
     try {
       const list = await this.link.call('agentReplies', { conversationId }, AgentReply.list)
@@ -857,6 +882,21 @@ export class Store {
 
   private loadOpenReplies(others: readonly string[] = []): void {
     for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
+  }
+
+  private readonly inboxReads = new Reread()
+
+  /** The inbox again, when the server only says it changed. */
+  private async readInbox(): Promise<void> {
+    if (this.phase !== 'live' || this.inbox === null || !this.serves('inbox') || !this.inboxReads.ask()) return
+    let read: Inbox | null = null
+    try {
+      read = await this.link.call('inbox', Inbox)
+    } catch { /* What's here stays: the next news, or the next snapshot, brings it. */ }
+    const { keep, again } = this.inboxReads.ended()
+    if (this.closed || this.phase !== 'live') return
+    if (read !== null && keep) this.inbox = read
+    if (again) void this.readInbox()
   }
 
   async stopReply(reply: AgentReply): Promise<void> {

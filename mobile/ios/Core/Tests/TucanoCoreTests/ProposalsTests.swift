@@ -47,12 +47,13 @@ struct ProposalsTests {
     @Test("a read from before a decision never brings it back")
     func decided() throws {
         var b = book(try proposing("p"))
-        let since = b.reading
+        let since = b.reading()
         b.decided("c", reply: "rp")
         #expect(b.proposed().isEmpty)
         b.read("c", since: since, [try proposing("p")])
         #expect(b.proposed().isEmpty)
-        b.read("c", since: b.reading, [try proposing("p", "done")])
+        let later = b.reading()
+        b.read("c", since: later, [try proposing("p", "done")])
         #expect(b.proposal("c", "p")?.status == "done")
     }
 

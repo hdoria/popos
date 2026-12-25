@@ -124,8 +124,11 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var summary: String? // what it covered before its recent messages
     public var owner: String? // a DM's person: only they read it
     public var createdBy: String? // a channel's maker
+    public var answers: String? // who answers a message that names no agent: lead | auto
+    public var lead: String?
+    public var archived: Bool
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -137,9 +140,17 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         summary = c.maybe(.summary)
         owner = c.maybe(.owner)
         createdBy = c.maybe(.createdBy)
+        answers = c.maybe(.answers)
+        lead = c.maybe(.lead)
+        archived = c.value(.archived, false)
     }
 
     public var isChannel: Bool { kind == "channel" }
+
+    /// The same agents may answer here: a reply that could be asked again still can.
+    public func answersLike(_ other: Conversation) -> Bool {
+        members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
 }
 
 /// Who wrote a message. `.person` is someone of the Tucano (src/shared/types.ts Author); `.me` is how
@@ -541,12 +552,12 @@ public struct Snapshot: Decodable, Sendable {
     public var inbox: Inbox?
     public var asks: [Ask] // work handed down the tree, open or just ended; none from an older server
     public var org: Bool // this server knows who answers to whom: an older one sends no list at all
-    public var served: Served // the methods it answers: an older one sends no list at all
     public var replies: ReplyAccess
     public var atWork: [AtWork]
+    public var served: Served // the methods it answers: an older one sends no list at all
     public var proposedIn: [String] // the conversations with a proposal waiting for this person
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations", postgres }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
     private struct Postgres: Decodable { let agents: AgentAccess }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -574,10 +585,10 @@ public struct Snapshot: Decodable, Sendable {
         org = listed != nil
         let postgres: Postgres? = c.maybe(.postgres)
         replies = ReplyAccess(available: postgres?.agents.available ?? false, paused: settings.raw["paused"] == .bool(true))
-        atWork = atWorkAtOpening(c.maybe(.postgres), conversations)
-        proposedIn = proposedAtOpening(c.maybe(.postgres))
         let answered: JSON? = c.maybe(.postgres)
         served = answered.map { Served($0) } ?? Served()
+        atWork = atWorkAtOpening(answered, conversations)
+        proposedIn = proposedAtOpening(answered)
     }
 }
 
@@ -660,6 +671,9 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         decisions = c.value(.decisions, [])
         answers = c.value(.answers, [])
     }
+
+    /// What closing it without an answer sends up.
+    public var dismissal: [String: JSON] { ["messageId": .string(id)] }
 }
 
 /// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.
