@@ -8707,6 +8707,7 @@
   "ui.teamBoard.columnsTitle": "Board columns",
   "ui.teamBoard.comment": "Comment",
   "ui.teamBoard.commentCount": "{comments, plural, one {# comment} other {# comments}}",
+  "ui.teamBoard.commentDeleted": "Someone deleted this comment. What you were writing is still here, and you can send it as a new one.",
   "ui.teamBoard.comments": "Comments",
   "ui.teamBoard.createdBy": "Created by {name}",
   "ui.teamBoard.deleteBody": "It leaves the board for the whole team, with its comments, for good.",

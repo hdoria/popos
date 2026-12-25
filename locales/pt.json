@@ -8707,6 +8707,7 @@
   "ui.teamBoard.columnsTitle": "Colunas do quadro",
   "ui.teamBoard.comment": "Comentar",
   "ui.teamBoard.commentCount": "{comments, plural, one {# comentário} other {# comentários}}",
+  "ui.teamBoard.commentDeleted": "Alguém apagou este comentário. O que você estava escrevendo continua aqui e pode ir como um novo.",
   "ui.teamBoard.comments": "Comentários",
   "ui.teamBoard.createdBy": "Criado por {name}",
   "ui.teamBoard.deleteBody": "Ele some do quadro pra equipe inteira, com os comentários, sem volta.",
