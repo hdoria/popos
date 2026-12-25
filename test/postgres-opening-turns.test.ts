@@ -528,8 +528,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 180_000);
 
     it("opens the app and reads a file while a site is slow, and asks no other site meanwhile", async () => {
-      // One turn for everything: a page that is downloaded has none.
-      const s = await server({ atOnce: 1 });
+      // One turn for everything: a page that is downloaded has none. The second
+      // link waits as long as the test may take.
+      const s = await server({ atOnce: 1, room: { readerWaitMs: 170_000 } });
       const dir = mkdtempSync(path.join(tmpdir(), "pg-slow-"));
       const reader = path.join(dir, "reader.mjs");
       // Its site never answers. It says that it was asked.

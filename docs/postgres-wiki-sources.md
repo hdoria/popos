@@ -45,7 +45,7 @@ Cada link ou arquivo é lido por um [processo só dele](../src/server/reader-pro
 ## Arquivos e limites
 
 - A wiki aceita PDF, DOCX, XLSX, CSV, TXT, MD, MARKDOWN, JSON, LOG, YML e YAML de até 10 MiB por arquivo. Aplica as verificações de nome, base64, tamanho, formato e conteúdo de [Documentos](postgres-documents.md).
-- O leitor de PDF, Word e Excel é compartilhado com Documentos e roda fora da transação. Dois arquivos podem ser lidos ao mesmo tempo. O leitor tem até 20 segundos por arquivo e o [limite de memória](#o-processo-que-lê) dos links. Se a leitura falhar ou o texto estiver vazio, nada é gravado.
+- O leitor de PDF, Word e Excel é compartilhado com Documentos e roda fora da transação. Um arquivo é lido por vez no servidor, e o seguinte espera até 20 segundos. O leitor tem até 20 segundos por arquivo e o [limite de memória](#o-processo-que-lê) dos links. Se a leitura falhar ou o texto estiver vazio, nada é gravado.
 - A wiki guarda até 400.000 caracteres extraídos por arquivo e preserva todo o original. Cada nota e o texto das orientações podem ter até 1.000.000 de caracteres.
 - O conjunto de fontes da instalação pode ter até 10.000 itens e ocupar até 4 GiB, somando os textos, os endereços e os originais. Esse espaço é contabilizado separadamente de Documentos.
 
