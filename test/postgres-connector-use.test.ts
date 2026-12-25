@@ -2205,10 +2205,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const posted = { status: "done", text: "Nothing new." };
       const plum = read({ q: "plum" });
 
-      // An answer reads one service: what it asked the other for was never read.
-      await expect(
-        run([together(read(), read(PEAR, "Board")), quiet])
-      ).resolves.toMatchObject(posted);
+      // An answer reads one service: what it asked the other for was never read,
+      // and reading more of the first doesn't make up for it.
+      const both = together(read(), read(PEAR, "Board"));
+      for (const steps of [[both], [both, plum]]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one run after the other
+        await expect(run([...steps, quiet])).resolves.toMatchObject(posted);
+      }
       // The one that worked came back last, and hides nothing of the other.
       let tries = 0;
       fake.answers[READ.name] = () => {
