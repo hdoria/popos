@@ -45,6 +45,10 @@ const problems: string[] = [];
 // over by itself (src/server/index.ts).
 let lostOpenings = 0;
 
+// What Chromium says when the network went. A connection the server dropped, or
+// a page that gave up waiting, reads otherwise, and is something wrong.
+const NETWORK_WENT = /^net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED)$/u;
+
 const opens = (request: Request): boolean =>
   new URL(request.url()).pathname === "/rpc" &&
   /"method":"snapshot"/u.test(request.postData() ?? "");
@@ -93,8 +97,8 @@ async function newPage(width = 1280): Promise<Page> {
     visited.push(request.url());
   });
   page.on("requestfailed", (request) => {
-    // One the page itself gave up, as it left, throws nothing.
-    if (opens(request) && request.failure()?.errorText !== "net::ERR_ABORTED") {
+    const why = request.failure()?.errorText ?? "";
+    if (opens(request) && NETWORK_WENT.test(why)) {
       lostOpenings += 1;
     }
   });
@@ -490,7 +494,7 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
         if (opens(route.request())) {
           asked += 1;
           if (asked === 1) {
-            await route.abort("connectionreset");
+            await route.abort("internetdisconnected");
             return;
           }
         }
