@@ -65,6 +65,8 @@ The first agent of a new installation comes from [the first setup](first-setup.m
 
 The templates are in `src/shared/agent-templates.ts`. They fill in text and grant nothing.
 
+An agent can also come from [a file](agent-transfer.md) made in another installation. The first step has **Import from a file**, and an agent's page has **Export**.
+
 ### A draft from a description
 
 With an AI service, the second step opens on **Describe with AI**. The person writes the job in a sentence. `draftAgent` returns instructions, a role and up to four accesses the job seems to need, among documents, the wiki and connectors. The person edits the text and creates the agent, or asks for another draft, which replaces the text.
@@ -87,10 +89,11 @@ While it is in test:
 
 - Only people with `manage_agents` see the agent. To anyone else the server answers as if it didn't exist. A member whose access covers only some agents doesn't see it either, even with `manage_agents`.
 - It answers in private conversations, and those spend from the [month's limit](postgres-reports.md#monthly-limit) like any other. A mention in a channel doesn't call it.
-- It can't be fixed in a channel, given to a team or picked for a person. Its folders, connectors, skills and model can already be set, so the test runs with what the agent will use.
+- It can't be fixed in a channel, given to a team or picked for a person. Its folders, connectors, skills and model can already be set, so the test runs with what it was given.
+- It doesn't read a folder or a skill that is open to every agent, since [it may have come from a file](agent-transfer.md#importing) nobody here wrote. Those reach it at the release. To test with such a folder, give the agent access to it by name. A skill is either open to every agent or given to some, so one that is open waits for the release. **Selected agents** starts from the released ones.
 - Someone who loses `manage_agents` stops seeing it, and an answer still being written for them isn't published. Their conversation with it comes back with the permission, or after the release.
 
-Releasing it gives it to everyone who sees every agent. A person who picks agents, or a team, gets it when someone adds it. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
+Releasing it gives it to everyone who sees every agent, and gives it the folders and skills open to every agent. A person who picks agents, or a team, gets it when someone adds it. There is no way back to test. To take an agent away from the team, [archive it](#archiving-and-restoring-an-agent). The release is in the administration log as `agent.released`.
 
 `createAgent` without `testing` makes an agent the team sees at once. Migration `0075_agent_testing.sql` adds the column, and every agent from before it is released. The same migration makes [`effective_access`](postgres-member-access.md) name the agents in test someone doesn't see, so every reader of a person's access follows the rule.
 
@@ -280,6 +283,23 @@ Pictures and files attached to a message stay in the chat. A person can send a m
 - For the files that don't go, the agent is told how many of each kind came with each message it reads, such as `[Came with this message, and you can't open: 2 pictures, 1 PDF]`, and its instructions say to ask about them, never to guess. Their names and contents stay out. A picture or a PDF that went with a call the agent answered isn't told of again. This goes in DMs and channels, for the calling message and the earlier ones. A message with files and no text still calls no agent, and is told of in the next call. The wording is in `src/core/postgres/files-note.ts`.
 - The send's receipt counts the option. Sending the same id again with a different choice is refused as a conflict. Sends without the option keep the digest they had before.
 
+## Files the agent makes
+
+Asked for a file, an agent can make one and attach it to its answer: a Word document (`.docx`), a PDF or a spreadsheet (`.xlsx`). It does so in a DM or a channel, one file per answer, and there is nothing to turn on. The code is in `src/shared/agent-made-files.ts`, `src/core/postgres/made-files.ts` and `src/core/made-files/`.
+
+- **It takes two calls to the AI provider.** In the first the agent calls `make_file` with the name, the format and what to say in the chat. In the next, with no tool to call, it writes what goes in the file: Markdown for a document, CSV for a spreadsheet. That call may take 8,192 tokens and four times the time of an everyday one, within the time of the whole answer. The server makes the file from the text, in its own process. Nothing the model writes is run.
+- **Who opens it.** The file is an attachment of the agent's message, written in the same transaction. Whoever reads the message opens it, as with a person's attachment, and access is checked again on every download: someone taken out of the channel, or who never was in it, finds nothing. It goes when the conversation is deleted. It counts as part of the answer, so what the agent read for it is checked again before it is published, and it asks for no approval of its own.
+- **Nothing is left of an answer that doesn't go out.** The file exists only in memory until then. An answer stopped, whose request was deleted, or whose reader lost access while it was being written leaves no file, and neither does a server that stops halfway.
+- **What is inside.** The name loses paths, invisible characters and any extension of its own, and gets the one of its format. HTML and scripts are plain text. A link is written in full and can't be clicked, a picture becomes its address, and a document has no macro, field or outside reference. In a spreadsheet, a cell that starts with `=`, `+`, `-` or `@` is text, never a formula. Only the PDF opens in the browser. The other two download.
+- **Limits.** 60,000 characters of text, 30 columns in a document's table and 2,000 rows in all of its tables, 50 columns and 5,000 rows in a spreadsheet, and the size of any attachment. A file that lost its end says so in the message.
+- **When it can't be made,** the answer goes out with the text written for it, and the server's log has the reason under `made-file`.
+- **A PDF writes only Western European letters** (Windows-1252), the ones its built-in fonts have. Text with others, such as Turkish, Polish, Russian or Chinese, or a small number such as ⁶ or ⅓, comes as Word instead, and the message says so.
+- **Later on,** the agent knows it attached files to earlier answers and that it can't open them. Asked for a change, it makes the file again from the conversation. A new attempt at an answer and a routine make no file.
+
+To keep the file in a folder of [Documents](postgres-documents.md#saving-a-chat-attachment), use **Keep in Documents** on it, as with a person's attachment: the folder's permissions and approval apply. An agent saving a file there by itself, and versions of the same file, are not here yet.
+
+Migration `0085_agent_made_files.sql` lets a reply's receipt name `make_file`.
+
 ## Reading the wiki and documents
 
 By default, agents cannot read the wiki or documents. A manager with `manage_agents` can enable wiki reading on an agent's page. A workspace owner or administrator can grant an agent read access to a team folder in [Documents](postgres-documents.md). In a channel, the server checks that every current reader can see the folder, including people who are offline. See the [access decision](adr/0006-leitura-pelos-agentes.md).
@@ -324,16 +344,16 @@ Someone can fix a wiki page while an agent answers with it. When that is all tha
 - The second try starts from the same conversation, with the same tools, and checks access again before anything goes out.
 - Both tries share [the limits of one answer](#limits-of-an-answer-that-looks-things-up). The calls of the first one count in the [reports](postgres-reports.md#monthly-usage) and in the month's limit.
 - The answer ends as `page-edited` when a page it read changes again, or when nothing is left for a second try. The agent says so in the conversation. Sending the question again reads the page as it is then. **Try again** works too, but [that attempt](#trying-again-and-continuing-an-answer) looks nothing up.
-- A proposal is written only with the answer that carries it, so starting over never repeats one.
-- A page deleted or renamed, a file with a new version, a recipe that changed and access taken away still end the answer as `revoked`, with no second try, even when a page was edited too.
+- A proposal or a file is written only with the answer that carries it, so starting over never repeats one.
+- A page deleted or renamed, a file with a new version, a recipe or a memory that changed and access taken away still end the answer as `revoked`, with no second try, even when a page was edited too.
 
 ## Tools and approvals
 
-An agent can propose four actions: `create_channel`, `create_task` and `create_routine`, described here, and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). The server creates the channel, or saves the to-do or the routine, only when the person who called the agent approves it. They may [change the words of a channel, a to-do or a call first](#change-the-words-before-approving). The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`. Migration `0009_tool_approvals.sql` stores the proposals. `0077_task_proposals.sql` lets them hold a to-do and `0080_routine_proposals.sql` a routine.
+An agent can propose five actions: `create_channel`, `create_task` and `create_routine`, described here, `remember`, a note it [keeps of that conversation](postgres-agent-memories.md), and `service_propose`, one call that changes something in a [connected service](postgres-connectors.md#approve-a-change). The server creates the channel, saves the to-do or the routine, or keeps the note, only when the person who called the agent approves it. They may [change the words of a channel, a to-do or a call first](#change-the-words-before-approving). The code is in `src/shared/tool-approvals.ts` and `src/core/postgres/tool-approvals.ts`. Migration `0009_tool_approvals.sql` stores the proposals. `0077_task_proposals.sql` lets them hold a to-do, `0080_routine_proposals.sql` a routine and `0086_agent_memories.sql` a memory.
 
-- The request offers `create_channel` only when that person holds `create_channels` at dispatch, `create_task` to everyone who may call the agent, and `create_routine` only in the person's DM with it. Each goes as a strict function tool with `tool_choice: "auto"`, and with `parallel_tool_calls: false` unless the same request also offers a tool that looks things up.
+- The request offers `create_channel` only when that person holds `create_channels` at dispatch, `create_task` to everyone who may call the agent, `create_routine` only in the person's DM with it, and `remember` to everyone who may call the agent, but not with files nor when it answers as the channel's lead, with no one having mentioned it. Each goes as a strict function tool with `tool_choice: "auto"`, and with `parallel_tool_calls: false` unless the same request also offers a tool that looks things up.
 - The worker reads only the structured `function_call` items of a completed response. Text never authorizes anything. A response proposes only with exactly one call, to an offered tool. More than one call proposes nothing, and the model [hears why](#several-lookups-at-once). A channel takes a `name` and, when the person said what the channel is for, a `topic`. The channel name must still be valid after normalization. The topic becomes one line of up to 200 characters, cut there, with no control characters or hidden text, and the card shows it before the decision.
-- With a proposal, the agent posts a fixed note instead of the model's text. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again for a channel. Each reply holds at most one proposal.
+- With a proposal, the agent posts a fixed note instead of the model's text, or after it for a memory. The proposal row is written in the same transaction as that note, after the worker checks `create_channels` again for a channel. Each reply holds at most one proposal.
 - Only the person who asked can decide, through `decideApproval`. "Always" is refused. The decision transaction locks the proposal and checks its expiry (24 hours). It then checks the person, their access to the source conversation and to the calling message, their permission to call the agent there and, for a channel, `create_channels`. It creates the channel through `makeChannel`, the same rule as `createChannel`: closed, with only that person. What it makes and the decision commit together. The events for what was made and for the updated reply go out after the commit, only to that person.
 - A second decision, or two decisions in a race, finds the proposal decided and changes nothing. A lost permission or access, or leaving and rejoining the channel, ends the proposal as `revoked`. A name taken in a channel the person reads, a full board, an agent with all its routines or a date that passed ends it as `failed`. Nothing is created in either case.
 - A proposal nobody decided ends as `expired`. The server ends the late ones when it starts and once a minute, and a page left open hears it. Until then, reads and decisions check the time. A sweep skips a proposal that is being decided at that moment.
@@ -341,7 +361,7 @@ An agent can propose four actions: `create_channel`, `create_task` and `create_r
 
 ### Change the words before approving
 
-The person who asked can edit a proposal's text on its card and approve what they wrote. A proposed routine is approved or refused as it is, and changes later on its own page. The rules are in `src/shared/proposal-edits.ts`, shared by the page and the server, and no model runs.
+The person who asked can edit a proposal's text on its card and approve what they wrote. A proposed routine or [memory](postgres-agent-memories.md) is approved or refused as it is, and changes later on its own page. The rules are in `src/shared/proposal-edits.ts`, shared by the page and the server, and no model runs.
 
 - Only text changes: a channel's `name` and `topic`, a to-do's `title` and `notes`, and each text in the arguments of a call to a [connected service](postgres-connectors.md#approve-a-change). The kind of action, the service, its account, the tool, a to-do's day and who does it stay as the agent proposed them. So does every number, yes or no and list length in a call. An address, a date, a person or an option that a call holds as text is a text like any other, and the fields say so.
 - The text goes through the same cleaning and limits as the agent's. **Use this text** goes back to the card, which shows the action as it would run. Approving is only possible from there. What the person wrote stays on the card while the page is open, also when they go to another conversation and come back.
@@ -374,7 +394,7 @@ The person who asked can edit a proposal's text on its card and approve what the
 
 Current limits:
 
-- `create_channel`, `create_task` and `create_routine` are the only tools that change the workspace. A channel takes no agents or other people, a to-do goes only to the board of the person who asked, and a routine answers only in their DM. An agent cannot change, turn off or delete a routine. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
+- `create_channel`, `create_task`, `create_routine` and `remember` are the only tools that change the workspace. A channel takes no agents or other people, a to-do goes only to the board of the person who asked, and a routine answers only in their DM. An agent cannot change, turn off or delete a routine. `ask_question` only asks (see [Questions in a DM](#questions-in-a-dm)).
 - Deciding a proposal does not call the agent. The outcome of a request to a connected service stays on the requester's card. Only knowledge reads and a service's listings and readings return tool results to the model.
 - A refusal records no reason. Nothing is approved for good, and no one decides for someone else.
 - The requester sees pending proposals in the inbox and above the conversation's composer. Once decided, the outcome stays in the conversation.
@@ -464,7 +484,7 @@ Who may see what is checked again before each call and before the answer is publ
 
 Whoever asked reads the words as the agent writes them, about once a second, as long as the agent consulted nothing. Everyone else in a channel gets the finished message. The words show [where the answer will be](#in-the-browser), over what the agent is doing, and only in the thread when it goes to one. This works on a [subscription](#subscriptions) and with the key of any [provider](#ai-providers) but MiniMax, whose documentation doesn't say how a call to a tool comes in parts: its answer comes whole, at the end.
 
-- Before each time new words show, the server checks the same access as at dispatch. When the person may no longer have the answer, the call ends there, the reply is `refused` and the words leave the page. While no new words come, access is checked when a page reads the replies and before the answer goes out.
+- Before each time new words show, the server checks the same access as at dispatch, and that the [notes the agent keeps](postgres-agent-memories.md) that went with the request are still the same. When the person may no longer have the answer, the call ends there, the reply is `refused` and the words leave the page. While no new words come, both are checked when a page reads the replies and before the answer goes out.
 - An agent that goes to read something, use a service or propose an action takes back what it had written. From then on only the step shows, and the answer comes whole at the end, after the server has [checked every source again](adr/0006-leitura-pelos-agentes.md#execução).
 - A channel's lead that may stay quiet, and a routine, show no words before the message.
 - The words live in the server's memory with the call in progress (`reply-drafts.ts`), never in the database or the log. A page that opens again gets the words so far. The message takes their place when it is published.
@@ -481,7 +501,7 @@ A model may ask for several lookups in one answer, with every [provider](#ai-pro
 - **Notes and earlier threads** keep going alone: next to another lookup, whichever came first is made.
 - **The same call twice** in a round is made and counted once, and both calls get its result.
 - **The limit of lookups** counts each one made. Those past it aren't made, in the order the model asked.
-- **A proposal or a question next to a lookup** isn't made: the lookup is, and the model may ask for the other alone after, if its tool is still offered. Two proposals or questions and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
+- **A proposal, a question or [a file](#files-the-agent-makes) next to a lookup** isn't made: the lookup is, and the model may ask for the other alone after, if its tool is still offered. Two of them and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
 - **An id missing, malformed or repeated**, in the round or from an earlier one of the answer, ends the reply as `incomplete`: a result could reach the wrong call. Nothing of the round is made.
 
 The team's own are read one after another, under the locks and in the transaction of the next request, so one answer holds one database connection for all of them. A connected service gets up to 3 readings of an answer at a time. The next begins only while there is time left for it and for the answer; those that never begin get that as their result and don't count. If someone stops the answer, or whoever asked can no longer call the agent, the readings under way are dropped and no other begins.
@@ -506,7 +526,8 @@ The web server builds the chat with its agents once (`PostgresChatPages`, `src/s
 | `pauseAgents({ paused })` | Stops every agent, or lets them work again, as described in [Pausing every agent](#pausing-every-agent) | Owner or administrator |
 | `retryAgentReply({ id, note? })` | Retry a failed or cancelled reply | the requester |
 | `continueAgentReply({ id })` | Continue a truncated answer | the requester |
-| `decideApproval({ id, decision, texts })` | Approves or refuses a proposal; approving makes its closed channel, or saves its to-do, in the same transaction. `texts`: the words the person approves in place of the agent's | the person who asked |
+| `decideApproval({ id, decision, texts })` | Approves or refuses a proposal; approving makes its closed channel, saves its to-do or keeps its memory, in the same transaction. `texts`: the words the person approves in place of the agent's | the person who asked |
+| `agentMemories({ agentId? })`, `editAgentMemory({ id, text })`, `removeAgentMemory({ id })` | [What agents keep](postgres-agent-memories.md#changing-and-deleting) of the conversations this person reads | see there |
 
 Talking to an agent, and answering its question, needs no method of its own. A message in an agent's private conversation, or one naming agents by `@handle` in a channel, queues their replies in its own transaction. In a conversation between two people an `@handle` stays text.
 
@@ -529,7 +550,7 @@ With Node.js 24, Docker and a disposable installation, run the following from th
 
 ```sh
 npm ci
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-task-proposals.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts test/postgres-channel-routing.test.ts test/postgres-reply-drafts.test.ts --maxWorkers=1
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-attempts.test.ts test/postgres-reply-schema.test.ts test/postgres-agent-rules.test.ts test/postgres-agents.test.ts test/postgres-agent-files.test.ts test/postgres-tool-approvals.test.ts test/postgres-task-proposals.test.ts test/postgres-agent-memories.test.ts test/postgres-web-tool-approvals.test.ts test/postgres-agent-cancel.test.ts test/postgres-agent-pause.test.ts test/postgres-agent-questions.test.ts test/postgres-channel-routing.test.ts test/postgres-reply-drafts.test.ts --maxWorkers=1
 npx vitest run test/reply-drafts.test.ts test/postgres-reply-drafts-ui.test.tsx test/channel-answers-ui.test.tsx test/postgres-agent-attempts-ui.test.tsx test/postgres-tool-approvals-ui.test.tsx test/proposal-edits.test.ts test/postgres-proposal-editor-ui.test.tsx test/agent-files.test.ts test/postgres-agent-files-ui.test.tsx test/postgres-agent-cancel-ui.test.tsx test/postgres-agent-pause-ui.test.tsx test/agent-questions.test.ts test/postgres-agent-questions-ui.test.tsx
 ```
 

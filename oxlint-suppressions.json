@@ -9313,9 +9313,6 @@
     "curly": {
       "count": 6
     },
-    "import/consistent-type-specifier-style": {
-      "count": 1
-    },
     "typescript/consistent-return": {
       "count": 3
     },
@@ -9419,7 +9416,7 @@
       "count": 4
     },
     "curly": {
-      "count": 77
+      "count": 75
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9537,7 +9534,7 @@
       "count": 1
     },
     "no-shadow": {
-      "count": 4
+      "count": 3
     },
     "no-use-before-define": {
       "count": 1

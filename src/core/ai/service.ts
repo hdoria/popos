@@ -5,6 +5,7 @@
 // (refusedParts). What fails comes back as a code (ReplyFailure), never the
 // provider's words, the request or the key, which nothing here logs or keeps.
 import type { AgentFileKind } from "../../shared/agent-files";
+import { FILE_TOOL } from "../../shared/agent-made-files";
 import { LOOKUP_TOOLS } from "../../shared/agent-service-tools";
 import type { ReplyFailure } from "../../shared/agents";
 import type { AiModel, AiProvider } from "../../shared/ai-providers";
@@ -410,7 +411,9 @@ const argumentsOf = (v: unknown): string | undefined => {
 };
 
 const readsOnly = (name: string): boolean =>
-  name !== "service_propose" && Object.hasOwn(LOOKUP_TOOLS, name);
+  name !== "service_propose" &&
+  name !== FILE_TOOL &&
+  Object.hasOwn(LOOKUP_TOOLS, name);
 
 // Whether the model may call several tools in one answer: only where some of
 // them just read. Whatever proposes or asks goes alone.

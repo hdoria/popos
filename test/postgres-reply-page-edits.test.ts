@@ -28,7 +28,9 @@ import { PostgresReports } from "../src/core/postgres/operations-reports";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
+import { extractFile } from "../src/core/wiki-extract";
 import { EVERYTHING } from "../src/shared/access";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
 import type { AgentLimits } from "../src/shared/agents";
 import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
@@ -72,6 +74,14 @@ const quote: Step = ({ reads }) => ({
   tokens: 1,
 });
 
+// What goes in a file, with all it looked up.
+const quoteAll: Step = ({ reads = [] }) => ({
+  cut: false,
+  ok: true,
+  text: reads.flatMap((r) => r.results.map((x) => x.output)).join("\n\n"),
+  tokens: 1,
+});
+
 const data = (text: string): string => Buffer.from(text).toString("base64");
 
 // What the provider does, with this done while it does it.
@@ -83,8 +93,9 @@ const during =
     return outcome;
   };
 
+// What a call may look up or propose. It may make a file instead whatever it looked up (postgres-made-files.test.ts).
 const tools = (request?: ReplyRequest): string[] =>
-  (request?.tools ?? []).map((t) => t.name);
+  (request?.tools ?? []).map((t) => t.name).filter((t) => t !== FILE_TOOL);
 const words = (requests: ReplyRequest[]): string =>
   JSON.stringify(requests.map((r) => [r.input, r.reads]));
 
@@ -221,7 +232,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           said: said.map((m) => m.text),
         };
       };
-      return { actor, admin, agent, agents, ask, dm, replies, sent };
+      return { actor, admin, agent, agents, ask, chat, dm, replies, sent };
     };
 
     it.each([
@@ -337,7 +348,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         access: {
           ...noAccess(),
           agents: { [d.agent.id]: "read" },
-          people: { [d.actor]: "read" },
+          people: { [d.actor]: "view" },
         },
         name: "Plans",
         parentId: null,
@@ -391,6 +402,70 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
       expect(said).toStrictEqual([]);
       expect(d.sent).toHaveLength(3);
+    }, 60_000);
+
+    it("ends the answer, with no second try, when what it remembers changed too", async () => {
+      const steps = [open(), quote];
+      const d = await setup(steps);
+      const remembers = async (body: string) => {
+        await pool.query(
+          `INSERT INTO agent_memories (id, agent_id, conversation_id, message_id, body, read_at, read_seq, kept_by, kept_at)
+           SELECT 'kept-' || $1::text, $1, m.conversation_id, m.id, $3, m.at, m.seq, $4, m.at
+             FROM messages m WHERE m.conversation_id = $2 ORDER BY m.seq LIMIT 1
+           ON CONFLICT (id) DO UPDATE SET body = excluded.body`,
+          [d.agent.id, d.dm.id, body, d.actor]
+        );
+      };
+      // It keeps something of a first answer, and the next one is built with it.
+      steps.unshift(quote);
+      await d.ask();
+      await remembers("They call it the strongroom");
+      steps[1] = during(async () => {
+        await write(NEW);
+        await remembers("They call it the cellar");
+      }, quote);
+      const { said } = await d.ask();
+      expect(words(d.sent)).toContain("strongroom");
+      expect(said).toStrictEqual(["It says nothing"]);
+      expect(d.sent).toHaveLength(3);
+      const replies = await d.replies.replies(d.actor, d.dm.id);
+      expect(replies.map((r) => [r.status, r.reason])).toContainEqual([
+        "refused",
+        "revoked",
+      ]);
+    }, 60_000);
+
+    it("makes the file again, with the page as it is now", async () => {
+      const make = lookup(FILE_TOOL, {
+        format: "docx",
+        message: "Here it is.",
+        name: "Where",
+      });
+      const d = await setup([
+        open(),
+        make,
+        editing(NEW, quoteAll),
+        open(),
+        make,
+        quoteAll,
+      ]);
+      const { reply, rounds, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(said).toStrictEqual(["Here it is."]);
+      expect(rounds.map(([round]) => round)).toStrictEqual([1, 2, 3, 4, 5, 6]);
+      expect(words(d.sent.slice(3))).not.toContain(OLD);
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT a.id FROM message_attachments a JOIN messages m ON m.id = a.message_id WHERE m.conversation_id = $1",
+        [d.dm.id]
+      );
+      expect(rows).toHaveLength(1);
+      const file = await d.chat.attachmentFile(
+        { id: d.actor },
+        rows[0]?.id ?? ""
+      );
+      const text = await extractFile("a.docx", file?.data ?? Buffer.alloc(0));
+      expect(text).toContain(NEW);
+      expect(text).not.toContain(OLD);
     }, 60_000);
 
     it("reads the page again when the edit came while its call waited for a turn", async () => {

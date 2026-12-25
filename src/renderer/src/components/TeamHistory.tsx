@@ -139,7 +139,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.resumedAgents')
     }
     case 'agent.proposal': {
-      const what = L('ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      const what = L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
       return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     case 'document.folder_access':

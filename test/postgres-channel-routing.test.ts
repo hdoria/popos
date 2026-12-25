@@ -427,6 +427,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { author_id: lead.id, picked: "lead", text: "Tudo certo." },
       ]);
       expect(line.asked).toContain("You are this channel's lead agent");
+      // What nobody said to it is not for it to keep.
+      expect(line.asked).toContain('"create_task"');
+      expect(line.asked).not.toContain('"remember"');
       // On the page it arrives on, on a new one, and for whoever asked.
       const isAnswer = (m: Message): boolean =>
         m.conversationId === id && m.picked === "lead";
@@ -445,6 +448,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const [, named] = await said(id);
       expect(named).toMatchObject({ author_id: lead.id, picked: null });
       expect(line.asked).not.toContain("You are this channel's lead agent");
+      expect(line.asked).toContain('"remember"');
     });
 
     it("leaves it out of what is for someone else, and of what agents write", async () => {

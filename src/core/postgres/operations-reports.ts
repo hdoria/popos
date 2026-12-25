@@ -33,12 +33,14 @@ const silent = sql`r.picked IS NOT NULL AND r.status = 'done' AND r.answer_id IS
 // else's DM. Agents cannot participate in conversations between two people.
 // Test both ends of the exchange, including ties at the membership boundary.
 // Without an answer, only the requester can follow the attempt.
+// A proposal or a question takes the place of an answer. A note to keep comes
+// with one: the attempt did its work, whatever is decided about the note.
 function visible({ id, owner, floor }: Reader, select: SQL, now: number) {
   return sql`
     SELECT r.id AS reply_id, coalesce(r.answer_id, r.id) AS id, r.answer_id, r.request_id,
            r.agent_id, r.conversation_id, r.finished_at AS at, ask.author_kind = 'routine' AS routine,
            greatest(0, r.finished_at - coalesce(r.started_at, r.created_at)) AS elapsed,
-           p.status AS approval, p.id IS NOT NULL OR q.id IS NOT NULL AS no_work,
+           p.status AS approval, coalesce(p.tool <> 'remember', false) OR q.id IS NOT NULL AS no_work,
            CASE WHEN r.status IN ('refused', 'cancelled') THEN 'stopped'
                 WHEN r.reason = 'interrupted' THEN 'interrupted'
                 WHEN r.status = 'failed' THEN 'failed'
@@ -104,7 +106,7 @@ export class PostgresReports {
         classified AS (
           SELECT v.*, t.tokens, t.ms, width_bucket(v.at, ${sql.param(starts)}::bigint[]) AS week,
                  CASE WHEN v.status = 'failed' THEN 'failed' WHEN v.status = 'limit_reached' THEN 'cut'
-                      WHEN v.approval = 'refused' THEN 'refused' END AS problem
+                      WHEN v.approval = 'refused' AND v.no_work THEN 'refused' END AS problem
           FROM readable v LEFT JOIN receipts t USING (reply_id)
         ), ranked AS (
           SELECT *, row_number() OVER (PARTITION BY agent_id, week, problem IS NOT NULL ORDER BY at DESC, id DESC) AS n

@@ -25,6 +25,7 @@ const mount = (at: string): Record<string, unknown> => ({
 });
 
 const CLOSED = {
+  apparmor: "Y",
   capabilities: "0000000000000000",
   ceiling: "00000000000000e0",
   crashes: "core",
@@ -77,6 +78,7 @@ describe("a box's doors", () => {
       "a crash handler of the machine's",
     ],
     [{ crashes: "@/run/coredump.sock" }, "a crash handler of the machine's"],
+    [{ profile: "" }, "files AppArmor would keep from it"],
     [{ profile: "unconfined" }, "files AppArmor would keep from it"],
     [
       { profile: "docker-default (complain)" },
@@ -97,8 +99,21 @@ describe("a box's doors", () => {
   });
 
   it("may have no AppArmor where the machine has none", () => {
-    expect(openDoors({ ...CLOSED, profile: "" })).toStrictEqual([]);
+    expect(openDoors({ ...CLOSED, apparmor: "", profile: "" })).toStrictEqual(
+      []
+    );
   });
+
+  it.each(["unconfined", "docker-default (complain)"])(
+    "are open with a profile that is off, whatever the machine says: %s",
+    (profile) => {
+      for (const apparmor of ["Y", "N", ""]) {
+        expect(openDoors({ ...CLOSED, apparmor, profile })).toStrictEqual([
+          "files AppArmor would keep from it",
+        ]);
+      }
+    }
+  );
 
   it.each([
     { ...mount("/work"), type: "ext4" },
