@@ -765,7 +765,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("keeps track of a room still being made in a channel that is deleted", async () => {
-      // The rooms are asked about only for a call that is open, as this one is.
+      // `looked` needs a call that is open: this one.
       const going = await start(boss, await room());
       const id = await room();
       let slow = true;
