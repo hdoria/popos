@@ -24,6 +24,9 @@ The SQLite core uses the hash itself as the device id. PostgreSQL does not.
 - A person may disconnect the device they are on. The page asks for confirmation first.
 - A disconnected device leaves the page's list at once, even if the read that follows is lost. When the answer to the
   removal itself is lost, the page reads the list again: only the server knows whether the device is out.
+- On the people page, a second click on a device that is on its way out asks the server nothing more. Its button works
+  again when the person doesn't confirm, and when the removal fails or the network loses it. The other devices' buttons
+  keep working.
 
 ## What disconnecting does
 

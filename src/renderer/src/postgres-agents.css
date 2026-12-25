@@ -88,10 +88,6 @@
 .new-agent__redraft .hint {
   margin: 0;
 }
-.new-agent .btn[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: default;
-}
 .new-agent__access ul {
   display: grid;
   gap: 4px;
