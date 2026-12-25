@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import type { ReplyAccess } from './Replies'
 import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
@@ -435,6 +436,10 @@ export class Conversation {
   readonly createdBy: string | null
   /** A channel anyone may be given: not closed, not between two people, not archived. */
   readonly open: boolean
+  /** Who answers a message that names no agent (lead | auto), and which one leads. */
+  readonly answers: string | null
+  readonly lead: string | null
+  readonly archived: boolean
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -447,10 +452,18 @@ export class Conversation {
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
     this.open = f.open ?? true
+    this.answers = f.answers ?? null
+    this.lead = f.lead ?? null
+    this.archived = f.archived ?? false
   }
 
   get isChannel(): boolean {
     return this.kind === 'channel'
+  }
+
+  /** The same agents may answer here: a reply that could be asked again still can. */
+  answersLike(other: Conversation): boolean {
+    return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -474,6 +487,9 @@ export class Conversation {
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
       open: (at(c.o, 'people') ?? null) === null && !c.bool('pair', false) && !c.bool('archived', false),
+      answers: c.str('answers'),
+      lead: c.str('lead'),
+      archived: c.bool('archived', false),
     })
   }
 
@@ -739,9 +755,7 @@ export class Ask {
   static list: Decodable<Ask[]> = (json) => listOf(Ask)(json)
 }
 
-const WORKLESS_LABELS = new Set(['Pensou', 'Pensando', 'Pausou', 'Thought', 'Thinking', 'Paused'])
-
-export type RunInit = Init<Run, never, 'isWorking' | 'needsMe' | 'wasCut' | 'workedOn' | 'canContinue'>
+export type RunInit = Init<Run, never, 'isWorking' | 'needsMe' | 'wasCut'>
 
 export class Run {
   readonly status: string
@@ -805,22 +819,6 @@ export class Run {
   /** A reply the app cut, rather than one that ran to its own end. */
   get wasCut(): boolean {
     return ['stopped', 'interrupted', 'failed'].includes(this.status)
-  }
-
-  /**
-   * At least one step came back: something was read, written, edited or run, or a call failed.
-   * A step that only says the model is working is not work (src/shared/run-progress.ts WORKLESS_LABELS).
-   */
-  get workedOn(): boolean {
-    return this.steps.some((s) => s.status !== 'running' && !WORKLESS_LABELS.has(s.label))
-  }
-
-  /**
-   * A reply paused at its budget always goes on; a cut one only when there is something to go on with.
-   * The same rule as the desktop's canContinue, so the phone offers what the core will take (Tucano 0.2.33).
-   */
-  get canContinue(): boolean {
-    return this.status === 'paused' || (this.wasCut && this.workedOn)
   }
 
   copy(p: Partial<RunInit> = {}): Run {
@@ -1594,6 +1592,7 @@ export class Snapshot {
   readonly asks: Ask[]
   /** This server knows who answers to whom: an older one sends no list at all. */
   readonly org: boolean
+  readonly replies: ReplyAccess
   /** The methods it answers: an older server sends no list at all. */
   readonly served: Served
 
@@ -1619,6 +1618,7 @@ export class Snapshot {
     this.inbox = f.inbox ?? null
     this.asks = f.asks ?? []
     this.org = f.org ?? false
+    this.replies = f.replies ?? { available: false, paused: false }
     this.served = f.served ?? new Served()
   }
 
@@ -1633,9 +1633,10 @@ export class Snapshot {
   static decode(json: JSON): Snapshot {
     const c = keyed(json)
     const bounds = obj(c.maybe('since', Decodable.json))
+    const settings = c.value('settings', new Settings(), Settings)
     return new Snapshot({
       since: bounds ? Object.fromEntries(Object.entries(bounds).filter((pair): pair is [string, number] => typeof pair[1] === 'number')) : null,
-      settings: c.value('settings', new Settings(), Settings),
+      settings,
       agents: c.value('agents', [], Agent.list),
       conversations: c.value('conversations', [], Conversation.list),
       messages: c.value('messages', [], Message.list),
@@ -1655,6 +1656,7 @@ export class Snapshot {
       inbox: c.maybe('inbox', Inbox),
       asks: c.value('delegations', [], Ask.list),
       org: c.maybe('delegations', Ask.list) !== null,
+      replies: { available: at(obj(at(obj(at(c.o, 'postgres')), 'agents')), 'service') === 'available', paused: at(settings.raw, 'paused') === true },
       served: c.maybe('postgres', Served) ?? new Served(),
     })
   }
@@ -1752,12 +1754,9 @@ export class Person {
   static list: Decodable<Person[]> = (json) => listOf(Person)(json)
 }
 
-export type QuestionInit = Init<Question, 'id', 'needsConfirm'>
+export type QuestionInit = Init<Question, 'id'>
 
-/**
- * A question an agent asked someone (ask_user). `confirm` "pending": in a DM, a question to someone
- * else waits first for the DM's person to say yes. From someone else's DM it comes without where.
- */
+/** A question an agent asked someone (ask_user). From someone else's DM it comes without where. */
 export class Question {
   /** The agent's message that asked it. */
   readonly id: string
@@ -1767,8 +1766,6 @@ export class Question {
   readonly text: string
   readonly askedTo: string
   readonly requestedBy: string
-  /** pending | yes | no */
-  readonly confirm: string | null
   /** open | answered | closed */
   readonly state: string
   readonly deadlineAt: number
@@ -1787,18 +1784,12 @@ export class Question {
     this.text = f.text ?? ''
     this.askedTo = f.askedTo ?? ''
     this.requestedBy = f.requestedBy ?? ''
-    this.confirm = f.confirm ?? null
     this.state = f.state ?? 'open'
     this.deadlineAt = f.deadlineAt ?? 0
     this.answeredBy = f.answeredBy ?? null
     this.createdAt = f.createdAt ?? 0
     this.decisions = f.decisions ?? []
     this.answers = f.answers ?? null
-  }
-
-  /** Waiting for the DM's person to say whether the agent may ask someone else. */
-  get needsConfirm(): boolean {
-    return this.confirm === 'pending'
   }
 
   copy(p: Partial<QuestionInit> = {}): Question {
@@ -1819,7 +1810,6 @@ export class Question {
       text: c.str('text', ''),
       askedTo: c.str('askedTo', ''),
       requestedBy: c.str('requestedBy', ''),
-      confirm: c.str('confirm'),
       state: c.str('state', 'open'),
       deadlineAt: c.dbl('deadlineAt', 0),
       answeredBy: c.str('answeredBy'),

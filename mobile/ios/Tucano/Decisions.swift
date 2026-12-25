@@ -486,8 +486,6 @@ struct RunQuestion: View {
                 let answerer = run.answeredBy.flatMap { $0 == store.you ? nil : store.person($0) }
                 base.with(mode: .done, badge: answerer.map { String(localized: "Respondida por \($0.name)") } ?? String(localized: "Respondida"),
                           byline: toMe ? String(localized: "\(who) perguntou a você") : String(localized: "\(who) perguntou a \(target.name)"))
-            } else if let inbox, inbox.needsConfirm {
-                base.with(mode: .view, badge: String(localized: "\(who) quer perguntar a \(target.name)"), extra: AnyView(confirm(inbox, target)))
             } else if inbox != nil || (store.isAdmin && answeringFor) {
                 base.with(mode: .answer, badge: inbox != nil ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(target.name)"), byline: asks)
             } else {
@@ -499,28 +497,12 @@ struct RunQuestion: View {
         }
     }
 
-    private func confirm(_ q: Question, _ target: Person) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("\(target.name) vê só a pergunta, nunca esta conversa.").font(.footnote).foregroundStyle(Theme.text2)
-            HStack(spacing: 8) {
-                Button { decide(q, false) } label: { Text("Não pergunte").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).frame(maxWidth: .infinity, minHeight: 44).background(Theme.chip, in: Capsule()) }
-                    .buttonStyle(.plain)
-                Button { decide(q, true) } label: { Text("Pode perguntar").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.onInk).frame(maxWidth: .infinity, minHeight: 44).background(Theme.ink, in: Capsule()) }
-                    .buttonStyle(.plain)
-            }
-        }
-    }
-
     private func answerFor(_ target: Person) -> some View {
         Button { withAnimation(.easeInOut(duration: 0.2)) { answeringFor = true } } label: {
             Text("Responder no lugar de \(target.name)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.chip, in: Capsule())
         }
         .buttonStyle(.plain)
-    }
-
-    private func decide(_ q: Question, _ ok: Bool) {
-        Task { do { try await store.confirm(q, ok) } catch { store.problem = error.localizedDescription } }
     }
 }
 

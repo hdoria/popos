@@ -1234,22 +1234,6 @@
         }
       }
     },
-    "%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ wants to take this question to %@. They'll see only the question, not this conversation."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer levar essa pergunta a %@. Ela vai ver só a pergunta, não esta conversa."
-          }
-        }
-      }
-    },
     "%@ quer mudar": {
       "localizations": {
         "en": {
@@ -1262,22 +1246,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ quer mudar"
-          }
-        }
-      }
-    },
-    "%@ quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ wants to ask %2$@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ quer perguntar a %@"
           }
         }
       }
@@ -1390,22 +1358,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ vai usar %@ sem pedir de novo."
-          }
-        }
-      }
-    },
-    "%@ vê só a pergunta, nunca esta conversa.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ sees the question only, never this conversation."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ vê só a pergunta, nunca esta conversa."
           }
         }
       }
@@ -2214,22 +2166,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "**%@** pergunta"
-          }
-        }
-      }
-    },
-    "**%@** quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** wants to ask %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "**%@** quer perguntar a %@"
           }
         }
       }
@@ -3223,22 +3159,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ainda não foi escrito."
-          }
-        }
-      }
-    },
-    "Ainda não perguntou": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not asked yet"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ainda não perguntou"
           }
         }
       }
@@ -10219,22 +10139,6 @@
         }
       }
     },
-    "Não": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não"
-          }
-        }
-      }
-    },
     "Não achei seu computador": {
       "localizations": {
         "en": {
@@ -10535,22 +10439,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui confirmar."
-          }
-        }
-      }
-    },
-    "Não consegui continuar.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't continue."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui continuar."
           }
         }
       }
@@ -10875,6 +10763,23 @@
         }
       }
     },
+    "Dispensar": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Dismiss"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Dispensar"}}}},
+    "Escolhendo quem responde…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Choosing who answers…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Escolhendo quem responde…"}}}},
+    "%@ está vendo se responde…": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ is seeing whether to answer…"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ está vendo se responde…"}}}},
+    "%@ vai responder em instantes: está na fila.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ will answer soon: waiting in line."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ vai responder em instantes: está na fila."}}}},
+    "A resposta de %@ ficou incompleta.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@'s reply was cut short."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta de %@ ficou incompleta."}}}},
+    "Você interrompeu a resposta de %@.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You stopped %@'s reply."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você interrompeu a resposta de %@."}}}},
+    "Você interrompeu a escolha de quem responde.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You stopped the choice of who answers."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você interrompeu a escolha de quem responde."}}}},
+    "Parar a resposta de %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop %@'s reply"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parar a resposta de %@"}}}},
+    "Parar a escolha de quem responde": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop choosing who answers"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Parar a escolha de quem responde"}}}},
+    "A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@'s answer was cancelled because access or the source material changed."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "A resposta de %@ foi cancelada porque o acesso ou as informações consultadas mudaram."}}}},
+    "Esta resposta já foi repetida ou não aceita outra tentativa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "This reply was already tried again, or takes no other attempt."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Esta resposta já foi repetida ou não aceita outra tentativa."}}}},
+    "%@ não conseguiu responder.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ couldn't answer."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "%@ não conseguiu responder."}}}},
+    "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn't tell which agent should answer. Mention one with @, or try again."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo."}}}},
+    "Orientação para %@ (opcional)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Instructions for %@ (optional)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientação para %@ (opcional)"}}}},
+    "Orientação para quem responder (opcional)": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Directions for whoever answers (optional)"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Orientação para quem responder (opcional)"}}}},
+    "O que deve ser diferente nesta tentativa?": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "What should be different this time?"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O que deve ser diferente nesta tentativa?"}}}},
+    "O serviço de IA recebe o texto da conversa e as novas orientações. Todos aqui podem ler a resposta. Esta tentativa não usa ferramentas, documentos nem anexos. Ela só lê a wiki se uma página que a resposta usava foi editada nesse meio tempo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "The AI service receives the conversation text and any new instructions. Everyone here can see the answer. This attempt uses no tools, documents or attachments. It reads the wiki only if a page the answer was using was edited meanwhile."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "O serviço de IA recebe o texto da conversa e as novas orientações. Todos aqui podem ler a resposta. Esta tentativa não usa ferramentas, documentos nem anexos. Ela só lê a wiki se uma página que a resposta usava foi editada nesse meio tempo."}}}},
     "Não consegui reconectar.": {
       "localizations": {
         "en": {
@@ -10999,22 +10904,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não consegui salvar. %@"
-          }
-        }
-      }
-    },
-    "Não consegui tentar de novo.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "I couldn't try again."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não consegui tentar de novo."
           }
         }
       }
@@ -11207,22 +11096,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não perguntar mais pra %@"
-          }
-        }
-      }
-    },
-    "Não pergunte": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Don't ask"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não pergunte"
           }
         }
       }
@@ -13288,22 +13161,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pode levar meio minuto."
-          }
-        }
-      }
-    },
-    "Pode perguntar": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go ahead and ask"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pode perguntar"
           }
         }
       }
@@ -19245,22 +19102,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "quando acontecer"
-          }
-        }
-      }
-    },
-    "quer perguntar a %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "wants to ask %@"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "quer perguntar a %@"
           }
         }
       }

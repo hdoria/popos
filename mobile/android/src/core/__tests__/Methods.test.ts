@@ -15,7 +15,6 @@ import { describe, expect, it } from 'vitest'
  * absent method fails here, and so does one that no longer belongs: each issue takes its own out.
  */
 const EXCEPTIONS: Record<string, string[]> = {
-  '#485 stop, retry and continue a reply': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
   '#487 agents': ['createFromDraft', 'engineModels', 'ensureTuca', 'saveAgent', 'setDelegation', 'settleDraft'],
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
@@ -36,7 +35,6 @@ const EXCEPTIONS: Record<string, string[]> = {
 
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
 const UNGATED: Record<string, string[]> = {
-  'on screen on purpose: #485 is changing these calls': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
   'in the agent editor, which opens with saveAgent': ['engineModels'],
   'in the connectors, which open with connectorCatalog, addCatalogConnector and addConnector': [
     'authorizeConnector', 'finishConnectorAuth', 'ownApp', 'ownAppGuide', 'reconnectConnector', 'removeConnector',

@@ -57,13 +57,12 @@ struct AskedRow: View {
     private var late: Bool { question.deadlineAt > 0 && question.deadlineAt < Date.now.timeIntervalSince1970 * 1000 }
 
     private var headline: String {
-        if question.needsConfirm { return String(localized: "quer perguntar a \(store.name(ofPerson: question.askedTo))") }
         if question.askedTo == store.you { return question.requestedBy == store.you || question.requestedBy.isEmpty ? String(localized: "perguntou") : String(localized: "perguntou a você") }
         return String(localized: "perguntou a \(store.name(ofPerson: question.askedTo))") // someone I cover for, or late
     }
 }
 
-/// Answering a question (or saying whether the agent may ask someone else), right here.
+/// Answering a question, or closing it without an answer, right here.
 struct AnswerSheet: View {
     let question: Question
     var openConversation: (String) -> Void = { _ in }
@@ -87,23 +86,15 @@ struct AnswerSheet: View {
                         }
                     }
                     if !question.decisions.isEmpty {
-                        // With decisions, their card: answered there, or (waiting for a yes) read.
-                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: question.needsConfirm ? .view : .answer,
-                                badge: question.needsConfirm ? String(localized: "Ainda não perguntou") : question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
+                        // With decisions, their card: answered there.
+                        AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: .answer,
+                                badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
                     } else {
                         MarkdownView(text: question.text).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    if question.needsConfirm {
-                        Text("\(agent?.name ?? String(localized: "O agente")) quer levar essa pergunta a \(store.person(question.askedTo)?.name ?? String(localized: "outra pessoa")). Ela vai ver só a pergunta, não esta conversa.")
-                            .font(.footnote).foregroundStyle(Theme.text2)
-                        HStack(spacing: 10) {
-                            Button { decide(false) } label: { Text("Não").frame(maxWidth: .infinity) }.buttonStyle(.bordered).controlSize(.large)
-                            Button { decide(true) } label: { Text("Pode perguntar").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).controlSize(.large)
-                        }
-                        .disabled(busy)
-                    } else if question.decisions.isEmpty {
+                    if question.decisions.isEmpty {
                         TextField("Sua resposta", text: $text, axis: .vertical).lineLimit(3...10).focused($focused)
                             .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
@@ -111,6 +102,8 @@ struct AnswerSheet: View {
                             .buttonStyle(.borderedProminent).controlSize(.large)
                             .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    Button { dismissQuestion() } label: { Text("Dispensar").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).controlSize(.large).disabled(busy)
                     if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger) }
                     if let c = question.conversationId, store.conversation(c) != nil {
                         Button("Abrir a conversa", systemImage: "bubble.left.and.bubble.right") { dismiss(); openConversation(c) }.font(.subheadline)
@@ -124,7 +117,7 @@ struct AnswerSheet: View {
         }
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
-        .onAppear { focused = !question.needsConfirm && question.decisions.isEmpty }
+        .onAppear { focused = question.decisions.isEmpty }
         // Answered elsewhere (another phone, the page, someone covering): nothing left to do here.
         .onChange(of: store.asked.contains { $0.id == question.id }) { if !$1 { dismiss() } }
     }
@@ -147,10 +140,10 @@ struct AnswerSheet: View {
         }
     }
 
-    private func decide(_ ok: Bool) {
+    private func dismissQuestion() {
         busy = true
         Task {
-            do { try await store.confirm(question, ok); dismiss() } catch { problem = error.localizedDescription }
+            do { try await store.dismiss(question); dismiss() } catch { problem = error.localizedDescription }
             busy = false
         }
     }

@@ -39,6 +39,7 @@ import { ChannelSettings } from './Channels';
 import { Composer } from './TalkComposer';
 import { TalkText } from './TalkText';
 import { ReplyQuestionCard } from './Decisions';
+import { GoingReplies, ReplyAttempts } from './Replies';
 import { ApprovalCard } from './Approvals';
 import { ArtifactStrip, CitedFiles } from './Artifacts';
 import { AskNotes, ReturnedLine, cameBack, shownText } from './OrgScreen';
@@ -328,6 +329,7 @@ export function ChatScreen({ conversationId, threadRootId }: { conversationId: s
       {reading && <Pressable accessibilityRole="button" onPress={stopReading} style={{alignSelf:'center', padding:12}}>
         <Text style={[body(15,'semibold'),{color:T.actionText}]}>{t('Parar leitura')}</Text>
       </Pressable>}
+      <ReplyAttempts key={`attempts|${conversationId}|${threadRootId ?? ''}`} conversationId={conversationId} threadRootId={threadRootId} />
       <Composer key={conversationId + '|' + threadRootId} conversationId={conversationId} thread={threadRootId} />
       {channelSettings ? <ChannelSettings id={conversationId} onDismiss={() => setChannelSettings(false)} /> : null}
       {gallery && <GalleryPanel chat={conversationId} close={() => showGallery(false)} />}
@@ -504,7 +506,7 @@ function MessageList({ conversationId, threadRootId, all }: { conversationId: st
         );
       }}
       ListHeaderComponent={header}
-      ListFooterComponent={<View style={{ height: 8 }} />}
+      ListFooterComponent={<View style={{ paddingBottom: 8 }}><GoingReplies conversationId={conversationId} threadRootId={threadRootId} /></View>}
       contentContainerStyle={{ paddingVertical: 8 }}
       style={{ flex: 1, opacity: placed ? 1 : 0 }}
       initialNumToRender={Math.max(messages.length, 10)}
@@ -1089,32 +1091,17 @@ function RunHeader({ run }: { run: Run }) {
   );
 }
 
-/** How it ended, when it needs something: a question (and what was answered), a failure, a stop. */
+/** How it ended, when it needs something: a question (and what was answered), an approval, a failure. */
 function RunFooter({ message, run }: { message: Message; run: Run }) {
   const store = useStore();
   const T = useTheme();
   const approval = run.approvalId != null ? (store.approvals.find((a) => a.id === run.approvalId) ?? null) : null;
   return (
     <View style={{ gap: 8, alignItems: 'flex-start' }}>
-      {run.isWorking ? <PillButton title={t('Parar')} icon={Icons.Stop} fill={T.chip} text={T.text} onClick={() => store.launch(() => store.stopRun(message))} /> : null}
       {/* The question it asked (ask_user), as a card: answered there, or what was answered. */}
       <ReplyQuestionCard message={message} run={run} />
       {run.status === 'waiting_approval' && approval != null && approval.isPending ? <ApprovalCard approval={approval} /> : null}
-      {['failed', 'interrupted', 'stopped', 'limit_reached'].includes(run.status) ? (
-        <View style={{ gap: 6, alignItems: 'flex-start' }}>
-          {run.error != null ? <Text style={[body(16), { color: T.danger }]}>{run.error}</Text> : null}
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {/* A cut reply that got work done goes on from there first; Try again starts over. */}
-            {run.canContinue ? (
-              <PillButton title={t('Continuar')} icon={Icons.PlayArrow} fill={T.action} text="#ffffff" onClick={() => store.launch(() => store.continueRun(message))} />
-            ) : null}
-            <PillButton title={t('Tentar de novo')} icon={Icons.Refresh} fill={T.accentSoft} text={T.actionText} onClick={() => store.launch(() => store.retry(message))} />
-          </View>
-        </View>
-      ) : null}
-      {run.status === 'paused' ? (
-        <PillButton title={t('Continuar')} icon={Icons.PlayArrow} fill={T.action} text="#ffffff" onClick={() => store.launch(() => store.continueRun(message))} />
-      ) : null}
+      {['failed', 'interrupted', 'stopped', 'limit_reached'].includes(run.status) && run.error != null ? <Text style={[body(16), { color: T.danger }]}>{run.error}</Text> : null}
     </View>
   );
 }
