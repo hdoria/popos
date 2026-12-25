@@ -1,0 +1,144 @@
+import { Decodable, type JSON, keyed, listOf } from './Models'
+import { Turns } from './Turns'
+
+/** What the server takes of a memory's words (src/shared/agent-memories.ts AGENT_MEMORY_LIMITS.text). */
+export const AGENT_MEMORY_LIMIT = 500
+
+/** What an agent keeps of a conversation this person reads (src/shared/agent-memories.ts AgentMemoryView). */
+export class AgentMemory {
+  private constructor(
+    readonly id: string,
+    readonly agentId: string,
+    /** Where it was said, and the only place where it is used. */
+    readonly conversationId: string,
+    readonly text: string,
+    /** Whether someone changed it since it was approved. */
+    readonly edited: boolean,
+    /** Who changed it last, or who approved it, and when. */
+    readonly by: string,
+    readonly at: number,
+    /** The agent goes by it: everyone who reads the conversation now could read it then. */
+    readonly used: boolean,
+    /** This person may change it or delete it. The server says so of each one. */
+    readonly canEdit: boolean,
+  ) {}
+
+  with(text: string): AgentMemory {
+    return new AgentMemory(this.id, this.agentId, this.conversationId, text, this.edited, this.by, this.at, this.used, this.canEdit)
+  }
+
+  static decode(json: JSON): AgentMemory {
+    const c = keyed(json)
+    const editedBy = c.str('editedBy')
+    return new AgentMemory(
+      c.need('id', Decodable.string),
+      c.str('agentId', ''),
+      c.str('conversationId', ''),
+      c.str('text', ''),
+      editedBy !== null,
+      editedBy ?? c.str('keptBy', ''),
+      c.dbl('editedAt') ?? c.dbl('keptAt', 0),
+      c.bool('used', true),
+      c.bool('canEdit', false),
+    )
+  }
+}
+
+export interface AgentMemoryList {
+  readonly memories: readonly AgentMemory[]
+  /** There are older ones than these. */
+  readonly more: boolean
+}
+
+function decodeList(json: JSON): AgentMemoryList {
+  const c = keyed(json)
+  return { memories: c.need('memories', listOf(AgentMemory)), more: c.bool('more', false) }
+}
+
+export interface MemoryServer {
+  request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
+}
+
+/**
+ * The memories a screen shows, of every agent or of one: read from the server, changed there and read again. Kept only
+ * while the screen is open, never on the phone's disk.
+ */
+export class MemoryShelf {
+  /** Null until the first read. */
+  list: AgentMemoryList | null = null
+  /** The last read didn't come: what shows may be old. */
+  failed = false
+  private readonly turns = new Turns()
+  // Reads by the order they went out: an answer older than what shows, or than the last change, is dropped.
+  private clock = 0
+  private shown = 0
+  private version = 0
+  private readonly listeners = new Set<() => void>()
+
+  constructor(private readonly server: MemoryServer, private readonly agentId: string | null = null) {}
+
+  subscribe = (l: () => void): (() => void) => {
+    this.listeners.add(l)
+    return () => { this.listeners.delete(l) }
+  }
+  getVersion = (): number => this.version
+  private changed(): void {
+    this.version++
+    for (const l of [...this.listeners]) l()
+  }
+
+  /** That one has a change on its way. */
+  busy(id: string): boolean {
+    return this.turns.has(id)
+  }
+
+  async load(): Promise<void> {
+    const turn = ++this.clock
+    let list: AgentMemoryList | null
+    try {
+      list = decodeList(await this.server.request('agentMemories', this.agentId === null ? {} : { agentId: this.agentId }))
+    } catch {
+      list = null
+    }
+    if (turn < this.shown) return
+    if (list !== null) {
+      this.shown = turn
+      this.list = list
+    }
+    this.failed = list === null
+    this.changed()
+  }
+
+  /** New words for it: from then on it is for whoever reads the conversation now. */
+  edit(memory: AgentMemory, text: string): Promise<boolean> {
+    return this.change(memory.id, () => this.server.request('editAgentMemory', { id: memory.id, text }), (all) => all.map((m) => (m.id === memory.id ? m.with(text) : m)))
+  }
+
+  /** Gone for good. */
+  remove(memory: AgentMemory): Promise<boolean> {
+    return this.change(memory.id, () => this.server.request('removeAgentMemory', { id: memory.id }), (all) => all.filter((m) => m.id !== memory.id))
+  }
+
+  /**
+   * False when that one has a change on its way already. What the server refused is thrown. Either way the list is read
+   * again before it lets go.
+   */
+  private async change(id: string, ask: () => Promise<unknown>, done: (all: readonly AgentMemory[]) => readonly AgentMemory[]): Promise<boolean> {
+    try {
+      const went = await this.turns.run(id, async () => {
+        this.changed()
+        try {
+          await ask()
+          if (this.list !== null) this.list = { ...this.list, memories: done(this.list.memories) }
+        } finally {
+          this.shown = ++this.clock
+          await this.load()
+        }
+        return true
+      })
+      return went === true
+    } finally {
+      this.changed()
+    }
+  }
+}

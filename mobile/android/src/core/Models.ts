@@ -1,5 +1,6 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
+import { proposedAtOpening } from './Proposals'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
 import { Served } from './Served'
 
@@ -1293,6 +1294,8 @@ export class Snapshot {
   readonly served: Served
   readonly replies: ReplyAccess
   readonly atWork: AtWork[]
+  /** The conversations with a proposal waiting for this person. */
+  readonly proposedIn: string[]
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1319,6 +1322,7 @@ export class Snapshot {
     this.served = f.served ?? new Served()
     this.replies = f.replies ?? { available: false, paused: false }
     this.atWork = f.atWork ?? []
+    this.proposedIn = f.proposedIn ?? []
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1359,6 +1363,7 @@ export class Snapshot {
       served: c.maybe('postgres', Served) ?? new Served(),
       replies: { available: at(obj(at(obj(at(c.o, 'postgres')), 'agents')), 'service') === 'available', paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(at(c.o, 'postgres'), conversations),
+      proposedIn: proposedAtOpening(at(c.o, 'postgres')),
     })
   }
 

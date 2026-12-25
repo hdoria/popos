@@ -41,9 +41,11 @@ import {
   plain,
   str,
 } from '../core/Models'
+import type { ToolProposal } from '../core/Proposals'
 import type { Answer } from '../core/Questions'
 import { AgentReply, type AtWork, ReplyBook } from '../core/Replies'
 import { Served } from '../core/Served'
+import { Turns } from '../core/Turns'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -554,7 +556,7 @@ export class Store {
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
-      this.loadOpenReplies()
+      this.loadOpenReplies(snap.proposedIn)
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -741,7 +743,7 @@ export class Store {
   }
 
   /** Everything that waits on this person. */
-  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length }
+  get waitingCount(): number { return this.pendingApprovals.length + this.asked.length + this.waitingDocuments.length + this.proposedMemories().length }
 
   /** Who is at work on what this person asked. Without the line, nobody knows. */
   get working(): AtWork[] {
@@ -854,8 +856,8 @@ export class Store {
     } catch { /* The news of each reply still comes down the stream. */ }
   }
 
-  private loadOpenReplies(): void {
-    for (const id of new Set(this._onScreen)) void this.loadReplies(id)
+  private loadOpenReplies(others: readonly string[] = []): void {
+    for (const id of new Set([...this._onScreen, ...others])) void this.loadReplies(id)
   }
 
   async stopReply(reply: AgentReply): Promise<void> {
@@ -871,6 +873,39 @@ export class Store {
       else await this.request('retryAgentReply', { id: reply.id, ...(note.length > 0 ? { note } : {}) })
     } finally {
       void this.loadReplies(reply.conversationId)
+    }
+  }
+
+  /** The memories agents propose to keep, waiting for this person: of a conversation, of a thread, or everywhere. */
+  proposedMemories(conversationId: string | null = null, threadId: string | null = null): AgentReply[] {
+    return this.phase === 'live' ? this.replyBook.proposed(conversationId, threadId) : []
+  }
+
+  private readonly deciding = new Turns()
+  isDeciding(reply: AgentReply): boolean { return this.deciding.has(reply.proposal?.id ?? '') }
+
+  /**
+   * Approves or refuses what an agent proposed. Returns how it ended, or null when this phone wasn't told, or was already
+   * deciding it. Throws what the server refused.
+   */
+  async decideProposal(reply: AgentReply, approve: boolean): Promise<ToolProposal | null> {
+    const id = reply.proposal?.id
+    if (id === undefined) return null
+    try {
+      return await this.deciding.run(id, async () => {
+        this.changed()
+        let decided = false
+        try {
+          await this.request('decideApproval', { id, decision: approve ? 'approved' : 'refused' })
+          decided = true
+        } finally {
+          this.replyBook.decided(reply.conversationId, decided ? reply.id : null)
+          await this.loadReplies(reply.conversationId)
+        }
+        return this.replyBook.proposal(reply.conversationId, id)
+      })
+    } finally {
+      this.changed()
     }
   }
 
