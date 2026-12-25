@@ -145,7 +145,9 @@ describe('the replies', () => {
     server.methods = ['agentReplies', 'retryAgentReply']
     await store.reload()
     await news({ type: 'agent_replies', conversationId: 'c', replies: all })
-    expect(store.goingReplies('c', null)).toEqual([])
+    // It is at work all the same: only its Stop goes (Replies.tsx).
+    expect(store.goingReplies('c', null).map((r) => r.id)).toEqual(['r1'])
+    expect(store.serves('cancelAgentReply')).toBe(false)
     expect(store.replyAttempts('c', null).map((r) => r.id)).toEqual(['r2'])
 
     server.methods = []
@@ -164,6 +166,125 @@ describe('the replies', () => {
     // The line went: nothing says so yet, and what was being typed stays.
     await line.hear({ kind: 'down' })
     expect(store.attemptGone(open!)).toBe(false)
+  })
+})
+
+describe('a reply while it is written', () => {
+  const writing = (draft?: string): Json => reply('r1', 'running', draft === undefined ? {} : { draft })
+  const told = (...replies: Json[]): Promise<void> => news({ type: 'agent_replies', conversationId: 'c', replies })
+  const wrote = (draft: string, replyId = 'r1'): Promise<void> => news({ type: 'agent_draft', conversationId: 'c', replyId, draft })
+  const answer = (text: string): Promise<void> =>
+    news({ type: 'message', message: { id: 'm2', conversationId: 'c', author: { kind: 'agent', id: 'a' }, text, at: 2 } })
+  const words = (): string => store.live(store.goingReplies('c', null)[0]!).text
+  const going = (): string[] => store.goingReplies('c', null).map((r) => r.id)
+
+  test('each draft takes the place of the one before, and only the row that shows it redraws', async () => {
+    await told(writing())
+    await settled()
+    const live = store.live(store.goingReplies('c', null)[0]!)
+    let screens = 0
+    const shown: string[] = []
+    const stops = [store.subscribe(() => { screens++ }), live.subscribe(() => { shown.push(live.text) })]
+    await wrote('Good')
+    await wrote('Good morning')
+    // Asked again from the start.
+    await wrote('')
+    await wrote('Hello')
+    await settled()
+    for (const stop of stops) stop()
+    expect(shown).toEqual(['Good', 'Good morning', '', 'Hello'])
+    expect(screens).toBe(0)
+    expect(asked('inbox')).toHaveLength(1)
+  })
+
+  test('its agent is at work, there and nowhere else, until it ends', async () => {
+    await told(writing())
+    expect(store.workingIn('c')).toEqual(['a'])
+    expect(store.workingIn('other')).toEqual([])
+    expect(store.isWorking('a')).toBe(true)
+    await told(reply('r1', 'done'))
+    expect(store.working).toEqual([])
+    expect(store.isWorking('a')).toBe(false)
+  })
+
+  test("goes as its message comes, and what was asked before the message doesn't bring it back", async () => {
+    await told(writing())
+    await wrote('Good')
+    const answers: ((body: Json) => void)[] = []
+    const others = line.call
+    line.call = (method, params) => {
+      const now = others(method, params)
+      return method === 'agentReplies' ? new Promise((bring) => answers.push(bring)) : now
+    }
+    // This read goes out while it is written, and its answer comes after the message.
+    store.opened('c')
+    await settled()
+    await answer('Good morning')
+    expect(store.timeline('c').map((m) => m.text)).toEqual(['Good morning'])
+    expect(going()).toEqual([])
+    expect(store.working).toEqual([])
+
+    // The message may answer someone else, so the server is asked again.
+    expect(answers).toHaveLength(2)
+    answers[1]!([reply('r1', 'done')])
+    answers[0]!([writing('Good')])
+    await settled()
+    await wrote('Good morn')
+    expect(going()).toEqual([])
+    await told(reply('r1', 'done'))
+    expect(going()).toEqual([])
+  })
+
+  test('comes back when the message was the answer to someone else', async () => {
+    await told(writing())
+    server.replies = [writing()]
+    await answer('For another person')
+    await settled()
+    expect(going()).toEqual(['r1'])
+  })
+
+  test('after the line drops, shows its words once and whole', async () => {
+    store.opened('c')
+    await told(writing())
+    await wrote('Good')
+    await line.hear({ kind: 'down' })
+    expect(going()).toEqual([])
+    expect(store.working).toEqual([])
+
+    server.replies = [writing('Good morning, all')]
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(words()).toBe('Good morning, all')
+    await wrote('Good morning, all of you')
+    expect(words()).toBe('Good morning, all of you')
+  })
+
+  test('that ended while the line was down is at work no more', async () => {
+    await told(writing())
+    await wrote('Good')
+    await line.hear({ kind: 'down' })
+    await line.hear({ kind: 'hello', client: 'y' })
+    await settled()
+    expect(store.phase).toBe('live')
+    expect(going()).toEqual([])
+    expect(store.isWorking('a')).toBe(false)
+  })
+
+  test('news that comes behind a snapshot waits for it to be in place', async () => {
+    let bring = (_: Json): void => {}
+    const others = line.call
+    line.call = (method, params) => {
+      const now = others(method, params) as Json
+      return method === 'snapshot' ? new Promise((done) => { bring = () => done(now) }) : now
+    }
+    const reload = store.reload()
+    await settled()
+    const synced = line.hear({ kind: 'synced' }) as Promise<void>
+    const behind = synced.then(() => told(writing('New')))
+    bring(null)
+    await Promise.all([reload, behind])
+    expect(going()).toEqual(['r1'])
+    expect(words()).toBe('New')
   })
 })
 

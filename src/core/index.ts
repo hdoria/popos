@@ -4853,6 +4853,7 @@ const api: Handlers = {
   purgePerson: ({ id }, ctx) => purged([people.purge(ctx.person, id)]),
   // Custom roles, what every member holds and each person's own theme live on PostgreSQL only.
   listRoutines: postgresOnly,
+  routineSources: postgresOnly,
   channelSummary: postgresOnly,
   listSkills: postgresOnly,
   myAccess: postgresOnly,
