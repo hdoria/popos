@@ -3,7 +3,7 @@
 // microphone would stay on with nothing on screen to turn them off.
 import type { Root } from "react-dom/client";
 
-import { leaveCall } from "./call-room";
+import { closeCalls } from "./call-room";
 import { forgetProposalDrafts } from "./proposal-drafts";
 
 export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
@@ -13,7 +13,7 @@ export const closeWithAccess = (root: Pick<Root, "unmount">): void => {
       // Whoever opens this tab next is not shown what was written in it.
       forgetProposalDrafts();
       root.unmount();
-      void leaveCall();
+      void closeCalls();
     },
     { once: true }
   );

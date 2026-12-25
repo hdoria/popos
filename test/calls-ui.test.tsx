@@ -85,6 +85,7 @@ vi.stubGlobal(
 
 // Each device: what asking for it answers, and how many are open.
 let open = 0;
+let permitting: Promise<void> | undefined;
 const devices: Record<"audio" | "video", string | undefined> = {
   audio: undefined,
   video: undefined,
@@ -96,7 +97,7 @@ vi.stubGlobal("navigator", {
     enumerateDevices: async () => await Promise.resolve([]),
     getUserMedia: async (what: { audio?: unknown }) => {
       const refusal = devices[what.audio === undefined ? "video" : "audio"];
-      await Promise.resolve();
+      await permitting;
       if (refusal !== undefined) {
         throw new DOMException("", refusal);
       }
@@ -154,6 +155,8 @@ let wanted: Wants | undefined;
 let hear: (news: Partial<MediaNews>) => void = noop;
 let drop: (kind: DeviceKind) => void = noop;
 let reached = true;
+// The way to the media, while it opens.
+let reaching: Promise<void> | undefined;
 let refuses: string | undefined;
 // A device waiting for the person to allow it.
 let allowing: Promise<void> | undefined;
@@ -162,7 +165,7 @@ vi.mock(import("../src/renderer/src/call-media"), () => ({
     drop = dropped;
     media.push(`open ${new URL(address).pathname}`);
     wanted = wants;
-    await Promise.resolve();
+    await reaching;
     if (!reached) {
       throw new Error("no way there");
     }
@@ -242,6 +245,16 @@ const answersPair = (): EnteredCall => ({
 });
 
 let root: Root;
+// Access ends as the page is told: by the server, in an answer.
+const signOut = async (): Promise<void> => {
+  await settle(() => {
+    runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
+      Event: window.Event,
+      document,
+      window,
+    });
+  });
+};
 const settle = async (what: () => void = noop): Promise<void> => {
   await act(async () => {
     what();
@@ -377,6 +390,8 @@ describe("the screens of a call", () => {
     devices.video = undefined;
     refuses = undefined;
     allowing = undefined;
+    permitting = undefined;
+    reaching = undefined;
     open = 0;
     reached = true;
     validate = 503;
@@ -872,17 +887,36 @@ describe("the screens of a call", () => {
     keepProposalDraft("p1", { typed: { title: "Call Ana" } });
     expect(proposalDraft("p1")).not.toStrictEqual({});
     media.length = 0;
-    await settle(() => {
-      runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
-        Event: window.Event,
-        document,
-        window,
-      });
-    });
+    await signOut();
     expect(document.body.textContent).toContain("signed out");
     expect(open).toBe(0);
     expect(media).toStrictEqual(["leave"]);
     expect(proposalDraft("p1")).toStrictEqual({});
+  });
+
+  it("enters no call the server answers for once this device is signed out", async () => {
+    closeWithAccess(root);
+    await show(SALES);
+    const held = latch();
+    answers.startCall = async () => {
+      await held.opened;
+      return { ...callIn(SALES, [joined("me")]), entry: "entry-1" };
+    };
+    // Not from the preview, which gives up as it closes: from a ring, or alone.
+    const entering = enterCall(
+      { conversationId: "sales" },
+      { camera: false, microphone: true }
+    );
+    await settle();
+    await signOut();
+    await settle(held.open);
+    await entering;
+    expect(media).toStrictEqual([]);
+    expect(kept.get("tucano.inCall")).toBeUndefined();
+    expect(asked.at(-1)).toStrictEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-1" },
+    ]);
   });
 
   it("closes the preview of whoever answers a call instead", async () => {
