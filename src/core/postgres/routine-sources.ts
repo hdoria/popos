@@ -37,6 +37,19 @@ const gone = (): never => {
   throw new Refusal(L("core.index.thatRoutineNoLongerExists"));
 };
 
+// Whether a run gets anything from a service: not without a tool that only reads, nor from an address the team blocks
+// (ConnectorUse.serve).
+const givesSomething = async (
+  c: PoolClient,
+  { id, origin }: { id: string; origin: string }
+): Promise<boolean> => {
+  const { rows } = await c.query(
+    "SELECT 1 FROM connector_tools WHERE connector_id = $1 AND reads LIMIT 1",
+    [id]
+  );
+  return rows.length > 0 && (await blockedPlace(c, origin)) === undefined;
+};
+
 async function sourcesOf(
   c: PoolClient,
   viewerId: string,
@@ -75,9 +88,8 @@ async function sourcesOf(
   );
   const services: string[] = [];
   for (const { name, row } of await availableServices(c, run)) {
-    // A run is refused at this one before anything goes out (ConnectorUse.serve).
     // oxlint-disable-next-line eslint/no-await-in-loop -- one connection, and a handful of services
-    if ((await blockedPlace(c, row.origin)) === undefined) {
+    if (await givesSomething(c, row)) {
       services.push(name);
     }
   }

@@ -26,21 +26,33 @@ const WORDS: Record<RoutineSource, string> = {
   wiki: "ui.routineSources.wiki",
 };
 
-const joined = (words: string[]): string =>
-  new Intl.ListFormat(locale(), { type: "conjunction" }).format(words);
+const joined = (type: "conjunction" | "disjunction", words: string[]): string =>
+  new Intl.ListFormat(locale(), { type }).format(words);
 
 // The names come only to whoever may read them.
-const worded = ({ kinds, services }: Sources): string =>
-  joined(
-    kinds.map((kind) =>
-      kind === "services" && services !== undefined
-        ? L("ui.routineSources.named", {
-            count: services.length,
-            names: joined(services),
-          })
-        : L(WORDS[kind])
-    )
-  );
+const service = (names?: string[]): string =>
+  names === undefined
+    ? L(WORDS.services)
+    : L("ui.routineSources.named", {
+        count: names.length,
+        names: joined("conjunction", names),
+      });
+
+// A run reads the team's own sources or one service, never both.
+const worded = ({ kinds, services }: Sources): string => {
+  const own = kinds.filter((kind) => kind !== "services");
+  return joined("disjunction", [
+    ...(own.length === 0
+      ? []
+      : [
+          joined(
+            "conjunction",
+            own.map((kind) => L(WORDS[kind]))
+          ),
+        ]),
+    ...(kinds.includes("services") ? [service(services)] : []),
+  ]);
+};
 
 const Told = ({
   shared,

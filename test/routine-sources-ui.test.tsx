@@ -154,8 +154,6 @@ const answered = async (sources: RoutineSources): Promise<void> => {
     last().answer(sources);
   });
 };
-const list = (words: string[]): string =>
-  new Intl.ListFormat("pt-BR", { type: "conjunction" }).format(words);
 const said = (reads: string): string[] => [
   L("ui.routineSources.reads", { list: reads }),
   word("onlyReads"),
@@ -232,18 +230,21 @@ describe("what a routine can look up, on its page", () => {
       kinds: ["wiki", "documents", "skills", "threads", "services"],
       services: ["Agenda", "Tracker"],
     });
-    const own = ["wiki", "documents", "skills", "threads"].map(word);
-    const named = L("ui.routineSources.named", {
-      count: 2,
-      names: list(["Agenda", "Tracker"]),
-    });
-    expect(named).toContain("Agenda");
-    expect(lines()).toStrictEqual(said(list([...own, named])));
+    // A run reads the team's own or one service, never both.
+    expect(lines()).toStrictEqual(
+      said(
+        "a wiki, documentos, skills e threads anteriores daqui ou um dos serviços Agenda e Tracker"
+      )
+    );
 
-    // Whoever may not read their names still reads that there are some.
+    // Whoever may not read their names still reads that there is one.
     await render({ routines: [{ ...weekly }, later] });
     await answered({ kinds: ["wiki", "services"] });
-    expect(lines()).toStrictEqual(said(list([word("wiki"), word("services")])));
+    expect(lines()).toStrictEqual(said("a wiki ou um serviço conectado"));
+
+    await render({ routines: [{ ...weekly }, later] });
+    await answered({ kinds: ["services"], services: ["Agenda"] });
+    expect(lines()).toStrictEqual(said("o serviço Agenda"));
   });
 
   it.each(PAGES)(

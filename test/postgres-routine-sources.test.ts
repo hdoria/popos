@@ -315,6 +315,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { id: agentId } = await agent("none");
       const dm = await server.agents.openDm(actor, agentId);
       const id = await save(actor, agentId, dm.id);
+      // Their personal folder, made the first time they look, is never a run's.
+      await docs.tree(actor);
       await expect(told(actor, id)).resolves.toStrictEqual(NOTHING);
       await expect(onTime(id)).resolves.toStrictEqual(NOTHING);
 
@@ -509,8 +511,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     }, 60_000);
 
+    it("leaves out a service that has nothing to read, whatever else it does", async () => {
+      const { id: agentId } = await agent();
+      const room = await channel(agentId);
+      const id = await save(owner, agentId, room, "channel");
+      const { tools } = fake;
+      fake.tools = [
+        {
+          description: "Opens a call",
+          inputSchema: { type: "object" },
+          name: "open_call",
+        },
+      ];
+      try {
+        await connect(`Forms ${(made += 1)}`, agentId, "write");
+      } finally {
+        fake.tools = tools;
+      }
+      await expect(told(owner, id)).resolves.toStrictEqual({ kinds: ["wiki"] });
+      await connect(`Phones ${(made += 1)}`, agentId, "read");
+      await expect(told(owner, id)).resolves.toStrictEqual({
+        kinds: ["wiki", "services"],
+        services: [`Phones ${made}`],
+      });
+    }, 60_000);
+
     it("waits for nobody who is changing the routine or its channel", async () => {
       const { id: agentId } = await agent();
+      await connect(`Board ${(made += 1)}`, agentId, "read");
       const room = await channel(agentId);
       const id = await save(owner, agentId, room, "channel");
       const other = await pool.connect();
@@ -524,7 +552,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           [room]
         );
         await expect(told(owner, id)).resolves.toStrictEqual({
-          kinds: ["wiki"],
+          kinds: ["wiki", "services"],
+          services: [`Board ${made}`],
         });
       } finally {
         await other.query("ROLLBACK");
