@@ -67,6 +67,7 @@ import type { AgentAccess, CoreEvent, Method, Params, Snapshot, Wire } from '../
 import { ENGINE_IDS, type EngineId, type EngineStatus, type Person, type Settings } from '../shared/types'
 import { openEventStream } from './event-stream'
 import { serveAgentDrafts } from './postgres-agent-drafts'
+import { serveAgentTransfer } from './postgres-agent-transfer'
 import { agentRefusalText, PostgresAgentPages } from './postgres-agents'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import { serveSkills } from './postgres-skills'
@@ -195,6 +196,7 @@ export class PostgresChatPages {
     serveReports(this, pool)
     this.skills = serveSkills(this, pool)
     serveAgentDrafts(this, pool, o.agents?.service)
+    serveAgentTransfer(this, pool, built.agents)
     this.routines = serveRoutines(this, pool)
     this.clock = new RoutineClock(this, pool, (e) => this.log('routine-clock', e))
     this.documents = serveDocuments(this, pool, { extract: this.extractDocument, service: o.agents?.service })

@@ -1,0 +1,536 @@
+// Agents in a file, out of an installation on PostgreSQL and into it
+// (docs/agent-transfer.md), through signed-in pages: who may, what goes, what a
+// preview keeps, and what an import gives, which is nothing. Real PostgreSQL in
+// Docker: only with POSTGRES_PROOF=1.
+
+/* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { PostgresChatPages } from "../src/server/postgres-chat";
+import type {
+  AgentFileExport,
+  AgentFileImport,
+  AgentFilePreview,
+} from "../src/shared/agent-transfer";
+import { AGENT_LIMITS } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
+import type { Agent, Person, Skill } from "../src/shared/types";
+import { openPage, waitFor } from "./helpers/postgres-page";
+import type { Page } from "./helpers/postgres-page";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const person = (id: string, name: string, role: Person["role"]): Person => ({
+  about: "",
+  id,
+  name,
+  role,
+});
+const owner = person(FIXTURE.owner, "Ana", "owner");
+// Everything a member has, and one role that manages agents.
+const keeper = person("person-keeper", "Duda", "member");
+// The same role, for someone who sees one agent only.
+const narrow = person("person-narrow", "Enzo", "member");
+const member = person(FIXTURE.member, "Bia", "member");
+const PEOPLE = new Map([owner, keeper, narrow, member].map((p) => [p.id, p]));
+
+const refusal = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "ok";
+};
+
+const agentIn = (name: string, handle = name.toLowerCase()) => ({
+  effort: "medium",
+  handle,
+  instructions: `Work as ${name}.`,
+  look: { color: "teal" },
+  name,
+  role: "Support",
+});
+const fileOf = (
+  agents: ReturnType<typeof agentIn>[],
+  skills: Record<string, unknown>[] = []
+): string =>
+  JSON.stringify({ agents, format: "popos-agents", skills, version: 1 });
+const file = (names: string[], skills?: Record<string, unknown>[]): string =>
+  fileOf(
+    names.map((name) => agentIn(name)),
+    skills
+  );
+const recipe = (name: string, agents: string[]) => ({
+  agents,
+  body: "1. Read the numbers.",
+  description: "When asked for the week.",
+  name,
+});
+
+const make = async (boss: Page, name: string): Promise<Agent> =>
+  await boss.call<Agent>("createAgent", {
+    instructions: `Be ${name}.`,
+    name,
+    wiki: "read",
+  });
+const skill = async (
+  boss: Page,
+  name: string,
+  agents: string[]
+): Promise<Skill> =>
+  await boss.call<Skill>("saveSkill", { skill: recipe(name, agents) });
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "agents in a file on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let root = "";
+    let sql: Pool;
+    let pool: Pool;
+    let http: Server;
+    let pages: PostgresChatPages;
+    let base = "";
+    const open: Page[] = [];
+
+    const pageOf = async (who: Person): Promise<Page> => {
+      const page = await openPage(base, { "x-person": who.id });
+      open.push(page);
+      return page;
+    };
+    const kept = async (): Promise<string> => {
+      const { rows } = await sql.query<{ kept: string }>(
+        "SELECT (SELECT count(*) FROM agents) || ' ' || (SELECT count(*) FROM skills) || ' ' || (SELECT count(*) FROM activity) AS kept"
+      );
+      return rows[0]?.kept ?? "";
+    };
+
+    beforeAll(async () => {
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-files-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+      await sql.query(
+        "INSERT INTO roles (id, name, permissions, created_at, updated_at) VALUES ('role-agents', 'Agents', '{manage_agents}', 1, 1)"
+      );
+      for (const { id, name, role } of [keeper, narrow]) {
+        await sql.query(
+          "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, $3, 1)",
+          [id, name, role]
+        );
+        await sql.query(
+          "INSERT INTO person_roles (person_id, role_id, granted_at) VALUES ($1, 'role-agents', 1)",
+          [id]
+        );
+      }
+      pool = await startInstallation(alpha);
+      pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+        installation: { name: "Pomar" },
+        log: () => {},
+      });
+      await pages.start();
+      http = createServer((req, res) => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        const who = PEOPLE.get(String(req.headers["x-person"]));
+        if (who === undefined || !pages.handles(url.pathname)) {
+          res.writeHead(401).end();
+          return;
+        }
+        pages.handle(req, res, url, who);
+      });
+      http.listen(0, "127.0.0.1");
+      await once(http, "listening");
+      // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
+      const { port } = http.address() as AddressInfo;
+      base = `http://127.0.0.1:${port}`;
+    }, 300_000);
+
+    beforeEach(async () => {
+      await sql.query("DELETE FROM skills");
+      await sql.query("DELETE FROM agents");
+    });
+
+    afterAll(async () => {
+      for (const page of open) {
+        page.close();
+      }
+      await pages?.stop();
+      http?.closeAllConnections();
+      http?.close();
+      await pool?.end();
+      await sql?.end();
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      discardRevocations(defaultRevocations(root));
+    }, 120_000);
+
+    it("is only for whoever manages agents", async () => {
+      const boss = await pageOf(owner);
+      const agent = await make(boss, "Faro");
+      const other = await pageOf(member);
+      const text = file(["Lia"]);
+      const before = await kept();
+      for (const call of [
+        other.call("exportAgents", { agentIds: [agent.id] }),
+        other.call("previewAgentFile", { text }),
+        other.call("importAgentFile", { text }),
+        // A file that isn't one says nothing else to who may not.
+        other.call("importAgentFile", { text: "{" }),
+      ]) {
+        await expect(refusal(call)).resolves.toBe(
+          L("server.postgresAgents.notAllowed")
+        );
+      }
+      await expect(kept()).resolves.toBe(before);
+
+      // Whoever sees some agents takes out only those, and can't tell another
+      // from one that isn't there.
+      const secret = await make(boss, "Secret");
+      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+        narrow.id,
+        { agents: [agent.id], channels: [], mode: "picked", sectors: [] },
+      ]);
+      const some = await pageOf(narrow);
+      const one = await some.call<AgentFileExport>("exportAgents", {
+        agentIds: [agent.id],
+      });
+      expect(one.agents).toStrictEqual(["Faro"]);
+      for (const agentIds of [
+        [secret.id],
+        [agent.id, secret.id],
+        ["nobody"],
+        [],
+      ]) {
+        await expect(
+          refusal(some.call("exportAgents", { agentIds }))
+        ).resolves.toBe(L("server.postgresAgents.notFound"));
+      }
+    });
+
+    it("takes out the agents and their skills, and nothing of the rest", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      const lia = await make(boss, "Lia");
+      await boss.call("updateAgent", {
+        id: faro.id,
+        instructions: "Send doubts to Duda, at duda@example.com.",
+      });
+      await skill(boss, "of-all", []);
+      await skill(boss, "of-both", [faro.id, lia.id]);
+      await skill(boss, "of-lia", [lia.id]);
+      const old = await skill(boss, "old-one", [faro.id]);
+      await boss.call("archiveSkill", {
+        archived: true,
+        expectedAt: old.updatedAt,
+        id: old.id,
+      });
+      const out = await boss.call<AgentFileExport>("exportAgents", {
+        agentIds: [faro.id],
+      });
+      expect(out.agents).toStrictEqual(["Faro"]);
+      expect(out.skills).toStrictEqual(["of-all", "of-both"]);
+      expect(JSON.parse(out.text)).toStrictEqual({
+        agents: [
+          {
+            effort: "low",
+            handle: "faro",
+            instructions: "Send doubts to Duda, at duda@example.com.",
+            // The color everyone sees here, which comes from its id.
+            look: { color: faro.color },
+            name: "Faro",
+            role: "",
+          },
+        ],
+        format: "popos-agents",
+        skills: [recipe("of-all", ["faro"]), recipe("of-both", ["faro"])],
+        version: 1,
+      });
+      expect(out.text).not.toMatch(/lia|pomar/iu);
+      expect(out.findings).toStrictEqual([
+        { kind: "email", text: "duda@example.com", where: "Faro" },
+        { kind: "person", text: "Duda", where: "Faro" },
+        { kind: "person", text: "duda", where: "Faro" },
+      ]);
+    });
+
+    it("shows what would come in, and keeps none of it", async () => {
+      const boss = await pageOf(owner);
+      await make(boss, "Faro");
+      await skill(boss, "week", []);
+      const before = await kept();
+      const text = file(
+        ["Faro", "Duda", "Lia"],
+        [recipe("week", ["faro", "lia"])]
+      );
+      const preview = await boss.call<AgentFilePreview>("previewAgentFile", {
+        text,
+      });
+      expect(
+        preview.agents.map(({ handle, name, skills, was }) => ({
+          handle,
+          name,
+          skills,
+          was,
+        }))
+      ).toStrictEqual([
+        { handle: "faro-2", name: "Faro 2", skills: ["week-2"], was: "Faro" },
+        // Someone here is called Duda.
+        { handle: "duda-2", name: "Duda 2", skills: [], was: "Duda" },
+        { handle: "lia", name: "Lia", skills: ["week-2"], was: undefined },
+      ]);
+      expect(preview.agents[2]).toMatchObject({
+        effort: "medium",
+        instructions: "Work as Lia.",
+        look: { color: "teal" },
+        role: "Support",
+      });
+      expect(preview.skills).toStrictEqual([
+        {
+          body: "1. Read the numbers.",
+          description: "When asked for the week.",
+          name: "week-2",
+          was: "week",
+        },
+      ]);
+      expect(preview.left).toStrictEqual([]);
+      await expect(kept()).resolves.toBe(before);
+    });
+
+    it("brings them in test, with access to nothing, and their skills for them alone", async () => {
+      const boss = await pageOf(owner);
+      const other = await pageOf(member);
+      const faro = await make(boss, "Faro");
+      const made = await boss.call<AgentFileImport>("importAgentFile", {
+        text: file(["Faro", "Lia"], [recipe("week", ["faro"])]),
+      });
+      expect(made.agents.map(({ name }) => name)).toStrictEqual([
+        "Faro 2",
+        "Lia",
+      ]);
+      expect(made.skills).toBe(1);
+      const ids = made.agents.map(({ id }) => id);
+      const { rows } = await sql.query(
+        "SELECT name, handle, role, effort, instructions, look, testing, wiki, ai_provider, ai_model, ai_account, created_by FROM agents WHERE id = ANY($1) ORDER BY name",
+        [ids]
+      );
+      const nothing = {
+        ai_account: null,
+        ai_model: null,
+        ai_provider: null,
+        created_by: owner.id,
+        testing: true,
+        wiki: "none",
+      };
+      expect(rows).toStrictEqual([
+        {
+          ...nothing,
+          effort: "medium",
+          handle: "faro-2",
+          instructions: "Work as Faro.",
+          look: { color: "teal" },
+          name: "Faro 2",
+          role: "Support",
+        },
+        {
+          ...nothing,
+          effort: "medium",
+          handle: "lia",
+          instructions: "Work as Lia.",
+          look: { color: "teal" },
+          name: "Lia",
+          role: "Support",
+        },
+      ]);
+      const recipes = await boss.call<Skill[]>("listSkills");
+      expect(
+        recipes.map(({ agents, name }) => ({ agents, name }))
+      ).toStrictEqual([{ agents: [ids[0]], name: "week" }]);
+      const routines = await sql.query(
+        "SELECT 1 FROM routines WHERE agent_id = ANY($1)",
+        [ids]
+      );
+      const channels = await sql.query(
+        "SELECT 1 FROM conversations WHERE agent_ids && $1",
+        [ids]
+      );
+      expect([routines.rowCount, channels.rowCount]).toStrictEqual([0, 0]);
+      // Whoever manages agents has them on the page at once.
+      await waitFor("the skills", () =>
+        boss.events().some(({ type }) => type === "skills_changed")
+      );
+      expect(
+        boss
+          .events()
+          .flatMap((event) => (event.type === "agent" ? [event.agent.id] : []))
+      ).toStrictEqual(expect.arrayContaining(ids));
+      // The one that was here is as it was, and no one else hears of the new.
+      expect(ids).not.toContain(faro.id);
+      const told = JSON.stringify([
+        other.events(),
+        await other.call("snapshot"),
+      ]);
+      for (const id of ids) {
+        expect(told).not.toContain(id);
+      }
+      expect(told).not.toContain("Work as");
+    });
+
+    it("numbers only a name in use, and keeps the number within its limit", async () => {
+      const boss = await pageOf(owner);
+      const long = `L${"i".repeat(39)}`;
+      const text = fileOf(
+        [agentIn("Ay-", "a-"), agentIn(long, "x".repeat(32))],
+        [recipe("w".repeat(40), ["a-"])]
+      );
+      const handles = async (): Promise<string[]> => {
+        await boss.call("importAgentFile", { text });
+        const { rows } = await sql.query<{ handle: string; name: string }>(
+          "SELECT handle, name FROM agents ORDER BY handle"
+        );
+        return rows.map(({ handle, name }) => `${name} @${handle}`);
+      };
+      const first = [`Ay- @a-`, `${long} @${"x".repeat(32)}`];
+      await expect(handles()).resolves.toStrictEqual(first);
+      const all = await handles();
+      expect(all).toHaveLength(4);
+      expect(all).toStrictEqual(
+        expect.arrayContaining([
+          ...first,
+          "Ay 2 @a-2",
+          `${long.slice(0, 38)} 2 @${"x".repeat(30)}-2`,
+        ])
+      );
+      const recipes = await boss.call<Skill[]>("listSkills");
+      expect(recipes.map(({ name }) => name).toSorted()).toStrictEqual([
+        `${"w".repeat(38)}-2`,
+        "w".repeat(40),
+      ]);
+    });
+
+    it("leaves the skills out for whoever can't add to the library", async () => {
+      const helper = await pageOf(keeper);
+      const text = file(["Lia"], [recipe("week", ["lia"])]);
+      const preview = await helper.call<AgentFilePreview>("previewAgentFile", {
+        text,
+      });
+      expect([preview.left, preview.skills]).toStrictEqual([["skills"], []]);
+      await expect(
+        helper.call("importAgentFile", { text })
+      ).resolves.toMatchObject({ agents: [{ name: "Lia" }], skills: 0 });
+      const { rowCount } = await sql.query("SELECT 1 FROM skills");
+      expect(rowCount).toBe(0);
+    });
+
+    it("is all or nothing", async () => {
+      const boss = await pageOf(owner);
+      const text = file(["Faro", "Lia"], [recipe("week", ["lia"])]);
+      const before = await kept();
+      const news = boss.events().length;
+      await sql.query(
+        "ALTER TABLE skills ADD CONSTRAINT no_week CHECK (name <> 'week')"
+      );
+      await expect(
+        refusal(boss.call("importAgentFile", { text }))
+      ).resolves.not.toBe("ok");
+      await sql.query("ALTER TABLE skills DROP CONSTRAINT no_week");
+      await expect(kept()).resolves.toBe(before);
+      expect(
+        boss
+          .events()
+          .slice(news)
+          .filter(({ type }) => type === "agent" || type === "skills_changed")
+      ).toStrictEqual([]);
+
+      await sql.query(
+        "INSERT INTO agents (id, name, handle, instructions, wiki, created_by, created_at, updated_at) SELECT 'full-' || n, 'Full ' || n, 'full-' || n, '', 'none', $1, 1, 1 FROM generate_series(1, $2::int) n",
+        [owner.id, AGENT_LIMITS.agents - 1]
+      );
+      const full = await kept();
+      for (const method of ["previewAgentFile", "importAgentFile"] as const) {
+        await expect(refusal(boss.call(method, { text }))).resolves.toBe(
+          L("server.postgresAgents.limit")
+        );
+      }
+      await expect(kept()).resolves.toBe(full);
+      await expect(
+        refusal(boss.call("importAgentFile", { text: file(["Lia"]) }))
+      ).resolves.toBe("ok");
+    });
+
+    it("gives different names to the same file brought twice at once", async () => {
+      const boss = await pageOf(owner);
+      const text = file(["Faro"], [recipe("week", ["faro"])]);
+      const both = await Promise.all(
+        [boss, await pageOf(owner)].map(
+          async (page) =>
+            await page.call<AgentFileImport>("importAgentFile", { text })
+        )
+      );
+      const names = both.flatMap(({ agents }) => agents.map((a) => a.name));
+      expect(names.toSorted()).toStrictEqual(["Faro", "Faro 2"]);
+      const recipes = await boss.call<Skill[]>("listSkills");
+      expect(recipes.map(({ name }) => name)).toStrictEqual(["week", "week-2"]);
+      expect(new Set(recipes.flatMap(({ agents }) => agents)).size).toBe(2);
+    });
+
+    it("asks again who imports, whatever they had seen", async () => {
+      const helper = await pageOf(keeper);
+      const text = file(["Lia"]);
+      await helper.call("previewAgentFile", { text });
+      await sql.query("DELETE FROM person_roles WHERE person_id = $1", [
+        keeper.id,
+      ]);
+      await expect(
+        refusal(helper.call("importAgentFile", { text }))
+      ).resolves.toBe(L("server.postgresAgents.notAllowed"));
+      await sql.query(
+        "INSERT INTO person_roles (person_id, role_id, granted_at) VALUES ($1, 'role-agents', 1)",
+        [keeper.id]
+      );
+    });
+
+    it("takes back what it gave, as long as a file may be", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      await boss.call("saveSkill", {
+        skill: { ...recipe("long", [faro.id]), body: "é".repeat(990_000) },
+      });
+      const { text } = await boss.call<AgentFileExport>("exportAgents", {
+        agentIds: [faro.id],
+      });
+      const { skills } = await boss.call<AgentFilePreview>("previewAgentFile", {
+        text,
+      });
+      expect(skills[0]?.body).toHaveLength(990_000);
+      await expect(
+        refusal(boss.call("previewAgentFile", { text: "x".repeat(1_000_001) }))
+      ).resolves.not.toBe("ok");
+    });
+  }
+);
