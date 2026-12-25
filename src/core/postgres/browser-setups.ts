@@ -290,7 +290,13 @@ export class PostgresBrowserSetups {
           ...by,
           self: inNow ? "in" : "out",
         });
-      } else if (was !== undefined && !same(before, await listOf(db, id))) {
+      }
+      // The others changed too, or their own name did and they still use it.
+      const after = await listOf(db, id);
+      const theirs = inNow === inBefore ? "" : `person ${actorId}`;
+      const rest = (all: string[]): string[] =>
+        all.filter((one) => one !== theirs);
+      if (was !== undefined && !same(rest(before), rest(after))) {
         await noteBrowser(c, "browser.access", row, by);
       }
       return { id };

@@ -128,6 +128,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       return rows.map(({ kind }) => kind);
     };
 
+    // What the history says of each change of who may use it: whoever made it let
+    // themselves in, or out, or changed the others.
+    const selves = async (id: string): Promise<string[]> => {
+      const { rows } = await sql.query<{ self: string | null }>(
+        "SELECT detail::jsonb->>'self' AS self FROM activity WHERE target = $1 AND kind = 'browser.access'",
+        [id]
+      );
+      return rows.map(({ self }) => self ?? "others").toSorted();
+    };
+
     const pause = async (paused: boolean): Promise<void> => {
       await transaction(pool, async (c) => {
         await lockAdministration(c);
@@ -235,8 +245,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     });
 
     it("refuses a setup that makes no sense", async () => {
-      const agentId = await newAgent();
+      const [agentId, removed] = [await newAgent(), await newcomer()];
       await setUp(agentId, [], { name: "Banco" });
+      await administration.removePerson(OWNER, removed, NOW);
       const tries: Record<string, unknown>[] = [
         { name: "" },
         { name: "a".repeat(BROWSER_LIMITS.name + 1) },
@@ -245,6 +256,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { sites: ["localhost"] },
         { sites: "example.com" },
         { people: ["person-nobody"] },
+        { people: [removed] },
         { people: [7] },
         { teams: ["team-nobody"] },
         { agentId: "agent-nobody" },
@@ -471,6 +483,39 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(teams.teams(OWNER)).resolves.toBeDefined();
     });
 
+    it("isn't used by whoever doesn't see an agent in test", async () => {
+      const use = await given();
+      const setTesting = async (testing: boolean): Promise<void> => {
+        await sql.query("UPDATE agents SET testing = $2 WHERE id = $1", [
+          use.agentId,
+          testing,
+        ]);
+      };
+      await sessions.take(use, NOW);
+      await setTesting(true);
+      await expect(refusal(sessions.watch(use, NOW))).resolves.toBe(GONE);
+      await expect(
+        sessions.usable(use.personId, use.agentId, NOW)
+      ).resolves.toStrictEqual([]);
+      await setTesting(false);
+      await expect(refusal(sessions.watch(use, NOW))).resolves.toBe("ok");
+    });
+
+    it("is used by whoever sees the agent only through a team", async () => {
+      const use = await given();
+      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+        use.personId,
+        { agents: [], channels: [], mode: "picked", sectors: [] },
+      ]);
+      await expect(refusal(sessions.take(use, NOW))).resolves.toBe(GONE);
+      const team = await newTeam(use.personId);
+      await sql.query(
+        "INSERT INTO team_agents (team_id, agent_id, granted_at) VALUES ($1, $2, 1)",
+        [team, use.agentId]
+      );
+      await expect(refusal(sessions.take(use, NOW))).resolves.toBe("ok");
+    });
+
     it("isn't used without what calling the agent takes", async () => {
       const use = await given();
       await sessions.take(use, NOW);
@@ -681,6 +726,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("leaving late undoes no turn that began meanwhile", async () => {
+      const use = await given();
+      const { turn } = await sessions.begin(use, NOW);
+      const other = await sql.connect();
+      try {
+        await other.query("BEGIN");
+        await other.query(
+          "UPDATE browser_sessions SET held_by = 'person', turn = turn + 1, until = $2 WHERE id = $1",
+          [use.id, NOW + PERSON_MS]
+        );
+        const leaving = sessions.leave({ ...use, by: "agent", turn }, NOW);
+        await waiting(1);
+        await other.query("COMMIT");
+        await leaving;
+      } finally {
+        other.release();
+      }
+      await expect(sessions.watch(use, NOW)).resolves.toMatchObject({
+        hands: "person",
+        turn: turn + 1,
+      });
+    });
+
     it("isn't swept in the middle of a change of who may do what", async () => {
       const use = await given();
       await sessions.begin(use, NOW);
@@ -748,20 +816,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await resave(use, { people: [personId, OWNER] });
       await resave(use, { people: [OWNER] });
       await resave(use, { people: [] });
-      const { rows } = await sql.query<{ detail: string }>(
-        "SELECT detail FROM activity WHERE target = $1 AND kind = 'browser.access' ORDER BY detail",
-        [id]
-      );
-      const selves = rows.map(({ detail }) => {
-        const said: unknown = JSON.parse(detail);
-        return typeof said === "object" && said !== null && "self" in said
-          ? said.self
-          : "others";
-      });
-      expect(selves.map(String).toSorted()).toStrictEqual([
+      await expect(selves(id)).resolves.toStrictEqual(["in", "others", "out"]);
+    });
+
+    it("tells the history of the others changed along with oneself", async () => {
+      const { id, personId } = await given();
+      const use = { id, personId };
+      await resave(use, { people: [OWNER] });
+      await expect(selves(id)).resolves.toStrictEqual(["in", "others"]);
+      await resave(use, { people: [personId] });
+      await expect(selves(id)).resolves.toStrictEqual([
         "in",
         "others",
+        "others",
         "out",
+      ]);
+    });
+
+    it("tells the history of someone listed twice, by name and by team", async () => {
+      const { id, personId } = await given();
+      const use = { id, personId };
+      await resave(use, { people: [OWNER], teams: [await newTeam(OWNER)] });
+      await resave(use, { people: [] });
+      await expect(selves(id)).resolves.toStrictEqual([
+        "in",
+        "others",
+        "others",
       ]);
     });
 
