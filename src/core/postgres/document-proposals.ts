@@ -67,10 +67,10 @@ const JOINERS = /\u200C|\u200D|\uFE0E|\uFE0F/gu;
 // alphabet, or in both, stays one of its own unless every letter of it looks like another's.
 const TWINS = new Map(
   [
-    ["АВЕЅІЈКМНОРԚСТУҮХԜӀҺԀԌ", "ABESIJKMHOPQCTYYXWIHDG"],
-    ["аеѕіјорԛсуүхԝӏһԁ", "aesijopqcyyxwlhd"],
-    ["ΑΒΕΖΗΙͿΚΜΝΟΡϹΤΥΧ", "ABEZHIJKMNOPCTYX"],
-    ["αγιϳνορϲυ", "ayijvopcu"],
+    ["АВЕЅІЈКМНОРԚСТУҮХԜӀҺԀԌѴ", "ABESIJKMHOPQCTYYXWIHDGV"],
+    ["аеѕіјорԛсуүхԝӏһԁѵ", "aesijopqcyyxwlhdv"],
+    ["ΑΒΕΖΗΙͿΚΜΝΟΡϹΤΥΧϜ", "ABEZHIJKMNOPCTYXF"],
+    ["αγιϳνορϲυχ", "ayijvopcux"],
   ].flatMap(([theirs = "", latin = ""]) =>
     Array.from(theirs, (letter, i) => [letter, latin[i] ?? letter] as const)
   )
@@ -154,29 +154,34 @@ export async function placesFor(
 
 const namesIn = (paths: Iterable<string>): string[] =>
   [...paths].flatMap((one) => one.split("/"));
-// Words as somebody reads them, however they were written: with no regard to capitals, to letters that look alike, to
-// what nobody sees and to the marks of Markdown, and with spaces, underscores and dashes as one space.
-const read = (words: string): string =>
-  twinned(
-    inSight(words.replaceAll(/[^\S\uFEFF]+/gu, " "))
-      .replaceAll(JOINERS, "")
-      .normalize("NFKC")
-      .toUpperCase()
-  )
-    .replaceAll(/[\\*`~]/gu, "")
-    .replaceAll(/[\s_\p{Pd}]+/gu, " ")
-    .trim();
+// Words as somebody reads them, however they were written: with no regard to capitals, to what nobody sees and to the
+// marks of Markdown, and with spaces, underscores and dashes as one space. Letters that look alike are one: once as
+// capitals, where a word in Greek stays whole, and once as they were written, since a small nu is drawn as a v.
+function readings(words: string): string[] {
+  const clear = inSight(words.replaceAll(/[^\S\uFEFF]+/gu, " "))
+    .replaceAll(JOINERS, "")
+    .normalize("NFKC");
+  return [clear, twinned(clear)].map((one) =>
+    // By way of small letters, a capital sharp s is SS as well.
+    twinned(one.toLowerCase().toUpperCase())
+      .replaceAll(/[\\*`~]/gu, "")
+      .replaceAll(/[\s_\p{Pd}]+/gu, " ")
+      .trim()
+  );
+}
+// The words that spaces and other signs keep apart, and scripts without capitals, such as Chinese: a name in Latin
+// letters is a word of its own there.
 const apart = (words: string): string =>
-  ` ${words.replaceAll(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
+  ` ${words.replaceAll(/[^\p{Lu}\p{Ll}\p{Lt}\p{M}\p{N}]+/gu, " ").trim()} `;
 
-// Whether words, as `read` has them, say this name. One of up to three letters is in many a word that isn't it, so it
-// has to be a word there. Not in a script that has no capitals, such as Chinese or Arabic: those may join it to others.
-function says(words: string, name: string): boolean {
-  const own = read(name);
-  if (own.length <= 3 && /[\p{L}\p{N}]/u.test(own) && !/\p{Lo}/u.test(own)) {
-    return apart(words).includes(apart(own));
+// Whether words say this name, both as one of their `readings`. One of up to three letters is in many a word that isn't
+// it, so it has to be a word there, but in a script without capitals.
+function says(words: string, own: string): boolean {
+  if (own === "" || !words.includes(own)) {
+    return false;
   }
-  return own !== "" && words.includes(own);
+  const short = own.length <= 3 && /[\p{L}\p{N}]/u.test(own);
+  return !short || /\p{Lo}/u.test(own) || apart(words).includes(apart(own));
 }
 
 // Whether these words have the name of a folder the agent was told of and that it would no longer be told of there:
@@ -188,8 +193,10 @@ export async function namesLost(
   told: Iterable<string>,
   words: string
 ): Promise<boolean> {
-  const all = read(words);
-  const named = namesIn(told).filter((name) => says(all, name));
+  const all = readings(words);
+  const named = namesIn(told).filter((name) =>
+    readings(name).some((own, i) => says(all[i] ?? "", own))
+  );
   if (named.length === 0) {
     return false;
   }

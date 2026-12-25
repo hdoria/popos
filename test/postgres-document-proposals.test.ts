@@ -941,6 +941,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await d.say(page, dm);
       expect(d.steps).toStrictEqual([]);
       await expect(said(dm)).resolves.toBe("");
+      // Nor in the name of that file.
+      await back();
+      d.steps.push(
+        calling(["make_file", { ...file, name: minutes.name }]),
+        loses(inWords("# Places"))
+      );
+      await d.say(page, dm);
+      expect(d.steps).toStrictEqual([]);
+      await expect(said(dm)).resolves.toBe("");
       // One that names no folder, or one that is still theirs, goes out.
       await back();
       d.steps.push(loses(inWords(`In ${kept.name}, yes`)));
@@ -959,11 +968,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     it("publishes the name of a folder they lost in no other spelling that reads the same, nor in what it proposes", async () => {
       const d = await setup();
       const { dm, minutes, page } = d;
-      const short = await d.folder("TI");
+      const short = await Promise.all(
+        ["TI", "C++", "\u8CA1\u52D9"].map(async (name) => await d.folder(name))
+      );
       const kept = await d.folder(`Kept ${serial}`);
       await d.boss.call("updateAgent", { id: d.agent.id, wiki: "read" });
       const access = async (people: Record<string, Level>): Promise<void> => {
-        for (const one of [minutes, short]) {
+        for (const one of [minutes, ...short]) {
           await d.change(one, { access: d.accessOf(people, true) });
         }
       };
@@ -991,8 +1002,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `Minu\uFEFFtes ${n}`,
         `Minut\u0435s ${n}`,
         `\u041CINUTES ${n}`,
+        `Min\u03C5tes ${n}`,
         "ask TI.",
         "**T\u0406**",
+        // Joined to a script without spaces.
+        "\u305D\u308C\u306FTI\u306B\u3042\u308A\u307E\u3059",
+        "TI\uD300\uC5D0",
+        "\u8CA1\u52D9\u90E8",
       ]) {
         const out = await after(inWords(`It is in ${spelled}`));
         expect([spelled, out]).toStrictEqual([spelled, ""]);
@@ -1020,7 +1036,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect([name, out]).toStrictEqual([name, ""]);
       }
       // One that names neither goes out, however common the letters of a name are.
-      const free = `The notice, "partial", has article ${n} and minutes`;
+      const free = `The notice, "partial", has article ${n}, grade C and minutes`;
       await expect(after(inWords(free))).resolves.toBe(free);
       await expect(
         after(wordsWith(free, "remember", { text: free }))
@@ -1445,11 +1461,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await boss.call("docPurge", { id });
         seenAt.push(await whose());
       }
-      // The first of them is the last to go, and then both that read as it did are of no file any more.
+      // When the last goes, all three are of no file any more.
       expect(seenAt).toStrictEqual([
         [true, true, true],
         [true, true, true],
-        [false, false, true],
+        [false, false, false],
       ]);
     }, 90_000);
 
@@ -1458,7 +1474,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const { dm, minutes, page, pool } = d;
       const heir = "person-heir";
       await sql.query(
-        "INSERT INTO people (id, name, role, created_at) VALUES ($1, 'Hugo', 'member', 1)",
+        "INSERT INTO people (id, name, role, created_at) VALUES ($1, 'Ivo', 'member', 1)",
         [heir]
       );
       d.steps.push(document(minutes.name), document(minutes.name));

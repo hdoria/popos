@@ -34,11 +34,9 @@ export async function forgetWordsAskedIn(
   return rows;
 }
 
-// Approved before the proposal had the number of its file: the one that person saved at that very moment, with those very
-// words in its first version. While another file of theirs is of the same moment, it can't be told, and nothing is lost.
-const ITS_FILE = `t.decided_by = d.created_by AND t.decided_at = d.created_at
-  AND encode(sha256(convert_to(t.args ->> 'content', 'UTF8')), 'hex')
-    = coalesce((SELECT v.hash FROM document_versions v WHERE v.document_id = d.id AND v.n = 1), d.hash)
+// Approved before the proposal had the number of its file, which that person saved at that very moment: this one, or one
+// already gone. While another file of theirs is of the same moment, it may be that one, and nothing is lost.
+const ITS_FILE = `t.args <> '{}' AND t.decided_by = d.created_by AND t.decided_at = d.created_at
   AND NOT EXISTS (SELECT 1 FROM documents o WHERE o.created_by = d.created_by AND o.created_at = d.created_at AND o.id <> ALL($1))`;
 
 // Of the proposals saved as these documents, which are about to be deleted for good, in that same transaction. A file in

@@ -1839,7 +1839,7 @@ export class AgentReplies implements ChatAgents {
   private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
-    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...wordsOf(question), ...cardWords(proposal)].join('\n') }
+    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...attachments.map((file) => file.name), ...wordsOf(question), ...cardWords(proposal)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
