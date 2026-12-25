@@ -29,6 +29,8 @@ A sign-in at the service's page works once, for the person who started it, withi
 | State | Meaning |
 | --- | --- |
 | Connected | Agents with access can use it |
+| Blocked | It is connected, and the [allowed destinations](postgres-destinations.md) leave out its domain. No agent uses it until the list includes it |
+| Renewal blocked | They leave out only the domain that renews its sign-in. Agents use it until the sign-in has to be renewed |
 | Waiting for a check | The installation was restored from a backup. Check it, then give the agents their access again |
 | Connect again | The service refuses the sign-in, or this server can't read it since `server.key` changed. One connected with no sign-in has none to do again: remove it and connect the service again |
 
@@ -75,6 +77,7 @@ Approving sends the call once, as shown. The server first asks the service for i
 | `revoked` | Someone lost access before it was sent. Taking the agent's access away and giving it back also ends what it asked before |
 | `changed` | The tool is gone, or its description, arguments or class changed. It was not sent |
 | `reconnected` | Someone signed in to the service again after it was asked, maybe with another account. It was not sent, and what was waiting ends at once. Renewing a token by itself ends nothing |
+| `blocked` | Its service isn't one of the [allowed destinations](postgres-destinations.md). It was not sent |
 | `unknown` | It was sent, and nothing says whether it happened: a timeout, a lost connection, an error inside the service, or a server that stopped. Look at the service before asking again |
 
 An approved call has 45 seconds and is never sent a second time. The card never shows the service's own words.
@@ -88,6 +91,8 @@ To let agents use a server inside the company's network, the operator lists its 
 ```bash
 TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal:8443,http://10.0.0.7:3000
 ```
+
+The [allowed destinations](postgres-destinations.md) are another check, on the names agents may ask for. A server listed here still has to be among them when that list is on.
 
 Each entry is a whole origin, without a path. The server doesn't start with one it can't read. Everyone who administers the installation can then connect that server. Only a connector at one of these origins can lead the server to another of them, such as the company's own sign-in server. A [backup](backup.md) never brings this setting back by itself.
 

@@ -357,8 +357,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [second[3]?.id, expect.stringContaining("lookup_limit")],
       ]);
       expect(d.sent[2]).toContain(ENDS);
-      // Only a request to change something can still follow.
-      expect(offeredIn(d.sent[2])).toStrictEqual(["service_propose"]);
+      // Only a request to change something, or a file, can still follow.
+      expect(offeredIn(d.sent[2])).toStrictEqual([
+        "service_propose",
+        "make_file",
+      ]);
     }, 60_000);
 
     it("reads one source, and leaves the others alone", async () => {

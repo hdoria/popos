@@ -25,7 +25,7 @@ globalThis.fetch = async (input, init = {}) => {
   const reads = ['wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read']
   const offered = new Set(names)
   const tools = body.tools === undefined || (body.parallel_tool_calls === reads.some((r) => offered.has(r)) && offered.size === names.length &&
-    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
+    body.tools.every((t) => t.strict === true && (['create_channel', 'create_task', 'remember', 'make_file', ...reads].includes(t.name) || ((t.name === 'ask_question' || t.name === 'create_routine') && body.instructions.includes('talking privately')))))
   if (body.store !== false || !tools) throw new Error('Not the request the server should send')
   const asked = body.input.at(-1)?.content ?? ''
   const previous = body.input.at(-2)
@@ -66,7 +66,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (asked === 'Procure meu documento') return call('docs_search', { query: 'fictício em pasta', folder: null }, 'call_notes')
   const last = body.input.at(-1)
   if (last?.type === 'function_call_output') {
-    if (names.some(name => !reads.includes(name))) throw new Error('Only reads are allowed after a lookup')
+    if (names.some(name => name !== 'make_file' && !reads.includes(name))) throw new Error('Only reads and a file are allowed after a lookup')
     const result = JSON.parse(last.output)
     const text = last.call_id === 'call_calendar' ? result.text.trim() : result.documents[0].excerpt.trim()
     return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Encontrei: ' + text }] }] })

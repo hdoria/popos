@@ -163,7 +163,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
 
     // What was offered: each strict, at most one call; never the agent's instructions in a tool.
     const call = fake.sent[0]!.body
-    expect(call.tools).toEqual([expect.objectContaining({ type: 'function', name: 'create_channel', strict: true }), expect.objectContaining({ name: 'create_task', strict: true }), expect.objectContaining({ name: 'create_routine', strict: true }), expect.objectContaining({ name: 'remember', strict: true }), expect.objectContaining({ name: 'ask_question', strict: true })])
+    expect(call.tools).toEqual([expect.objectContaining({ type: 'function', name: 'create_channel', strict: true }), expect.objectContaining({ name: 'create_task', strict: true }), expect.objectContaining({ name: 'create_routine', strict: true }), expect.objectContaining({ name: 'remember', strict: true }), expect.objectContaining({ name: 'ask_question', strict: true }), expect.objectContaining({ name: 'make_file', strict: true })])
     expect(call.tool_choice).toBe('auto')
     expect(call.parallel_tool_calls).toBe(false)
     expect(JSON.stringify(call.tools)).not.toContain('INTERNAL-PLAYBOOK')
@@ -273,7 +273,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const lone = fakeService(() => propose('not-offered'))
     const t = await server({ service: lone.service })
     const { dm } = await ask(t, ana)
-    expect(lone.sent[0]!.body.tools?.map((t) => t.name)).toEqual(['create_task', 'create_routine', 'remember', 'ask_question'])
+    expect(lone.sent[0]!.body.tools?.map((t) => t.name)).toEqual(['create_task', 'create_routine', 'remember', 'ask_question', 'make_file'])
     expect(await proposalOf(t, ana, dm.id)).toBeUndefined()
     expect(await channelsNamed('not-offered')).toEqual([])
   }, 120_000)
@@ -331,7 +331,7 @@ describe.skipIf(!PROOF)('an agent tool with a persistent approval on PostgreSQL'
     const dm = await s.agents.openDm(ana, agent.id)
     await s.chat.sendMessage({ id: ana }, { conversationId: dm.id, text: 'a channel please' })
     const held = await fake.next(1)
-    expect(held.body.tools?.map((t) => t.name)).toEqual(['create_channel', 'create_task', 'create_routine', 'remember', 'ask_question'])
+    expect(held.body.tools?.map((t) => t.name)).toEqual(['create_channel', 'create_task', 'create_routine', 'remember', 'ask_question', 'make_file'])
     await s.admin.setMemberPermissions(FIXTURE.owner, ['post', 'talk_to_agents', 'dm_agents'])
     held.reply(200, propose('too-late'))
     await s.settle()

@@ -10,6 +10,9 @@ import type { Tx } from './drizzle'
 import { readableAttachments } from './history'
 import { conversations, messageAttachments, messages } from './schema'
 
+// Sent by a person, or made by an agent with its answer (made-files.ts).
+const written = inArray(messages.authorKind, ['person', 'agent'])
+
 export const attachmentGone = (): never => refuse(L('core.docs.thatFileIsNoLongerAvailable'))
 
 // Changing a channel's membership locks this row for the duration of the change.
@@ -32,7 +35,7 @@ export async function attachmentSource(c: PoolClient, db: Tx, actorId: string, i
   const a = messageAttachments
   const query = db.select({ id: a.id, messageId: a.messageId, conversationId: messages.conversationId, at: messages.at, name: a.name })
     .from(a).innerJoin(messages, eq(messages.id, a.messageId))
-    .where(and(eq(a.id, id), eq(messages.authorKind, 'person'), expected && and(
+    .where(and(eq(a.id, id), written, expected && and(
       eq(a.messageId, expected.messageId), eq(messages.conversationId, expected.conversationId),
       eq(messages.at, expected.at), eq(a.name, expected.name), sql`encode(sha256(${a.data}), 'hex') = ${expected.hash}`
     )))
@@ -51,7 +54,7 @@ export function linkedDocuments(db: Tx, w: World, id?: string, folderId?: string
     .innerJoin(documents, eq(documents.id, link.documentId))
     .innerJoin(messageAttachments, eq(messageAttachments.id, link.attachmentId))
     .innerJoin(messages, eq(messages.id, messageAttachments.messageId))
-    .where(and(eq(messages.authorKind, 'person'), inArray(documents.folderId, [...seen(w)]),
+    .where(and(written, inArray(documents.folderId, [...seen(w)]),
       isNull(documents.trashedAt), folderId === undefined ? undefined : eq(documents.folderId, folderId),
       id === undefined ? undefined : eq(link.attachmentId, id)))
     .orderBy(asc(link.attachmentId), desc(documents.createdAt), asc(documents.id))

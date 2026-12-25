@@ -3,7 +3,7 @@
 // other call is told. With no database and no network.
 import { describe, expect, it } from "vitest";
 
-import { isRecord } from "../src/core/ai/service";
+import { isRecord, severalAtOnce } from "../src/core/ai/service";
 import {
   exchangeOf,
   madeIn,
@@ -13,6 +13,7 @@ import {
 } from "../src/core/postgres/reply-lookups";
 import type { Round } from "../src/core/postgres/reply-lookups";
 import type { ReadTool } from "../src/shared/agent-knowledge-tools";
+import { FILE_TOOL } from "../src/shared/agent-made-files";
 import { SERVICE_TOOL_NAMES } from "../src/shared/agent-service-tools";
 
 const READS: ReadTool[] = [
@@ -172,6 +173,27 @@ describe("the calls of one answer", () => {
       "made",
       "not_with_lookups",
     ]);
+  });
+
+  it("make no file next to a lookup or another file, which is no lookup itself", () => {
+    const file: Call = [
+      FILE_TOOL,
+      { format: "pdf", message: "Here it is.", name: "Prices" },
+    ];
+    expect(became(asked([file, wiki("a")]))).toStrictEqual([
+      "not_with_lookups",
+      "made",
+    ]);
+    expect(became(asked([file, file]))).toStrictEqual([
+      "one_at_a_time",
+      "one_at_a_time",
+    ]);
+    // Alone, it is the reply that makes it.
+    expect(roundWith([file])).toBeUndefined();
+    expect(severalAtOnce([{ name: FILE_TOOL }])).toBeFalsy();
+    expect(
+      severalAtOnce([{ name: FILE_TOOL }, { name: "wiki_search" }])
+    ).toBeTruthy();
   });
 
   it("propose nothing when there is more than one to propose", () => {

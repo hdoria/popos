@@ -40,7 +40,7 @@ export type ToolLimits = { [K in keyof typeof TOOL_LIMITS]: number }
 // and nothing else allowed.
 export interface FunctionTool {
   type: 'function'
-  name: ToolName | ReadTool | ServiceTool | 'ask_question' // ask_question: src/shared/agent-questions.ts
+  name: ToolName | ReadTool | ServiceTool | 'ask_question' | 'make_file' // src/shared/agent-questions.ts, agent-made-files.ts
   description: string
   parameters: Record<string, unknown>
   strict: true
@@ -309,8 +309,9 @@ export function proposalOf(calls: readonly ToolCall[], offered: readonly ToolNam
 // approved; expired: past its time. Of a service's call only, running: approved and with the service;
 // changed: the service no longer offers the tool as it was asked for, so it did not run; unknown: sent, and no answer
 // says whether it happened. It is never sent again. reconnected: someone signed in to the service again since it was
-// asked, maybe with another account, so it did not run, decided or not.
-export const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'running', 'changed', 'unknown', 'reconnected'] as const
+// asked, maybe with another account, so it did not run, decided or not. blocked: the service is no longer among the
+// destinations agents may reach, so it did not run.
+export const PROPOSAL_STATUSES = ['pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'running', 'changed', 'unknown', 'reconnected', 'blocked'] as const
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number]
 
 // A proposal as whoever asked follows it, on their reply (AgentReplyView.proposal): in the words of an approval
@@ -341,7 +342,7 @@ export type ToolProposalView = {
 
 // The rest were approved.
 const STATES: Partial<Record<ProposalStatus, ApprovalState>> = { pending: 'pending', refused: 'refused', expired: 'expired', reconnected: 'expired' }
-const RESULTS: Partial<Record<ProposalStatus, ApprovalResult>> = { done: 'done', failed: 'error', unknown: 'error', revoked: 'not_run', changed: 'not_run' }
+const RESULTS: Partial<Record<ProposalStatus, ApprovalResult>> = { done: 'done', failed: 'error', unknown: 'error', revoked: 'not_run', changed: 'not_run', blocked: 'not_run' }
 
 type ProposalRow = Proposal & { id: string; status: ProposalStatus; channelId: string | null; createdAt: number; expiresAt: number; decidedAt: number | null }
 
