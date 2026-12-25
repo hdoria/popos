@@ -1377,6 +1377,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toStrictEqual([]);
     }, 60_000);
 
+    it("ends, with no second try, when a page is edited and a service it looked at is taken away", async () => {
+      const fake = await service();
+      const s = await server();
+      const wiki = new PostgresWiki(s.pool);
+      const write = async (body: string): Promise<void> => {
+        await wiki.save(owner, { body, kind: "Project", title: "Backlog" });
+      };
+      await write("The next issue is Plum tree");
+      const d = await desk(s, { fake, wiki: "read" });
+      const reply = await d.ask([
+        list(),
+        calling("wiki_read", { page: "Backlog" }),
+        async (body) => {
+          await write("The next issue is Pear tree");
+          await d.grant("none", d.id);
+          return await say("Plum tree")(body);
+        },
+      ]);
+      expect(s.sent[2]).toContain("Plum tree");
+      expect(reply).toMatchObject({ status: "refused" });
+      expect(s.sent).toHaveLength(3);
+      await expect(d.said()).resolves.toStrictEqual([]);
+    }, 60_000);
+
     it("in a channel, only whoever asked sees and decides, and only where everyone sees the agent", async () => {
       const fake = await service();
       const s = await server();

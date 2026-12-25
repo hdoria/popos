@@ -915,8 +915,8 @@ export class AgentReplies implements ChatAgents {
 
   // Once, and while there is room for it, an answer whose wiki page was edited starts over: true to go on. It keeps the
   // conversation as it first read it and what it used so far, and nothing it looked up: no words of the page as it was
-  // reach the answer. None of it went out, and no service was asked, since an answer that read the wiki reads no other
-  // source. Otherwise it ends here, and the agent says why.
+  // reach the answer. None of it went out, and no service was sent anything, since an answer that read the wiki reads no
+  // other source. Otherwise it ends here, and the agent says why.
   private async startOver(row: ReplyRow, state: Reading): Promise<boolean> {
     if (state.restarted === true || this.spent(state)) {
       await this.fail(row, 'page-edited')

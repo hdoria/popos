@@ -23,11 +23,14 @@ import type {
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresDocuments } from "../src/core/postgres/documents";
 import { PostgresReports } from "../src/core/postgres/operations-reports";
 import { PostgresPeople } from "../src/core/postgres/people";
+import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { EVERYTHING } from "../src/shared/access";
 import type { AgentLimits } from "../src/shared/agents";
+import { noAccess } from "../src/shared/docs";
 import { L } from "../src/shared/lang";
 import {
   cleanProof,
@@ -68,6 +71,8 @@ const quote: Step = ({ reads }) => ({
   text: `It says ${reads?.at(-1)?.results[0]?.output ?? "nothing"}`,
   tokens: 1,
 });
+
+const data = (text: string): string => Buffer.from(text).toString("base64");
 
 // What the provider does, with this done while it does it.
 const during =
@@ -317,6 +322,72 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       60_000
     );
 
+    it("ends the answer, with no second try, when a file it read has a new version too", async () => {
+      const steps = [open(), quote, quote];
+      const d = await setup(steps);
+      const docs = new PostgresDocuments(pool, {
+        extract: async (_, bytes) => await Promise.resolve(bytes.toString()),
+      });
+      const folder = await docs.saveFolder(owner, {
+        access: {
+          ...noAccess(),
+          agents: { [d.agent.id]: "read" },
+          people: { [d.actor]: "read" },
+        },
+        name: "Plans",
+        parentId: null,
+        rule: "",
+      });
+      const file = await docs.add(owner, {
+        data: data("The first plan"),
+        folderId: folder.value.id,
+        name: "plan.txt",
+      });
+      steps[1] = lookup("docs_read", { document: file.id });
+      steps[2] = during(async () => {
+        await write(NEW);
+        await docs.addVersion(owner, {
+          data: data("The second plan"),
+          expectedVersion: file.version,
+          folderId: folder.value.id,
+          id: file.id,
+          name: file.name,
+        });
+      }, quote);
+      const { reply, said } = await d.ask();
+      expect(words(d.sent)).toContain("The first plan");
+      expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+      expect(said).toStrictEqual([]);
+      expect(d.sent).toHaveLength(3);
+    }, 60_000);
+
+    it("ends the answer, with no second try, when a recipe it read was edited too", async () => {
+      const skills = new PostgresSkills(pool);
+      const recipe = await skills.save(owner, {
+        agents: [],
+        body: "Say it in one line",
+        description: "How to answer",
+        name: "brief",
+      });
+      const d = await setup([
+        open(),
+        lookup("read_skill", { skill: "brief" }),
+        during(async () => {
+          await write(NEW);
+          await skills.save(
+            owner,
+            { ...recipe, body: "Say it in two lines" },
+            recipe.updatedAt
+          );
+        }, quote),
+      ]);
+      const { reply, said } = await d.ask();
+      expect(words(d.sent)).toContain("Say it in one line");
+      expect(reply).toMatchObject({ reason: "revoked", status: "refused" });
+      expect(said).toStrictEqual([]);
+      expect(d.sent).toHaveLength(3);
+    }, 60_000);
+
     it("reads the page again when the edit came while its call waited for a turn", async () => {
       let waited = 0;
       const d = await setup([open(), open(), quote], {
@@ -357,30 +428,57 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.sent).toHaveLength(1);
     }, 60_000);
 
-    it("has one count of lookups and of time for both tries", async () => {
-      const now = Date.now();
-      const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    it("counts the lookups of both tries together", async () => {
+      const d = await setup(
+        [open(), editing(NEW, quote), open(), index, quote],
+        {
+          limits: { steps: 3 },
+        }
+      );
+      const { reply } = await d.ask();
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(tools(d.sent[3])).toContain("wiki_read");
+      // The third lookup was the last of the three.
+      expect(tools(d.sent[4])).toStrictEqual([]);
+    }, 60_000);
+
+    it("counts the tokens of both tries together", async () => {
+      const steps = [open(), editing(NEW, index), open(), index, quote];
+      const d = await setup(steps, { limits: { workTokens: 35 } });
+      const { reply } = await d.ask();
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(tools(d.sent[3])).toContain("wiki_read");
+      // Four calls of 10 tokens went before it, two of them in the first try.
+      expect(tools(d.sent[4])).toStrictEqual([]);
+    }, 60_000);
+
+    it("counts the time of both tries together", async () => {
+      let now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+      // Each call takes 40 seconds, longer than an answer that looks nothing up has.
+      const slow = (step: Step): Step =>
+        during(async () => {
+          now += 40_000;
+          await Promise.resolve();
+        }, step);
       try {
         const d = await setup(
           [
-            open(),
-            // It takes longer than an answer that looks nothing up may.
-            during(async () => {
-              await write(NEW);
-              clock.mockReturnValue(now + 40_000);
-            }, quote),
-            open(),
-            index,
-            quote,
+            slow(open()),
+            slow(editing(NEW, quote)),
+            slow(open()),
+            slow(index),
+            slow(lookup("wiki_search", { query: "vault" })),
+            slow(quote),
           ],
-          { limits: { steps: 3, timeoutMs: 20_000 } }
+          { limits: { timeoutMs: 20_000 } }
         );
         const { reply } = await d.ask();
         expect(reply).toMatchObject({ reason: null, status: "done" });
-        expect(d.sent).toHaveLength(5);
-        expect(tools(d.sent[3])).toContain("wiki_read");
-        // The third lookup was the last of the three, over both tries.
-        expect(tools(d.sent[4])).toStrictEqual([]);
+        expect(d.sent).toHaveLength(6);
+        expect(tools(d.sent[4])).toContain("wiki_read");
+        // 200 of the 300 seconds went, 80 of them in the first try: no room for a lookup and then the answer.
+        expect(tools(d.sent[5])).toStrictEqual([]);
       } finally {
         clock.mockRestore();
       }
