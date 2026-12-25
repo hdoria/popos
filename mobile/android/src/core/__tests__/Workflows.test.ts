@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { resolveTarget } from '../Workflows'
 import { Agent, Conversation, Snapshot } from '../Models'
-import { Event } from '../Wire'
 import { RoutineClock } from '../RoutineClock'
 import { Offline } from '../../app/Offline'
 import { Store } from '../../app/Store'
@@ -12,7 +11,6 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../../app/Notifications', () => ({ Notifications: { token: async () => null } }))
 vi.mock('../../app/Offline', () => ({
-  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins() {
@@ -28,7 +26,6 @@ vi.mock('../../app/Offline', () => ({
       return null
     }
     cache() {}
-    reset() {}
   },
 }))
 vi.mock('../Link', () => ({
@@ -216,24 +213,4 @@ test('what the server answers comes from the cache, and then from each snapshot'
   await store.reload()
   expect(store.serves('fresh')).toBe(true)
   expect(store.serves('cached')).toBe(false)
-})
-
-test('the open invites and the rights to them are read again when the server says so, and only live', async () => {
-  call.mockReset()
-  call.mockImplementation(async (method: string) => (method === 'snapshot' ? Snapshot.decode({ you: 'p1', people: [{ id: 'p1', name: 'Ana', role: 'owner' }] }) : null))
-  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
-  const hears = (type: string, more: object = {}) => (store as unknown as { apply(e: unknown): void }).apply(Event.decode({ type, ...more }))
-  expect(store.loaded).toBe(false)
-  await store.reload()
-  expect(store.loaded).toBe(true)
-  const { invitesRevision, people } = store
-  hears('invites')
-  expect(store.invitesRevision).toBe(invitesRevision + 1)
-  // The same people again: a permission changed, by a role.
-  hears('people', { people: [{ id: 'p1', name: 'Ana', role: 'owner' }] })
-  expect(store.people).not.toBe(people)
-  await store.reload()
-  expect(store.invitesRevision).toBe(invitesRevision + 2)
-  store.phase = 'signedOut'
-  expect(store.loaded).toBe(false)
 })

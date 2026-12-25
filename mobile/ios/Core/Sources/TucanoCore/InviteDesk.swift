@@ -43,7 +43,8 @@ public final class InviteDesk {
 
     /// The invites with something asked, and whether the answer (or the failure) came.
     private var held: [String: Bool] = [:]
-    @ObservationIgnored private var reads = 0
+    @ObservationIgnored private var reads = Reread()
+    @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private let line: any InviteLine
     @ObservationIgnored private let origin: URL
 
@@ -77,7 +78,7 @@ public final class InviteDesk {
 
     /// The person looked at the list, and the invite isn't there.
     public func checked() {
-        if list != nil && !lost { unsure = false }
+        if !sending && list != nil && !lost { unsure = false }
     }
 
     /// Something was asked of it, and the list doesn't say yet what became of it.
@@ -96,23 +97,26 @@ public final class InviteDesk {
         _ = try await line.request("revokeInvite", ["id": .string(i.id)])
     }
 
+    /// The list again, one reading at a time. Ends with one asked after this, even when the screen that asked is gone.
     public func read() async {
-        reads += 1
-        let turn = reads
+        if reads.ask() { reading = Task { await readOnce() } }
+        await reading?.value
+    }
+
+    private func readOnce() async {
         // Another link gives an invite another id, and taking back the old one does nothing, in silence.
         // So a row waits for a list asked after its answer, or after its failure, which may be only the answer's.
         let done = held.filter(\.value).keys
         do {
             let answer = try await line.request("openInvites", [:])
-            guard turn == reads else { return }
             list = try (answer ?? .null).decode([OpenInvite].self)
             lost = false
             for id in done { held[id] = nil }
         } catch {
-            guard turn == reads else { return }
             if refused(error) { list = nil }
             lost = true
         }
+        if reads.ended().again, reads.ask() { await readOnce() }
     }
 
     private func take(_ i: OpenInvite) -> Bool {

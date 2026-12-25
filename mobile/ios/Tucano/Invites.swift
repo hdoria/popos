@@ -33,6 +33,7 @@ private struct InviteAccessReader: ViewModifier {
     @Binding var access: InviteAccess
     @Environment(Store.self) private var store
     @State private var said: InviteRights?
+    @State private var reads = Reread()
 
     /// A permission given by a role changes no one in the list: the news of the people counts, not the people.
     private struct Moment: Equatable { let people: Int; let invites: Int; let tries: Int }
@@ -41,12 +42,22 @@ private struct InviteAccessReader: ViewModifier {
         content
             .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision, tries: access.tries)) {
                 show()
-                let r = try? await store.request("myAccess", as: InviteRights.self)
-                guard !Task.isCancelled else { return }
+                read()
+            }
+    }
+
+    private func read() {
+        guard reads.ask() else { reads.told(); return } // the answer on its way is from before this news
+        Task {
+            let r = try? await store.request("myAccess", as: InviteRights.self)
+            let (keep, again) = reads.ended()
+            if keep {
                 access.lost = r == nil
                 if let r { said = r }
                 show()
             }
+            if again { read() }
+        }
     }
 
     private func show() {

@@ -1,5 +1,6 @@
 import { type InviteChoices, type InviteDraft, type InviteMail, type InviteRights, NewInvite, OpenInvite, inviteLink } from './Invites'
 import type { JSON } from './Models'
+import { Reread } from './Reread'
 
 /** Who asks the server (the Store). What it throws says in `offline` whether the answer never came: only then may the thing have been done. */
 export interface InviteLine {
@@ -35,7 +36,8 @@ export class InviteDesk {
 
   /** The invites with something asked, and whether the answer (or the failure) came. */
   private readonly held = new Map<string, boolean>()
-  private reads = 0
+  private readonly reads = new Reread()
+  private reading: Promise<void> = Promise.resolve()
 
   constructor(private readonly line: InviteLine, private readonly origin: string, private readonly changed: () => void = () => {}) {}
 
@@ -66,7 +68,7 @@ export class InviteDesk {
 
   /** The person looked at the list, and the invite isn't there. */
   checked(): void {
-    if (this.list === null || this.lost) return
+    if (this.sending || this.list === null || this.lost) return
     this.unsure = false
     this.changed()
   }
@@ -85,23 +87,28 @@ export class InviteDesk {
     await this.change(i, () => this.line.request('revokeInvite', { id: i.id }))
   }
 
-  async read(): Promise<void> {
-    const turn = ++this.reads
+  /** The list again, one reading at a time. Ends with one asked after this. */
+  read(): Promise<void> {
+    if (this.reads.ask()) this.reading = this.readOnce()
+    return this.reading
+  }
+
+  private async readOnce(): Promise<void> {
     // Another link gives an invite another id, and taking back the old one does nothing, in silence.
     // So a row waits for a list asked after its answer, or after its failure, which may be only the answer's.
     const answered = [...this.held].filter(([, done]) => done).map(([id]) => id)
     try {
       const list = OpenInvite.list(await this.line.request('openInvites', {}))
-      if (turn !== this.reads) return
       this.list = list
       this.lost = false
       for (const id of answered) this.held.delete(id)
     } catch (e) {
-      if (turn !== this.reads) return
       if (refused(e)) this.list = null
       this.lost = true
     }
+    const { again } = this.reads.ended()
     this.changed()
+    if (again && this.reads.ask()) await this.readOnce()
   }
 
   private async change<T>(i: OpenInvite, work: () => Promise<T>): Promise<T | null> {

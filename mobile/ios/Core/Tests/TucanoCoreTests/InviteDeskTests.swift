@@ -17,7 +17,9 @@ private struct No: InviteFailure { let offline: Bool }
         // A call the test didn't expect fails it, instead of holding it forever.
         let limit = Task { try await Task.sleep(for: .seconds(20)); answer(n, .failure(No(offline: false))) }
         defer { limit.cancel() }
-        return try await withCheckedThrowingContinuation { waiting[n] = $0 }
+        let said = try await withCheckedThrowingContinuation { waiting[n] = $0 }
+        try Task.checkCancellation() // as the real line does
+        return said
     }
 
     private func answer(_ n: Int, _ result: Result<JSON?, any Error>) { waiting.removeValue(forKey: n)?.resume(with: result) }
@@ -180,13 +182,52 @@ struct InviteDeskTests {
         let renewing = Task { try await desk.renew(a) }
         try await server.fail(2, offline: true)
         await #expect(throws: No.self) { _ = try await renewing.value }
-        _ = try await server.call(3)
         try await server.ok(1, rows("A"))
-        await early.value
+        _ = try await server.call(3)
         #expect(desk.holds("A"))
         try await server.ok(3, rows("A2")) // it had been made
-        await until { !desk.holds("A") }
+        await early.value
         #expect(desk.list?.map(\.id) == ["A2"] && !desk.holds("A"))
+    }
+
+    @Test("a burst of news is one reading on its way and one more, and each ends with the last") func burst() async throws {
+        let (server, desk) = try await opened("A")
+        let all = (0..<3).map { _ in Task { await desk.read() } }
+        _ = try await server.call(1)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(server.methods.count == 2)
+        try await server.ok(1, rows("A"))
+        try await server.ok(2, rows("B"))
+        for reading in all { await reading.value }
+        #expect(desk.list?.map(\.id) == ["B"] && server.methods.count == 3)
+    }
+
+    @Test("a reading goes on when the screen that asked for it is gone") func gone() async throws {
+        let (server, desk) = try await opened("A")
+        let asker = Task { await desk.read() }
+        _ = try await server.call(1)
+        asker.cancel()
+        try await server.ok(1, rows("B"))
+        await asker.value
+        #expect(desk.list?.map(\.id) == ["B"] && !desk.lost)
+    }
+
+    @Test("a list asked before the doubt settles nothing") func early() async throws {
+        let (server, desk) = try await opened("A")
+        let before = Task { await desk.read() }
+        _ = try await server.call(1)
+        let first = Task { try await desk.make(InviteDraft(), opened: owner, now: owner, here: here) }
+        try await server.fail(2, offline: true)
+        await until { desk.unsure }
+        for _ in 0..<50 { await Task.yield() }
+        try await server.ok(1, rows("A"))
+        _ = try await server.call(3)
+        desk.checked()
+        #expect(desk.unsure && desk.sending)
+        try await server.ok(3, rows("A", "h9"))
+        #expect(try await first.value == nil)
+        await before.value
+        #expect(desk.unsure && !desk.sending && desk.list?.count == 2)
     }
 
     @Test("taking one back asks the server, and reads the list again") func revoke() async throws {

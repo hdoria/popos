@@ -5,6 +5,7 @@ import QRCodeSvg from 'react-native-qrcode-svg'
 import { Refusal, type Store, useStore } from '../app/Store'
 import { InviteDesk, type MadeInvite } from '../core/InviteDesk'
 import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
+import { Reread } from '../core/Reread'
 import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
@@ -27,22 +28,20 @@ export function useInviteRights(): { rights: InviteRights | null; lost: boolean;
   const [said, setSaid] = useState<InviteRights | null>(null)
   const [lost, setLost] = useState(false)
   const [tries, setTries] = useState(0)
+  const [reads] = useState(() => new Reread())
   useEffect(() => {
-    let active = true
-    void store.request('myAccess', {}, InviteRights).then(
-      (r) => {
-        if (!active) return
-        setSaid(r)
-        setLost(false)
-      },
-      () => {
-        if (active) setLost(true) // what it said last stays
-      },
-    )
-    return () => {
-      active = false
+    const read = async (): Promise<void> => {
+      if (!reads.ask()) return reads.told() // the answer on its way is from before this news
+      const r = await store.request('myAccess', {}, InviteRights).catch(() => null)
+      const { keep, again } = reads.ended()
+      if (keep) {
+        setLost(r === null) // what it said last stays
+        if (r !== null) setSaid(r)
+      }
+      if (again) void read()
     }
-  }, [store, people, invitesRevision, tries])
+    void read()
+  }, [store, reads, people, invitesRevision, tries])
   const rights = said !== null && me !== null && said.role === me.role ? said.within(me.limited) : null
   return { rights, lost, retry: () => setTries((n) => n + 1) }
 }

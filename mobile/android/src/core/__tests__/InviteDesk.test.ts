@@ -150,12 +150,41 @@ describe('InviteDeskTests', () => {
     server.last('renewInvite').fail(no(true))
     await expect(renewing).rejects.toThrow('não')
     before.ok([row('A')])
-    await early
+    await settled()
     expect(desk.holds('A')).toBe(true)
     server.last('openInvites').ok([row('A2')]) // it had been made
-    await settled()
+    await early
     expect(desk.list?.map((i) => i.id)).toEqual(['A2'])
     expect(desk.holds('A')).toBe(false)
+  })
+
+  test('a burst of news is one reading on its way and one more, and each ends with the last', async () => {
+    const { server, desk } = await opened('A')
+    const all = Promise.all([desk.read(), desk.read(), desk.read()])
+    expect(server.methods).toHaveLength(2)
+    server.last('openInvites').ok([row('A')])
+    await settled()
+    expect(server.methods).toHaveLength(3)
+    server.last('openInvites').ok([row('B')])
+    await all
+    expect(desk.list?.map((i) => i.id)).toEqual(['B'])
+    expect(server.methods).toHaveLength(3)
+  })
+
+  test('a list asked before the doubt settles nothing', async () => {
+    const { server, desk } = await opened()
+    void desk.read()
+    const before = server.last('openInvites')
+    const first = desk.make(new InviteDraft(), owner, owner, here)
+    server.last('invitePerson').fail(no(true))
+    await settled()
+    before.ok([])
+    await settled()
+    desk.checked()
+    expect([desk.unsure, desk.sending]).toEqual([true, true])
+    server.last('openInvites').ok([row('h9')])
+    expect(await first).toBeNull()
+    expect([desk.unsure, desk.sending, desk.list?.length]).toEqual([true, false, 1])
   })
 
   test('taking one back asks the server, and reads the list again', async () => {
