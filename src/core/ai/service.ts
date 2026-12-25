@@ -77,6 +77,7 @@ export type ServiceFailure = Exclude<
   | "revoked"
   | "provider-unavailable"
   | "files-unsupported"
+  | "page-edited"
 >;
 
 // An answer, `cut` when the provider stopped it at the token limit, with the
@@ -420,9 +421,10 @@ export const severalAtOnce = (
   tools: readonly { name: string }[] = []
 ): boolean => tools.some((t) => readsOnly(t.name));
 
-// An answer goes on when it calls a tool with a result to give back, or more
-// than one tool, which the server turns back (postgres/reply-lookups.ts). Each
-// call needs an id of its own: a result can't be tied to a call without one.
+// An answer goes on when it calls a tool with a result to give back, or a tool
+// it was offered next to any other, which the server turns back
+// (postgres/reply-lookups.ts). Each call needs an id of its own: a result can't
+// be tied to a call without one.
 export function continuationOf(
   {
     calls,
@@ -436,7 +438,7 @@ export function continuationOf(
     (id): id is string => typeof id === "string" && idShape.test(id)
   );
   const offered = calls.filter((c) => tools.some((t) => t.name === c.name));
-  return (offered.length > 1 ||
+  return ((offered.length > 0 && calls.length > 1) ||
     offered.some((c) => Object.hasOwn(LOOKUP_TOOLS, c.name))) &&
     callIds.length === calls.length &&
     new Set(callIds).size === calls.length &&

@@ -13,6 +13,7 @@ const actor = { id: FIXTURE.member }
 const model = 'fixture-mini'
 const answer = { type: 'message', content: [{ type: 'output_text', text: 'Private answer' }] }
 const call = (name: string) => ({ type: 'function_call', name, arguments: '{"page":"Private topic"}', call_id: 'call_1' })
+const asks = (name: string, args: Record<string, unknown>, n: number) => ({ ...call(name), arguments: JSON.stringify(args), call_id: `call_${n}` })
 const read = [{ type: 'reasoning', encrypted_content: 'private-reasoning' }, call('wiki_read')]
 const result = (output: unknown[], total_tokens?: number): HttpAnswer => ({
   status: 200, json: async () => ({ status: 'completed', output, usage: { total_tokens }, model: 'provider-echo' })
@@ -65,8 +66,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     expect(JSON.stringify([events, await replies()])).not.toMatch(/wiki_read|fixture-mini|Private topic|private-reasoning/)
     const rows = await receipts(id)
     expect(rows).toEqual([
-      { reply_id: id, round: 1, provider: 'openai', account: null, model, tokens: 31, ms: expect.stringMatching(/^\d+$/), tool: 'wiki_read', status: 'ok' },
-      { reply_id: id, round: 2, provider: 'openai', account: null, model, tokens: null, ms: expect.stringMatching(/^\d+$/), tool: null, status: 'ok' }
+      { reply_id: id, round: 1, provider: 'openai', account: null, model, tokens: 31, ms: expect.stringMatching(/^\d+$/), tool: 'wiki_read', calls: null, status: 'ok' },
+      { reply_id: id, round: 2, provider: 'openai', account: null, model, tokens: null, ms: expect.stringMatching(/^\d+$/), tool: null, calls: null, status: 'ok' }
     ])
     const duplicate = { replyId: id, round: 1, provider: 'openai' as const, model, ms: 42, tokens: 100, status: 'failed' as const }
     await recordReplyReceipt(pool, duplicate)
@@ -76,14 +77,42 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('reply receipts on Postgr
     expect(await receipts(id)).toEqual([])
   }, 60_000)
 
-  it('counts a request with rejected tool arguments as a failed step', async () => {
-    const { send, replies } = await setup('receipt-wrong-args', async () =>
-      result([{ ...call('wiki_read'), arguments: '{"page":false}' }], 17))
+  it('counts a request with rejected tool arguments as a failed step, and gives it one more chance', async () => {
+    const wrong = (call_id: string) => result([{ ...call('wiki_read'), arguments: '{"page":false}', call_id }], 17)
+    const responses = [wrong('call_1'), wrong('call_2'), wrong('call_3'), result(read, 5), result([answer], 3)]
+    const { send, replies } = await setup('receipt-wrong-args', async () => responses.shift()!)
+    const failed = { tool: 'wiki_read', status: 'failed', tokens: 17 }
     const id = await send()
     await server.replies.idle()
-    expect(await replies()).toMatchObject([{ status: 'failed', reason: 'incomplete' }])
-    expect(await receipts(id)).toMatchObject([{ round: 1, tool: 'wiki_read', status: 'failed', tokens: 17 }])
-  })
+    await expect(replies()).resolves.toMatchObject([{ status: 'failed', reason: 'incomplete' }])
+    await expect(receipts(id)).resolves.toMatchObject([{ round: 1, ...failed }, { round: 2, ...failed }])
+    const next = await send()
+    await server.replies.idle()
+    await expect(replies()).resolves.toContainEqual(expect.objectContaining({ id: next, status: 'done' }))
+    await expect(receipts(next)).resolves.toMatchObject([
+      { round: 1, ...failed }, { round: 2, tool: 'wiki_read', status: 'ok', tokens: 5 }, { round: 3, tool: null, tokens: 3 }
+    ])
+  }, 60_000)
+
+  it('keeps each of several tools asked for at once, by name alone, and what the round used once', async () => {
+    const calls = [
+      asks('wiki_read', { page: 'Private topic' }, 1), asks('wiki_read', { page: 'Private place' }, 2), asks('wiki_read', { page: false }, 3),
+      // The same as the first, and one never offered.
+      asks('wiki_read', { page: 'Private topic' }, 4), asks('wiki_index', {}, 5), asks('private_argument', {}, 6)
+    ]
+    const responses = [result(calls, 31), result([answer], 4)]
+    const { send, replies } = await setup('receipt-several', async () => responses.shift()!)
+    const id = await send()
+    await server.replies.idle()
+    await expect(replies()).resolves.toMatchObject([{ status: 'done' }])
+    const rows = await receipts(id)
+    const [ok, failed] = ['ok', 'failed'].map(status => ({ tool: 'wiki_read', status }))
+    expect(rows).toMatchObject([
+      { round: 1, tool: null, tokens: 31, status: 'ok', calls: [ok, ok, failed, { tool: 'wiki_index', status: 'ok' }] },
+      { round: 2, tool: null, tokens: 4, status: 'ok', calls: null }
+    ])
+    expect(JSON.stringify(rows)).not.toContain('rivate')
+  }, 60_000)
 
   it('keeps valid arguments separate from missing continuation data', async () => {
     const { send, replies } = await setup('receipt-no-id', async () =>

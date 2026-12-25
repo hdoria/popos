@@ -6,7 +6,7 @@ This module stores agents, private conversations and pending replies for one ins
 
 - Creating and editing an agent and reading its instructions require `manage_agents`. The administration log records ids and the names of changed fields.
 - Sending a message requires `post`. Invoking an agent also requires `talk_to_agents`, and a private conversation requires `dm_agents`. A private conversation belongs to the person who opened it.
-- In a team channel, mention an agent by handle. A message without a mention goes to no agent, unless the channel has a [lead agent](#when-no-one-is-mentioned). Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
+- In a team channel, mention an agent by handle. A message without a mention goes to no agent, unless the channel has a [lead agent or lets the AI choose one](#when-no-one-is-mentioned). Mentions inside code and replies written by agents do not start calls. A message naming more than three agents is rejected.
 - When the installation has just one person and the channel has one active fixed agent, a message without a mention calls that agent, until someone chooses who answers there. Both conditions must still hold at dispatch and publication.
 
 ### When no one is mentioned
@@ -15,6 +15,7 @@ Whoever may edit a channel chooses, in its settings, who answers a message that 
 
 - **Only who is mentioned.** No agent answers by itself, even for someone alone in the installation. A team's channel starts this way.
 - **A lead agent.** One of the agents [fixed in the channel](postgres-channels.md#who-answers-when-no-one-is-mentioned) reads each of those messages and answers the ones it can help with.
+- **Automatic choice.** The AI reads each of those messages and says which of the channel's agents answers it, or that none does.
 
 The lead is called as if whoever wrote had mentioned it, so the choice gives it nothing new. It answers with that person's access, only if they see the agent and hold `talk_to_agents`. It counts toward the [month's limit](postgres-reports.md#monthly-limit). Each message it reads is a request to the AI service, even when it ends up saying nothing, and the settings say so.
 
@@ -31,7 +32,7 @@ Because no one asked for it by name, it never gets in the way:
 - The server tells it to answer only what is meant for it. When it has nothing to add, nothing goes to the channel, and whoever wrote sees the wait end.
 - When it can't be called, the message goes out as usual. That covers a text too long for an agent, three replies already waiting, a missing permission and paused agents.
 - Its replies take none of the three places that person has for the agents they call, and wait behind those.
-- Leads read one message at a time in the whole installation, however many replies it can write at once. What someone asks for finds the other places free, and waits for one reading at most when they share a subscription.
+- Leads read one message at a time in the whole installation, however many replies it can write at once. One waiting for its turn at a subscription holds that place too. What someone asks for finds the other places free, and waits for one reading at most when they share a subscription.
 - When an edit makes the message too long for it, or puts an `@` in it, the lead stops, even once it began.
 - The board shows nothing of it until it answers. What it read in silence is counted in [Behind the scenes](postgres-reports.md#behind-the-scenes), without a name.
 - When its answer fails, no notice goes to the channel. Only whoever wrote sees the reason, with **Try again**. That attempt always answers.
@@ -40,7 +41,22 @@ Because no one asked for it by name, it never gets in the way:
 
 The answer says why that agent spoke, next to the time and to everyone who reads it: "answered as the channel's lead". It comes from `messages.picked`, saved with the answer, so it stays right after the choice changes.
 
-The choice is checked again before the request leaves and before the answer is published. Changing the lead, or going back to mentions, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
+The choice is checked again before the request leaves and before the answer is published. Changing the lead, or choosing another way, stops the ones still waiting. Taking the lead out of the channel, or deleting the agent, sets the channel to mentions only. An edit of a message calls no one.
+
+#### When the AI chooses
+
+Everything above holds for the agent it chooses too. What differs is how it gets there:
+
+- The AI chooses among the agents fixed in the channel that whoever wrote sees, not set aside, released and, in a thread, that already answered in it. With one, it is called at once, with no question. With none, nobody is.
+- The question goes to the installation's default AI, whatever AI those agents use. When it can't be asked and trying again wouldn't help, whoever may change the channel's choice sees why, over the field, as for a lead. The same goes for an agent it chose that can't answer. The question carries what an agent would read there, shortened, and each agent's name, handle, role and first line of instructions. It has no tools.
+- The question and the answer are one reading, in the same place as a lead's: only one goes at a time in the whole installation, and none takes the place of what someone asked for.
+- The reply waits in the same queue from the start, so stopping it, pausing agents, an edit and a restart work as for any other. Until the AI answers it holds one of the agents it is choosing among. If that one leaves the channel meanwhile, the choice stops.
+- Each question counts toward the month's limit and appears on its own line in [Behind the scenes](postgres-reports.md#behind-the-scenes).
+- When what comes back is not an agent on the list, nobody answers and whoever wrote can try again or mention one. Asked again, the AI chooses again, without the note they wrote for the agent.
+
+The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, with a single agent and no question, or when an answer is asked for again, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0090_channel_choice.sql` adds what it saves.
+
+#### Where it is
 
 The code is in `src/core/postgres/channel-routing.ts`. Migration `0079_channel_answers.sql` adds the columns and leaves every channel as it was: until someone chooses, the rules above for one person and one fixed agent still hold.
 
@@ -150,7 +166,7 @@ The worker reads context from the original request's thread, independently of th
 
 A provider answers for each agent: the one picked for it, or the installation's default. [AI providers](#ai-providers) says how one is connected with a key, and [Subscriptions](#subscriptions) with a plan. Without any, people can keep talking. The agent may [read permitted sources](#reading-the-wiki-and-documents), [use a connected service](postgres-connectors.md#in-an-answer), [propose a channel](#tools-and-approvals) or [ask a question](#questions-in-a-dm). A request sends the agent instructions and conversation text to that provider, and to no other. In a private conversation, top-level requests may also include [recent personal notes and the saved summary](postgres-private-context.md). It sends pictures and PDFs only as described in [Files sent to an agent](#files-sent-to-an-agent).
 
-The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
+The worker checks access and starts the request under the same locks that protect membership and role changes. It releases the connection before waiting for the response. Every request then waits for its room in the [month's limit](postgres-reports.md#monthly-limit), and a [subscription](#subscriptions) can make it wait for its turn. After those waits the worker repeats the checks in a new transaction, just before the text goes. If access or the text changed meanwhile, nothing is sent and the reply ends as `revoked`. An edited wiki page makes the answer [start over](#a-page-edited-meanwhile) instead. Summaries, the wiki, questions about documents, files that arrive and drafts of agents repeat their own checks the same way.
 
 With a provider's key, one more short transaction then chooses what answers again. If the provider was removed, its key replaced or its model changed during the wait, nothing is sent. The request fails, and whoever asked can try again.
 
@@ -333,9 +349,19 @@ Before each follow-up and before publication the server counts again. A count th
 
 A list for a specific folder returns its direct files and immediate subfolders. A search includes readable descendants. Without a folder the service can list visible roots and files across all allowed folders. Before each follow-up and before publication the server checks the chosen folder and the returned entries again. Moving a result outside that folder can stop the answer even when the agent can still read it elsewhere.
 
-The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and a matching `function_call_output` for every call. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone edits a source page, replaces the readable file version, changes the path shown for a file, or withdraws access, the server drops the answer. Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
+The adapter uses `store: false`. Each follow-up sends the original context, the provider's previous output items and a matching `function_call_output` for every call. This can send the same text and any shared attachments more than once. The server keeps tool results in memory only for that reply. It checks the sources before each follow-up and before publishing. If someone replaces the readable file version, changes the path shown for a file, deletes or renames a source page, or withdraws access, the server drops the answer. An edited page has [its own rule](#a-page-edited-meanwhile). Adding an unrelated page or file does not invalidate the original results, even when it raises a listed folder's `fileCount`.
 
 Published answers remain in chat history and can become part of later conversation context. Taking access away cannot recall text the provider has received. A [proof restore](postgres-restore.md) clears wiki and folder grants for agents.
+
+### A page edited meanwhile
+
+Someone can fix a wiki page while an agent answers with it. When that is all that changed, the server drops what the agent had looked up and starts the answer over, once. Nothing of what was dropped goes with the second try, so the text from before the edit never reaches the published answer.
+
+- The second try starts from the same conversation, with the same tools, and checks access again before anything goes out.
+- Both tries share [the limits of one answer](#limits-of-an-answer-that-looks-things-up). The calls of the first one count in the [reports](postgres-reports.md#monthly-usage) and in the month's limit.
+- The answer ends as `page-edited` when a page it read changes again, or when nothing is left for a second try. The agent says so in the conversation. Sending the question again reads the page as it is then. **Try again** works too, but [that attempt](#trying-again-and-continuing-an-answer) looks nothing up.
+- A proposal or a file is written only with the answer that carries it, so starting over never repeats one.
+- A page deleted or renamed, a file with a new version, a recipe or a memory that changed and access taken away still end the answer as `revoked`, with no second try, even when a page was edited too.
 
 ## Tools and approvals
 
@@ -486,7 +512,7 @@ Whoever asked reads the words as the agent writes them, about once a second, as 
 
 A model may ask for several lookups in one answer, with every [provider](#ai-providers). The server decides which it makes, and the next request carries one result for each call, tied to it by its id. A call that isn't made gets the reason as its result, and the others go on. The rules are in `src/core/postgres/reply-lookups.ts`.
 
-- **What can't be made** (a tool that isn't offered, arguments that make no sense, a service that fails) loses only itself.
+- **What can't be made** (a tool that isn't offered, arguments that make no sense, a service that fails) loses only itself. When nothing else is left to make, it goes back all the same: a lookup whose arguments make no sense, even alone, and a proposal or a question next to a tool that doesn't exist. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
 - **One source.** The first lookup says whether the answer reads the team's own or one connected service, even if it then finds nothing. The calls to any other in the same round aren't made.
 - **Notes and earlier threads** keep going alone: next to another lookup, whichever came first is made.
 - **The same call twice** in a round is made and counted once, and both calls get its result.
@@ -494,7 +520,7 @@ A model may ask for several lookups in one answer, with every [provider](#ai-pro
 - **A proposal, a question or [a file](#files-the-agent-makes) next to a lookup** isn't made: the lookup is, and the model may ask for the other alone after, if its tool is still offered. Two of them and no lookup are none of them. The model hears so once in an answer, and the second time the reply ends as `incomplete`.
 - **An id missing, malformed or repeated**, in the round or from an earlier one of the answer, ends the reply as `incomplete`: a result could reach the wrong call. Nothing of the round is made.
 
-The team's own are read one after another, under the locks and in the transaction of the next request, so one answer holds one database connection for all of them. A connected service gets up to 3 readings of an answer at a time. The next begins only while there is time left for it and for the answer; those that never begin get that as their result and don't count. If someone stops the answer, or whoever asked can no longer call the agent, the readings under way are dropped and no other begins.
+The team's own are read one after another, under the locks and in the transaction of the next request, so one answer holds one database connection for all of them. A connected service gets up to 3 readings of an answer at a time, and none holds a connection while it waits for the service. The next begins only while there is time left for it and for the answer; those that never begin get that as their result and don't count. If someone stops the answer, or whoever asked can no longer call the agent, the readings under way are dropped and no other begins.
 
 [What the agent is doing](#in-the-browser) shows one step for the round: the first lookup made.
 
@@ -523,7 +549,7 @@ Talking to an agent, and answering its question, needs no method of its own. A m
 
 The opening tells each page whether agents answer on this server and whether its person manages agents (`postgres.agents`). Only pages of people who manage agents get the instructions. After a change of roles, `PostgresChatPages.peopleChanged()` sends each open page the agents again, with or without instructions, and an `agent_access` event. A read from before the change never arrives after a newer one.
 
-Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
+Each change to a reply reaches its person's pages as an `agent_replies` event, after the commit: waiting, being written, answered, failed or cancelled. The page shows that at the end of the conversation, or of the thread, where the answer will be: the agent's face and name, what it is doing, for how long, and Stop (`ReplyRows.tsx`). While the AI chooses who answers, it says only that, with no face or name. The message takes its place. While its thread isn't open, it shows at the end of the channel, with a way to the thread. Over the field stays what is left to do about a reply: what ended without an answer, an answer that was cut off, a proposal or a question. While an answer is being written, the reply also carries a `step` with what the agent went to read last, and a change of step sends the event again: the wiki, documents, skills, memories, threads, or a connected service by the name the team gave it. It never carries what was searched, a title or a result, and only whoever asked gets it. The step is kept in memory with the call in progress (`reply-steps.ts`). A server that stops ends the reply as `interrupted`, so there is no step to restore. The [words so far](#an-answer-while-it-is-written) come whole each time in an `agent_draft` event of their own, and in the `draft` of the reply when a page reads it. Without an AI service the page says agents don't answer, people keep talking, and nothing is queued.
 
 The server reads its settings and whether any provider is connected at start, and calls `start()` before it listens. Errors from the provider never reach a page or the log.
 
@@ -533,7 +559,7 @@ The transport in these tests is local. The integration tests inspect what the pr
 
 ```sh
 npx vitest run test/agent-knowledge-*.test.ts test/postgres-agent-personal-docs-ui.test.tsx test/postgres-agent-wiki-settings-ui.test.tsx test/postgres-document-agent-access-ui.test.tsx
-POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-agent-knowledge.test.ts test/postgres-reply-page-edits.test.ts test/postgres-agent-identity.test.ts test/postgres-agent-wiki-settings.test.ts test/postgres-document-agent-access.test.ts test/postgres-web-board-ui.test.ts
 ```
 
 With Node.js 24, Docker and a disposable installation, run the following from the repository root.

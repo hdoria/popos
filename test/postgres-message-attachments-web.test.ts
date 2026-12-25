@@ -53,11 +53,15 @@ interface Watch {
   errors: string[]
 }
 
+// A server that is stopping refuses what its pages still ask (postgres-chat.ts), and they ask again of the next one.
+let restarting = false
+
 function watch(page: Page): Watch {
   const w: Watch = { failed: [], errors: [] }
   page.on('response', (r) => {
     const path = new URL(r.url()).pathname
-    if (r.status() >= 400 && path !== '/favicon.ico') w.failed.push(`${r.status()} ${path}`)
+    const refused = restarting && r.status() === 503 && path === '/rpc'
+    if (r.status() >= 400 && path !== '/favicon.ico' && !refused) w.failed.push(`${r.status()} ${path}`)
   })
   page.on('pageerror', (e) => w.errors.push(e.message))
   return w
@@ -286,8 +290,10 @@ describe.skipIf(!ready)('pictures and files in the chat on PostgreSQL, in the br
     // Keep both tabs open. They must reconnect to the replacement without
     // manual navigation, then show the same pictures and files.
     const restart = async () => {
+      restarting = true
       expect(await stop()).toBe(0)
       await start()
+      restarting = false
     }
     await Promise.all([
       owner.waitForEvent('load', { timeout: 30_000 }),
