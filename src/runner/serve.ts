@@ -8,9 +8,11 @@ import { setTimeout as wait } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
+import { Kept } from "./kept.ts";
+import type { Address } from "./names.ts";
 import type { BoxKind } from "./protocol.ts";
 import { WayOut } from "./way-out.ts";
-import { JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
+import { bareName, JobError, nextOf, verdictOf, WIRE } from "./wire.ts";
 import type {
   BoxStanding,
   BoxState,
@@ -23,6 +25,10 @@ import type {
 export interface ServeOptions {
   boxes: readonly AnyBox[];
   key: string;
+  // For tests: who looks up the server's own names.
+  lookup?: (host: string) => Promise<Address[]>;
+  // More addresses the code is kept from, such as this machine's own.
+  refused?: [string, number][];
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
@@ -62,9 +68,12 @@ class Link {
   private readonly firstMs: number;
   private hold = new Set<string>();
   private readonly id = randomUUID();
+  private readonly kept: Kept;
   private lastSaid = "";
   private lost: NodeJS.Timeout | undefined;
   private readonly o: ServeOptions;
+  // What people call the server, once it said.
+  private server: string | undefined;
   private readonly standings = new Map<AnyBox, BoxStanding>();
   private readonly using = new Set<AnyBox>();
   // Of the environments that were given a network.
@@ -72,6 +81,11 @@ class Link {
 
   constructor(o: ServeOptions) {
     this.o = o;
+    this.kept = new Kept({
+      lookup: o.lookup,
+      own: bareName(o.url),
+      ranges: o.refused ?? [],
+    });
     this.firstMs = o.times?.firstMs ?? FIRST_WAIT_MS;
   }
 
@@ -326,7 +340,7 @@ class Link {
     return new WayOut({
       ask: async (host, port) => await this.reach(env, host, port),
       call: async (signal) => await box.out(env, signal),
-      server: this.o.url.hostname.replaceAll(/^\[|\]$/gu, ""),
+      kept: async () => await this.kept.list(this.server),
     });
   }
 
@@ -344,7 +358,8 @@ class Link {
     if (said === undefined) {
       throw new Error("The server didn't say");
     }
-    return said;
+    this.server = said.server;
+    return said.may;
   }
 
   private end(env: string): void {

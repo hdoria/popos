@@ -270,9 +270,28 @@ Promise.all(process.argv.slice(1).map(tried)).then((all) => console.log(JSON.str
 // machine's own metadata.
 const SITE_PROGRAM = `require("node:http").createServer((req, res) => {
   if (req.url === "/away") { res.writeHead(302, { location: "http://169.254.169.254/latest" }).end(); return; }
+  if (req.url === "/odd") { req.socket.end("HTTP/1.1 000 X\\r\\n\\r\\n"); return; }
   let sent = 0;
   req.on("data", (d) => { sent += d.length; }).on("end", () => res.end(req.method + " " + req.headers.host + req.url + " " + sent));
 }).listen(80, "0.0.0.0")`;
+
+// Asks for more than it waits for, on as many calls as it can.
+const FLOOD = `
+import socket, threading, time
+until = time.time() + 20
+def go(n):
+    host = ["${SITE_NAME}", "flooded.example", f"n{n}.invalid"][n % 3]
+    words = f"GET http://{host}/ HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n".encode() * 5000
+    while time.time() < until:
+        try:
+            with socket.create_connection(("127.0.0.1", 3128), 5) as call:
+                call.settimeout(5)
+                call.sendall(words)
+                call.recv(100)
+        except OSError:
+            time.sleep(0.01)
+for n in range(45):
+    threading.Thread(target=go, args=[n]).start()`;
 
 const quoted = (text: string): string =>
   `'${text.replaceAll("'", String.raw`'\''`)}'`;
@@ -993,6 +1012,46 @@ GET ${SITE_NAME}/node 0
       const around = await sh(`node -e ${quoted(REACH)} ${places.join(" ")}`);
       expect(around.said).not.toContain("reached");
       line.close("net");
+    });
+  }, 180_000);
+
+  it("take nothing from the others, whatever one does with its way out", async () => {
+    await served(async (line) => {
+      must(docker(["network", "connect", INTERNET, `${PROJECT}-link-1`]));
+      let asked = 0;
+      const reach: Reach = async ({ hostname }) => {
+        asked += 1;
+        return await Promise.resolve(
+          hostname === "flooded.example" ? "list" : "yes"
+        );
+      };
+      const o = { ms: 60_000 };
+      const life = { lifeMs: 120_000, op: "open" } as const;
+      await line.ask({ ...life, env: "other" }, "code", o);
+      const net = { ...life, env: "net", network: true } as const;
+      await line.ask(net, "code", { ...o, reach });
+      const sh = async (env: string, command: string) => {
+        const { ran } = await line.ask(
+          { command, env, op: "run", output: 2000, timeoutMs: 40_000 },
+          "code",
+          o
+        );
+        return ran?.stdout;
+      };
+      await sh("other", "echo mine > /work/kept");
+      const odd = `curl -s -o /dev/null -w '%{http_code}' http://${SITE_NAME}/odd`;
+      await expect(sh("net", odd)).resolves.toBe("502");
+      asked = 0;
+      await sh("net", `python3 -c ${quoted(FLOOD)}`);
+      expect(asked).toBeGreaterThan(0);
+      // About twenty a second.
+      expect(asked).toBeLessThan(600);
+      await expect(sh("other", "cat /work/kept")).resolves.toBe("mine\n");
+      const went = ["{{.RestartCount}}", "{{.State.OOMKilled}}"].join(" ");
+      const link = ["inspect", "--format", went, `${PROJECT}-link-1`];
+      expect(must(docker(link))).toBe("0 false");
+      line.close("net");
+      line.close("other");
     });
   }, 180_000);
 

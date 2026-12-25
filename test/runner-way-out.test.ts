@@ -5,8 +5,8 @@
 import { once } from "node:events";
 import { createServer as createSite } from "node:http";
 import type { IncomingMessage, Server as Site } from "node:http";
-import { connect, createServer } from "node:net";
-import type { Server, Socket } from "node:net";
+import { connect, createServer, Socket } from "node:net";
+import type { Server } from "node:net";
 import { text } from "node:stream/consumers";
 import { setTimeout } from "node:timers/promises";
 
@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WayOut } from "../src/runner/way-out.ts";
 import type { WayOutOptions } from "../src/runner/way-out.ts";
+import { blocks } from "../src/shared/public-address.ts";
 
 // This machine, standing for the internet and for the inside.
 const PUBLIC = "127.0.0.1";
@@ -22,7 +23,6 @@ const NAMES: Record<string, string[]> = {
   "both.test": [PUBLIC, INSIDE],
   "inside.test": [INSIDE],
   "nowhere.test": [],
-  "popos.test": ["127.0.0.9"],
   "same-machine.test": ["127.0.0.9"],
   "site.test": [PUBLIC],
 };
@@ -37,6 +37,15 @@ const portOf = (server: Server | Site): number => {
 
 const soon = async (check: () => void): Promise<void> => {
   await vi.waitFor(check, { interval: 10, timeout: 5000 });
+};
+
+// What a site may say to bring down whoever listens.
+const ODD: Record<string, string> = {
+  "/large-status": "HTTP/1.1 700 X\r\nContent-Length: 0\r\n\r\n",
+  "/no-status": "HTTP/1.1 000 X\r\nContent-Length: 0\r\n\r\n",
+  "/odd-header": "HTTP/1.1 200 OK\r\nX: a\u0001b\r\nContent-Length: 0\r\n\r\n",
+  "/small-status": "HTTP/1.1 099 X\r\nContent-Length: 0\r\n\r\n",
+  "/upgrade": "HTTP/1.1 101 X\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\nmore",
 };
 
 describe("the way out of a box", () => {
@@ -62,6 +71,8 @@ describe("the way out of a box", () => {
     return found.map((address) => ({ address, family: 4 }));
   });
   const ask = vi.fn<WayOutOptions["ask"]>();
+  // The server is on another address of this machine's.
+  const kept = vi.fn<WayOutOptions["kept"]>();
 
   const open = (o: Partial<WayOutOptions> = {}): WayOut => {
     const way = new WayOut({
@@ -82,7 +93,7 @@ describe("the way out of a box", () => {
       },
       isPublic: (ip) => ip.startsWith("127."),
       lookup,
-      server: "popos.test",
+      kept,
       ...o,
     });
     ways.push(way);
@@ -113,6 +124,7 @@ describe("the way out of a box", () => {
   beforeEach(async () => {
     [asked, ways, sockets, made, takes, left] = [[], [], [], [], [], 0];
     ask.mockReset().mockResolvedValue("yes");
+    kept.mockReset().mockResolvedValue(blocks([["127.0.0.9", 32]]));
     lookup.mockClear();
     box = createServer(
       { allowHalfOpen: true, pauseOnConnect: true },
@@ -136,6 +148,8 @@ describe("the way out of a box", () => {
         res.write("so far");
       } else if (req.url === "/hangs-up") {
         res.destroy();
+      } else if ((req.url ?? "") in ODD) {
+        req.socket.write(ODD[req.url ?? ""] ?? "");
       } else {
         res.writeHead(200, {
           "proxy-authenticate": "x",
@@ -168,10 +182,7 @@ describe("the way out of a box", () => {
     expect(asked.map(({ url }) => url)).toStrictEqual(["/in"]);
     expect(ask.mock.calls).toStrictEqual([["site.test", port]]);
     // Looked up once: a second answer could be another address.
-    expect(lookup.mock.calls.flat().toSorted()).toStrictEqual([
-      "popos.test",
-      "site.test",
-    ]);
+    expect(lookup.mock.calls).toStrictEqual([["site.test"]]);
     expect(way.told()).toStrictEqual([]);
   });
 
@@ -202,6 +213,117 @@ describe("the way out of a box", () => {
     expect(said).toContain("HTTP/1.1 502");
   });
 
+  it.each(Object.keys(ODD))("outlives a site that says %s", async (path) => {
+    open();
+    const said = await says(
+      `GET http://site.test:${port}${path} HTTP/1.1\r\nHost: x\r\n\r\n`
+    );
+    expect(said).toContain("HTTP/1.1 502");
+    await expect(connects("site.test")).resolves.toContain("200");
+  });
+
+  it.each([
+    [
+      "a line",
+      (at: number) => `CONNECT site.test:${at} HTTP/1.1\r\nHost: x\r\n\r\n`,
+    ],
+    [
+      "a request",
+      (at: number) => `GET http://site.test:${at}/ HTTP/1.1\r\nHost: x\r\n\r\n`,
+    ],
+  ])("gives up on a site that never takes %s", async (_what, words) => {
+    const dialed: Socket[] = [];
+    open({
+      connectMs: 50,
+      dial: () => {
+        const silent = new Socket();
+        dialed.push(silent);
+        return silent;
+      },
+    });
+    await expect(says(words(port))).resolves.toContain("HTTP/1.1 502");
+    expect(dialed.map(({ destroyed }) => destroyed)).toStrictEqual([true]);
+  });
+
+  it("does one thing at a time for a call, whatever it asks for at once", async () => {
+    open();
+    const flood = `GET http://site.test:${port}/wait HTTP/1.1\r\nHost: x\r\n\r\n`;
+    // Ended in the middle of what it was saying.
+    await says(flood.repeat(2000)).catch(() => "");
+    expect(ask.mock.calls.length).toBeLessThan(2);
+    expect(asked.length).toBeLessThan(2);
+  });
+
+  it("answers one request after the other on the same call", async () => {
+    open();
+    const code = await calls();
+    const get = async (path: string): Promise<string> => {
+      const answer = once(code, "data");
+      code.write(
+        `GET http://site.test:${port}${path} HTTP/1.1\r\nHost: x\r\n\r\n`
+      );
+      return String(await answer);
+    };
+    await expect(get("/one")).resolves.toContain("200 OK");
+    await expect(get("/two")).resolves.toContain("200 OK");
+    expect(asked.map(({ url }) => url)).toStrictEqual(["/one", "/two"]);
+  });
+
+  it("asks nothing for a call that is gone, and for few a second", async () => {
+    const answers: (() => void)[] = [];
+    ask.mockImplementation(
+      async () =>
+        // oxlint-disable-next-line promise/avoid-new -- answered below
+        await new Promise((resolve) => {
+          answers.push(() => {
+            resolve("list");
+          });
+        })
+    );
+    open();
+    const words = "GET http://site.test/ HTTP/1.1\r\nHost: x\r\n\r\n";
+    const some = await Promise.all(Array.from({ length: 12 }, calls));
+    for (const code of some) {
+      code.write(words);
+    }
+    await soon(() => {
+      expect(ask).toHaveBeenCalledTimes(2);
+    });
+    for (const code of some) {
+      code.destroy();
+    }
+    await setTimeout(50);
+    ask.mockReset().mockResolvedValue("list");
+    for (const answer of answers) {
+      answer();
+    }
+    // Those that waited go by without a word to the server.
+    const from = Date.now();
+    await expect(connects("site.test")).resolves.toContain("403");
+    expect(ask).toHaveBeenCalledOnce();
+    for (let n = 0; n < 10; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await connects("site.test");
+    }
+    expect(Date.now() - from).toBeGreaterThan(500);
+  });
+
+  it("lets only so many wait to ask, gone or not", async () => {
+    // oxlint-disable-next-line promise/avoid-new -- never answered
+    ask.mockImplementation(async () => await new Promise(() => {}));
+    open();
+    for (let n = 0; n < 40; n += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const code = await calls();
+      code.write("GET http://site.test/ HTTP/1.1\r\nHost: x\r\n\r\n");
+      // oxlint-disable-next-line no-await-in-loop -- time to be heard
+      await setTimeout(5);
+      code.destroy();
+    }
+    await expect(connects("site.test")).resolves.toContain("502");
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
   it("follows no redirect, and asks again when the code does", async () => {
     open();
     const said = await says(
@@ -218,7 +340,7 @@ describe("the way out of a box", () => {
     ["an address inside, written as one", INSIDE],
     ["an address inside, written as a number", "167772167"],
     ["the machine the server is on", "same-machine.test"],
-    ["the server", "popos.test"],
+    ["the server, by its address", "127.0.0.9"],
   ])("doesn't lead to %s", async (_what, host) => {
     const way = open();
     await expect(connects(host)).resolves.toBe("HTTP/1.1 403 PopOS");
@@ -254,7 +376,8 @@ describe("the way out of a box", () => {
   });
 
   it("leads nowhere when the server's own address can't be told", async () => {
-    open({ server: "unknown.test" });
+    open();
+    kept.mockRejectedValue(new Error("EAI_AGAIN"));
     await expect(connects("site.test")).resolves.toContain("502");
     expect(asked).toHaveLength(0);
   });
@@ -356,6 +479,14 @@ describe("the way out of a box", () => {
     );
     code.resume();
     await once(code, "end");
+    await expect(connects("site.test")).resolves.toContain("403");
+    expect(way.told()).toMatchObject([{ why: "much" }]);
+  });
+
+  it("counts what a plain request brings too", async () => {
+    const way = open({ most: 1_000_000 });
+    const much = `GET http://site.test:${port}/much HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`;
+    await says(much).catch(() => "");
     await expect(connects("site.test")).resolves.toContain("403");
     expect(way.told()).toMatchObject([{ why: "much" }]);
   });

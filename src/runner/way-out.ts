@@ -7,7 +7,6 @@
 // and the connection goes to one of those, since a second lookup could answer
 // differently (DNS rebinding). A redirect is the code's to follow, through here
 // again. Only TCP goes out. What is said over https is never read.
-import { lookup as lookUp } from "node:dns/promises";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 import type {
@@ -16,27 +15,33 @@ import type {
   ServerResponse,
 } from "node:http";
 import { connect, isIP } from "node:net";
-import type { LookupFunction, Socket } from "node:net";
+import type {
+  BlockList,
+  LookupFunction,
+  Socket,
+  TcpNetConnectOpts,
+} from "node:net";
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { publicAddress } from "../shared/public-address.ts";
-import { placeUrl, REFUSED_TOLD } from "./wire.ts";
+import { family, publicAddress } from "../shared/public-address.ts";
+import { Names } from "./names.ts";
+import type { Address } from "./names.ts";
+import { bareName, placeUrl, REFUSED_TOLD } from "./wire.ts";
 import type { Refused, RefusedFor } from "./wire.ts";
-
-interface Address {
-  address: string;
-  family: number;
-}
 
 export interface WayOutOptions {
   // Whether the server lets the code go there. Rejects when it doesn't say.
   ask: (host: string, port: number) => Promise<RefusedFor | "yes">;
   // A call of the code's, once there is one.
   call: (signal: AbortSignal) => Promise<Socket>;
-  // The server's own name, which the code is kept from.
-  server: string;
-  // For tests: the lookup, which addresses count as public, and the most bytes.
+  // What the code is kept from besides what isn't of the internet: the server's
+  // addresses, and those that whoever runs the link named.
+  kept: () => Promise<BlockList>;
+  // For tests: who connects and for how long it tries, the lookup, which
+  // addresses count as public, and the most bytes.
+  connectMs?: number;
+  dial?: (o: TcpNetConnectOpts) => Socket;
   isPublic?: (ip: string) => boolean;
   lookup?: (host: string) => Promise<Address[]>;
   most?: number;
@@ -49,11 +54,13 @@ const MOST_CALLS = 32;
 // fast as it can, and with every box doing so the link still has to get through
 // (WIRE.requests).
 const MOST_ASKED = 2;
+// Each question takes one of those places for at least this long.
+const PACE_MS = 100;
 const AGAIN_MS = 500;
 const CONNECT_MS = 10_000;
 // Both ways together, for as long as the environment lasts.
 const MOST_BYTES = 1024 * 1024 * 1024;
-const COUNT_MS = 500;
+const COUNT_MS = 100;
 const HEAD_BYTES = 32_768;
 
 // Between the code and here, never for the site.
@@ -64,9 +71,6 @@ const passed = (headers: IncomingHttpHeaders): IncomingHttpHeaders =>
   Object.fromEntries(
     Object.entries(headers).filter(([name]) => !HOP.test(name))
   );
-
-const allOf = async (host: string): Promise<Address[]> =>
-  await lookUp(host, { all: true });
 
 // Answers with what was checked, whatever it is asked.
 const only =
@@ -80,19 +84,20 @@ const only =
     }
   };
 
-const bare = (url: URL): string => url.hostname.replaceAll(/^\[|\]$/gu, "");
-
 // refused: told to whoever wrote the script. failed: as any site may.
 type Way = { to: Address[]; url: URL } | "failed" | "refused";
 
 const STATUS = { failed: 502, refused: 403 } as const;
 
 export class WayOut {
+  private readonly names = new Names();
   private readonly o: WayOutOptions;
   private readonly over = new AbortController();
   private readonly server = createServer({ maxHeaderSize: HEAD_BYTES });
   // Of the code's, and of the sites'.
   private readonly calls = new Set<Socket>();
+  // The calls with a request that wasn't answered yet.
+  private readonly answering = new WeakSet<Duplex>();
   private readonly sites = new Set<Socket>();
   private waiting = 0;
   private asking = 0;
@@ -103,11 +108,24 @@ export class WayOut {
 
   constructor(o: WayOutOptions) {
     this.o = o;
+    // Nothing may be thrown from here: it would end the link, and with it the
+    // environments of everyone else.
     this.server.on("connect", (req, call, head) => {
-      void this.tunnel(req, call, head);
+      if (this.takes(call)) {
+        this.tunnel(req, call, head).catch(() => {
+          call.destroy();
+        });
+      }
     });
     this.server.on("request", (req, res) => {
-      void this.forward(req, res);
+      if (this.takes(req.socket)) {
+        res.once("close", () => {
+          this.answering.delete(req.socket);
+        });
+        this.forward(req, res).catch(() => {
+          res.destroy();
+        });
+      }
     });
     // It never listens: the calls are handed to it.
     this.server.on("clientError", (_error, call) => {
@@ -131,6 +149,7 @@ export class WayOut {
   end(): void {
     this.over.abort();
     clearInterval(this.counting);
+    this.names.end();
     this.cut();
   }
 
@@ -187,6 +206,18 @@ export class WayOut {
     }
   }
 
+  // A call has one request at a time. Node hands over every one it finds in
+  // what came, so a call that doesn't wait for its answers would be a way around
+  // how many calls there may be.
+  private takes(call: Duplex): boolean {
+    if (this.answering.has(call)) {
+      call.destroy();
+      return false;
+    }
+    this.answering.add(call);
+    return true;
+  }
+
   // ---------- where it leads ----------
 
   private keptFrom(url: URL, why: RefusedFor): "refused" {
@@ -196,7 +227,14 @@ export class WayOut {
     return "refused";
   }
 
-  private async ask(host: string, port: number): Promise<RefusedFor | "yes"> {
+  private async ask(
+    host: string,
+    port: number,
+    call: Duplex
+  ): Promise<RefusedFor | "yes"> {
+    if (this.turns.length >= MOST_CALLS) {
+      throw new Error("Too many wait to ask");
+    }
     if (this.asking >= MOST_ASKED) {
       // oxlint-disable-next-line promise/avoid-new -- given by the one before
       await new Promise<void>((resolve) => {
@@ -205,20 +243,34 @@ export class WayOut {
     } else {
       this.asking += 1;
     }
+    const from = Date.now();
     try {
-      this.over.signal.throwIfAborted();
+      // Whoever called may have gone while it waited.
+      if (this.over.signal.aborted || call.destroyed) {
+        throw new Error("Nobody waits for it");
+      }
       return await this.o.ask(host, port);
     } finally {
-      const turn = this.turns.shift();
-      if (turn === undefined) {
-        this.asking -= 1;
-      } else {
-        turn();
-      }
+      const next = setTimeout(
+        () => {
+          this.pass();
+        },
+        Math.max(0, PACE_MS - (Date.now() - from))
+      );
+      next.unref();
     }
   }
 
-  private async way(host: string, port: number): Promise<Way> {
+  private pass(): void {
+    const turn = this.turns.shift();
+    if (turn === undefined) {
+      this.asking -= 1;
+    } else {
+      turn();
+    }
+  }
+
+  private async way(host: string, port: number, call: Duplex): Promise<Way> {
     const url = placeUrl(host, port);
     if (url === undefined) {
       return "failed";
@@ -227,29 +279,27 @@ export class WayOut {
       return this.keptFrom(url, "much");
     }
     try {
-      const said = await this.ask(host, port);
+      const said = await this.ask(host, port, call);
       if (said !== "yes") {
         return this.keptFrom(url, said);
       }
-      const lookup = this.o.lookup ?? allOf;
+      const lookup = this.o.lookup ?? this.names.find;
       const isPublic = this.o.isPublic ?? publicAddress;
-      const name = bare(url);
-      const [to, own] = await Promise.all([
+      const name = bareName(url);
+      const [to, kept] = await Promise.all([
         isIP(name) === 0
           ? lookup(name)
           : [{ address: name, family: isIP(name) }],
-        // The server's own machine may have more behind that address than what
-        // it shows to the internet.
-        lookup(this.o.server),
+        this.o.kept(),
       ]);
       const inside = to.some(
         ({ address }) =>
-          !isPublic(address) || own.some((mine) => mine.address === address)
+          !isPublic(address) || kept.check(address, family(address))
       );
       if (inside) {
         return this.keptFrom(url, "inside");
       }
-      return to.length === 0 || this.over.signal.aborted
+      return to.length === 0 || this.over.signal.aborted || call.destroyed
         ? "failed"
         : { to, url };
     } catch {
@@ -257,12 +307,27 @@ export class WayOut {
     }
   }
 
-  private site(one: Socket): void {
-    this.sites.add(one);
-    one.once("close", () => {
-      this.sites.delete(one);
-      this.gone += one.bytesRead + one.bytesWritten;
+  // To an address that was checked, and only for so long until it is there.
+  private dial(to: Address[], host: string, port: number): Socket {
+    const site = (this.o.dial ?? connect)({
+      allowHalfOpen: true,
+      host,
+      lookup: only(to),
+      port,
     });
+    this.sites.add(site);
+    const late = setTimeout(() => {
+      site.destroy();
+    }, this.o.connectMs ?? CONNECT_MS);
+    site.once("connect", () => {
+      clearTimeout(late);
+    });
+    site.once("close", () => {
+      clearTimeout(late);
+      this.sites.delete(site);
+      this.gone += site.bytesRead + site.bytesWritten;
+    });
+    return site;
   }
 
   // https, and whatever else the code says over a line of its own.
@@ -276,24 +341,15 @@ export class WayOut {
     });
     const { host = "", port = "" } =
       /^(?<host>.+):(?<port>\d{1,5})$/u.exec(req.url ?? "")?.groups ?? {};
-    const way = await this.way(host, Number(port));
+    const way = await this.way(host, Number(port), call);
     if (typeof way === "string") {
       call.end(`HTTP/1.1 ${STATUS[way]} PopOS\r\nconnection: close\r\n\r\n`);
       return;
     }
-    const site = connect({
-      allowHalfOpen: true,
-      host: bare(way.url),
-      lookup: only(way.to),
-      port: Number(port),
-    });
-    this.site(site);
+    const site = this.dial(way.to, bareName(way.url), Number(port));
     site.on("error", () => {
       site.destroy();
     });
-    const late = setTimeout(() => {
-      site.destroy();
-    }, CONNECT_MS);
     // Whoever called may give up before there is an answer.
     const left = (): void => {
       site.destroy();
@@ -309,8 +365,6 @@ export class WayOut {
     } catch {
       call.end(`HTTP/1.1 ${STATUS.failed} PopOS\r\nconnection: close\r\n\r\n`);
       return;
-    } finally {
-      clearTimeout(late);
     }
     call.write("HTTP/1.1 200 OK\r\n\r\n");
     site.write(head);
@@ -335,53 +389,59 @@ export class WayOut {
       return;
     }
     const port = asked.port === "" ? 80 : Number(asked.port);
-    const way = await this.way(asked.hostname, port);
+    const way = await this.way(asked.hostname, port, req.socket);
     if (typeof way === "string") {
       res.writeHead(STATUS[way], { connection: "close" }).end();
       return;
     }
-    const up = httpRequest({
-      agent: false,
-      headers: passed(req.headers),
-      host: bare(asked),
-      lookup: only(way.to),
-      method: req.method,
-      path: `${asked.pathname}${asked.search}`,
-      port,
-      signal: this.over.signal,
-    });
-    up.once("socket", (site) => {
-      this.site(site);
-    });
-    const late = setTimeout(() => {
-      up.destroy();
-    }, CONNECT_MS);
-    up.once("socket", (site) => {
-      site.once("connect", () => {
-        clearTimeout(late);
-      });
-    });
-    up.once("close", () => {
-      clearTimeout(late);
-    });
-    res.once("close", () => {
-      up.destroy();
-    });
-    up.on("response", (answer) => {
-      res.writeHead(answer.statusCode ?? 502, passed(answer.headers));
-      pipeline(answer, res).catch(() => {
-        res.destroy();
-      });
-    });
-    // It may hang up after all of the request went, too.
-    up.on("error", () => {
+    try {
+      const answer = await this.answerOf(req, res, () =>
+        this.dial(way.to, bareName(asked), port)
+      );
+      const { headers, statusCode = 0 } = answer;
+      if (statusCode < 200 || statusCode > 599) {
+        throw new Error("Not an answer there is");
+      }
+      res.writeHead(statusCode, passed(headers));
+      await pipeline(answer, res);
+    } catch {
       if (res.headersSent) {
         res.destroy();
       } else {
         res.writeHead(STATUS.failed, { connection: "close" }).end();
       }
+    }
+  }
+
+  // What the site answers. It may do so before it has the whole request, hang
+  // up at any time, or say what nobody asked for.
+  private async answerOf(
+    req: IncomingMessage,
+    res: ServerResponse,
+    dial: () => Socket
+  ): Promise<IncomingMessage> {
+    const asked = new URL(req.url ?? "");
+    const up = httpRequest({
+      createConnection: dial,
+      headers: { ...passed(req.headers), host: asked.host },
+      host: bareName(asked),
+      method: req.method,
+      path: `${asked.pathname}${asked.search}`,
+      port: asked.port,
+      signal: this.over.signal,
     });
-    // Whoever called may give up halfway.
-    await pipeline(req, up).catch(() => up.destroy());
+    res.once("close", () => {
+      up.destroy();
+    });
+    // oxlint-disable-next-line promise/avoid-new -- one of several events
+    return await new Promise((resolve, reject) => {
+      up.on("error", reject);
+      up.on("response", resolve);
+      up.on("upgrade", (_answer, site) => {
+        site.destroy();
+        reject(new Error("Nobody asked for another protocol"));
+      });
+      pipeline(req, up).catch(reject);
+    });
   }
 }

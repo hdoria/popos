@@ -65,11 +65,15 @@ O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dal
 
 **O servidor decide em cada conexão**, na mesma transação que confere de novo a pessoa e o agente. Sem lista, só saem as portas 80 e 443. As outras são de outros programas, como banco e SSH, e só uma lista as nomeia.
 
-**O elo recusa a rede de dentro, qualquer que seja a lista.** Ele é quem procura o nome, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O endereço que o elo usa para o servidor também é recusado. Se for um nome interno, o endereço público do servidor fica como o de qualquer site: o código chega ao que a internet inteira já alcança.
+**O elo recusa a rede de dentro, qualquer que seja a lista.** Ele é quem procura o nome, e o servidor pode estar noutra máquina, com outra rede. O nome é procurado uma vez, todos os endereços que ele dá têm de ser da internet, e a conexão vai para um deles. Procurar de novo na hora de conectar deixaria um nome que muda de endereço levar para dentro. Um redirecionamento é outra conexão e passa por tudo outra vez. O servidor também é recusado, pelo nome que o elo usa e pelo que as pessoas abrem.
+
+**Os outros endereços públicos da própria máquina, o elo não conhece.** A conexão até eles sai da rede privada do Docker, e pode passar por um firewall ou por um serviço que confia na rede local, o que alguém da internet não conseguiria. Por isso quem instala pode dizer quais são (`POPOS_REFUSED_ADDRESSES`), e o elo os recusa.
+
+**O elo atende todas as caixas, então uma não pode derrubá-lo.** Ele lê o HTTP que o código e os sites escrevem no mesmo processo que tem a chave do executor. Cada conexão leva um pedido por vez, as perguntas ao servidor têm fila e ritmo, os nomes dos sites não ocupam as threads do programa, e nada do que um site responde lança erro para fora. Um processo à parte, sem a chave, conteria também o que não foi previsto. Fica para depois.
 
 **Uma pessoa aprova uma vez por resposta**, e a aprovação abre a internet toda até a resposta terminar. Aprovar site a site faria a pessoa aprovar sem ler, porque instalar um pacote passa por vários. Ligar por agente, sem perguntar, deixaria um arquivo mal-intencionado mandar para fora o que veio na mensagem sem ninguém ver. O pedido do agente e o cartão ainda não existem, e até lá nenhum ambiente recebe a saída.
 
-**O que a aprovação não cobre.** Com rede, o script pode mandar para qualquer site o que está na caixa, e o elo não lê o que vai por HTTPS. A lista diminui isso, mas um site da lista pode hospedar coisas de outros.
+**O que a aprovação não cobre.** Com rede, o script pode mandar para qualquer site o que está na caixa, e o elo não lê o que vai por HTTPS. Pela porta 443 passa qualquer protocolo, então alguém de fora pode manter um terminal aberto na caixa enquanto o script roda. A lista diminui isso, mas um site da lista pode hospedar coisas de outros.
 
 ## Dentro da caixa
 

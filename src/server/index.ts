@@ -460,7 +460,7 @@ function atRunnerDoor(req: IncomingMessage, res: ServerResponse, url: URL): bool
     }
     return runner
   }
-  const door = { runnerOf, runners }
+  const door = { runnerOf, runners, server: publicUrl }
   answerRunner(door, req, res, url).catch(unavailable(req, res))
   return true
 }

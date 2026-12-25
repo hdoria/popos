@@ -9,6 +9,7 @@ import type { Runners } from "../core/runners/runners.ts";
 import { BOX_LIMITS, isRecord } from "../runner/protocol.ts";
 import {
   isJobProblem,
+  bareName,
   isWireId,
   placeUrl,
   questionOf,
@@ -38,6 +39,8 @@ export interface RunnerDoor {
   runners: Runners;
   // How long a body may take, either way. Less, for a test.
   bodyMs?: number;
+  // The address people open the server at.
+  server?: string;
 }
 
 export const isRunnerPath = (path: string): boolean => PATHS.has(path);
@@ -164,7 +167,8 @@ async function took(
 // network, or that isn't this link's, has nowhere to go.
 async function reach(
   { line, link, ms, req, res }: Asking,
-  env: string
+  env: string,
+  server: string | undefined
 ): Promise<void> {
   const may = line.reachOf(link, env);
   if (may === undefined) {
@@ -184,7 +188,8 @@ async function reach(
   }
   const verdict = await may(url);
   res.writeHead(200, { ...HEADERS, "content-type": "application/json" });
-  res.end(JSON.stringify({ may: verdict }));
+  const own = server === undefined ? {} : { server: bareName(server) };
+  res.end(JSON.stringify({ may: verdict, ...own }));
 }
 
 // The caller answers with 503 if the key can't be looked up.
@@ -236,7 +241,7 @@ export async function answerRunner(
     return;
   }
   if (url.pathname === "/runner/reach") {
-    await reach(asking, url.searchParams.get("env") ?? "");
+    await reach(asking, url.searchParams.get("env") ?? "", door.server);
     return;
   }
   const id = url.searchParams.get("job") ?? "";

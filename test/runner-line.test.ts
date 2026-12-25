@@ -128,9 +128,10 @@ describe("a runner connected to a server", () => {
     return line;
   };
   const reaching = async (
-    reach: Reach
+    reach: Reach,
+    o?: Partial<ServeOptions>
   ): Promise<{ box: FakeBox; line: RunnerLine }> => {
-    start();
+    start(boxes, KEY, o);
     const line = await connected();
     const request = { ...open("one"), network: true } as const;
     await line.ask(request, "code", { ms: 5000, reach });
@@ -151,6 +152,7 @@ describe("a runner connected to a server", () => {
     gate = Promise.resolve();
     hungUp = 0;
     const door = {
+      server: "https://popos.example/team",
       bodyMs: 1000,
       runnerOf: async (key: string) => {
         looked += 1;
@@ -599,6 +601,30 @@ describe("a runner connected to a server", () => {
       expect(again.refused).toStrictEqual([]);
     });
 
+    it("keeps the code from the server, by either name, and from what was named", async () => {
+      const asked: string[] = [];
+      const { box, line } = await reaching(async () => "yes", {
+        lookup: async (host) => {
+          asked.push(host);
+          const own = host === "127.0.0.1" ? "93.184.216.34" : "93.184.216.35";
+          return await Promise.resolve([{ address: own, family: 4 }]);
+        },
+        refused: [["93.184.217.0", 24]],
+      });
+      const places = ["93.184.216.34", "93.184.216.35", "93.184.217.9"];
+      for (const place of places) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await expect(box.wants(`${place}:443`)).resolves.toBe("403");
+      }
+      const { refused } = await ask(line, run("one", "hello"));
+      expect(refused).toStrictEqual(
+        places.map((place) => ({ place, why: "inside" }))
+      );
+      expect(new Set(asked)).toStrictEqual(
+        new Set(["127.0.0.1", "popos.example"])
+      );
+    });
+
     it("has no way out left when it ends", async () => {
       const { box, line } = await reaching(async () => "yes");
       const code = await box.calls();
@@ -666,7 +692,10 @@ describe("a runner connected to a server", () => {
         hostname === "example.com" ? "yes" : "list"
       );
       const res = await post("runner/reach?env=one", place);
-      await expect(res.json()).resolves.toStrictEqual({ may: "yes" });
+      await expect(res.json()).resolves.toStrictEqual({
+        may: "yes",
+        server: "popos.example",
+      });
       const path = "runner/reach?env=one";
       await expect(statusOf("runner/reach?env=two", place)).resolves.toBe(404);
       await expect(statusOf("runner/reach", place)).resolves.toBe(404);
@@ -1035,6 +1064,7 @@ describe("what a link takes from a server", () => {
       { ...known, id: "b", kind: "other" },
       known,
       { env: "one", id: "c", kind: "code", op: "close" },
+      { env: "one", id: "d", kind: "code", op: "out" },
     ];
     expect(nextOf({ hold: ["one"], jobs })).toStrictEqual({
       hold: ["one"],

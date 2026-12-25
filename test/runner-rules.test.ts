@@ -240,9 +240,18 @@ describe("a place the code wants to go to", () => {
   });
 
   it("is open only when the server says yes", () => {
-    expect(verdictOf({ may: "yes" })).toBe("yes");
-    expect(verdictOf({ may: "list" })).toBe("list");
-    for (const v of [undefined, "yes", { may: true }, { may: "ok" }, {}]) {
+    expect(verdictOf({ may: "yes" })).toStrictEqual({ may: "yes" });
+    const said = { may: "list", server: "popos.example" };
+    expect(verdictOf({ ...said, more: 1 })).toStrictEqual(said);
+    for (const v of [
+      undefined,
+      "yes",
+      { may: true },
+      { may: "ok" },
+      {},
+      { may: "yes", server: 1 },
+      { may: "yes", server: "a b" },
+    ]) {
       expect(verdictOf(v)).toBeUndefined();
     }
   });

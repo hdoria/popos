@@ -109,21 +109,33 @@ For each connection:
 | --- | --- |
 | A site on the internet, on port 80 or 443 | It goes, unless the installation has a list and the site isn't in it |
 | Another port | Refused, unless the list names it with the port |
-| A private address, this machine, another container, the database, Tailscale, the cloud's metadata | Refused, whatever the list says, by address or by a name that leads there |
-| The address the link has for the PopOS server | Refused. When that is an internal name, the server's public address is like any other site's |
+| A private address, another container, the database, Tailscale, the cloud's metadata | Refused, whatever the list says, by address or by a name that leads there |
+| The PopOS server, by the name the link calls and by the one people open | Refused, whatever the list says |
+| Another public address of the runner's machine or of your network | It goes as to any site, unless you [name it](#the-machines-own-public-addresses) |
 | A redirect | It is a new connection, so it is checked as one |
 
 The programs in the box find the way out in their usual variables (`HTTPS_PROXY` and the like). curl, pip, npm, Python and Node read them. A program that doesn't has no network. Only TCP goes out: no UDP, and no ping.
 
 | Limit of an environment | Value |
 | --- | --- |
-| Sent and received, together | 1 GB. Past it, everything open is cut and nothing else goes |
-| Connections at once | 32, with the ones that wait |
+| Sent and received, together | About 1 GB, counted ten times a second. Past it, everything open is cut and nothing else goes |
+| Connections at once | 32, with the ones that wait. Each carries one request at a time |
+| New connections | About 20 a second, 2 questions to the server at once |
 | Time to connect | 10 seconds |
 
-- **What isn't checked.** The link knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those.
+- **What isn't checked.** The link knows the site's name and nothing of what goes over `https`. A site that serves others from the same address can take the code to one of those. Over port 443 any protocol passes, not only the web's, so someone outside can keep a live terminal in the box while a script runs.
 - **When the list changes.** A connection already open goes on until the script ends or the environment does. The next one follows the new list.
 - **What stays.** Neither the link nor the server writes where the code went. The [team history](postgres-destinations.md#when-something-is-refused) has only what the installation's list refused: the site and never the path, each place once, and up to 10 for each environment.
+
+### The machine's own public addresses
+
+The link can't see which public addresses are the machine's. A connection to one of them comes from Docker's private network, so it may get past a firewall, or a rule of a service that trusts the local network, that would stop someone on the internet. Name those addresses, and any other public one of yours that trusts this machine, in the environment of `docker compose`:
+
+```sh
+POPOS_REFUSED_ADDRESSES=203.0.113.7, 2001:db8::/32
+```
+
+It takes addresses and ranges, never names. The link doesn't start with one it can't read.
 
 ## In an answer
 
@@ -205,6 +217,7 @@ RUNNER_PROOF=1 npx vitest run test/runner-docker.test.ts
 | `src/runner/boxes.ts` | The link's side: `open`, `run`, `put`, `get`, `out`, `close` |
 | `src/runner/serve.ts` | The link's side with the server |
 | `src/runner/way-out.ts` | Where the code of an environment with a network may go, and the line to it |
+| `src/runner/names.ts`, `kept.ts` | The names it looks up for that, and the addresses it refuses besides the private ones |
 | `src/runner/protocol.ts`, `wire.ts` | What the link says to a box and to the server, and the limits |
 | `src/runner/probe.ts`, `closed.ts` | What a box reaches, and whether that is acceptable |
 

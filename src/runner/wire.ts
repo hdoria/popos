@@ -184,6 +184,10 @@ export const refusedOf = (v: unknown): Refused[] =>
     ? v.slice(0, REFUSED_TOLD).flatMap((one) => refusedOne(one) ?? [])
     : [];
 
+// The name in an address, an IPv6 one without its brackets.
+export const bareName = (url: URL | string): string =>
+  new URL(url).hostname.replaceAll(/^\[|\]$/gu, "");
+
 // The address of a place, as both sides write it: https, but for port 80.
 // Undefined: not one.
 export function placeUrl(host: string, port: number): URL | undefined {
@@ -192,8 +196,27 @@ export function placeUrl(host: string, port: number): URL | undefined {
   return url?.href === `${url?.origin}/` ? url : undefined;
 }
 
-// What a server says of a place. Undefined: not an answer.
-export const verdictOf = (v: unknown): RefusedFor | "yes" | undefined =>
-  isRecord(v)
-    ? (["yes", ...REFUSED_FOR] as const).find((said) => said === v.may)
+// What a server says of a place. server: what people call it, whose address the
+// code is kept from too.
+export interface Verdict {
+  may: RefusedFor | "yes";
+  server?: string;
+}
+
+// Undefined: not an answer.
+export function verdictOf(v: unknown): Verdict | undefined {
+  const may =
+    isRecord(v) &&
+    (["yes", ...REFUSED_FOR] as const).find((said) => said === v.may);
+  if (!isRecord(v) || typeof may !== "string") {
+    return undefined;
+  }
+  const { server } = v;
+  if (server === undefined) {
+    return { may };
+  }
+  // Not a no: a server that names itself badly would leave a hole.
+  return typeof server === "string" && PLACE.test(server)
+    ? { may, server }
     : undefined;
+}
