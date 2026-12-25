@@ -687,6 +687,7 @@ export class Browser {
     const before = await focused(tab);
     this.#follow(before);
     if (input.kind === "text") {
+      this.#knowable();
       let after: Focused | undefined;
       try {
         await write(tab, input.text);
@@ -709,7 +710,16 @@ export class Browser {
     }
   }
 
+  // The page failed so often on what they typed that it could no longer be kept
+  // from the agent. A click, an enter or a tab begins it anew.
+  #knowable(): void {
+    if (this.#secrets.full) {
+      throw new RefusalError("stuck");
+    }
+  }
+
   async #key(tab: Tab, key: string, before: Focused): Promise<void> {
+    this.#knowable();
     let after: Focused | undefined;
     try {
       await press(tab, key);

@@ -64,7 +64,7 @@ A pessoa digita direto na página. O que ela digita não vai para registro nem b
 Esconder só o campo de senha não basta. No protótipo, ela apareceu para o agente depois de “mostrar senha” e no título da página. Por isso são três proteções:
 
 1. A página é aberta de novo ao devolver.
-2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com outras maiúsculas, espaços e acentos ou com as letras escritas como num endereço (`%21`). Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha.
+2. O que foi digitado num campo de senha fica só na memória do navegador e é trocado por `••••` em tudo o que o agente lê: texto, título, endereços, campos e os sites citados, também com outras maiúsculas, espaços e acentos ou com as letras escritas como num endereço (`%21`). Quando não dá para saber o que é o campo, como num login dentro de um quadro de outro site, conta como senha. Se o Chrome falha e não diz se uma tecla entrou, as duas possibilidades são escondidas. Depois de seis falhas assim, o navegador recusa o que é digitado até a pessoa clicar em outro lugar ou devolver.
 3. O agente recebe texto, nunca a imagem.
 
 ## A imagem ao vivo

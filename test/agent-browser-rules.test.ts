@@ -815,6 +815,63 @@ describe("what a person types while the page moves on", () => {
     30_000
   );
 
+  it("is hidden however many times it failed: it stops there", async () => {
+    const { asked, from, say, to } = chromeThat(({ method, params }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      }
+      if (method === "Input.insertText" && text(params.text) === "X") {
+        return { error: {} };
+      }
+      const page = {
+        [FOCUSED]: password,
+        [LOOK]: { title: "hunt, huntXX, huntXXXXXX" },
+      };
+      const results: Record<string, Record<string, unknown>> = {
+        "Runtime.evaluate": {
+          result: { value: page[text(params.expression)] ?? "complete" },
+        },
+        "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+      };
+      return { result: results[method] ?? {} };
+    });
+    const browser = await Browser.open(to, from, {
+      sites: ["shop.com"],
+      turn: 0,
+    });
+    await browser.take(1);
+    const typing = async (words: string): Promise<void> => {
+      await browser.input(1, [{ kind: "text", text: words }]);
+    };
+    await typing("hunt");
+    for (let times = 0; times < 6; times += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(typing("X")).rejects.toMatchObject({ code: "failed" });
+    }
+    const before = asked.length;
+    for (const input of [
+      { kind: "text", text: "er" },
+      { key: "backspace", kind: "key" },
+      { key: "space", kind: "key" },
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expect(browser.input(1, [input])).rejects.toMatchObject({
+        code: "stuck",
+      });
+    }
+    expect(
+      asked.slice(before).filter(({ method }) => method.startsWith("Input."))
+    ).toStrictEqual([]);
+    // Somewhere else they type again.
+    await browser.input(1, [{ kind: "click", x: 0.5, y: 0.5 }]);
+    await expect(typing("other")).resolves.toBeUndefined();
+    const view = await browser.handBack(2);
+    expect(view.title).toBe("••••, ••••, ••••");
+  }, 30_000);
+
   it("is hidden when it went into a password field after all", async () => {
     const title = await typedInto(
       [plain, plain, password],

@@ -226,8 +226,8 @@ interface Typing {
 }
 
 const NOTHING: Typing = { run: "", whole: "" };
-// They double each time. Someone who goes on typing in a page that fails this
-// often has what came after taken as if it got there.
+// They double each time. From here on nothing more is to be typed until `done`,
+// or one of them would have to be left out: see `full`.
 const MOST_WAYS = 64;
 
 export class TypedSecrets {
@@ -239,6 +239,11 @@ export class TypedSecrets {
   // something of it got there: each is hidden.
   #ways: Typing[] = [NOTHING];
   #shown = "";
+
+  // Nobody could say any more what was typed.
+  get full(): boolean {
+    return this.#ways.length >= MOST_WAYS;
+  }
 
   // unsure: it may not have got there.
   typed(words: string, unsure = false): void {
@@ -289,8 +294,7 @@ export class TypedSecrets {
       run: change(run),
       whole: change(whole),
     }));
-    const both = unsure && this.#ways.length < MOST_WAYS;
-    this.#ways = both ? [...this.#ways, ...changed] : changed;
+    this.#ways = unsure ? [...this.#ways, ...changed] : changed;
   }
 
   #keep(secret: string): void {
