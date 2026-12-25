@@ -19,7 +19,11 @@ import { freePort } from "./postgres-proof";
 
 const IMAGE = "livekit/livekit-server:v1.14.1";
 const KEY = "proof";
-const LOG = 12_000;
+const LOG = 40_000;
+// Of a line: some carry a whole offer, and what tells comes first.
+const LINE = 700;
+// What is asked over and over of every room, and was answered.
+const ASKED = /RoomService\.(?:ListRooms|ListParticipants).*"status": "200"/u;
 const SPOKEN: SpawnOptions = { stdio: ["ignore", "pipe", "pipe"] };
 
 const installed = (): boolean => {
@@ -53,6 +57,7 @@ export class LiveKit {
   private running: ChildProcess | undefined;
   // The end of what it wrote, for a proof that fails to show.
   log = "";
+  private unfinished = "";
 
   private constructor(port: number, tcp: number, udp: number) {
     this.port = port;
@@ -71,8 +76,8 @@ export class LiveKit {
         port,
         room: { auto_create: false },
         // The browser is told to reach it at 127.0.0.1, where it doesn't listen by
-        // itself: a call would work only once LiveKit reached the browser, over
-        // whatever networks the machine has then, Docker's among them.
+        // itself: a call would work only once LiveKit reached the browser. What
+        // the browser offers is settled in call-media.ts.
         rtc: {
           enable_loopback_candidate: true,
           ips: { includes: ["127.0.0.1/32"] },
@@ -108,22 +113,37 @@ export class LiveKit {
         );
     for (const out of [one.running.stdout, one.running.stderr]) {
       out?.setEncoding("utf-8").on("data", (text: string) => {
-        one.log = (one.log + text).slice(-LOG);
+        one.wrote(text);
       });
     }
-    await waitFor(
-      "LiveKit's start",
-      async () => {
-        try {
-          const res = await fetch(one.url);
-          return res.ok;
-        } catch {
-          return false;
-        }
-      },
-      120_000
-    );
+    try {
+      await waitFor(
+        "LiveKit's start",
+        async () => {
+          try {
+            const res = await fetch(one.url);
+            return res.ok;
+          } catch {
+            return false;
+          }
+        },
+        120_000
+      );
+    } catch (error) {
+      throw new Error(`LiveKit didn't start: ${one.log}${one.unfinished}`, {
+        cause: error,
+      });
+    }
     return one;
+  }
+
+  private wrote(text: string): void {
+    const lines = (this.unfinished + text).split("\n");
+    this.unfinished = lines.pop() ?? "";
+    const kept = lines
+      .filter((line) => !ASKED.test(line))
+      .map((line) => `${line.slice(0, LINE)}\n`);
+    this.log = (this.log + kept.join("")).slice(-LOG);
   }
 
   // Told once, it waits for everyone in a call to leave: twice, it goes.
