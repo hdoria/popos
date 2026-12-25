@@ -24,7 +24,7 @@ export interface Sender {
   // How its connection ended: "" by itself, or with an error's code.
   ended: () => Promise<string>;
   // Sends without a pause until it is cut. How much went out.
-  flood: () => Promise<number>;
+  flood: (piece?: Buffer) => Promise<number>;
 }
 
 // A form with nothing in it, that long: read as JSON and as a page's alike.
@@ -32,10 +32,11 @@ export const nothing = (length: number): string => "{}".padEnd(length);
 
 const PIECE = Buffer.alloc(64 * 1024);
 
-// Says it will send `length` bytes, and sends none yet.
+// Says it will send `length` bytes, or in chunks and not how many, and sends
+// none yet.
 export async function sender(
   port: number,
-  length: number,
+  length: number | "chunked",
   path = "/rpc",
   headers: Readonly<Record<string, string>> = {}
 ): Promise<Sender> {
@@ -52,8 +53,12 @@ export async function sender(
   const more = Object.entries(headers).map(
     ([name, value]) => `${name}: ${value}\r\n`
   );
+  const how =
+    length === "chunked"
+      ? "transfer-encoding: chunked"
+      : `content-length: ${length}`;
   socket.write(
-    `POST ${path} HTTP/1.1\r\nhost: x\r\n${more.join("")}content-length: ${length}\r\n\r\n`
+    `POST ${path} HTTP/1.1\r\nhost: x\r\n${more.join("")}${how}\r\n\r\n`
   );
   const ended = async (): Promise<string> => {
     await until(() => socket.closed);
@@ -63,11 +68,11 @@ export async function sender(
     await until(() => heard.includes("\r\n\r\n"));
     return heard;
   };
-  const flood = async (): Promise<number> => {
+  const flood = async (piece: Buffer = PIECE): Promise<number> => {
     let sent = 0;
     const send = (): void => {
-      while (!socket.destroyed && socket.write(PIECE)) {
-        sent += PIECE.length;
+      while (!socket.destroyed && socket.write(piece)) {
+        sent += piece.length;
       }
     };
     socket.on("drain", send);

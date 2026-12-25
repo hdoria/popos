@@ -3,12 +3,15 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import pg from 'pg'
+import pg, { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { hashSecret } from '../src/core/people-rules'
 import { loadMigrations } from '../src/core/postgres/migrations'
+import { PostgresComputers } from '../src/core/postgres/computers'
 import { PostgresPeople } from '../src/core/postgres/people'
+import { Runners } from '../src/core/runners/runners'
 import { signOut } from '../src/main/sign-out'
+import { WIRE } from '../src/runner/wire'
 import type { Person } from '../src/shared/types'
 import {
   cleanProof,
@@ -76,10 +79,16 @@ async function serve(dir: string, settings: Record<string, string>, args: string
   child.stdout!.on('data', (d: Buffer) => (out += d.toString()))
   child.stderr!.on('data', (d: Buffer) => (out += d.toString()))
   const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
+  // Once nobody writes to its output any more. On Linux npx goes first, and the server holds the database until it goes too.
+  const gone = new Promise<void>((resolve) => {
+    child.once('close', () => {
+      resolve()
+    })
+  })
   const stop = async (): Promise<void> => {
     if (child.exitCode !== null || child.signalCode !== null) return
     process.kill(-child.pid!, 'SIGTERM')
-    await exited
+    await gone
   }
   return { port, output: () => out, exited, stop }
 }
@@ -637,6 +646,49 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     // More than that is what the system itself holds of a connection.
     const { flood } = await sending(1024 * 1024 * 1024)
     await expect(flood()).resolves.toBeLessThan(32 * 1024 * 1024)
+    await server.stop()
+  }, 300_000)
+
+  // How little, and for how long, is in test/early-answer.test.ts, without a database.
+  it('reads little more of what it answered already, and hears out whoever showed a key', async () => {
+    const dir = dataDir(alpha.secrets.serverKey)
+    const server = await listening(dir, settingsOf(alpha))
+    const MB = 1024 * 1024
+    const nobody = await sender(server.port, 64 * MB, '/session')
+    await expect(nobody.answered()).resolves.toMatch(/^HTTP\/1\.1 401 /u)
+    // More than that is what the system itself holds of a connection.
+    await expect(nobody.flood()).resolves.toBeLessThan(32 * MB)
+
+    const pair = await run(dir, settingsOf(alpha), ['pair'])
+    const code = /\?code=(?<code>[\w-]+)/u.exec(pair.out)?.groups?.code
+    const paired = await fetch(at(server, '/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name: 'Sending browser', platform: 'web' }) })
+    const [mine = ''] = KEY.exec(await paired.text()) ?? []
+    const { person } = await session(server, mine)
+    const admin = new Pool({ connectionString: url(alpha, 'admin') })
+    const computers = new PostgresComputers(admin, { runners: new Runners(), server: at(server, '/') })
+    const { key } = await computers.add(person?.id ?? '', 'Sending computer')
+    await admin.end()
+
+    // More than a computer may say when it asks, and still sending: refused, and the server goes on.
+    const long = await sender(server.port, MB, '/runner/next', { authorization: `Bearer ${key}`, [WIRE.who]: 'mine' })
+    long.socket.write(nothing(100_000))
+    await expect(long.answered()).resolves.toMatch(/^HTTP\/1\.1 400 /u)
+
+    // A page whose line is gone, and an agents' computer whose job is: each sends a file, hears so and goes on.
+    const page = await sender(server.port, MB, '/rpc?c=gone', withKey(mine))
+    await expect(page.answered()).resolves.toMatch(/^HTTP\/1\.1 410 /u)
+    const computer = await sender(server.port, MB, '/runner/answer?job=gone', { authorization: `Bearer ${key}`, [WIRE.who]: 'mine' })
+    await expect(computer.answered()).resolves.toMatch(/^HTTP\/1\.1 404 /u)
+    const goesOn = async ({ heard, socket }: Sender): Promise<void> => {
+      socket.write(Buffer.alloc(MB))
+      socket.write('GET /session HTTP/1.1\r\nhost: x\r\n\r\n')
+      await expect.poll(heard).toMatch(/HTTP\/1\.1 401 /u)
+    }
+    await Promise.all([goesOn(page), goesOn(computer)])
+    // Left open, they would hold it past this test, and the next one couldn't start.
+    for (const { socket } of [long, page, computer]) {
+      socket.destroy()
+    }
     await server.stop()
   }, 300_000)
 
