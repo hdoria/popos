@@ -32,7 +32,7 @@ A importação passa a acrescentar os agentes à seleção de quem importou, na 
 
 Vale também para quem é administrador e tem uma seleção suspensa. Ela volta a valer se a pessoa voltar a ser membro, e sem isso a troca de papel tiraria dela o que importou. Enquanto é administradora, nada muda, porque ela já vê todos os agentes.
 
-Um agente apagado em teste continua marcado como em teste e na seleção de quem o importou. As duas sobras são necessárias: a página recebe também os agentes apagados, para dar nome às conversas antigas. Sem a marca, o nome dele chegaria a quem nunca pôde vê-lo. Sem a concessão, quem o importou perderia a própria conversa com ele.
+Um agente apagado em teste continua marcado como em teste e na seleção de quem o importou. As duas sobras são necessárias: a página recebe também os agentes apagados, para dar nome às conversas antigas. Sem a marca, o nome dele chegaria a quem nunca pôde vê-lo. Sem a concessão, quem o importou perderia a própria conversa com ele, que hoje continua enquanto a pessoa gerencia agentes.
 
 Foi descartado apagar a concessão quando a pessoa perde `manage_agents`. A permissão pode sair por vários caminhos (papel retirado, papel editado, padrão dos membros), e cada um teria de lembrar disso. Ela também não voltaria com a permissão.
 
