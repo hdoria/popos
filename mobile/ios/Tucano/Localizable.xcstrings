@@ -66,6 +66,38 @@
         }
       }
     },
+    "A pessoa vai ver todos os agentes e canais abertos.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "They will see all agents and open channels."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pessoa vai ver todos os agentes e canais abertos."
+          }
+        }
+      }
+    },
+    "A resposta não chegou, e o convite pode ter sido criado.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The answer didn't come, and the invite may have been made."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A resposta não chegou, e o convite pode ter sido criado."
+          }
+        }
+      }
+    },
     "Cancelar convite": {
       "localizations": {
         "en": {
@@ -126,6 +158,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Com ele, a pessoa também pode entrar com um código enviado a esse e-mail."
+          }
+        }
+      }
+    },
+    "Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the open invites. If it's already here, close this and make another link in People."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas."
           }
         }
       }
@@ -386,6 +434,22 @@
         }
       }
     },
+    "Não está aqui, tentar de novo": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It isn't here, try again"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não está aqui, tentar de novo"
+          }
+        }
+      }
+    },
     "O convite também vai por e-mail para %@. Se não puder ser enviado, a lista de convites avisa.": {
       "localizations": {
         "en": {
@@ -478,6 +542,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "O que a pessoa vê"
+          }
+        }
+      }
+    },
+    "O que você pode fazer aqui mudou. Feche e abra o formulário de novo.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What you can do here changed. Close this form and open it again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que você pode fazer aqui mudou. Feche e abra o formulário de novo."
           }
         }
       }
@@ -622,6 +702,22 @@
     },
     "Versão anterior": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Previous version"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Versão anterior"}}}},
     "Versão atual": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Current version"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Versão atual"}}}},
+    "Você não pode convidar pessoas agora.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can't invite people right now."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você não pode convidar pessoas agora."
+          }
+        }
+      }
+    },
     "Você pode silenciar até 10 conversas por aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "You can mute up to 10 conversations per device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Você pode silenciar até 10 conversas por aparelho."}}}},
     "criado em %@": {
       "localizations": {

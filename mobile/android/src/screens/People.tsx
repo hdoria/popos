@@ -10,7 +10,7 @@ import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
 import { alpha, body, useTheme } from '../ui/Theme'
 import { LocalServersHolder } from './Home'
-import { InviteMaker, InvitesCard, useInviteRights } from './Invites'
+import { InviteMaker, InvitesCard, startsInvites, useInviteRights } from './Invites'
 import { NameSheet } from './Join'
 import { DropdownMenu, FormColumn, FormPicker, FormRow, FormSection, MenuChoice, Refreshable } from './TeamKit'
 import { YouDateTimeDialog } from './YouForms'
@@ -30,7 +30,7 @@ export function PeopleScreen() {
       title={t('Pessoas')}
       onBack={() => nav.back()}
       actions={
-        store.isAdmin ? (
+        startsInvites(store) ? (
           <Pressable
             onPress={() => setInviting(true)}
             accessibilityRole="button"
@@ -65,7 +65,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const [editingMe, setEditingMe] = useState(false)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
-  const rights = useInviteRights()
+  const { rights } = useInviteRights()
 
   const me = store.me
   const others = store.people.filter((p) => p.id !== store.you)
@@ -170,7 +170,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
               <Text style={[body(15), { color: T.text3 }]}>{t('Só você por enquanto.')}</Text>
             </View>
           ) : null}
-          {rights?.issues ?? store.isAdmin ? (
+          {store.serves('invitePerson') && (rights?.issues ?? startsInvites(store)) ? (
             <Pressable
               onPress={() => onInviting(true)}
               accessibilityRole="button"
@@ -182,7 +182,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
           ) : null}
         </View>
 
-        {rights?.reads === true ? <InvitesCard rights={rights} /> : null}
+        {rights?.reads === true && store.serves('openInvites') ? <InvitesCard rights={rights} /> : null}
 
         <View style={{ paddingTop: 18, gap: 8 }}>
           {store.isOwner ? (

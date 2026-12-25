@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
  */
 const EXCEPTIONS: Record<string, string[]> = {
   '#485 stop, retry and continue a reply': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
-  '#486 invites': ['createInvite'],
   '#487 agents': ['createFromDraft', 'engineModels', 'ensureTuca', 'saveAgent', 'setDelegation', 'settleDraft'],
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
@@ -37,7 +36,7 @@ const EXCEPTIONS: Record<string, string[]> = {
 
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
 const UNGATED: Record<string, string[]> = {
-  'on screen on purpose: #485 and #486 are changing these calls': ['confirmQuestion', 'continueRun', 'createInvite', 'retryRun', 'stopRun'],
+  'on screen on purpose: #485 is changing these calls': ['confirmQuestion', 'continueRun', 'retryRun', 'stopRun'],
   'in the agent editor, which opens with saveAgent': ['engineModels'],
   'in the connectors, which open with connectorCatalog, addCatalogConnector and addConnector': [
     'authorizeConnector', 'finishConnectorAuth', 'ownApp', 'ownAppGuide', 'reconnectConnector', 'removeConnector',
@@ -82,11 +81,14 @@ const PASSED_ON: Record<string, string[]> = {
   ],
 }
 
-type Inventory = { sameName: string[]; forkOnly: string[]; areas: Record<string, string[]> }
+/** Asked about and never called: answered only while the server can do something else, by what it says. */
+const SIGNS: Record<string, string> = { myEmail: 'the server sends email' }
+
+type Inventory = { sameName: string[]; forkOnly: string[]; forkOptional: Record<string, string[]>; areas: Record<string, string[]> }
 
 const mobile = join(__dirname, '../../../..')
 const inventory: Inventory = JSON.parse(readFileSync(join(mobile, '../test/fixtures/tucano-rpc.json'), 'utf8'))
-const answered = new Set([...inventory.sameName, ...inventory.forkOnly])
+const answered = new Set([...inventory.sameName, ...inventory.forkOnly, ...Object.values(inventory.forkOptional).flat()])
 const inherited = new Set(Object.values(inventory.areas).flat().filter((name) => !answered.has(name)))
 
 function sources(folder: string, extension: RegExp): string[] {
@@ -164,6 +166,33 @@ describe.each(Object.entries(apps))('the methods the %s app calls', (app, { call
   })
 
   it('are the ones its screens ask about', () => {
-    expect([...gates.keys()].filter((name) => !called.has(name))).toEqual([])
+    expect([...gates.keys()].filter((name) => !called.has(name))).toEqual(Object.keys(SIGNS))
+    expect(Object.keys(SIGNS).filter((name) => !answered.has(name))).toEqual([])
   })
+})
+
+const INVITING = ['invitePerson', 'myEmail', 'openInvites', 'renewInvite', 'revokeInvite', 'teams']
+
+// The screens have no tests, and the iPhone's Store none either: what they must not lose, by their source.
+describe.each([
+  ['iPhone', 'ios/Tucano/Invites.swift', 'ios/Core/Sources/TucanoCore', /\b(?:print|debugPrint|dump|NSLog|os_log|Logger)\s*\(/],
+  ['Android', 'android/src/screens/Invites.tsx', 'android/src/core', /\bconsole\s*\./],
+] as const)('inviting, in the %s app', (app, screen, core, log) => {
+  const extension = app === 'iPhone' ? 'swift' : 'ts'
+  const files = [screen, `${core}/Invites.${extension}`, `${core}/InviteDesk.${extension}`].map((path) => readFileSync(join(mobile, path), 'utf8'))
+
+  it('asks about each method it leads to', () => {
+    expect(INVITING.filter((name) => !apps[app].gates.has(name))).toEqual([])
+  })
+
+  it('writes to no log', () => {
+    expect(files.filter((text) => log.test(text))).toEqual([])
+  })
+})
+
+it('the iPhone reads the invites and the rights again when the server says so', () => {
+  const store = readFileSync(join(mobile, 'ios/Tucano/Store.swift'), 'utf8')
+  expect(store).toMatch(/case \.invites: invitesRevision \+= 1/)
+  expect(store).toMatch(/case \.people\(let list, let gone\):\s+people = list\s+peopleRevision \+= 1/)
+  expect(readFileSync(join(mobile, 'ios/Tucano/Invites.swift'), 'utf8')).toMatch(/Moment\(people: store\.peopleRevision, invites: store\.invitesRevision/)
 })

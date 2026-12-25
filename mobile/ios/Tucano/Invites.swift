@@ -6,96 +6,151 @@ import CoreImage.CIFilterBuiltins
 // Inviting someone, and the invites no one used yet, as the page does it
 // (src/renderer/src/components/PeopleRoles.tsx). The rules are in TucanoCore's Invites.swift.
 
-/// An invite just made, for the sheet that shows it. Its link lives only there.
-struct ReadyInvite: Identifiable {
-    let id = UUID()
-    let link: URL
-    let name: String
-    let email: String
-    let mail: InviteMail?
+extension Refusal: InviteFailure {}
+
+extension Store: InviteLine {
+    /// Whether someone may start an invite, before the server says their rights: a known administrator, never a guess.
+    var startsInvites: Bool { me?.isAdmin == true && serves("invitePerson") }
 }
 
-extension Store {
-    /// A new invite's code as a link, or the server's no (Refusal).
-    fileprivate func readyInvite(_ method: String, _ params: [String: JSON], name: String, email: String) async throws -> ReadyInvite {
-        let answer = try await request(method, params)
-        guard let made = try? answer?.decode(NewInvite.self), let link = inviteLink(origin: server.origin, code: made.code) else { throw Refusal(String(localized: "O servidor não devolveu o convite.")) }
-        return ReadyInvite(link: link, name: name, email: email, mail: made.mail)
-    }
+/// What this person may do about invites, as the server last said it.
+struct InviteAccess: Equatable {
+    var rights: InviteRights? // nil until it comes, or while their role changes
+    var lost = false // the last reading failed: what it said before stays
+    var tries = 0
 }
 
 extension View {
-    /// What this person may do about invites, as the server last said it; nil until it comes, or while their role changes.
-    func inviteRights(_ rights: Binding<InviteRights?>) -> some View { modifier(InviteRightsReader(rights: rights)) }
+    func inviteAccess(_ access: Binding<InviteAccess>) -> some View { modifier(InviteAccessReader(access: access)) }
+
+    /// Signed out, nothing of the invites stays on screen.
+    fileprivate func closedOut(_ store: Store, _ close: @escaping () -> Void) -> some View {
+        onChange(of: store.phase) { if $1 == .signedOut { close() } }
+    }
 }
 
-private struct InviteRightsReader: ViewModifier {
-    @Binding var rights: InviteRights?
+private struct InviteAccessReader: ViewModifier {
+    @Binding var access: InviteAccess
     @Environment(Store.self) private var store
     @State private var said: InviteRights?
 
-    private struct Moment: Equatable { let people: [Person]; let invites: Int }
+    /// A permission given by a role changes no one in the list: the news of the people counts, not the people.
+    private struct Moment: Equatable { let people: Int; let invites: Int; let tries: Int }
 
     func body(content: Content) -> some View {
         content
-            .task(id: Moment(people: store.people, invites: store.invitesRevision)) {
+            .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision, tries: access.tries)) {
                 show()
-                // Without an answer, what it said last.
-                guard let r = try? await store.request("myAccess", as: InviteRights.self), !Task.isCancelled else { return }
-                said = r
+                let r = try? await store.request("myAccess", as: InviteRights.self)
+                guard !Task.isCancelled else { return }
+                access.lost = r == nil
+                if let r { said = r }
                 show()
             }
     }
 
     private func show() {
-        guard let said, let me = store.me, said.role == me.role else { rights = nil; return }
-        rights = said.within(me.limited)
+        guard let said, let me = store.me, said.role == me.role else { access.rights = nil; return }
+        access.rights = said.within(me.limited)
     }
 }
 
 private func roleName(_ r: InviteRole) -> String { r == .admin ? String(localized: "Admin") : String(localized: "Membro") }
 
-/// Whom an invite is for, what they do and see; made, its link to send.
+private func title(_ i: OpenInvite) -> String {
+    (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
+}
+
+private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()) }
+
+/// The server's no in its words; anything else is an invite whose link never came.
+private func words(_ e: any Error) -> String { (e as? Refusal)?.why ?? String(localized: "O servidor não devolveu o convite.") }
+
+/// Whom an invite is for, what they do and see; made, its link to send. The form waits for a live
+/// snapshot and for the rights the server says: on a guess, an administrator's invite would go
+/// without what the person sees, and open everything.
 struct InviteMaker: View {
     @Environment(Store.self) private var store
-    // As it opened: a change of role meanwhile never turns a limited draft into an open invite, the server refuses it.
-    @State private var rights: InviteRights?
-    @State private var draft = InviteDraft()
-    @State private var emails = false
-    @State private var teams: [InviteTeam] = []
-    @State private var teamsLost = false
-    @State private var tries = 0
-    @State private var busy = false
-    @State private var ready: ReadyInvite?
+    @Environment(\.dismiss) private var dismiss
+    @State private var access = InviteAccess()
+    @State private var opened: InviteRights?
+
+    private var known: InviteRights? { store.loaded ? access.rights : nil }
 
     var body: some View {
         Group {
-            if let ready { InviteReady(ready: ready) } else { form(rights ?? InviteRights(role: "member")) }
+            if let opened { InviteForm(store: store, opened: opened, now: access.rights) } else { waiting }
         }
         .tint(Theme.accent)
         .presentationDetents([.large])
-        .onAppear { if rights == nil { rights = InviteRights(role: store.me?.role ?? "member") } }
-        // Only a server that sends email answers this: without it the address would go nowhere.
-        .task { emails = (try? await store.request("myEmail")) != nil }
+        .inviteAccess($access)
+        .onChange(of: known, initial: true) { if opened == nil, let known, known.issues { opened = known } }
+        .closedOut(store) { dismiss() }
+    }
+
+    private var waiting: some View {
+        NavigationStack {
+            Group {
+                if let known, !known.issues {
+                    Text("Você não pode convidar pessoas agora.").font(.system(size: 15)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                } else if access.lost {
+                    LoadFailed { access.tries += 1 }
+                } else {
+                    Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                }
+            }
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
+            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
+        }
+    }
+}
+
+private struct InviteForm: View {
+    let store: Store
+    let opened: InviteRights // as it opened: they say what the form asks
+    let now: InviteRights? // as they are: nothing goes on others
+    @State private var desk: InviteDesk
+    @State private var draft = InviteDraft()
+    @State private var teams: [InviteTeam] = []
+    @State private var teamsLost = false
+    @State private var tries = 0
+    @State private var ready: MadeInvite?
+
+    init(store: Store, opened: InviteRights, now: InviteRights?) {
+        self.store = store
+        self.opened = opened
+        self.now = now
+        _desk = State(initialValue: InviteDesk(store, origin: store.server.origin))
+    }
+
+    var body: some View {
+        Group {
+            if let ready { InviteReady(ready: ready) } else { form }
+        }
         .task(id: tries) {
+            guard store.serves("teams") else { return }
             teamsLost = false
             do {
                 teams = try await store.request("teams", as: [InviteTeam].self).filter(\.offered)
             } catch {
-                if !Task.isCancelled { teamsLost = (error as? Refusal)?.offline == true }
+                if !Task.isCancelled { teamsLost = true }
             }
         }
     }
 
-    private func form(_ rights: InviteRights) -> some View {
+    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations) }
+
+    private var form: some View {
         let member = draft.role == .member
-        let scoped = member && rights.scopes
-        let here = InviteChoices(agents: store.agents, conversations: store.conversations)
-        let stale = scoped && draft.stale(here)
+        let scoped = draft.asksAccess(opened)
+        let blocked = desk.blocked(draft, opened: opened, now: now, here: here)
         return NavigationStack {
             Form {
+                if desk.unsure { doubt }
+                if blocked == .rights { warning("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.") }
                 Section {
-                    ForEach(rights.roles, id: \.self) { r in
+                    ForEach(opened.roles, id: \.self) { r in
                         roleCard(r, detail: r == .admin ? String(localized: "Gerencia membros e papéis. Só o dono pode convidar administradores.") : String(localized: "Conversa e pede"))
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -106,13 +161,14 @@ struct InviteMaker: View {
                     field("Nome", \.name, limit: InviteLimits.name).textInputAutocapitalization(.words)
                     field("O que a pessoa faz", \.about, limit: InviteLimits.about)
                 } footer: { Text("A pessoa confirma o nome ao entrar.") }
-                if emails {
+                if store.serves("myEmail") {
                     Section {
                         field("E-mail (opcional)", \.email, limit: InviteLimits.email)
                             .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                     } footer: { Text("Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.") }
                 }
-                if scoped { access(here, stale: stale) }
+                if scoped { access(here, stale: blocked == .choices) }
+                if member && !scoped { Section { Text("A pessoa vai ver todos os agentes e canais abertos.").font(.footnote).foregroundStyle(Theme.text2) } }
                 if member && !teams.isEmpty {
                     Section {
                         ForEach(teams) { t in Toggle(isOn: picked(\.teams, t.id)) { Text(verbatim: t.name) } }
@@ -126,11 +182,28 @@ struct InviteMaker: View {
                 }
                 if member && teamsLost { Section { LoadFailed { tries += 1 } } }
             }
-            .disabled(busy)
+            .disabled(desk.sending)
             .scrollContentBackground(.hidden).background(Theme.bg)
             .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
-            .discardGuard(dirty: draft.dirty, busy: busy)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: busy, disabled: stale) { make(rights) } } }
+            .discardGuard(dirty: draft.dirty, busy: desk.sending)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: desk.sending, disabled: blocked != nil || desk.unsure) { make() } } }
+        }
+    }
+
+    private func warning(_ text: LocalizedStringKey) -> some View {
+        Section { Text(text).font(.footnote).foregroundStyle(Theme.danger) }
+    }
+
+    /// The answer never came: what is open now, to look at before another one goes.
+    private var doubt: some View {
+        Section {
+            Text("A resposta não chegou, e o convite pode ter sido criado.").font(.system(size: 15, weight: .semibold))
+            Text("Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.").font(.footnote).foregroundStyle(Theme.text2)
+            ForEach((desk.list ?? []).prefix(5)) { i in
+                Text([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 14))
+            }
+            if desk.list?.isEmpty == true { Text("Nenhum convite pendente.").font(.system(size: 14)).foregroundStyle(Theme.text3) }
+            if desk.lost { LoadFailed { Task { await desk.read() } } } else { Button("Não está aqui, tentar de novo") { desk.checked() } }
         }
     }
 
@@ -146,7 +219,7 @@ struct InviteMaker: View {
             }
         }
         if stale {
-            Section { Text("A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.").font(.footnote).foregroundStyle(Theme.danger) }
+            warning("A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.")
         }
         if !draft.seesAll {
             if !here.channels.isEmpty {
@@ -186,15 +259,13 @@ struct InviteMaker: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func make(_ rights: InviteRights) {
-        guard !busy else { return }
-        busy = true
+    private func make() {
         Task {
             do {
-                ready = try await store.readyInvite("invitePerson", draft.params(scopes: rights.scopes), name: draft.name.trimmed, email: draft.email.trimmed)
+                guard let made = try await desk.make(draft, opened: opened, now: now, here: here) else { return }
+                ready = made
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch { store.problem = error.localizedDescription }
-            busy = false
+            } catch { store.problem = words(error) }
         }
     }
 }
@@ -216,7 +287,7 @@ private struct LoadFailed: View {
 
 /// An invite ready to send: its link, good once, for a week, or a QR code for someone right there.
 private struct InviteReady: View {
-    let ready: ReadyInvite
+    let ready: MadeInvite
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
 
@@ -285,37 +356,38 @@ private struct InviteReady: View {
 
 /// The invites no one used yet: another link for one, or taking it back. Never their codes.
 struct InvitesCard: View {
+    let store: Store
     let rights: InviteRights
-    @Environment(Store.self) private var store
-    @State private var list: [OpenInvite]?
-    @State private var lost = false
-    @State private var tries = 0
-    // Held until the list catches up: another link gives the invite another id, and the old one would cancel nothing.
-    @State private var held = InviteHolds()
+    @State private var desk: InviteDesk
     @State private var canceling: OpenInvite?
-    @State private var ready: ReadyInvite?
+    @State private var ready: MadeInvite?
 
-    private struct Moment: Equatable { let invites: Int; let tries: Int }
+    init(store: Store, rights: InviteRights) {
+        self.store = store
+        self.rights = rights
+        _desk = State(initialValue: InviteDesk(store, origin: store.server.origin))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             GroupLabel(text: String(localized: "Convites")).padding(.top, 14)
             VStack(alignment: .leading, spacing: 14) {
-                if let list {
+                if let list = desk.list {
                     if list.isEmpty { Text("Nenhum convite pendente.").font(.system(size: 15)).foregroundStyle(Theme.text3) }
                     ForEach(list) { row($0) }
-                } else if !lost {
+                } else if !desk.lost {
                     Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
                 }
-                if lost { LoadFailed { tries += 1 } }
+                if desk.lost { LoadFailed { Task { await desk.read() } } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
         }
-        .task(id: Moment(invites: store.invitesRevision, tries: tries)) { await read() }
+        .task(id: store.invitesRevision) { await desk.read() }
+        .closedOut(store) { ready = nil; canceling = nil }
         .confirmationDialog(canceling.flatMap(named).map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
                             isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
-            Button("Cancelar convite", role: .destructive) { change(i) { try await store.request("revokeInvite", ["id": .string(i.id)]) } }
+            Button("Cancelar convite", role: .destructive) { change { try await desk.revoke(i) } }
             Button("Voltar", role: .cancel) {}
         } message: { _ in
             Text("O link para de funcionar. Dá pra convidar de novo quando quiser.")
@@ -337,21 +409,17 @@ struct InvitesCard: View {
             Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)
             if rights.handles(i) {
                 Group {
-                    if rights.renews(i) {
+                    if rights.renews(i), store.serves("renewInvite") {
                         Button("Gerar outro link") {
-                            change(i) { ready = try await store.readyInvite("renewInvite", ["id": .string(i.id)], name: (i.name ?? "").trimmed, email: i.email ?? "") }
+                            change { if let made = try await desk.renew(i) { ready = made } }
                         }
                         .buttonStyle(SoftButtonStyle())
                     }
-                    Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger))
+                    if store.serves("revokeInvite") { Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger)) }
                 }
-                .disabled(held.has(i.id)).opacity(held.has(i.id) ? 0.5 : 1)
+                .disabled(desk.holds(i.id)).opacity(desk.holds(i.id) ? 0.5 : 1)
             }
         }
-    }
-
-    private func title(_ i: OpenInvite) -> String {
-        (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
     }
 
     private func named(_ i: OpenInvite) -> String? {
@@ -378,31 +446,8 @@ struct InvitesCard: View {
 
     private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated)) }
 
-    private func read() async {
-        do {
-            let l = try await store.request("openInvites", as: [OpenInvite].self)
-            guard !Task.isCancelled else { return }
-            list = l
-            lost = false
-            held.settle(l)
-        } catch {
-            guard !Task.isCancelled else { return }
-            if (error as? Refusal)?.offline != true { list = nil }
-            lost = true
-        }
-    }
-
-    private func change(_ i: OpenInvite, _ work: @escaping () async throws -> Void) {
-        guard held.take(i.id) else { return }
-        Task {
-            do {
-                try await work()
-                tries += 1
-            } catch {
-                store.problem = error.localizedDescription
-                held.release(i.id)
-            }
-        }
+    private func change(_ work: @escaping () async throws -> Void) {
+        Task { do { try await work() } catch { store.problem = words(error) } }
     }
 }
 

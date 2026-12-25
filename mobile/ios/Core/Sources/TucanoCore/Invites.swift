@@ -104,21 +104,6 @@ public struct NewInvite: Decodable, Sendable, CustomStringConvertible, CustomDeb
     public var customMirror: Mirror { Mirror(self, children: ["mail": mail as Any]) }
 }
 
-/// The invites with something on its way (another link, or taking them back): each held on its own, so nothing is asked twice.
-public struct InviteHolds: Sendable {
-    private var ids: Set<String> = []
-
-    public init() {}
-
-    public func has(_ id: String) -> Bool { ids.contains(id) }
-    /// False when it is held already: whoever asked waits.
-    public mutating func take(_ id: String) -> Bool { ids.insert(id).inserted }
-    /// What was asked didn't go through.
-    public mutating func release(_ id: String) { ids.remove(id) }
-    /// The list was read again: one no longer there was taken back, or has another id now.
-    public mutating func settle(_ open: [OpenInvite]) { ids.formIntersection(open.map(\.id)) }
-}
-
 /// A team an invite can put someone in (src/shared/teams.ts TeamView).
 public struct InviteTeam: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
@@ -168,7 +153,7 @@ public struct InviteDraft: Equatable, Sendable {
     }
 
     public var dirty: Bool {
-        [name, about, email].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || !(agents + channels + teams).isEmpty
+        role != .member || seesAll || [name, about, email].contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } || !(agents + channels + teams).isEmpty
     }
 
     /// Something picked is no longer there to give: to look at again, never dropped in silence.
@@ -177,9 +162,11 @@ public struct InviteDraft: Equatable, Sendable {
         return agents.contains { id in !here.agents.contains { $0.id == id } } || channels.contains { id in !here.channels.contains { $0.id == id } }
     }
 
-    /// `scopes`: whoever invites may say what a member sees (InviteRights.scopes). Then it always goes:
-    /// without it, the invite would open everything.
-    public func params(scopes: Bool) -> [String: JSON] {
+    /// What the person sees is said: by whoever may, of a member.
+    public func asksAccess(_ rights: InviteRights) -> Bool { role == .member && rights.scopes }
+
+    /// What goes up. The access always does when it is asked: without it, the invite would open everything.
+    public func params(_ rights: InviteRights) -> [String: JSON] {
         var p: [String: JSON] = ["role": .string(role.rawValue)]
         for (key, text) in ["name": name, "about": about, "email": email] {
             let v = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -187,7 +174,7 @@ public struct InviteDraft: Equatable, Sendable {
         }
         guard role == .member else { return p }
         func ids(_ list: [String]) -> JSON { .array(list.map(JSON.string)) }
-        if scopes {
+        if asksAccess(rights) {
             p["access"] = .object(["mode": .string(seesAll ? "all" : "picked"), "sectors": .array([]), "agents": ids(seesAll ? [] : agents), "channels": ids(seesAll ? [] : channels)])
         }
         if !teams.isEmpty { p["teams"] = ids(teams) }

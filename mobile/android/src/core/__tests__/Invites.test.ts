@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { InviteDraft, InviteHolds, InviteRights, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../Invites'
+import { InviteDraft, InviteRights, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../Invites'
 import { Agent, Conversation, Person, type JSON } from '../Models'
 import { Pairing } from '../Pairing'
 import { Incoming } from '../Wire'
@@ -7,6 +7,9 @@ import { Incoming } from '../Wire'
 const code = 'AbCdEfGhIjKlMnOpQrStUv'
 const invite = (extra: Record<string, JSON> = {}) =>
   OpenInvite.decode({ id: 'h1', role: 'member', about: '', createdBy: 'p1', createdAt: 1, expiresAt: 2, expired: false, ...extra })
+
+const scoping = new InviteRights({ role: 'owner', permissions: ['invite_members'] })
+const open = new InviteRights({ role: 'member', permissions: ['invite_members'] })
 
 /** Inviting someone (src/server/postgres-people.ts), as the page does it (PeopleRoles.tsx). */
 describe('InvitesTests', () => {
@@ -44,8 +47,8 @@ describe('InvitesTests', () => {
 
   test("what goes up is only what was filled in, and a member's access always goes with whoever may set it", () => {
     const none = { mode: 'picked', sectors: [], agents: [], channels: [] }
-    expect(new InviteDraft().params(true)).toEqual({ role: 'member', access: none })
-    expect(new InviteDraft({ name: ' Júlia ', about: ' financeiro ', email: ' j@example.com ', seesAll: true, agents: ['a1'], teams: ['t1'] }).params(true)).toEqual({
+    expect(new InviteDraft().params(scoping)).toEqual({ role: 'member', access: none })
+    expect(new InviteDraft({ name: ' Júlia ', about: ' financeiro ', email: ' j@example.com ', seesAll: true, agents: ['a1'], teams: ['t1'] }).params(scoping)).toEqual({
       role: 'member',
       name: 'Júlia',
       about: 'financeiro',
@@ -53,12 +56,12 @@ describe('InvitesTests', () => {
       access: { mode: 'all', sectors: [], agents: [], channels: [] },
       teams: ['t1'],
     })
-    expect(new InviteDraft({ agents: ['a1'], channels: ['c1'] }).params(true).access).toEqual({ ...none, agents: ['a1'], channels: ['c1'] })
-    expect(new InviteDraft({ agents: ['a1'] }).params(false)).toEqual({ role: 'member' })
+    expect(new InviteDraft({ agents: ['a1'], channels: ['c1'] }).params(scoping).access).toEqual({ ...none, agents: ['a1'], channels: ['c1'] })
+    expect(new InviteDraft({ agents: ['a1'] }).params(open)).toEqual({ role: 'member' })
   })
 
   test("an administrator's invite carries no access and no team: they see everything", () => {
-    expect(new InviteDraft({ role: 'admin', agents: ['a1'], teams: ['t1'] }).params(true)).toEqual({ role: 'admin' })
+    expect(new InviteDraft({ role: 'admin', agents: ['a1'], teams: ['t1'] }).params(scoping)).toEqual({ role: 'admin' })
   })
 
   test('a choice that is gone holds the invite instead of being dropped', () => {
@@ -122,14 +125,18 @@ describe('InvitesTests', () => {
     expect(Person.decode({ id: 'p', role: 'member' }).limited).toBe(false)
   })
 
-  test('holds each invite on its own while something is done to it', () => {
-    const holds = new InviteHolds()
-    expect([holds.take('h1'), holds.take('h1'), holds.take('h2')]).toEqual([true, false, true])
-    holds.release('h2') // what was asked of h2 failed: h1 is still on its way
-    expect([holds.has('h1'), holds.has('h2')]).toEqual([true, false])
-    holds.settle([invite({ id: 'h1' })])
-    expect(holds.has('h1')).toBe(true) // a list from before the answer
-    holds.settle([invite({ id: 'h3' })])
-    expect(holds.has('h1')).toBe(false)
+  test('anything written or chosen is something to lose', () => {
+    expect(new InviteDraft().dirty).toBe(false)
+    expect(new InviteDraft({ name: '  ' }).dirty).toBe(false)
+    for (const f of [{ name: 'J' }, { about: 'x' }, { email: 'j' }, { agents: ['a1'] }, { channels: ['c1'] }, { teams: ['t1'] }, { seesAll: true }, { role: 'admin' as const }]) {
+      expect(new InviteDraft(f).dirty, JSON.stringify(f)).toBe(true)
+    }
+  })
+
+  test('the form asks what a member sees of whoever may say it, and of no one else', () => {
+    const [owner, admin, member] = ['owner', 'admin', 'member'].map((role) => new InviteRights({ role, permissions: ['invite_members'] }))
+    const asks = [owner, admin, member].map((r) => new InviteDraft().asksAccess(r))
+    expect(asks).toEqual([true, true, false])
+    expect(new InviteDraft({ role: 'admin' }).asksAccess(owner)).toBe(false)
   })
 })

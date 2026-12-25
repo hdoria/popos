@@ -172,7 +172,7 @@ struct PeopleScreen: View {
         .background(Theme.bg)
         .refreshable { await store.reload() }
         .navigationTitle("Pessoas")
-        .toolbar { if store.isAdmin { ToolbarItem(placement: .primaryAction) { Button("Convidar", systemImage: "person.badge.plus") { inviting = true } } } }
+        .toolbar { if store.startsInvites { ToolbarItem(placement: .primaryAction) { Button("Convidar", systemImage: "person.badge.plus") { inviting = true } } } }
     }
 }
 
@@ -187,7 +187,7 @@ struct PeopleContent: View {
     @State private var covering = false
     @State private var editingMe = false
     @State private var removing: Person?
-    @State private var rights: InviteRights?
+    @State private var access = InviteAccess()
 
     init(inviting: Binding<Bool> = .constant(false)) { _inviting = inviting }
 
@@ -267,7 +267,7 @@ struct PeopleContent: View {
                     Text("Só você por enquanto.").font(.system(size: 15)).foregroundStyle(Theme.text3)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-                if rights?.issues ?? store.isAdmin {
+                if store.serves("invitePerson"), access.rights?.issues ?? store.startsInvites {
                     Button { inviting = true } label: {
                         HStack(spacing: 12) {
                             IconTile(systemImage: "person.badge.plus", size: 40)
@@ -282,7 +282,7 @@ struct PeopleContent: View {
             }
             .card()
 
-            if let rights, rights.reads { InvitesCard(rights: rights) }
+            if let rights = access.rights, rights.reads, store.serves("openInvites") { InvitesCard(store: store, rights: rights) }
 
             VStack(alignment: .leading, spacing: 8) {
                 if store.isOwner {
@@ -322,7 +322,7 @@ struct PeopleContent: View {
         } message: {
             Text("O acesso acaba na hora, em todos os aparelhos dessa pessoa.")
         }
-        .inviteRights($rights)
+        .inviteAccess($access)
         .sheet(isPresented: $inviting) { InviteMaker() }
         .sheet(isPresented: $covering) { CoverSheet() }
         .sheet(isPresented: $editingMe) { NameSheet() }

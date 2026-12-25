@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { Pressable, ScrollView, Share, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import QRCodeSvg from 'react-native-qrcode-svg'
 import { Refusal, type Store, useStore } from '../app/Store'
-import { INVITE_LIMITS, InviteDraft, InviteHolds, type InviteMail, InviteRights, type InviteRole, InviteTeam, NewInvite, OpenInvite, inviteLink, pickable } from '../core/Invites'
+import { InviteDesk, type MadeInvite } from '../core/InviteDesk'
+import { INVITE_LIMITS, InviteDraft, InviteRights, type InviteRole, InviteTeam, type OpenInvite, pickable } from '../core/Invites'
 import { BigButton, GroupLabel, Icon, Icons, Pill, QuietButton, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Sheet } from '../ui/Scaffolds'
@@ -14,123 +15,164 @@ import { youCopy } from './YouForms'
 // Inviting someone, and the invites no one used yet, as the page does it
 // (src/renderer/src/components/PeopleRoles.tsx). The rules are in core/Invites.ts. (Invites.swift)
 
-/** An invite just made, for the sheet that shows it. Its link lives only there. */
-interface ReadyInvite {
-  readonly link: string
-  readonly name: string
-  readonly email: string
-  readonly mail: InviteMail | null
+/** Whether someone may start an invite, before the server says their rights: a known administrator, never a guess. */
+export function startsInvites(store: Store): boolean {
+  return store.me?.isAdmin === true && store.serves('invitePerson')
 }
 
 /** What this person may do about invites, as the server last said it; null until it comes, or while their role changes. */
-export function useInviteRights(): InviteRights | null {
+export function useInviteRights(): { rights: InviteRights | null; lost: boolean; retry: () => void } {
   const store = useStore()
   const { people, invitesRevision, me } = store
-  const [rights, setRights] = useState<InviteRights | null>(null)
+  const [said, setSaid] = useState<InviteRights | null>(null)
+  const [lost, setLost] = useState(false)
+  const [tries, setTries] = useState(0)
   useEffect(() => {
     let active = true
     void store.request('myAccess', {}, InviteRights).then(
       (r) => {
-        if (active) setRights(r)
+        if (!active) return
+        setSaid(r)
+        setLost(false)
       },
-      () => {}, // without an answer, what it said last
+      () => {
+        if (active) setLost(true) // what it said last stays
+      },
     )
     return () => {
       active = false
     }
-  }, [store, people, invitesRevision])
-  return rights !== null && me !== null && rights.role === me.role ? rights.within(me.limited) : null
+  }, [store, people, invitesRevision, tries])
+  const rights = said !== null && me !== null && said.role === me.role ? said.within(me.limited) : null
+  return { rights, lost, retry: () => setTries((n) => n + 1) }
 }
 
-/** The new invite's code as a link, or the server's no (Refusal). */
-async function readyInvite(store: Store, method: 'invitePerson' | 'renewInvite', params: Parameters<Store['request']>[1], to: { name: string; email: string }): Promise<ReadyInvite> {
-  const made = await store.request(method, params ?? {}, NewInvite)
-  const link = inviteLink(store.server.origin, made.code)
-  if (link === null) throw new Refusal(t('O servidor não devolveu o convite.'))
-  return { link, mail: made.mail, ...to }
+/** The desk where this screen's invites are made and handled, drawing it again when it changes. */
+function useInviteDesk(): InviteDesk {
+  const store = useStore()
+  const [, redraw] = useState(0)
+  const [desk] = useState(() => new InviteDesk(store, store.server.origin, () => redraw((n) => n + 1)))
+  return desk
+}
+
+/** Signed out, nothing of the invites stays on screen. */
+function useClosedOut(close: () => void): void {
+  const { phase } = useStore()
+  useEffect(() => {
+    if (phase === 'signedOut') close()
+  }, [phase]) // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 const words = (e: unknown): string => (e instanceof Refusal ? e.why : t('O servidor não devolveu o convite.'))
 
 const roleName = (r: InviteRole): string => (r === 'admin' ? t('Admin') : t('Membro'))
 
-/** Whom an invite is for, what they do and see; made, its link to send. (InviteMaker) */
+/**
+ * Whom an invite is for, what they do and see; made, its link to send. The form waits for a live
+ * snapshot and for the rights the server says: on a guess, an administrator's invite would go
+ * without what the person sees, and open everything. (InviteMaker)
+ */
 export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
   const store = useStore()
+  const T = useTheme()
+  const { rights, lost, retry } = useInviteRights()
+  const [opened, setOpened] = useState<InviteRights | null>(null)
+  const known = store.loaded && rights !== null
+  useEffect(() => {
+    if (known && opened === null && rights.issues) setOpened(rights)
+  }, [known, opened, rights])
+  useClosedOut(onDismiss)
+
+  if (opened !== null) return <InviteForm opened={opened} now={rights} onDismiss={onDismiss} />
+  return (
+    <Sheet onDismiss={onDismiss} title={t('Convidar alguém')}>
+      <View style={{ padding: 24 }}>
+        {known && !rights.issues ? (
+          <Text style={[body(15), { color: T.text2, textAlign: 'center' }]}>{t('Você não pode convidar pessoas agora.')}</Text>
+        ) : lost ? (
+          <LoadFailed retry={retry} />
+        ) : (
+          <Text style={[body(15), { color: T.text3, textAlign: 'center' }]}>{t('Carregando…')}</Text>
+        )}
+      </View>
+    </Sheet>
+  )
+}
+
+/** `opened`: the rights it opened with, which say what it asks; `now`: as they are, for nothing to go on others. */
+function InviteForm({ opened, now, onDismiss }: { opened: InviteRights; now: InviteRights | null; onDismiss: () => void }) {
+  const store = useStore()
   const haptics = rememberHaptics()
-  // As it opened: a change of role meanwhile never turns a limited draft into an open invite, the server refuses it.
-  const [rights] = useState(() => new InviteRights({ role: store.me?.role ?? 'member' }))
+  const T = useTheme()
+  const desk = useInviteDesk()
   const [draft, setDraft] = useState(() => new InviteDraft())
-  const [emails, setEmails] = useState(false)
   const [teams, setTeams] = useState<readonly InviteTeam[]>([])
   const [teamsLost, setTeamsLost] = useState(false)
   const [tries, setTries] = useState(0)
-  const [busy, setBusy] = useState(false)
-  const busyNow = useRef(false) // the same, at once (two taps in one frame)
-  const [ready, setReady] = useState<ReadyInvite | null>(null)
+  const [ready, setReady] = useState<MadeInvite | null>(null)
+  const givesTeams = store.serves('teams')
   const edit = (p: Parameters<InviteDraft['copy']>[0]) => setDraft((d) => d.copy(p))
 
-  // Only a server that sends email answers this: without it the address would go nowhere.
   useEffect(() => {
-    let active = true
-    void store.request('myEmail').then(
-      () => {
-        if (active) setEmails(true)
-      },
-      () => {},
-    )
-    return () => {
-      active = false
-    }
-  }, [store])
-  useEffect(() => {
+    if (!givesTeams) return
     let active = true
     setTeamsLost(false)
     void store.request('teams', {}, InviteTeam.list).then(
       (list) => {
         if (active) setTeams(InviteTeam.offered(list))
       },
-      (e) => {
-        if (active) setTeamsLost(e instanceof Refusal && e.offline)
+      () => {
+        if (active) setTeamsLost(true)
       },
     )
     return () => {
       active = false
     }
-  }, [store, tries])
+  }, [store, givesTeams, tries])
 
   if (ready !== null) return <InviteReady ready={ready} onDismiss={onDismiss} />
 
   const member = draft.role === 'member'
-  const scoped = member && rights.scopes
+  const scoped = draft.asksAccess(opened)
   const here = pickable(store.agents, store.conversations)
-  const stale = scoped && draft.stale(here)
+  const blocked = desk.blocked(draft, opened, now, here)
+  const busy = desk.sending
   const teamGives = teams.some((x) => x.gives && draft.teams.includes(x.id))
   const nothing = !draft.seesAll && draft.agents.length + draft.channels.length === 0 && !teamGives
 
   const make = () => {
-    if (busyNow.current || stale) return
-    busyNow.current = true
-    setBusy(true)
-    void readyInvite(store, 'invitePerson', draft.params(rights.scopes), { name: draft.name.trim(), email: draft.email.trim() }).then(
-      (r) => {
+    void desk.make(draft, opened, now, here).then(
+      (made) => {
+        if (made === null) return
         haptics.success()
-        setReady(r)
+        setReady(made)
       },
       (e) => {
         store.problem = words(e)
-        busyNow.current = false
-        setBusy(false)
       },
     )
   }
 
   return (
-    <FormSheet onDismiss={onDismiss} title={t('Convidar alguém')} dirty={draft.dirty} busy={busy} confirm={t('Criar')} confirmEnabled={!stale} onConfirm={make}>
+    <FormSheet onDismiss={onDismiss} title={t('Convidar alguém')} dirty={draft.dirty} busy={busy} confirm={t('Criar')} confirmEnabled={blocked === null && !desk.unsure} onConfirm={make}>
       <FormColumn>
+        {desk.unsure ? (
+          <View style={{ paddingHorizontal: 16 }}>
+            <View accessibilityLiveRegion="polite" style={[card(T), { gap: 10 }]}>
+              <Text style={[body(15, 'semibold'), { color: T.text }]}>{t('A resposta não chegou, e o convite pode ter sido criado.')}</Text>
+              <Text style={[body(13), { color: T.text2 }]}>{t('Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.')}</Text>
+              {desk.list?.slice(0, 5).map((i) => (
+                <Text key={i.id} style={[body(14), { color: T.text }]}>{[title(i), i.about.trim(), t('criado em %@', moment(i.createdAt))].filter(Boolean).join(' · ')}</Text>
+              ))}
+              {desk.list?.length === 0 ? <Text style={[body(14), { color: T.text3 }]}>{t('Nenhum convite pendente.')}</Text> : null}
+              {desk.lost ? <LoadFailed retry={() => void desk.read()} /> : <SoftButton title={t('Não está aqui, tentar de novo')} onClick={() => desk.checked()} />}
+            </View>
+          </View>
+        ) : null}
+        {blocked === 'rights' ? <FormError text={t('O que você pode fazer aqui mudou. Feche e abra o formulário de novo.')} /> : null}
         <View style={{ paddingHorizontal: 16, gap: 8 }}>
           <GroupLabel text={t('Entra como')} style={{ paddingLeft: 4 }} />
-          {rights.roles.map((r) => (
+          {opened.roles.map((r) => (
             <RoleCard
               key={r}
               title={roleName(r)}
@@ -147,7 +189,7 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
           <FormField value={draft.name} onValueChange={(v) => edit({ name: v.slice(0, INVITE_LIMITS.name) })} placeholder={t('Nome')} capitalization="words" enabled={!busy} />
           <FormField value={draft.about} onValueChange={(v) => edit({ about: v.slice(0, INVITE_LIMITS.about) })} placeholder={t('O que a pessoa faz')} enabled={!busy} />
         </FormSection>
-        {emails ? (
+        {store.serves('myEmail') ? (
           <FormSection footer={t('Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.')}>
             <FormField
               value={draft.email}
@@ -168,7 +210,7 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
             >
               <FormToggle title={t('Todos os agentes e canais abertos')} checked={draft.seesAll} onChange={(on) => edit({ seesAll: on })} enabled={!busy} />
             </FormSection>
-            {stale ? <FormError text={t('A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.')} /> : null}
+            {blocked === 'choices' ? <FormError text={t('A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.')} /> : null}
             {!draft.seesAll && here.channels.length > 0 ? (
               <FormSection header={t('Canais')}>
                 {here.channels.map((c) => (
@@ -185,6 +227,7 @@ export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
             ) : null}
           </>
         ) : null}
+        {member && !scoped ? <Text style={[body(13), { color: T.text2, paddingHorizontal: 20 }]}>{t('A pessoa vai ver todos os agentes e canais abertos.')}</Text> : null}
         {member && teams.length > 0 ? (
           <FormSection
             header={t('Equipes')}
@@ -230,7 +273,7 @@ function RoleCard({ title, detail, on, pick }: { title: string; detail: string; 
 }
 
 /** An invite ready to send: its link, good once, for a week, or a QR code for someone right there. (InviteReady) */
-function InviteReady({ ready, onDismiss }: { ready: ReadyInvite; onDismiss: () => void }) {
+function InviteReady({ ready, onDismiss }: { ready: MadeInvite; onDismiss: () => void }) {
   const T = useTheme()
   const insets = useSafeAreaInsets()
   const haptics = rememberHaptics()
@@ -286,47 +329,32 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
   const store = useStore()
   const T = useTheme()
   const { invitesRevision } = store
-  const [list, setList] = useState<readonly OpenInvite[] | null>(null)
-  const [lost, setLost] = useState(false)
-  const [tries, setTries] = useState(0)
-  // Held until the list catches up: another link gives the invite another id, and the old one would cancel nothing.
-  const [held] = useState(() => new InviteHolds())
-  const [, redraw] = useState(0)
+  const desk = useInviteDesk()
+  const { list, lost } = desk
   const [canceling, setCanceling] = useState<OpenInvite | null>(null)
-  const [ready, setReady] = useState<ReadyInvite | null>(null)
+  const [ready, setReady] = useState<MadeInvite | null>(null)
 
   useEffect(() => {
-    let active = true
-    void store.request('openInvites', {}, OpenInvite.list).then(
-      (l) => {
-        if (!active) return
-        setList(l)
-        setLost(false)
-        held.settle(l)
-      },
-      (e) => {
-        if (!active) return
-        if (!(e instanceof Refusal && e.offline)) setList(null)
-        setLost(true)
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [store, held, invitesRevision, tries])
+    void desk.read()
+  }, [desk, invitesRevision])
+  useClosedOut(() => {
+    setReady(null)
+    setCanceling(null)
+  })
 
-  const change = (i: OpenInvite, work: () => Promise<void>) => {
-    if (!held.take(i.id)) return
-    redraw((n) => n + 1)
-    void work().then(
-      () => setTries((n) => n + 1),
+  const renew = (i: OpenInvite) =>
+    void desk.renew(i).then(
+      (made) => {
+        if (made !== null) setReady(made)
+      },
       (e) => {
         store.problem = words(e)
-        held.release(i.id)
-        redraw((n) => n + 1)
       },
     )
-  }
+  const cancel = (i: OpenInvite) =>
+    void desk.revoke(i).catch((e) => {
+      store.problem = words(e)
+    })
   const day = (ms: number) => new Date(ms).toLocaleDateString(L10n.locale, { day: 'numeric', month: 'short' })
   const line = (i: OpenInvite): string => {
     const by = store.people.find((p) => p.id === i.createdBy)?.name
@@ -356,19 +384,19 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
             <Text style={[body(13), { color: T.text3 }]}>{line(i)}</Text>
             {rights.handles(i) ? (
               <View style={{ gap: 8 }}>
-                {rights.renews(i) ? (
+                {rights.renews(i) && store.serves('renewInvite') ? (
                   <SoftButton
                     title={t('Gerar outro link')}
-                    enabled={!held.has(i.id)}
-                    onClick={() => change(i, async () => setReady(await readyInvite(store, 'renewInvite', { id: i.id }, { name: i.name?.trim() ?? '', email: i.email ?? '' })))}
+                    enabled={!desk.holds(i.id)}
+                    onClick={() => renew(i)}
                   />
                 ) : null}
-                <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={!held.has(i.id)} onClick={() => setCanceling(i)} />
+                {store.serves('revokeInvite') ? <SoftButton title={t('Cancelar convite')} text={T.danger} enabled={!desk.holds(i.id)} onClick={() => setCanceling(i)} /> : null}
               </View>
             ) : null}
           </View>
         ))}
-        {lost ? <LoadFailed retry={() => setTries((n) => n + 1)} /> : null}
+        {lost ? <LoadFailed retry={() => void desk.read()} /> : null}
       </View>
       {canceling !== null ? (
         <Confirm
@@ -378,18 +406,15 @@ export function InvitesCard({ rights }: { rights: InviteRights }) {
           cancel={t('Voltar')}
           destructive
           onDismiss={() => setCanceling(null)}
-          onConfirm={() => {
-            const i = canceling
-            change(i, async () => {
-              await store.request('revokeInvite', { id: i.id })
-            })
-          }}
+          onConfirm={() => cancel(canceling)}
         />
       ) : null}
       {ready !== null ? <InviteReady ready={ready} onDismiss={() => setReady(null)} /> : null}
     </>
   )
 }
+
+const moment = (ms: number) => new Date(ms).toLocaleString(L10n.locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 const named = (i: OpenInvite): string | null => i.name?.trim() || i.about.trim() || null
 

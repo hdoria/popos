@@ -53,11 +53,11 @@ struct InvitesTests {
     @Test("what goes up is only what was filled in, and a member's access always goes with whoever may set it")
     func params() {
         let none: [String: JSON] = ["mode": .string("picked"), "sectors": .array([]), "agents": .array([]), "channels": .array([])]
-        #expect(InviteDraft().params(scopes: true) == ["role": .string("member"), "access": .object(none)])
+        #expect(InviteDraft().params(InviteRights(role: "owner")) == ["role": .string("member"), "access": .object(none)])
         var full = InviteDraft()
         full.name = " Júlia "; full.about = " financeiro "; full.email = " j@example.com "
         full.seesAll = true; full.agents = ["a1"]; full.teams = ["t1"]
-        #expect(full.params(scopes: true) == [
+        #expect(full.params(InviteRights(role: "owner")) == [
             "role": .string("member"), "name": .string("Júlia"), "about": .string("financeiro"), "email": .string("j@example.com"),
             "access": .object(["mode": .string("all"), "sectors": .array([]), "agents": .array([]), "channels": .array([])]),
             "teams": .array([.string("t1")]),
@@ -66,15 +66,15 @@ struct InvitesTests {
         picked.agents = ["a1"]; picked.channels = ["c1"]
         var both = none
         both["agents"] = .array([.string("a1")]); both["channels"] = .array([.string("c1")])
-        #expect(picked.params(scopes: true)["access"] == .object(both))
-        #expect(picked.params(scopes: false) == ["role": .string("member")])
+        #expect(picked.params(InviteRights(role: "owner"))["access"] == .object(both))
+        #expect(picked.params(InviteRights(role: "member")) == ["role": .string("member")])
     }
 
     @Test("an administrator's invite carries no access and no team: they see everything")
     func adminParams() {
         var d = InviteDraft()
         d.role = .admin; d.agents = ["a1"]; d.teams = ["t1"]
-        #expect(d.params(scopes: true) == ["role": .string("admin")])
+        #expect(d.params(InviteRights(role: "owner")) == ["role": .string("admin")])
     }
 
     @Test("a choice that is gone holds the invite instead of being dropped")
@@ -144,16 +144,24 @@ struct InvitesTests {
         #expect(!(try decode(#"{"id":"p","role":"member"}"#, as: Person.self).limited))
     }
 
-    @Test("holds each invite on its own while something is done to it") func holds() throws {
-        func open(_ id: String) throws -> OpenInvite { try decode(#"{"id":"\#(id)","role":"member"}"#, as: OpenInvite.self) }
-        var holds = InviteHolds()
-        let taken = [holds.take("h1"), holds.take("h1"), holds.take("h2")]
-        #expect(taken == [true, false, true])
-        holds.release("h2") // what was asked of h2 failed: h1 is still on its way
-        #expect(holds.has("h1") && !holds.has("h2"))
-        holds.settle([try open("h1")])
-        #expect(holds.has("h1")) // a list from before the answer
-        holds.settle([try open("h3")])
-        #expect(!holds.has("h1"))
+    @Test("anything written or chosen is something to lose") func dirty() {
+        #expect(!InviteDraft().dirty)
+        let changes: [(inout InviteDraft) -> Void] = [
+            { $0.name = "J" }, { $0.about = "x" }, { $0.email = "j" }, { $0.agents = ["a1"] }, { $0.channels = ["c1"] }, { $0.teams = ["t1"] },
+            { $0.seesAll = true }, { $0.role = .admin },
+        ]
+        for (n, change) in changes.enumerated() {
+            var d = InviteDraft()
+            change(&d)
+            #expect(d.dirty, "change \(n)")
+        }
+    }
+
+    @Test("the form asks what a member sees of whoever may say it, and of no one else") func asks() {
+        let rights = ["owner", "admin", "member"].map { InviteRights(role: $0, permissions: ["invite_members"]) }
+        #expect(rights.map { InviteDraft().asksAccess($0) } == [true, true, false])
+        var admin = InviteDraft()
+        admin.role = .admin
+        #expect(!admin.asksAccess(rights[0]))
     }
 }

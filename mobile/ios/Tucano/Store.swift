@@ -89,6 +89,7 @@ final class Store {
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     var wikiRevision = 0 // goes up when the wiki changed
+    var peopleRevision = 0 // goes up when the server tells of the people, the same ones too (a permission changed)
     var invitesRevision = 0 // goes up when the open invites changed, or may have (a new snapshot)
     /// The conversations on screen, the top one last (a thread's sheet over its channel): their
     /// notifications stay quiet, and the server keeps the top one read.
@@ -104,7 +105,7 @@ final class Store {
     @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
-    @ObservationIgnored private var loaded = false // a snapshot came, at least once
+    private(set) var loaded = false // a snapshot came, at least once: what is here isn't from the cache
 
     init(server: Server, token: String) {
         let local = Offline(server.id)
@@ -359,6 +360,7 @@ final class Store {
         case .invites: invitesRevision += 1
         case .people(let list, let gone):
             people = list
+            peopleRevision += 1
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
         case .inbox(let i): inbox = i

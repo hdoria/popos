@@ -314,7 +314,7 @@ struct TeamScreen: View {
     @ViewBuilder private var action: some View {
         switch part {
         case 1:
-            if store.isAdmin {
+            if store.startsInvites {
                 Button { inviting = true } label: { round("person.badge.plus") }.accessibilityLabel("Convidar")
             }
         case 2:

@@ -29,6 +29,7 @@ import { AgentEditor, Models } from './AgentEditor';
 import { BrowserCard, ComputerCard } from './AgentPanels';
 import { Autonomy, AutonomyScreen } from './Autonomy';
 import { OrgEntry } from './OrgScreen';
+import { startsInvites } from './Invites';
 import { PeopleContent } from './People';
 import { RoutineEditor } from './RoutineEditor';
 import { DropdownMenu, MenuChoice, Refreshable, RoundInkButton, SegmentedTrack, SmallButton, TucanoSwitch, rememberHaptics } from './TeamKit';
@@ -64,7 +65,7 @@ export function TeamScreen() {
           <Text accessibilityRole="header" style={[display(34, 'black'), { color: T.text, flex: 1 }]}>{t('Time')}</Text>
           {/* The round button by the title: what to add in the part you're in. */}
           {part === 1 ? (
-            store.isAdmin ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
+            startsInvites(store) ? <RoundInkButton icon={Icons.PersonAdd} label={t('Convidar')} onClick={() => setInviting(true)} /> : null
           ) : part === 2 ? (
             <TeamWikiAdd />
           ) : makesAgents || talksToTuca ? (

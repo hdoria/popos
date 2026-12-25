@@ -13,6 +13,7 @@ import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
 import { advancedSections } from './Advanced';
 import { offersConnectors } from './Connectors';
+import { startsInvites } from './Invites';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
 
@@ -149,7 +150,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'task':
         return store.team.length > 0 || store.serves('saveAgent');
       case 'invite':
-        return store.you != null;
+        return startsInvites(store);
       case 'tool':
         return offersConnectors(store);
       case 'alerts':

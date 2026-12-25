@@ -270,7 +270,8 @@ export class Store {
   private syncing = false // a snapshot is on its way: text chunks before it are in it
   /** The snapshot on its way, if there is one. */
   private reloading: Promise<void> | null = null
-  private loaded = false
+  /** A snapshot came: what is here isn't from the cache. */
+  loaded = false
 
   /** The conversations on screen, the top one last: quiet notifications, read on the server. */
   private _onScreen: string[] = []

@@ -127,32 +127,6 @@ export class NewInvite {
   }
 }
 
-/** The invites with something on its way (another link, or taking them back): each held on its own, so nothing is asked twice. */
-export class InviteHolds {
-  private readonly ids = new Set<string>()
-
-  has(id: string): boolean {
-    return this.ids.has(id)
-  }
-
-  /** False when it is held already: whoever asked waits. */
-  take(id: string): boolean {
-    if (this.ids.has(id)) return false
-    this.ids.add(id)
-    return true
-  }
-
-  /** What was asked didn't go through. */
-  release(id: string): void {
-    this.ids.delete(id)
-  }
-
-  /** The list was read again: one no longer there was taken back, or has another id now. */
-  settle(open: readonly OpenInvite[]): void {
-    for (const id of [...this.ids]) if (!open.some((i) => i.id === id)) this.ids.delete(id)
-  }
-}
-
 /** A team an invite can put someone in (src/shared/teams.ts TeamView). */
 export class InviteTeam {
   private constructor(
@@ -234,6 +208,7 @@ export class InviteDraft implements DraftFields {
   }
 
   get dirty(): boolean {
+    if (this.role !== 'member' || this.seesAll) return true
     return [this.name, this.about, this.email].some((x) => x.trim().length > 0) || this.agents.length + this.channels.length + this.teams.length > 0
   }
 
@@ -243,15 +218,20 @@ export class InviteDraft implements DraftFields {
     return this.agents.some((id) => !here.agents.some((a) => a.id === id)) || this.channels.some((id) => !here.channels.some((c) => c.id === id))
   }
 
-  /** `scopes`: whoever invites may say what a member sees (InviteRights.scopes). Then it always goes: without it, the invite would open everything. */
-  params(scopes: boolean): Record<string, JSON> {
+  /** What the person sees is said: by whoever may, of a member. */
+  asksAccess(rights: InviteRights): boolean {
+    return this.role === 'member' && rights.scopes
+  }
+
+  /** What goes up. The access always does when it is asked: without it, the invite would open everything. */
+  params(rights: InviteRights): Record<string, JSON> {
     const p: Record<string, JSON> = { role: this.role }
     for (const k of ['name', 'about', 'email'] as const) {
       const v = this[k].trim()
       if (v.length > 0) p[k] = v
     }
     if (this.role !== 'member') return p
-    if (scopes) {
+    if (this.asksAccess(rights)) {
       p.access = this.seesAll
         ? { mode: 'all', sectors: [], agents: [], channels: [] }
         : { mode: 'picked', sectors: [], agents: [...this.agents], channels: [...this.channels] }
