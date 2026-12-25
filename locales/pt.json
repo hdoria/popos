@@ -7449,6 +7449,7 @@
   "ui.myEmail.change": "Trocar",
   "ui.myEmail.changed": "Sua conta agora abre com {email}",
   "ui.myEmail.changedHelp": "Isso foi feito em outro aparelho. Se não foi você, troque o e-mail e desconecte os aparelhos que não conhece.",
+  "ui.myEmail.changedUnread": "O e-mail que abre sua conta foi trocado",
   "ui.myEmail.check": "Conferir agora",
   "ui.myEmail.confirm": "Confirmar",
   "ui.myEmail.done": "Pronto. Agora você entra com {email}.",

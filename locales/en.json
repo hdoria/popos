@@ -7449,6 +7449,7 @@
   "ui.myEmail.change": "Change",
   "ui.myEmail.changed": "Your account now opens with {email}",
   "ui.myEmail.changedHelp": "This was set on another device. If it wasn't you, change the email and disconnect any device you don't know.",
+  "ui.myEmail.changedUnread": "The email your account opens with was changed",
   "ui.myEmail.check": "Check now",
   "ui.myEmail.confirm": "Confirm",
   "ui.myEmail.done": "Done. You now sign in with {email}.",
