@@ -1010,7 +1010,8 @@ export class AgentReplies implements ChatAgents {
       state.scripting = runs
       const over = state.computer && !runs && !writing && (row.shares_any_file || state.computer.used) ? RUN_OVER : ''
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
-      const files = !alone && !writing && !this.late(state)
+      // An answer that carries files of its computer writes none here.
+      const files = !alone && !writing && !this.late(state) && (state.computer?.attached.length ?? 0) === 0
       const tools = [...toolSpecs(offered, state.contextAt), ...(asks ? [QUESTION_SPEC] : []), ...reads.map(t => READ_TOOLS[t]), ...services.tools.map(t => SERVICE_TOOLS[t]), ...(runs ? [RUN_SPEC] : []), ...(web ? [WEB_SPEC] : []), ...(files ? [FILE_SPEC] : [])]
       const closing = state.last ? LAST_ROUND : ''
       const instructions = services.instructions + (webOn && (web || opened || untouched) ? webRule({ offered: web, opened }) : '') + (reads.length || state.results.length
@@ -1269,7 +1270,7 @@ export class AgentReplies implements ChatAgents {
       }
       begun = true
       // oxlint-disable-next-line eslint/no-await-in-loop -- each one finds what the one before it left
-      lookup.output = await state.computer.run(lookup.ask.script, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
+      lookup.output = await state.computer.run(lookup.ask, () => Math.min(RUN_LIMITS.mostMs, Math.max(RUN_LIMITS.leastMs, Math.floor(this.left(state, true) - this.reserve(state)))))
     }
   }
 
@@ -1744,6 +1745,7 @@ export class AgentReplies implements ChatAgents {
   // an edited wiki page keeps from going out says so there and goes on, for startOver.
   private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
+    const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
@@ -1781,7 +1783,7 @@ export class AgentReplies implements ChatAgents {
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }
-    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)
+    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, attachments, ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)
     if (!written && state?.edited === true) {
       return
     }

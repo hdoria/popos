@@ -40,6 +40,7 @@ import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { Runners } from "../src/core/runners/runners.ts";
 import { RUN_SPEC } from "../src/shared/agent-computer-tools";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { FILE_SPEC } from "../src/shared/agent-made-files";
 import { SERVICE_TOOLS } from "../src/shared/agent-service-tools";
 import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import type { AgentLimits, AgentReplyView } from "../src/shared/agents";
@@ -80,7 +81,8 @@ let calls = 0;
 const calling =
   (name: string, args: Record<string, unknown>): Step =>
   () => ({ calls: [{ args, id: `call_${(calls += 1)}`, name }] });
-const runs = (script: string): Step => calling("run_code", { script });
+const runs = (script: string, ...attach: string[]): Step =>
+  calling("run_code", { attach, script });
 const say =
   (words: string): Step =>
   () => ({ text: words });
@@ -804,6 +806,68 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(boxes.flatMap((b) => b.ran)).toContain("echo 4");
     }, 60_000);
 
+    // The files that went out with the messages of a conversation.
+    const sentFiles = async (conversationId: string) => {
+      const { rows } = await sql.query<{ data: Buffer; name: string }>(
+        `SELECT f.name, f.data FROM message_attachments f
+           JOIN messages m ON m.id = f.message_id
+          WHERE m.conversation_id = $1 AND m.author_kind = 'agent'
+          ORDER BY m.seq, f.ordinal`,
+        [conversationId]
+      );
+      return rows.map(({ data, name }) => [name, data.toString("latin1")]);
+    };
+
+    it("sends the files it made with its answer", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      box?.makes.set("/work/chart.png", PNG);
+      box?.makes.set("/work/page.html", Buffer.from("<script>"));
+      const s = await server();
+      const d = await desk(s);
+      const reply = await d.ask(
+        [
+          runs("make", "sums.csv", "chart.png", "page.html", "none.pdf"),
+          say("The sums are attached"),
+        ],
+        withSheet
+      );
+      expect(reply).toMatchObject({ status: "done" });
+      expect(s.sent[0]).toContain("goes out with your answer");
+      const told = s.sent[1] ?? "";
+      expect(told).toContain(
+        String.raw`\"attached\":[\"sums.csv\",\"chart.png\"]`
+      );
+      expect(told).toContain("/work/page.html");
+      expect(told).toContain("There is no such file.");
+      // Nor does it write another file in the same answer.
+      expect(offers(s.sent[0], FILE_SPEC)).toBeTruthy();
+      expect(offers(told, FILE_SPEC)).toBeFalsy();
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
+        ["sums.csv", "city,total\n"],
+        ["chart.png", PNG.toString("latin1")],
+      ]);
+      // The next answer has none of them.
+      await d.ask([say("Nothing more")]);
+      await expect(sentFiles(d.dm.id)).resolves.toHaveLength(2);
+    }, 60_000);
+
+    it("sends none when the answer never goes out", async () => {
+      const [box] = await connected();
+      box?.makes.set("/work/sums.csv", Buffer.from("city,total\n"));
+      const s = await server();
+      const d = await desk(s);
+      s.steps.push(runs("make", "sums.csv"), async () => {
+        // Between the script and the answer, the agent is taken away.
+        await s.agents.archive(owner, d.agent.id, true);
+        return { text: "Attached" };
+      });
+      await d.send(withSheet);
+      await s.settle();
+      expect(s.sent[1]).toContain("sums.csv");
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([]);
+    }, 60_000);
+
     // A service whose changes an agent may ask for.
     const tracker = async (s: Server) => {
       const name = `Tracker ${(serial += 1)}`;
@@ -839,9 +903,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await allows(d.agent.id);
       await allows(quiet.agent.id);
       const after = await d.ask(
-        [runs("cat /work/sales.csv"), propose],
+        [runs("cat /work/sales.csv", "sales.csv"), propose],
         withSheet
       );
+      // The file it attached is with the request, not lost.
+      await expect(sentFiles(d.dm.id)).resolves.toStrictEqual([
+        ["sales.csv", SHEET],
+      ]);
       expect(after?.proposal).toMatchObject({
         call: "close_issue",
         ranCode: true,

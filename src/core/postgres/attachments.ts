@@ -46,6 +46,18 @@ const IMAGES: { mime: string; ext: string; head: number[]; at?: number }[] = [
   { mime: 'image/webp', ext: 'webp', head: [0x57, 0x45, 0x42, 0x50], at: 8 }
 ]
 
+// What a file is, from its bytes, and the name it is kept under.
+export function kept(given: string, data: Buffer): NewAttachment {
+  const id = randomUUID()
+  const picture = IMAGES.find((i) => i.head.every((b, k) => data[(i.at ?? 0) + k] === b) && (i.ext !== 'webp' || data.subarray(0, 4).toString('latin1') === 'RIFF'))
+  if (picture) return { id, kind: 'image', name: pictureName(given, picture.ext), mime: picture.mime, data }
+  const name = fileName(given)
+  if (data.subarray(0, 5).toString('latin1') === '%PDF-') return { id, kind: 'pdf', name, mime: 'application/pdf', data }
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ''
+  if (TEXTS.has(ext) && isText(data)) return { id, kind: ext === 'csv' ? 'csv' : 'text', name, mime: TEXT_PLAIN, data }
+  return { id, kind: 'file', name, mime: 'application/octet-stream', data }
+}
+
 // The uploads of one message, as sendMessage's `images` and `files` bring them (ImageUpload, FileUpload), in that
 // order. Refuses the whole message, with words the page shows, when any of them is over a limit, isn't base64, is
 // empty, or is in `images` without being a picture.
@@ -68,14 +80,9 @@ export function readAttachments(images: readonly unknown[] = [], files: readonly
     if (!data || data.length % 4 !== 0 || !BASE64.test(data)) throw unreadable()
     const bytes = Buffer.from(data, 'base64')
     if (bytes.length === 0 || bytes.length > MESSAGE_ATTACHMENTS.bytes) throw unreadable()
-    const picture = IMAGES.find((i) => i.head.every((b, k) => bytes[(i.at ?? 0) + k] === b) && (i.ext !== 'webp' || bytes.subarray(0, 4).toString('latin1') === 'RIFF'))
-    if (picture) return { id: randomUUID(), kind: 'image' as const, name: pictureName(name, picture.ext), mime: picture.mime, data: bytes }
-    if (image) throw unreadable()
-    const kept = fileName(name)
-    if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') return { id: randomUUID(), kind: 'pdf' as const, name: kept, mime: 'application/pdf', data: bytes }
-    const ext = /\.([a-z0-9]+)$/i.exec(kept)?.[1]?.toLowerCase() ?? ''
-    if (TEXTS.has(ext) && isText(bytes)) return { id: randomUUID(), kind: ext === 'csv' ? ('csv' as const) : ('text' as const), name: kept, mime: TEXT_PLAIN, data: bytes }
-    return { id: randomUUID(), kind: 'file' as const, name: kept, mime: 'application/octet-stream', data: bytes }
+    const file = kept(name, bytes)
+    if (image && file.kind !== 'image') throw unreadable()
+    return file
   })
 }
 
@@ -93,6 +100,9 @@ export function toArtifact(a: AttachmentInfo): Artifact {
   return { id: a.id, agentId: '', conversationId: a.conversationId, messageId: a.messageId, kind: a.kind, name: a.name, title: a.name, source: 'anexo', size: a.size, createdAt: a.createdAt }
 }
 
+// Half of a letter, left by a cut in the middle of it: no address can be made with one.
+const HALF = /\p{Surrogate}/u
+
 // A file's name as it is kept and saved: no path, nothing but letters, digits and . _ ( ) - and spaces, no leading
 // dot, at most 120 characters (its end, with the extension).
 function fileName(name: string): string {
@@ -103,13 +113,14 @@ function fileName(name: string): string {
       .replace(/^\.+/, '')
       .trim()
       .slice(-120)
+      .replace(HALF, '')
       .trim() || L('core.runs.file')
   )
 }
 
 // A picture's name: its own, without its extension, then the extension of what it is.
 function pictureName(name: string, ext: string): string {
-  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60).trim() || 'imagem'
+  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60).replace(HALF, '').trim() || 'imagem'
   return `${base}.${ext}`
 }
 
@@ -117,7 +128,7 @@ function pictureName(name: string, ext: string): string {
 export const mimeOfPicture = (name: string): string => IMAGES.find((i) => name.endsWith(`.${i.ext}`))?.mime ?? ''
 
 // The name a refusal says: what the person picked, cut short and without what could make it look like something else.
-const shownName = (name: string): string => fileName(name).slice(0, 60)
+const shownName = (name: string): string => fileName(name).slice(0, 60).replace(HALF, '')
 
 const mb = (bytes: number): number => Math.round(bytes / 1024 / 1024)
 

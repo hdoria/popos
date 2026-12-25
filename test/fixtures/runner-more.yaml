@@ -1,0 +1,60 @@
+# More boxes like the first two, over deploy/runner.yaml, where its paths start. One that was just used takes up to ten
+# seconds to come back, and with these the next test finds another ready (test/runner-docker.test.ts).
+x-door: &door
+  driver_opts:
+    type: tmpfs
+    device: tmpfs
+    o: size=64k,nr_inodes=16,uid=0,gid=10001,mode=2750
+
+services:
+  link:
+    # Several of the test's programs run in it at a time.
+    pids_limit: 256
+    volumes:
+      - code-3:/boxes/code/3
+      - code-4:/boxes/code/4
+      - code-5:/boxes/code/5
+      - code-6:/boxes/code/6
+      - code-7:/boxes/code/7
+      - code-8:/boxes/code/8
+      - code-9:/boxes/code/9
+      - code-10:/boxes/code/10
+      - code-11:/boxes/code/11
+  code-3:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-3:/link:nocopy"]
+  code-4:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-4:/link:nocopy"]
+  code-5:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-5:/link:nocopy"]
+  code-6:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-6:/link:nocopy"]
+  code-7:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-7:/link:nocopy"]
+  code-8:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-8:/link:nocopy"]
+  code-9:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-9:/link:nocopy"]
+  code-10:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-10:/link:nocopy"]
+  code-11:
+    extends: { file: runner.yaml, service: code-1 }
+    volumes: !override ["code-11:/link:nocopy"]
+
+volumes:
+  code-3: *door
+  code-4: *door
+  code-5: *door
+  code-6: *door
+  code-7: *door
+  code-8: *door
+  code-9: *door
+  code-10: *door
+  code-11: *door

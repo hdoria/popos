@@ -53,8 +53,28 @@ const make = (name: string, format: string): Response =>
     status: "completed",
   });
 
+// A script that leaves two files on its computer, to go with the answer.
+const runs = (): Response =>
+  Response.json({
+    output: [
+      {
+        arguments: JSON.stringify({
+          attach: ["Vendas por cidade.png", "Vendas por cidade.csv"],
+          script: "python3 somar.py",
+        }),
+        call_id: "call_run",
+        name: "run_code",
+        type: "function_call",
+      },
+    ],
+    status: "completed",
+  });
+
 // What it was asked for, and in the next round what goes in it.
 const answer = (asked: string, writing: boolean): Response => {
+  if (asked.includes("Some as vendas")) {
+    return writing ? say("Somei. O gráfico e a tabela estão aqui.") : runs();
+  }
   const sheet = asked.includes("planilha");
   if (writing) {
     return say(sheet ? TABLE : PLAN);
