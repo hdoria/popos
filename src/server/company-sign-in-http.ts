@@ -328,16 +328,16 @@ async function join(v: CompanyVisit): Promise<void> {
       cookieFor(req, done.key, door.base),
       setCookie(req, JOIN_COOKIE, "", 0),
     ]);
-  } else if (done.status === "again") {
-    const { account, error, info } = done;
+  } else if (done.status === "again" || done.status === "changed") {
+    // What they typed stays, with what is wrong or with the other invite.
+    const { status, ...page } = done;
     show(v, lang, {
       about,
-      error,
-      info,
+      changed: status === "changed",
       name,
       proof,
+      ...page,
       said: "join",
-      ...(account === undefined ? {} : { account }),
     });
   } else {
     show(v, lang, { said: done.status === "stale" ? "again" : done.status });

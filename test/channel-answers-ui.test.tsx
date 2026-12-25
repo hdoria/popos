@@ -225,10 +225,15 @@ test("goes back to mentions, and sends nothing when nothing changed", async () =
 });
 
 test("leaves the choice to the AI, and comes back to a lead", async () => {
-  await settings();
+  // Whose AI does it, which may be another account than the agents'.
+  const whose = "a IA padrão da instalação";
+  await expect(settings()).resolves.not.toContain(whose);
+  await click(LEAD);
+  expect(page().innerHTML).not.toContain(whose);
   await click(AUTO);
   expect(leadField()).toBeNull();
   expect(page().innerHTML).toContain("mesmo quando ninguém responde");
+  expect(page().innerHTML).toContain(whose);
   await click("Salvar");
   expect(writes()).toStrictEqual([
     ["setChannelAnswers", { answers: "auto", id: "ch" }],

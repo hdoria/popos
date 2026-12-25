@@ -13,7 +13,7 @@ import {
   roundOf,
 } from "../src/core/postgres/reply-lookups";
 import type { Round } from "../src/core/postgres/reply-lookups";
-import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { READ_TOOLS, readCall } from "../src/shared/agent-knowledge-tools";
 import type { ReadTool } from "../src/shared/agent-knowledge-tools";
 import { FILE_SPEC, FILE_TOOL } from "../src/shared/agent-made-files";
 import {
@@ -267,13 +267,15 @@ describe("the calls of one answer", () => {
 });
 
 // Only the empty arguments make no sense.
-const receiptOf = (calls: Call[], room?: number) =>
+const receiptOf = (calls: Call[]) =>
   askedIn(
     calls.map(([name, args]) => ({ arguments: JSON.stringify(args), name })),
-    roundWith(calls, room),
     {
       offered: OFFERED,
-      valid: (call) => call.arguments !== "{}",
+      read: (call) =>
+        call.arguments === "{}"
+          ? undefined
+          : (readCall([call], READS) ?? call.arguments),
     }
   );
 const page = (title: string): Call => ["wiki_read", { page: title }];
@@ -300,7 +302,6 @@ describe("what the receipt of a round says it asked for", () => {
   it("is each of several, made or not, and the same one twice only once", () => {
     const five = ["A", "B", "C", "D", "E"].map(page);
     expect(receiptOf(five)).toStrictEqual({ calls: five.map(() => read) });
-    expect(receiptOf(five, 2)).toStrictEqual(receiptOf(five));
     expect(
       receiptOf([page("A"), wiki("a"), page("A"), ["wiki_read", {}], TASK])
     ).toStrictEqual({
@@ -311,6 +312,10 @@ describe("what the receipt of a round says it asked for", () => {
         { status: "ok", tool: "create_task" },
       ],
     });
-    expect(receiptOf([page("A"), page("A")])).toStrictEqual(read);
+    expect(receiptOf([page("A"), page(" A ")])).toStrictEqual(read);
+    // What only makes sense alone is counted each time.
+    expect(receiptOf([TASK, TASK])).toStrictEqual({
+      calls: [TASK, TASK].map(([tool]) => ({ status: "ok", tool })),
+    });
   });
 });

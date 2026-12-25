@@ -43,6 +43,13 @@ export async function openInstallation({ connection, identity, migrations }: Ope
   // A connection the server drops while idle (a restart, say) is replaced on next use; without a
   // listener the pool's error event would end the process.
   pool.on('error', () => undefined)
+  // The pool listens to idle connections only. One dropped while in use, between two statements, tells it by an
+  // event too, which would end the process just the same; the next statement on it fails, and says why.
+  pool.on('connect', (client) => {
+    client.on('error', () => {
+      // Nothing to do here: whoever has it learns from the next statement.
+    })
+  })
   try {
     let client: PoolClient
     try {

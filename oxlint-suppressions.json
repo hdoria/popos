@@ -28018,7 +28018,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     },
     "no-plusplus": {
       "count": 1
@@ -61565,7 +61565,7 @@
       "count": 2
     },
     "no-void": {
-      "count": 7
+      "count": 6
     },
     "prefer-template": {
       "count": 10
@@ -61590,9 +61590,6 @@
     },
     "typescript/no-implied-eval": {
       "count": 18
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 1
     },
     "typescript/no-unsafe-assignment": {
       "count": 5

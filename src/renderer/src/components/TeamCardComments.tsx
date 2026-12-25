@@ -22,15 +22,40 @@ import { time } from "./ui";
 
 // Words not saved yet: a new comment by the id of its card, and one being
 // changed by its own, with the text it had (`was`), or without it once that
-// changed meanwhile and the new one is shown above. `sent`: on their way. The
-// page of the board keeps them, so closing the card loses none and sends none
-// twice.
+// changed meanwhile and the new one is shown above. `of`: the comment being
+// changed and its card, so its words stay in sight if it is deleted meanwhile.
+// `sent`: on their way. The page of the board keeps them, so closing the card
+// loses none and sends none twice.
 export type Unsent = Readonly<
-  Record<string, { sent?: boolean; text: string; was?: string }>
+  Record<
+    string,
+    {
+      of?: { card: string; comment: TeamCardComment };
+      sent?: boolean;
+      text: string;
+      was?: string;
+    }
+  >
 >;
 
 const without = (unsent: Unsent, key: string): Unsent =>
   Object.fromEntries(Object.entries(unsent).filter(([k]) => k !== key));
+
+// The comments of a card, and in their places the deleted ones whose words were
+// still being changed here.
+const withDeleted = (
+  { comments, id }: OpenTeamCard,
+  unsent: Unsent
+): { comment: TeamCardComment; deleted: boolean }[] => {
+  const there = new Set(comments.map((c) => c.id));
+  const deleted = Object.values(unsent).flatMap(({ of }) =>
+    of?.card === id && !there.has(of.comment.id) ? [of.comment] : []
+  );
+  return [
+    ...comments.map((comment) => ({ comment, deleted: false })),
+    ...deleted.map((comment) => ({ comment, deleted: true })),
+  ].toSorted((a, b) => a.comment.createdAt - b.comment.createdAt);
+};
 
 const Field = ({
   autoFocus,
@@ -147,9 +172,11 @@ export const TeamCardComments = ({
       section.current?.focus();
     }
   };
-  // A new one when no `comment` is being changed.
-  const send = async (comment?: TeamCardComment): Promise<void> => {
-    const key = comment?.id ?? opened.id;
+  // The words under `key`: a new comment when no `comment` is being changed.
+  const send = async (
+    key: string,
+    comment?: TeamCardComment
+  ): Promise<void> => {
     const words = unsent[key];
     if (words === undefined || words.text.trim() === "") {
       return;
@@ -158,9 +185,9 @@ export const TeamCardComments = ({
       return;
     }
     sending.current = true;
-    const { text } = words;
-    const was = words.was ?? comment?.text;
-    write(key, { sent: true, text, was });
+    const { of, text } = words;
+    const was = comment && (words.was ?? comment.text);
+    write(key, { of, sent: true, text, was });
     const saved = await change(
       async () =>
         await call("saveTeamCardComment", {
@@ -175,14 +202,14 @@ export const TeamCardComments = ({
     say(saved);
     if (saved.ok) {
       drop(key);
-      if (comment !== undefined) {
+      if (key !== opened.id) {
         stay();
       }
       return;
     }
     const { wrong } = saved;
     const changed = wrong instanceof Refused && wrong.code === "changed";
-    write(key, { text, was: changed ? undefined : was });
+    write(key, { of, text, was: changed ? undefined : was });
   };
   const remove = async (id: string): Promise<void> => {
     const sure = await confirmDialog({
@@ -206,27 +233,33 @@ export const TeamCardComments = ({
     stay();
   };
 
-  const wordsOf = (comment: TeamCardComment): ReactNode => {
+  const wordsOf = (comment: TeamCardComment, deleted: boolean): ReactNode => {
     const words = unsent[comment.id];
     const mine = comment.personId !== undefined && comment.personId === you;
     if (words !== undefined && mine) {
       return (
         <>
-          {words.was === undefined && <p>{comment.text}</p>}
+          {deleted ? (
+            <p role="alert">{L("ui.teamBoard.commentDeleted")}</p>
+          ) : (
+            words.was === undefined && <p>{comment.text}</p>
+          )}
           <Field
             autoFocus
             busy={busy}
-            label={L("ui.teamBoard.changeComment")}
+            label={L(
+              deleted ? "ui.teamBoard.newComment" : "ui.teamBoard.changeComment"
+            )}
             onSend={() => {
-              void send(comment);
+              void send(comment.id, deleted ? undefined : comment);
             }}
             onWrite={(text) => {
-              write(comment.id, { text, was: words.was });
+              write(comment.id, { of: words.of, text, was: words.was });
             }}
             text={words.text}
           >
             <button className="bd-btn ink sm" type="submit">
-              {L("ui.pages.save")}
+              {L(deleted ? "ui.teamBoard.comment" : "ui.pages.save")}
             </button>
             <button
               className="bd-btn quiet sm"
@@ -251,7 +284,9 @@ export const TeamCardComments = ({
               <button
                 className="text-btn"
                 onClick={() => {
-                  write(comment.id, { text: comment.text, was: comment.text });
+                  const { text } = comment;
+                  const of = { card: opened.id, comment };
+                  write(comment.id, { of, text, was: text });
                 }}
                 type="button"
               >
@@ -273,6 +308,7 @@ export const TeamCardComments = ({
     );
   };
 
+  const said = withDeleted(opened, unsent);
   return (
     <section
       aria-label={L("ui.teamBoard.comments")}
@@ -281,9 +317,9 @@ export const TeamCardComments = ({
       tabIndex={-1}
     >
       <h3>{L("ui.teamBoard.comments")}</h3>
-      {opened.comments.length > 0 && (
+      {said.length > 0 && (
         <ol>
-          {opened.comments.map((comment) => (
+          {said.map(({ comment, deleted }) => (
             <Said
               comment={comment}
               key={comment.id}
@@ -293,7 +329,7 @@ export const TeamCardComments = ({
                   : names(comment.personId)
               }
             >
-              {wordsOf(comment)}
+              {wordsOf(comment, deleted)}
             </Said>
           ))}
         </ol>
@@ -302,7 +338,7 @@ export const TeamCardComments = ({
         busy={busy}
         label={L("ui.teamBoard.newComment")}
         onSend={() => {
-          void send();
+          void send(opened.id);
         }}
         onWrite={(text) => {
           write(opened.id, { text });
