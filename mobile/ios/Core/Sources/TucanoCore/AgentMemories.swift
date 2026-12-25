@@ -71,9 +71,8 @@ public final class MemoryShelf {
     private let server: any MemoryServer
     private let agentId: String?
     private let turns = Turns()
-    // Reads by the order they went out: an answer older than what shows, or than the last change, is dropped.
-    @ObservationIgnored private var clock = 0
-    @ObservationIgnored private var shown = 0
+    @ObservationIgnored private var reads = Reread()
+    @ObservationIgnored private var reading: Task<Void, Never>?
 
     public init(_ server: any MemoryServer, agentId: String? = nil) {
         self.server = server
@@ -83,18 +82,20 @@ public final class MemoryShelf {
     /// That one has a change on its way.
     public func busy(_ id: String) -> Bool { turns.has(id) }
 
+    /// Read from the server: over when nothing is left to read, for everyone who asked meanwhile. A read is shared, so
+    /// a screen that goes away doesn't stop it.
     public func load() async {
-        clock += 1
-        let turn = clock
+        if reads.ask() { reading = Task { await read() } }
+        await reading?.value
+    }
+
+    private func read() async {
         let answer = try? await server.request("agentMemories", agentId.map { ["agentId": .string($0)] } ?? [:])
         let read = try? answer?.decode(AgentMemoryList.self)
-        // Left on the way: the screen reads again when it comes back.
-        guard turn >= shown, read != nil || !Task.isCancelled else { return }
-        if let read {
-            shown = turn
-            list = read
-        }
-        failed = read == nil
+        let (keep, again) = reads.ended()
+        if keep, let read { list = read }
+        if !again { failed = read == nil }
+        if again, reads.ask() { await self.read() }
     }
 
     /// New words for it: from then on it is for whoever reads the conversation now.
@@ -125,8 +126,7 @@ public final class MemoryShelf {
                     list = now
                 }
             } catch { refused = error }
-            clock += 1
-            shown = clock
+            reads.told()
             await load()
             if let refused { throw refused }
             return true

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { type JSON, Message, Snapshot, decodeWith } from '../Models'
+import { Conversation, type JSON, Message, Snapshot, decodeWith } from '../Models'
 import { AgentReply, ReplyBook } from '../Replies'
 import { Incoming } from '../Wire'
 
@@ -101,6 +101,73 @@ describe('RepliesTests', () => {
     expect(b.read('c', old, [reply('r4', 'running')])).toBe(false)
   })
 
+  test('a new snapshot takes away the replies from before it', () => {
+    const b = book(reply('r2', 'running'), reply('r1', 'failed'))
+    b.open({ available: true, paused: false })
+    expect(b.going('c', null)).toEqual([])
+    expect(b.attempts('c', null, none)).toEqual([])
+  })
+
+  test('one without the message that asked for it is still read', () => {
+    const bare = AgentReply.decode({ id: 'r', status: 'running' })
+    expect(bare).toMatchObject({ id: 'r', requestId: '', status: 'running' })
+    expect(ids(book(bare).going('c', null))).toEqual(['r'])
+  })
+
+  test('one the server cancelled is said, with nothing to try, unless nobody asked for it', () => {
+    const b = book(reply('r2', 'refused', { requestId: 'm2', reason: 'revoked', threadId: 't' }), reply('r1', 'failed'))
+    expect(b.refused('c', null)?.id).toBe('r2')
+    expect(b.refused('c', 't')?.id).toBe('r2')
+    expect(b.refused('c', 'u')).toBeNull()
+    expect(b.attempts('c', null, none)).toEqual([])
+    expect(book(reply('r1', 'refused', { picked: 'lead' })).refused('c', null)).toBeNull()
+    expect(book(reply('r2', 'done'), reply('r1', 'refused')).refused('c', null)).toBeNull()
+    expect(book(reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'refused')).refused('c', null)?.id).toBe('r1')
+  })
+
+  test('one already repeated, or that takes no other go, is gone; before the replies are read, nothing says so', () => {
+    const open = reply('r1', 'failed')
+    const b = book(open)
+    expect(b.gone(open)).toBe(false)
+    b.heard('c', [reply('r1', 'failed', { attemptUnavailable: true })])
+    expect(b.gone(open)).toBe(true)
+    b.heard('c', [reply('r2', 'pending')])
+    expect(b.gone(open)).toBe(true)
+    b.open({ available: true, paused: false })
+    expect(b.gone(open)).toBe(false)
+  })
+
+  test('news says whether more moved than what each one reads or writes now', () => {
+    const b = new ReplyBook()
+    const step = { kind: 'wiki' }
+    expect(b.heard('c', [reply('r1', 'running')])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'running', { step })])).toBe(false)
+    expect(b.heard('c', [reply('r1', 'running', { step, draft: 'So' })])).toBe(false)
+    // The same again: what changed isn't in the replies.
+    expect(b.heard('c', [reply('r1', 'running', { step, draft: 'So' })])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'done', { question: { state: 'open' } })])).toBe(true)
+    expect(b.heard('c', [reply('r1', 'done', { question: { state: 'closed' } })])).toBe(true)
+    expect(b.heard('d', [reply('r1', 'running', { step })])).toBe(true)
+  })
+
+  test('of two reads on their way, the one that went out last stands', () => {
+    const b = book()
+    const [first, second] = [b.reading(), b.reading()]
+    expect(b.read('c', second, [reply('r2', 'running')])).toBe(true)
+    expect(b.read('c', first, [reply('r1', 'running')])).toBe(false)
+    expect(ids(b.going('c', null))).toEqual(['r2'])
+  })
+
+  test('who is in a conversation or answers there changed: its replies are read again; only what is unread did: they are not', () => {
+    const chat = (more: Record<string, JSON> = {}) => Conversation.decode({ id: 'c', kind: 'channel', name: 'team', members: ['a', 'b'], answers: 'lead', lead: 'a', unread: 1, ...more })
+    const before = chat()
+    expect(before.answersLike(chat({ unread: 4, topic: 'Launch', summary: 'So far' }))).toBe(true)
+    const changes: Record<string, JSON>[] = [{ members: ['a'] }, { answers: 'auto' }, { answers: null, lead: null }, { lead: 'b' }, { archived: true }]
+    for (const change of changes) {
+      expect(before.answersLike(chat(change))).toBe(false)
+    }
+  })
+
   test('the opening says whether agents answer here and whether they are paused', () => {
     const s = decodeWith({ settings: { paused: true }, postgres: { methods: [], agents: { service: 'available', manage: false } } }, Snapshot)
     expect(s.replies).toEqual({ available: true, paused: true })
@@ -117,6 +184,7 @@ describe('RepliesTests', () => {
     if (news?.kind !== 'agentReplies') throw new Error('agent_replies')
     expect(news.conversationId).toBe('c')
     expect(news.replies[0]).toMatchObject({ id: 'r', agentId: 'a', requestId: 'm', threadId: 't', status: 'running' })
+    expect(event({ type: 'inbox' })).toEqual({ kind: 'inbox', inbox: null })
     expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', available: false })
     expect(event({ type: 'agents_paused', paused: true })).toEqual({ kind: 'agentsPaused', paused: true })
   })

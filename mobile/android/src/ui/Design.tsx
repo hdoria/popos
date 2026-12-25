@@ -284,6 +284,7 @@ export function PillButton({
   enabled = true,
   onClick,
   testID,
+  label,
 }: {
   title: string;
   icon: IconName | null | undefined;
@@ -293,12 +294,15 @@ export function PillButton({
   enabled?: boolean;
   onClick: () => void;
   testID?: string;
+  /** What a screen reader says, when the title alone doesn't tell it from another. */
+  label?: string;
 }) {
   return (
     <Press
       enabled={enabled}
       onClick={onClick}
       testID={testID}
+      label={label}
       outer={[{ minHeight: 34, borderRadius: PILL, backgroundColor: fill }, style]}
       inner={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14 }}
     >

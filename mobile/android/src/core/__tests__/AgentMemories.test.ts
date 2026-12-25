@@ -60,28 +60,32 @@ describe('what agents keep of the conversations', () => {
     expect(shelf.list?.memories[0].canEdit).toBe(false)
   })
 
-  test('an older read never takes the place of a newer one', async () => {
+  test('asked for again while a read is on its way, one more follows, and its answer stands for all', async () => {
     const server = new Server()
     const shelf = new MemoryShelf(server)
-    const older = shelf.load()
-    const newer = shelf.load()
-    server.calls[1].answer(list(memory('new')))
-    await newer
+    let over = 0
+    const asked = [shelf.load(), shelf.load(), shelf.load()].map((read) => read.then(() => { over++ }))
     server.calls[0].answer(list(memory('old')))
-    await older
+    await settle()
+    expect(server.names).toEqual(['agentMemories', 'agentMemories'])
+    expect(over).toBe(0)
+    server.calls[1].answer(list(memory('new')))
+    await Promise.all(asked)
     expect(ids(shelf)).toEqual(['new'])
+    expect(server.calls).toHaveLength(2)
   })
 
-  test('an older read that fails late says nothing about the newer one', async () => {
+  test('a read that fails says nothing while another one follows it', async () => {
     const server = new Server()
     const shelf = new MemoryShelf(server)
-    const older = shelf.load()
+    void shelf.load()
     const newer = shelf.load()
+    server.calls[0].refuse('offline')
+    await settle()
+    expect(shelf.failed).toBe(false)
     server.calls[1].answer(list(memory('new')))
     await newer
-    server.calls[0].refuse('offline')
-    await older
-    expect(shelf.failed).toBe(false)
+    expect([shelf.failed, ids(shelf)]).toEqual([false, ['new']])
   })
 
   test('a read that fails says so and keeps what was there; the next one clears it', async () => {
@@ -116,10 +120,10 @@ describe('what agents keep of the conversations', () => {
     server.calls[1].answer()
     await settle()
     server.calls[0].answer(list(memory('m1')))
-    await before
+    await settle()
     expect(ids(shelf)).toEqual([])
     server.calls[2].refuse('offline')
-    await removing
+    await Promise.all([before, removing])
     expect(ids(shelf)).toEqual([])
   })
 
