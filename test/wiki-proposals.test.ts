@@ -280,6 +280,10 @@ const without = (body: string, old: string): string | undefined => {
   return saved(p, at);
 };
 
+// A flag and a letter's variant, drawn with characters nobody sees.
+const FLAG = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+const VARIANT = "\u845B\u{E0100}";
+
 describe("a change, tied to the page the agent read", () => {
   it("takes the whole lines it falls in, and the hash of what it read", () => {
     const placed = placedOn(some(change()), BUYING, READ);
@@ -400,10 +404,8 @@ describe("a change, tied to the page the agent read", () => {
   });
 
   it("leaves what it didn't write as the page has it, and hides none of it on the card", () => {
-    // A flag and a letter's variant, drawn with characters nobody sees, the end of a verse, a hidden space.
-    const flag =
-      "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
-    for (const kept of [flag, "\u845B\u{E0100}", "\u06DD", "one\u200B"]) {
+    // The end of a verse, and a hidden space.
+    for (const kept of [FLAG, VARIANT, "\u06DD", "one\u200B"]) {
       const body = `${kept} two ${kept}\n${kept}\n`;
       const at = { ...BUYING, body };
       // What it writes itself is still tidied.
@@ -417,6 +419,81 @@ describe("a change, tied to the page the agent read", () => {
       expect(saved(p, at)).toBe(body.replace("two", "2"));
       // The hash is the server's.
       expect(JSON.stringify(view(p))).not.toContain("h1");
+    }
+  });
+
+  it("leaves what it repeats of the passage as the page has it, around what it changes", () => {
+    for (const sign of [FLAG, VARIANT, "\u06DD", "one\u200B", "\u06DD\u0665"]) {
+      for (const [old, next] of [
+        [`${sign} plays`, `${sign} plays at 9`],
+        [`plays ${sign}`, `At 9 plays ${sign}`],
+        [sign, `${sign} at 9`],
+        [sign, `At 9: ${sign}`],
+        [`${sign} on Monday ${sign}`, `${sign} on Friday ${sign}`],
+        [`${sign}\nplays\n${sign}`, `${sign}\nplays\nat 9\n${sign}`],
+      ] as const) {
+        const at = { ...BUYING, body: `- ${old}\nb\n` };
+        const p = tied(change({ new: next, old }), at);
+        const lines = { after: `- ${next}`, before: `- ${old}` };
+        expect(p.args).toMatchObject(lines);
+        expect(view(p)).toMatchObject(lines);
+        expect(saved(p, at)).toBe(`- ${next}\nb\n`);
+      }
+    }
+    // All the agent leaves of the line is a sign somebody sees.
+    const verse = { ...BUYING, body: "a\nb\u06DD\n" };
+    const cut = tied(change({ new: "\u06DD", old: "b\u06DD" }), verse);
+    expect(saved(cut, verse)).toBe("a\n\u06DD\n");
+  });
+
+  it("lets in nothing hidden that the passage didn't have there, and no part of a sign", () => {
+    const scotland = FLAG.replace(
+      "\u{E0065}\u{E006E}\u{E0067}",
+      "\u{E0073}\u{E0063}\u{E0074}"
+    );
+    const black = "\u{1F3F4}";
+    for (const [old, next, after] of [
+      [`${FLAG} a`, `${FLAG}\u200B a\u202E\u{E0061} b`, `${FLAG} a b`],
+      [`a ${FLAG}`, `\u2066b \u00ADa ${FLAG}`, `b a ${FLAG}`],
+      ["\u06DD", "\u06DD\u06DD\u200B 9", "\u06DD 9"],
+      // Another flag, another form of the letter, or the same mark on another letter.
+      [`${FLAG} a`, `${scotland} a`, `${black} a`],
+      [VARIANT, "\u845B\u{E0101}", "\u845B"],
+      [`${VARIANT} a`, "\u8449\u{E0100} a", "\u8449 a"],
+      [`a ${FLAG}`, `a ${FLAG}\u{E0061}`, `a ${black}`],
+      // Said twice, the second is its own. So is all of it when both ends change.
+      [`${FLAG} a`, `${FLAG} a ${FLAG} a`, `${FLAG} a ${black} a`],
+      [`${FLAG} a`, `**${FLAG} a**`, `**${black} a**`],
+    ] as const) {
+      const at = { ...BUYING, body: `${old}\n` };
+      expect(tied(change({ new: next, old }), at).args).toMatchObject({
+        after,
+        before: old,
+      });
+    }
+  });
+
+  it("tidies the breaks and empty lines of the whole text, and joins no words", () => {
+    for (const [old, next, after] of [
+      ["one\ntwo", "one\n\n\n\ntwo", "one\n\ntwo"],
+      ["one\ntwo", "one\r\n\u200B\n\u2028\u200D\ntwo", "one\n\ntwo"],
+      ["one\n\n\n\ntwo", "one\n\n\n\ntwo three", "one\n\ntwo three"],
+      ["one\ntwo", "one\nand\ntwo", "one\nand\ntwo"],
+      ["one two", "one\ntwo", "one\ntwo"],
+      ["one\ntwo", "one\u2029and\u2028two", "one\nand\ntwo"],
+      ["one\ntwo", "one  two", "one  two"],
+      // Neither side is a gap that wraps, but both together are.
+      [
+        `one${"\u2800".repeat(50)}`,
+        `one${"\u2800".repeat(50)}${"\uFFFC".repeat(50)}two`,
+        "one two",
+      ],
+    ] as const) {
+      const at = { ...BUYING, body: `a\n${old}\nb\n` };
+      expect(tied(change({ new: next, old }), at).args).toMatchObject({
+        after,
+        before: old,
+      });
     }
   });
 

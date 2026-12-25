@@ -320,9 +320,10 @@ function memoryOf({ text: what, ...more }: { text?: unknown }): MemoryProposal |
   return Object.keys(more).length > 0 || text === undefined || text === '' ? undefined : { args: { text }, tool: 'remember' }
 }
 
-// Markdown as the wiki would keep it: its spaces and tabs as written, and nothing in it that nobody sees.
-export const pageText = (text: string): string =>
-  inSight(withoutHidden(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, ''))).normalize('NFC')
+// Markdown as the agent wrote it, its spaces and tabs too, but for what nobody sees.
+const pageWords = (text: string): string => withoutHidden(text.replaceAll(/\r\n?|[\u2028\u2029]/gu, '\n').replaceAll(/(?![\n\t])\p{Cc}/gu, ''))
+// The same, as the wiki would keep it.
+export const pageText = (text: string): string => inSight(pageWords(text)).normalize('NFC')
 
 // A page without a title or without words, or longer than a call may write: no proposal. Nothing is cut.
 function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknown }): PageProposal | undefined {
@@ -335,18 +336,46 @@ function pageOf({ text, title: what, ...more }: { text?: unknown; title?: unknow
   return title !== '' && hasWords(body) && fits ? { args: { body, title }, tool: 'create_wiki_page' } : undefined
 }
 
-// The passage as the page has it, hidden characters and all, or it would not be found there. With nothing to see in what
-// takes its place, only its spaces stay. Not tied to any page yet.
+// Each character with what is put on it, seen or not: the marks of a flag, the form of an ideograph, an accent.
+const signsOf = (text: string): string[] => text.match(/.(?:\p{Grapheme_Extend}|\u200D)*/gsu) ?? []
+
+// What a text repeats of a passage, before and after what is its own. In whole signs: part of a flag is another one, and
+// what picks the form of a letter says nothing of the next.
+function repeated(text: string, passage: string): { head: string; own: string; tail: string } {
+  const now = signsOf(text)
+  const was = signsOf(passage)
+  const most = Math.min(now.length, was.length)
+  let head = 0
+  while (head < most && now[head] === was[head]) {
+    head += 1
+  }
+  let tail = 0
+  while (tail < most - head && now.at(-1 - tail) === was.at(-1 - tail)) {
+    tail += 1
+  }
+  const end = now.length - tail
+  return { head: now.slice(0, head).join(''), own: now.slice(head, end).join(''), tail: now.slice(end).join('') }
+}
+
+// A text as a page has it, hidden characters and all.
+const asKept = (text: string): string => text.replaceAll(/\r\n?/gu, '\n').normalize('NFC')
+
+// The passage as the page has it, hidden characters and all, or it would not be found there. What takes its place keeps
+// them where it repeats the passage at either end, as if only what is between had been asked for: the rest is the agent's
+// own. With nothing to see in it, only its spaces stay. Not tied to any page yet.
 function pageEditOf({ new: after, old: before, page: what, ...more }: { new?: unknown; old?: unknown; page?: unknown }): PageEditProposal | undefined {
   if (Object.keys(more).length > 0 || typeof what !== 'string' || typeof before !== 'string' || typeof after !== 'string') {
     return undefined
   }
   const page = textOf(what, what.length + 1, oneLine) ?? ''
-  const passage = before.replaceAll(/\r\n?/gu, '\n').normalize('NFC')
-  const fits = passage.length <= TOOL_LIMITS.pageText && after.length <= TOOL_LIMITS.pageText
-  const words = pageText(after)
-  const args = { after: ALL_EMPTY.test(words) ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }
-  return page !== '' && passage.trim() !== '' && fits ? { args, tool: 'edit_wiki_page' } : undefined
+  const passage = asKept(before)
+  if (page === '' || passage.trim() === '' || passage.length > TOOL_LIMITS.pageText || after.length > TOOL_LIMITS.pageText) {
+    return undefined
+  }
+  const { head, own, tail } = repeated(asKept(after), passage)
+  const words = inSight(head + pageWords(own) + tail).normalize('NFC')
+  const empty = ALL_EMPTY.test(words) && !isDrawn(head + tail)
+  return { args: { after: empty ? words.replaceAll(/\S/gu, '') : words, before: passage, hash: '', page }, tool: 'edit_wiki_page' }
 }
 
 const none = (v: unknown): boolean => v === undefined || v === null || v === '' || v === 'null'
