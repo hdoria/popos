@@ -967,6 +967,10 @@ const geminiFails = (code: string) => ({
   error: { code, message: KEY },
   event_type: "error",
 });
+const nestedFails = (code: string) => ({
+  error: { code, message: KEY },
+  type: "error",
+});
 const responseFails = (code: string) => ({
   response: { error: { code, message: KEY }, output: [], status: "failed" },
   type: "response.failed",
@@ -986,6 +990,7 @@ describe("an answer in parts", () => {
       ["anthropic", anthropicFails, "timeout_error", 504],
       ["openai", openaiFails, "rate_limit_exceeded", 429],
       ["openai", openaiFails, "server_error", 500],
+      ["openai", nestedFails, "rate_limit_exceeded", 429],
       ["openai", responseFails, "rate_limit_exceeded", 429],
       ["openai", responseFails, "server_error", 500],
       ["openrouter", openrouterFails, "429", 429],
@@ -1089,7 +1094,7 @@ describe("an answer in parts", () => {
 
   it("is read the same wherever its bytes are cut", async () => {
     const bytes = Buffer.from(
-      ': hi\r\nevent: x\r\ndata: {"a":\r\ndata: "é"}\r\n\r\ndata:[1]\r\n\r\ndata: [DONE]\r\n\r\ndata: 2\r\n\r\n'
+      ': hi\r\n\r\ndata:\r\n\r\ndata: \r\n\r\nevent: x\r\ndata: {"a":\r\ndata: "é"}\r\n\r\ndata:[1]\r\n\r\ndata: [DONE]\r\n\r\ndata: 2\r\n\r\n'
     );
     for (let size = 1; size <= bytes.length; size += 1) {
       const cut = async function* cut() {
@@ -1151,6 +1156,19 @@ describe("an answer in parts", () => {
       true,
       undefined,
     ]);
+    // Stopped meanwhile, it isn't asked for again, and used nothing.
+    const stop = new AbortController();
+    const stopped = serving("openai", () => ({
+      json: async () => {
+        stop.abort();
+        return { error: { param: "stream" } };
+      },
+      status: 400,
+    }));
+    await expect(
+      stopped.ask({ wrote: () => {} }, stop.signal)
+    ).resolves.toStrictEqual({ ok: false, reason: "timeout", unsent: true });
+    expect(stopped.sent).toHaveLength(1);
     // Anything else it turns away is asked for once.
     const model = refusing("model");
     await expect(model.ask({ wrote: () => {} })).resolves.toStrictEqual({

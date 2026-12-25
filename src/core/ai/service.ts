@@ -364,6 +364,9 @@ export async function exchange(
     };
   }
   if (inParts !== undefined && (await refusedParts(answer))) {
+    if (signal.aborted) {
+      return { ok: false, reason: "timeout", unsent: true };
+    }
     return await exchange(transport, { body, headers, url }, signal, read);
   }
   const failure = failureOf(answer.status);

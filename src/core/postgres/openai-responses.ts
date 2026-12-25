@@ -49,16 +49,16 @@ function partsOf(): Parts {
   let begun = false
   let whole: unknown
   return {
-    hear: ({ code, delta, response, type }) => {
+    hear: ({ code, delta, error, response, type }) => {
       if (type === 'response.output_text.delta') {
         text += piece(delta)
       } else if (LAST.has(type)) {
         whole = response
         // One that failed with a count is read as it is.
-        const error = isRecord(response) && !isRecord(response.usage) ? response.error : undefined
-        return isRecord(error) ? failedWith(error.code, begun) : 'last'
+        const failure = isRecord(response) && !isRecord(response.usage) ? response.error : undefined
+        return isRecord(failure) ? failedWith(failure.code, begun) : 'last'
       } else if (type === 'error') {
-        return failedWith(code, begun)
+        return failedWith(isRecord(error) ? error.code : code, begun)
       }
       begun ||= !BEFORE.has(type)
       return 'more'

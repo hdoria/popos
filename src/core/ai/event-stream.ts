@@ -35,7 +35,9 @@ export async function* eventsOf(
         if (event === "[DONE]") {
           return;
         }
-        yield JSON.parse(event) as unknown;
+        if (event !== "") {
+          yield JSON.parse(event) as unknown;
+        }
       }
     }
     if (rest.length + data.length > MAX_EVENT) {
