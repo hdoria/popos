@@ -56,8 +56,8 @@ const LISTS = String.raw`(?:palabra|palavra|punto|ponto|idea|ideia|frase|dato|da
 const KEY = String.raw`(?<!\p{L}-|${LISTS} )(?:chave|clave)`;
 // In an address, ?token= ends with the address.
 const OUTSIDE = String.raw`(?<![?&][\w.-]{0,40})`;
-const PLAIN = String.raw`senha|segredo|contrase[ñn]a|ş[iİ]fre|parola|palavra[ -]passe`;
-const ENGLISH = String.raw`${OUTSIDE}\p{L}{0,20}(?:password|passwd|passphrase|pwd)`;
+const PLAIN = String.raw`senha|segredo|contrase[ñn]a|ş[iİ]fre|parola|palavra[ -]passe|mots? de passe`;
+const ENGLISH = String.raw`${OUTSIDE}\p{L}{0,20}(?:password|passwd|passphrase|passcode|passwort|pwd)`;
 const NAME = String.raw`(?<![\p{L}\p{N}])(?:${PLAIN}|${KEY}|${ENGLISH})${ENDS}`;
 // These name other things too, as in "token budget".
 const TOKEN = String.raw`(?<![\p{L}\p{N}])${OUTSIDE}(?:token|\p{L}{0,20}secret|credential|credencia(?:l|is|les)|authorization(?!_)|api[ _-]?key)${ENDS}`;
@@ -72,7 +72,7 @@ const NAMES = String.raw`(?:${SURE}|${KEY}${ENDS}|${TOKEN})`;
 const VERB = String.raw`(?:é|eh|era|foi|são|está|fica|será|es|son|is|are|was)(?!\p{L})`;
 const JOIN = String.raw`(?:e|y|and|ve|com|con|with|no|na|nos|nas|em|en|on|in|at)(?![\p{L}-])`;
 // The plain start of a label, which is quick to rule out.
-const OTHER = String.raw`(?:senhas?|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass(?:word|wd|phrase|e)?(?!\p{L})|pwd|pin(?!\p{L})|token|secret|creden|authoriz|api[ _-]?key)`;
+const OTHER = String.raw`(?:senhas?|segredo|contrase|ş[iİ]fre|parola|chave|clave|pass(?:word|wd|phrase|code|wort|e)?(?!\p{L})|mots? de passe|pwd|pin(?!\p{L})|token|secret|creden|authoriz|api[ _-]?key)`;
 const WORD = String.raw`(?:(?!${VERB}|${JOIN}|${OTHER})[\p{L}\p{M}'’]{1,20}|\d{1,2}(?![\p{L}\p{N}]))`;
 // The next name, or the next part of an address: "app.example.com".
 const NEXT = String.raw`(?:[ _/-]{1,3}${WORD}|\.(?:\p{L}{1,20}|\d{1,2})(?![\p{L}\p{N}]))`;
@@ -112,7 +112,8 @@ const WHOLE_SENTENCE = new RegExp(SENTENCE, "uy");
 // What opens a block of YAML at the end of a line: its value is on the lines below.
 const BLOCK =
   /^(?<key>[^|:]{1,200}:)\s{1,3}[|>](?:[+-]?\d?|\d[+-])\s*(?:#.*)?$/u;
-const KEYED = /^\s*(?:-\s+)?(?<quote>["'])(?<name>[^"']{1,60})\k<quote>\s*:$/u;
+const KEYED =
+  /^[\s>]{0,12}(?:-\s+)?(?<quote>["'])(?<name>[^"']{1,60})\k<quote>\s*:$/u;
 // The name of more than one password, with nothing else beside it: each item of the
 // list under it holds one.
 const SEVERAL =
@@ -149,6 +150,12 @@ const NAMED = new RegExp(
   String.raw`(?<![\p{L}\p{N}])${NAMES}(?:${OPENS}${BRACKETS}(?: ${VERB})?(?<sign>${SIGN})|(?<says>\s{1,3}${VERB}\s{1,3}|${DASH})|\s{0,3})`,
   "giu"
 );
+// A code may be a product's or a password: only in a line that holds a password does what
+// follows it count.
+const CODED = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_#$-])${OUTSIDE}(?:c[óo]digo|code)s?${OPENS}${BRACKETS}(?: ${VERB})?${SIGN}`,
+  "giu"
+);
 // Nothing between a label and what is masked already, or the end.
 const MASKED = new RegExp(
   String.raw`[\s"'\x60*_|<(]*(?:(?:bearer|basic|token)\s+)?["'\x60*_]{0,3}(?:${MASK}|$)`,
@@ -174,7 +181,7 @@ const OWN = new RegExp(
   "iu"
 );
 const TAIL = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])${NAMES}${OPENS}(?: ?\([^()\n]{1,40}\))?(?: ${VERB})?(?:${SIGN}|[*_\x60\s]*)$`,
+  String.raw`(?<![\p{L}\p{N}])${NAMES}${OPENS}(?: ${VERB})?(?: ?\([^()\n]{1,40}\))?(?: ${VERB})?(?:${SIGN}|[*_\x60\s]*)$`,
   "iu"
 );
 // What a title names along with the password, in the same cell: "Usuário/Senha", "User
@@ -202,6 +209,28 @@ const FEW = /^(?!#{1,6}\s)\S{2,64}(?:\s\S{1,64}){0,3}(?<![.:?])$/u;
 // What a password is, and not which.
 const SAYS =
   /^(?:a|an|the|your|its|same|see|ask|use|not?|yes|none|null|true|false|string|text|number|boolean|required|optional|hidden|secret|o|os|as|um|uma|seu|sua|mesma?|veja|peça|não|nao|sim|texto|obrigat[óo]ri[ao]|opcional|nenhuma?|el|la|su|una?|misma?|vea|pida|sí|ninguna?|zorunlu|yok|evet|hayır)(?![\p{L}\p{N}])/iu;
+
+// What a password has to be, or what kind of thing a token is, "OAuth2 do Google", and
+// nothing after that but plain words.
+const KIND =
+  /(?:(?:n[oa]\s)?(?:m[íi]nimo|m[áa]ximo|minimum|maximum|at least|at most|pelo menos|al menos|até)\s(?:de\s|of\s)?\d{1,3}\s(?:caracteres|characters|d[íi]gitos|digits|letras|letters)|\d{1,3}\s?%\s(?:ou mais|ou menos|o más|o menos|or more|or less))[.!…]?\s{0,9}$/iuy;
+const STANDARD = new RegExp(
+  String.raw`(?:oauth ?\d(?:\.\d)?|jwt)(?:(?=[\s,]{1,3}(?:d[aeo]s?|del|of|from|for|com|con|with|que|that|para|pra|por|by|sem|via)\s)(?:[\s,]{1,3}(?!${OTHER}|(?:e|y|and)\s)\p{L}[\p{L}\p{M}'’-]{0,19}){1,2})?[.!…]?\s{0,9}$`,
+  "iuy"
+);
+
+// Unless the line below, `next`, may be the password itself.
+const isKind = (
+  text: string,
+  at: number,
+  sure: boolean,
+  next: string
+): boolean => {
+  const kind = sure ? KIND : STANDARD;
+  kind.lastIndex = at;
+  const below = unmarked(next);
+  return kind.test(text) && !looksGiven(below, true) && !isPhrase(below);
+};
 
 const ARTICLE = /^[*_`]{0,3}(?:(?:[ao]s?|the|la|el)(?:\s|$))?/iu;
 // A fence or a rule, of a line without the spaces around it.
@@ -277,15 +306,15 @@ const cover = (text: string, spots: number[], pattern: RegExp): string => {
   return out + text.slice(at);
 };
 
-const looksGiven = (text: string, sure: boolean): boolean =>
-  CODE.test(text) ||
-  (sure && FEW.test(text) && !SAYS.test(text) && !LABELED.test(text));
-
-// A few more words than that, which only a column of nothing but passwords has.
+// A few words more than FEW, which only a column of nothing but passwords has.
 const PHRASE = /^\S{2,64}(?:\s\S{1,64}){4,5}(?<![.:?])$/u;
 
 const isPhrase = (text: string): boolean =>
   PHRASE.test(text) && !SAYS.test(text) && !LABELED.test(text);
+
+const looksGiven = (text: string, sure: boolean): boolean =>
+  CODE.test(text) ||
+  (sure && FEW.test(text) && !SAYS.test(text) && !LABELED.test(text));
 
 // Whether a label names a password and nothing else, with no word before it.
 const isSure = ({ groups }: RegExpExecArray): boolean =>
@@ -353,17 +382,22 @@ interface Loose {
   sure: boolean;
 }
 
-const looseIn = (text: string): Loose[] => {
+const looseIn = (text: string, next: string): Loose[] => {
   const spots: Loose[] = [];
   for (const found of foundIn(LOOSE, text)) {
     const { sure, value = "", verb } = found.groups ?? {};
     const first = QUOTE.exec(text)?.[0].length === found.index;
     const signed = /[:=]/u.test(found[0]);
     const known = sure !== undefined && verb === undefined && (first || signed);
-    if ((known || !signed) && looksGiven(value.trim(), known)) {
+    const spot = found.index + found[0].length;
+    if (
+      (known || !signed) &&
+      looksGiven(value.trim(), known) &&
+      !isKind(text, spot, sure !== undefined, next)
+    ) {
       spots.push({
         from: found.index,
-        spot: found.index + found[0].length,
+        spot,
         sure: sure !== undefined,
       });
     }
@@ -623,9 +657,9 @@ interface Spots {
   sure: boolean;
 }
 
-const spotsIn = (safe: string, labeled: boolean): Spots => {
+const spotsIn = (safe: string, labeled: boolean, next: string): Spots => {
   const held = safe.includes(MASK) ? heldIn(safe) : [];
-  const loose = labeled ? looseIn(safe) : [];
+  const loose = labeled ? looseIn(safe, next) : [];
   const label = labeled ? PASSWORD.exec(safe) : null;
   return {
     from: Math.min(label?.index ?? Infinity, loose[0]?.from ?? Infinity),
@@ -643,6 +677,15 @@ const openIn = (
   safe: string,
   { from, spots: [spot = Infinity] }: Spots
 ): Line["open"] => {
+  const first = Math.min(from, spot);
+  CODED.lastIndex = 0;
+  const code = CODED.exec(safe);
+  const coded = code && CODED.lastIndex < first ? CODED.lastIndex : Infinity;
+  const named = namedIn(safe, from, spot);
+  return coded < (named?.at ?? Infinity) ? { at: coded, signed: true } : named;
+};
+
+const namedIn = (safe: string, from: number, spot: number): Line["open"] => {
   for (const found of foundIn(NAMED, safe)) {
     const at = found.index + found[0].length;
     if (found.index >= from || at >= spot) {
@@ -666,11 +709,11 @@ const readLine = (written: string, next: string, over: Columns): Line => {
     labeled || over.labels.size > 0
       ? tableRow(kept, next, over)
       : { all: kept, columns: over, row: kept, sure: false };
-  const found = spotsIn(row, labeled);
+  const found = spotsIn(row, labeled, next);
   const named = kept !== written || found.label !== null;
   const holds = named || row !== kept || found.spots.length > 0;
   const safe = holds ? all : row;
-  const there = safe === row ? found : spotsIn(safe, labeled);
+  const there = safe === row ? found : spotsIn(safe, labeled, next);
   return {
     columns,
     label: there.label,
@@ -1033,8 +1076,9 @@ const namesOf = (people: readonly string[]): RegExp[] => {
 const OTHERS = 3;
 const LAST = 4;
 
-const order = ({ kind }: AgentFileFinding): number =>
-  AGENT_FILE_FINDINGS.indexOf(kind);
+// Among the secrets, the ones that may be none come after the others.
+const order = (kind: AgentFileFinding["kind"], place: number): number =>
+  AGENT_FILE_FINDINGS.indexOf(kind) + (place === 2 || place === LAST ? 0.5 : 0);
 
 // `texts`: what is written, by the name of whose it is. `people`: the names of
 // those here. The most serious come first. `more`: not all of it fits.
@@ -1069,7 +1113,9 @@ export function findingsIn(
       }))
     );
   });
-  const kinds = found.toSorted((a, b) => order(a.finding) - order(b.finding));
+  const kinds = found.toSorted(
+    (a, b) => order(a.finding.kind, a.place) - order(b.finding.kind, b.place)
+  );
   const kept = new Set(
     kinds.toSorted((a, b) => a.place - b.place).slice(0, MOST)
   );

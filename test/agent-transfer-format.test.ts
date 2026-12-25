@@ -1053,6 +1053,118 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it.each([
+    ["## Token\ntucano, PIN: 7391", "## Token ••••"],
+    ["## Nova senha\ntucano, PIN: 7391", "## Nova senha ••••"],
+    ["DB_PASS:\ntucano, PIN: 7391", "DB_PASS: ••••"],
+    [
+      "Para entrar no sistema da loja, a senha é (loja):\ntucano, PIN: 7391",
+      "senha ••••",
+    ],
+  ])(
+    "takes the line below %j for what it announced, once it holds a password",
+    (text, shown) => {
+      expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it.each([
+    ["Passcode: tucano azul", "Passcode: ••••"],
+    ["Passwort: 11912345678", "Passwort: ••••"],
+    ["Mot de passe : tucano azul", "Mot de passe : ••••"],
+    ["Passcode: tucano, PIN: 4821", "Passcode: ••••"],
+    ["Código: tucano, PIN: 4821", "Código: ••••"],
+    ["Código de acesso: tucano / PIN: 4821", "Código de acesso: ••••"],
+    ["Code: blue bird, password: x9", "Code: ••••"],
+    ["| PIN_atual | azul | PIN | 4821 |", "| PIN_atual | •••• | PIN | •••• |"],
+    [
+      "| Item | DB_PASS_atual | PIN |\n| - | - | - |\n| Loja | tucano | 4821 |",
+      "| Loja | •••• | •••• |",
+    ],
+  ])("knows the name that a password goes by in %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each(["Código do produto: 1234", "| pass_rate | 80 |"])(
+    "says nothing of %j, which names no password by itself",
+    (text) => {
+      expect(kinds(text)).toStrictEqual([]);
+    }
+  );
+
+  it("keeps the place of a password announced by what may be none", () => {
+    const { findings } = findingsIn(
+      [
+        {
+          text: `${rows("Token", 12)}\n\n## Token\ntucano, PIN: 7391\n\n${listed(50, mail).join("\n")}`,
+          where: "Faro",
+        },
+      ],
+      []
+    );
+    expect(findings.map(({ text }) => text)).toContain("## Token ••••");
+  });
+
+  it("shows the passwords with a sure label before what may be none", () => {
+    expect(
+      kinds(
+        "token - a1b2c3\n| Chave | c3d4e5 |\nSenha: tucano\nPIN: 4821\nana@example.com"
+      )
+    ).toStrictEqual([
+      ["secret", "Senha: ••••"],
+      ["secret", "PIN: ••••"],
+      ["secret", "token - ••••"],
+      ["secret", "| Chave | •••• |"],
+      ["email", "ana@example.com"],
+    ]);
+  });
+
+  it.each([
+    "O token é OAuth2",
+    "O token é OAuth2 do Google.",
+    "Senha - mínimo 8 caracteres",
+    "Password - at least 12 characters.\n\nAsk for a new one when it is old.",
+    "Pass: 80% ou mais",
+  ])("takes no rule for a password, in %j", (text) => {
+    expect(kinds(text)).toStrictEqual([]);
+  });
+
+  it.each([
+    ["O token é OAuth2 tucano", "O token é ••••"],
+    ["O token é OAuth2: a1b2c3", "O token é ••••"],
+    ["A senha é OAuth2", "A senha é ••••"],
+    ["Senha - mínimo 8 caracteres, tucano2024", "Senha - ••••"],
+    ["Senha: mínimo 8 caracteres", "Senha: ••••"],
+    ["Pass: 80%", "Pass: ••••"],
+    ["Pass: 80% ou mais\ntucano2024", "Pass: ••••"],
+    ["Pass: 80% ou mais\ntucano azul bem forte mesmo", "Pass: ••••"],
+  ])("still warns of %j, which may be one", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
+  });
+
+  it("reads each label where one comes right after another", () => {
+    expect(kinds("PIN: Chave: tucano@example.com")).toStrictEqual([
+      ["secret", "PIN: ••••"],
+    ]);
+  });
+
+  it("knows a password by each of its names", () => {
+    expect(kinds("Parola: mavi kuş")).toStrictEqual([
+      ["secret", "Parola: ••••"],
+    ]);
+  });
+
+  it("ends the columns of a table at an empty line", () => {
+    const table = "| Loja | Senha |\n| --- | --- |\n| Centro | x9 |";
+    expect(kinds(`${table}\n\n| Norte | azul |`)).toStrictEqual([
+      ["secret", "| Centro | •••• |"],
+    ]);
+  });
+
+  it("takes no title for the password of the one beside it", () => {
+    expect(kinds("| Senha | Token novo |")).toStrictEqual([]);
+  });
+
   it("takes no step under a sentence for a password", () => {
     expect(
       kinds("Siga estes passos para trocar a senha:\n1. Abra o app\n2. Saia")
@@ -1457,6 +1569,14 @@ describe("what to look at before sharing", () => {
     ["## senha\n", ""],
     ["| senha | a |\n", ""],
     ["|senha", ""],
+    ['senha: "a ', ""],
+    ["password: “a ", ""],
+    ["senha: |\n  a\n", ""],
+    ["senhas:\n- a: b\n", ""],
+    ["- a: ", ""],
+    ["| a/b/senha ", ""],
+    ["código do ", "PIN: 4821"],
+    ["token é oauth2 do ", ""],
     // What repeats, and then what doesn't match it.
     [" ", "x"],
     ["\t", "x"],
