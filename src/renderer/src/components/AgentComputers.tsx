@@ -359,14 +359,11 @@ export function AgentComputersCard(): ReactNode {
         <p className="muted small">{L("ui.computers.empty")}</p>
       )}
       {view !== null && view.runners.length > 0 && (
-        <>
-          <p className="muted small">{L("ui.computers.notYet")}</p>
-          <div className="table">
-            {view.runners.map((r) => (
-              <Row key={r.id} runner={r} />
-            ))}
-          </div>
-        </>
+        <div className="table">
+          {view.runners.map((r) => (
+            <Row key={r.id} runner={r} />
+          ))}
+        </div>
       )}
       {/* What an agent was given stays without any computer, for the next one. */}
       {view !== null && view.runners.length + view.agents.length > 0 && (

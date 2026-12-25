@@ -10,10 +10,29 @@ import type { State } from '../src/renderer/src/store'
 import { setServed } from '../src/renderer/src/served'
 import { setAgentAccess } from '../src/renderer/src/postgres-agents'
 import { draftFor } from '../src/renderer/src/composer-drafts'
+import { L } from '../src/shared/lang'
 
 const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, matchMedia: () => ({ matches: false }) })
-Object.assign(window, { tucano: {} })
+// Which agents have a computer is all the server answers here.
+const computers = { asked: 0, ids: [''] }
+const port = {
+  onmessage: (_message: { data: object }): void => undefined,
+  postMessage: ({ id, method }: { id: number; method: string }): void => {
+    const known = method === 'agentsWithComputer'
+    computers.asked += known ? 1 : 0
+    const data = known ? { id, result: computers.ids } : { error: 'Not here', id }
+    queueMicrotask(() => {
+      port.onmessage({ data })
+    })
+  }
+}
+const joins = (): void => {
+  const event = new window.Event('message')
+  Object.assign(event, { data: 'core:port', ports: [port], source: window })
+  window.dispatchEvent(event)
+}
+Object.assign(window, { tucano: { connect: joins } })
 Object.assign(globalThis, { ResizeObserver: class { observe(): void {} unobserve(): void {} disconnect(): void {} } })
 
 let fake: State
@@ -29,6 +48,8 @@ vi.mock('../src/renderer/src/store', async (original) => {
   }
 })
 const { createRoot } = await import('react-dom/client')
+const { connect } = await import('../src/renderer/src/rpc')
+await connect(() => {})
 const { Composer } = await import('../src/renderer/src/components/Conversation')
 const base = (await vi.importActual<typeof import('../src/renderer/src/store')>('../src/renderer/src/store')).getState()
 
@@ -47,6 +68,7 @@ let root: Root
 beforeEach(() => {
   fake = { ...base, ready: true, people: [ana], you: 'ana', agents: [lia, rex], conversations: [dm, channel, pair], messages: {}, settings: {} } as unknown as State
   sent.length = 0
+  Object.assign(computers, { asked: 0, ids: [] })
   setServed({ postgres: { methods: ['snapshot', 'sendMessage'] } } as never)
   setAgentAccess({ service: 'available', manage: false })
   root = createRoot(document.getElementById('root')!)
@@ -171,6 +193,54 @@ describe('sending pictures and PDFs to an agent', () => {
     await tick()
     await submit('ch1')
     expect(shareOf()).toBeTruthy()
+  })
+
+  it('is offered for any file when the agent has a computer to open it on, and sends it', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
+    computers.ids = ['a1']
+    await render('dm1', [lia])
+    // Nothing attached: nobody asks.
+    expect(computers.asked).toBe(0)
+    await act(async () => {
+      draftFor('dm1').setText('soma a coluna')
+      draftFor('dm1').setItems([notes])
+    })
+    expect(computers.asked).toBe(1)
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }))
+    await tick()
+    await submit()
+    expect(shareOf()).toBe('any')
+  })
+
+  it('takes the choice back when the agent no longer has the computer', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
+    computers.ids = ['a1']
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setItems([notes, pdf])
+    })
+    await tick()
+    expect(choice()?.checked).toBeTruthy()
+    computers.ids = []
+    fake = { ...fake, computersRev: 1 }
+    await render('dm1', [lia])
+    // The PDF alone may still go, which is another choice.
+    expect(choice()?.checked).toBeFalsy()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareFiles', { name: 'Lia' }))
+  })
+
+  it('is offered for any file in a channel only when all of those it calls have one', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
+    computers.ids = ['a1']
+    await act(async () => {
+      draftFor('ch1').setItems([notes])
+    })
+    await render('ch1', [lia])
+    await type('@lia look')
+    expect(choice()?.checked).toBeFalsy()
+    await type('@lia @rex look')
+    expect(choice()).toBeNull()
   })
 
   // It answers only in a DM until it is released, so a channel never sends it anything.

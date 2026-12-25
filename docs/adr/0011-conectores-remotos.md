@@ -93,7 +93,7 @@ O que o serviço diz vai ao modelo marcado como dado, cortado no limite e sem os
 A regra é **uma fonte por resposta**:
 
 - Depois de ler um serviço, a resposta só lê esse mesmo serviço. Outro serviço, a wiki, os documentos, as notas e as conversas antigas ficam fora.
-- Depois de ler algo da equipe, a resposta não lê serviço nenhum.
+- Depois de ler algo da equipe, a resposta não lê serviço nenhum. Rodar código no [computador dos agentes](0016-computador-dos-agentes.md#numa-resposta) conta como fonte da equipe.
 - Quando o modelo pede várias consultas na mesma rodada, a primeira define a fonte. As que pedem outra não são feitas, e o modelo recebe o motivo.
 - Uma rodada que leva as notas pessoais ou o resumo da conversa não oferece `service_read`, e o servidor recusa se ela vier mesmo assim. As notas e o resumo saem do pedido assim que um serviço entra na resposta, o que acontece quando o modelo procura a ferramenta. `service_tools` consulta só o banco: nada do que o modelo escreve ali vai ao serviço.
 - Criar canal e fazer perguntas também saem.
