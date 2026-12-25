@@ -354,7 +354,8 @@ main[tabindex="-1"]:focus {
     flex-shrink: 1;
     max-width: none;
   }
-  .conversation .topbar__actions:has(> .topbar__call) {
+  .conversation .topbar__actions:has(> .topbar__call),
+  .main > .call-stage ~ .split .topbar__actions {
     gap: 0;
   }
   .call-card {
