@@ -14,6 +14,14 @@ function conflicts(person: string, agent: { name: string; handle: string | null 
   return (!!key && (key === nameKey(agent.name) || key === nameKey(agent.handle))) || personHandles({ name: person }).full === agent.handle
 }
 
+// Whether an agent called this could be taken for this person. People can be mentioned by first name
+// too: an agent doesn't take that shortcut either.
+export const looksLikePerson = (person: string, agent: { name: string; handle: string }): boolean =>
+  conflicts(person, agent) || personHandles({ name: person }).first === agent.handle
+
+// Two agents whose names give the same one read as the same.
+export const agentNameKey = (name: string): string => nameKey(name) || name
+
 export async function nameTaken(c: PoolClient, name: string, except?: string): Promise<boolean> {
   const key = nameKey(name)
   const handle = personHandles({ name }).full
@@ -26,6 +34,5 @@ export async function nameTaken(c: PoolClient, name: string, except?: string): P
 
 export async function matchesPerson(c: PoolClient, name: string, handle: string): Promise<boolean> {
   const members = await drizzleOn(c).select({ name: people.name }).from(people)
-  // People can be mentioned by first name too. Keep an agent from taking that shortcut.
-  return members.some((p) => conflicts(p.name, { name, handle }) || personHandles(p).first === handle)
+  return members.some((p) => looksLikePerson(p.name, { name, handle }))
 }

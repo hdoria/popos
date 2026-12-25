@@ -1,7 +1,7 @@
 import { parseHTML } from 'linkedom'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
 import { setServed } from '../src/renderer/src/served'
 import type { State } from '../src/renderer/src/store'
 import { L } from '../src/shared/lang'
@@ -31,7 +31,7 @@ const file = (name: string, kind: Artifact['kind']): Artifact => ({
 const host = document.getElementById('root')!
 const keep = `button[aria-label="${L('ui.docs.saveToDocs.keepInDocuments')}"]`
 const click = async (selector: string) => { await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click()) }
-const render = async () => { await act(async () => root.render(<><MessageRow message={msg} grouped /><Dialogs /></>)) }
+const render = async (message = msg) => { await act(async () => root.render(<><MessageRow message={message} grouped /><Dialogs /></>)) }
 let root: Root
 
 beforeEach(() => {
@@ -78,4 +78,27 @@ it.each([true, false])('leaves existing cards alone when saving is unavailable o
   expect(host.querySelector(keep)).toBeNull()
   expect(host.querySelectorAll('.artifact-image__show')).toHaveLength(2)
   expect(host.querySelectorAll('.artifact-card__main')).toHaveLength(3)
+})
+
+const made = { ...msg, author: { kind: 'agent', id: 'maker' }, text: 'Here is the plan.' } satisfies Message
+
+test.each(['completo', 'leve'] as const)('shows a file an agent made as one a person sent (%s)', async (viewMode) => {
+  fake = { ...fake, settings: { ...fake.settings, viewMode }, artifacts: [file('plan.docx', 'file')] }
+  await render(made)
+  expect(host.textContent).toContain('Here is the plan.')
+  expect(host.textContent).toContain('plan.docx')
+  expect(host.querySelectorAll('.artifact-card__main')).toHaveLength(1)
+  await click('.artifact-card__main')
+  expect(store.saveArtifact).toHaveBeenCalledWith(fake.artifacts[0])
+})
+
+test('keeps a file an agent made in Documents, and shows none under what a routine writes', async () => {
+  fake = { ...fake, artifacts: [file('plan.docx', 'file')] }
+  await render(made)
+  await click(`.artifact-card ${keep}`)
+  await click('.dc-picker .modal__foot .btn--primary')
+  await click('.modal__card:not(.dc-picker) .btn--primary')
+  expect(rpc).toHaveBeenCalledWith('docSaveArtifact', expect.objectContaining({ artifactId: 'plan.docx', consent: true }))
+  await render({ ...made, author: { kind: 'routine', id: 'daily' } })
+  expect(host.querySelector('.artifact-card')).toBeNull()
 })

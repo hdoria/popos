@@ -22,16 +22,16 @@ import type { AiServices } from './ai-services'
 import { aiServices } from './ai-services'
 import { Refusal } from './refusal'
 import { retireAgent } from './agent-deletion'
-import type { AskedIdentity } from './agent-identity'
+import type { AskedIdentity, Identity } from './agent-identity'
 import { identityChanges, identityOf } from './agent-identity'
-import { cleanName, nameKey } from '../people-rules'
+import { cleanName } from '../people-rules'
 import { lockAdministration, permissionsIn, permissionsOfEveryone, shareAdministration } from './administration'
 import { type ChatDelivery, conversationAt, conversationEvents, type PostgresChat } from './chat'
 import type { AgentReplies } from './agent-replies'
 import { AGENT_COLUMNS, type AgentRow, toRecord, visibleAgents } from './agent-rows'
 import { drizzleOn, type Tx } from './drizzle'
 import { beginFirstSetup } from './first-setup'
-import { matchesPerson, NAME_LOCK } from './person-names'
+import { agentNameKey, matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
@@ -92,9 +92,9 @@ async function checkIdentity(c: PoolClient, name: string, handle: string, action
   // name, just as while the agent is active. Restoration does not claim a new identity.
   if (action !== 'restore' && await matchesPerson(c, name, handle)) refuseAgent('name-taken')
   const rows = await drizzleOn(c).select({ id: agents.id, name: agents.name, handle: agents.handle, archived: agents.archivedAt }).from(agents).where(isNull(agents.deletedAt))
-  const key = nameKey(name) || name
+  const key = agentNameKey(name)
   const renaming = action === 'create' || (action === 'edit' && rows.find(r => r.id === id)?.name !== name)
-  if (rows.some((r) => r.id !== id && (r.handle === handle || (renaming && (nameKey(r.name) || r.name) === key)))) refuseAgent('name-taken')
+  if (rows.some((r) => r.id !== id && (r.handle === handle || (renaming && agentNameKey(r.name) === key)))) refuseAgent('name-taken')
   if (action !== 'edit' && rows.filter((r) => r.archived === null).length >= AGENT_LIMITS.agents) refuseAgent('limit')
 }
 
@@ -127,6 +127,15 @@ async function pauseAgent(db: Tx, id: string, now: number) {
   return [...replies, ...questions, ...approvals]
 }
 
+// An agent about to be made, each value already as it may be stored.
+export interface NewAgent extends Identity {
+  name: string
+  handle: string
+  wiki: AgentWiki
+  ai?: AiChoice
+  testing: boolean
+}
+
 export class PostgresAgents {
   private changes = 0
 
@@ -136,7 +145,8 @@ export class PostgresAgents {
     return this.changes
   }
 
-  private announce(out: ChatDelivery[]): void {
+  // What add() returned, once its transaction committed.
+  announce(out: ChatDelivery[]): void {
     this.changes++
     this.chat.announce(out)
   }
@@ -189,22 +199,29 @@ export class PostgresAgents {
           return { record: there, out: [] }
         }
       }
-      await checkIdentity(c, name, handle, 'create')
-      await this.mayUse(c, ai, undefined)
-      const row = (
-        await c.query<AgentRow>(
-          `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort, testing) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)
-           ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
-          [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
-        )
-      ).rows[0]
-      if (!row) refuseAgent('name-taken')
-      const record = toRecord(row!)
-      await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(effort === 'low' ? [] : ['effort']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : []), ...(testing ? ['testing'] : [])])
-      return { record, out: await this.agentEvents(c, record) }
+      return await this.add(c, actorId, { name, handle, role, look, effort, instructions, wiki, testing, ...(ai ? { ai } : {}) }, now)
     })
     this.announce(out)
     return toAgent(record, true)
+  }
+
+  // One more agent, in the transaction of whoever calls: it holds the administration and name locks, and checked that
+  // `actorId` may manage agents. `out` is for announce(), after the commit.
+  async add(c: PoolClient, actorId: string, agent: NewAgent, now: number): Promise<{ record: AgentRecord; out: ChatDelivery[] }> {
+    const { name, handle, role, look, effort, instructions, wiki, ai, testing } = agent
+    await checkIdentity(c, name, handle, 'create')
+    await this.mayUse(c, ai, undefined)
+    const row = (
+      await c.query<AgentRow>(
+        `INSERT INTO agents (id, name, handle, instructions, wiki, ai_provider, ai_model, ai_account, created_by, created_at, updated_at, role, look, effort, testing) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14)
+         ON CONFLICT (handle) DO NOTHING RETURNING ${AGENT_COLUMNS}`,
+        [randomUUID(), name, handle, instructions, wiki, ...aiValues(ai), actorId, now, role, look, effort, testing]
+      )
+    ).rows[0]
+    if (!row) refuseAgent('name-taken')
+    const record = toRecord(row!)
+    await this.audit(c, actorId, 'agent.created', record.id, now, ['name', 'handle', 'instructions', ...(role === '' ? [] : ['role']), ...(look === null ? [] : ['look']), ...(effort === 'low' ? [] : ['effort']), ...(wiki !== 'none' ? ['wiki'] : []), ...(ai ? ['ai'] : []), ...(testing ? ['testing'] : [])])
+    return { record, out: await this.agentEvents(c, record) }
   }
 
   // An agent's new name, handle, role, look (`look`: null, the one made from its id), effort, instructions, wiki reading or AI

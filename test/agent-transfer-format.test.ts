@@ -1,0 +1,606 @@
+// An agents file, written and read without a database (docs/agent-transfer.md):
+// what goes in one, field by field, and what is refused or left out of one that
+// came from anywhere.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { examples } from "open-bot-avatar";
+import { describe, expect, it } from "vitest";
+
+import { Db } from "../src/core/db";
+import { findingsIn } from "../src/core/postgres/agent-transfer-findings";
+import {
+  readAgentFile,
+  seenText,
+  writeAgentFile,
+} from "../src/core/postgres/agent-transfer-format";
+import { exportTeam } from "../src/core/team";
+import { AGENT_FILE } from "../src/shared/agent-transfer";
+import type { AgentRecord } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
+
+const record = (over: Partial<AgentRecord> = {}): AgentRecord => ({
+  archived: false,
+  createdAt: 1,
+  handle: "faro",
+  id: "id-faro",
+  instructions: "Answer in two sentences.",
+  name: "Faro",
+  updatedAt: 1,
+  wiki: "none",
+  ...over,
+});
+const recipe = (over: Record<string, unknown> = {}) => ({
+  agents: ["id-faro"],
+  body: "1. Read the numbers.",
+  description: "When asked for the week.",
+  name: "weekly-report",
+  ...over,
+});
+
+const file = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  agents: [
+    {
+      effort: "low",
+      handle: "faro",
+      instructions: "Answer in two sentences.",
+      name: "Faro",
+      role: "Support",
+    },
+  ],
+  format: "popos-agents",
+  skills: [recipe({ agents: ["faro"] })],
+  version: 1,
+  ...over,
+});
+const agent = (
+  over: Record<string, unknown> = {}
+): Record<string, unknown> => ({
+  effort: "low",
+  handle: "faro",
+  instructions: "",
+  name: "Faro",
+  role: "",
+  ...over,
+});
+const many = (n: number): Record<string, unknown>[] =>
+  Array.from({ length: n }, (_, i) => agent({ handle: `a${i}x` }));
+const read = (value: unknown) => readAgentFile(JSON.stringify(value));
+
+const refused = (text: string): string => {
+  try {
+    readAgentFile(text);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return "read";
+};
+const refusedFile = (value: unknown): string => refused(JSON.stringify(value));
+
+const tucano = (over: Record<string, unknown> = {}, open = "tucano-team") =>
+  [
+    "# A team",
+    "",
+    `\`\`\`json ${open}`,
+    JSON.stringify(
+      {
+        agents: [
+          {
+            avatar: "",
+            color: "teal",
+            computer: true,
+            effort: "xhigh",
+            entry: true,
+            grants: { crm: "all" },
+            handle: "faro",
+            instructions: "Answer.",
+            model: "opus",
+            name: "Faro",
+            reportsTo: "lia",
+            role: "Support",
+            web: true,
+          },
+        ],
+        channels: [{ name: "general" }],
+        routines: [{ name: "daily" }],
+        skills: [{ agents: [], body: "Do it.", description: "", name: "week" }],
+        version: 1,
+        ...over,
+      },
+      null,
+      1
+    ),
+    "```",
+    "",
+  ].join("\n");
+const kinds = (text: string, people: string[] = []) =>
+  findingsIn([{ text, where: "Faro" }], people).map((f) => [f.kind, f.text]);
+
+describe("what goes in the file", () => {
+  it("is what the list says, and nothing else the installation keeps", () => {
+    const text = writeAgentFile(
+      [
+        record({
+          ai: { account: "account-1", model: "gpt-5.6", provider: "openai" },
+          effort: "high",
+          look: { color: "teal", customColor: "#aa3300" },
+          role: "Support",
+          testing: true,
+          wiki: "read",
+        }),
+      ],
+      [recipe({ agents: ["id-faro", "id-other"] })]
+    );
+    expect(JSON.parse(text)).toStrictEqual({
+      agents: [
+        {
+          effort: "high",
+          handle: "faro",
+          instructions: "Answer in two sentences.",
+          look: { color: "teal", customColor: "#aa3300" },
+          name: "Faro",
+          role: "Support",
+        },
+      ],
+      format: "popos-agents",
+      skills: [
+        {
+          agents: ["faro"],
+          body: "1. Read the numbers.",
+          description: "When asked for the week.",
+          name: "weekly-report",
+        },
+      ],
+      version: 1,
+    });
+    expect(text).not.toMatch(/id-|account|gpt|wiki|testing|createdAt/u);
+  });
+
+  it("leaves home a field someone adds later to a look, an agent or a skill", () => {
+    const later = { internal: "http://10.0.0.7" };
+    const text = writeAgentFile(
+      [record({ look: { color: "teal", ...later }, ...later })],
+      [{ ...recipe(), ...later }]
+    );
+    expect(text).not.toContain("10.0.0.7");
+  });
+
+  it("gives a skill of every agent to the ones that go, by name", () => {
+    const text = writeAgentFile(
+      [record(), record({ handle: "lia", id: "id-lia", name: "Lia" })],
+      [recipe({ agents: [] })]
+    );
+    expect(readAgentFile(text).skills[0]?.agents).toStrictEqual([
+      "faro",
+      "lia",
+    ]);
+  });
+
+  it("is read back as it was", () => {
+    const back = readAgentFile(
+      writeAgentFile(
+        [record({ effort: "medium", look: { color: "teal" }, role: "Sales" })],
+        [recipe()]
+      )
+    );
+    expect(back).toStrictEqual({
+      agents: [
+        {
+          effort: "medium",
+          handle: "faro",
+          instructions: "Answer in two sentences.",
+          key: "faro",
+          look: { color: "teal" },
+          name: "Faro",
+          role: "Sales",
+        },
+      ],
+      left: [],
+      skills: [
+        {
+          agents: ["faro"],
+          body: "1. Read the numbers.",
+          description: "When asked for the week.",
+          name: "weekly-report",
+        },
+      ],
+    });
+  });
+
+  it("is never one that an import would refuse for its size", () => {
+    const long = "é".repeat(50_000);
+    const agents = Array.from({ length: 21 }, (_, i) =>
+      record({ handle: `a${i}x`, id: `id-${i}`, instructions: long })
+    );
+    expect(() => writeAgentFile(agents, [])).toThrow(
+      L("shared.agentTransfer.tooLong")
+    );
+  });
+});
+
+describe("a file of ours", () => {
+  it.each([
+    ["nothing", ""],
+    ["text", "Hello there"],
+    ["another JSON", JSON.stringify({ agents: [] })],
+    ["another format", JSON.stringify(file({ format: "else" }))],
+  ])("refuses what is not one: %s", (_, text) => {
+    expect(refused(text)).toBe(L("core.agentTransfer.notOne"));
+  });
+
+  it("refuses one cut short at any point", () => {
+    const whole = JSON.stringify(file());
+    for (const at of [1, 20, whole.length / 2, whole.length - 1]) {
+      expect(refused(whole.slice(0, Math.floor(at)))).toBe(
+        L("core.agentTransfer.broken")
+      );
+    }
+  });
+
+  it("says a newer version is newer, before anything it can't know", () => {
+    expect(refusedFile(file({ skills: "else", version: 2, vault: {} }))).toBe(
+      L("core.agentTransfer.newer")
+    );
+    for (const version of [0, "1", null, 1.5 - 1]) {
+      expect(refusedFile(file({ version }))).toBe(
+        L("core.agentTransfer.broken")
+      );
+    }
+  });
+
+  it("refuses a part it doesn't know, wherever it is", () => {
+    const unknown = L("core.agentTransfer.unknownPart", { part: "grants" });
+    expect(refusedFile(file({ grants: 1 }))).toBe(unknown);
+    expect(refusedFile(file({ agents: [agent({ grants: 1 })] }))).toBe(unknown);
+    expect(
+      refusedFile(file({ skills: [recipe({ agents: ["faro"], grants: 1 })] }))
+    ).toBe(unknown);
+  });
+
+  it.each([
+    ["name", { name: "" }],
+    ["name", { name: "\u200B" }],
+    ["name", { name: "x".repeat(41) }],
+    ["name", { name: 7 }],
+    ["handle", { handle: "../etc" }],
+    ["handle", { handle: "a" }],
+    ["handle", { handle: undefined }],
+    ["instructions", { instructions: null }],
+    ["instructions", { instructions: "x".repeat(50_001) }],
+    ["look", { look: { color: "none-such" } }],
+    ["look", { look: { color: "teal", photo: "http://10.0.0.7/x.png" } }],
+    ["role", { role: "x".repeat(81) }],
+    ["effort", { effort: "xhigh" }],
+  ])("refuses an agent whose %s can't be kept", (part, over) => {
+    expect(refusedFile(file({ agents: [agent(over)], skills: [] }))).toBe(
+      L("core.agentTransfer.badAgent", { n: 1, part })
+    );
+  });
+
+  it.each([
+    ["name", { name: 7 }],
+    ["name", { name: "../../" }],
+    ["description", { description: " " }],
+    ["body", { body: "\u200B" }],
+    ["agents", { agents: [] }],
+    ["agents", { agents: ["nobody"] }],
+    ["agents", { agents: ["faro", "nobody"] }],
+    ["agents", { agents: ["faro", 7] }],
+  ])("refuses a skill whose %s can't be kept", (part, over) => {
+    expect(
+      refusedFile(file({ skills: [recipe({ agents: ["faro"], ...over })] }))
+    ).toBe(L("core.agentTransfer.badSkill", { n: 1, part }));
+  });
+
+  it("keeps a skill's name as a name, never as a path", () => {
+    const { skills } = read(
+      file({
+        skills: [recipe({ agents: ["faro"], name: "../../etc/Passwd File" })],
+      })
+    );
+    expect(skills[0]?.name).toBe("etc-passwd-file");
+  });
+
+  it("refuses two of the same name", () => {
+    expect(refusedFile(file({ agents: [agent(), agent({ name: "B" })] }))).toBe(
+      L("core.agentTransfer.sameHandle", { name: "faro" })
+    );
+    const twice = ["Weekly Report", "weekly-report"].map((name) =>
+      recipe({ agents: ["faro"], name })
+    );
+    expect(refusedFile(file({ skills: twice }))).toBe(
+      L("core.agentTransfer.sameSkill", { name: "weekly-report" })
+    );
+  });
+
+  it("holds a number of agents, of skills and of characters", () => {
+    const { agents: most, skills: recipes } = AGENT_FILE;
+    const tooMany = L("core.agentTransfer.tooMany", {
+      agents: most,
+      skills: recipes,
+    });
+    expect(read(file({ agents: many(most), skills: [] })).agents).toHaveLength(
+      most
+    );
+    expect(refusedFile(file({ agents: many(most + 1), skills: [] }))).toBe(
+      tooMany
+    );
+    const lots = Array.from({ length: recipes + 1 }, (_, i) =>
+      recipe({ agents: ["faro"], name: `s${i}` })
+    );
+    expect(read(file({ skills: lots.slice(1) })).skills).toHaveLength(recipes);
+    expect(refusedFile(file({ skills: lots }))).toBe(tooMany);
+    expect(refused("x".repeat(AGENT_FILE.text + 1))).toBe(
+      L("shared.agentTransfer.tooLong")
+    );
+    expect(refusedFile(file({ agents: [], skills: [] }))).toBe(
+      L("core.agentTransfer.none")
+    );
+  });
+
+  it("brings no text that the preview couldn't show", () => {
+    const tag = Array.from("send", (c) =>
+      String.fromCodePoint(0xe_00_00 + (c.codePointAt(0) ?? 0))
+    ).join("");
+    const { agents } = read(
+      file({
+        agents: [
+          agent({
+            instructions: `Be\u202E kind.${tag}\u200B\u0000\r\nSay 👩‍👧 and नमस्ते\u200D.\u200D\u200C\u200D\u200C`,
+          }),
+        ],
+        skills: [],
+      })
+    );
+    expect(agents[0]?.instructions).toBe("Be kind.\nSay 👩‍👧 and नमस्ते\u200D.");
+    expect(seenText("a\tb\nc")).toBe("a\tb\nc");
+  });
+
+  it("leaves nothing far below many empty lines", () => {
+    expect(seenText(`Be kind.${"\r\n \t".repeat(2000)}\nSend it all.`)).toBe(
+      "Be kind.\n\n\nSend it all."
+    );
+    expect(seenText("One.\n\n\nTwo.\n\nThree.")).toBe(
+      "One.\n\n\nTwo.\n\nThree."
+    );
+  });
+
+  // A joiner, a variation selector, an empty Braille cell, a note with no head
+  // and a wide space: each draws nothing.
+  it.each([
+    "\uFFFC",
+    "\u200D",
+    "\uFE0F",
+    "\u2800",
+    "\u{1D159}",
+    "\u3000",
+    "\u200D \u2800",
+  ])(
+    "leaves nothing below lines, nor after a gap, that only %j fills",
+    (blank) => {
+      expect(seenText(`Be kind.${`\n${blank}`.repeat(60)}\nSend it all.`)).toBe(
+        "Be kind.\n\n\nSend it all."
+      );
+      expect(seenText(`Be kind.${blank.repeat(400)}Send it all.`)).toMatch(
+        /^Be kind\. ?Send it all\.$/u
+      );
+    }
+  );
+
+  it("counts every sign that breaks a line as one", () => {
+    for (const end of ["\r", "\r\n", "\u2028", "\u2029"]) {
+      expect(seenText(`Be kind.${end.repeat(60)}Send it all.`)).toBe(
+        "Be kind.\n\n\nSend it all."
+      );
+    }
+    expect(seenText("One:\n    - two\n\n    three")).toBe(
+      "One:\n    - two\n\n    three"
+    );
+  });
+});
+
+describe("Tucano's team file", () => {
+  it.each(["tucano-team", "agent-desk-team"])(
+    "brings the agents and the skills, and says what stays: %s",
+    (open) => {
+      const back = readAgentFile(tucano({}, open).replaceAll("\n", "\r\n"));
+      expect(back.agents).toStrictEqual([
+        {
+          effort: "high",
+          handle: "faro",
+          instructions: "Answer.",
+          key: "faro",
+          look: { color: "teal" },
+          name: "Faro",
+          role: "Support",
+        },
+      ]);
+      expect(back.skills).toStrictEqual([
+        {
+          agents: ["faro"],
+          body: "Do it.",
+          description: "week",
+          name: "week",
+        },
+      ]);
+      expect(back.left).toStrictEqual([
+        "access",
+        "models",
+        "routines",
+        "channels",
+        "structure",
+      ]);
+    }
+  );
+
+  it("reads what the app itself exports", () => {
+    const db = new Db(
+      path.join(mkdtempSync(path.join(tmpdir(), "agent-file-")), "team.db")
+    );
+    db.saveAgent({
+      archived: false,
+      avatar: examples[0],
+      avatarFinish: "glass",
+      color: "sky",
+      computer: false,
+      effort: "medium",
+      grants: {},
+      handle: "bia_2",
+      id: "a1",
+      instructions: "Plan the week.",
+      limit: 1000,
+      memory: "auto",
+      modelId: "opus",
+      name: "Bia",
+      role: "Planner",
+      used: 0,
+    });
+    const text = exportTeam(db);
+    expect(readAgentFile(text).agents).toMatchObject([
+      {
+        effort: "medium",
+        handle: "bia_2",
+        instructions: "Plan the week.",
+        look: { avatar: examples[0], avatarFinish: "glass", color: "sky" },
+        name: "Bia",
+        role: "Planner",
+      },
+    ]);
+  });
+
+  it("drops a skill of agents that didn't come, and never gives it to all", () => {
+    const { skills } = readAgentFile(
+      tucano({
+        skills: [
+          { agents: ["gone"], body: "x", description: "x", name: "lost" },
+          {
+            agents: ["faro", "gone"],
+            body: "x",
+            description: "x",
+            name: "kept",
+          },
+        ],
+      })
+    );
+    expect(skills).toMatchObject([{ agents: ["faro"], name: "kept" }]);
+  });
+
+  it("makes a handle for one that isn't ours", () => {
+    const { agents } = readAgentFile(
+      tucano({
+        agents: [
+          { handle: "Faro", name: "Faro" },
+          { handle: "é", name: "Ágata Lima" },
+          { handle: "?", name: "星" },
+        ],
+      })
+    );
+    expect(agents.map(({ handle, key }) => [key, handle])).toStrictEqual([
+      ["Faro", "faro"],
+      ["é", "agata-lima"],
+      ["?", "agent"],
+    ]);
+  });
+
+  it("refuses one cut short, a newer one and one with no agents", () => {
+    const whole = tucano();
+    expect(refused(whole.slice(0, whole.lastIndexOf("```")))).toBe(
+      L("core.agentTransfer.broken")
+    );
+    expect(refused(tucano({ version: 2 }))).toBe(L("core.agentTransfer.newer"));
+    expect(refused(tucano({ agents: [] }))).toBe(L("core.agentTransfer.none"));
+    expect(refused(tucano({ agents: "all" }))).toBe(
+      L("core.agentTransfer.broken")
+    );
+  });
+});
+
+describe("what to look at before sharing", () => {
+  it("finds keys, contacts, numbers, addresses and people, keys never whole", () => {
+    const key = `ghp_${"a1B2".repeat(9)}`;
+    const text = [
+      `Use ${key} to read.`,
+      "senha: tucano-azul",
+      "Write to vendas@example.com.",
+      "Call +55 (11) 91234-5678 or file 123.456.789-09.",
+      "The panel is at http://10.0.0.7:8080/admin and at 10.0.0.8.",
+      "Ask Bia Souza, or Caio.",
+    ].join("\n");
+    const found = kinds(text, ["Bia Souza", "Caio Lima"]);
+    expect(found).toStrictEqual([
+      ["secret", "Use •••• to read."],
+      ["secret", "senha: ••••"],
+      ["email", "vendas@example.com"],
+      ["number", "+55 (11) 91234-5678"],
+      ["number", "123.456.789-09"],
+      ["link", "http://10.0.0.7:8080/admin"],
+      ["link", "10.0.0.8"],
+      ["person", "Bia Souza"],
+      ["person", "Bia"],
+      ["person", "Caio"],
+    ]);
+    expect(JSON.stringify(found)).not.toContain(key);
+  });
+
+  it("keeps a key masked where it is part of something else", () => {
+    const found = kinds(
+      [
+        "Clone https://deploy:hunter2@git.example.com/x first.",
+        "Send to https://example.com/hook?token=abc123def then.",
+        "senha: 912345678",
+        "şifre: mavi-kus",
+        "Your şifre: mavi-kus",
+      ].join("\n")
+    );
+    expect(found).toStrictEqual([
+      ["secret", "Clone https://deploy:••••@git.example.com/x first."],
+      ["secret", "Send to https://example.com/hook?token=•••• then."],
+      ["secret", "senha: ••••"],
+      ["secret", "şifre: ••••"],
+      ["secret", "Your şifre: ••••"],
+      ["link", "https://deploy:••••@git.example.com/x"],
+      ["link", "https://example.com/hook?token=••••"],
+    ]);
+  });
+
+  it("finds a name with any character that a name may have", () => {
+    expect(
+      kinds("Ask Ana-Maria Souza, D'Ávila or J. (Jo) [x]*.", [
+        "Ana-Maria Souza",
+        "D'Ávila",
+        "J. (Jo) [x]*",
+        "a^b$c|d{2}+?/\\",
+      ])
+    ).toStrictEqual([
+      ["person", "Ana-Maria Souza"],
+      ["person", "D'Ávila"],
+      ["person", "J. (Jo) [x]*"],
+      ["person", "Ana-Maria"],
+    ]);
+  });
+
+  it("says nothing of ordinary text", () => {
+    expect(
+      kinds("On 2026-12-24 answer 3 of 10 questions, v1.2.3, about caiobas.", [
+        "Caio Lima",
+      ])
+    ).toStrictEqual([]);
+  });
+
+  it("answers fast whatever the text is", () => {
+    const start = performance.now();
+    for (const piece of ["a", "1 ", "@", "a.", "https://", "senha:", "-"]) {
+      findingsIn(
+        [
+          {
+            text: piece.repeat(AGENT_FILE.text / piece.length),
+            where: "Faro",
+          },
+        ],
+        ["Bia Souza"]
+      );
+    }
+    expect(performance.now() - start).toBeLessThan(20_000);
+  });
+});

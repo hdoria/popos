@@ -176,9 +176,28 @@ When a message doesn't go, the log has a line that starts with `[email]` and the
 
 At most 3,000 sign-in codes and invites go out in an hour. Past that, the log says `[email] not sent, too many this hour`.
 
+## Calls
+
+Audio and video calls in a conversation need two more programs: [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which carries the media, and the voice service (`agentes-voice`), which controls it. No screen shows calls yet. [Reuniões](postgres-calls.md) has the rules, and [ADR 0015](adr/0015-porta-da-reuniao.md) says why the browser reaches LiveKit's signalling only through this server.
+
+| Variable | Default | |
+|---|---|---|
+| `TUCANO_VOICE_URL` | none | The voice service's address, such as `http://10.0.0.2:7900` |
+| `TUCANO_VOICE_TOKEN` | none | Its service token, at least 32 characters. Never in a file under version control |
+| `TUCANO_VOICE_TOKEN_FILE` | none | An absolute path to a file with the token, in place of the variable |
+| `TUCANO_LIVEKIT_URL` | none | LiveKit's signalling address, such as `http://10.0.0.2:7880` |
+
+Without any of them, this server offers no calls, and ends the ones in progress when it starts. With one set and another missing or wrong, it refuses to start and names the variable.
+
+- Keep both addresses on a private network. Whoever reaches LiveKit's signalling port with an old credential enters without this server knowing, until it compares the room with the call, every 5 seconds. Use `http` only inside that network.
+- LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
+- Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed.
+- A reverse proxy in front of this server must pass WebSocket connections under `/calls/`.
+- When something goes wrong with the media, the log has the status the service gave, never its words, the token or a credential. The same line comes at most once a minute.
+
 ## Signing in with the company's account
 
-The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
+The owner can connect the company's identity provider, any that speaks OpenID Connect. Whoever is already here links the account they have there and signs in with it from then on. Whoever was invited can accept the invite with it. The other ways in still work. [ADR 0014](adr/0014-entrada-pela-empresa.md) has the rules and what is still missing.
 
 1. In **Pessoas e papéis** (People and roles), under **Entrada pela empresa** (Company sign-in), choose **Conectar provedor** and copy the return address. It is `https://<your address>/sign-in/company/callback`, built from `TUCANO_URL`.
 2. In the provider, create a web application and register that address in it.
@@ -191,6 +210,8 @@ The owner can connect the company's identity provider, any that speaks OpenID Co
 | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0`, with the tenant's id and not `common` |
 | Okta | `https://<your org>.okta.com` |
 
+- **An invite made for an email** takes only an account whose email the provider says it checked (the `email_verified` claim), and that email becomes the person's here. They can start from the invite's link or from the sign-in page. An invite without an email takes any account of whoever has its link, unless the provider says it checked an email that is already someone's here. The invite's own form, with only a name, still works.
+- Microsoft Entra ID usually doesn't send `email_verified`. Make those invites without an email and send their link, or let people link the account after they are in.
 - **Turning someone off in the provider doesn't take them out of here.** Their devices stay signed in. [Suspend](postgres-suspension.md) or remove them here too.
 - Whoever runs the provider can sign in as anyone who linked an account.
 - Changing the provider's address or the client's id undoes every link, and each person links theirs again. A new secret for the same client keeps them.

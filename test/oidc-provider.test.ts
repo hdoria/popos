@@ -100,6 +100,8 @@ describe("who came", () => {
   it("is the account the provider vouches for", async () => {
     await expect(come()).resolves.toStrictEqual({
       account: "ana@example.com",
+      email: "ana@example.com",
+      name: "Ana",
       subject: "ana-0001",
     });
   });
@@ -108,6 +110,7 @@ describe("who came", () => {
     provider.account = { name: "Ana\n\u202Edos  Santos\t", sub: "x" };
     await expect(come()).resolves.toStrictEqual({
       account: "Ana dos Santos",
+      name: "Ana dos Santos",
       subject: "x",
     });
     provider.account = { sub: "x" };
@@ -124,6 +127,7 @@ describe("who came", () => {
     };
     await expect(come()).resolves.toStrictEqual({
       account: "outra",
+      name: "Outra Pessoa",
       subject: "x",
     });
     provider.account = {
@@ -133,6 +137,27 @@ describe("who came", () => {
     };
     await expect(come()).resolves.toStrictEqual({ subject: "x" });
   });
+
+  it.each([
+    ["Ana@Example.COM", true, "ana@example.com"],
+    ["ana@example.com", "true", undefined],
+    ["ana@example.com", 1, undefined],
+    ["ana@example.com", undefined, undefined],
+    ["ana@example.com\n", true, "ana@example.com"],
+    ["ana@example.com, bia@example.com", true, undefined],
+    ["ana", true, undefined],
+    [["ana@example.com"], true, undefined],
+  ])(
+    "has the address %j, said to be checked with %j, as %j",
+    async (...row) => {
+      const [email, verified, read] = row;
+      provider.lies = {
+        claims: (claims) => ({ ...claims, email, email_verified: verified }),
+      };
+      const came = await come();
+      expect(came.email).toBe(read);
+    }
+  );
 
   it("is told with the secret in the form, or with none", async () => {
     provider.lies = {

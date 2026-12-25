@@ -18,6 +18,7 @@ import { answerRpc } from '../src/core/postgres/server-messages'
 import { PostgresSkills } from '../src/core/postgres/skills'
 import { PostgresWiki } from '../src/core/postgres/wiki'
 import { EVERYTHING } from '../src/shared/access'
+import { FILE_TOOL } from '../src/shared/agent-made-files'
 import { AGENT_LIMITS } from '../src/shared/agents'
 import { MAX_DOC_NAME, MAX_FOLDER_DEPTH, noAccess } from '../src/shared/docs'
 import { L } from '../src/shared/lang'
@@ -34,7 +35,8 @@ interface Body {
   input: { type?: string; output?: string }[]
 }
 interface Ids { prompt: string; searched: string }
-const names = (body: Body) => body.tools?.map(t => t.name) ?? []
+// What a round may look up or propose. The file it may make instead has its own tests (postgres-made-files.test.ts).
+const names = (body: Body) => body.tools?.map(t => t.name).filter(name => name !== FILE_TOOL) ?? []
 const result = (body: Body) => {
   const last = body.input.at(-1)
   expect(last?.type).toBe('function_call_output')
@@ -766,6 +768,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(await ask({ text: 'Atlas proposal' })).toMatchObject({ status: 'done' })
       const published = await ask({ text: 'Atlas route', files: [{ name: 'hidden-map.txt', data: data('hidden-map-data') }] })
       expect(published.status).toBe('done')
+      // An answer that also proposed something to keep is an answer all the same.
+      const kept = await pool.query(`INSERT INTO tool_approvals (id, reply_id, agent_id, conversation_id, requested_by, tool, args, created_at, expires_at)
+        SELECT 'kept-' || r.id, r.id, r.agent_id, r.conversation_id, r.requested_by, 'remember', '{"text": "Only on the card"}', 1, 2 FROM agent_replies r
+        WHERE r.conversation_id = $1 AND r.status = 'done' AND NOT EXISTS (SELECT 1 FROM tool_approvals t WHERE t.reply_id = r.id)`, [dm])
+      expect(kept.rowCount).toBe(1)
       for (const body of bodies) expect(names(body)).not.toContain('search_threads')
       const summary = await pool.query(`UPDATE messages SET thread_summary = 'hidden-summary', thread_summary_at = at, thread_summary_until = at
         WHERE id = (SELECT thread_id FROM messages WHERE id = $1)

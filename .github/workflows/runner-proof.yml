@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths: &paths
+      - ".dockerignore"
       - ".github/workflows/runner-proof.yml"
       - "deploy/runner.yaml"
       - "docker/runner/**"

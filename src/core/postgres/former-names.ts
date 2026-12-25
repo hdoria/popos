@@ -5,6 +5,7 @@
 // and roles.
 import type { Pool, PoolClient } from "pg";
 import { visibleFolderIds } from "../../shared/doc-access";
+import { teamBoardRight } from "../../shared/team-board";
 import type { Person } from "../../shared/types";
 import { isAdmin, loadWorld } from "./document-access";
 import {
@@ -71,6 +72,17 @@ const FILED = `
      WHERE e.by_person = ANY($1)
   ) x JOIN document_folders f ON f.id = x.folder_id`;
 
+interface OnBoard {
+  person_id: string;
+  team_id: string;
+}
+
+// On the boards of teams: what they said on a card, and the cards they added.
+const ON_BOARDS = `
+  SELECT m.person_id, t.team_id FROM team_card_comments m JOIN team_cards t ON t.id = m.card_id
+   WHERE m.person_id = ANY($1)
+  UNION SELECT created_by, team_id FROM team_cards WHERE created_by = ANY($1)`;
+
 async function inConversations(
   c: Pool | PoolClient,
   former: string[],
@@ -134,6 +146,34 @@ async function inDocuments(
   };
 }
 
+async function onBoards(
+  c: PoolClient,
+  former: string[],
+  viewers: Person[]
+): Promise<(viewer: Person) => string[]> {
+  const { rows } = await c.query<OnBoard>(ON_BOARDS, [former]);
+  if (rows.length === 0) {
+    return () => [];
+  }
+  const { rows: places } = await c.query<OnBoard & { manager: boolean }>(
+    "SELECT person_id, team_id, manager FROM team_people WHERE team_id = ANY($1) AND person_id = ANY($2)",
+    [rows.map((r) => r.team_id), viewers.map((p) => p.id)]
+  );
+  return (viewer) => {
+    const mine = new Map(
+      places
+        .filter((p) => p.person_id === viewer.id)
+        .map((p) => [p.team_id, p.manager])
+    );
+    return rows
+      .filter(
+        (r) =>
+          teamBoardRight(viewer.role, mine.get(r.team_id) ?? null) !== undefined
+      )
+      .map((r) => r.person_id);
+  };
+}
+
 // Reads once, in the caller's transaction, and answers for each of `viewers`.
 export async function formerNames(
   c: PoolClient,
@@ -151,11 +191,13 @@ export async function formerNames(
   const wiki = (await c.query<{ id: string; admins: boolean }>(WIKI, [ids]))
     .rows;
   const filed = await inDocuments(c, ids, viewers[0]);
+  const boards = await onBoards(c, ids, viewers);
   return (viewer) => {
     const shown = new Set([
       ...said(viewer),
       ...wiki.filter((w) => !w.admins || isAdmin(viewer)).map((w) => w.id),
       ...filed(viewer),
+      ...boards(viewer),
     ]);
     return former.filter((p) => shown.has(p.id));
   };

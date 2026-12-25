@@ -170,10 +170,10 @@ export interface BoardReplyProgress {
   threadId?: string | null
 }
 
-// What a reply is doing now, past waiting for its text: the kind of thing it went to read, or the connected service
-// it is using, by the name the team gave it. Never what it looked for or found.
+// What a reply is doing now, past waiting for its text: the kind of thing it went to read, the connected service
+// it is using, by the name the team gave it, or a file it is writing. Never what it looked for, found or wrote.
 export type ReplyStep =
-  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' }
+  | { kind: 'wiki' | 'documents' | 'skills' | 'memories' | 'threads' | 'file' }
   | { kind: 'service'; name: string }
 
 // A reply as whoever asked may follow it.
@@ -244,7 +244,7 @@ export interface AgentRecord {
 export const AGENT_COLORS: readonly AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
 
 // The same color for the same agent, everywhere.
-function colorOf(id: string): AgentColor {
+export function colorOf(id: string): AgentColor {
   let h = 0
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return AGENT_COLORS[h % AGENT_COLORS.length]!
