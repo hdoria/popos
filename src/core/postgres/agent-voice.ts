@@ -39,8 +39,12 @@ const RECENT = 20;
 // Of what the agent says of a piece of work: the rest is in the conversation.
 const SAID = 600;
 const LONGEST = 4000;
-// How long after a call its last words may still come.
+// How long after a call its last words may still come, however long its room
+// takes to close.
 const LAST_WORDS_MS = 60_000;
+// An announcement that the person cut short is known by its first words. With
+// fewer, it may as well be something else the agent said.
+const KNOWN_BY = 3;
 
 export interface SpokenLine {
   // `u:` a person, `a:` an agent.
@@ -183,6 +187,8 @@ export class AgentVoice {
   private readonly o: Options;
   // The answer each call waits for: one at a time, the last one asked for.
   private readonly answering = new Map<string, AbortController>();
+  // When each call was over, as far as this server saw.
+  private readonly endedAt = new Map<string, number>();
   // What this server had an agent say in each call. It is in the conversation
   // already, so hearing it said writes nothing: once, at the time it was heard.
   private readonly told = new Map<
@@ -313,6 +319,10 @@ export class AgentVoice {
   // told before, of someone not in the call or of a call that isn't there writes
   // nothing.
   async said(callId: string, lines: SpokenLine[]): Promise<void> {
+    const over = this.endedAt.get(callId);
+    if (over !== undefined && Date.now() - over > LAST_WORDS_MS) {
+      return;
+    }
     const conversationId = await this.conversationOf(callId);
     if (conversationId === undefined) {
       return;
@@ -333,7 +343,8 @@ export class AgentVoice {
   }
 
   // Work the person asked for: what they said, as a message of theirs that calls
-  // the agent. Asked twice, it is the same one. Returns the message.
+  // the agent. Asked twice while it is being done, it is the same one. Returns
+  // the message.
   async ask(p: {
     agentId: string;
     callId: string;
@@ -403,9 +414,14 @@ export class AgentVoice {
     }
   }
 
-  // The call is over: nobody waits for its answer.
+  // The call is over: nobody waits for its answer. Told again each time its room
+  // is tried, it ended the first time.
   ended(callId: string): void {
     this.answering.get(callId)?.abort();
+    if (this.endedAt.has(callId)) {
+      return;
+    }
+    this.endedAt.set(callId, Date.now());
     setTimeout(() => {
       this.told.delete(callId);
     }, LAST_WORDS_MS).unref();
@@ -513,11 +529,12 @@ export class AgentVoice {
     }
     const told = this.told.get(callId) ?? [];
     const words = sameWords(text);
+    const known = words.split(" ").length >= KNOWN_BY;
+    const unheard = told.filter((one) => one.heardAt === undefined);
     const said =
       told.find((one) => one.heardAt === startMs) ??
-      told.find(
-        (one) => one.heardAt === undefined && one.words.startsWith(words)
-      );
+      unheard.find((one) => one.words === words) ??
+      unheard.find((one) => known && one.words.startsWith(words));
     if (said === undefined) {
       return false;
     }

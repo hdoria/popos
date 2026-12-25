@@ -1072,7 +1072,7 @@ export const spokenLines = pgTable(
     byAgent: boolean('by_agent').notNull(),
     callId: text('call_id').notNull(),
     messageId: text('message_id').primaryKey().references(() => messages.id, { onDelete: 'cascade' }),
-    startMs: integer('start_ms').notNull(),
+    startMs: integer('start_ms'),
   },
   (t) => [
     unique('spoken_lines_call_id_by_agent_start_ms_key').on(t.callId, t.byAgent, t.startMs),

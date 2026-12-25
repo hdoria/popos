@@ -37,6 +37,7 @@ import { PostgresChatPages } from "../src/server/postgres-chat";
 import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
 import type { EnteredCall } from "../src/shared/calls";
 import { L, setLang } from "../src/shared/lang";
+import type { Result } from "../src/shared/rpc";
 import type { Agent, Message, Person } from "../src/shared/types";
 import { FakeVoiceService, VOICE_TOKEN } from "./helpers/fake-voice-service";
 import { openPage, waitFor } from "./helpers/postgres-page";
@@ -408,6 +409,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
       await waitFor("both lines on the page", () => heard().length === 2);
       expect(heard().map((m) => m.spoken)).toStrictEqual([true, true]);
+      // Also for a page that opens later.
+      const { messages } = await page.call<Result<"snapshot">>("snapshot");
+      expect(
+        messages
+          .filter((m) => m.conversationId === dm)
+          .map(({ spoken, text }) => ({ spoken, text }))
+      ).toStrictEqual([
+        { spoken: true, text: "Oi, Clara." },
+        { spoken: true, text: "Oi, Ana." },
+      ]);
       const { rows } = await sql.query(
         "SELECT 1 FROM unread u JOIN messages m ON m.id = u.message_id WHERE m.conversation_id = $1",
         [dm]
@@ -495,6 +506,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // person speaks over it.
       await hear(
         call.id,
+        { speaker: `a:${agent.id}`, startMs: 45, text: "Pronto." },
         { speaker: `a:${agent.id}`, startMs: 50, text: "Pronto. O prazo é" },
         { speaker: `a:${agent.id}`, startMs: 90, text: "Mais alguma coisa?" }
       );
@@ -505,10 +517,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { speaker: `a:${agent.id}`, startMs: 200, text: "Pronto." }
       );
       const all = await written();
-      expect(all).toHaveLength(4);
+      expect(all).toHaveLength(5);
       expect(all[0]).toBe(`person: ${text}`);
       expect(all[1]).toContain("## Pronto");
       expect(all.slice(2)).toStrictEqual([
+        "agent: Pronto.",
         "agent: Mais alguma coisa?",
         "agent: Pronto.",
       ]);
@@ -759,6 +772,33 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         expect(asked.filter(isSpoken)).toHaveLength(1);
       });
 
+      it.each(["open", "ending"])(
+        "writes nothing said once she doesn't see the agent, in a call that is %s",
+        async (state) => {
+          const text = `Said while ${state}`;
+          const kept = async (): Promise<number | null> => {
+            const { rowCount } = await sql.query(
+              "SELECT 1 FROM messages WHERE text = $1",
+              [text]
+            );
+            return rowCount;
+          };
+          const line = { speaker: `u:${member.id}`, text };
+          await sql.query("UPDATE calls SET state = $2 WHERE id = $1", [
+            call.id,
+            state,
+          ]);
+          await hear(call.id, { ...line, startMs: 5 });
+          await expect(kept()).resolves.toBe(1);
+          await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+            member.id,
+            { agents: [], channels: [], mode: "picked", sectors: [] },
+          ]);
+          await hear(call.id, { ...line, startMs: 9 });
+          await expect(kept()).resolves.toBe(1);
+        }
+      );
+
       it("sends no answer that waited while she lost it", async () => {
         const seen: boolean[] = [];
         model = async ({ still }) => {
@@ -790,7 +830,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(answer.text()).resolves.toContain("reply_failed");
     });
 
-    it("keeps the last words said, while the room is closing and not after", async () => {
+    it("keeps the last words said, for a minute and no more", async () => {
       const call = await start();
       const line = { speaker: `u:${owner.id}`, startMs: 5, text: "Tchau." };
       voice.status = 500;
@@ -798,14 +838,22 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await page.call("leaveCall", { callId: call.id, entry: call.entry });
       await hear(call.id, line);
       await expect(written()).resolves.toStrictEqual(["person: Tchau."]);
-      await sql.query("DELETE FROM calls");
+      // A room that can't be closed is tried again and again.
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
       await hear(call.id, { ...line, startMs: 9 });
       await expect(written()).resolves.toHaveLength(1);
+      const { rowCount } = await sql.query(
+        "SELECT 1 FROM calls WHERE id = $1 AND state = 'ending'",
+        [call.id]
+      );
+      expect(rowCount).toBe(1);
+      clock.mockRestore();
       said.mockRestore();
       voice.status = undefined;
     });
 
-    it("reads no command in what was said, and tells nothing deleted", async () => {
+    it("reads no command in what was said, and tells nothing deleted or of a thread", async () => {
       const call = await start();
       const line = { speaker: `u:${owner.id}`, startMs: 5 };
       await hear(call.id, { ...line, text: "/goal Resume a semana" });
@@ -815,6 +863,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, deleted_at) VALUES ($1, $2, 'person', $3, '', 1, 2)",
         [`deleted-${serial}`, dm, owner.id]
+      );
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, thread_id)
+         SELECT $1, $2, 'person', $3, 'In a thread', 3, id FROM messages WHERE conversation_id = $2 AND text = 'Resume a semana'`,
+        [`thread-${serial}`, dm, owner.id]
       );
       const answer = await ask(`/calls/${call.id}/context?agentId=${agent.id}`);
       await expect(answer.json()).resolves.toMatchObject({ recentChat: [] });

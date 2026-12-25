@@ -28,7 +28,7 @@ O serviço de voz precisa perguntar coisas ao PopOS. Ele usa rotas próprias, em
 
 Cada pedido traz uma credencial da instalação, comparada em tempo constante. Ela é outra, diferente da que o PopOS usa para mandar no serviço. Sem ela configurada, as rotas não existem.
 
-A credencial sozinha não abre conversa nenhuma. A cada pedido de contexto, resposta ou trabalho, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As falas (`/events`) têm uma folga, porque a última chega depois que a pessoa sai: valem também enquanto a sala está sendo fechada, só para as duas pontas daquela chamada e só se a pessoa ainda puder falar com o agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
+A credencial sozinha não abre conversa nenhuma. A cada pedido de contexto, resposta ou trabalho, o banco confere de novo se a chamada está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As falas (`/events`) têm uma folga, porque a última chega depois que a pessoa sai: valem também enquanto a sala está sendo fechada, por no máximo um minuto depois do fim, só para as duas pontas daquela chamada e só se a pessoa ainda puder falar com o agente. O que chega é tratado como dado de fora: tem formato, tamanho e prazo.
 
 ## Conversa e trabalho
 
@@ -71,6 +71,8 @@ Com o agente falando metade do tempo, a conta estimada é de US$ 0,02 a 0,03 por
 - Uma assinatura do Claude atende uma chamada por vez. Se o agente estiver fazendo um trabalho pela mesma assinatura, a resposta falada espera a vez.
 - Se o serviço de voz cair no meio, a chamada continua aberta e o agente se cala. A tela avisa que ele não está na chamada.
 - Se o PopOS não responder na hora em que uma fala termina, essa fala não é guardada: o serviço não tenta de novo.
+- Um pedido de trabalho pode chegar antes da fala dele. Se essa fala nunca chegar, a próxima com as mesmas palavras é tomada por ela e não é guardada de novo.
+- Se a pessoa cortar o aviso de um trabalho pronto nas duas primeiras palavras, essas palavras viram uma mensagem a mais.
 - A última fala pode se perder se a pessoa desligar antes de a transcrição terminar.
 
 ## O que foi descartado
