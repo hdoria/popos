@@ -109,7 +109,8 @@ function whenText(at: Date, format: string, from: number): string {
 function numberText(n: number, format: string): string {
   const plain = bare(format)
   const { after = '' } = /\.(?<after>[0#?]+)/u.exec(plain)?.groups ?? {}
-  const minimumFractionDigits = after.length
+  // A sheet shows 30 at most; what a number takes here is limited too.
+  const minimumFractionDigits = Math.min(after.length, 20)
   const digits = { maximumFractionDigits: Math.max(minimumFractionDigits, 2), minimumFractionDigits }
   if (plain.includes('%')) {
     return n.toLocaleString(locale(), { ...digits, style: 'percent' })
