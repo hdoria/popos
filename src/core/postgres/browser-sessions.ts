@@ -213,11 +213,8 @@ export class PostgresBrowserSessions {
     now: number
   ): Promise<BrowserTurn> {
     return await this.#move(use, async (c, row) => {
-      const was = controlOf(row);
-      const next = handBack(was, use, now);
-      return typeof next !== "string" && (await agentsPaused(c))
-        ? freed(was)
-        : next;
+      const paused = await agentsPaused(c);
+      return handBack(controlOf(row), { ...use, paused }, now);
     });
   }
 

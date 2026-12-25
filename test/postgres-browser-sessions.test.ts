@@ -567,8 +567,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(ends(use, NOW)).resolves.toBeTruthy();
       await expect(sessions.watch(other, NOW)).resolves.toStrictEqual(theirs);
       const back = { ...other, turn: theirs.turn };
+      // Two turns after: whoever takes it next isn't who it went to.
       await expect(sessions.handBack(back, NOW)).resolves.toMatchObject({
         hands: "free",
+        turn: theirs.turn + 2,
       });
       await pause(false);
       await expect(refusal(sessions.inTurn(step, NOW))).resolves.toBe(CHANGED);

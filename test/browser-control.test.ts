@@ -95,6 +95,16 @@ describe("who has an agent's browser", () => {
     expect([asks(first.turn), asks(second.turn)]).toStrictEqual([false, true]);
   });
 
+  it("is nobody's when handed back while the agents are paused", () => {
+    const person = given(take(FREE, "ana", NOW));
+    const asked = { paused: true, personId: "ana", turn: person.turn };
+    // Not the turn right after: whoever takes it next may be someone else.
+    expect(handBack(person, asked, NOW)).toStrictEqual({
+      turn: person.turn + 2,
+    });
+    expect(handBack(person, { ...asked, personId: "bia" }, NOW)).toBe("turn");
+  });
+
   it("refuses to be handed back by anyone but whoever has it, in that turn", () => {
     const person = given(take(FREE, "ana", NOW));
     const { turn } = person;

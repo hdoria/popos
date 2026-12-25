@@ -108,14 +108,17 @@ export function going(
   return hold?.by === by && hold.personId === personId && control.turn === turn;
 }
 
+// To the agent. While agents are paused it is freed from it at once.
 export function handBack(
   control: Control,
-  asked: { personId: string; turn: number },
+  asked: { paused?: boolean; personId: string; turn: number },
   now: number
 ): Control | ControlRefusal {
-  return going(control, { ...asked, by: "person" }, now)
-    ? given(control, "agent", asked.personId, now)
-    : "turn";
+  if (!going(control, { ...asked, by: "person" }, now)) {
+    return "turn";
+  }
+  const back = given(control, "agent", asked.personId, now);
+  return asked.paused === true ? freed(back) : back;
 }
 
 // Until when it lasts now that it was used again. Undefined: it was written so

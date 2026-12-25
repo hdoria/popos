@@ -48,7 +48,7 @@ O servidor confere tudo de novo antes de cada passo do agente, cada tecla da pes
 
 Quem perde o direito de usar perde também o turno, na mesma transação. Ganhar o direito de volta não devolve o navegador: é preciso começar ou assumir de novo.
 
-A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele fica com ninguém.
+A pausa dos agentes tira o navegador do agente e o impede de começar. Quem assumiu segue com o navegador. Se devolver durante a pausa, ele passa pelo agente e fica com ninguém: o turno sobe dois, e quem vier depois recebe a página aberta de novo.
 
 `sweep` libera o que passou do tempo e diz quais navegadores abertos não são mais de ninguém, cada um com o turno conferido. Quem chama fecha só o navegador que ainda está naquele turno ou antes dele. `start` libera todos e serve para quando o servidor liga. Nenhum dos dois é chamado ainda.
 
