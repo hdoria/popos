@@ -329,11 +329,12 @@ async function join(v: CompanyVisit): Promise<void> {
       setCookie(req, JOIN_COOKIE, "", 0),
     ]);
   } else if (done.status === "again" || done.status === "changed") {
-    // What they typed stays, with what is wrong or with the other invite.
+    // What they typed stays, with what is wrong or with the other invite. That
+    // it changed stays too, while they put the name right.
     const { status, ...page } = done;
     show(v, lang, {
       about,
-      changed: status === "changed",
+      changed: status === "changed" || fields.get("changed") === "yes",
       name,
       proof,
       ...page,

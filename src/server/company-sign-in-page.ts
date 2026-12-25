@@ -6,7 +6,7 @@ import { L } from "../shared/lang";
 import type { Lang } from "../shared/lang";
 import type { InviteInfo } from "../shared/types";
 import type { PageBrand } from "./brand";
-import { esc, roleLine } from "./people";
+import { esc } from "./people";
 import {
   invitedText,
   newcomerFields,
@@ -19,7 +19,7 @@ export type CompanyAnswer =
   | { account?: string; said: "linked" }
   // Someone new, with the invite their account may accept. `about`, `name`: what
   // they typed, or what the provider calls them. `changed`: it isn't the invite
-  // they said yes to.
+  // they first said yes to.
   | {
       about?: string;
       account?: string;
@@ -124,24 +124,25 @@ const yes = (lang: Lang, proof: string): string =>
   `<form class="main" method="post" action="./link">${hidden("lang", lang)}${hidden("proof", proof)}<button class="go" type="submit">${esc(L("server.companySignIn.link"))}</button></form>`;
 
 // Someone new sees which account will open theirs from now on, before it does.
-function join(lang: Lang, answer: Joining, product: string): string {
-  const { account, changed, info, proof } = answer;
+function join(lang: Lang, answer: Joining): string {
+  const { account, changed, proof } = answer;
   const whose =
     account === undefined
       ? L("server.companySignIn.joinUnnamed")
       : L("server.companySignIn.join", { account });
-  const other =
+  const note =
     changed === true
-      ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))} ${esc(roleLine(info, product))}</p>`
+      ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))}</p>`
       : "";
-  return `<p>${esc(whose)}</p>${other}${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
+  const kept = changed === true ? hidden("changed", "yes") : "";
+  return `<p>${esc(whose)}</p>${note}${wrongNote(answer)}<form class="main" method="post" action="./join">${hidden("lang", lang)}${hidden("proof", proof)}${kept}${newcomerFields(answer, answer)}<button class="go" type="submit">${esc(L("shared.invite.joinTheTeam"))}</button></form>`;
 }
 
-function formOf(lang: Lang, answer: CompanyAnswer, product: string): string {
+function formOf(lang: Lang, answer: CompanyAnswer): string {
   if (answer.said === "confirm") {
     return yes(lang, answer.proof);
   }
-  return answer.said === "join" ? join(lang, answer, product) : "";
+  return answer.said === "join" ? join(lang, answer) : "";
 }
 
 // `home`: the way to the app from this page's address. The caller renders it
@@ -151,7 +152,7 @@ export function companyPage(
   answer: CompanyAnswer
 ): string {
   const title = TITLES[answer.said]();
-  const form = formOf(o.lang, answer, o.brand.name);
+  const form = formOf(o.lang, answer);
   const leave =
     form === ""
       ? L("server.connectors.back", { app: o.brand.name })
