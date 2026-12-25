@@ -217,8 +217,9 @@ final class Store {
             phase = .connecting
             await reload()
             tellViewing()
-        // The line is back; with no snapshot yet (it failed when the line opened), one first.
-        case .ping: if phase == .offline { if loaded { phase = .live; flushQueue(); registerPush() } else { await reload() } }
+        // The line is there and the snapshot failed: once more, also with one from before. Without it
+        // the app would go on with what it had, and miss what came meanwhile.
+        case .ping: if phase == .offline { await reload() }
         case .down: if phase != .signedOut { phase = .offline }
         case .event(let e): apply(e)
         case .notify(let title, let body, let conversationId):

@@ -111,3 +111,23 @@ test('a local schedule previews three future runs, or only the next single run',
   expect(dates.map((date) => date.getDate())).toEqual([19, 26, 2])
   expect(RoutineClock.upcoming(new Set([6]), 541, true, now)).toEqual([new Date(2026, 11, 12, 9, 1)])
 })
+
+test('a snapshot that fails is asked for again at the next beat, also with one from before', async () => {
+  const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
+  const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
+  const handle = (kind: 'hello' | 'ping') => inside.handle({ kind })
+  const said = (id: string) => Snapshot.decode({ conversations: [{ id: 'c', kind: 'channel' }], messages: [{ id, conversationId: 'c', at: 1 }], you: 'me' })
+  inside.link.viewing = async () => true
+  call.mockImplementation(async () => said('before'))
+  await handle('hello')
+  expect(store.phase).toBe('live')
+
+  // The line opened again and its snapshot didn't come: what is on screen is from before.
+  call.mockImplementation(async () => { throw new Error('timeout') })
+  await handle('hello')
+  expect(store.phase).toBe('offline')
+  call.mockImplementation(async () => said('meanwhile'))
+  await handle('ping')
+  expect(store.phase).toBe('live')
+  expect(store.messages.has('meanwhile')).toBe(true)
+})

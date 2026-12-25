@@ -36,6 +36,70 @@ private final class Silent: @unchecked Sendable {
     func stop() { listener.cancel(); lock.withLock { held.forEach { $0.cancel() }; held = [] } }
 }
 
+/// A server that opens the line, takes what is asked, and says only what the test tells it to.
+private final class Talking: @unchecked Sendable {
+    let listener: NWListener
+    private let lock = NSLock()
+    private var line: NWConnection?
+    private var taken = 0
+    var asked: Int { lock.withLock { taken } }
+
+    init() throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { [weak self] c in
+            c.start(queue: .global())
+            self?.read(c, Data())
+        }
+    }
+
+    private func read(_ c: NWConnection, _ before: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, error in
+            guard let self, let data, error == nil else { return }
+            let all = before + data
+            let text = String(decoding: all, as: UTF8.self)
+            guard let end = text.range(of: "\r\n\r\n") else { return self.read(c, all) }
+            if text.hasPrefix("GET") {
+                self.lock.withLock { self.line = c }
+                self.push("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: hello\ndata: c1\n\n")
+                return
+            }
+            let length = text.lowercased().range(of: #"content-length: \d+"#, options: .regularExpression).flatMap { Int(text.lowercased()[$0].dropFirst(16)) } ?? 0
+            guard text[end.upperBound...].utf8.count >= length else { return self.read(c, all) }
+            self.lock.withLock { self.taken += 1 }
+            c.send(content: Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    func push(_ text: String) { lock.withLock { line }?.send(content: Data(text.utf8), completion: .contentProcessed { _ in }) }
+
+    func start() async throws -> URL {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<URL, Error>) in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready: done.resume(returning: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!)
+                case .failed(let e): done.resume(throwing: e)
+                default: break
+                }
+            }
+            listener.start(queue: .global())
+        }
+    }
+
+    func stop() { listener.cancel(); lock.withLock { line }?.cancel() }
+}
+
+/// A line that is open, with calls that wait 0.4 s for their answer.
+private func opened(_ server: Talking) async throws -> (Link, Task<Void, Never>) {
+    let link = Link(origin: try await server.start(), token: "k", answer: 0.4)
+    let incoming = await link.incoming()
+    return (link, Task { for await _ in incoming {} })
+}
+
+/// What a call failed with (nil when it didn't).
+private func failure(_ call: Task<JSON?, Error>) async -> Link.Failure? {
+    do { _ = try await call.value; return nil } catch { return error as? Link.Failure }
+}
+
 @Suite("The line, coming back to the app")
 struct LinkTests {
     @Test("a line is taken for dead after more than a moment away, or a beat without a word")
@@ -65,6 +129,63 @@ struct LinkTests {
         #expect(down)
         #expect(server.connections >= 2)
         #expect(Date().timeIntervalSince(started) < 20)
+    }
+
+    @Test("a large answer that keeps coming is waited for, however long it takes, and the line counts as alive")
+    func slowAnswer() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let snapshot = Task { try await link.call("snapshot") }
+        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        // Asked behind it: its answer can only come after.
+        let behind = Task { try await link.call("x") }
+        while server.asked < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        server.push(#"data: {"id":1,"result":""#)
+        for _ in 0..<10 {
+            server.push(String(repeating: "a", count: 20 * 1024))
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        #expect(await link.quiet() < 0.4) // not one whole event in a second
+        server.push("\"}\n\ndata: {\"id\":2,\"result\":true}\n\n")
+        #expect(try await snapshot.value?.plain?.count == 200 * 1024)
+        #expect(try await behind.value == .bool(true))
+        reader.cancel()
+        await link.stop()
+    }
+
+    @Test("a snapshot that waits its turn on the server is waited for, and nothing else is")
+    func waitsItsTurn() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let snapshot = Task { try await link.call("snapshot") }
+        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        let other = Task { try await link.call("x") }
+        for _ in 0..<10 {
+            server.push("event: wait\ndata: \n\n")
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        #expect(await failure(other) == .timeout)
+        server.push("data: {\"id\":1,\"result\":true}\n\n")
+        #expect(try await snapshot.value == .bool(true))
+        reader.cancel()
+        await link.stop()
+    }
+
+    @Test("an answer nothing says is on its way is given up, though the line is alive")
+    func noAnswer() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let started = Date()
+        let snapshot = Task { try await link.call("snapshot") }
+        let beat = Task { while !Task.isCancelled { server.push("event: ping\ndata: \n\n"); try await Task.sleep(nanoseconds: 50_000_000) } }
+        #expect(await failure(snapshot) == .timeout)
+        #expect(Date().timeIntervalSince(started) < 5)
+        beat.cancel()
+        reader.cancel()
+        await link.stop()
     }
 
     @Test("with no line, there is nothing to tell the server, and viewing says so")

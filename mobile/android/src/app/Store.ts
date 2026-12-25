@@ -455,13 +455,9 @@ export class Store {
         this.tellViewing()
         break
       case 'ping':
-        if (this.phase === 'offline') {
-          if (this.loaded) {
-            this.phase = 'live'
-            this.registerPush()
-            void this.flushQueue()
-          } else await this.reload()
-        }
+        // The line is there and the snapshot failed: once more, also with one from before. Without it
+        // the app would go on with what it had, and miss what came meanwhile.
+        if (this.phase === 'offline') await this.reload()
         break
       case 'down':
         if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
