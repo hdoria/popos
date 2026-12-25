@@ -100,19 +100,30 @@ export const TOOL_SPECS: Record<ToolName, FunctionTool> = {
   }
 }
 
+// Whoever asks may live by another clock than the server's, which is all the server knows. In UTC, where every
+// installation starts, that is nearly everyone.
+const askWhichClock = (zone: string): string =>
+  `${/^(?:Etc\/)?(?:GMT|UTC)$/u.test(zone)
+    ? "That is only the server's clock. Unless they said which time zone they mean, or this conversation shows it, ask them with ask_question before you propose."
+    : 'They may be in another time zone: when anything suggests it, ask them which one they mean, with ask_question, before you propose.'} Send the times, and the days or the date when they change with them, as the server's clock reads them.`
+
 // What a call carries of the tools offered in it. An agent knows no date of its own: a to-do's tool says which day it
-// is where the server runs, or "next Friday" would be a guess. A routine's says the time too, and in which zone it runs.
-export const toolSpecs = (offered: readonly ToolName[], now: number): FunctionTool[] =>
+// is where the server runs, or "next Friday" would be a guess. A routine's says the time too, in which zone it runs
+// and that theirs may be another.
+export const toolSpecs = (offered: readonly ToolName[], now: number, zone?: string): FunctionTool[] =>
   offered.map((name) => {
     const spec = TOOL_SPECS[name]
     if (name === 'create_channel') {
       return spec
     }
     const at = new Date(now)
+    // Named only when asked for: a server's own may have a name that Intl gives and doesn't take.
+    const by = zone === undefined ? {} : { timeZone: zone }
+    const here = zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
     // sv-SE writes a day as YYYY-MM-DD and a time as HH:MM.
-    const today = `Today is ${at.toLocaleDateString('en-US', { weekday: 'long' })}, ${at.toLocaleDateString('sv-SE')}`
-    const clock = name === 'create_routine' ? `, and it is ${at.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })} in ${Intl.DateTimeFormat().resolvedOptions().timeZone}, where the times count` : ''
-    return { ...spec, description: `${spec.description} ${today}${clock}.` }
+    const today = `Today is ${at.toLocaleDateString('en-US', { ...by, weekday: 'long' })}, ${at.toLocaleDateString('sv-SE', by)}`
+    const clock = name === 'create_routine' ? `, and it is ${at.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', ...by })} in ${here}, where the times count. ${askWhichClock(here)}` : '.'
+    return { ...spec, description: `${spec.description} ${today}${clock}` }
   })
 
 // A function call as the AI service sent it back: its name and its arguments as a JSON string.

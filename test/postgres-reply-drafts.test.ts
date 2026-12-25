@@ -22,6 +22,7 @@ import type { ChatDelivery } from "../src/core/postgres/chat";
 import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import type { AgentReplyView } from "../src/shared/agents";
+import { L } from "../src/shared/lang";
 import {
   cleanProof,
   defaultRevocations,
@@ -343,6 +344,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       second.answer(says("In the usual room"));
       await settle();
       await expect(said(dm)).resolves.toStrictEqual(["In the usual room"]);
+    }, 60_000);
+
+    it("shows no words once two routines were turned back, since they may call them done", async () => {
+      await start();
+      const dm = await dmWith("draft-routine");
+      const note = L("shared.toolApprovals.routineTogether");
+      const routine = { arguments: "{}", name: "create_routine" };
+      const turnedBack = async (n: number, end: ReplyOutcome) => {
+        await send(dm, "Send me the prices on the 1st and on the 15th");
+        const first = await call(n);
+        first.answer({
+          calls: [routine, routine],
+          continuation: { callIds: ["call_1", "call_2"], items: [] },
+          cut: false,
+          ok: true,
+          text: "",
+        });
+        const second = await call(n + 1);
+        expect(second.request.wrote).toBeUndefined();
+        second.answer(end);
+        await settle();
+      };
+      await turnedBack(1, says("Done, twice a month"));
+      await turnedBack(3, { ok: false, reason: "empty" });
+      await expect(said(dm)).resolves.toStrictEqual([note, note]);
+      expect(heard()).toStrictEqual([`message: ${note}`, `message: ${note}`]);
+    }, 60_000);
+
+    it("says under what it looked up that the routine it called for with it wasn't made", async () => {
+      await start();
+      const dm = await dmWith("draft-both");
+      await send(dm, "Tell me every day where we meet");
+      const first = await call();
+      first.answer({
+        calls: [
+          {
+            arguments: JSON.stringify({ query: "amethyst" }),
+            name: "wiki_search",
+          },
+          { arguments: "{}", name: "create_routine" },
+        ],
+        continuation: { callIds: ["call_1", "call_2"], items: [] },
+        cut: false,
+        ok: true,
+        text: "",
+      });
+      const second = await call(2);
+      second.answer(says("In the amethyst room. Done, every day at nine."));
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `In the amethyst room. Done, every day at nine.\n\n${L("shared.toolApprovals.routineTogether")}`,
+      ]);
     }, 60_000);
 
     it("takes the words back before a note that comes in their place", async () => {

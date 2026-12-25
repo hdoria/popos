@@ -78,6 +78,8 @@ import { type Question, QUESTION_LIMITS, QUESTION_SPEC, questionMessage, questio
 import { type Proposal, proposalNote, proposalOf, TOOL_LIMITS, toolSpecs, type ToolLimits, type ToolName } from '../../shared/tool-approvals'
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
+import { routineRefusal, routineRefusalNote } from '../../shared/routine-refusals'
+import type { RoutineRefusal } from '../../shared/routine-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
@@ -168,6 +170,8 @@ interface Reading {
   next?: Round
   // It asked for several things that go alone and was told so, once.
   turned?: true
+  // One of them was a routine, or it came with a lookup: unless it proposes or asks after, the person hears of it.
+  refused?: RoutineRefusal
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
@@ -802,7 +806,7 @@ export class AgentReplies implements ChatAgents {
       const input = personal ? [personal, ...withheld.input] : withheld.input
       // What it says before it looked anything up came from no source. A lead that may end without a word shows none,
       // and nobody waits for a routine's.
-      const draft = untouched && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
+      const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
       return { response, draft, offered, asks, dm, reads, services: services.tools, connected: services.names }
     })
@@ -1070,8 +1074,19 @@ export class AgentReplies implements ChatAgents {
         await this.fail(row, state.moved)
         return
       }
-      if (!outcome.ok) return this.fail(row, outcome.reason, Date.now(), outcome.until)
+      if (!outcome.ok) {
+        // Turned back over a routine, it may have nothing more to say.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await (state.refused && outcome.reason === 'empty' ? this.refuseRoutine(row, state, state.refused) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        return
+      }
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
+      state.refused = proposal || question ? undefined : routineRefusal(calls ?? [], dispatched) ?? state.refused
+      if (state.refused && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it
+        await this.refuseRoutine(row, state, state.refused, outcome)
+        return
+      }
       if (round) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
         if (await this.look(row, call, state, round, dispatched)) {
@@ -1120,6 +1135,21 @@ export class AgentReplies implements ChatAgents {
     } finally {
       state.time.end()
     }
+  }
+
+  // A routine that wasn't taken: the person hears that nothing was created, and why, whatever the model says of it. Its
+  // words stand only over that, and only with something it looked up.
+  private async refuseRoutine(row: ReplyRow, state: Reading, why: RoutineRefusal, said?: { cut: boolean; text: string }): Promise<void> {
+    if (row.picked) {
+      // Nobody called a channel's lead: no notice goes there.
+      await this.fail(row, 'incomplete')
+      return
+    }
+    const note = routineRefusalNote(why)
+    const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''
+    const room = this.limits.answer - note.length - 2
+    const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
+    await this.answer(row, text === '' ? note : `${text}\n\n${note}`, 'done', undefined, Date.now(), { reads: state.results, truncated: text !== '' && (said?.cut === true || found.length > room), uses: state.uses })
   }
 
   private async nothing(row: ReplyRow, silent: boolean): Promise<void> {

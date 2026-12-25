@@ -11,6 +11,7 @@ import type { AgentReplyView } from '../../../shared/agents'
 import { describeSchedule } from '../../../shared/types'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
+import { ScrolledText } from './ScrolledText'
 import { Icon } from './ui'
 
 const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait' | 'ok' | 'error' | 'muted' }> = {
@@ -67,9 +68,7 @@ function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<T
         {L('ui.toolApprovals.addTask')} <strong>{title}</strong>
       </h3>
       {notes !== undefined && (
-        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.taskNotes')}>
-          {notes}
-        </p>
+        <ScrolledText label={L('ui.toolApprovals.taskNotes')} text={notes} />
       )}
       {due !== undefined && <p className="approval__why">{L('ui.toolApprovals.taskDue', { day: new Date(`${due}T00:00:00Z`).toLocaleDateString(locale(), { dateStyle: 'full', timeZone: 'UTC' }) })}</p>}
       <p className="approval__why">{byAgent ? L('ui.toolApprovals.taskByAgent', { agent: agent ?? L('ui.pages.agent') }) : L('ui.toolApprovals.taskUnassigned')}</p>
@@ -87,9 +86,7 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
         {L('ui.toolApprovals.addRoutine')} <strong>{name}</strong>
       </h3>
       <p className="approval__why">{L('ui.toolApprovals.routineWhen', { when: describeSchedule(schedule), zone: serverTimeZone() ?? 'UTC' })}</p>
-      <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.routineRequest')}>
-        {prompt}
-      </p>
+      <ScrolledText label={L('ui.toolApprovals.routineRequest')} text={prompt} />
       {agent !== undefined && <p className="approval__why">{L('ui.toolApprovals.routineHere', { agent })}</p>}
       {status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.routineOnlyYou')}</p>}
     </>

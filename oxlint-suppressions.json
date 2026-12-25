@@ -9419,7 +9419,7 @@
       "count": 4
     },
     "curly": {
-      "count": 77
+      "count": 76
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9476,7 +9476,7 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 10
+      "count": 9
     },
     "typescript/strict-boolean-expressions": {
       "count": 30

@@ -108,6 +108,13 @@ const ROUTINE = {
   weekdays: [5, 1],
 };
 
+// Another one in the same answer.
+const SECOND = {
+  ...proposing(ROUTINE, "create_routine"),
+  call_id: "call_2",
+  id: "fc_2",
+};
+
 async function refusal(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -168,15 +175,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       one.http.close();
     };
 
-    // A server whose AI service proposes `args` to whoever asks for it, with `beside` in the same answer, and says
-    // `words` to anyone else.
+    // A server whose AI service proposes `args` to whoever asks for it, with `beside` in the same answer, and answers
+    // `after` to anything else.
     const server = async (
       args: unknown = TASK,
       tool: "create_routine" | "create_task" = "create_task",
       {
+        after = [inWords("Noted")],
         beside = [],
-        words = "Noted",
-      }: { beside?: unknown[]; words?: string } = {}
+      }: { after?: unknown[]; beside?: unknown[] } = {}
     ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
@@ -188,9 +195,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         const wants = /a (?:to-do|routine)/u.test(
           JSON.stringify(request.input.at(-1))
         );
-        const output = wants
-          ? [...beside, proposing(args, tool)]
-          : [inWords(words)];
+        const output = wants ? [...beside, proposing(args, tool)] : after;
         return {
           json: async () =>
             await Promise.resolve({ output, status: "completed" }),
@@ -583,6 +588,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(
         s.say(page, general, `@${agent.handle} make me a routine`)
       ).resolves.toBeUndefined();
+      await expect(said(general)).resolves.toBe(
+        L("shared.toolApprovals.routineElsewhere")
+      );
       expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
         "create_channel",
         "create_task",
@@ -602,22 +610,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         times: ["09:00"],
         weekdays: null,
       };
-      const second = {
-        ...proposing(ROUTINE, "create_routine"),
-        call_id: "call_2",
-        id: "fc_2",
-      };
       const told: unknown[] = [];
       for (const [args, beside] of [
         [late, []],
         [late, [inWords(done)]],
         [{ ...ROUTINE, times: ["9h"] }, [inWords(done)]],
         // Told once that an answer takes one, it answers in words.
-        [ROUTINE, [second]],
+        [ROUTINE, [SECOND]],
       ] as const) {
         const s = await server(args, "create_routine", {
+          after: [inWords(done)],
           beside: [...beside],
-          words: done,
         });
         const boss = await s.page(owner);
         const page = await s.page(member);
@@ -637,8 +640,24 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         past,
         past,
         L("shared.toolApprovals.routineUnclear", { max: MAX_TIMES }),
-        L("shared.toolApprovals.routineSeveral"),
+        L("shared.toolApprovals.routineTogether"),
       ]);
+    }, 90_000);
+
+    it("proposes the one it sends alone once it heard that two are none", async () => {
+      const s = await server(ROUTINE, "create_routine", {
+        after: [proposing(ROUTINE, "create_routine")],
+        beside: [SECOND],
+      });
+      const boss = await s.page(owner);
+      const page = await s.page(member);
+      const { dm } = await desk(boss, page);
+      const card = proposedRoutine(await s.say(page, dm, "make me a routine"));
+      expect(card).toMatchObject({ name: ROUTINE.name, status: "pending" });
+      expect(s.asked).toHaveLength(2);
+      await expect(said(dm)).resolves.toBe(
+        L("shared.toolApprovals.routineProposed", { name: ROUTINE.name })
+      );
     }, 90_000);
 
     it("follows the editor's limit and its times when they approve, and none refused is kept", async () => {
