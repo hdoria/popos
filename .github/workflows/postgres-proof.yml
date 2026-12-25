@@ -223,4 +223,4 @@ jobs:
           export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
           uname -r
           docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4
+          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/readers-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4
