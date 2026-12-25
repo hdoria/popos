@@ -1157,11 +1157,19 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
-  it("does not close a quote with nothing in it, nor over another label", () => {
+  it("does not close a quote with nothing in it", () => {
     expect(kinds("qual o pin: “")).toStrictEqual([]);
-    expect(
-      kinds("PIN_atual: 'tuc\"tucano,; PIN: at least 12 characters ")
-    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['pass: ab cd - "ef ', "pass: ••••"],
+    ['O PIN: azul claro é "ab ', "O PIN: ••••"],
+    [
+      "PIN_atual: 'tuc\"tucano,; PIN: at least 12 characters ",
+      "PIN_atual: 'tuc\"tucano,; PIN: ••••",
+    ],
+  ])("closes a quote before the spaces at the end: %j", (text, shown) => {
+    expect(kinds(text)).toStrictEqual([["secret", shown]]);
   });
 
   it("knows the titles after one in English with a sign", () => {
@@ -1996,6 +2004,19 @@ describe("what to look at before sharing", () => {
         findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
       }, 1);
       expect(reading / hiding).toBeLessThan(60);
+    },
+    SLOW
+  );
+
+  it(
+    "answers fast to a row of very many glued cells under titles with a sign",
+    () => {
+      const columns = 16_000;
+      const text = `${"|senha:".repeat(columns)}|\n|-|\n| a${"|a".repeat(columns)} |`;
+      const reading = taken(() => {
+        findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
+      }, 1);
+      expect(reading / hiding).toBeLessThan(15);
     },
     SLOW
   );

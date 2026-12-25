@@ -316,9 +316,10 @@ const closed = (line: string, isAnnounced: boolean): string => {
   const [sign = ""] = held;
   // Where they are even, this one ends what another opened: "'?token=' + key".
   const isPair = !(sign in CLOSES) && line.split(sign).length % 2 === 1;
-  // Nothing comes after it, or another label does, which says more than the quote.
-  const isOther = held.length < 2 || (LABELED.test(held) && /[:=]/u.test(held));
-  return isPair || isOther ? line : line + (CLOSES[sign] ?? sign);
+  // With nothing after it, there is nothing to hide.
+  return isPair || held.length < 2
+    ? line
+    : line.trimEnd() + (CLOSES[sign] ?? sign);
 };
 
 // "value: tucano" as "DB_PASS: tucano", when that is what the line above names it.
@@ -656,7 +657,9 @@ const saysOf = (cells: string[], over: Columns, row: Named): Said[] => {
     const own = title === undefined ? others : [title, ...others];
     const pair = paired.get(at);
     const pairs = own.length === 0 && pair !== undefined ? [pair] : own;
-    const labels = rest ? [...(says[at - 1]?.labels ?? []), ...own] : pairs;
+    // Each kind once: a row of glued cells would hold all the ones before.
+    const glued = new Set([...(says[at - 1]?.labels ?? []), ...own]);
+    const labels = rest ? [...glued] : pairs;
     says.push({ labels, rest });
   }
   return says;
