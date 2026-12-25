@@ -13,6 +13,6 @@ test("a pull request tries the installation when anything its commands or tests 
   const commands =
     read("package.json").match(/(?<=tsx@[\d.]+ )ops\/[\w-]+\.ts/gu) ?? [];
   expect(tests).toHaveLength(4);
-  expect(commands).toHaveLength(5);
+  expect(commands).toHaveLength(6);
   expect(unlisted(WORKFLOW, [...tests, ...commands])).toStrictEqual([]);
 });

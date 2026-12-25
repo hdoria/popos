@@ -1,0 +1,87 @@
+# The command that makes the media of a company's calls (docs/calls-host.md), alone and joined to an installation, with
+# the real LiveKit, a stand-in for the voice service, which is private, and a browser.
+# A pull request runs it when it touches the commands, what they load, the image, the proxy or what calls are made of.
+# The rules of calls and their screens run in the PostgreSQL proof.
+name: Calls
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - ".github/workflows/calls.yml"
+      - "Dockerfile"
+      - "config/**"
+      - "deploy/**"
+      - "electron.vite.config.ts"
+      - "ops/**"
+      - "package-lock.json"
+      - "package.json"
+      - "src/core/postgres/call*.ts"
+      - "src/core/postgres/drizzle.ts"
+      - "src/core/postgres/installation.ts"
+      - "src/core/postgres/migrations.ts"
+      - "src/core/postgres/registry-claim.ts"
+      - "src/core/postgres/revocations.ts"
+      - "src/core/postgres/transaction.ts"
+      - "src/renderer/src/call*.ts"
+      - "src/renderer/src/components/Call*.tsx"
+      - "src/renderer/src/components/ConversationCall.tsx"
+      - "src/server/**"
+      - "src/shared/brand.ts"
+      - "src/shared/calls.ts"
+      - "src/shared/product.ts"
+      - "src/shared/server-address.ts"
+      - "src/shared/sign-in-email.ts"
+      - "src/shared/skins.ts"
+      - "test/calls-*.test.ts"
+      - "test/helpers/call-media.ts"
+      - "test/helpers/calls-host.ts"
+      - "test/helpers/fake-voice-service.ts"
+      - "test/helpers/first-setup.ts"
+      - "test/helpers/livekit-api.ts"
+      - "test/helpers/lost-requests.ts"
+      - "test/helpers/ops-output.ts"
+      - "test/helpers/postgres-forwarding.ts"
+      - "test/helpers/postgres-leftovers.ts"
+      - "test/helpers/postgres-page.ts"
+      - "test/helpers/postgres-proof.ts"
+      - "test/helpers/run-temp.ts"
+      - "test/helpers/shards.ts"
+      - "test/helpers/voice-stand-in.ts"
+      - "test/helpers/worker-temp.ts"
+      - "vitest.config.ts"
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "docs/**", "mobile/**", "**/*.md"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: calls-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  calls-host:
+    name: Calls from one command
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # Before the packages: docs/calls-host.md asks for the same as an installation, which doesn't need them.
+      - name: Open the command in a clone without packages
+        run: npm run calls-host -- --help
+      - run: npm ci
+      - name: Install the browser that makes the calls
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Try it from beginning to end
+        run: npx vitest run test/calls-host.test.ts test/calls-host-docker.test.ts test/calls-installed-docker.test.ts --maxWorkers=1
+        env:
+          CALLS_HOST_PROOF: "1"
