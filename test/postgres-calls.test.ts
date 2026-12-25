@@ -129,6 +129,8 @@ class Rooms implements CallRooms {
   stuck = false;
   // It takes its time with everything but making a room.
   slow: Gate | undefined;
+  // The rooms it was asked about, each time.
+  readonly asked: string[] = [];
   // Runs while a room is being made.
   meanwhile: (() => Promise<void>) | undefined;
   down = false;
@@ -154,6 +156,7 @@ class Rooms implements CallRooms {
   }
 
   async people(id: string): Promise<string[] | undefined> {
+    this.asked.push(id);
     await this.slow?.passed();
     this.fail();
     return this.there.has(id) ? [...(this.inside.get(id) ?? [])] : undefined;
@@ -1020,6 +1023,30 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await waitFor("the old device to be out", () => !all.has(who.id));
       boss = await s.page(owner);
       await expect(now(id)).resolves.toStrictEqual([owner.id]);
+    }, 60_000);
+
+    it("never takes out whoever comes in while it asks a room who is there", async () => {
+      const { all, call, id, mine, page, who } = await busy();
+      await leave(page, mine);
+      await waitFor("them to be out", () => !all.has(who.id));
+      const told = rooms.out.length;
+      const slow = new Gate();
+      rooms.slow = slow;
+      const rounds = () => rooms.asked.filter((one) => one === call.id).length;
+      const before = rounds();
+      await s.calls.sweep();
+      await waitFor("the room to be asked", () => rounds() > before);
+      await join(page, call);
+      all.add(who.id);
+      slow.open();
+      rooms.slow = undefined;
+      // A second round starts only once the first one is over.
+      await waitFor("another round", async () => {
+        await s.calls.sweep();
+        return rounds() > before + 1;
+      });
+      expect(rooms.out.slice(told)).toStrictEqual([]);
+      await expect(now(id)).resolves.toHaveLength(3);
     }, 60_000);
 
     it("doesn't wait for a slow room to start, nor to take people out or miss a call", async () => {
