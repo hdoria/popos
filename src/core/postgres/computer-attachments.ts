@@ -8,11 +8,9 @@
 import path from "node:path";
 
 import { MESSAGE_ATTACHMENTS } from "../../shared/message-attachments";
+import { isOfficeFile } from "../office-file";
 import { kept } from "./attachments";
 import type { NewAttachment } from "./attachments";
-
-const OFFICE = /\.(?:docx|pptx|xlsx)$/iu;
-const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
 
 // What a file is comes from its bytes, and its name has to say the same.
 export function attachable(
@@ -21,8 +19,7 @@ export function attachable(
 ): NewAttachment | undefined {
   const file = kept(name, data);
   if (file.kind === "file") {
-    const office = OFFICE.test(file.name) && data.subarray(0, 4).equals(ZIP);
-    return office ? file : undefined;
+    return isOfficeFile(file.name, data) ? file : undefined;
   }
   return file.kind === "pdf" && !/\.pdf$/iu.test(file.name) ? undefined : file;
 }
@@ -56,7 +53,7 @@ export class ComputerAttachments {
     }
     const file = attachable(path.posix.basename(from), data);
     if (file === undefined) {
-      return "Only a picture (png, jpg, gif, webp), a PDF, a text (txt, md, csv, tsv, json, yaml, log) or an office file (docx, xlsx, pptx) can be attached, with the extension of what it is.";
+      return "Only a picture (png, jpg, gif, webp), a PDF, a text (txt, md, csv, tsv, json, yaml, log) or an office file with no macros (docx, xlsx, pptx) can be attached, with the extension of what it is.";
     }
     if (this.others(from).some(({ name }) => name === file.name)) {
       return "Another file of this answer has this name.";

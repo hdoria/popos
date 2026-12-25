@@ -8,6 +8,7 @@ import {
   TOO_BIG,
 } from "../src/core/postgres/computer-attachments";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
+import { MAIN, officeFile, zipOf } from "./helpers/office-file";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x10]);
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14]);
@@ -23,11 +24,49 @@ describe("a file an agent may send", () => {
     ["Relatório de março.pdf", PDF, "pdf", "Relatório de março.pdf"],
     ["sums.csv", TEXT, "csv", "sums.csv"],
     ["notes.md", TEXT, "text", "notes.md"],
-    ["sales.xlsx", ZIP, "file", "sales.xlsx"],
-    ["Plan.DOCX", ZIP, "file", "Plan.DOCX"],
-    ["talk.pptx", ZIP, "file", "talk.pptx"],
   ])("is %s", (name, data, kind, kept) => {
     expect(attachable(name, data)).toMatchObject({ data, kind, name: kept });
+  });
+
+  it.each([
+    ["sales.xlsx", MAIN.xlsx],
+    ["Plan.DOCX", MAIN.docx],
+    ["talk.pptx", MAIN.pptx],
+  ])("is an office file, %s", async (name, type) => {
+    const data = await officeFile([type]);
+    expect(attachable(name, data)).toMatchObject({ data, kind: "file", name });
+  });
+
+  it.each([
+    ["another program's", async () => await officeFile([MAIN.docx])],
+    [
+      "one with macros under another name",
+      async () =>
+        await officeFile([
+          "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+        ]),
+    ],
+    [
+      "one that says it has macros",
+      async () =>
+        await officeFile([MAIN.xlsx, "application/vnd.ms-office.vbaProject"]),
+    ],
+    [
+      "one that says so in disguise",
+      async () =>
+        await officeFile([
+          MAIN.xlsx,
+          "application/vnd.ms-office.vb&#97;Project",
+        ]),
+    ],
+    [
+      "one that has them and doesn't say so",
+      async () => await officeFile([MAIN.xlsx], { "xl/vbaProject.bin": "x" }),
+    ],
+    ["an archive", async () => await zipOf({ "run.exe": "MZ" })],
+    ["only the start of one", async () => await Promise.resolve(ZIP)],
+  ])("is never a sheet that is %s", async (_what, make) => {
+    expect(attachable("sales.xlsx", await make())).toBeUndefined();
   });
 
   it.each([
