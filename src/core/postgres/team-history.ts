@@ -43,6 +43,7 @@ const PUBLIC_TEXT: Record<string, readonly string[]> = {
   'connector.action': ['name', 'agent', 'tool', 'outcome', 'edited'],
   'destination.changed': ['mode', 'added', 'removed'],
   'destination.refused': ['destination', 'name', 'agent'],
+  'web.read': ['destination', 'agent'],
   'browser.created': ['name', 'agent'],
   'browser.changed': ['name', 'agent'],
   'browser.access': ['name', 'agent', 'self'],

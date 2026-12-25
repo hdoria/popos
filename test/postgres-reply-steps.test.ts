@@ -76,6 +76,12 @@ describe("the step a tool stands for", () => {
     ).toStrictEqual({ kind: "computer" });
   });
 
+  it("says it reads a web page, never which one", () => {
+    expect(
+      stepOf({ name: "web_read", url: "https://example.com/plans" }, [])
+    ).toStrictEqual({ kind: "web" });
+  });
+
   it("leaves no tool that reads out", () => {
     expect(KINDS.map(([tool]) => tool)).toStrictEqual(
       Object.keys(READ_TOOLS).toSorted()

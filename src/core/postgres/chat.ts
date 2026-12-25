@@ -125,6 +125,8 @@ export interface ChatAgents {
 // conversation's row is locked; and what to record with it once written.
 export interface AgentGate {
   notify?: ReadonlySet<string>
+  // The addresses of the web pages to show under it, as `allowed` leaves them.
+  webPages?: readonly string[]
   allowed(c: PoolClient, conversation: Conversation, ownerId: string): Promise<boolean>
   written(c: PoolClient, message: Message): Promise<void>
 }
@@ -629,6 +631,9 @@ export class PostgresChat {
           if (w.pickedWhy !== undefined) {
             message.pickedWhy = w.pickedWhy
           }
+        }
+        if (w.by === 'agent' && w.gate.webPages !== undefined && w.gate.webPages.length > 0) {
+          message.webPages = [...w.gate.webPages]
         }
         if (w.by === 'agent' && w.failed === true) {
           message.failed = true

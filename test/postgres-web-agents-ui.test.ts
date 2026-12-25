@@ -469,10 +469,11 @@ describe.skipIf(!ready)('agents in the browser on PostgreSQL', () => {
     await owner.getByRole('tab', { name: 'Ferramentas e documentos' }).click()
     await shot(owner, 'owner-agent-page-tools-1280')
     // The wiki is switched among the documents, and saved with the rest.
-    await profile.getByRole('switch').click()
+    const wiki = profile.getByRole('switch', { name: /consulte a wiki/u })
+    await wiki.click()
     await unsaved.getByRole('button', { name: 'Salvar' }).click()
     await unsaved.waitFor({ state: 'detached' })
-    await expect(profile.getByRole('switch').getAttribute('aria-checked')).resolves.toBe('true')
+    await expect(wiki.getAttribute('aria-checked')).resolves.toBe('true')
     await owner.getByRole('tab', { name: 'Perfil' }).click()
     await owner.emulateMedia({ colorScheme: 'dark' })
     await shot(owner, 'owner-agent-page-dark-1280')

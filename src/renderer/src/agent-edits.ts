@@ -25,6 +25,7 @@ export interface AgentFields {
   look: AgentLook;
   name: string;
   role: string;
+  web: boolean;
   wiki: "none" | "read";
 }
 export type AgentEdits = Partial<AgentFields>;
@@ -40,6 +41,7 @@ export const fieldsOf = (agent: Agent): AgentFields => ({
   look: lookOf(agent),
   name: agent.name,
   role: agent.role,
+  web: agent.web === true,
   wiki: agent.wiki === "read" ? "read" : "none",
 });
 
@@ -79,6 +81,7 @@ function readEdits(v: unknown): AgentEdits {
     ...(effort === undefined ? {} : { effort }),
     ...(ai === undefined ? {} : { ai }),
     ...(isLook(v.look) ? { look: lookOf(v.look) } : {}),
+    ...(typeof v.web === "boolean" ? { web: v.web } : {}),
     ...(v.wiki === "read" || v.wiki === "none" ? { wiki: v.wiki } : {}),
   };
 }

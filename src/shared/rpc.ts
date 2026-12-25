@@ -178,7 +178,7 @@ export interface Api {
   exportAgents: (p: { agentIds: string[] }) => Promise<AgentFileExport>
   previewAgentFile: (p: { text: string }) => Promise<AgentFilePreview>
   importAgentFile: (p: { text: string }) => Promise<AgentFileImport>
-  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; ai?: AiChoice | null }): Agent
+  updateAgent(p: { id: string; name?: string; handle?: string; role?: string; look?: AgentLook | null; effort?: AgentEffort; instructions?: string; wiki?: 'none' | 'read'; web?: boolean; ai?: AiChoice | null }): Agent
   cancelAgentReply(p: { id: string }): void // stop my queued or running reply on this server
   // PostgreSQL: stop every agent at once, or let them work again.
   pauseAgents: (p: { paused: boolean }) => void

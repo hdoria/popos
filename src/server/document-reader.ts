@@ -19,14 +19,31 @@ const MOST = { title: 1000, text: 500_000 }
 let reading = 0
 const waiting: (() => void)[] = []
 
-async function inTurn<T>(read: () => Promise<T>): Promise<T> {
+// False: nobody waits for this reading any more, so it leaves the line.
+async function called(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted === true) {
+    return false
+  }
+  // oxlint-disable-next-line promise/avoid-new -- whoever ends calls the one who waits
+  return await new Promise<boolean>((resolve) => {
+    const next = (): void => {
+      signal?.removeEventListener('abort', left)
+      resolve(true)
+    }
+    const left = (): void => {
+      waiting.splice(waiting.indexOf(next), 1)
+      resolve(false)
+    }
+    waiting.push(next)
+    signal?.addEventListener('abort', left, { once: true })
+  })
+}
+
+async function inTurn<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
   if (reading < AT_ONCE) {
     reading += 1
-  } else {
-    // oxlint-disable-next-line promise/avoid-new -- whoever ends calls the one who waits
-    await new Promise<void>((resolve) => {
-      waiting.push(resolve)
-    })
+  } else if (!(await called(signal))) {
+    return undefined
   }
   try {
     return await read()
@@ -53,8 +70,8 @@ export function documentReader(entry?: string | URL, timeout?: number) {
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string, destinations: DestinationRules): Promise<LinkRead | undefined> => {
-    const page = await read({ url, destinations })
+  return async (url: string, destinations: DestinationRules, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations }, signal, stands)
     if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
       return { blocked: page.blocked }
     }
@@ -66,11 +83,12 @@ export function linkReader(entry?: string | URL, timeout?: number) {
 
 function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-document.js'), timeout = 20_000) {
   let active = 0
-  return async (request: ReadRequest): Promise<unknown> => {
+  // `stands`: whether it may still be read, asked when its turn comes.
+  return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
     if (active >= 2) throw new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     active++
     try {
-      return await inTurn(async () => await readOnce(entry, request, timeout))
+      return await inTurn(async () => (stands === undefined || (await stands()) ? await readOnce(entry, request, timeout, signal) : undefined), signal)
     } catch {
       // Starting or stopping the reader can also fail. Keep those details inside the server.
       return undefined
@@ -87,7 +105,11 @@ const readerEnv = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(HANDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])))
 })
 
-async function readOnce(entry: string | URL, request: ReadRequest, timeout: number): Promise<unknown> {
+// `signal`: nobody waits for it any more, so its process ends there.
+async function readOnce(entry: string | URL, request: ReadRequest, timeout: number, signal?: AbortSignal): Promise<unknown> {
+  if (signal?.aborted === true) {
+    return undefined
+  }
   const { heapMb, youngMb } = READER_LIMITS
   const reader = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, `--max-semi-space-size=${youngMb}`, entry instanceof URL ? fileURLToPath(entry) : entry], {
     env: readerEnv(),
@@ -98,10 +120,13 @@ async function readOnce(entry: string | URL, request: ReadRequest, timeout: numb
   })
   const ended = once(reader, 'exit').catch(() => null)
   let timer: ReturnType<typeof setTimeout> | undefined
+  let stop: (() => void) | undefined
   try {
     return await new Promise<unknown>((resolve) => {
       const failed = (): void => resolve(undefined)
       timer = setTimeout(failed, timeout)
+      stop = failed
+      signal?.addEventListener('abort', failed, { once: true })
       // Any time, also after the answer: one nobody listens to would end the server.
       reader.on('error', failed)
       reader.once('exit', failed)
@@ -114,6 +139,9 @@ async function readOnce(entry: string | URL, request: ReadRequest, timeout: numb
     })
   } finally {
     clearTimeout(timer)
+    if (stop) {
+      signal?.removeEventListener('abort', stop)
+    }
     // One that never started has nothing to wait for, and may not be killed: with no more files to open, Node would send
     // the signal to process 0, which is the server and all it started.
     if (reader.pid !== undefined) {
