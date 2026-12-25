@@ -201,6 +201,28 @@ const go = async (one: Someone, name: string): Promise<void> => {
   await stage(one).waitFor();
 };
 
+// How much of it a finger would reach, with nothing else over it.
+const uncovered = async (part: Locator): Promise<number> =>
+  await part.evaluate((element) => {
+    const { height, left, top, width } = element.getBoundingClientRect();
+    // Along its middle, both ways: a round one has nothing in its corners.
+    const points = [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((step) => [
+      { x: step, y: 0.5 },
+      { x: 0.5, y: step },
+    ]);
+    const reached = points.filter(({ x, y }) =>
+      element.contains(
+        document.elementFromPoint(left + width * x, top + height * y)
+      )
+    );
+    return reached.length / points.length;
+  });
+
+// Once the page has settled: narrowed, its sidebar slides away over the menu.
+const reachable = async (part: Locator, message: string): Promise<void> => {
+  await expect.poll(async () => await uncovered(part), { message }).toBe(1);
+};
+
 const says = async (one: Someone, text: string): Promise<void> => {
   await one.tab.getByText(text, { exact: true }).first().waitFor();
 };
@@ -459,6 +481,104 @@ describe.skipIf(!ready)("calls on the page", () => {
     await button(bia, "Sair da reunião").click();
     await stage(bia).waitFor({ state: "detached" });
   }, 60_000);
+
+  it("covers nothing a person presses while the server doesn't answer", async () => {
+    const id = await channel("espera");
+    // A page of its own: one that fails halfway leaves hers as it was.
+    const phone = {
+      ...bia,
+      errors: [] as string[],
+      tab: await bia.tab.context().newPage(),
+    };
+    phone.tab.on("pageerror", (error) => phone.errors.push(error.message));
+    const waiting = phone.tab.getByText("Esperando o servidor responder.");
+    const drops = async (): Promise<void> => {
+      await phone.tab.route("**/", async (route) => {
+        await (route.request().method() === "HEAD"
+          ? route.abort("internetdisconnected")
+          : route.fallback());
+      });
+      await phone.tab.evaluate(() => {
+        window.tucano.reload?.();
+      });
+      await waiting.waitFor();
+    };
+    const comesBack = async (): Promise<void> => {
+      const reopened = phone.tab.waitForEvent("load");
+      await phone.tab.unroute("**/");
+      await reopened;
+    };
+    const parts = {
+      camera: button(phone, "Ligar a câmera"),
+      field: phone.tab.locator(".composer__field textarea"),
+      leave: button(phone, "Sair da reunião"),
+      menu: button(phone, "Abrir o menu"),
+      microphone: button(phone, "Desligar o microfone"),
+      widen: button(phone, "Ampliar a reunião"),
+    };
+    const measure = async (
+      width: number,
+      names: (keyof typeof parts)[]
+    ): Promise<void> => {
+      await phone.tab.setViewportSize({ height: 667, width });
+      await Promise.all(
+        names.map(async (name) => {
+          await reachable(parts[name], `${name} at ${width}`);
+        })
+      );
+      await shot(phone, `13-no-answer-${names.length}-${width}`);
+    };
+
+    try {
+      await phone.tab.goto(server.url);
+      await open(phone, id, "espera");
+      await drops();
+      await measure(320, ["menu", "field"]);
+      await measure(375, ["menu", "field"]);
+      await measure(1280, ["field"]);
+      await comesBack();
+
+      await open(phone, id, "espera");
+      await button(phone, "Reunião").click();
+      await go(phone, "Iniciar");
+      await seat(phone, "Você").waitFor();
+      await drops();
+      const controls = ["microphone", "camera", "leave", "field"] as const;
+      await measure(320, ["menu", "widen", ...controls]);
+      await measure(375, ["menu", "widen", ...controls]);
+      await measure(768, [...controls]);
+      await measure(1280, [...controls]);
+      // It is still said with the call alone on the page.
+      await parts.widen.click();
+      await reachable(waiting, "what it waits for");
+      await reachable(parts.leave, "leave, with the call alone");
+      await comesBack();
+      await seat(phone, "Você").waitFor();
+      await parts.leave.click();
+      await stage(phone).waitFor({ state: "detached" });
+
+      await open(ana, pair, "Bia");
+      await button(ana, "Ligar").click();
+      await go(ana, "Ligar");
+      const ring = phone.tab.getByRole("alertdialog");
+      await ring.waitFor();
+      await phone.tab.setViewportSize({ height: 667, width: 375 });
+      await drops();
+      await Promise.all(
+        ["Atender", "Recusar"].map(async (name) => {
+          await reachable(ring.getByRole("button", { name }), name);
+        })
+      );
+      await shot(phone, "14-no-answer-ringing");
+      expect(phone.errors).toStrictEqual([]);
+    } finally {
+      await phone.tab.close();
+      if (await stage(ana).isVisible()) {
+        await button(ana, "Sair da reunião").click();
+        await stage(ana).waitFor({ state: "detached" });
+      }
+    }
+  }, 120_000);
 
   it("turns off every device of whoever loses access, in a call and before one", async () => {
     await server.admin.query(

@@ -561,7 +561,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     expect(output).not.toContain(KEY);
   }, 240_000);
 
-  it("gets the app's own styles when the network loses them once", async () => {
+  it("gets the app's own styles when the network loses them for a while", async () => {
     const page = await signIn(DESKTOP);
     await page.locator(".sidebar").waitFor();
     const asked: string[] = [];
@@ -570,7 +570,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
         asked.push(r.url());
       }
     });
-    await lose(page, /\/index-[^/]*\.css$/u, 1);
+    await lose(page, /\/index-[^/]*\.css$/u, 3);
     await page.reload();
     await expect
       .poll(
@@ -580,7 +580,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
             .evaluate((e) => getComputedStyle(e).display)
       )
       .toBe("flex");
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(4);
     expect(errors).toStrictEqual([]);
   }, 120_000);
 
@@ -598,24 +598,38 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       await lost(page).waitFor();
       await shots(page, `13-lost-${kind}`);
       // The rest still works, and the way back to the page is the same.
-      await page
+      const channel = page
         .locator(".sidebar")
-        .getByText("geral", { exact: true })
-        .click();
+        .getByText("geral", { exact: true });
+      await channel.click();
       await page.locator(FIELD).waitFor();
       await expect(lost(page).count()).resolves.toBe(0);
       await people.click();
-      // Without network the app stays, and starts over once the server answers.
+      // Without network the app stays, says why on any screen, and starts over
+      // once the server answers.
       await page.context().setOffline(true);
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       const waiting = page.getByText("Esperando o servidor responder.");
       await waiting.waitFor();
       await shots(page, `14-waiting-${kind}`);
+      await channel.click();
+      await page.locator(FIELD).waitFor();
+      await expect(waiting.count()).resolves.toBe(1);
+      await people.click();
       await page.context().setOffline(false);
       // The file is still lost, and it says so again instead of a blank page.
+      await waiting.waitFor({ state: "detached" });
       await lost(page).waitFor();
-      await expect(waiting.count()).resolves.toBe(0);
       await page.unroute(file);
+      // Behind a sign-in that sends elsewhere, asking alone never gets through.
+      await page.route("**/", async (route) => {
+        await (route.request().method() === "HEAD"
+          ? route.fulfill({
+              headers: { location: "https://sign-in.example/" },
+              status: 302,
+            })
+          : route.fallback());
+      });
       await lost(page).getByRole("button", { name: "Recarregar" }).click();
       await page.locator(".people-roles").waitFor();
       // What the page failed at is still heard by whoever listens to its errors.

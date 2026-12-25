@@ -6,6 +6,7 @@ import { ServerBar } from './components/Servers'
 import { start, useStore } from './store'
 import { paintOmarchyEarly } from './omarchy'
 import { paintBrandEarly } from './brand'
+import { tellCaughtError } from './caught-error'
 import { askLostStylesAgain } from './lost-styles'
 import { closeWithAccess } from './signed-out'
 import '@fontsource-variable/inter/opsz.css'
@@ -41,8 +42,7 @@ function Root(): ReactNode {
   )
 }
 
-// A screen that failed gives way to a message (ScreenGuard.tsx) and is still an error of the page.
-const root = createRoot(document.getElementById('root')!, { onCaughtError: (error) => { reportError(error) } })
+const root = createRoot(document.getElementById('root')!, { onCaughtError: tellCaughtError })
 closeWithAccess(root)
 root.render(
   <StrictMode>

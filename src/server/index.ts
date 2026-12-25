@@ -878,7 +878,8 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   window.tucano = {
     connect,
     isSignedOut: () => access.gone,
-    reload: restart,
+    // Asked for again while it waits: the server is asked at once.
+    reload: () => (restarting ? reloader.nudge() : restart()),
     pickFolder: (o) => pickFolder(o),
     // A file from this computer up to the server; where it landed there.
     upload: (file, purpose) =>
