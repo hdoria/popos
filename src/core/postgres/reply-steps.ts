@@ -58,7 +58,8 @@ export class ReplySteps {
     return true;
   }
 
-  delete(replyId: string): void {
-    this.last.delete(replyId);
+  // Whether there was one to take back.
+  delete(replyId: string): boolean {
+    return this.last.delete(replyId);
   }
 }
