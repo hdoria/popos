@@ -1,7 +1,9 @@
 // A browser nobody is signed in on keeps nothing its app left in the tab unsent
 // (src/server/forget-texts.ts). Only a real one says whether the page's own
-// protection lets that script run, and no other. The same with the app itself,
-// on the built server, is in test/postgres-web-agents-ui.test.ts.
+// protection lets that script run, and no other. No database: it has this name
+// to run where Chromium is installed (.github/workflows/postgres-proof.yml).
+// With the app itself, on the built server, it is in
+// test/postgres-web-agents-ui.test.ts.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -155,123 +157,132 @@ describe("the script of a page nobody is signed in on", () => {
 describe("the list", () => {
   it("has every text the app keeps in its tab", () => {
     const app = path.join(import.meta.dirname, "../src/renderer/src");
-    const keeping = readdirSync(app, { encoding: "utf-8", recursive: true })
-      .filter((file) => /\.tsx?$/u.test(file))
-      .map((file) => ({
-        code: readFileSync(path.join(app, file), "utf-8"),
-        file,
-      }))
-      .filter(({ code }) => code.includes("sessionStorage.setItem("))
-      // Which call the tab is in, with no words in it.
-      .filter(({ file }) => file !== "call-room.ts");
-    const names = keeping.map(
-      ({ code, file }) => /(?<=TAB_TEXTS\.)\w+/u.exec(code)?.[0] ?? file
+    const code = readdirSync(app, { encoding: "utf-8", recursive: true })
+      // Which call the tab is in has no words in it.
+      .filter((file) => /\.tsx?$/u.test(file) && file !== "call-room.ts")
+      .map((file) => readFileSync(path.join(app, file), "utf-8"))
+      .filter((text) => text.includes("sessionStorage.setItem("));
+    // One name for each place that keeps something: another in the same file is
+    // seen too.
+    const places = code.flatMap(
+      (text) => text.match(/sessionStorage\.setItem\(/gu) ?? []
     );
+    const names = code.flatMap(
+      (text) => text.match(/(?<=TAB_TEXTS\.)\w+/gu) ?? []
+    );
+    expect(places).toHaveLength(names.length);
     expect(names.toSorted()).toStrictEqual(Object.keys(TAB_TEXTS).toSorted());
   });
 });
 
-describe.skipIf(!existsSync(chromium.executablePath()))("in a browser", () => {
-  let browser: Browser;
-  const wrong: string[] = [];
+// Opening a browser can take longer than vitest's 5 s.
+const LATE = { timeout: 30_000 };
 
-  beforeAll(async () => {
-    browser = await chromium.launch({ headless: true });
-  }, 60_000);
-  beforeEach(() => {
-    wrong.length = 0;
-  });
+describe.skipIf(!existsSync(chromium.executablePath()))(
+  "in a browser",
+  LATE,
+  () => {
+    let browser: Browser;
+    const wrong: string[] = [];
 
-  afterAll(async () => {
-    await browser.close();
-  });
-
-  async function opened(options?: BrowserContextOptions): Promise<Page> {
-    const context = await browser.newContext(options);
-    const page = await context.newPage();
-    page.on("pageerror", ({ message }) => {
-      wrong.push(message);
+    beforeAll(async () => {
+      browser = await chromium.launch({ headless: true });
+    }, 60_000);
+    beforeEach(() => {
+      wrong.length = 0;
     });
-    return page;
-  }
 
-  // The device was signed out while the app was open, and it didn't hear.
-  async function reloadedSignedOut(at = "/"): Promise<Page> {
-    here = { name: "Ana" };
-    const page = await opened();
-    await page.goto(origin);
-    here = undefined;
-    await (at === "/" ? page.reload() : page.goto(origin + at));
-    return page;
-  }
+    afterAll(async () => {
+      await browser.close();
+    });
 
-  it.each([
-    { company: false, email: true, removed: false },
-    { company: true, email: false, removed: false },
-    { company: false, email: false, removed: false },
-    { company: false, email: true, removed: true },
-  ])("leaves none of the texts after a reload: %o", async (offered) => {
-    ways = offered;
-    const page = await reloadedSignedOut();
-    await page.locator("h1").waitFor();
-    await expect(page.locator("#email").count()).resolves.toBe(
-      offered.email ? 1 : 0
-    );
-    await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
-    await expect(
-      page.evaluate(() => localStorage.getItem("theme"))
-    ).resolves.toBe("dark");
-    expect(wrong).toStrictEqual([]);
-    await page.context().close();
-  });
+    async function opened(options?: BrowserContextOptions): Promise<Page> {
+      const context = await browser.newContext(options);
+      const page = await context.newPage();
+      page.on("pageerror", ({ message }) => {
+        wrong.push(message);
+      });
+      return page;
+    }
 
-  it("leaves none on the page of who was removed either", async () => {
-    const page = await reloadedSignedOut("/removed");
-    await page.getByText("This device has been signed out").waitFor();
-    await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
-    await page.context().close();
-  });
-
-  it.each(["/", "/door"])(
-    "keeps them all for who is still signed in, at %s",
-    async (at) => {
+    // The device was signed out while the app was open, and it didn't hear.
+    async function reloadedSignedOut(at = "/"): Promise<Page> {
       here = { name: "Ana" };
       const page = await opened();
       await page.goto(origin);
-      await page.goto(origin + at);
-      await expect(kept(page)).resolves.toStrictEqual({
-        ...WRITTEN,
-        [CALL]: "c1",
-      });
+      here = undefined;
+      await (at === "/" ? page.reload() : page.goto(origin + at));
+      return page;
+    }
+
+    it.each([
+      { company: false, email: true, removed: false },
+      { company: true, email: false, removed: false },
+      { company: false, email: false, removed: false },
+      { company: false, email: true, removed: true },
+    ])("leaves none of the texts after a reload: %o", async (offered) => {
+      ways = offered;
+      const page = await reloadedSignedOut();
+      await page.locator("h1").waitFor();
+      await expect(page.locator("#email").count()).resolves.toBe(
+        offered.email ? 1 : 0
+      );
+      await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
+      await expect(
+        page.evaluate(() => localStorage.getItem("theme"))
+      ).resolves.toBe("dark");
+      expect(wrong).toStrictEqual([]);
       await page.context().close();
-    }
-  );
-
-  it("runs no other script on that page", async () => {
-    const page = await reloadedSignedOut("/planted");
-    await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
-    await expect(page.title()).resolves.toBe("Door");
-    await page.context().close();
-  });
-
-  it("opens as before where nothing is kept, or no script runs", async () => {
-    const closed = await opened();
-    await closed.addInitScript(() => {
-      Object.defineProperty(window, "sessionStorage", {
-        get: () => {
-          throw new DOMException("Access is denied", "SecurityError");
-        },
-      });
     });
-    await closed.goto(origin);
-    const still = await opened({ javaScriptEnabled: false });
-    await still.goto(origin);
-    for (const page of [closed, still]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
-      await page.locator("#email").fill("ana@example.com");
-    }
-    expect(wrong).toStrictEqual([]);
-    await closed.context().close();
-    await still.context().close();
-  });
-});
+
+    it("leaves none on the page of who was removed either", async () => {
+      const page = await reloadedSignedOut("/removed");
+      await page.getByText("This device has been signed out").waitFor();
+      await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
+      await page.context().close();
+    });
+
+    it.each(["/", "/door"])(
+      "keeps them all for who is still signed in, at %s",
+      async (at) => {
+        here = { name: "Ana" };
+        const page = await opened();
+        await page.goto(origin);
+        await page.goto(origin + at);
+        await expect(kept(page)).resolves.toStrictEqual({
+          ...WRITTEN,
+          [CALL]: "c1",
+        });
+        await page.context().close();
+      }
+    );
+
+    it("runs no other script on that page", async () => {
+      const page = await reloadedSignedOut("/planted");
+      await expect(kept(page)).resolves.toStrictEqual({ [CALL]: "c1" });
+      await expect(page.title()).resolves.toBe("Door");
+      await page.context().close();
+    });
+
+    it("opens as before where nothing is kept, or no script runs", async () => {
+      const closed = await opened();
+      await closed.addInitScript(() => {
+        Object.defineProperty(window, "sessionStorage", {
+          get: () => {
+            throw new DOMException("Access is denied", "SecurityError");
+          },
+        });
+      });
+      await closed.goto(origin);
+      const still = await opened({ javaScriptEnabled: false });
+      await still.goto(origin);
+      for (const page of [closed, still]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+        await page.locator("#email").fill("ana@example.com");
+      }
+      expect(wrong).toStrictEqual([]);
+      await closed.context().close();
+      await still.context().close();
+    });
+  }
+);
