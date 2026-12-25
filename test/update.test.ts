@@ -34,7 +34,16 @@ import {
 } from "../ops/installation";
 import { newClient, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
-import { COPIED, IS_ASIDE, parseOptions, update } from "../ops/update";
+import {
+  COPIED,
+  FORGET,
+  IS_ASIDE,
+  LEAVE,
+  parseOptions,
+  PUT_BACK,
+  SET_ASIDE,
+  update,
+} from "../ops/update";
 import type { Deps } from "../ops/update";
 
 // A disk that some of what is written doesn't reach.
@@ -114,6 +123,23 @@ test("a closed site stays this installation's, says why, and passes nothing on",
     "tls internal"
   );
   expect(closedText("chat.acme.com", "internal", "en")).toContain("Updating");
+});
+
+// psql runs what it has when its input ends, with or without the semicolon.
+test.each(
+  [...new Set([...FORGET, ...SET_ASIDE, ...PUT_BACK, ...LEAVE])].filter(
+    (statement) => statement.startsWith("DROP")
+  )
+)("cut short anywhere, %s never names the database in use", (statement) => {
+  const names = Array.from(
+    statement,
+    (_, end) =>
+      /^DROP DATABASE (?:IF EXISTS )?(?<name>"\w+"|\w+)/u.exec(
+        statement.slice(0, end + 1)
+      )?.groups?.name
+  );
+  expect(names).not.toContain("popos");
+  expect(names.at(-1)).toMatch(/^"popos_(?:before|failed)"$/u);
 });
 
 // The command is for Linux and macOS.
@@ -203,7 +229,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       kind,
       name = "",
       rest = "",
-    } = /^(?<kind>ALTER|CREATE|DROP) DATABASE (?:IF EXISTS )?(?<name>\w+)(?<rest>.*)$/u.exec(
+    } = /^(?<kind>ALTER|CREATE|DROP) DATABASE (?:IF EXISTS )?(?<quote>"?)(?<name>\w+)\k<quote>(?<rest>.*)$/u.exec(
       statement
     )?.groups ?? {};
     const found = databases.get(name);
@@ -813,7 +839,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
 
   it("opens the site again even when what failed can't be removed", async () => {
     ways.set(NEW, "unhealthy");
-    const stuck = "DROP DATABASE IF EXISTS popos_failed WITH (FORCE);";
+    const stuck = 'DROP DATABASE IF EXISTS "popos_failed" WITH (FORCE);';
     const real = docker;
     const making: Deps["docker"] = (signal) => async (args, o) => {
       // Nothing is there to remove when the copy is made.
