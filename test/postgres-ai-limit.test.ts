@@ -1004,8 +1004,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         status: "cancelled",
       });
       expect(s.calls).toStrictEqual([]);
-      // The answer ends before its call has given the room back.
-      await waitFor("its room", async () => (await used()) === 0);
+      // The answer ends before its call has taken the room, and given it back.
+      // Until then there is nothing to read: the month's first room makes its row.
+      await waitFor("the room given back", async () => {
+        const { rows } = await sql.query(
+          "SELECT 1 FROM ai_months WHERE tokens = 0"
+        );
+        return rows.length > 0;
+      });
+      await expect(used()).resolves.toBe(0);
       await expect(held()).resolves.toBe(0);
     }, 60_000);
 

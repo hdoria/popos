@@ -456,8 +456,16 @@ describe.skipIf(!ready)("AI providers in the browser on PostgreSQL", () => {
 
     // Back to the installation's default, also after the server restarts.
     await pickModel(owner, "");
-    await stop();
-    await start();
+    // Each page starts again by itself once the server is back, at a moment of
+    // its own (tucano-web.js): a reload asked for just then fails.
+    await Promise.all([
+      owner.waitForEvent("load"),
+      member.waitForEvent("load"),
+      (async () => {
+        await stop();
+        await start();
+      })(),
+    ]);
     await member.reload();
     await member.locator(FIELD).waitFor();
     await ask(member, "quarta pergunta");

@@ -265,6 +265,8 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     // An invite renewed and then taken back, from its row.
     await invite(owner, 'Davi Ficticio', 'Membro')
     const row = card(owner, 'Convites').locator('.table__row').filter({ hasText: 'Davi Ficticio' })
+    // The list with the new invite is in before the next one is held.
+    await row.waitFor()
     // The renewed link has a new id. Even if the list is slow, the old row must not cancel the spent id.
     let releaseInvites!: () => void
     const refresh = new Promise<void>((resolve) => { releaseInvites = resolve })
