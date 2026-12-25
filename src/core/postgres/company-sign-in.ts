@@ -141,12 +141,12 @@ export type Joined =
   // that one, with this proof and the same secret.
   | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
-  // `enough`: this account has just come in, and has all the keys that its yes
-  // opens. The way in is the provider's page.
+  // `enough`: this account has come in already, and its yes opens no more keys:
+  // there are too many of them, or it is too late. The way in is the provider's
+  // page.
   | { status: "enough" | "gone" | "stale" | "uninvited" };
 
-// Why another yes opens nothing. `stale`: not just after the one that linked the
-// account.
+// Why another yes opens nothing. `stale`: the account was unlinked meanwhile.
 type NotAgain = "enough" | "stale";
 
 type Entered =
@@ -246,7 +246,7 @@ async function secondClick(
   }
   const linked = Number(account.linked_at);
   if (Math.abs(now - linked) >= SECOND_CLICK_MS) {
-    return "stale";
+    return "enough";
   }
   // Those made on either side of that yes: the clock may have been set back.
   const made = await c.query<{ n: string }>(

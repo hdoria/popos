@@ -149,7 +149,7 @@ const mayBeGuess = (came: CameBack): boolean =>
     !["client", "timeout", "unreachable"].includes(came.problem));
 
 // As at the invite's own form: whoever doesn't come in may be guessing. Not who
-// has just come in, and only said yes too many times.
+// has come in already, and only said yes again.
 const notIn = (done: Joined): boolean =>
   done.status !== "in" && done.status !== "enough";
 

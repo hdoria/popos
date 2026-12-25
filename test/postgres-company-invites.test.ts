@@ -766,10 +766,11 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         const before = await written();
         for (const later of [at + AGAIN, start + 29 * MINUTE]) {
           for (const again of [page, other]) {
+            // Not as a page that proves nothing: this one is someone's who is in.
             // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
             await expect(
               join(again, account.name, later)
-            ).resolves.toStrictEqual({ status: "stale" });
+            ).resolves.toStrictEqual({ status: "enough" });
           }
         }
         await expect(written()).resolves.toStrictEqual(before);
@@ -795,7 +796,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         for (const now of [at - AGAIN, at - MINUTE, at - 19 * MINUTE]) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           await expect(join(page, account.name, now)).resolves.toStrictEqual({
-            status: "stale",
+            status: "enough",
           });
         }
         await expect(written()).resolves.toStrictEqual(before);
@@ -833,13 +834,10 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
           in: KEYS - 1,
         });
         await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
-        for (const [now, status] of [
-          [at + 1, "enough"],
-          [at + AGAIN, "stale"],
-        ] as const) {
+        for (const now of [at + 1, at + AGAIN]) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           await expect(join(first, account.name, now)).resolves.toStrictEqual({
-            status,
+            status: "enough",
           });
         }
         // The provider's page is still their way in.
