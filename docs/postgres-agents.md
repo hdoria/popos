@@ -54,7 +54,7 @@ Everything above holds for the agent it chooses too. What differs is how it gets
 - Each question counts toward the month's limit and appears on its own line in [Behind the scenes](postgres-reports.md#behind-the-scenes).
 - When what comes back is not an agent on the list, nobody answers and whoever wrote can try again or mention one. Asked again, the AI chooses again, without the note they wrote for the agent.
 
-The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, with a single agent and no question, or when an answer is asked for again, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0087_channel_choice.sql` adds what it saves.
+The answer says "chosen by AI" and, in up to 120 characters, the reason the AI gave (`messages.picked_why`). That reason comes from what the AI read about each agent on the list. It is kept only when everyone who reads the channel at that moment sees all of them, and never when it names another one. Whoever gets the channel later reads it as it was kept. Without a reason, with a single agent and no question, or when an answer is asked for again, it says "answered by automatic choice". The code is in `src/core/postgres/agent-choice.ts`, and migration `0088_channel_choice.sql` adds what it saves.
 
 #### Where it is
 
