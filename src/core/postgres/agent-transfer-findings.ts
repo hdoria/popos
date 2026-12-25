@@ -211,8 +211,7 @@ const heldIn = (text: string): number[] => {
     const before = text.slice(from, at);
     const run = before.split(/[\s"'<>;]/u);
     inside =
-      (inside && run.length === 1) ||
-      /:\/\/|[?&][\w.-]{1,64}=$/u.test(run.at(-1) ?? "");
+      (inside && run.length === 1) || /:\/\/|\?[\w.-]/u.test(run.at(-1) ?? "");
     if (
       !inside &&
       /[:=][*_`]{0,3}\s*(?:(?:bearer|basic|token)\s+)?["'`*_]{0,3}$/iu.test(

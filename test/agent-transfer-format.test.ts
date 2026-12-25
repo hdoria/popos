@@ -604,6 +604,7 @@ describe("what to look at before sharing", () => {
     ["**userPassword:** tucano azul", "**userPassword:** ••••"],
     ["access_key: tucano, azul", "access_key: ••••"],
     ["private_key=tucano azul 912345678", "private_key=••••"],
+    ["user=ana&password=tucano azul", "user=ana&password=••••"],
     // What a phone, a name or an address in it would show again.
     ["userPassword: tucano 912345678", "userPassword: ••••"],
     ["userPassword: tucano Caio", "userPassword: ••••"],
