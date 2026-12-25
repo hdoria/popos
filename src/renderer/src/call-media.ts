@@ -71,24 +71,41 @@ const SEATS = [
 const LOOK_MS = 2000;
 const LOOKS = 3;
 
+// Bytes so far: of someone's sound, and of all that came by the same connection,
+// where LiveKit goes on reporting on a microphone that sends nothing. No `all`:
+// LiveKit never gave this page the sound, so it says nothing of the connection.
+interface Arrived {
+  all?: number;
+  sound: number;
+}
+
 // `undefined`: the browser didn't say, which is no reason to doubt the sound.
-const bytesOf = async (
+const arrivedOf = async (
   track: RemoteTrack | undefined
-): Promise<number | undefined> => {
+): Promise<Arrived | undefined> => {
+  if (track === undefined) {
+    return { sound: 0 };
+  }
   let report: RTCStatsReport | undefined;
   try {
-    report = await track?.getRTCStatsReport();
+    report = await track.getRTCStatsReport();
   } catch {
     return undefined;
   }
-  let bytes = 0;
+  let sound = 0;
+  let all: number | undefined;
   // oxlint-disable-next-line unicorn/no-array-for-each -- the browser's own report offers no typed iterator
   report?.forEach((one: Record<string, unknown>) => {
-    if (one.type === "inbound-rtp" && typeof one.bytesReceived === "number") {
-      bytes += one.bytesReceived;
+    if (typeof one.bytesReceived !== "number") {
+      return;
+    }
+    if (one.type === "inbound-rtp") {
+      sound += one.bytesReceived;
+    } else if (one.type === "transport") {
+      all = one.bytesReceived;
     }
   });
-  return bytes;
+  return all === undefined ? undefined : { all, sound };
 };
 
 const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
@@ -138,7 +155,7 @@ export async function openMedia(
     };
   };
   // What had arrived of each one's sound, and for how many looks it is the same.
-  const sound = new Map<string, { bytes: number; still: number }>();
+  const sound = new Map<string, Arrived & { still: number }>();
   const unheard = (identity: string): boolean =>
     (sound.get(identity)?.still ?? 0) >= LOOKS;
   // Whoever has the microphone on, while this page has a line to hear them by.
@@ -202,21 +219,24 @@ export async function openMedia(
     const looked = await Promise.all(
       speakers().map(async (one) => {
         const heard = one.getTrackPublication(Track.Source.Microphone);
-        return [one.identity, await bytesOf(heard?.track)] as const;
+        return [one.identity, await arrivedOf(heard?.track)] as const;
       })
     );
     busy = false;
     if (left) {
       return;
     }
-    for (const [identity, bytes] of looked) {
+    for (const [identity, arrived] of looked) {
       const last = sound.get(identity);
-      if (bytes === undefined) {
+      if (arrived === undefined) {
         sound.delete(identity);
-      } else {
-        const still = last?.bytes === bytes ? last.still + 1 : 0;
-        sound.set(identity, { bytes, still });
+      } else if (last?.sound !== arrived.sound) {
+        sound.set(identity, { ...arrived, still: 0 });
+      } else if (arrived.all === undefined || last.all !== arrived.all) {
+        sound.set(identity, { ...arrived, still: last.still + 1 });
       }
+      // Nothing at all came in: it is this page's own line, long before LiveKit
+      // says so, and it tells nothing of them.
     }
     tell();
   };

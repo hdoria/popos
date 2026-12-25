@@ -51,6 +51,9 @@ let unmuting: Promise<void> = Promise.resolve();
 let saysItLeft = true;
 // The browser, while it counts what arrived.
 let counting: Promise<void> = Promise.resolve();
+// What arrives of the connection itself, more at each look: LiveKit reports on
+// every microphone, even one that sends nothing.
+let line = (): number | null => performance.now();
 // The others in the call, and what the browser says arrived of each one's sound.
 const others = new Map<string, object>();
 const other = (id: string, bytes: () => number | null) => {
@@ -65,7 +68,13 @@ const other = (id: string, bytes: () => number | null) => {
                 if (bytesReceived === null) {
                   throw new Error("no report");
                 }
-                return new Map([["a", { bytesReceived, type: "inbound-rtp" }]]);
+                const all = line();
+                return new Map(
+                  Object.entries({
+                    a: { bytesReceived, type: "inbound-rtp" },
+                    b: { bytesReceived: all, type: "transport" },
+                  })
+                );
               },
             },
           }
@@ -341,6 +350,7 @@ describe("the sound of the others in a call", () => {
     heard.clear();
     others.clear();
     counting = Promise.resolve();
+    line = () => performance.now();
     vi.useFakeTimers();
   });
   afterEach(() => {
@@ -357,6 +367,8 @@ describe("the sound of the others in a call", () => {
     expect(unheard()).toBeFalsy();
     await looks(1);
     expect(unheard()).toBeTruthy();
+    // Never of the page's own microphone.
+    expect(mine()?.unheard).toBeFalsy();
     bytes = 90;
     await looks(1);
     expect(unheard()).toBeFalsy();
@@ -400,6 +412,48 @@ describe("the sound of the others in a call", () => {
     await looks(10);
     expect(unheard()).toBeTruthy();
     expect(news?.seats.get("bia")?.unheard).toBeFalsy();
+  });
+
+  it("blames nobody when nothing at all comes in, before LiveKit says why", async () => {
+    let bytes = 0;
+    other("ana", () => bytes);
+    media = await come();
+    await looks(1);
+    bytes = 90;
+    await looks(1);
+    line = () => 5;
+    await looks(10);
+    expect(news?.line).toBe("on");
+    expect(unheard()).toBeFalsy();
+    // The connection is back, and she isn't. One look had counted: some of the
+    // connection had still come in since the one before.
+    line = () => performance.now();
+    await looks(1);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
+  });
+
+  it("doubts nobody where the browser says nothing of the connection", async () => {
+    other("ana", () => 90);
+    line = () => null;
+    media = await come();
+    await looks(10);
+    expect(unheard()).toBeFalsy();
+  });
+
+  it("starts over once the browser stopped saying", async () => {
+    let bytes: number | null = 90;
+    other("ana", () => bytes);
+    media = await come();
+    await looks(3);
+    bytes = null;
+    await looks(1);
+    bytes = 90;
+    await looks(3);
+    expect(unheard()).toBeFalsy();
+    await looks(1);
+    expect(unheard()).toBeTruthy();
   });
 
   it("takes back what it said the moment it can't know, or they mute", async () => {
