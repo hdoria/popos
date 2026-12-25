@@ -517,7 +517,10 @@ describe("the door to a call", () => {
     voice.rooms.set(CALL, new Set(["u:ana"]));
     voice.deaf = true;
     const began = Date.now();
-    await expect(door.putOut(CALL, "ana")).rejects.toThrow("unexpected answer");
+    // The time can also run out in the middle of a try, which then says so.
+    await expect(door.putOut(CALL, "ana")).rejects.toThrow(
+      /unexpected answer|aborted due to timeout/u
+    );
     expect(Date.now() - began).toBeLessThan(8000);
     // Nobody is there to take out: that is out.
     await door.putOut(CALL, "bia");
