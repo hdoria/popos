@@ -110,11 +110,12 @@ const withWhereShown = async (db: Tx, id: string, news: ChatDelivery[]): Promise
 }
 
 // End open work in the archive transaction. Otherwise a quick restore could publish a late
-// answer or authorize an old proposal. Keep all messages, receipts and completed decisions.
+// answer or authorize an old proposal. Keep all messages, receipts and completed decisions. A reply whose agent the AI
+// is still choosing isn't this one's, even while it holds its place: it goes on with those left (AgentReplies.choose).
 async function pauseAgent(db: Tx, id: string, now: number) {
   await db.update(routines).set({ enabled: false, nextAt: null }).where(eq(routines.agentId, id))
   const replies = await db.update(agentReplies).set({ status: 'refused', reason: 'revoked', finishedAt: now })
-    .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running'])))
+    .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running']), sql`${agentReplies.picked} IS DISTINCT FROM 'choosing'`))
     .returning({ id: agentReplies.id, requestedBy: agentReplies.requestedBy, conversationId: agentReplies.conversationId })
   const questions = await db.update(agentQuestions)
     .set({ status: sql`CASE WHEN ${agentQuestions.expiresAt} <= ${now} THEN 'expired' ELSE 'cancelled' END`, answers: null, closedAt: now })
