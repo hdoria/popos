@@ -52,6 +52,8 @@ const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 // How long the same yes still opens after it brought someone in.
 const AGAIN = 10_000;
+// How many keys one yes makes at most: its own and its second clicks'.
+const KEYS = 5;
 const LABEL = "Chrome · macOS";
 const STRANGER = { status: "stranger" };
 const UNINVITED = { status: "uninvited" };
@@ -204,6 +206,12 @@ const emailOf = async (personId: string): Promise<unknown[]> =>
   await rowsOf(
     "SELECT email FROM person_emails WHERE person_id = $1",
     personId
+  );
+
+const keysOf = async (person: string): Promise<unknown[]> =>
+  await rowsOf(
+    "SELECT count(*)::int AS keys FROM person_keys WHERE person_id = $1",
+    person
   );
 
 describe.skipIf(!PROOF)("an invite and the company's account", () => {
@@ -763,6 +771,71 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         await expect(written()).resolves.toStrictEqual(before);
         // Their account still opens it, from the start.
         await expect(personOf(await come(code))).resolves.toBe(person);
+      },
+      LATE
+    );
+
+    it(
+      "opens nothing for a second click once the server's clock was set back",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code, start);
+        const at = start + 20 * MINUTE;
+        const person = await personOf(await join(page, account.name, at));
+        // As far before that yes as it would open after it, and no further.
+        const second = await join(page, account.name, at - AGAIN + 1);
+        await expect(personOf(second)).resolves.toBe(person);
+        const before = await written();
+        for (const now of [at - AGAIN, at - MINUTE, at - 19 * MINUTE]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(join(page, account.name, now)).resolves.toStrictEqual({
+            status: "stale",
+          });
+        }
+        await expect(written()).resolves.toStrictEqual(before);
+      },
+      LATE
+    );
+
+    it(
+      "opens for a few second clicks and no more, even when they come together",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const pages = [
+          await welcomed(code, start),
+          await welcomed(code, start),
+        ];
+        const at = start + MINUTE;
+        const [first] = pages;
+        if (!first) {
+          throw new Error("no page to say yes on");
+        }
+        const person = await personOf(await join(first, account.name, at));
+        // From both tabs, with the clock set a little back meanwhile.
+        const done = await Promise.all(
+          Array.from({ length: 10 }, () => pages)
+            .flat()
+            .map(async (page) => await join(page, account.name, at - 1000))
+        );
+        const ended = (how: string): number =>
+          done.filter(({ status }) => status === how).length;
+        expect({ in: ended("in"), stale: ended("stale") }).toStrictEqual({
+          in: KEYS - 1,
+          stale: 20 - (KEYS - 1),
+        });
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
+        await expect(join(first, account.name, at + 1)).resolves.toStrictEqual({
+          status: "stale",
+        });
+        // The provider's page is still their way in.
+        await expect(personOf(await come(code))).resolves.toBe(person);
+        await expect(keysOf(person)).resolves.toStrictEqual([
+          { keys: KEYS + 1 },
+        ]);
       },
       LATE
     );

@@ -50,9 +50,10 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
-// How long after the yes that linked the account the same one still opens: a
-// second click, not a second device.
+// How long after the yes that linked an account another one for it still opens,
+// and how many keys they make in all: second clicks, not other devices.
 const SECOND_CLICK_MS = 10_000;
+const MOST_KEYS = 5;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
 
@@ -141,7 +142,7 @@ export type Joined =
   | { key: string; status: "in" }
   | { status: "gone" | "stale" | "uninvited" };
 
-// `stale`: the account was linked too long ago for the way they came.
+// `stale`: not just after the yes that linked the account, or one too many.
 type Entered =
   | { key: string; status: "in" }
   | { status: "stale" }
@@ -218,6 +219,35 @@ async function keepCompanyAccount(
     kind: "person.company_linked",
     target: personId,
   });
+}
+
+// Whether another yes may still open: just after the one that linked the
+// account, by this server's clock whichever way it was set since, and few times.
+// Those that come together wait here for each other, and each then counts the
+// keys of the ones before it. The caller shares the administration lock.
+async function secondClick(
+  c: PoolClient,
+  personId: string,
+  now: number
+): Promise<boolean> {
+  const { rows } = await c.query<{ linked_at: string }>(
+    "SELECT linked_at FROM company_accounts WHERE person_id = $1 FOR NO KEY UPDATE",
+    [personId]
+  );
+  const [account] = rows;
+  if (!account) {
+    return false;
+  }
+  const linked = Number(account.linked_at);
+  if (Math.abs(now - linked) >= SECOND_CLICK_MS) {
+    return false;
+  }
+  // Those made on either side of that yes: the clock may have been set back.
+  const made = await c.query<{ n: string }>(
+    "SELECT count(*) AS n FROM person_keys WHERE person_id = $1 AND created_at > $2",
+    [personId, linked - SECOND_CLICK_MS]
+  );
+  return Number(made.rows[0]?.n) < MOST_KEYS;
 }
 
 export class PostgresCompanySignIn {
@@ -635,9 +665,9 @@ export class PostgresCompanySignIn {
     // This same account may have come in just now, in another tab or on a second
     // click. Later than that, the way in is the provider's page, as on any day.
     const came = await this.enter(arrival, {
+      again: true,
       at: arrival.at,
       label: p.label,
-      linkedAfter: now - SECOND_CLICK_MS,
       now,
     });
     return came.status === "stranger" ? { status: seen.refused } : came;
@@ -684,15 +714,15 @@ export class PostgresCompanySignIn {
   // is held until it is written, as with a code by email: a suspension under
   // way ends first and wins, and one that comes after takes the key with the
   // others. An account reactivated since they left takes only a newer visit.
-  // `linkedAfter`: for whoever didn't come straight from the provider.
+  // `again`: for whoever didn't come straight from the provider.
   private async enter(
     proof: Proof,
-    o: { at: number; label: string; linkedAfter?: number; now: number }
+    o: { again?: boolean; at: number; label: string; now: number }
   ): Promise<Entered> {
     return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
-      const { rows } = await c.query<{ id: string; linked_at: string }>(
-        `SELECT p.id, a.linked_at FROM company_accounts a
+      const { rows } = await c.query<{ id: string }>(
+        `SELECT p.id FROM company_accounts a
           JOIN company_sign_in s ON s.issuer = a.issuer
           JOIN people p ON p.id = a.person_id
          WHERE a.issuer = $1 AND a.subject = $2 AND s.client_id = $3
@@ -703,7 +733,7 @@ export class PostgresCompanySignIn {
       if (!person) {
         return { status: "stranger" };
       }
-      if (Number(person.linked_at) <= (o.linkedAfter ?? 0)) {
+      if (o.again === true && !(await secondClick(c, person.id, o.now))) {
         return { status: "stale" };
       }
       const key = newKey();
