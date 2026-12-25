@@ -534,7 +534,7 @@ describe("Tucano's team file", () => {
   });
 });
 
-const listed = (n: number, one: (at: number) => string): string[] =>
+const listed = <T = string>(n: number, one: (at: number) => T): T[] =>
   Array.from({ length: n }, (_, at) => one(at));
 const labeled = (at: number): string => `API_KEY_${at}=a${at}b`;
 const mail = (at: number): string => `v${at}@example.com`;
@@ -840,6 +840,13 @@ describe("what to look at before sharing", () => {
     ["Token", "Senha da loja: Centro", "tucano", "| Senha da loja: ••••"],
     ["Token", "a senha é:", "tucano@example.com", "| a senha é: ••••"],
     ["Senha", "tucano azul, PIN: 4821", "ipê", "| •••• PIN: ••••"],
+    // With other words before the sign.
+    ["Chave", "Senha Wi-Fi:", "tucano2024", "| Senha ••••"],
+    ["Token", "Senha Wi-Fi:", "tucano azul", "| Senha ••••"],
+    ["Chave", "Senha atual:", "tucano azul", "| Senha ••••"],
+    ["Token", "Senha atual:", "tucano@example.com", "| Senha ••••"],
+    ["Chave", "Password current:", "tucano2024", "| Password ••••"],
+    ["Token", "Password current:", "tucano azul", "| Password ••••"],
   ])("reads the label in a cell under %s: %s", (title, cell, beside, shown) => {
     expect(
       kinds(`| ${title} | Valor |\n| --- | --- |\n| ${cell} | ${beside} |`)
@@ -854,6 +861,28 @@ describe("what to look at before sharing", () => {
     "takes %j for a password announced, since the line below holds one",
     (text, shown) => {
       expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it.each([
+    ["Senha Wi-Fi", "tucano2024"],
+    ["Senha (atual)", "tucano azul bem forte mesmo"],
+    ["Password current", "tucano@example.com"],
+  ])(
+    "hides the column under %s in a row that holds a password",
+    (title, value) => {
+      const table = (last: string): string =>
+        `| Rede | ${title} | ${last} |\n| --- | --- | --- |\n| Loja | ${value} | 4821 |`;
+      expect(kinds(table("PIN"))).toStrictEqual([
+        ["secret", "| Loja | •••• | •••• |"],
+      ]);
+      // By itself such a title says too little to warn of every cell under it.
+      expect(
+        kinds(table("Andar")).filter(([kind]) => kind === "secret")
+      ).toStrictEqual([]);
+      expect(kinds(`| ${title} | ${value} | PIN | 4821 |`)).toStrictEqual([
+        ["secret", expect.not.stringContaining("tucano")],
+      ]);
     }
   );
 
@@ -914,6 +943,22 @@ describe("what to look at before sharing", () => {
       [{ text: `${rows("Token", 70)}\n\n${mails.join("\n")}`, where: "Faro" }],
       []
     );
+    expect(findings.filter((f) => f.kind === "secret")).toHaveLength(10);
+    expect(findings.filter((f) => f.kind === "email")).toHaveLength(40);
+  });
+
+  it("keeps many tables of what may be no password from filling the list together", () => {
+    const { findings, more } = findingsIn(
+      [
+        ...listed(5, (at) => ({
+          text: rows("Token", 12),
+          where: `Cores ${at}`,
+        })),
+        { text: listed(40, mail).join("\n"), where: "Faro" },
+      ],
+      []
+    );
+    expect(more).toBeTruthy();
     expect(findings.filter((f) => f.kind === "secret")).toHaveLength(10);
     expect(findings.filter((f) => f.kind === "email")).toHaveLength(40);
   });

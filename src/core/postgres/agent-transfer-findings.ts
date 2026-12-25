@@ -9,7 +9,8 @@ import type { AgentFileFinding } from "../../shared/agent-transfer";
 import { MASK, maskSecrets } from "../step-text";
 
 const MOST = AGENT_FILE_FINDINGS_MOST;
-// Of what one text has that may be no password at all, how many come before the rest.
+// Of what may be no password at all, in all of the texts, how many come before the
+// rest.
 const DOUBTED = 10;
 const SHOWN = 80;
 const DIGITS = 9;
@@ -159,6 +160,12 @@ const TAIL = new RegExp(
   "iu"
 );
 const CELL = new RegExp(String.raw`^\s*${LABEL}\s*$`, "iu");
+// The same with more words after it: "Senha Wi-Fi", "Password (current):".
+const WIDE = new RegExp(
+  String.raw`^\s*${LABEL}(?:[ _/(-]{1,3}[\p{L}\p{M}\p{N}'’]{1,20}\)?){1,6}[*_\x60]{0,3}(?:${SIGN})?\s*$`,
+  "iu"
+);
+const FAR = new RegExp(AFAR, "iu");
 const BAR = /(?<!\\)\|/u;
 const RULE = /^[\s|:-]+$/u;
 const QUOTE = /^[\s>#*_\d.)-]{0,12}/u;
@@ -330,8 +337,9 @@ const looseIn = (text: string): Loose[] => {
 };
 
 // Where the cells that hold passwords are in a row, and whether the label of each is
-// sure.
-type Columns = ReadonlyMap<number, boolean>;
+// sure. Null: it has other words too, "Senha Wi-Fi", so its cells are only hidden in
+// a row that holds a password anyway.
+type Columns = ReadonlyMap<number, boolean | null>;
 
 interface Table {
   // The row with every cell of a password hidden, even one that doesn't look like it.
@@ -347,7 +355,9 @@ const NO_COLUMNS: Columns = new Map();
 // one what it says: only what comes before that label is hidden here.
 const hiddenCell = (cell: string): string => {
   const label = LABELED.test(cell)
-    ? [...foundIn(NAMED, cell)].find(({ groups }) => groups?.sign !== undefined)
+    ? ([...foundIn(NAMED, cell)].find(
+        ({ groups }) => groups?.sign !== undefined
+      ) ?? FAR.exec(cell))
     : undefined;
   if (!label) {
     return ` ${MASK} `;
@@ -368,11 +378,14 @@ const tableRow = (row: string, next: string, over: Columns): Table => {
     return plain;
   }
   const cells = row.split(BAR);
-  const labels = new Map<number, boolean>();
+  const labels = new Map<number, boolean | null>();
   for (const [at, cell] of cells.entries()) {
-    const label = LABELED.test(cell) ? CELL.exec(cell) : null;
+    const labeled = LABELED.test(cell);
+    const label = labeled ? CELL.exec(cell) : null;
     if (label) {
       labels.set(at, isSure(label));
+    } else if (labeled && WIDE.test(cell)) {
+      labels.set(at, null);
     }
   }
   if (next.includes("|") && next.includes("-") && RULE.test(next)) {
@@ -387,12 +400,14 @@ const tableRow = (row: string, next: string, over: Columns): Table => {
       (label) => label !== undefined
     );
     if (sure.length > 0 && cell.trim() !== "") {
-      const hide = looksGiven(cell.trim(), sure.includes(true));
+      const hide =
+        sure.some((label) => label !== null) &&
+        looksGiven(cell.trim(), sure.includes(true));
       if (hide) {
         hiding[at] = hiddenCell(cell);
         known ||= sure.includes(true);
       }
-      if (hide || over.has(at) || !labels.has(at)) {
+      if (hide || over.has(at) || typeof labels.get(at) !== "boolean") {
         all[at] = hiddenCell(cell);
       }
     }
@@ -783,15 +798,17 @@ export function findingsIn(
 ): { findings: AgentFileFinding[]; more: boolean } {
   const names = namesOf(people);
   let more = false;
+  let first = DOUBTED;
   const found = texts.flatMap(({ text, where }) => {
     const read = masked(text);
     more ||= read.more;
     const { said, secrets, sure } = read;
     const places = new Map<string, number>(secrets);
     const doubted = [...secrets].filter(([, rank]) => rank === 2);
-    for (const [shown] of doubted.slice(DOUBTED)) {
+    for (const [shown] of doubted.slice(first)) {
       places.set(shown, LAST);
     }
+    first = Math.max(0, first - doubted.length);
     const kinds = {
       email: matches(said, EMAIL),
       link: matches(said, LINK),
