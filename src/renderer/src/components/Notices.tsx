@@ -77,7 +77,7 @@ export function waitingRows(s: State): Waiting[] {
 
 // On PostgreSQL a message carries no run: it is only written once the answer is ready, so it is done. On the SQLite
 // core one without a run is no reply: the Tuca's greeting.
-const statusOf = (m: Message): RunStatus => m.run?.status ?? 'done'
+const statusOf = (m: Message): RunStatus => m.run?.status ?? (m.failed === true ? 'failed' : 'done')
 const stateOf = (m: Message): News['state'] => (statusOf(m) === 'working' ? 'working' : FAILED.includes(statusOf(m)) ? 'failed' : 'done')
 const timeOf = (m: Message): number => (statusOf(m) === 'working' ? m.at : (m.run?.endedAt ?? m.at))
 // Written first, without being asked (src/core/reach.ts), to whoever is looking: not a reply.

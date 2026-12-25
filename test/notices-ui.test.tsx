@@ -118,14 +118,14 @@ describe('what the agents did', () => {
     const said = (id: string, p: Partial<Message> = {}): Message => ({ ...reply(id, 'nina-dm', 'nina', NOW - H, p), run: undefined })
     const s = state({
       conversations: [room('nina-dm', { kind: 'dm', name: 'nina', unread: 1 })],
-      messages: { 'nina-dm': [said('pronta'), said('pergunta'), said('apagada', { text: '', deletedAt: NOW })] },
+      messages: { 'nina-dm': [said('pronta'), said('pergunta'), said('falha', { at: NOW - 2 * H, failed: true, text: 'Não consegui responder.' }), said('apagada', { text: '', deletedAt: NOW })] },
       artifacts: [],
       inbox: { approvals: [], questions: [{ id: 'pergunta', conversationId: 'nina-dm', agentId: 'nina', text: 'Qual?', askedTo: 'ana', requestedBy: 'ana', state: 'open', createdAt: NOW - H, deadlineAt: NOW + H }] }
     })
     // On the SQLite core it is the Tuca's greeting, not a reply.
     expect([newsRows(s, 0, 30).rows, hasNews(s, 0)]).toStrictEqual([[], false])
     setServed({ postgres: { methods: ['snapshot'] } })
-    expect(newsRows(s, 0, 30).rows).toMatchObject([{ key: 'pronta', what: 'respondeu', text: 'pronta pronto', at: NOW - H, state: 'done', fresh: true }])
+    expect(newsRows(s, 0, 30).rows).toMatchObject([{ key: 'pronta', what: 'respondeu', text: 'pronta pronto', at: NOW - H, state: 'done', fresh: true }, { key: 'falha', what: 'não conseguiu terminar', text: 'Não consegui responder.', state: 'failed' }])
     expect([hasNews(s, NOW - 2 * H), hasNews(s, NOW)]).toStrictEqual([true, false])
   })
 
@@ -177,7 +177,7 @@ describe('the bell', () => {
     ]
     const toolProposals = proposals.map((proposal) => ({ agentId: 'nina', conversationId: 'checkout', proposal }))
     const s = state({ conversations: [room('checkout')], inbox: { approvals: [], questions: [], toolProposals } })
-    expect(waitingRows(s).map((r) => r.text)).toStrictEqual(['#vendas', 'Ligar para a Silva', 'save_issue (Linear)', 'Prefere de manhã', 'Resumo'])
+    expect(waitingRows(s).map((r) => [r.text, r.at])).toStrictEqual([['#vendas', NOW - H], ['Ligar para a Silva', NOW - 2 * H], ['save_issue (Linear)', NOW - 3 * H], ['Prefere de manhã', NOW - 4 * H], ['Resumo', NOW - 5 * H]])
     await draw(s)
     expect(bell().querySelector('i')).not.toBeNull()
     expect(bell().querySelector('.rail__label')!.textContent).toBe('Notificações, 5 esperando você')
