@@ -1,22 +1,39 @@
+import { randomUUID } from "node:crypto";
+import { readlinkSync } from "node:fs";
 import { hostname } from "node:os";
 
 type Docker = (args: string[]) => Promise<string>;
 
 const RUN_LABEL = "postgres-proof.run";
 
-// The test process a proof belongs to, as <pid>@<host>. Processes that a test starts inherit it. A proof made by
+// Where a process id means something. Two systems can share a host name and a Docker, such as Windows and its WSL,
+// or a machine and a sandbox on it, and neither sees the other's processes.
+const pidSpace = (): string => {
+  if (process.platform !== "linux") {
+    return process.platform;
+  }
+  try {
+    return `linux:${readlinkSync("/proc/self/ns/pid")}`;
+  } catch {
+    // Unknown, so equal to no other.
+    return `linux:${randomUUID()}`;
+  }
+};
+const place = `${pidSpace()}@${hostname()}`;
+
+// The test process a proof belongs to, as <pid>@<place>. Processes that a test starts inherit it. A proof made by
 // scripts/postgres-proof.ts has none, since it outlives its command.
 process.env.POSTGRES_PROOF_RUN ??=
-  process.env.VITEST === undefined ? "" : `${process.pid}@${hostname()}`;
+  process.env.VITEST === undefined ? "" : `${process.pid}@${place}`;
 const owner = process.env.POSTGRES_PROOF_RUN;
 
 export const ownerLabel =
   owner === "" ? [] : ["--label", `${RUN_LABEL}=${owner}`];
 
-// A process on another host can't be asked, so it counts as running.
+// A process somewhere else can't be asked, so it counts as running, and so does one of another person.
 const hasEnded = (label: string): boolean => {
-  const [pid, host] = label.split("@");
-  if (host !== hostname()) {
+  const [pid] = label.split("@", 1);
+  if (label !== `${pid}@${place}`) {
     return false;
   }
   try {

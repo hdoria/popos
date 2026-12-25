@@ -1,13 +1,22 @@
 // A test run that is killed never reaches its afterAll, so its PostgreSQL servers would stay until someone removed
 // them by hand. The next proof removes them. A stand-in `docker` records what it is asked, so no Docker is needed.
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const here = hostname();
+const here =
+  process.platform === "linux"
+    ? `linux:${readlinkSync("/proc/self/ns/pid")}@${hostname()}`
+    : `${process.platform}@${hostname()}`;
 const endedPid = (): number =>
   spawnSync(process.execPath, ["--version"]).pid ?? 0;
 
@@ -62,8 +71,19 @@ describe.skipIf(process.platform === "win32")(
         { name: "postgres-proof-live-alpha", run: `${process.pid}@${here}` },
         {
           name: "postgres-proof-elsewhere-alpha",
-          run: `${endedPid()}@another-host`,
+          run: `${endedPid()}@${here}-2`,
         },
+        // The same host name, where this process id says nothing.
+        {
+          name: "postgres-proof-wsl-alpha",
+          run: `${endedPid()}@linux:pid:[1]@${hostname()}`,
+        },
+        {
+          name: "postgres-proof-windows-alpha",
+          run: `${endedPid()}@win32@${hostname()}`,
+        },
+        // Running, and not this person's to ask about.
+        { name: "postgres-proof-system-alpha", run: `1@${here}` },
         { name: "postgres-proof-command-alpha", run: "" },
         { name: "someone-elses", run: `${endedPid()}@${here}` },
       ]);
@@ -80,11 +100,11 @@ describe.skipIf(process.platform === "win32")(
       const made = calls().filter((call) =>
         /^(?:run|volume create) /u.test(call)
       );
-      const owner = /postgres-proof\.run=(?<pid>\d+)@(?<host>\S+)/u;
+      const owner = /postgres-proof\.run=(?<pid>\d+)@(?<place>\S+)/u;
       expect(made).not.toHaveLength(0);
       for (const call of made) {
-        const { pid, host } = owner.exec(call)?.groups ?? {};
-        expect(host).toBe(here);
+        const { pid, place } = owner.exec(call)?.groups ?? {};
+        expect(place).toBe(here);
         expect(() => process.kill(Number(pid), 0)).not.toThrow();
       }
     });
