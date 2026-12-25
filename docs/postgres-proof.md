@@ -242,3 +242,5 @@ If the directory has other files, `clean` keeps them and keeps the directory. `c
 ## Continuous integration
 
 The **PostgreSQL proof** workflow runs this proof on `ubuntu-latest` when the proof, its schema or the dependencies change. It also runs on demand. The workflow prepares the proof, verifies it, prepares and verifies it again, and restarts it. It then runs the integration tests, including the closed channel contract, and cleans the proof, even after a failure.
+
+When a browser test fails, its log lists the requests its pages lost, with the time since the test began: the method, the path and the browser's error. The log is public, so the query and the fragment of an address, which can carry a sign-in code, are left out.
