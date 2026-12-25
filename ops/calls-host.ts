@@ -615,6 +615,13 @@ async function planOf(
     if (Object.values(ports).includes("443")) {
       throw new Error("--turn-domain needs port 443 for itself");
     }
+    // LiveKit relays to none of these, and no authority reaches them for the
+    // certificate.
+    if (PRIVATE.check(publicIp)) {
+      throw new Error(
+        `--turn-domain needs a --public-ip that the internet reaches, and ${publicIp} is of a private network. Without it: --turn-domain none`
+      );
+    }
     checkNames(turnDomain, publicIp, await names(turnDomain));
   }
   const image = await voiceImage(run, ref, options.dryRun);

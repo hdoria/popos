@@ -446,6 +446,23 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     expect(existsSync(files().dir)).toBeFalsy();
   });
 
+  it.each(["10.0.0.5", "100.64.0.9", "192.168.1.5"])(
+    "starts nothing on port 443 for the private address %s",
+    async (address) => {
+      leadsTo = [address];
+      const argv = [...NAMED, "--public-ip", address];
+      await expect(run(...argv)).rejects.toThrow(/of a private network/u);
+      expect(existsSync(files().dir)).toBeFalsy();
+      // The calls themselves still take it.
+      await run(...argv, "--turn-domain", "none");
+      // Nor for one that had an address of the internet before.
+      await expect(run("acme", ...NAMED.slice(-2))).rejects.toThrow(
+        /of a private network/u
+      );
+      expect(turned()).toStrictEqual([false]);
+    }
+  );
+
   it("gives PopOS the calls that work even when port 443 doesn't, and says it doesn't", async () => {
     door = async () => {
       await Promise.resolve();

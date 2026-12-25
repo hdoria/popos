@@ -77,7 +77,7 @@ To change the ports of one that is running, edit the same lines and run the comm
 
 Some company networks let nothing out but TLS through port 443. For them, LiveKit's own TURN server takes the audio and video in on that port and hands it to the media port of the same machine. Install the calls and prove them without it first. Then:
 
-1. Pick a name for this host alone, such as `turn.example.com`, and create one DNS record: `A`, to the address in `--public-ip`. No `AAAA`, and no proxy in front of it: on Cloudflare, "DNS only". If the domain has `CAA` records, they have to allow `letsencrypt.org`.
+1. Pick a name for this host alone, such as `turn.example.com`, and create one DNS record: `A`, to the address in `--public-ip`, which can't be one of a private network. No `AAAA`, and no proxy in front of it: on Cloudflare, "DNS only". If the domain has `CAA` records, they have to allow `letsencrypt.org`.
 2. Open `443/tcp` to the internet. Nothing else on the host can use that port, so this needs a host without PopOS's own proxy, and only one company on it can have it.
 3. Run the command with the name. Turning this on or off restarts LiveKit, which ends the calls in progress.
 
