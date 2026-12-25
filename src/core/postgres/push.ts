@@ -7,6 +7,7 @@ import { inLang, L } from "../../shared/lang";
 import type { PushNote, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import { PushQueue } from "../web-push/queue";
+import { pushService } from "../web-push/send";
 import type { PushSend, Sent } from "../web-push/send";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
@@ -102,26 +103,36 @@ export class PostgresPush {
       this.#options.log("push: could not read whom a message is for");
     }
     for (const target of targets) {
-      const { brand } = this.#options;
-      const note = noteOf(message, target.why, { brand, lang: target.lang });
+      const { endpoint } = target.to;
+      const { tag } = this.#note(message, target);
+      // By its address, as the service knows it: a wait asked for one address
+      // is no reason to hold what goes to the next one of the same device.
       this.#queue.add(
-        `${target.keyHash} ${note.tag}`,
-        async (signal) => await this.#attempt(arrival, target, note, signal)
+        { key: `${endpoint} ${tag}`, service: pushService(endpoint) ?? "" },
+        async (signal) => await this.#attempt(arrival, target, signal)
       );
     }
+  }
+
+  #note(message: Arrival["message"], { lang, why }: PushTarget): PushNote {
+    return noteOf(message, why, { brand: this.#options.brand, lang });
   }
 
   // Asked about each time: much can change while a notice waits.
   async #attempt(
     { message, viewing }: Arrival,
     target: PushTarget,
-    note: PushNote,
     signal: AbortSignal
   ): Promise<Sent | undefined> {
-    const { keyHash, personId, to } = target;
-    if (viewing(personId) || !(await this.#devices.awaits(message, target))) {
+    if (viewing(target.personId)) {
       return undefined;
     }
+    const now = await this.#devices.still(message, target);
+    if (now === undefined) {
+      return undefined;
+    }
+    const { keyHash, to } = now;
+    const note = this.#note(message, now);
     const sent = await this.#options.send(
       to,
       { tag: note.tag, text: JSON.stringify(note), urgent: note.again },

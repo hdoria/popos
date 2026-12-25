@@ -696,6 +696,74 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       });
     });
 
+    // Apple's service refuses `localhost`, and takes a message without one.
+    it.each([
+      ["https://a.example/os", "https://a.example/os"],
+      ["http://localhost:7337", undefined],
+      ["http://127.0.0.1:7337", undefined],
+    ])("says to the service whose server it is: %s", async (site, sub) => {
+      const bia = await newcomer();
+      const phone = await enter(bia);
+      await phone.subscribe("all");
+      const channel = await room(bia);
+      const id = await say(boss, channel, "one");
+      const notes: string[] = [];
+      const other = startPush(pool, {
+        brand: "Pomar",
+        installationId: "one",
+        key: Buffer.alloc(32, 7),
+        request: async (_, init) => {
+          notes.push(new Headers(init?.headers).get("authorization") ?? "");
+          return await Promise.resolve(new Response(null, { status: 201 }));
+        },
+        site,
+      });
+      other.arrived({
+        message: { conversationId: channel, id },
+        viewing: () => false,
+      });
+      await other.idle();
+      await other.stop();
+      expect(notes).toHaveLength(1);
+      const [, claims = ""] = notes.join("").split(".");
+      const note = Buffer.from(claims, "base64url").toString("utf-8");
+      expect(JSON.parse(note)).toMatchObject({
+        aud: "https://fcm.googleapis.com",
+        ...(sub === undefined ? {} : { sub }),
+      });
+      expect(note.includes('"sub"')).toBe(sub !== undefined);
+    });
+
+    it("tells of a message like the rest once its approval is decided", async () => {
+      const name = `Bot${fresh()}`;
+      const bot = await agents.create(FIXTURE.owner, {
+        handle: name.toLowerCase(),
+        name,
+      });
+      const dm = await agents.openDm(FIXTURE.owner, bot.id);
+      await boss.subscribe("mine");
+      respond = () => calls("create_channel", { name: `plan-${fresh()}` });
+      const went = meanwhile(boss, async () => {
+        const { rows } = await sql.query<{ id: string }>(
+          "SELECT id FROM tool_approvals WHERE conversation_id = $1",
+          [dm.id]
+        );
+        // From another screen: the message itself is still to be read.
+        await boss.page.call("decideApproval", {
+          decision: "refused",
+          id: rows[0]?.id,
+        });
+      });
+      await say(boss, dm.id, "open a channel");
+      expect(went()).toBe("ok");
+      const heard = got.filter(({ endpoint }) => endpoint === boss.endpoint);
+      expect(heard.map(({ note }) => note)).toMatchObject([
+        { body: APPROVE, tag: `approval:${dm.id}` },
+        { body: DIRECT, tag: `direct:${dm.id}` },
+        { body: DIRECT, tag: `direct:${dm.id}` },
+      ]);
+    });
+
     it("tells no more of what waits for someone once they open it", async () => {
       const name = `Bot${fresh()}`;
       const bot = await agents.create(FIXTURE.owner, {
