@@ -131,6 +131,8 @@ interface Line {
 
 // A page's call for its opening.
 interface Asked {
+  // When it came.
+  at: number
   id: number
   params: unknown
 }
@@ -675,7 +677,7 @@ export class PostgresChatPages {
           // The connection already holds one slot for its first reply, even if the params were invalid.
           if (!line.waiting) line.holding++
           line.waiting = false
-          this.askOpening(line, person, { id, params: call.params })
+          this.askOpening(line, person, { at: Date.now(), id, params: call.params })
           return
         }
         void this.answer(person, method, call.params, line.device).then(
@@ -753,16 +755,9 @@ export class PostgresChatPages {
   // after it, from the back of the line, and never beside it. Every call is answered once and lets go of the line's
   // events once (`holding`): the last of them when its opening went out.
   private askOpening(line: Line, person: Person, call: Asked): void {
-    if (line.phone) {
-      setTimeout(() => {
-        if (!line.ended && (line.asking === call || line.next === call)) {
-          line.end()
-        }
-      }, this.o.openings?.phoneWaitMs ?? PHONE_WAIT_MS).unref()
-    }
     if (line.asking) {
       const replaced = line.asking
-      line.asking = call
+      this.standInLine(line, call)
       turnAway(line, replaced)
       return
     }
@@ -773,8 +768,24 @@ export class PostgresChatPages {
       line.next = call
       return
     }
-    line.asking = call
+    this.standInLine(line, call)
     void this.sendOpening(line, person)
+  }
+
+  // The line's opening waits for its turn with this call. A phone app's line is ended when the call waited too long
+  // (PHONE_WAIT_MS), counted from when it came. A call that comes during a read is only looked at once it is in line
+  // itself, so it never cuts that read short.
+  private standInLine(line: Line, call: Asked): void {
+    line.asking = call
+    if (!line.phone) {
+      return
+    }
+    const left = call.at + (this.o.openings?.phoneWaitMs ?? PHONE_WAIT_MS) - Date.now()
+    setTimeout(() => {
+      if (!line.ended && line.asking === call) {
+        line.end()
+      }
+    }, Math.max(left, 0)).unref()
   }
 
   // Read, written out and compressed in its turn (OPENINGS_AT_ONCE), which it gives back once the opening is ready to
@@ -816,7 +827,7 @@ export class PostgresChatPages {
       line.reading = false
       release(line)
       if (line.next) {
-        line.asking = line.next
+        this.standInLine(line, line.next)
         line.next = undefined
         void this.sendOpening(line, person)
       }

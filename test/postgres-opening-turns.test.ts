@@ -200,8 +200,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           await waitFor("the line's hello", () => heard.includes("\n\n"));
           const id = /^data: (?<id>.*)$/mu.exec(heard)?.groups?.id ?? "";
           return {
-            ask: async (): Promise<void> => {
-              await ask(id, who);
+            ask: async (call?: number): Promise<void> => {
+              await ask(id, who, call);
             },
             ended: () => ended,
             heard: () => heard,
@@ -537,6 +537,23 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(behind.heard()).not.toContain('"id":1');
       // A page is told to wait instead, however long it takes.
       expect(behind.ended()).toBeFalsy();
+    }, 60_000);
+
+    it("never cuts short the opening a phone app is being read, though it asked again meanwhile", async () => {
+      const s = await server({ atOnce: 1, phoneWaitMs: 500 });
+      const open = await hold();
+      const phone = await s.line(member, PHONE);
+      await phone.ask();
+      await reads(1);
+      // Asked again while the first is read: longer than any call may wait in line.
+      await phone.ask(2);
+      await wait(1500);
+      expect(phone.ended()).toBeFalsy();
+
+      await open();
+      await waitFor("the opening that was being read", () =>
+        phone.heard().includes('data: {"id":1,"result"')
+      );
     }, 60_000);
 
     it("keeps one opening for a line: the newest call takes its place, and nothing is read beside it", async () => {
