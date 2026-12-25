@@ -366,8 +366,8 @@ describe("a file of ours", () => {
     );
   });
 
-  // A joiner, a variation selector, an empty Braille cell, a note with no head
-  // and a wide space: each draws nothing.
+  // A joiner, a variation selector, an empty Braille cell, a note with no head,
+  // a wide space and places Unicode gives to no character: each draws nothing.
   it.each([
     "\uFFFC",
     "\u200D",
@@ -375,7 +375,10 @@ describe("a file of ours", () => {
     "\u2800",
     "\u{1D159}",
     "\u3000",
+    "\u181A",
+    "\u181F",
     "\u200D \u2800",
+    "\u181A \u181C",
   ])(
     "leaves nothing below lines, nor after a gap, that only %j fills",
     (blank) => {
@@ -564,6 +567,112 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it("masks the whole password, however many words it has", () => {
+    expect(
+      kinds(
+        [
+          "senha: minha senha longa",
+          "Password: correct horse battery",
+          "Clave = una frase larga",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "senha: ••••"],
+      ["secret", "Password: ••••"],
+      ["secret", "Clave = ••••"],
+    ]);
+  });
+
+  it("finds a password whose line says what it opens", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco: tucano azul",
+          "- **Senha do Wi-Fi (loja 2):** ipê 42",
+          "Password for app.example.com: blue bird",
+          "Token do painel: a1b2c3",
+          "Veritabanı şifresi: mavi kuş",
+          "SENHA_DO_BANCO=tucano",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "- **Senha do Wi-Fi (loja 2):** ••••"],
+      ["secret", "Password for app.example.com: ••••"],
+      ["secret", "Token do painel: ••••"],
+      ["secret", "Veritabanı şifresi: ••••"],
+      ["secret", "SENHA_DO_BANCO=••••"],
+    ]);
+  });
+
+  it("finds a password on the line below, and shows none of it", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco:",
+          "tucano azul 912345678",
+          "**Password:**",
+          "",
+          "`blue bird`",
+          "Senhas:",
+          "Senha do Wi-Fi: ipê",
+          "Senha:",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "**Password:** ••••"],
+      ["secret", "Senha do Wi-Fi: ••••"],
+    ]);
+  });
+
+  it("still finds what else is in the text of a password", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco: tucano azul. Write to vendas@example.com.",
+          "Senha:",
+          "ipê 42; ask Caio.",
+        ].join("\n"),
+        ["Caio Lima"]
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "Senha: ••••"],
+      ["email", "vendas@example.com"],
+      ["person", "Caio"],
+    ]);
+  });
+
+  it("says nothing of a password that isn't there", () => {
+    expect(
+      kinds(
+        [
+          "Never ask for a password. Answer: yes or no.",
+          "A senha vence às 18:30.",
+          "O chaveiro: azul.",
+          "Peça a chave no balcão",
+        ].join("\n")
+      )
+    ).toStrictEqual([]);
+    expect(kinds("A chave fica em https://example.com/cofre")).toStrictEqual([
+      ["link", "https://example.com/cofre"],
+    ]);
+  });
+
+  it.each([
+    ["https://hooks.slack.com/", "services/T00000000/B00000000/a1B2c3D4e5F6"],
+    ["https://hooks.slack.com/", "workflows/T00000000/A00000000/1/a1B2c3D4"],
+    ["https://discord.com/api/webhooks/", "100000000000000000/a1B2c3D4-e5F6"],
+    ["https://example.webhook.office.com/", "webhookb2/a1B2c3D4@e5F6/g7H8"],
+  ])("never shows the whole address of a webhook of %s", (host, key) => {
+    const found = kinds(`Post to ${host}${key} at noon.`);
+    expect(found).toStrictEqual([
+      ["secret", `Post to ${host}•••• at noon.`],
+      ["link", `${host}••••`],
+    ]);
+  });
+
   it("finds a name with any character that a name may have", () => {
     expect(
       kinds("Ask Ana-Maria Souza, D'Ávila or J. (Jo) [x]*.", [
@@ -590,7 +699,19 @@ describe("what to look at before sharing", () => {
 
   it("answers fast whatever the text is", () => {
     const start = performance.now();
-    for (const piece of ["a", "1 ", "@", "a.", "https://", "senha:", "-"]) {
+    for (const piece of [
+      "a",
+      "1 ",
+      "@",
+      "a.",
+      "https://",
+      "senha:",
+      "-",
+      "senha ",
+      "senha: a. ",
+      "senha:\n",
+      "https://hooks.slack.com/",
+    ]) {
       findingsIn(
         [
           {
