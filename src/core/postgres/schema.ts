@@ -618,7 +618,7 @@ export const messageReactions = pgTable(
 
 const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0092: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

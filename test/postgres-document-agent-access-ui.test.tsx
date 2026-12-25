@@ -145,9 +145,21 @@ describe('an agent in test', () => {
     await draw(folder({ access: { ...noAccess(), everyone: 'view', allAgents: 'read' } }))
     expect(picked(L('ui.docs.docAccess.allAgents'))).toBe(L('ui.docs.docAccess.reads'))
     expect(picked('Ajuda Ficticia')).toBe(L('ui.docs.docAccess.cantRead'))
+    // Under "every agent reads", its row says why it doesn't, once and only there.
+    const why = L('ui.docs.docAccess.inTest')
+    expect(document.body.textContent?.split(why)).toHaveLength(2)
+    expect([...document.querySelectorAll('.dc-acc--agent')].find((row) => row.textContent?.includes(why))?.textContent).toContain('Ajuda Ficticia')
     await pick('Ajuda Ficticia', L('ui.docs.docAccess.reads'))
+    expect(document.body.textContent).not.toContain(why)
     await save()
     const access = { everyone: 'view', people: {}, sectors: {}, agents: { 'agente-ajuda': 'read' }, allAgents: 'read' }
     expect(calls).toStrictEqual([['docFolderSave', { id: 'financeiro', parentId: null, name: 'Financeiro ficticio', rule: '', access }]])
+  })
+
+  it('says nothing of the test where nothing is open to every agent', async () => {
+    state.agents = state.agents.map((a) => (a.id === 'agente-ajuda' ? { ...a, testing: true } : a))
+    await draw(folder())
+    expect(picked('Ajuda Ficticia')).toBe(L('ui.docs.docAccess.cantRead'))
+    expect(document.body.textContent).not.toContain(L('ui.docs.docAccess.inTest'))
   })
 })

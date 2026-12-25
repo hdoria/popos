@@ -2,7 +2,7 @@
 // 0009): create_channel, a closed channel with only that person in it, create_task, a to-do on their board (tasks.ts,
 // migration 0077), create_routine, a routine of theirs in their conversation with the agent (routines.ts, migration
 // 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), create_wiki_page and
-// edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0092), and service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
+// edit_wiki_page, a page of the team's wiki (wiki-proposals.ts, migration 0093), and service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
 //   (create_channels; a board everyone has; routines, for whoever may call the agent; a memory of where they are

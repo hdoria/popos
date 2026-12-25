@@ -540,8 +540,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(said(d.dm)).resolves.toBe(
         [
           "Both are done.",
-          L("shared.toolApprovals.pageTogether"),
-          L("shared.toolApprovals.routineTogether"),
+          ["noPage", "noRoutine", "notMadeTogether"]
+            .map((key) => L(`shared.toolApprovals.${key}`))
+            .join(" "),
         ].join("\n\n")
       );
       const { rows } = await sql.query<{ title: string }>(

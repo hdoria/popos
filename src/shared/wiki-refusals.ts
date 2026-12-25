@@ -9,6 +9,7 @@ const WRITES: ReadonlySet<string> = new Set([
   "create_wiki_page",
   "edit_wiki_page",
 ]);
+export const writesWiki = (name: string): boolean => WRITES.has(name);
 
 // access: the agent doesn't read the wiki. together: it came with another call, or in an answer that had read something
 // else than the wiki. unread: it changes a page it hadn't read. unclear: its words make no page, or no change. The other
@@ -27,7 +28,7 @@ export function wikiRefusal(
   calls: readonly ToolCall[],
   { offered, wiki }: { offered: readonly ToolName[]; wiki: boolean }
 ): WikiRefusal | undefined {
-  const write = calls.find((call) => WRITES.has(call.name));
+  const write = calls.find((call) => writesWiki(call.name));
   if (write === undefined || proposalOf(calls, offered) !== undefined) {
     return undefined;
   }
@@ -48,6 +49,9 @@ const NOTES: Record<WikiRefusal, string> = {
   unclear: "shared.toolApprovals.pageUnclear",
   unread: "shared.toolApprovals.pageUnread",
 };
+
+export const isWikiRefusal = (why: string): why is WikiRefusal =>
+  Object.hasOwn(NOTES, why);
 
 // In the installation's language, as every fixed note of an agent.
 export const wikiRefusalNote = (why: WikiRefusal): string =>

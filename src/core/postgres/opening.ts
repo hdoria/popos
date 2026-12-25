@@ -166,7 +166,8 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
   // for authorization, but never include a closed channel id in the editor.
   // The editor writes the selection made for a person, so others' entries hold that one, without what teams add.
   const stored = new Map(rows.map(r => [r.id, r]))
-  // What teams add goes beside it, for the pages that say what someone sees.
+  // What they see now goes beside it, for the pages that say so, when it isn't that: with what teams add, and without
+  // an agent in test they brought in before they stopped managing agents.
   const roster = everyone.map(({ access, ...p }): Person => {
     const { chosen, open_channels: open } = stored.get(p.id)!
     // With nothing chosen, all `access` can say is which agents in test they don't see, which no page is told.
@@ -174,8 +175,8 @@ export async function readProfiles(db: Pool | PoolClient, includeFormerNames = f
     const channels = Array.isArray(chosen.channels) ? open.filter(id => chosen.channels.includes(id)) : []
     const total = p.role === 'member' && chosen.mode === 'picked' ? access : undefined
     const agents = new Set(Array.isArray(chosen.agents) ? chosen.agents : [])
-    const added = !!total && Array.isArray(total.agents) && (open.length > channels.length || total.agents.some(id => !agents.has(id)))
-    return { ...p, access: { ...chosen, channels }, ...(added ? { sees: { ...total, channels: open } } : {}) }
+    const differs = !!total && Array.isArray(total.agents) && (open.length > channels.length || total.agents.length < agents.size || total.agents.some(id => !agents.has(id)))
+    return { ...p, access: { ...chosen, channels }, ...(differs ? { sees: { ...total, channels: open } } : {}) }
   })
   // Their own entry tells the viewer's page what to show them, so there their teams count.
   const rosterFor = (viewer: Person): Person[] => peopleFor(viewer, roster.map(p =>

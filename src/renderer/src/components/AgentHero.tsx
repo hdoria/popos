@@ -80,7 +80,7 @@ export function AgentHero({
           </div>
           {handleError && <span className="field__error">{handleError}</span>}
         </div>
-        {action}
+        <div className="agent-hero__actions">{action}</div>
       </div>
       {edits && open && (
         <div id={panel} className="agent-hero__look">
