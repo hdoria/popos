@@ -168,6 +168,12 @@ export async function answerRunner(
   if (res.destroyed) {
     return;
   }
+  // A link asks again on the line it has as soon as it is answered. Held, or the
+  // line left open, the server could not finish closing.
+  if (door.runners.stopped) {
+    res.writeHead(503, { ...HEADERS, connection: "close" }).end();
+    return;
+  }
   const link = req.headers[WIRE.who];
   if (req.method !== "POST" || !isWireId(link)) {
     end(res, 400);

@@ -11,6 +11,8 @@ export class Runners {
   changed?: () => void;
   private readonly lines = new Map<string, RunnerLine>();
   private soon: NodeJS.Timeout | undefined;
+  // The server is on its way out, and holds no link's question any more.
+  stopped = false;
 
   line(id: string): RunnerLine {
     const there = this.lines.get(id);
@@ -53,6 +55,7 @@ export class Runners {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const id of this.lines.keys()) {
       this.drop(id);
     }

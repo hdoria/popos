@@ -453,6 +453,16 @@ describe("a runner connected to a server", () => {
     );
   });
 
+  it("lets the server close while it goes on asking", async () => {
+    start();
+    await connected();
+    const closed = once(server, "close");
+    runners.stop();
+    server.close();
+    await expect(closed).resolves.toBeDefined();
+    expect(runners.stopped).toBeTruthy();
+  });
+
   it("takes its key nowhere the server sends it", async () => {
     const reached = vi.fn<() => void>();
     const elsewhere = createServer((_req, res) => {

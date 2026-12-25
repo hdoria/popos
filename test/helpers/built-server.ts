@@ -35,7 +35,8 @@ export interface BuiltServer {
   // Everything it printed, over every start.
   log: () => string;
   start: (settings: Record<string, string>) => Promise<void>;
-  stop: () => Promise<void>;
+  // The code it ended with. Undefined: it was not running.
+  stop: () => Promise<number | null | undefined>;
   url: string;
 }
 
@@ -96,13 +97,15 @@ export async function builtServer(name: string): Promise<BuiltServer> {
     printed += text;
   };
 
-  const stop = async (): Promise<void> => {
-    if (running && running.exitCode === null) {
-      const exited = once(running, "exit");
-      running.kill("SIGTERM");
+  const stop = async (): Promise<number | null | undefined> => {
+    const child = running;
+    running = undefined;
+    if (child && child.exitCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
       await exited;
     }
-    running = undefined;
+    return child?.exitCode;
   };
 
   return {
