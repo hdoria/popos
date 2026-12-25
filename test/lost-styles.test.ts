@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Sheet = { cssRules: unknown[] } | null;
 
 class FakeLink extends EventTarget {
-  crossOrigin: string | null = "";
+  crossOrigin: string | null = null;
   href = "https://popos.example/app.css";
-  rel = "stylesheet";
+  rel = "";
   sheet: Sheet = null;
 
   after(link: FakeLink): void {
@@ -25,7 +25,7 @@ let tellPage: (event: { target: unknown }) => void = () => {};
 let browser = new EventTarget();
 
 const linkWith = (sheet: Sheet): FakeLink =>
-  Object.assign(new FakeLink(), { sheet });
+  Object.assign(new FakeLink(), { rel: "stylesheet", sheet });
 const lose = (link: FakeLink | undefined): void => {
   link?.dispatchEvent(new Event("error"));
   tellPage({ target: link });
@@ -123,5 +123,37 @@ describe("styles the network lost", () => {
     lose(last);
     await vi.runAllTimersAsync();
     expect(page.at(-1)).not.toBe(last);
+  });
+
+  it("takes one that can't be read for lost, and asks for it the same way", async () => {
+    const lost = linkWith(null);
+    lost.crossOrigin = "anonymous";
+    Object.defineProperty(lost, "sheet", {
+      value: {
+        get cssRules(): never {
+          throw new DOMException("", "SecurityError");
+        },
+      },
+    });
+    page = [lost];
+    await start();
+    await vi.runAllTimersAsync();
+    expect(page).toHaveLength(2);
+    expect(page[1]).toMatchObject({
+      crossOrigin: "anonymous",
+      href: lost.href,
+      rel: "stylesheet",
+    });
+  });
+
+  it("leaves alone a lost link of another kind", async () => {
+    page = [linkWith(null)];
+    await start();
+    const icon = linkWith(null);
+    icon.rel = "icon";
+    page.push(icon);
+    lose(icon);
+    await vi.runAllTimersAsync();
+    expect(page).toHaveLength(2);
   });
 });

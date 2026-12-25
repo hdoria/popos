@@ -1,29 +1,18 @@
 // The page is starting over and the server doesn't answer yet: nothing new
-// arrives until then, on whichever screen the person is.
-import { useEffect, useState } from "react";
+// arrives until then, on whichever screen the person is. It takes its own line,
+// under the call while there is one, so it covers nothing a person may press.
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
+import { useStore } from "../store";
 
-// A server that answers right away reloads the page before this shows.
-const QUIET_MS = 1000;
-
+// Always there, empty until it has what to say: some screen readers say only
+// what changes inside a region they already knew.
 export const WaitingForServer = (): ReactNode => {
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => {
-    let timer: number | undefined;
-    const wait = (): void => {
-      timer = window.setTimeout(setWaiting, QUIET_MS, true);
-    };
-    window.addEventListener("tucano:reloading", wait);
-    return () => {
-      window.removeEventListener("tucano:reloading", wait);
-      window.clearTimeout(timer);
-    };
-  }, []);
-  return waiting ? (
-    <div className="core-down core-down--waiting" role="status">
-      {L("ui.screenGuard.waiting")}
+  const waiting = useStore((s) => s.serverWait);
+  return (
+    <div className="server-wait" role="status">
+      {waiting && <p>{L("ui.screenGuard.waiting")}</p>}
     </div>
-  ) : null;
+  );
 };

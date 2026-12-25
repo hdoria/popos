@@ -288,7 +288,8 @@
   min-height: 0;
   max-height: none;
 }
-:is(.main, .setup-page):has(> .call-stage.is-wide) > :not(.call-stage) {
+:is(.main, .setup-page):has(> .call-stage.is-wide)
+  > :not(.call-stage, .server-wait) {
   display: none;
 }
 .is-wide > .call-seats {
@@ -308,7 +309,7 @@
   min-height: 0;
 }
 /* The call is what the phone's own edge is over now. */
-.setup-page > .call-stage + .first-setup {
+.setup-page > .call-stage ~ .first-setup {
   padding-top: 32px;
 }
 

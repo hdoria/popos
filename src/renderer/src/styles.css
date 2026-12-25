@@ -11826,10 +11826,33 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .core-down .btn {
   flex: none;
 }
-.core-down--waiting {
-  padding: 10px 16px;
-  border-color: var(--border);
-  pointer-events: none;
+/* The server doesn't answer yet (WaitingForServer.tsx): a line of the page's own, over nothing. */
+.server-wait {
+  flex: none;
+}
+.server-wait > p {
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+}
+/* Without a call it is the page's first line: a phone's own edge is over it, and the menu's button. */
+.setup-page > .server-wait:first-child > p {
+  padding-top: calc(env(safe-area-inset-top) + 8px);
+}
+@media (max-width: 760px) {
+  .main > .server-wait:first-child > p {
+    display: grid;
+    align-content: center;
+    min-height: 52px;
+    padding: calc(env(safe-area-inset-top) + 8px) 52px 8px;
+  }
+  :root[data-os='mac'] .main > .server-wait:first-child > p {
+    padding-left: calc(var(--buttons-w) + 44px);
+  }
 }
 /* The app fades in once the core answers. */
 .app {

@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import type { ReactNode } from 'react'
 import { App } from './App'
 import { ServerBar } from './components/Servers'
-import { WaitingForServer } from './components/WaitingForServer'
 import { start, useStore } from './store'
 import { paintOmarchyEarly } from './omarchy'
 import { paintBrandEarly } from './brand'
@@ -39,7 +38,6 @@ function Root(): ReactNode {
     <>
       <App key={language} />
       <ServerBar key={`bar-${language}`} />
-      <WaitingForServer />
     </>
   )
 }

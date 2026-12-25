@@ -215,6 +215,8 @@ export interface State {
   demoServer?: { command: string; args: string[] }
   toasts: Toast[] // short notes at the bottom: an action that didn't go through
   coreDown: boolean // the core's process ended; a banner offers to reopen
+  // The page starts over once the server answers, and it hasn't yet.
+  serverWait: boolean
 }
 
 export interface Toast {
@@ -327,7 +329,8 @@ let state: State = {
   dialog: null,
   tabs: {},
   toasts: [],
-  coreDown: false
+  coreDown: false,
+  serverWait: false
 }
 
 // ---------- store plumbing ----------
@@ -1387,6 +1390,10 @@ export async function start(): Promise<void> {
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
+  })
+  // A server that answers right away reloads the page before this shows.
+  window.addEventListener('tucano:reloading', () => {
+    setTimeout(() => { set((s) => ({ ...s, serverWait: true })) }, 1000)
   })
   let viewing: string | null = null
   subscribe(() => {

@@ -510,6 +510,29 @@ describe('starting the page again after a drop', () => {
     expect(idle.asked).toHaveLength(0)
   })
 
+  it('asked for many times, it has one request out at a time, and waits as if asked once', async () => {
+    vi.useFakeTimers()
+    const cut = new AbortController()
+    const slow = async (): Promise<never> => {
+      await new Promise((resolve) => { cut.signal.addEventListener('abort', resolve) })
+      throw new Error('offline')
+    }
+    const b = browser([down, down, down, slow, down, up()])
+    b.reloader.start()
+    await vi.advanceTimersByTimeAsync(7000)
+    // after 1, 2 and 4 s
+    expect(b.asked).toHaveLength(4)
+    for (let press = 0; press < 6; press += 1) { b.reloader.nudge() }
+    expect(b.asked).toHaveLength(4)
+    cut.abort()
+    await vi.advanceTimersByTimeAsync(1000)
+    // from the first wait again
+    expect(b.asked).toHaveLength(5)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(b.asked).toHaveLength(6)
+    expect(b.reloads()).toBe(1)
+  })
+
   it('a device signed out while the line was down: the app hears it before the page goes', async () => {
     const out = browser([up(401)])
     out.reloader.start()
