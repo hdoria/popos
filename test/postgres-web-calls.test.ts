@@ -13,7 +13,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type * as LiveKitClient from "livekit-client";
 import { chromium } from "playwright";
 import type { Browser, Page as Tab } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { hashSecret } from "../src/core/people-rules";
 import type { EnteredCall } from "../src/shared/calls";
@@ -51,6 +51,9 @@ let server: BuiltServer;
 let browser: Browser;
 let ana: Someone;
 let bia: Someone;
+// Each coming-in of a test, left at its end: one that fails leaves the next none
+// of its calls.
+let entered: { call: EnteredCall; one: Someone }[] = [];
 
 async function person(id: string): Promise<Someone> {
   const key = `p_${randomBytes(32).toString("base64url")}`;
@@ -138,8 +141,22 @@ const channel = async (name: string): Promise<string> =>
     people: [ana.id, bia.id],
   });
 
-const join = async ({ page }: Someone, callId: string): Promise<EnteredCall> =>
-  await page.call<EnteredCall>("joinCall", { callId });
+const start = async (
+  one: Someone,
+  conversationId: string
+): Promise<EnteredCall> => {
+  const call = await one.page.call<EnteredCall>("startCall", {
+    conversationId,
+  });
+  entered.push({ call, one });
+  return call;
+};
+
+const join = async (one: Someone, callId: string): Promise<EnteredCall> => {
+  const call = await one.page.call<EnteredCall>("joinCall", { callId });
+  entered.push({ call, one });
+  return call;
+};
 
 const leave = async (
   { page }: Someone,
@@ -151,9 +168,7 @@ const both = async (
   name: string
 ): Promise<{ call: EnteredCall; hers: EnteredCall; id: string }> => {
   const id = await channel(name);
-  const call = await ana.page.call<EnteredCall>("startCall", {
-    conversationId: id,
-  });
+  const call = await start(ana, id);
   const hers = await join(bia, call.id);
   await Promise.all([enter(ana, call), enter(bia, hers)]);
   await Promise.all([hears(ana), hears(bia)]);
@@ -208,8 +223,11 @@ const refused = async (p: Promise<unknown>): Promise<boolean> => {
   }
 };
 
+// In CI what is missing fails, instead of passing as skipped.
 const ready =
-  builtServerReady && liveKitReady && existsSync(chromium.executablePath());
+  builtServerReady &&
+  (process.env.GITHUB_ACTIONS === "true" ||
+    (liveKitReady && existsSync(chromium.executablePath())));
 
 describe.skipIf(!ready)("a call with real media", () => {
   beforeAll(async () => {
@@ -236,6 +254,14 @@ describe.skipIf(!ready)("a call with real media", () => {
     ana = await person(rows[0]?.id ?? "");
     bia = await person("person-bia");
   }, 400_000);
+
+  afterEach(async () => {
+    const left = entered;
+    entered = [];
+    await Promise.allSettled(
+      left.map(async ({ call, one }) => await leave(one, call))
+    );
+  });
 
   afterAll(async () => {
     ana?.page.close();
@@ -403,6 +429,28 @@ describe.skipIf(!ready)("a call with real media", () => {
     await leave(ana, call);
   }, 180_000);
 
+  it("leaves no call behind when this server is started without the settings of calls", async () => {
+    const { call, id } = await both("desligada");
+    const again = async (
+      set: Record<string, string>
+    ): Promise<Snapshot["calls"]> => {
+      await server.stop();
+      await server.start(set);
+      ana.page = await openPage(server.url, { cookie: `tucano=${ana.key}` });
+      bia.page = await openPage(server.url, { cookie: `tucano=${bia.key}` });
+      const { calls } = await ana.page.call<Snapshot>("snapshot");
+      return calls;
+    };
+    await expect(again({})).resolves.toBeUndefined();
+    await expect(refused(start(ana, id))).resolves.toBeTruthy();
+    // On again, it closes the room that was left.
+    await expect(again(settings())).resolves.toBeUndefined();
+    await waitFor("the room to go", async () => {
+      const people = await livekit.people(call.id);
+      return people === undefined;
+    });
+  }, 180_000);
+
   it("keeps the chat going without the voice service, and cuts whoever loses access when it is back", async () => {
     const { call, id } = await both("queda");
     await voice.stop();
@@ -430,7 +478,7 @@ describe.skipIf(!ready)("a call with real media", () => {
     });
     await waitFor("another call", async () => {
       try {
-        await ana.page.call("startCall", { conversationId: id });
+        await start(ana, id);
         return true;
       } catch {
         return false;

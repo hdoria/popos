@@ -18,6 +18,7 @@ import { BASE_HEADERS, body, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KE
 import { openSite } from './open-site'
 import { askedMinutes, MAX_CODE_MINUTES, PairCodes } from './pair-codes'
 import { cookieFor, htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
+import { endCalls } from '../core/postgres/call-store'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -965,6 +966,8 @@ try {
   serveWikiReview(postgresChat, pool)
   if (voice) {
     calls = startCalls(postgresChat, pool, { config: voice, installationId: database.installation.id, who: signedInHere })
+  } else {
+    await endCalls(pool)
   }
   const whatsapp = new PostgresWhatsApp(postgresChat, pool, links)
   await whatsapp.start()

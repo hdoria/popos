@@ -114,6 +114,15 @@ export async function markEnding(db: Db, callId: string): Promise<void> {
   await db.query("UPDATE calls SET state = 'ending' WHERE id = $1", [callId]);
 }
 
+// Every call is over: this server has nowhere for their media any more. Their
+// rooms are closed if it has one again.
+export async function endCalls(db: Db): Promise<void> {
+  await db.query(
+    `WITH gone AS (DELETE FROM call_people)
+     UPDATE calls SET state = 'ending' WHERE state <> 'ending'`
+  );
+}
+
 // In with this device, in the place of wherever else they were in it.
 export async function seat(
   db: Db,
