@@ -1,4 +1,5 @@
 import { Decodable, type JSON, keyed, listOf } from './Models'
+import { Reread } from './Reread'
 import { Turns } from './Turns'
 
 /** What the server takes of a memory's words (src/shared/agent-memories.ts AGENT_MEMORY_LIMITS.text). */
@@ -72,9 +73,8 @@ export class MemoryShelf {
   /** The last read didn't come: what shows may be old. */
   failed = false
   private readonly turns = new Turns()
-  // Reads by the order they went out: an answer older than what shows, or than the last change, is dropped.
-  private clock = 0
-  private shown = 0
+  private readonly reads = new Reread()
+  private reading = Promise.resolve()
   private version = 0
   private readonly listeners = new Set<() => void>()
 
@@ -95,21 +95,24 @@ export class MemoryShelf {
     return this.turns.has(id)
   }
 
-  async load(): Promise<void> {
-    const turn = ++this.clock
+  /** Read from the server: over when nothing is left to read, for everyone who asked meanwhile. */
+  load(): Promise<void> {
+    if (this.reads.ask()) this.reading = this.read()
+    return this.reading
+  }
+
+  private async read(): Promise<void> {
     let list: AgentMemoryList | null
     try {
       list = decodeList(await this.server.request('agentMemories', this.agentId === null ? {} : { agentId: this.agentId }))
     } catch {
       list = null
     }
-    if (turn < this.shown) return
-    if (list !== null) {
-      this.shown = turn
-      this.list = list
-    }
-    this.failed = list === null
+    const { keep, again } = this.reads.ended()
+    if (keep && list !== null) this.list = list
+    if (!again) this.failed = list === null
     this.changed()
+    if (again && this.reads.ask()) await this.read()
   }
 
   /** New words for it: from then on it is for whoever reads the conversation now. */
@@ -134,7 +137,7 @@ export class MemoryShelf {
           await ask()
           if (this.list !== null) this.list = { ...this.list, memories: done(this.list.memories) }
         } finally {
-          this.shown = ++this.clock
+          this.reads.told()
           await this.load()
         }
         return true

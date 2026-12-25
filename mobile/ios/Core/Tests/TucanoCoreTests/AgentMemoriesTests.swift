@@ -85,22 +85,36 @@ struct AgentMemoriesTests {
         #expect(try !one(shelf, "m").canEdit)
     }
 
-    @Test("an older read never takes the place of a newer one, nor speaks of it when it fails")
+    @Test("asked for again while a read is on its way, one more follows, and its answer stands for all")
     func order() async throws {
         let (server, shelf) = try await shelf()
-        let older = Task { await shelf.load() }
+        let first = Task { await shelf.load() }
         await server.sent(1)
-        let failing = Task { await shelf.load() }
+        let others = [Task { await shelf.load() }, Task { await shelf.load() }]
+        for _ in 0..<20 { await Task.yield() }
+        #expect(server.calls.count == 2)
+        // Its failure says nothing while another one follows it.
+        try await server.refuse(1, "offline")
         await server.sent(2)
-        let newer = Task { await shelf.load() }
-        try await server.answer(3, list(memory("new")))
-        await newer.value
-        try await server.answer(1, list(memory("old")))
-        await older.value
-        try await server.refuse(2, "offline")
-        await failing.value
+        #expect(!shelf.failed)
+        try await server.answer(2, list(memory("new")))
+        await first.value
+        for other in others { await other.value }
         #expect(ids(shelf) == ["new"])
         #expect(!shelf.failed)
+        #expect(server.calls.count == 3)
+    }
+
+    @Test("a screen that goes away doesn't stop a read, nor calls it a failure")
+    func leaving() async throws {
+        let (server, shelf) = try await shelf(memory("m"))
+        let left = Task { await shelf.load() }
+        await server.sent(1)
+        left.cancel()
+        try await server.answer(1, list())
+        await left.value
+        #expect(!shelf.failed)
+        #expect(ids(shelf) == [])
     }
 
     @Test("a read that fails says so and keeps what was there; the next one clears it")
@@ -126,14 +140,16 @@ struct AgentMemoriesTests {
         let m1 = try one(shelf, "m1")
         let removing = Task { try await shelf.remove(m1) }
         try await server.answer(2)
-        await server.sent(3)
-        #expect(server.names.suffix(2) == ["removeAgentMemory", "agentMemories"])
+        #expect(server.names.last == "removeAgentMemory")
         #expect(server.calls[2].params == ["id": .string("m1")])
+        for _ in 0..<1000 where ids(shelf) != ["m2"] { await Task.yield() }
         try await server.answer(1, list(memory("m1"), memory("m2")))
-        await before.value
+        await server.sent(3)
+        #expect(server.names.last == "agentMemories")
         #expect(ids(shelf) == ["m2"])
         try await server.answer(3, list(memory("m2"), memory("m3")))
         #expect(try await removing.value)
+        await before.value
         #expect(ids(shelf) == ["m2", "m3"])
     }
 
