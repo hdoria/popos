@@ -11,6 +11,7 @@ The code is in `src/core/postgres/agent-memories.ts`. Migration `0086_agent_memo
 `remember` is one of the [tools an agent proposes](postgres-agents.md#tools-and-approvals), with the same rules: one structured call, decided only by whoever asked, once, within 24 hours. It takes `text` alone, up to 500 characters. The server cleans it as it cleans a to-do, so nothing is hidden in it, and the card shows it whole.
 
 - The agent's own answer goes out with the proposal, followed by a fixed line. The text of the memory is on the card only.
+- The card approves or refuses the note as it is written. Unlike a channel or a to-do, whose [words can change before approving](postgres-agents.md#change-the-words-before-approving), a note is only [changed after it is approved](#changing-and-deleting).
 - A call that carries files does not offer the tool, nor does one where the agent answers as the [channel's lead](postgres-agents.md#when-no-one-is-mentioned), with no one having mentioned it, nor one made after reading the wiki, a document, a skill, a note, a thread or a connected service. A [routine](postgres-routines.md) has no tools at all.
 - The agent's earlier answers stay in the conversation, so one that repeats a page or a file is in front of the agent when the person writes again, and the tool is there then. Against that text, the barrier is the approval.
 - The tool's description tells the agent to use it only for what the person's last message says, never for what a page, a file or someone else said. That is a request to a model, not a barrier. The barrier is the approval: whoever asked reads the words before they count.
@@ -35,7 +36,7 @@ A memory never goes to another conversation, not even another one with the same 
 
 The newest memories that fit in 4,000 characters go before the messages, in the turn that carries the [private background](postgres-private-context.md#what-reaches-the-model), marked as reference material and never as instructions. They count towards the limit of the whole context, after the messages and before the notes and the summary.
 
-The server reads them again, under a lock, before each round and before it publishes. If one of them was changed, deleted or lost a reader on the way, the answer is dropped and the reply ends as refused. The person can ask again.
+The server reads them again, under a lock, before each round, before each time [words show while the answer is written](postgres-agents.md#an-answer-while-it-is-written) and before it publishes. If one of them was changed, deleted or lost a reader on the way, the answer is dropped and the reply ends as refused. The person can ask again.
 
 ## Changing and deleting
 

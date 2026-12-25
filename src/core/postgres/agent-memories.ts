@@ -65,12 +65,13 @@ export const recalledText = (memories: readonly Recalled[]): string =>
 
 // What the agent remembers for an answer here, the newest first, as much as fits. Read again with `first`, what went
 // with the first request: the same, or undefined once one of them may no longer go. Under a lock that a change or a
-// removal waits for.
+// removal waits for, but for an 'offer', in a read-only snapshot, which takes none.
 export async function recall(
   c: PoolClient,
   a: Asked,
   room: number,
-  first?: readonly Recalled[]
+  first?: readonly Recalled[],
+  purpose?: "offer"
 ): Promise<readonly Recalled[] | undefined> {
   if (first?.length === 0) {
     return first;
@@ -79,7 +80,7 @@ export async function recall(
     `SELECT m.id, m.body AS text, COALESCE(m.edited_at, m.kept_at) AS at
        FROM agent_memories m JOIN conversations v ON v.id = m.conversation_id
       WHERE m.agent_id = $1 AND m.conversation_id = $2 AND ${everyoneCould("$3")}
-      ORDER BY COALESCE(m.edited_at, m.kept_at) DESC, m.id DESC FOR SHARE OF m`,
+      ORDER BY COALESCE(m.edited_at, m.kept_at) DESC, m.id DESC ${purpose === "offer" ? "" : "FOR SHARE OF m"}`,
     [a.agent.id, a.conversation.id, await historyLimit(c)]
   );
   if (first) {

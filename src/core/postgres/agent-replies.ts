@@ -322,6 +322,8 @@ export class AgentReplies implements ChatAgents {
   private readonly steps = new ReplySteps()
   // And their words so far, where they may show.
   private readonly drafts = new ReplyDrafts()
+  // What the agent remembers that went with each of them.
+  private readonly remembered = new Map<string, readonly Recalled[]>()
   private readonly jobs = new Set<Promise<void>>()
   private readonly interrupted = new Set<string>()
   // Replies whose person stopped them while with the service here: no answer goes through.
@@ -585,7 +587,13 @@ export class AgentReplies implements ChatAgents {
   // The words of a reply being written, if its person may still have them in this same snapshot.
   private async written(c: PoolClient, row: ReplyRow): Promise<Pick<AgentReplyView, 'draft'>> {
     const draft = row.status === 'running' ? this.drafts.get(row.id) : undefined
-    return draft === undefined || draft === '' || (await stillAsked(c, row, 'offer')) === undefined ? {} : { draft }
+    // Taken together: the reply may end while the snapshot is read.
+    const recalled = this.remembered.get(row.id)
+    if (draft === undefined || draft === '' || recalled === undefined) {
+      return {}
+    }
+    const a = await stillAsked(c, row, 'offer')
+    return a === undefined || await recall(c, a, 0, recalled, 'offer') === undefined ? {} : { draft }
   }
 
   // ---------- stopping ----------
@@ -724,6 +732,7 @@ export class AgentReplies implements ChatAgents {
                 }
                 this.steps.delete(row.id)
                 this.drafts.end(row.id)
+                this.remembered.delete(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
                 this.kick()
@@ -847,11 +856,17 @@ export class AgentReplies implements ChatAgents {
 
   // The answer's words while they are written, each time only if whoever asked may still have it. Otherwise its call ends.
   private draft(row: ReplyRow, call: AbortController, state: Reading): Draft {
+    const recalled = state.recalled ?? []
+    this.remembered.set(row.id, recalled)
     return this.drafts.open(row.id, {
       every: this.limits.draftMs,
       // One less, where a longer answer is cut.
       limit: this.limits.answer - 1,
-      stands: async () => await transaction(this.pool, async (c) => await this.permitted(c, row, call)) !== undefined,
+      // Nor once a note it was built with changed, went or lost a reader: the answer won't be published.
+      stands: async () => await transaction(this.pool, async (c) => {
+        const a = await this.permitted(c, row, call)
+        return a !== undefined && await recall(c, a, 0, recalled) !== undefined
+      }),
       lost: () => {
         // It ended some other way: that one says why.
         if (!call.signal.aborted && !this.stopped) {
