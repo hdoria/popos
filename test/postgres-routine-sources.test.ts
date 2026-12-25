@@ -538,9 +538,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("waits for nobody who is changing the routine or its channel", async () => {
       const { id: agentId } = await agent();
-      await connect(`Board ${(made += 1)}`, agentId, "read");
       const room = await channel(agentId);
       const id = await save(owner, agentId, room, "channel");
+      await connect(`Board ${(made += 1)}`, agentId, "read");
       const other = await pool.connect();
       try {
         await other.query("BEGIN");
