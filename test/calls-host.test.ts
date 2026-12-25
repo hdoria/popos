@@ -157,6 +157,19 @@ test("believes who a connection says it is from only inside this host", () => {
   expect(TURN).not.toMatch(/trustedips|insecure/iu);
 });
 
+// What test/calls-turn-docker.test.ts sees working, or only now and then not.
+test("keeps the network of port 443 out of LiveKit's media, and one address to 300 connections", () => {
+  const name = /endpoint\.ifname: (?<name>\S+)/u.exec(TURN)?.groups?.name;
+  expect(name).toBe("turn0");
+  expect(COMPOSE).toContain(`excludes: [${name}]`);
+  expect(TURN).toMatch(/middlewares: \[perAddress\]/u);
+  expect(TURN).toMatch(/inFlightConn:\s+amount: 300\n/u);
+  // Traefik's own networks, beside LiveKit's two.
+  expect(TURN.match(/^ {4}networks: .*$/gmu)).toStrictEqual([
+    "    networks: [turn]",
+  ]);
+});
+
 const failing = async (): Promise<void> => {
   await Promise.resolve();
   throw new Error("Making a room got 500, not 204");
@@ -183,6 +196,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
   let busy = false;
   let own = false;
   let lost = false;
+  let dnsDown = false;
   let asked = 0;
 
   const deps: Deps = {
@@ -233,6 +247,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     certificateMs: 0,
     names: async () => {
       asked += 1;
+      if (dnsDown) {
+        throw new Error("DNS didn't answer (ETIMEOUT)");
+      }
       return await Promise.resolve({ v4: leadsTo, v6: [] });
     },
     say: (line) => {
@@ -271,6 +288,7 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     busy = false;
     own = false;
     lost = false;
+    dnsDown = false;
     asked = 0;
     cutOff = false;
     images = new Map([
@@ -335,17 +353,19 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     );
   });
 
-  it("keeps the operator's ports and memory, and moves to another image or address when told", async () => {
+  it("keeps the operator's ports and limits, and moves to another image or address when told", async () => {
     await run(...FIRST);
     writeFileSync(
       files().settings,
       setEnv(readFileSync(files().settings, "utf-8"), {
+        POPOS_CALLS_LIVEKIT_CPUS: "3",
         POPOS_CALLS_LIVEKIT_MEMORY: "8g",
         POPOS_CALLS_SIGNAL_PORT: "17880",
       })
     );
     await run("acme", "--voice-image", "agentes-voice:two");
     expect(settings()).toMatchObject({
+      POPOS_CALLS_LIVEKIT_CPUS: "3",
       POPOS_CALLS_LIVEKIT_MEMORY: "8g",
       POPOS_CALLS_SIGNAL_PORT: "17880",
       POPOS_CALLS_VOICE_IMAGE: `sha256:${"b".repeat(64)}`,
@@ -492,8 +512,36 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     expect(calls).toStrictEqual([]);
   });
 
-  it("asks for the name again only when it or the address changes", async () => {
+  it("starts port 443 after the calls, which don't need it", async () => {
     await run(...NAMED);
+    const ups = calls
+      .filter((args) => args.includes("up"))
+      .map((args) => args.slice(args.indexOf("--remove-orphans") + 1));
+    expect(ups).toStrictEqual([["livekit", "voice"], ["turn"]]);
+  });
+
+  it("asks for the name again when port 443 isn't up, and only warns of a DNS that is down", async () => {
+    await run(...NAMED);
+    dnsDown = true;
+    await run("acme");
+    expect(asked).toBe(2);
+    expect(said.join("\n")).toMatch(/WARNING: DNS didn't answer/u);
+    // Whoever gives it a new name has to wait for the DNS.
+    await expect(
+      run("acme", "--turn-domain", "other.example.com")
+    ).rejects.toThrow(/DNS didn't answer/u);
+    dnsDown = false;
+    leadsTo = ["198.51.100.1"];
+    const before = started().length;
+    await expect(run("acme")).rejects.toThrow(
+      /leads to 198\.51\.100\.1[^]+--turn-domain none, which ends the calls/u
+    );
+    expect(started()).toHaveLength(before);
+  });
+
+  it("while port 443 is up, asks for the name only when it or the address changes", async () => {
+    await run(...NAMED);
+    own = true;
     leadsTo = [];
     // With a DNS that is down, the voice service still changes.
     await run("acme", "--voice-image", "agentes-voice:two");
@@ -508,7 +556,9 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     await run(...FIRST);
     busy = true;
     const named = ["acme", "--turn-domain", "turn.example.com"];
-    await expect(run(...named)).rejects.toThrow(/Another program/u);
+    await expect(run(...named)).rejects.toThrow(
+      /Another program[^]+--turn-domain none, which ends the calls/u
+    );
     expect(started()).toHaveLength(1);
     expect(existsSync(files().popos)).toBeTruthy();
     expect(settings().POPOS_CALLS_TURN_DOMAIN).toBe("");

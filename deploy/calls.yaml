@@ -71,6 +71,8 @@ services:
       retries: 3
       start_period: 30s
       start_interval: 1s
+    # 0 is no limit.
+    cpus: ${POPOS_CALLS_LIVEKIT_CPUS:-0}
     mem_limit: ${POPOS_CALLS_LIVEKIT_MEMORY:-4g}
     pids_limit: 512
 

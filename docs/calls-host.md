@@ -85,7 +85,7 @@ Some company networks let nothing out but TLS through port 443. For them, LiveKi
 npm run calls-host -- acme --turn-domain turn.example.com
 ```
 
-Before it touches anything, it checks that no other program on the host answers on port 443, and that the name leads to this host, because Let's Encrypt stops answering a host that fails too often. It looks the name up again only when the name or the public address changes. Then it starts the calls, gives PopOS its `popos.env`, and only after that opens port 443: it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port.
+Before it touches anything, it checks that no other program on the host answers on port 443, and that the name leads to this host, because Let's Encrypt stops answering a host that fails too often. It looks the name up again when the name or the public address changes, or when port 443 isn't up. If the DNS doesn't answer then, it only warns. Then it starts the calls, gives PopOS its `popos.env`, and only after that opens port 443: it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port.
 
 If port 443 fails there, the calls work for whoever connects by the other ports. But LiveKit goes on offering it, and keeps a browser that once failed by the other ports on it for at least 5 minutes, even if those would work by then. Until it is fixed, close it, which also ends the calls in progress:
 
@@ -105,7 +105,7 @@ What keeps this from being a way around PopOS:
 - **Where it leads.** To the media port of this host's public address and nowhere else: no private address, no other public one, no other port of the host.
 - **What listens.** Traefik takes the TLS off and passes that one name to LiveKit. It renews the certificate without ending calls, runs with no rights, and has no dashboard. Port 80 stays closed.
 - **What that could reach.** Traefik shares a network with LiveKit alone, so the voice service's 7890 is out of its reach. LiveKit's 7880 isn't, because LiveKit listens on it in every network it is on. Whoever took Traefik over could talk to 7880, and would still need a credential there.
-- **How much it takes.** Anybody can connect before showing a credential. One address holds up to 300 connections, enough for some 150 people in calls behind one office's address, and a connection that says nothing ends in 10 seconds. That doesn't stop an attack from many addresses: each connection takes about 100 KB of the 1 GB Traefik has. When that is over, Traefik starts again, which drops whoever came in through 443 and nobody else.
+- **How much it takes.** Anybody can connect before showing a credential. A connection that doesn't start TLS ends in 10 seconds. From there on, one address holds up to 300, enough for some 150 people in calls behind one office's address, and one that finishes the TLS and then says nothing stays open as one of those. That doesn't stop an attack from many addresses: each connection takes about 100 KB of the 1 GB Traefik has. When that is over, Traefik starts again, which drops whoever came in through 443 and nobody else.
 
 This was proved between browsers that could use nothing else, on one Linux machine. A real network that blocks everything else wasn't tried yet.
 
@@ -145,7 +145,7 @@ A private network isn't PopOS alone. If the tailnet's rules let every device rea
 |  |  |
 | --- | --- |
 | `<root>/acme/secrets.env` | LiveKit's key and secret and the voice service's token. Written once |
-| `<root>/acme/settings.env` | Addresses, ports, memory limits, the voice service's image and the last one that worked. No secrets |
+| `<root>/acme/settings.env` | Addresses, ports, limits of memory and CPU, the voice service's image and the last one that worked. No secrets |
 | `<root>/acme/popos.env` | What PopOS needs. Written again by each run that works, and gone while the last one didn't |
 | Containers `popos-calls_acme-livekit-1` and `popos-calls_acme-voice-1` | From [`deploy/calls.yaml`](../deploy/calls.yaml). They run as a user that the host doesn't have, with no capabilities and a read-only disk |
 | Network `popos-calls_acme_calls` | Only those two |
@@ -159,7 +159,7 @@ LiveKit runs as this file says, and these settings matter:
 - **`token_revocation.enabled: true`.** Taking someone out also refuses the credentials they had. The voice service has to send `revoke_token_ts`, or the ones made in the last minute still work. A credential made in the same second as the cut still works too. PopOS keeps the ones it asks for to itself, and stops asking for that person before it takes them out. LiveKit, though, renews the credential of whoever is inside and sends it to their browser. It is of no use through PopOS, which never takes a credential from a browser. That is why nobody else may reach 7880.
 - **No Redis.** With one, a LiveKit that died came back with whoever had been in it. [ADR 0015](adr/0015-porta-da-reuniao.md#sem-redis) has what was measured.
 
-LiveKit has limits of memory and processes but none of CPU. One would hold its audio back in the middle of a call when it is reached. On a host shared with PopOS, a large call competes with it.
+LiveKit has limits of memory and processes but none of CPU. One would hold its audio back in the middle of a call when it is reached. On a host shared with PopOS, a large call competes with it. To keep some of the host for the others, set `POPOS_CALLS_LIVEKIT_CPUS` in `settings.env` to a number of processors well above what the calls use, such as `3` on a host with four, and run the command again. That restarts LiveKit, which ends the calls in progress.
 
 LiveKit's log has the ids of people and calls and the network addresses of who joined. It keeps up to 30 MB.
 
