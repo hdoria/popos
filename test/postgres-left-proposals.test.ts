@@ -1,7 +1,7 @@
 // What an agent proposed in a channel, once it is taken out of there or another answers in its place
-// (src/core/postgres/agent-leaving.ts): what nobody could approve any more ends with the change, as when the agent is
-// archived, and what still could goes on. Through signed-in pages; the AI service is the test's own: nothing reaches
-// the network. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+// (src/core/postgres/proposal-standing.ts): what nobody could approve any more ends with the change, as when the agent
+// is archived, and what still could goes on. Through signed-in pages; the AI service is the test's own: nothing
+// reaches the network. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
 
 /* oxlint-disable no-await-in-loop -- one installation is shared: its steps go in order */
 import { once } from "node:events";
@@ -374,7 +374,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         page
           .events()
           .slice(heard[at])
-          .filter((e) => e.type === "agent_replies");
+          .filter((e) => e.type === "agent_replies" && e.conversationId === id);
       await waitFor("the news", () => news(bia, 2).length > 0);
       expect(news(bia, 2)).toMatchObject([
         {
