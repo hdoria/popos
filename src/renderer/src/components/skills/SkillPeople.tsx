@@ -28,6 +28,9 @@ export function AgentPicker({ value, onChange }: { value: string[]; onChange: (i
   // removable; an archived agent is never added.
   const agents = useStore((s) => s.agents.filter((a) => isTeam(a) || (onPostgres() ? a.archived && value.includes(a.id) : a.kind === 'tuca' && !a.archived)))
   const everyone = value.length === 0
+  // Where picking starts: who uses a skill of every agent now, which leaves out one in test unless there is no other.
+  const released = agents.filter((a) => a.testing !== true)
+  const first = released.length > 0 ? released : agents
   const toggle = (id: string): void => {
     // Only who is still here counts: one archived since would otherwise hold the last place with no pill to untick.
     const here = value.filter((x) => agents.some((a) => a.id === x))
@@ -40,7 +43,7 @@ export function AgentPicker({ value, onChange }: { value: string[]; onChange: (i
         <button type="button" aria-pressed={everyone} className={everyone ? 'is-active' : ''} onClick={() => onChange([])}>
           {L('ui.skills.skillPeople.allAgents2')}
         </button>
-        <button type="button" aria-pressed={!everyone} disabled={!agents.length} className={everyone ? '' : 'is-active'} onClick={() => everyone && onChange(agents.map((a) => a.id))}>
+        <button type="button" aria-pressed={!everyone} disabled={!agents.length} className={everyone ? '' : 'is-active'} onClick={() => everyone && onChange(first.map((a) => a.id))}>
           {L('ui.skills.skillPeople.selectedAgents')}
         </button>
       </div>

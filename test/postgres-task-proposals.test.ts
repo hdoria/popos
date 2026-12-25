@@ -603,7 +603,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.asked[0]?.tools?.map((t) => t.name)).toStrictEqual([
         "create_task",
         "create_routine",
+        "remember",
         "ask_question",
+        "make_file",
       ]);
       await decide(page, first.id);
       await expect(page.call("tasks")).resolves.toHaveLength(1);
@@ -726,6 +728,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.asked.at(-1)?.tools?.map((t) => t.name)).toStrictEqual([
         "create_channel",
         "create_task",
+        "remember",
+        "make_file",
       ]);
       const { rows } = await sql.query(
         "SELECT 1 FROM tool_approvals WHERE tool = 'create_routine' AND conversation_id = $1",

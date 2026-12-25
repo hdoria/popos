@@ -1,27 +1,30 @@
 // Tools an agent proposes on PostgreSQL and the decision of whoever asked (src/shared/tool-approvals.ts, migration
 // 0009): create_channel, a closed channel with only that person in it, create_task, a to-do on their board (tasks.ts,
 // migration 0077), create_routine, a routine of theirs in their conversation with the agent (routines.ts, migration
-// 0080), and service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
+// 0080), remember, a note the agent keeps of that conversation (agent-memories.ts, migration 0086), and
+// service_propose, one call that changes something in a connected service (connector-use.ts, migration 0057).
 //
 // - Offered: a call to the AI service carries a tool only for whoever holds what running it takes now
-//   (create_channels; a board everyone has; routines, for whoever may call the agent), read in the call's own
-//   transaction (AgentReplies.run). A routine only in their own conversation with the agent, where it will answer.
+//   (create_channels; a board everyone has; routines, for whoever may call the agent; a memory of where they are
+//   talking), read in the call's own transaction (AgentReplies.run). A routine only in their own conversation with the
+//   agent, where it will answer.
 // - Proposed: an answer with one valid call leaves one pending proposal, written with the agent's message in its
 //   transaction, after it checked again that whoever called may still have the answer and still holds what it takes
 //   (insertProposal). Nothing runs then.
 // - Decided: only by whoever asked, with their sign-in (decide). In one transaction: the proposal locked, its time,
 //   whoever asked as they are now (here, reading the conversation it came from and the message that called, allowed
 //   to call the agent there, seeing the agent, holding what the tool takes), then what it makes by the rule of the
-//   screen that makes the same (makeChannel, addTask, saveRoutine) and the decision written with it. A decision already taken, a
+//   screen that makes the same (makeChannel, addTask, saveRoutine, keepMemory) and the decision written with it. A decision already taken, a
 //   second click or a page racing another page, finds it decided and changes nothing: one of what it makes
 //   at most. Words they changed on the card (src/shared/proposal-edits.ts) are written with the decision, in place of
 //   the agent's, and are what runs; a decision that isn't taken keeps none of them.
 //   Events go out after the commit, to whoever asked only: the new channel (theirs alone) or their board, and their
-//   replies there. The team's history says who approved a to-do of which agent, never its words: no role reads a board.
+//   replies there. The team's history says who approved a to-do or a memory of which agent, never its words: no role
+//   reads a board, and a memory is for who reads its conversation.
 //
 // Whoever asked lost something before deciding: the proposal ends as revoked and runs nothing. A name taken in a
-// channel they read, a board that is full, an agent with all the routines it may run or a date that passed: failed, and
-// nothing is made. Past its time: expired, written by a sweep
+// channel they read, a board that is full, an agent with all the routines it may run or that keeps no more of that
+// conversation, or a date that passed: failed, and nothing is made. Past its time: expired, written by a sweep
 // (expire) or by whoever decides first.
 //
 // A service's call can't run inside the decision: the network is outside any transaction. The decision claims it as
@@ -37,9 +40,10 @@ import { momentOf, outcomeLine, type Proposal, type ProposalStatus, proposalView
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
 import { stillAsked } from './agent-access'
+import { keepMemory } from './agent-memories'
 import { neverPausedSince, refuseWhilePaused } from './agent-pause'
 import { ownerIdIn } from './agents'
-import type { ActionOutcome, ConnectorUse } from './connector-use'
+import type { ActionEnd, ConnectorUse } from './connector-use'
 import { mayAct, tellAction } from './connector-use'
 import { makeChannel } from './channels'
 import { conversationAt } from './chat'
@@ -56,7 +60,7 @@ import { transaction } from './transaction'
 // own conversation with the agent.
 export async function offeredTools(c: PoolClient, personId: string, dm: boolean): Promise<ToolName[]> {
   const makesChannels = (await permissionsIn(c, personId)).includes('create_channels')
-  return [...(makesChannels ? (['create_channel'] as const) : []), 'create_task', ...(dm ? (['create_routine'] as const) : [])]
+  return [...(makesChannels ? (['create_channel'] as const) : []), 'create_task', ...(dm ? (['create_routine'] as const) : []), 'remember']
 }
 
 // A reply's proposal, pending, in the transaction that writes the agent's message (the gate of AgentReplies.answer).
@@ -66,7 +70,8 @@ export async function insertProposal(c: PoolClient, reply: { id: string; agentId
     .values({ id: randomUUID(), replyId: reply.id, agentId: reply.agentId, conversationId: reply.conversationId, requestedBy: reply.requestedBy, tool: p.tool, args: p.args, createdAt: now, expiresAt: now + limits.ttlMs })
 }
 
-// A proposal whose request was deleted has no arguments left (message-edits.ts): nobody reads it any more.
+// A proposal whose request was deleted has no arguments left (message-edits.ts), nor has one whose memory was: nobody
+// reads it any more.
 const kept = sql`${toolApprovals.args} <> '{}'::jsonb`
 
 // The proposals on these replies, by reply, as whoever asked reads them.
@@ -104,6 +109,9 @@ type Row = typeof toolApprovals.$inferSelect
 function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   if ('connectorId' in args) {
     return { args, tool: 'service_propose' }
+  }
+  if ('text' in args) {
+    return { args, tool: 'remember' }
   }
   if ('schedule' in args) {
     return { args, tool: 'create_routine' }
@@ -167,12 +175,21 @@ interface Decided extends Partial<Made> {
 
 // What an approved proposal makes, in the decision's transaction: by createChannel's rule, a closed channel with only
 // whoever asked in it; by the board's, a to-do at the top of their list; by the editor's, a personal routine that the
-// agent answers in the conversation it was asked in, turned on.
+// agent answers in the conversation it was asked in, turned on; or what the agent keeps of that conversation.
 async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool: 'service_propose' }>, now: number): Promise<Made> {
   const who = row.requestedBy
   if (proposal.tool === 'create_channel') {
     const { events, id } = await makeChannel(c, { id: who }, { ...proposal.args, people: [] }, now)
     return { channelId: id, events }
+  }
+  const said = async (edited = false): Promise<void> => {
+    const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
+    await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool, ...(edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
+  }
+  if (proposal.tool === 'remember') {
+    await keepMemory(c, row, proposal.args.text, now)
+    await said()
+    return { events: [] }
   }
   if (proposal.tool === 'create_routine') {
     // The team's history gets the routine's own entry, which leaves the agent out as for any other.
@@ -181,8 +198,7 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
   }
   const { byAgent, due, notes, title } = proposal.args
   await addTask(c, who, { title, ...(notes === undefined ? {} : { notes }), ...(due === undefined ? {} : { dueAt: momentOf(due) }), ...(byAgent ? { agentId: row.agentId } : {}) }, now)
-  const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
-  await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool, ...(proposal.args.edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
+  await said(proposal.args.edited)
   return { events: [{ event: { for: who, type: 'tasks' }, to: who }] }
 }
 
@@ -206,7 +222,7 @@ export class ToolApprovals {
     await this.endLate(now)
     const left = await transaction(this.pool, (c) => drizzleOn(c).select().from(toolApprovals).where(eq(toolApprovals.status, 'running')))
     await Promise.all(left.map(async (row) => {
-      await this.close(row, 'unknown', now)
+      await this.close(row, { outcome: 'unknown' }, now)
     }))
   }
 
@@ -279,7 +295,7 @@ export class ToolApprovals {
       }
       if (now >= row.expiresAt) return { row: await end('expired'), events: [] }
       const proposal = edited ?? proposalIn(row)
-      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected'): Promise<void> => {
+      const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected' | 'blocked'): Promise<void> => {
         if (proposal.tool === 'service_propose') {
           await tellAction(c, { action: proposal.args, actor: actorId, agentId: row.agentId, at: now, outcome })
         }
@@ -301,8 +317,8 @@ export class ToolApprovals {
         return { row: await end(may, { decidedBy: actorId }), events: [] }
       }
       if (!asked || !(await offeredTools(c, actorId, asked.conversation.kind === 'dm')).includes(proposal.tool)) return { row: await end('revoked', { decidedBy: actorId }), events: [] }
-      // What the screen's own rule refuses (a name taken in a channel they read, a board that is full, one routine too
-      // many) leaves nothing of the attempt.
+      // What the screen's own rule refuses (a name taken in a channel they read, a board or a memory that is full, one
+      // routine too many) leaves nothing of the attempt.
       await c.query('SAVEPOINT tool_run')
       let made: Made
       try {
@@ -335,8 +351,8 @@ export class ToolApprovals {
     const run = async (): Promise<void> => {
       try {
         const signal = AbortSignal.any([this.stopping.signal, AbortSignal.timeout(this.limits.runMs)])
-        const outcome = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row, revision), signal })) ?? 'revoked'
-        await this.close(row, outcome, Date.now())
+        const end = (await this.o.services?.act(action, { permit: async (c) => await stillMay(c, row, revision), signal })) ?? { outcome: 'revoked' }
+        await this.close(row, end, Date.now())
       } catch (error) {
         this.o.failed?.(error)
       }
@@ -349,16 +365,16 @@ export class ToolApprovals {
   }
 
   // How a call that was running ended, once.
-  private async close(row: Row, outcome: ActionOutcome, now: number): Promise<void> {
+  private async close(row: Row, end: ActionEnd, now: number): Promise<void> {
     const closed = await transaction(this.pool, async (c) => {
       const [ended] = await drizzleOn(c)
         .update(toolApprovals)
-        .set({ status: outcome })
+        .set({ status: end.outcome })
         .where(and(eq(toolApprovals.id, row.id), eq(toolApprovals.status, 'running')))
         .returning()
       const proposal = ended && proposalIn(ended)
       if (proposal?.tool === 'service_propose') {
-        await tellAction(c, { action: proposal.args, actor: row.requestedBy, agentId: row.agentId, at: now, outcome })
+        await tellAction(c, { action: proposal.args, actor: row.requestedBy, agentId: row.agentId, at: now, ...end })
       }
       return ended
     })

@@ -17,6 +17,7 @@ import {
 
 import type { ReplyOutcome, ReplyRequest } from "../src/core/ai/service";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { AgentMemories } from "../src/core/postgres/agent-memories";
 import { PostgresChannels } from "../src/core/postgres/channels";
 import type { ChatDelivery } from "../src/core/postgres/chat";
 import { PostgresRoutines } from "../src/core/postgres/routines";
@@ -293,6 +294,61 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(rows).toStrictEqual([{ reason: "revoked", status: "refused" }]);
       expect(heard()).toStrictEqual([`${member}: Room`]);
       await expect(said(closed)).resolves.toStrictEqual([]);
+    }, 60_000);
+
+    it("ends the call at once when a note it was built with goes, and not for another one", async () => {
+      await start();
+      const agent = await site.agents.create(owner, {
+        handle: "draft-note",
+        name: "Note",
+      });
+      const dm = await site.agents.openDm(member, agent.id);
+      await send(dm.id, "Invoices leave on the 5th");
+      const taught = await call();
+      taught.answer(says("Noted"));
+      await settle();
+      const keep = async (id: string, text: string): Promise<void> => {
+        await pool.query(
+          `INSERT INTO agent_memories (id, agent_id, conversation_id, message_id, body, read_at, read_seq, kept_by, kept_at)
+           SELECT $1, $2, m.conversation_id, m.id, $4, m.at, m.seq, $5, m.at
+             FROM messages m WHERE m.conversation_id = $3 AND m.author_kind = 'person' ORDER BY m.seq DESC LIMIT 1`,
+          [id, agent.id, dm.id, text, member]
+        );
+      };
+      await keep("note-used", "Invoices leave on the 5th, says Bia");
+      await send(dm.id, "When do they leave?");
+      const asked = await call(2);
+      expect(JSON.stringify(asked.request.input)).toContain("says Bia");
+      asked.request.wrote?.("On");
+      await shows(member, dm.id, "On");
+
+      const memories = new AgentMemories(pool);
+      // One that didn't go with it: its words go on.
+      await keep("note-late", "Kept in the meantime");
+      await memories.remove(member, "note-late");
+      asked.request.wrote?.("On the");
+      await shows(member, dm.id, "On the");
+
+      await memories.remove(member, "note-used");
+      // A page that reads it before anything else is written gets no words either.
+      const reading = await view(member, dm.id);
+      expect(reading).toMatchObject({ status: "running" });
+      expect(reading).not.toHaveProperty("draft");
+      asked.request.wrote?.("On the 5th");
+      // Nobody answers it: the server ends it when it finds out.
+      await vi.waitFor(() => {
+        expect(asked.signal.aborted).toBeTruthy();
+      });
+      await settle();
+      const ended = await view(member, dm.id);
+      expect(ended).toMatchObject({ reason: "revoked", status: "refused" });
+      expect(ended).not.toHaveProperty("draft");
+      expect(heard()).toStrictEqual([
+        "message: Noted",
+        `${member}: On`,
+        `${member}: On the`,
+      ]);
+      await expect(said(dm.id)).resolves.toStrictEqual(["Noted"]);
     }, 60_000);
 
     it("throws away what wasn't published when the server stops", async () => {

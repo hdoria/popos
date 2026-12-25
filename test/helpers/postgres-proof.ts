@@ -311,10 +311,13 @@ export async function ensureServer(installation: ProofInstallation): Promise<voi
     try {
       await docker([
         'run', '--detach', '--name', installation.container, ...labels,
-        '--env', 'POSTGRES_PASSWORD', '--env', `POSTGRES_DB=${DATABASE}`,
+        '--env', 'POSTGRES_PASSWORD', '--env', `POSTGRES_DB=${DATABASE}`, '--env', 'POSTGRES_INITDB_ARGS=--no-sync',
         '--volume', `${installation.volume}:/var/lib/postgresql`,
         '--publish', `127.0.0.1:${installation.port}:5432`,
-        POSTGRES_IMAGE
+        POSTGRES_IMAGE,
+        // Nothing here has to outlive the machine losing power, so no write waits for the disk. A server that is
+        // stopped, or killed, still leaves everything it committed.
+        '-c', 'fsync=off'
       ], env)
       break
     } catch (error) {
@@ -343,7 +346,7 @@ async function waitReady(installation: ProofInstallation): Promise<void> {
       return
     } catch (error) {
       if (Date.now() > deadline) throw new Error(`PostgreSQL of ${installation.name} did not start in time: ${(error as Error).message}`, { cause: error })
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      await new Promise((resolve) => setTimeout(resolve, 50))
     } finally {
       await client.end().catch(() => undefined)
     }
@@ -489,12 +492,18 @@ async function prepareInstallation(installation: ProofInstallation, revocations:
 export async function prepareProof(root: string, revocations = defaultRevocations(root)): Promise<{ name: string; applied: number[] }[]> {
   const { path, id } = ensureRoot(root)
   const registries = revocationsDir(path, revocations)
-  const out = []
-  for (const name of INSTALLATIONS) {
+  // Side by side: they share nothing. Both have ended when this does, even when one fails, so whoever prepares again
+  // or cleans up never meets the other half way.
+  const prepared = await Promise.allSettled(INSTALLATIONS.map(async (name) => {
     const installation = await ensureHome(path, id, name)
-    out.push({ name, applied: await prepareInstallation(installation, registries) })
-  }
-  return out
+    return { name, applied: await prepareInstallation(installation, registries) }
+  }))
+  return prepared.map((one) => {
+    if (one.status === 'rejected') {
+      throw one.reason
+    }
+    return one.value
+  })
 }
 
 // Starts an installation the way its server would: application credentials, fail closed.

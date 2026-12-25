@@ -139,7 +139,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.resumedAgents')
     }
     case 'agent.proposal': {
-      const what = L('ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      const what = L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
       return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     case 'document.folder_access':
@@ -219,6 +219,14 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.used':
     case 'connector.action': {
       return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+    }
+    case 'destination.changed': {
+      const [mode, added, removed] = [text('mode'), text('added'), text('removed')]
+      return mode === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.destinations', { added: added ?? '', hasAdded: added !== undefined, hasRemoved: removed !== undefined, mode, removed: removed ?? '' })
+    }
+    case 'destination.refused': {
+      const [agent, destination] = [text('agent'), text('destination')]
+      return destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.destinationRefused', { agent: agent ?? '', by: agent === undefined ? 'person' : 'agent', destination, hasService: name !== undefined, service: name ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')
@@ -383,6 +391,7 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
           <option value="agent">{L('ui.people.agents')}</option>
           {serves('aiSettings') && <option value="ai">{L('ui.aiProviders.title')}</option>}
           {serves('connections') && <option value="connector">{L('ui.connections.title')}</option>}
+          {serves('setDestinations') && <option value="destination">{L('ui.destinations.title')}</option>}
           <option value="document">{L('ui.people.documents')}</option>
           <option value="routine">{L('ui.people.routines')}</option>
         </select>

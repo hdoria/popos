@@ -2,7 +2,7 @@
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
 // again, and the card says what it heard: done (with the new channel, or where a to-do or a routine went), refused, expired,
-// not run or failed; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// not run or failed; a memory shows whole, as the agent would keep it; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 //
 // They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
@@ -30,7 +30,8 @@ const STATUS_KEYS: Record<ToolProposalView['status'], { key: string; tone: 'wait
   running: { key: 'ui.toolApprovals.badgeRunning', tone: 'wait' },
   changed: { key: 'ui.conversation.approvedDidntRun', tone: 'muted' },
   unknown: { key: 'ui.toolApprovals.badgeUnknown', tone: 'error' },
-  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
+  reconnected: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' },
+  blocked: { key: 'ui.toolApprovals.badgeNotSent', tone: 'muted' }
 }
 
 // What the card says once it is decided, by what it would do.
@@ -46,6 +47,13 @@ const TASK_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.taskDone',
   failed: 'ui.toolApprovals.taskFailed'
 }
+const MEMORY_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.memoryDone',
+  expired: 'ui.toolApprovals.memoryExpired',
+  failed: 'ui.toolApprovals.memoryFailed',
+  refused: 'ui.toolApprovals.memoryRefused',
+  revoked: 'ui.toolApprovals.memoryRevoked'
+}
 const ROUTINE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   ...CHANNEL_KEYS,
   done: 'ui.toolApprovals.routineDone',
@@ -60,10 +68,11 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   running: 'ui.toolApprovals.serviceRunning',
   changed: 'ui.toolApprovals.serviceChanged',
   unknown: 'ui.toolApprovals.serviceUnknown',
-  reconnected: 'ui.toolApprovals.serviceReconnected'
+  reconnected: 'ui.toolApprovals.serviceReconnected',
+  blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -107,6 +116,19 @@ function ProposedRoutine({ agent, proposal }: { agent?: string; proposal: Extrac
 function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalView }): ReactNode {
   if (proposal.tool === 'create_task') {
     return <ProposedTask agent={agent} proposal={proposal} />
+  }
+  if (proposal.tool === 'remember') {
+    return (
+      <>
+        <h3 className="approval__title" tabIndex={-1}>
+          {L('ui.toolApprovals.remember', { agent: agent ?? L('ui.pages.agent') })}
+        </h3>
+        <p className="approval__why approval__notes" role="region" aria-label={L('ui.toolApprovals.memoryWords')}>
+          {proposal.text}
+        </p>
+        {proposal.status === 'pending' && <p className="approval__why">{L('ui.toolApprovals.memoryHere')}</p>}
+      </>
+    )
   }
   if (proposal.tool === 'create_routine') {
     return <ProposedRoutine agent={agent} proposal={proposal} />
@@ -250,6 +272,20 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
             }}
           >
             {L('ui.toolApprovals.openRoutines')}
+          </button>
+        </>
+      )}
+      {proposal.tool === 'remember' && serves('agentMemories') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'memory' })
+            }}
+          >
+            {L('ui.toolApprovals.openMemory')}
           </button>
         </>
       )}

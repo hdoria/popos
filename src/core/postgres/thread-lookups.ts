@@ -55,7 +55,7 @@ async function candidates(c: PoolClient, a: Asked, probe: boolean) {
            SELECT 1 FROM agent_replies ar
            WHERE ar.answer_id = m.id AND ar.conversation_id = $1 AND ar.agent_id = m.author_id
              AND ar.thread_id = r.id AND ar.status = 'done'
-             AND NOT EXISTS (SELECT 1 FROM tool_approvals t WHERE t.reply_id = ar.id)
+             AND NOT EXISTS (SELECT 1 FROM tool_approvals t WHERE t.reply_id = ar.id AND t.tool <> 'remember')
              AND NOT EXISTS (SELECT 1 FROM agent_questions q WHERE q.reply_id = ar.id)
          )))
        ${probe ? 'LIMIT 1' : 'ORDER BY m.at DESC, m.seq DESC LIMIT 400'}

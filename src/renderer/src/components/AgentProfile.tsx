@@ -32,6 +32,7 @@ import { AgentAiField } from "./AgentAi";
 import { AgentHero } from "./AgentHero";
 import { lookOf } from "./AgentIdentityFields";
 import { ReleaseAgent } from "./AgentTest";
+import { ExportAgent } from "./AgentTransfer";
 import { ContextMenu } from "./Dialogs";
 import type { MenuState } from "./Dialogs";
 import { message } from "./Invite";
@@ -90,6 +91,7 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           active && (
             <>
               <ReleaseAgent agent={agent} />
+              <ExportAgent agent={agent} />
               <button className="btn btn--primary" onClick={talk} type="button">
                 <Icon name="bubble" size={15} /> {L("ui.agentCard.message")}
               </button>
