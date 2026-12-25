@@ -78,6 +78,12 @@ final class Store {
     // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
     private var replyBook = ReplyBook()
     @ObservationIgnored private var inboxReads = Reread()
+    @ObservationIgnored private var routineReads = Reread()
+    private enum Listed { case inbox, routines }
+    /// What an access that changed may have taken from this person, until it is read again.
+    @ObservationIgnored private var unsure: Set<Listed> = []
+    /// The server said something changed while a snapshot was on its way, which may be from before it.
+    @ObservationIgnored private var newsMeanwhile = false
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: a reply streaming in word by word changes its
@@ -261,6 +267,7 @@ final class Store {
     private func takeSnapshot() async {
         // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
         syncing = true
+        newsMeanwhile = false
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
@@ -308,6 +315,8 @@ final class Store {
             needsName = snap.needsName
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
+            routineReads.told()
+            unsure = []
             asks = snap.asks
             org = snap.org
             replyBook.open(snap.replies)
@@ -315,6 +324,10 @@ final class Store {
             loaded = true
             phase = .live
             loadOpenReplies()
+            if newsMeanwhile {
+                Task { await readInbox() }
+                Task { await readRoutines() }
+            }
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -330,11 +343,20 @@ final class Store {
 
     private func apply(_ e: Event) {
         switch e {
-        case .message(let m):
-            // Its text already has the words that came before it.
-            pendingText[m.id] = nil
-            index.put(m)
-            lives[m.id]?.text = m.text
+        case .message(let m): take(m)
+        case .messageChanged(let m):
+            // What an agent asked for on a message taken back is nobody's to decide any more.
+            if m.deleted {
+                artifacts.removeAll { $0.messageId == m.id }
+                readInboxAgain()
+            }
+            // One from further back comes changed with its page.
+            if stored[m.id] != nil { take(m) }
+        case .threadSummary(let id, let text, let at):
+            guard var root = stored[id], at > root.threadSummaryAt else { return }
+            root.threadSummary = text
+            root.threadSummaryAt = at
+            index.put(root)
             bump()
         case .delta(let id, let text):
             // Before the snapshot's answer: already in it.
@@ -344,15 +366,23 @@ final class Store {
         case .agent(let a):
             let before = agent(a.id)
             upsert(&agents, a)
+            // Deleted, it leaves its channels, and nothing else says so.
+            if a.deleted { for i in conversations.indices where conversations[i].isChannel { conversations[i].members.removeAll { $0 == a.id } } }
+            if before == nil || before?.archived != a.archived || before?.deleted != a.deleted {
+                if a.archived || a.deleted { withdrawRoutines { $0.agentId == a.id } } else { readRoutinesAgain() }
+            }
             if let before, before.archived != a.archived { loadOpenReplies() }
         case .conversation(let c):
             let before = conversation(c.id)
             upsert(&conversations, c)
             // This comes with every message and every read: only a change in who answers is worth another read.
             if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+            if before?.audienceLike(c) != true { withdrawRoutines { $0.conversationId == c.id } }
         case .conversationRemoved(let id):
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
+            withdrawRoutines { $0.conversationId == id }
+            withdrawInbox(of: id)
         case .messagesRemoved(let ids):
             for id in ids { pendingText[id] = nil }
             index.remove(ids)
@@ -360,6 +390,7 @@ final class Store {
         case .approval(let a): upsert(&approvals, a)
         case .routine(let r): upsert(&routines, r)
         case .routineRemoved(let id): routines.removeAll { $0.id == id }
+        case .routinesChanged: readRoutinesAgain()
         case .memory(let m): upsert(&memories, m)
         case .memoryRemoved(let id): memories.removeAll { $0.id == id }
         case .connector(let c): upsert(&connectors, c)
@@ -369,26 +400,45 @@ final class Store {
         case .artifact(let a): upsert(&artifacts, a)
         case .computer(let c): computers[c.agentId] = c
         case .browser(let b): browsers[b.agentId] = b
-        case .settings(let s): settings = s
+        case .settings(var s):
+            // A person's own settings come without the company's picture.
+            if onPostgres { s.workspacePicture = settings.workspacePicture }
+            settings = s
+        case .workspacePicture(let picture): settings.workspacePicture = picture
+        case .docs: readInboxAgain()
         case .wiki: wikiRevision += 1
         case .people(let list, let gone):
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+            withdrawRoutines { _ in true }
+            withdrawInbox(of: nil)
+        case .personPicture(let id, let picture):
+            if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
-        case .inbox(nil): Task { await readInbox() }
+        case .inbox(nil): readInboxAgain()
         case .asks(let list): asks = list
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
-            if replyBook.heard(id, list) { Task { await readInbox() } }
+            if replyBook.heard(id, list) { readInboxAgain() }
         case .agentAccess(let available):
             replyBook.access.available = available
             loadOpenReplies()
+            withdrawRoutines { _ in true }
+            withdrawInbox(of: nil)
         case .agentsPaused(let paused): replyBook.access.paused = paused
         case .other: break
         }
+    }
+
+    private func take(_ m: Message) {
+        // Its text already has the words that came before it.
+        pendingText[m.id] = nil
+        index.put(m)
+        lives[m.id]?.text = m.text
+        bump()
     }
 
     private func upsert<T: Identifiable>(_ list: inout [T], _ item: T) where T.ID == String {
@@ -409,6 +459,9 @@ final class Store {
 
     /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
     func serves(_ need: String...) -> Bool { served.all(need) }
+
+    /// On PostgreSQL: it lists what it answers, and says that some things changed without sending them.
+    private var onPostgres: Bool { served.methods != nil }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -634,14 +687,57 @@ final class Store {
     }
 
     /// The inbox again, when the server only says it changed.
+    private func readInboxAgain() { Task { await readInbox() } }
     private func readInbox() async {
+        newsMeanwhile = true
         guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
         // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
         let read = try? await link.call("inbox", as: Inbox.self)
         let (keep, again) = inboxReads.ended()
         guard !stopped, phase == .live else { return }
-        if let read, keep { inbox = read }
-        if again { await readInbox() }
+        if let read, keep {
+            inbox = read
+            unsure.remove(.inbox)
+        }
+        if again { await readInbox() } else if unsure.contains(.inbox) { await reload() }
+    }
+
+    /// An access changed: the inbox is read again, and what a conversation that went asked leaves now. The
+    /// rest stays until then, unlike on the page: an answer being typed closes when its question goes.
+    private func withdrawInbox(of conversationId: String?) {
+        guard onPostgres, inbox != nil, serves("inbox") else { return }
+        if let conversationId {
+            inbox?.approvals.removeAll { $0.conversationId == conversationId }
+            inbox?.questions.removeAll { $0.conversationId == conversationId }
+        }
+        unsure.insert(.inbox)
+        inboxReads.told()
+        readInboxAgain()
+    }
+
+    /// The routines again: the server only says they changed.
+    private func readRoutinesAgain() { Task { await readRoutines() } }
+    private func readRoutines() async {
+        newsMeanwhile = true
+        guard phase == .live, onPostgres, serves("listRoutines"), routineReads.ask() else { return }
+        // Without an answer, what's here stays: the next news, or the next snapshot, brings them.
+        let read = try? await link.call("listRoutines", as: [Routine].self)
+        let (keep, again) = routineReads.ended()
+        guard !stopped, phase == .live else { return }
+        if let read, keep {
+            routines = read
+            unsure.remove(.routines)
+        }
+        if again { await readRoutines() } else if unsure.contains(.routines) { await reload() }
+    }
+
+    /// An access changed: the routines it may have taken leave now, as on the page, and all are read again.
+    private func withdrawRoutines(_ lost: (Routine) -> Bool) {
+        guard onPostgres, serves("listRoutines") else { return }
+        routines.removeAll(where: lost)
+        unsure.insert(.routines)
+        routineReads.told()
+        readRoutinesAgain()
     }
 
     func stop(_ reply: AgentReply) async {
@@ -843,6 +939,26 @@ final class Store {
     func setTopic(_ id: String, _ topic: String) async throws { try await request("setTopic", ["id": .string(id), "topic": .string(topic)]) }
     func setMembers(_ id: String, _ agents: [String]) async throws { try await request("setChannelMembers", ["id": .string(id), "agentIds": .array(agents.map(JSON.string))]) }
     func deleteConversation(_ id: String) async throws { try await request("deleteConversation", ["id": .string(id)]) }
+
+    // summaries
+    /// What the agents remember of a conversation's older part, or of a thread's, as it is now.
+    func openSummary(_ conversationId: String, root: Message?) async throws -> OpenSummary {
+        if let root {
+            let now = messageById(root.id) ?? root
+            return .thread(now.id, text: now.threadSummary ?? "", at: now.threadSummaryAt)
+        }
+        let c = conversation(conversationId)
+        if c?.isChannel == true, onPostgres, serves("channelSummary") {
+            return .channel(conversationId, try await request("channelSummary", ["conversationId": .string(conversationId)], as: ChannelSummary.self))
+        }
+        return .direct(conversationId, text: c?.summary ?? "")
+    }
+    func saveSummary(_ s: OpenSummary, _ text: String) async throws {
+        if s.isThread { try await request("editThreadSummary", s.changed(text)) } else { try await request("editSummary", s.changed(text)) }
+    }
+    func redoSummary(_ s: OpenSummary) async throws {
+        if s.isThread { try await request("summarizeThreadNow", s.redone) } else { try await request("summarizeNow", s.redone) }
+    }
 
     // routines
     func saveRoutine(_ routine: [String: JSON]) async throws { try await request("saveRoutine", ["routine": .object(routine)]) }

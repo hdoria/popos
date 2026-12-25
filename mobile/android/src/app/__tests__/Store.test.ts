@@ -18,6 +18,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
 vi.mock('../Offline', () => ({
+  eraseOffline: () => {},
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -25,6 +26,7 @@ vi.mock('../Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    reset() {}
   },
 }))
 vi.mock('../../core/Link', () => ({
@@ -51,7 +53,7 @@ const reply = (id: string, status: string, more: Record<string, Json> = {}): Rec
 const question = (id: string): Json => ({ id, conversationId: 'c', agentId: 'a', text: id, state: 'open', createdAt: 1 })
 const inbox = (...ids: string[]): Json => ({ approvals: [], questions: ids.map(question) })
 
-let server: { replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][] }
+let server: { replies: Json; inbox: Json; methods: string[] | undefined; calls: [string, unknown][]; snapshot: Record<string, Json>; answers: Record<string, Json> }
 let store: Store
 
 const asked = (method: string): unknown[] => server.calls.filter(([name]) => name === method).map(([, params]) => params)
@@ -75,6 +77,8 @@ beforeEach(async () => {
     inbox: inbox('q1'),
     methods: ['agentReplies', 'cancelAgentReply', 'cancelQuestion', 'continueAgentReply', 'inbox', 'retryAgentReply'],
     calls: [],
+    snapshot: {},
+    answers: {},
   }
   line.call = (method, params) => {
     server.calls.push([method, params])
@@ -86,11 +90,12 @@ beforeEach(async () => {
         conversations: [{ id: 'c', kind: 'channel', name: 'team', members: ['a'] }],
         inbox: server.inbox,
         postgres: { ...(server.methods && { methods: server.methods }), agents: { service: 'available', manage: false } },
+        ...server.snapshot,
       }
     }
     if (method === 'agentReplies') return server.replies
     if (method === 'inbox') return server.inbox
-    return null
+    return server.answers[method] ?? null
   }
   await live()
 })
@@ -251,5 +256,433 @@ describe('the inbox', () => {
     await news({ type: 'inbox' })
     await settled()
     expect(waiting()).toEqual(['q2'])
+  })
+})
+
+/** Holds the answers of one method, to bring each when the test says. */
+function held(method: string): ((body: Json) => void)[] {
+  const bring: ((body: Json) => void)[] = []
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    return name === method ? new Promise((done) => bring.push(done)) : answer
+  }
+  return bring
+}
+/** The server refuses one method, until it's undone. */
+function refusing(method: string): () => void {
+  const others = line.call
+  line.call = (name, params) => {
+    const answer = others(name, params)
+    if (name === method) throw new Refused('not now')
+    return answer
+  }
+  return () => { line.call = others }
+}
+
+const channel: Record<string, Json> = { id: 'c', kind: 'channel', name: 'team', members: ['a'] }
+const routine = (id: string, more: Record<string, Json> = {}): Record<string, Json> => ({
+  id, name: id, agentId: 'a', conversationId: 'c', prompt: 'Do it', enabled: true, schedule: { kind: 'daily', at: '09:00' }, ...more,
+})
+
+describe('the routines', () => {
+  const listed = (): string[] => store.routines.map((r) => r.id).sort()
+  beforeEach(async () => {
+    server.methods = [...server.methods!, 'listRoutines']
+    server.snapshot = { routines: [routine('r1'), routine('r2', { agentId: 'b', conversationId: 'd' })] }
+    server.answers.listRoutines = [routine('r3')]
+    await store.reload()
+    server.calls = []
+  })
+
+  test('are read again when the server says they changed', async () => {
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(asked('listRoutines')).toEqual([{}])
+    expect(listed()).toEqual(['r3'])
+  })
+
+  test('many changes are one read on its way and one more at the end, whose answer stands', async () => {
+    const answers = held('listRoutines')
+    for (let i = 0; i < 6; i++) await news({ type: 'routines_changed' })
+    await settled()
+    answers[0]!([routine('old')])
+    await settled()
+    expect(asked('listRoutines')).toHaveLength(2)
+    answers[1]!([routine('new')])
+    await settled()
+    expect(listed()).toEqual(['new'])
+    expect(asked('listRoutines')).toHaveLength(2)
+  })
+
+  test('leave with the access that showed them, before the read that brings what is left', async () => {
+    const answers = held('listRoutines')
+    await news({ type: 'conversation_removed', id: 'd' })
+    expect(listed()).toEqual(['r1'])
+    // Asked before the next change: whoever reads it now would see what was lost.
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    expect(listed()).toEqual([])
+    answers[0]!([routine('r1')])
+    await settled()
+    expect(listed()).toEqual([])
+    answers[1]!([routine('r3')])
+    await settled()
+    expect(listed()).toEqual(['r3'])
+  })
+
+  test('go with an agent put away, a channel that closed and an access to agents that changed', async () => {
+    held('listRoutines')
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana', archived: true } })
+    expect(listed()).toEqual(['r2'])
+    await store.reload()
+    expect(listed()).toEqual(['r1', 'r2'])
+    await news({ type: 'conversation', conversation: { ...channel, people: [{ id: 'me', since: 1 }] } })
+    expect(listed()).toEqual(['r2'])
+    await news({ type: 'agent_access', access: { service: 'available', manage: false } })
+    expect(listed()).toEqual([])
+  })
+
+  test('are not read for a message that was read or an agent that only changed its words', async () => {
+    await news({ type: 'conversation', conversation: { ...channel, unread: 3, topic: 'new' } })
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana Maria' } })
+    await settled()
+    expect(asked('listRoutines')).toEqual([])
+    expect(listed()).toEqual(['r1', 'r2'])
+  })
+
+  test('stay when the read fails, unless an access changed: then the whole state is asked for', async () => {
+    const back = refusing('listRoutines')
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(listed()).toEqual(['r1', 'r2'])
+    expect(asked('snapshot')).toEqual([])
+
+    server.snapshot = { routines: [routine('r1')] }
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    await settled()
+    expect(asked('snapshot')).toHaveLength(1)
+    expect(listed()).toEqual(['r1'])
+    back()
+  })
+
+  test('a read from before signing out brings nothing to whoever signs in next', async () => {
+    const answers = held('listRoutines')
+    await news({ type: 'routines_changed' })
+    await line.hear(Incoming.parse('message', JSON.stringify({ notify: { title: '', body: 'signed-out' } })))
+    expect(store.phase).toBe('signedOut')
+    server.snapshot = { routines: [] }
+    await line.hear({ kind: 'hello', client: 'y' })
+    answers[0]!([routine('r1')])
+    await settled()
+    expect(listed()).toEqual([])
+  })
+
+  test('news that comes while the whole state is on its way is read after it', async () => {
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'routines_changed' })
+    await settled()
+    expect(listed()).toEqual(['r3'])
+    // From before the change.
+    answers[0]!({ you: 'me', routines: [routine('r1')], postgres: { methods: server.methods! } })
+    await settled()
+    expect(listed()).toEqual(['r3'])
+  })
+
+  test('an older server, which sends each one whole, is not asked', async () => {
+    server.methods = undefined
+    await store.reload()
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    await settled()
+    expect(asked('listRoutines')).toEqual([])
+    expect(listed()).toEqual(['r1', 'r2'])
+  })
+})
+
+describe('the inbox, with an access that changed', () => {
+  test('is read again with the documents, the people, the access to agents and a conversation that went', async () => {
+    const events: Record<string, Json>[] = [
+      { type: 'docs' }, { type: 'people', people: [{ id: 'me', name: 'Me' }] },
+      { type: 'agent_access', access: { service: 'available', manage: false } }, { type: 'conversation_removed', id: 'x' },
+    ]
+    for (const event of events) {
+      server.calls = []
+      await news(event)
+      await settled()
+      expect(asked('inbox'), String(event.type)).toHaveLength(1)
+    }
+  })
+
+  test('loses at once what a conversation that went asked, and keeps the rest until it is read', async () => {
+    const answers = held('inbox')
+    await news({ type: 'inbox', inbox: { approvals: [], questions: [question('q1'), { id: 'q2', conversationId: 'd', agentId: 'a', text: 'q2', state: 'open', createdAt: 1 }] } })
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    expect(waiting().sort()).toEqual(['q1', 'q2'])
+    await news({ type: 'conversation_removed', id: 'd' })
+    expect(waiting()).toEqual(['q1'])
+    answers[0]!(inbox('q1', 'q2'))
+    await settled()
+    expect(waiting()).toEqual(['q1'])
+    answers[1]!(inbox('q1'))
+    await settled()
+    expect(waiting()).toEqual(['q1'])
+  })
+
+  test('comes with the whole state when that read fails', async () => {
+    refusing('inbox')
+    server.inbox = inbox()
+    server.calls = []
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    await settled()
+    expect(asked('snapshot')).toHaveLength(1)
+    expect(waiting()).toEqual([])
+  })
+})
+
+describe('the people and the pictures', () => {
+  test("a person's picture comes and goes without the others", async () => {
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }, { id: 'p', name: 'Pat', picture: 'data:image/png;base64,AA' }] })
+    await news({ type: 'person_picture', id: 'me', picture: 'data:image/png;base64,BB' })
+    expect(store.people.map((p) => p.picture)).toEqual(['data:image/png;base64,BB', 'data:image/png;base64,AA'])
+    await news({ type: 'person_picture', id: 'p', picture: null })
+    expect(store.people.map((p) => p.picture)).toEqual(['data:image/png;base64,BB', null])
+  })
+
+  test("the company's comes and goes, and a person's own settings leave it alone", async () => {
+    await news({ type: 'workspace_picture', picture: 'data:image/png;base64,CC' })
+    await news({ type: 'settings', settings: { workspaceName: 'Acme', theme: 'dark' } })
+    expect([store.settings.workspaceName, store.settings.workspacePicture]).toEqual(['Acme', 'data:image/png;base64,CC'])
+    await news({ type: 'workspace_picture', picture: null })
+    expect(store.settings.workspacePicture).toBeNull()
+  })
+})
+
+describe('the messages', () => {
+  const message = (id: string, more: Record<string, Json> = {}): Record<string, Json> => ({
+    id, conversationId: 'c', author: { kind: 'person', id: 'me' }, text: id, at: 1, ...more,
+  })
+
+  test('one edited changes where it is, and one that is not here stays out', async () => {
+    await news({ type: 'message', message: message('m1') })
+    await news({ type: 'message_changed', message: message('m1', { text: 'better' }) })
+    await news({ type: 'message_changed', message: message('m9') })
+    expect([...store.messages.values()].map((m) => m.text)).toEqual(['better'])
+  })
+
+  test('one taken back says so, without its files, and what was asked on it is read again', async () => {
+    server.snapshot = { messages: [message('m1')], artifacts: [{ id: 'f', messageId: 'm1', conversationId: 'c', name: 'a.pdf' }] }
+    await store.reload()
+    expect(store.artifactsOf('m1')).toHaveLength(1)
+    server.calls = []
+    await news({ type: 'message_changed', message: message('m1', { text: '', deletedAt: 5 }) })
+    await settled()
+    expect(store.messageById('m1')?.text).toBe('Mensagem apagada')
+    expect(store.artifactsOf('m1')).toEqual([])
+    expect(asked('inbox')).toHaveLength(1)
+  })
+
+  test("a thread's summary is replaced by a newer one only", async () => {
+    await news({ type: 'message', message: message('m1', { threadSummary: { text: 'first', until: 1, at: 10 } }) })
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'late', until: 1, at: 9 } })
+    expect(store.messageById('m1')?.threadSummary).toBe('first')
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'second', until: 2, at: 11 } })
+    expect(store.messageById('m1')?.threadSummary).toBe('second')
+  })
+})
+
+describe('a deleted agent', () => {
+  test('leaves its channels, which nothing else says', async () => {
+    await news({ type: 'agent', agent: { id: 'a', name: 'Ana', archived: true, deleted: true } })
+    expect(store.conversation('c')?.members).toEqual([])
+  })
+})
+
+/**
+ * What each action sends, name and parameters. The server's side of them was run on PostgreSQL when this was written: a
+ * change here has to be one it takes (src/shared/rpc.ts, src/core/postgres).
+ */
+describe('what goes up', () => {
+  /** The calls since the store was live, without the reads that the news asks for. */
+  const sent = (): [string, unknown][] => server.calls.filter(([name]) => name !== 'snapshot')
+
+  test('a routine turned on or off goes with its schedule, and without what this server has no place for', async () => {
+    server.snapshot = { routines: [routine('r1', { scope: 'channel', nextAt: 5 })] }
+    await store.reload()
+    const r = store.routines[0]!
+    await store.setEnabled(r, false)
+    await store.run(r)
+    await store.watch(r, true)
+    await store.removeRoutine(r.id)
+    expect(sent()).toEqual([
+      ['saveRoutine', { routine: { id: 'r1', name: 'r1', agentId: 'a', conversationId: 'c', prompt: 'Do it', enabled: false, schedule: { kind: 'daily', at: '09:00' } } }],
+      ['runRoutine', { id: 'r1' }],
+      ['watchRoutine', { id: 'r1', on: true }],
+      ['removeRoutine', { id: 'r1' }],
+    ])
+    server.calls = []
+    await store.saveRoutine({ name: 'New' })
+    expect(sent()).toEqual([['saveRoutine', { routine: { name: 'New' } }]])
+  })
+
+  test('a channel is made, renamed, given a topic and agents, and deleted', async () => {
+    server.calls = []
+    server.answers.createChannel = 'new'
+    expect(await store.createChannel('sales')).toBe('new')
+    await store.renameChannel('c', 'deals')
+    await store.setTopic('c', 'This week')
+    await store.setMembers('c', ['a', 'b'])
+    await store.deleteConversation('c')
+    server.answers.openDm = 'dm'
+    expect(await store.dm(store.agent('a')!)).toBe('dm')
+    expect(sent()).toEqual([
+      ['createChannel', { name: 'sales' }],
+      ['renameChannel', { id: 'c', name: 'deals' }],
+      ['setTopic', { id: 'c', topic: 'This week' }],
+      ['setChannelMembers', { id: 'c', agentIds: ['a', 'b'] }],
+      ['deleteConversation', { id: 'c' }],
+      ['openDm', { agentId: 'a' }],
+    ])
+  })
+
+  test("a channel's summary is read as it is now, and changed with the time it was read at", async () => {
+    server.methods = [...server.methods!, 'channelSummary']
+    server.answers.channelSummary = { text: 'So far', updatedAt: 7, until: 3, canEdit: true }
+    await store.reload()
+    server.calls = []
+    const open = await store.openSummary('c', null)
+    expect([open.text, open.canEdit]).toEqual(['So far', true])
+    await store.saveSummary(open, 'Better')
+    await store.redoSummary(open)
+    expect(sent()).toEqual([
+      ['channelSummary', { conversationId: 'c' }],
+      ['editSummary', { conversationId: 'c', text: 'Better', expectedAt: 7 }],
+      ['summarizeNow', { conversationId: 'c', expectedAt: 7 }],
+    ])
+
+    server.answers.channelSummary = { text: '', updatedAt: null, until: null, canEdit: true }
+    server.calls = []
+    await store.saveSummary(await store.openSummary('c', null), 'First')
+    expect(asked('editSummary')).toEqual([{ conversationId: 'c', text: 'First', expectedAt: 0 }])
+  })
+
+  test("a thread's goes with its own time, and a direct conversation's with none", async () => {
+    const root = { id: 'm1', conversationId: 'c', author: { kind: 'person', id: 'me' }, text: 'Hi', at: 1 }
+    await news({ type: 'message', message: root })
+    server.calls = []
+    const none = await store.openSummary('c', store.messageById('m1'))
+    await store.saveSummary(none, 'First')
+    await news({ type: 'thread_summary', conversationId: 'c', rootId: 'm1', summary: { text: 'Said', until: 1, at: 9 } })
+    const open = await store.openSummary('c', store.messageById('m1'))
+    expect(open.text).toBe('Said')
+    await store.saveSummary(open, 'Better')
+    await store.redoSummary(open)
+    await news({ type: 'conversation', conversation: { id: 'dm', kind: 'dm', name: 'a', owner: 'me', summary: 'Ours' } })
+    const direct = await store.openSummary('dm', null)
+    await store.saveSummary(direct, `${direct.text}, both`)
+    await store.redoSummary(direct)
+    expect(sent()).toEqual([
+      ['editThreadSummary', { rootId: 'm1', text: 'First', expectedAt: 0 }],
+      ['editThreadSummary', { rootId: 'm1', text: 'Better', expectedAt: 9 }],
+      ['summarizeThreadNow', { rootId: 'm1' }],
+      ['editSummary', { conversationId: 'dm', text: 'Ours, both' }],
+      ['summarizeNow', { conversationId: 'dm' }],
+    ])
+  })
+
+  test('a message, an answer to a question and to its decisions, and that a conversation was read', async () => {
+    server.snapshot = { conversations: [{ ...channel, unread: 2 }] }
+    await store.reload()
+    server.calls = []
+    store.markRead('c')
+    store.markRead('c')
+    await store.send('Hi', 'c')
+    await store.send('There', 'c', 'm1', [{ name: 'a.png', mime: 'image/png', data: 'AA' }], [{ name: 'a.pdf', data: 'BB' }])
+    await store.answer(store.asked[0]!, 'Tomorrow')
+    await store.answerDecision('m1', 1, null)
+    await store.submitDecisions('m1')
+    expect(sent()).toEqual([
+      ['markRead', { conversationId: 'c' }],
+      ['sendMessage', { conversationId: 'c', text: 'Hi' }],
+      ['sendMessage', { conversationId: 'c', text: 'There', threadId: 'm1', images: [{ name: 'a.png', mime: 'image/png', data: 'AA' }], files: [{ name: 'a.pdf', data: 'BB' }] }],
+      ['answerQuestion', { id: 'q1', text: 'Tomorrow' }],
+      ['answerDecision', { messageId: 'm1', index: 1, answer: null }],
+      ['submitDecisions', { messageId: 'm1' }],
+    ])
+  })
+
+  test('an approval, with a reason or for always, and a document at the version that was seen', async () => {
+    server.inbox = {
+      approvals: [{ id: 'ap', agentId: 'a', conversationId: 'c', messageId: 'm1', state: 'pending' }], questions: [],
+      documents: [{ doc: { id: 'd1', name: 'Plan', kind: 'markdown', version: 4 }, folderPath: ['Team'] }],
+    }
+    await store.reload()
+    server.calls = []
+    const approval = store.pendingApprovals[0]!
+    await store.decide(approval, true, null, true)
+    await store.decide(approval, false, 'Not today')
+    await store.decideDocument(store.waitingDocuments[0]!, false, 'Shorter')
+    expect(sent()).toEqual([
+      ['decideApproval', { id: 'ap', decision: 'approved', always: true }],
+      ['decideApproval', { id: 'ap', decision: 'refused', reason: 'Not today' }],
+      ['docDecide', { id: 'd1', ok: false, version: 4, note: 'Shorter' }],
+    ])
+  })
+
+  test("a page of the wiki goes with the hash it was read at, and a change is decided by its id", async () => {
+    server.calls = []
+    server.answers.wikiSave = { title: 'Prices', body: '' }
+    server.answers.wikiApplyChange = { id: 'w1' }
+    await store.saveWikiPage('Prices', 'New', 'fact', 'h1')
+    await store.saveWikiPage('Prices', 'New', null, null)
+    await store.applyWikiChange('w1')
+    await store.refuseWikiChange('w2')
+    expect(sent()).toEqual([
+      ['wikiSave', { title: 'Prices', body: 'New', kind: 'fact', expectedHash: 'h1' }],
+      ['wikiSave', { title: 'Prices', body: 'New' }],
+      ['wikiApplyChange', { id: 'w1' }],
+      ['wikiRefuseChange', { id: 'w2' }],
+    ])
+  })
+
+  test('what the wiki is made from, its pages and its review', async () => {
+    server.calls = []
+    server.answers.wikiKeepMessage = 2
+    await store.addWikiNote('Closed on Mondays', '')
+    await store.addWikiNote('Closed on Mondays', 'Hours')
+    await store.addWikiLink('https://example.com')
+    await store.addWikiFile('a.txt', 'AA')
+    await store.ingestAgain('s1')
+    expect(await store.keepInWiki('m1')).toBe('2')
+    await store.removeWikiPage('Prices')
+    await store.restoreWikiPage(3)
+    await store.saveWikiSchema('One page for each client')
+    await store.undoWikiChange('w1')
+    await store.redoWikiChange('w1')
+    await store.runWikiReview()
+    await store.dismissFinding('f1')
+    expect(sent()).toEqual([
+      ['wikiAddNote', { text: 'Closed on Mondays' }],
+      ['wikiAddNote', { text: 'Closed on Mondays', title: 'Hours' }],
+      ['wikiAddLink', { url: 'https://example.com' }],
+      ['wikiAddFile', { name: 'a.txt', data: 'AA' }],
+      ['wikiIngestAgain', { id: 's1' }],
+      ['wikiKeepMessage', { messageId: 'm1' }],
+      ['wikiRemove', { title: 'Prices' }],
+      ['wikiRestore', { id: 3 }],
+      ['wikiSaveSchema', { text: 'One page for each client' }],
+      ['wikiUndoChange', { id: 'w1' }],
+      ['wikiRedoChange', { id: 'w1' }],
+      ['wikiRunReview', {}],
+      ['wikiDismissFinding', { id: 'f1' }],
+    ])
+  })
+
+  test('my name, taking someone out, and leaving', async () => {
+    server.calls = []
+    await store.setMyName('Mia', 'Sales')
+    await store.removePerson('p')
+    await store.leave()
+    expect(sent()).toEqual([['setMyName', { name: 'Mia', about: 'Sales' }], ['removePerson', { id: 'p' }], ['leave', {}]])
   })
 })

@@ -24,7 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Author, deepEqual, plain, type Agent, type Conversation, type Message, type Routine, type Run } from '../core/Models';
+import { Author, deepEqual, type Agent, type Conversation, type Message, type Routine, type Run } from '../core/Models';
 import { Help } from '../app/Help';
 import { Route, useNav, useTabShown } from '../app/Nav';
 import { Refusal, useLive, useStore, type Store } from '../app/Store';
@@ -779,7 +779,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
 export function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
-      const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));
+      const said = await store.keepInWiki(message.id);
       const d = said != null && said.length > 0 ? Number(said) : NaN;
       const n = Number.isFinite(d) ? Math.trunc(d) : 0;
       haptic.performHapticFeedback('confirm');

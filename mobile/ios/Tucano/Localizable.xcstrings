@@ -44,6 +44,7 @@
     "Filtro local salvo. Confira o registro em Notificações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Local filter saved. Check registration under Notifications."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Filtro local salvo. Confira o registro em Notificações."}}}},
     "Interrompido": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Interrupted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Interrompido"}}}},
     "Limite mensal atingido. Ver uso": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Monthly limit reached. View usage"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Limite mensal atingido. Ver uso"}}}},
+    "Mensagem apagada": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message deleted"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem apagada"}}}},
     "Mensagem indisponível. Atualize a conversa.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Message unavailable. Refresh the conversation."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mensagem indisponível. Atualize a conversa."}}}},
     "Menção inválida. Escolha o destino": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Unknown mention. Choose a recipient"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Menção inválida. Escolha o destino"}}}},
     "Na fila": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Queued"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Na fila"}}}},
@@ -51,6 +52,7 @@
     "Nenhuma atividade nesse filtro.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "No activity matches this filter."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Nenhuma atividade nesse filtro."}}}},
     "Não consegui abrir as configurações.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t open settings."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui abrir as configurações."}}}},
     "Não consegui buscar na wiki.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t search the wiki."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui buscar na wiki."}}}},
+    "Não consegui carregar o resumo. %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the summary. %@"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar o resumo. %@"}}}},
     "Não consegui carregar as versões. Tentar novamente": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t load versions. Try again"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui carregar as versões. Tentar novamente"}}}},
     "Não consegui guardar o envio neste aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t save the outgoing message on this device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui guardar o envio neste aparelho."}}}},
     "Não consegui guardar os anexos neste aparelho.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t save attachments on this device."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Não consegui guardar os anexos neste aparelho."}}}},
@@ -15053,6 +15055,7 @@
         }
       }
     },
+    "Só quem pode editar o canal pode alterar o resumo.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Only those who can edit the channel can change its summary."}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Só quem pode editar o canal pode alterar o resumo."}}}},
     "Só conversa: não usa ferramentas.": {
       "localizations": {
         "en": {

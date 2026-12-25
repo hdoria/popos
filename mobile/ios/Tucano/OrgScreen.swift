@@ -311,6 +311,7 @@ struct OrgScreen: View {
         return VStack(spacing: 5) {
             Text(initials).font(.system(size: 19, weight: .heavy, design: .rounded)).foregroundStyle(Theme.onInk)
                 .frame(width: Self.face, height: Self.face).background(over == Org.me ? Theme.action : Theme.ink, in: Circle())
+                .overlay { if over != Org.me, store.me?.picture != nil { PersonFace(person: store.me, size: Self.face) } }
                 .overlay { if goes { Circle().strokeBorder(Theme.action, style: StrokeStyle(lineWidth: 2, dash: [5, 4])).padding(-6) } }
             Text(myName).font(.display(14, .black)).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 0)

@@ -234,7 +234,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
             const id = removing.id
             store.launch(async () => {
               try {
-                await store.request('removePerson', { id })
+                await store.removePerson(id)
               } catch (e) {
                 if (e instanceof Refusal) setProblem(e.why)
                 else throw e

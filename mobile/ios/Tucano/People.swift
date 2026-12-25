@@ -6,16 +6,22 @@ import CoreImage.CIFilterBuiltins
 // A Tucano shared by several people (src/core/people.ts): who they are, the questions agents ask
 // them, joining by an invite, and covering for each other.
 
-/// Someone of the team: their initials on a color of their own.
+/// Someone of the team: their picture, or their initials on a color of their own.
 struct PersonFace: View {
     let person: Person?
     var size: CGFloat = 36
 
     var body: some View {
-        Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-            .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
+        Group {
+            if let picture = BrowserScreen.image(person?.picture) {
+                Image(uiImage: picture).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+            } else {
+                Text(initials).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .frame(width: size, height: size)
+                    .background(LinearGradient(colors: [tint, tint.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+            }
+        }
+        .accessibilityLabel(person?.name ?? String(localized: "Alguém"))
     }
 
     private var initials: String {

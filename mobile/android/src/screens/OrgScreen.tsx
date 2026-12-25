@@ -23,7 +23,7 @@ import { Agent, Ask, AskRef, Author, Message, Run } from '../core/Models';
 import { Org } from '../core/Org';
 import { Route, useNav } from '../app/Nav';
 import { Refusal, Store, useStore } from '../app/Store';
-import { AgentFace } from '../ui/Components';
+import { AgentFace, PersonFace, pictureOf } from '../ui/Components';
 import { BigButton, Field, Flow, Icon, Icons, SoftButton, type IconName } from '../ui/Design';
 import { t } from '../ui/L10n';
 import { activeRun } from '../ui/Presence';
@@ -1017,9 +1017,13 @@ function MeNode({ over, goes }: { over: boolean; goes: boolean }) {
     <View accessible style={{ width: NodeWidth, height: NodeHeight, alignItems: 'center', gap: 5 }}>
       <View style={{ width: FaceSize, height: FaceSize }}>
         {goes ? <Outlined color={T.action} corner={FaceSize} out={6} dashed size={FACE} /> : null}
-        <View style={{ width: FaceSize, height: FaceSize, borderRadius: FaceSize / 2, backgroundColor: over ? T.action : T.ink, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={[display(19, 'extrabold'), { color: T.onInk }]}>{initials}</Text>
-        </View>
+        {pictureOf(store.me?.picture) !== null && !over ? (
+          <PersonFace person={store.me} size={FaceSize} />
+        ) : (
+          <View style={{ width: FaceSize, height: FaceSize, borderRadius: FaceSize / 2, backgroundColor: over ? T.action : T.ink, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={[display(19, 'extrabold'), { color: T.onInk }]}>{initials}</Text>
+          </View>
+        )}
       </View>
       <Text numberOfLines={1} ellipsizeMode="tail" style={[display(14, 'black'), { color: T.text }]}>{name}</Text>
     </View>

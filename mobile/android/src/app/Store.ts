@@ -46,6 +46,7 @@ import type { Answer } from '../core/Questions'
 import { AgentReply, ReplyBook } from '../core/Replies'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
+import { ChannelSummary, OpenSummary } from '../core/Summaries'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -512,6 +513,7 @@ export class Store {
   private async takeSnapshot(): Promise<void> {
     // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
     this.syncing = true
+    this.newsMeanwhile = false
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
@@ -555,6 +557,8 @@ export class Store {
       this.s.needsName = snap.needsName
       this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
+      this.routineReads.told()
+      this.unsure.clear()
       this.s.asks = snap.asks
       this.s.org = snap.org
       this.replyBook.open(snap.replies)
@@ -563,6 +567,10 @@ export class Store {
       this.s.phase = 'live'
       this.changed()
       this.loadOpenReplies()
+      if (this.newsMeanwhile) {
+        void this.readInbox()
+        void this.readRoutines()
+      }
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -579,12 +587,22 @@ export class Store {
 
   private apply(e: Event): void {
     switch (e.kind) {
-      case 'message': {
+      case 'message': this.take(e.message); break
+      case 'messageChanged': {
         const m = e.message
-        this.pendingText.delete(m.id)
-        this.index.put(m)
-        const live = this.lives.get(m.id)
-        if (live) live.text = m.text
+        // What an agent asked for on a message taken back is nobody's to decide any more.
+        if (m.deleted) {
+          this.artifacts = this.artifacts.filter((a) => a.messageId !== m.id)
+          void this.readInbox()
+        }
+        // One from further back comes changed with its page.
+        if (this.stored.has(m.id)) this.take(m)
+        break
+      }
+      case 'threadSummary': {
+        const root = this.stored.get(e.rootId)
+        if (!root || e.at <= root.threadSummaryAt) break
+        this.index.put(root.copy({ threadSummary: e.text, threadSummaryAt: e.at }))
         this.bump()
         break
       }
@@ -597,6 +615,12 @@ export class Store {
       case 'agent': {
         const before = this.agent(e.agent.id)
         this.agents = upsert(this.agents, e.agent, (x) => x.id)
+        // Deleted, it leaves its channels, and nothing else says so.
+        if (e.agent.deleted) this.conversations = this.conversations.map((c) => (c.isChannel && c.members.includes(e.agent.id) ? c.copy({ members: c.members.filter((id) => id !== e.agent.id) }) : c))
+        if (before === null || before.archived !== e.agent.archived || before.deleted !== e.agent.deleted) {
+          if (e.agent.archived || e.agent.deleted) this.withdrawRoutines((r) => r.agentId === e.agent.id)
+          else void this.readRoutines()
+        }
         if (before !== null && before.archived !== e.agent.archived) this.loadOpenReplies()
         break
       }
@@ -605,11 +629,14 @@ export class Store {
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
         // This comes with every message and every read: only a change in who answers is worth another read.
         if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        if (before?.audienceLike(e.conversation) !== true) this.withdrawRoutines((r) => r.conversationId === e.conversation.id)
         break
       }
       case 'conversationRemoved':
         this.conversations = this.conversations.filter((c) => c.id !== e.id)
         this.replyBook.forget(e.id)
+        this.withdrawRoutines((r) => r.conversationId === e.id)
+        this.withdrawInbox((x) => x.conversationId === e.id)
         break
       case 'messagesRemoved':
         for (const id of e.ids) this.pendingText.delete(id)
@@ -619,6 +646,7 @@ export class Store {
       case 'approval': this.approvals = upsert(this.approvals, e.approval, (x) => x.id); break
       case 'routine': this.routines = upsert(this.routines, e.routine, (x) => x.id); break
       case 'routineRemoved': this.routines = this.routines.filter((r) => r.id !== e.id); break
+      case 'routinesChanged': void this.readRoutines(); break
       case 'memory': this.memories = upsert(this.memories, e.memory, (x) => x.id); break
       case 'memoryRemoved': this.memories = this.memories.filter((m) => m.id !== e.id); break
       case 'connector': this.connectors = upsert(this.connectors, e.connector, (x) => x.id); break
@@ -628,13 +656,19 @@ export class Store {
       case 'artifact': this.s.artifacts = upsert(this.s.artifacts, e.artifact, (x) => x.id); this.changed(); break
       case 'computer': this.computers = { ...this.computers, [e.computer.agentId]: e.computer }; break
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
-      case 'settings': this.settings = e.settings; break
+      // A person's own settings come without the company's picture.
+      case 'settings': this.settings = this.onPostgres ? e.settings.withPicture(this.settings.workspacePicture) : e.settings; break
+      case 'workspacePicture': this.settings = this.settings.withPicture(e.picture); break
+      case 'docs': void this.readInbox(); break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
       case 'people':
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
+        this.withdrawRoutines(() => true)
+        this.withdrawInbox(() => false)
         break
+      case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
         if (e.inbox === null) void this.readInbox()
         else {
@@ -652,10 +686,20 @@ export class Store {
         this.replyBook.available(e.available)
         this.changed()
         this.loadOpenReplies()
+        this.withdrawRoutines(() => true)
+        this.withdrawInbox(() => false)
         break
       case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
       case 'other': break
     }
+  }
+
+  private take(m: Message): void {
+    this.pendingText.delete(m.id)
+    this.index.put(m)
+    const live = this.lives.get(m.id)
+    if (live) live.text = m.text
+    this.bump()
   }
 
   // MARK: what the screens read
@@ -674,6 +718,9 @@ export class Store {
 
   /** This Tucano answers every one of these methods: an entry that leads to another isn't shown. */
   serves(...need: string[]): boolean { return this.s.served.all(...need) }
+
+  /** On PostgreSQL: it lists what it answers, and says that some things changed without sending them. */
+  private get onPostgres(): boolean { return this.s.served.methods !== null }
 
   /** Written by this phone's person. */
   isMine(a: Author): boolean {
@@ -908,9 +955,15 @@ export class Store {
   }
 
   private readonly inboxReads = new Reread()
+  private readonly routineReads = new Reread()
+  /** What an access that changed may have taken from this person, until it is read again. */
+  private readonly unsure = new Set<Reread>()
+  /** The server said something changed while a snapshot was on its way, which may be from before it. */
+  private newsMeanwhile = false
 
   /** The inbox again, when the server only says it changed. */
   private async readInbox(): Promise<void> {
+    this.newsMeanwhile = true
     if (this.phase !== 'live' || this.inbox === null || !this.serves('inbox') || !this.inboxReads.ask()) return
     let read: Inbox | null = null
     try {
@@ -918,8 +971,52 @@ export class Store {
     } catch { /* What's here stays: the next news, or the next snapshot, brings it. */ }
     const { keep, again } = this.inboxReads.ended()
     if (this.closed || this.phase !== 'live') return
-    if (read !== null && keep) this.inbox = read
+    if (read !== null && keep) {
+      this.inbox = read
+      this.unsure.delete(this.inboxReads)
+    }
     if (again) void this.readInbox()
+    else if (this.unsure.has(this.inboxReads)) void this.reload()
+  }
+
+  /**
+   * An access changed: the inbox is read again, and what this person surely lost leaves now. The
+   * rest stays until then, unlike on the page: an answer being typed closes when its question goes.
+   */
+  private withdrawInbox(lost: (x: { readonly conversationId: string | null }) => boolean): void {
+    if (!this.onPostgres || this.inbox === null || !this.serves('inbox')) return
+    const { approvals, questions } = this.inbox
+    if (approvals.some(lost) || questions.some(lost)) this.inbox = this.inbox.copy({ approvals: approvals.filter((x) => !lost(x)), questions: questions.filter((x) => !lost(x)) })
+    this.unsure.add(this.inboxReads)
+    this.inboxReads.told()
+    void this.readInbox()
+  }
+
+  /** The routines again: the server only says they changed. */
+  private async readRoutines(): Promise<void> {
+    this.newsMeanwhile = true
+    if (this.phase !== 'live' || !this.onPostgres || !this.serves('listRoutines') || !this.routineReads.ask()) return
+    let read: Routine[] | null = null
+    try {
+      read = await this.link.call('listRoutines', Routine.list)
+    } catch { /* What's here stays: the next news, or the next snapshot, brings them. */ }
+    const { keep, again } = this.routineReads.ended()
+    if (this.closed || this.phase !== 'live') return
+    if (read !== null && keep) {
+      this.routines = read
+      this.unsure.delete(this.routineReads)
+    }
+    if (again) void this.readRoutines()
+    else if (this.unsure.has(this.routineReads)) void this.reload()
+  }
+
+  /** An access changed: the routines it may have taken leave now, as on the page, and all are read again. */
+  private withdrawRoutines(lost: (r: Routine) => boolean): void {
+    if (!this.onPostgres || !this.serves('listRoutines')) return
+    if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
+    this.unsure.add(this.routineReads)
+    this.routineReads.told()
+    void this.readRoutines()
   }
 
   async stopReply(reply: AgentReply): Promise<void> {
@@ -989,6 +1086,7 @@ export class Store {
   }
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
+  async removePerson(id: string): Promise<void> { await this.request('removePerson', { id }) }
   watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.')) }
   /** May change this routine: admins any; a member their own. */
   canEdit(r: Routine): boolean { return this.isAdmin || (!r.isTeams && (r.owner === null || r.owner === this.you)) }
@@ -1092,6 +1190,22 @@ export class Store {
     if (expectedHash) p.expectedHash = expectedHash
     return this.request('wikiSave', p, WikiPage)
   }
+  undoWikiChange(id: string): Promise<void> { return this.act('wikiUndoChange', { id }, t('Não consegui desfazer.')) }
+  async redoWikiChange(id: string): Promise<void> { await this.request('wikiRedoChange', { id }) }
+
+  // the wiki's pages, what it is made from and its review
+  removeWikiPage(title: string): Promise<void> { return this.act('wikiRemove', { title }, t('Não consegui apagar.')) }
+  /** A page as it was in one of its versions. */
+  async restoreWikiPage(version: number): Promise<void> { await this.request('wikiRestore', { id: version }) }
+  async saveWikiSchema(text: string): Promise<void> { await this.request('wikiSaveSchema', { text }) }
+  async addWikiNote(text: string, title: string): Promise<void> { await this.request('wikiAddNote', { text, ...(title.length > 0 && { title }) }) }
+  async addWikiLink(url: string): Promise<void> { await this.request('wikiAddLink', { url }) }
+  async addWikiFile(name: string, data: string): Promise<void> { await this.request('wikiAddFile', { name, data }) }
+  ingestAgain(source: string): Promise<void> { return this.act('wikiIngestAgain', { id: source }, t('Não consegui.')) }
+  runWikiReview(): Promise<void> { return this.act('wikiRunReview', {}, t('Não consegui começar a revisão.')) }
+  dismissFinding(id: string): Promise<void> { return this.act('wikiDismissFinding', { id }, t('Não consegui.')) }
+  /** Hands a message to the wiki's curator: how many changes came of it. */
+  async keepInWiki(messageId: string): Promise<string | null> { return plain(await this.request('wikiKeepMessage', { messageId })) ?? null }
 
   // agents
   /** An agent's whole record, as the server keeps it, with the person's changes on top. */
@@ -1165,6 +1279,26 @@ export class Store {
   async setTopic(id: string, topic: string): Promise<void> { await this.request('setTopic', { id, topic }) }
   async setMembers(id: string, agents: string[]): Promise<void> { await this.request('setChannelMembers', { id, agentIds: agents }) }
   async deleteConversation(id: string): Promise<void> { await this.request('deleteConversation', { id }) }
+
+  // summaries
+  /** What the agents remember of a conversation's older part, or of a thread's, as it is now. */
+  async openSummary(conversationId: string, root: Message | null): Promise<OpenSummary> {
+    if (root !== null) {
+      const now = this.messageById(root.id) ?? root
+      return OpenSummary.thread(now.id, now.threadSummary ?? '', now.threadSummaryAt)
+    }
+    const c = this.conversation(conversationId)
+    if (c?.isChannel && this.onPostgres && this.serves('channelSummary')) return OpenSummary.channel(conversationId, await this.request('channelSummary', { conversationId }, ChannelSummary))
+    return OpenSummary.direct(conversationId, c?.summary ?? '')
+  }
+  async saveSummary(s: OpenSummary, text: string): Promise<void> {
+    if (s.isThread) await this.request('editThreadSummary', s.changed(text))
+    else await this.request('editSummary', s.changed(text))
+  }
+  async redoSummary(s: OpenSummary): Promise<void> {
+    if (s.isThread) await this.request('summarizeThreadNow', s.redone)
+    else await this.request('summarizeNow', s.redone)
+  }
 
   // routines
   async saveRoutine(routine: Record<string, JSON>): Promise<void> { await this.request('saveRoutine', { routine }) }
