@@ -1118,6 +1118,52 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it.each([
+    "|Senha|Token::|\n|-|-|\n|a tucano|11912345678 |",
+    "|Senha|Dica de senha:|\n|-|-|\n|a tucano|azul claro |",
+  ])("still takes a cell glued to the one before for its rest: %j", (text) => {
+    expect(kinds(text).filter(([kind]) => kind !== "secret")).toStrictEqual([]);
+    expect(kinds(text)).toHaveLength(2);
+  });
+
+  it("knows a title with its sign written twice", () => {
+    expect(
+      kinds("| Token:: | Senha:: |\n|-|-|\n| abacate | tucano |")
+    ).toContainEqual(["secret", "| •••• | •••• |"]);
+  });
+
+  it("does not take the next cell for the rest of an open quote", () => {
+    expect(kinds("| senha: 'ab | bia@example.com |")).toStrictEqual([
+      ["secret", "| senha: ••••"],
+      ["email", "bia@example.com"],
+    ]);
+  });
+
+  it("knows titles in bold with a sign, side by side", () => {
+    expect(
+      kinds("| **Token:** | **Senha:** |\n|---|---|\n| abc123x | tucano9 |")
+    ).toStrictEqual([
+      ["secret", "| **Token:** ••••"],
+      ["secret", "| •••• | •••• |"],
+    ]);
+    expect(
+      kinds(
+        "| **Usuário** | **Senha:** | **Fone** |\n|---|---|---|\n| bia | tucano@example.com | 11 91234-5678 |"
+      )
+    ).toStrictEqual([
+      ["secret", "| **Usuário** | **Senha:** ••••"],
+      ["secret", "| bia | •••• | 11 91234-5678 |"],
+      ["number", "11 91234-5678"],
+    ]);
+  });
+
+  it("does not close a quote with nothing in it, nor over another label", () => {
+    expect(kinds("qual o pin: “")).toStrictEqual([]);
+    expect(
+      kinds("PIN_atual: 'tuc\"tucano,; PIN: at least 12 characters ")
+    ).toHaveLength(1);
+  });
+
   it("knows the titles after one in English with a sign", () => {
     expect(
       kinds("| Token: | PIN |\n|---|---|\n| não tem | tucano@example.com |")

@@ -267,7 +267,7 @@ const ENTRY =
 const REACHES =
   /(?<!\p{L})(?:conta[ct]|d[úu]vida|duda|suporte|soporte|support|ajuda|ayuda|help|atend|e-?mail|correo|e-?posta|(?:tele)?(?:fone|phone|fon)|tel(?!\p{L})|celular|m[óo]vil|whats|site|link|url|p[áa]gina|endere|login|usu[áa]rio|user|kullan|destek|iletişim|respons|gerente|pix|venda|venta|sales|comercial|financ|recep|central|conosco|secretar)/iu;
 // A quote that opens a value and that nobody closes, except in the cell of a table.
-const NO_END = String.raw`(?:"[^"”|]*|'[^'’|]*|\x60[^\x60|]*|“[^“”"|]*|‘[^‘’'|]*|«[^«»|]*)$`;
+const NO_END = String.raw`(?:"[^"”]*|'[^'’]*|\x60[^\x60]*|“[^“”"]*|‘[^‘’']*|«[^«»]*)$`;
 const UNCLOSED = new RegExp(
   String.raw`(?<=[:=][^\p{L}\p{N}|"'\x60“‘«]{0,12}|\s(?:${VERB}|[\u2013\u2014-])\s{1,3})${NO_END}`,
   "iu"
@@ -304,6 +304,7 @@ const closed = (line: string, isAnnounced: boolean): string => {
   // One with a label at its end announces the next.
   if (
     !OPENING.test(line) ||
+    line.includes("|") ||
     !(isAnnounced || LABELED.test(line)) ||
     TAIL.test(line)
   ) {
@@ -311,10 +312,13 @@ const closed = (line: string, isAnnounced: boolean): string => {
   }
   const found =
     UNCLOSED.exec(line) ?? (isAnnounced ? UNCLOSED_START.exec(line) : null);
-  const [sign = ""] = found?.[0] ?? "";
+  const [held = ""] = found ?? [];
+  const [sign = ""] = held;
   // Where they are even, this one ends what another opened: "'?token=' + key".
   const isPair = !(sign in CLOSES) && line.split(sign).length % 2 === 1;
-  return isPair ? line : line + (CLOSES[sign] ?? sign);
+  // Nothing comes after it, or another label does, which says more than the quote.
+  const isOther = held.length < 2 || (LABELED.test(held) && /[:=]/u.test(held));
+  return isPair || isOther ? line : line + (CLOSES[sign] ?? sign);
 };
 
 // "value: tucano" as "DB_PASS: tucano", when that is what the line above names it.
@@ -619,6 +623,9 @@ const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
   return paired;
 };
 
+const isGlued = (cells: string[], at: number): boolean =>
+  /\S$/u.test(cells[at - 1] ?? "") && /^\S/u.test(cells[at] ?? "");
+
 // What the labels say of each cell of a row, by its place: the title over it and the
 // label before it. A "|" inside a password, with no space around it or in a row with
 // more cells than the title, ends no cell: what follows is still the same.
@@ -635,18 +642,22 @@ const saysOf = (cells: string[], over: Columns, row: Named): Said[] => {
       before = over.signed.has(at) ? before : at;
     }
     const goes = at - last <= extra && !LABELED.test(cell);
-    const isBefore = goes && before !== last && at - before <= extra;
-    const named = [
-      over.labels.get(goes ? last : at),
-      isBefore ? over.labels.get(before) : undefined,
+    const column = goes ? last : at;
+    const title = over.labels.get(column);
+    const others = [
+      goes && before !== last && at - before <= extra
+        ? over.labels.get(before)
+        : undefined,
       row.labels.get(at - 1),
     ].filter((label) => label !== undefined);
-    const tight =
-      spaced && /\S$/u.test(cells[at - 1] ?? "") && /^\S/u.test(cell);
-    const rest = named.length === 0 && tight;
+    const tight = spaced && isGlued(cells, at);
+    const isTitled = title !== undefined && !over.signed.has(column);
+    const rest = others.length === 0 && !isTitled && tight;
+    const own = title === undefined ? others : [title, ...others];
     const pair = paired.get(at);
-    const own = named.length === 0 && pair !== undefined ? [pair] : named;
-    says.push({ labels: rest ? (says[at - 1]?.labels ?? []) : own, rest });
+    const pairs = own.length === 0 && pair !== undefined ? [pair] : own;
+    const labels = rest ? [...(says[at - 1]?.labels ?? []), ...own] : pairs;
+    says.push({ labels, rest });
   }
   return says;
 };
@@ -688,7 +699,7 @@ const labelsIn = (cells: string[]): Named & { alone: ReadonlySet<number> } => {
   return { alone, labels, more };
 };
 
-const TITLE_SIGN = /\s{0,3}[:=]\s{0,3}(?<marks>[*_`]{0,3})$/u;
+const TITLE_SIGN = /\s{0,3}[:=]{1,3}\s{0,3}(?<marks>[*_`]{0,3})$/u;
 
 const unsigned = (cell: string): string =>
   cell.trim().replace(TITLE_SIGN, "$<marks>");
@@ -696,12 +707,14 @@ const unsigned = (cell: string): string =>
 const isGivenIn = (cell: string): boolean =>
   CODE.test(cell.trim()) || GIVEN.test(cell);
 
+const unstressed = (cell = ""): string => cell.replaceAll(/[*_`]/gu, "");
+
 // "Senha:" is a title too, unless what is beside it is the password. One that names a
 // password in other words is only for the rows that hold one anyway.
 const titlesIn = (cells: string[]): Columns => {
   const signed = new Set<number>();
   const plain = cells.map((cell, at) => {
-    if (!LABELED.test(cell) || isGivenIn(cells[at + 1] ?? "")) {
+    if (!LABELED.test(cell) || isGivenIn(unstressed(cells[at + 1]))) {
       return cell;
     }
     const title = unsigned(cell);
