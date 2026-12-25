@@ -963,7 +963,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       expect(messages.map((m: { text: string }) => m.text).join('').length).toBeLessThanOrEqual(8000)
     })
 
-    it('limits the offer to the first ordinary round and refuses a slot outside this search', async () => {
+    it('limits the offer to the first round, a routine included, and refuses a slot outside this search', async () => {
       const { actor, dm, agent, ask } = await setup('navigator', 'read')
       const threadId = await post(dm, actor, 'Atlas')
       await post(dm, actor, 'North', threadId)
@@ -990,7 +990,8 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
       await server.replies.idle()
       expect(bodies).toHaveLength(9)
       expect(names(bodies[7]!)).toContain('search_threads')
-      for (const i of [6, 8]) expect(names(bodies[i]!)).toEqual([])
+      expect(names(bodies[6]!).toSorted()).toStrictEqual(['search_threads', 'wiki_index', 'wiki_read', 'wiki_search'])
+      expect(names(bodies[8]!)).toStrictEqual([])
     })
 
     it('drops the final answer if a read reply changes even when both previews stay the same', async () => {
