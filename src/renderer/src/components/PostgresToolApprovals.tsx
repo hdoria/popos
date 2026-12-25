@@ -1,8 +1,9 @@
 // What an agent's answer proposed on PostgreSQL (src/core/postgres/tool-approvals.ts), over the field of the
 // conversation it was asked in: only to whoever asked, since only their own replies reach their pages. Each pending
 // proposal is a card with what it would do and two buttons; the server decides (decideApproval) and checks everything
-// again, and the card says what it heard: done (with the new channel, or where a to-do or a routine went), refused, expired,
-// not run or failed; a memory shows whole, as the agent would keep it; a call to a connected service also running, or with a result nobody knows. Read from the replies
+// again, and the card says what it heard: done (with the new channel, or where a to-do, a routine or a wiki page went),
+// refused, expired, not run or failed; a memory and a wiki page show whole, as they would be kept, and a change to a page
+// as the lines that go and those that come in; a call to a connected service also running, or with a result nobody knows. Read from the replies
 // the server keeps, so a reload or a restart shows the same.
 //
 // They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
@@ -17,6 +18,7 @@ import { describeSchedule } from '../../../shared/types'
 import { serves, serverTimeZone } from '../served'
 import { agentById, decideApproval, navigate, useStore } from '../store'
 import { ProposalEditor } from './ProposalEditor'
+import { ProposedPage } from './ProposedPage'
 import type { OwnWords, ProposalEditorProps } from './ProposalEditor'
 import { ScrolledText } from './ScrolledText'
 import { Icon } from './ui'
@@ -60,6 +62,18 @@ const ROUTINE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.routineDone',
   failed: 'ui.toolApprovals.routineFailed'
 }
+const PAGE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  done: 'ui.toolApprovals.pageDone',
+  expired: 'ui.toolApprovals.pageExpired',
+  failed: 'ui.toolApprovals.pageFailed',
+  refused: 'ui.toolApprovals.pageRefused',
+  revoked: 'ui.toolApprovals.pageRevoked'
+}
+const PAGE_EDIT_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
+  ...PAGE_KEYS,
+  changed: 'ui.toolApprovals.pageChanged',
+  failed: 'ui.toolApprovals.pageEditFailed'
+}
 const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   done: 'ui.toolApprovals.serviceDone',
   refused: 'ui.toolApprovals.serviceRefused',
@@ -73,7 +87,7 @@ const SERVICE_KEYS: Partial<Record<ToolProposalView['status'], string>> = {
   blocked: 'ui.toolApprovals.serviceBlocked'
 }
 
-const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
+const KEYS: Record<ToolProposalView['tool'], Partial<Record<ToolProposalView['status'], string>>> = { create_channel: CHANNEL_KEYS, create_routine: ROUTINE_KEYS, create_task: TASK_KEYS, create_wiki_page: PAGE_KEYS, edit_wiki_page: PAGE_EDIT_KEYS, remember: MEMORY_KEYS, service_propose: SERVICE_KEYS }
 
 // A to-do whole, as the board would keep it.
 function ProposedTask({ agent, proposal }: { agent?: string; proposal: Extract<ToolProposalView, { tool: 'create_task' }> }): ReactNode {
@@ -129,6 +143,9 @@ function Proposed({ agent, proposal }: { agent?: string; proposal: ToolProposalV
   }
   if (proposal.tool === 'create_routine') {
     return <ProposedRoutine agent={agent} proposal={proposal} />
+  }
+  if (proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') {
+    return <ProposedPage proposal={proposal} />
   }
   if (proposal.tool === 'service_propose') {
     return (
@@ -269,6 +286,20 @@ function WhereItWent({ proposal }: { proposal: ToolProposalView }): ReactNode {
             }}
           >
             {L('ui.toolApprovals.openRoutines')}
+          </button>
+        </>
+      )}
+      {(proposal.tool === 'create_wiki_page' || proposal.tool === 'edit_wiki_page') && serves('wiki') && (
+        <>
+          {' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              navigate({ kind: 'wiki', title: proposal.title })
+            }}
+          >
+            {L('ui.toolApprovals.openPage')}
           </button>
         </>
       )}

@@ -30,6 +30,13 @@ function Status({ busy }: { busy: boolean }): ReactNode {
   return <p role="status" className="muted small">{busy ? L('ui.account.loading') : L('ui.people.nothingHereYet')}</p>
 }
 
+// What someone approved of an agent, by the tool it proposed.
+const APPROVED: Record<string, string> = {
+  create_wiki_page: 'ui.teamHistory.approvedPage',
+  edit_wiki_page: 'ui.teamHistory.approvedPageEdit',
+  remember: 'ui.teamHistory.approvedMemory'
+}
+
 // Its name and the agent's are kept with the entry: either may be gone since.
 function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
   switch (kind) {
@@ -140,7 +147,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.resumedAgents')
     }
     case 'agent.proposal': {
-      const what = L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      const what = L(APPROVED[text('tool') ?? ''] ?? 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
       return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     case 'document.folder_access':

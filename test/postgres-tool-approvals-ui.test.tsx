@@ -42,6 +42,7 @@ const why = (): (string | null)[] => [...document.querySelectorAll('[data-propos
 const serviceCard = (): Element | null => document.querySelector('[data-proposal="p2"]')
 const taskCard = (): Element | null => document.querySelector('[data-proposal="p3"]')
 const routineCard = (): Element | null => document.querySelector('[data-proposal="p4"]')
+const pageCard = (): Element | null => document.querySelector('[data-proposal="p5"]')
 const flush = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
 
 describe('a proposal over the field on PostgreSQL', () => {
@@ -236,6 +237,76 @@ describe('a proposal over the field on PostgreSQL', () => {
       expect(routineCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
       expect(routineCard()?.querySelector('.approval__actions')).toBeNull()
       expect(said()).toStrictEqual(about)
+    }
+  })
+
+  it('shows a wiki page whole, as it would be saved, and the page once it is there', async () => {
+    const page: ToolProposalView = { body: 'We buy:\n- <b>on Friday</b>', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Buying', tool: 'create_wiki_page' }
+    const show = (more: Partial<typeof page>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...page, ...more })], type: 'agent_replies' })
+      })
+    }
+    stored = [reply(page)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'wiki'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    expect(pageCard()?.querySelector('h3')?.textContent).toBe(`${L('ui.toolApprovals.addPage')} Buying`)
+    expect(pageCard()?.querySelector('[role="region"]')?.textContent).toBe(page.body)
+    expect(pageCard()?.textContent).toContain(L('ui.toolApprovals.pageEveryone'))
+    // Approved or refused as it is: its words are changed later, in the wiki.
+    expect(pageCard()?.querySelectorAll('button')).toHaveLength(2)
+
+    const ends = [
+      ['done', 'pageDone'],
+      ['refused', 'pageRefused'],
+      ['expired', 'pageExpired'],
+      ['revoked', 'pageRevoked'],
+      ['failed', 'pageFailed']
+    ] as const
+    for (const [status, key] of ends) {
+      show({ state: 'approved', status })
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openPage')}` : ''
+      expect(pageCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(pageCard()?.querySelector('.approval__actions')).toBeNull()
+      expect(pageCard()?.querySelector('[role="region"]')?.textContent).toBe(page.body)
+    }
+  })
+
+  it('shows what a change takes out of a page and what it puts there, and that a page changed since stays', async () => {
+    const change: ToolProposalView = { after: '- We buy on Friday', before: '- We buy on Monday', createdAt: 1, expiresAt: 2, id: 'p5', state: 'pending', status: 'pending', title: 'Buying', tool: 'edit_wiki_page' }
+    const show = (more: Partial<typeof change>): void => {
+      act(() => {
+        agentNews({ conversationId: 'dm', replies: [reply({ ...change, ...more })], type: 'agent_replies' })
+      })
+    }
+    const passages = (): (string | undefined)[][] =>
+      [...(pageCard()?.querySelectorAll('.approval__passage') ?? [])].map((one) => [...one.children].map((child) => child.textContent ?? undefined))
+    stored = [reply(change)]
+    setAgentAccess({ manage: false, service: 'available' })
+    setServed({ postgres: { methods: ['snapshot', 'agentReplies', 'decideApproval', 'wiki'] } })
+    await act(async () => {
+      root.render(<AgentReplyStatus conversationId="dm" />)
+      await Promise.resolve()
+    })
+    await flush()
+    const [before, after] = [L('ui.toolApprovals.pageBefore'), L('ui.toolApprovals.pageAfter')]
+    expect(pageCard()?.querySelector('h3')?.textContent).toBe(`${L('ui.toolApprovals.changePage')} Buying`)
+    expect(passages()).toStrictEqual([[before, change.before], [after, change.after]])
+    expect(pageCard()?.textContent).toContain(L('ui.toolApprovals.pageRest'))
+
+    show({ after: '' })
+    expect(passages()).toStrictEqual([[before, change.before], [after, L('ui.toolApprovals.pageRemoves')]])
+
+    for (const [status, key] of [['done', 'pageDone'], ['changed', 'pageChanged'], ['failed', 'pageEditFailed']] as const) {
+      show({ state: 'approved', status })
+      const link = status === 'done' ? ` ${L('ui.toolApprovals.openPage')}` : ''
+      expect(pageCard()?.querySelector('.approval__decided')?.textContent).toBe(L(`ui.toolApprovals.${key}`) + link)
+      expect(pageCard()?.querySelector('.approval__actions')).toBeNull()
     }
   })
 

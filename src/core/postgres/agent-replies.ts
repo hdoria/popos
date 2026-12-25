@@ -29,6 +29,11 @@
 // transaction, which checks again that the person still holds it; whoever asked decides it later. Nothing an answer
 // says runs anything, and no answer runs a tool.
 //
+// A wiki page (wiki-proposals.ts): a call carries create_wiki_page for whoever calls an agent that reads the wiki, and
+// edit_wiki_page once it read a page. They are the only ones that follow a lookup, and only while it read nothing but the
+// wiki: what it finds in a document, a thread, a note or a service never leads to a write. A page read and edited before
+// the proposal goes out starts the answer over, as below.
+//
 // Connected services (connector-use.ts, docs/adr/0011): an agent that was given one reads it between rounds, outside
 // any transaction, and asks for anything else as a proposal. An answer has one source: once a service was sent
 // something, it reads that service and nothing else. What it knows in private goes only in rounds before a service first
@@ -92,7 +97,7 @@ import { type Proposal, answerWithNote, proposalNote, proposalOf, TOOL_LIMITS, t
 import { L } from '../../shared/lang'
 import type { Artifact, Memory, Message } from '../../shared/types'
 import { routineRefusal, routineRefusalNote } from '../../shared/routine-refusals'
-import type { RoutineRefusal } from '../../shared/routine-refusals'
+import { wikiRefusal, wikiRefusalNote } from '../../shared/wiki-refusals'
 import { filesRefusal } from '../../shared/ai-providers'
 import { adminError, isAdmin } from '../policy-people'
 import { mimeOfPicture } from './attachments'
@@ -130,9 +135,10 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { askedIn, asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { readStep, ReplySteps, serviceStep } from './reply-steps'
-import { insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
+import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
+import { placedInWiki } from './wiki-proposals'
 
 // The round after an answer reached one of its limits (AgentReplies.closing).
 const LAST_ROUND = '\nYou can look nothing more up for this answer. Answer now with what you already found, and say what you could not check.'
@@ -195,9 +201,9 @@ interface Reading {
   next?: Round
   // It asked only for what goes alone or makes no sense, and was told so, once.
   turned?: true
-  // One of them was a routine, or it came with a lookup: unless it asks, or proposes more than a memory, after, the
-  // person hears of it.
-  refused?: RoutineRefusal
+  // One of them was a routine or a wiki page, or it came with a lookup: unless it asks, or proposes more than a memory,
+  // after, the person reads this note of it.
+  refused?: string
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
@@ -859,17 +865,18 @@ export class AgentReplies implements ChatAgents {
         state.exchanges.push(exchange)
         state.looked.push(...looked)
       }
-      // External text cannot start a write here or pose a question. The final
-      // round only answers, with no additional tool offered.
+      // External text cannot start a write here or pose a question, but for what
+      // the team's own wiki says and a change to it. The final round only
+      // answers, with no additional tool offered.
       const untouched = !state.looked.length
+      state.last = this.closing(state)
       const dm = a.conversation.kind === 'dm'
-      const holds = alone || !untouched ? [] : await offeredTools(c, a.person.id, dm)
+      const writing = state.file !== undefined
+      const holds = alone ? [] : heldAfter(await offeredTools(c, a), { ...state, last: state.last || writing })
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
       const asks = dm && !alone && untouched
       const personal = state.uses.length ? undefined : withheld.background
-      state.last = this.closing(state)
-      const writing = state.file !== undefined
       const services = offerServices(alone || writing || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, personal: personal !== undefined })
       const reads = !state.last && !writing && readFrom(state.uses) === undefined ? knowledge.offered : []
       // Its own answer in another shape, for the same readers: nothing to approve, and no matter what it read.
@@ -887,7 +894,7 @@ export class AgentReplies implements ChatAgents {
       // and nobody waits for a routine's.
       const draft = untouched && state.refused === undefined && row.picked === null && a.routine === undefined ? this.draft(row, call, state) : undefined
       const response = this.ask(service, { instructions: request.instructions + instructions, input, tools, effort: state.effort, ...(state.exchanges.length ? { reads: [...state.exchanges] } : {}), ...(a.routine ? {} : { asker: a.person.name }), still: async () => await this.still(row, call, state), ...(draft === undefined ? {} : { wrote: draft.wrote }) }, call, state)
-      return { response, draft, tools, offered, asks, dm, reads, services: services.tools, connected: services.names, files }
+      return { response, draft, tools, offered, asks, dm, wiki: a.agent.wiki === 'read', reads, services: services.tools, connected: services.names, files }
     })
   }
 
@@ -1254,7 +1261,10 @@ export class AgentReplies implements ChatAgents {
       // Measure whether the proposed call passed validation. Executing an
       // approved action later is a separate event, outside the service round.
       const calls = outcome.ok ? outcome.calls : undefined
-      const proposal = calls ? proposalOf(calls, dispatched.offered) : undefined
+      const called = calls ? proposalOf(calls, dispatched.offered) : undefined
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each round starts from the one before it
+      const placed = called?.tool === 'create_wiki_page' || called?.tool === 'edit_wiki_page' ? await transaction(this.pool, async (c) => await placedInWiki(c, called, state.results)) : called
+      const proposal = typeof placed === 'string' ? undefined : placed
       const question = dispatched.asks && calls ? questionOf(calls, this.questionLimits) : undefined
       const file = calls && dispatched.files ? fileCall(calls) : undefined
       const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
@@ -1291,9 +1301,9 @@ export class AgentReplies implements ChatAgents {
         return
       }
       if (!outcome.ok) {
-        // Turned back over a routine, it may have nothing more to say.
+        // Turned back over a routine or a wiki page, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !state.file && outcome.reason === 'empty' ? this.refuseRoutine(row, state, state.refused) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused !== undefined && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, state.refused) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1303,15 +1313,19 @@ export class AgentReplies implements ChatAgents {
       if (row.parent_reply_id && outcome.calls?.length) return this.fail(row, 'incomplete')
       // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
       const leadFound = row.picked !== null && state.looked.length > 0
-      // A memory goes along with what it says, which may call the routine done.
+      // A memory goes along with what it says, which may call the routine or the page done.
       const instead = question !== undefined || (proposal !== undefined && proposal.tool !== 'remember')
-      state.refused = instead || leadFound ? undefined : routineRefusal(calls ?? [], dispatched) ?? state.refused
-      const missed = state.refused ? routineRefusalNote(state.refused) : ''
+      const noPage = typeof placed === 'string' ? placed : wikiRefusal(calls ?? [], dispatched)
+      const noRoutine = routineRefusal(calls ?? [], dispatched)
+      const refused = [...(noPage ? [wikiRefusalNote(noPage)] : []), ...(noRoutine ? [routineRefusalNote(noRoutine)] : [])].join('\n\n')
+      const kept = refused === '' ? state.refused : refused
+      state.refused = instead || leadFound ? undefined : kept
+      const missed = state.refused ?? ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
-      if (state.refused && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
+      if (state.refused !== undefined && !goesOn && !(round && (madeIn(round).length > 0 || !(state.turned || state.last)))) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.refuseRoutine(row, state, state.refused, outcome)
+        await this.refuseProposal(row, state, state.refused, outcome)
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1340,7 +1354,13 @@ export class AgentReplies implements ChatAgents {
       const { recalled } = state
       if (proposal) {
         const note = proposalNote(proposal, dispatched.dm)
-        return this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal, recalled })
+        // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
+        await this.answer(row, proposal.tool === 'remember' ? answerWithNote(outcome.text, missed === '' ? note : `${missed}\n\n${note}`, this.limits.answer) : note, 'done', undefined, Date.now(), { proposal, reads: state.results, recalled, state })
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+        if (state.edited === true && (await this.startOver(row, state))) {
+          continue
+        }
+        return
       }
       if (question) return this.answer(row, questionMessage(question, outcome.text, this.limits.answer), 'done', undefined, Date.now(), { question, recalled })
       // The silence of one nobody mentioned, only the first time: whoever asks for it again wants an answer.
@@ -1396,15 +1416,14 @@ export class AgentReplies implements ChatAgents {
     }
   }
 
-  // A routine that wasn't taken: the person hears that nothing was created, and why, whatever the model says of it. Its
-  // words stand only next to that, and only with something it looked up.
-  private async refuseRoutine(row: ReplyRow, state: Reading, why: RoutineRefusal, said?: { cut: boolean; text: string }): Promise<void> {
+  // A routine or a wiki page that wasn't taken: the person hears that nothing was made, and why, whatever the model says
+  // of it. Its words stand only next to that, and only with something it looked up.
+  private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     if (row.picked) {
       // Nobody called a channel's lead: no notice goes there.
       await this.fail(row, 'incomplete')
       return
     }
-    const note = routineRefusalNote(why)
     const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''
     const room = this.limits.answer - note.length - 2
     const text = found.length > room ? `${found.slice(0, room - 1).trimEnd()}…` : found
@@ -1459,7 +1478,7 @@ export class AgentReplies implements ChatAgents {
           // Left out of the allowed destinations meanwhile: approving it says so, and sends nothing.
           return may === 'yes' || may === 'blocked'
         }
-        return !proposal || (await offeredTools(c, row.requested_by, a.conversation.kind === 'dm')).includes(proposal.tool)
+        return !proposal || (await offeredTools(c, a)).includes(proposal.tool)
       },
       written: async (c, message) => {
         await c.query('UPDATE agent_replies SET status = $2, reason = $3, answer_id = $4, finished_at = $5, truncated = $6 WHERE id = $1', [row.id, status, reason ?? null, message.id, now, !!carries.truncated])

@@ -333,6 +333,32 @@
   top: 8px;
   right: 8px;
 }
+/* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
+.approval__passage {
+  margin: 0 0 10px;
+  padding-left: 12px;
+  border-left: 3px solid color-mix(in srgb, var(--danger) 50%, transparent);
+}
+.approval__passage--after {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+.approval__passage-label {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text-2);
+}
+.approval__passage .approval__why {
+  margin-bottom: 0;
+}
+/* Two of them in one card: together no taller than the one text of any other. */
+.approval__passage .approval__notes {
+  max-height: 132px;
+}
+.approval__passage--after .approval__notes {
+  color: var(--text);
+}
 /* A proposal's words, to be changed before it is approved (components/ProposalEditor.tsx). */
 .proposal-editor__fields {
   display: flex;
