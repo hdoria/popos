@@ -1008,6 +1008,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         // Joined to a script without spaces.
         "\u305D\u308C\u306FTI\u306B\u3042\u308A\u307E\u3059",
         "TI\uD300\uC5D0",
+        "\u0E14\u0E39\u0E17\u0E35\u0E48TI",
         "\u8CA1\u52D9\u90E8",
       ]) {
         const out = await after(inWords(`It is in ${spelled}`));

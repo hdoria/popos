@@ -169,10 +169,13 @@ function readings(words: string): string[] {
       .trim()
   );
 }
-// The words that spaces and other signs keep apart, and scripts without capitals, such as Chinese: a name in Latin
-// letters is a word of its own there.
+// The words that spaces and other signs keep apart, and scripts without capitals, such as Chinese or Thai, with their
+// marks: a name in Latin letters is a word of its own there.
 const apart = (words: string): string =>
-  ` ${words.replaceAll(/[^\p{Lu}\p{Ll}\p{Lt}\p{M}\p{N}]+/gu, " ").trim()} `;
+  ` ${words
+    .replaceAll(/[\p{Lo}\p{Lm}]\p{M}*|[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replaceAll(/ +/gu, " ")
+    .trim()} `;
 
 // Whether words say this name, both as one of their `readings`. One of up to three letters is in many a word that isn't
 // it, so it has to be a word there, but in a script without capitals.
