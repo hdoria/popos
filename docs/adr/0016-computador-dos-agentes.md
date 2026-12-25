@@ -45,11 +45,15 @@ O servidor confere tudo na mesma transação que entrega cada passo, e a cada 5 
 
 O agente escreve um script, que roda sem ninguém aprovar. Pedir aprovação para cada script faria a pessoa aprovar sem ler, e numa caixa sem rede o script não alcança nada.
 
-**Uma fonte por resposta**, como nos [serviços conectados](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). A resposta que leu um serviço não roda código, e a que rodou não lê um serviço. Assim um texto lido de fora não escolhe o que roda, e o conteúdo de um arquivo não vai parar num serviço. Depois de um script, o agente também não propõe canal, tarefa nem rotina.
+**Uma fonte por resposta**, como nos [serviços conectados](0011-conectores-remotos.md#texto-do-serviço-e-vazamento). A resposta que leu um serviço não roda código, e a que rodou não lê um serviço. Assim um texto lido de fora não escolhe o que roda, e o conteúdo de um arquivo não vai parar num serviço. Depois de um script, o agente também não propõe canal, tarefa, rotina nem página do wiki. Ele ainda pode pedir uma mudança num serviço, e o cartão avisa quem aprova que a resposta rodou código antes.
 
 **Os arquivos só vão se quem escreveu marcar a opção naquela mensagem.** Com computador, ela vale para qualquer tipo de arquivo. O servidor os lê de novo do banco quando o computador abre, com as mesmas conferências.
 
 O computador abre no primeiro script e termina com a resposta. Rotina, nova tentativa e resposta que ninguém pediu não rodam código.
+
+**Cada pessoa tem um computador aberto por vez.** Sem isso, duas respostas da mesma pessoa ocupariam as duas caixas da instalação padrão. Deixar sempre uma caixa livre para os outros daria no mesmo com duas caixas e, com mais, ainda deixaria uma pessoa ficar com quase todas.
+
+O servidor não grava o script nem o que ele imprimiu. O que o agente copiar dali para a resposta, ou para os argumentos de um pedido a um serviço, fica guardado com eles.
 
 ## Dentro da caixa
 
