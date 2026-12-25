@@ -538,7 +538,9 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
         expect(rows).toStrictEqual([
           { code_hash: "", stays: String(AGAIN), waiting: 0 },
         ]);
-        // The page opened again starts at the address, as it always did.
+        // The page opened again starts at the address, as it always did, even with
+        // an invite left for it.
+        await besides(email);
         await expect(signIn.flow(flow)).resolves.toBeUndefined();
         await expect(signIn.invite(flow)).resolves.toStrictEqual({ info: {} });
         // Asking for another code ends it.
