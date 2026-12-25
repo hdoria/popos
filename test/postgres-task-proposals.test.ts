@@ -788,7 +788,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
       }
       const past: unknown = expect.stringMatching(
-        /^Nada foi criado: esse horário já passou\./u
+        /^Nenhuma rotina foi criada: esse horário já passou\./u
       );
       expect(told).toStrictEqual([
         past,

@@ -24,6 +24,7 @@ import { PostgresRoutines } from "../src/core/postgres/routines";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import type { AgentReplyView } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
+import type { ToolCall } from "../src/shared/tool-approvals";
 import {
   cleanProof,
   defaultRevocations,
@@ -140,6 +141,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         }
         return at;
       });
+    // An answer that only calls tools, with ids no other round of the test has.
+    const calling = (...asked: ToolCall[]): ReplyOutcome => ({
+      calls: asked,
+      continuation: {
+        callIds: asked.map((_, at) => `call_${calls.length}_${at}`),
+        items: [],
+      },
+      cut: false,
+      ok: true,
+      text: "",
+    });
     const settle = async (): Promise<void> => {
       await site.replies.idle();
       await site.chat.idle();
@@ -464,6 +476,58 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(view(member, dm)).resolves.toMatchObject({
         status: "done",
         truncated: true,
+      });
+    }, 60_000);
+
+    it("still sends the file it was asked for, or the memory it proposes, with the routine that wasn't made", async () => {
+      await start();
+      const dm = await dmWith("draft-file");
+      const note = L("shared.toolApprovals.routineTogether");
+      const routine = { arguments: "{}", name: "create_routine" };
+      const file = {
+        arguments: JSON.stringify({
+          format: "docx",
+          message: "Here are the prices, and you get them every day",
+          name: "Prices",
+        }),
+        name: "make_file",
+      };
+      const memory = {
+        arguments: JSON.stringify({ text: "Prices go in Word" }),
+        name: "remember",
+      };
+      await send(dm, "Make me a file with the prices, every day");
+      const first = await call();
+      first.answer(calling(file, routine));
+      const second = await call(2);
+      second.answer(calling(file));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      await send(dm, "Keep that in mind, and send it every day");
+      const fourth = await call(4);
+      fourth.answer(calling(memory, routine));
+      const fifth = await call(5);
+      fifth.answer({
+        calls: [memory],
+        cut: false,
+        ok: true,
+        text: "Done, every day at nine",
+      });
+      await settle();
+      await expect(said(dm)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${note}`,
+        `Done, every day at nine\n\n${note}\n\n${L("shared.toolApprovals.memoryProposed")}`,
+      ]);
+      const made = sent.flatMap(({ event }) =>
+        event.type === "message" && event.message.author.kind === "agent"
+          ? (event.message.attachments ?? []).map(({ name }) => name)
+          : []
+      );
+      expect(new Set(made)).toStrictEqual(new Set(["Prices.docx"]));
+      await expect(view(member, dm)).resolves.toMatchObject({
+        proposal: { state: "pending", tool: "remember" },
+        status: "done",
       });
     }, 60_000);
 

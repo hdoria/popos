@@ -557,7 +557,7 @@ describe("the routine an agent proposes", () => {
     );
     expect(new Set(notes).size).toBe(4);
     for (const note of notes) {
-      expect(note).toMatch(/^Nada foi criado: /u);
+      expect(note).toMatch(/^Nenhuma rotina foi criada: /u);
     }
     expect(notes[1]).toContain("11:05");
     expect(notes[1]).toContain(
