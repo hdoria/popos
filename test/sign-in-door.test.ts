@@ -248,6 +248,28 @@ test("shows the app the other invite and waits for another yes", async () => {
   expect(taken.text).toContain(AS_ADMIN);
 });
 
+test("leaves the invite of a link on screen when the answer to an earlier yes comes late", async () => {
+  const { door } = await atName();
+  const answers: ((late: { changed: Offer }) => void)[] = [];
+  join.mockReturnValue(
+    new Promise((resolve) => {
+      answers.push(resolve);
+    })
+  );
+  const yes = door.act({ do: "join", person: "Caio Reis" });
+  await vi.waitFor(() => {
+    expect(join).toHaveBeenCalledOnce();
+  });
+  vi.spyOn(ServerDoor.prototype, "invite").mockResolvedValueOnce({ by: "Lia" });
+  await door.openInvite("https://other.example.com", "c".repeat(32));
+  const opened = door.view();
+  expect(opened.text).toContain("Lia");
+
+  answers[0]?.({ changed: ANAS });
+  await yes;
+  expect(door.view()).toStrictEqual(opened);
+});
+
 test("opens for the app with the key it is given", async () => {
   const { door, kept } = await atName();
   join.mockResolvedValue({
