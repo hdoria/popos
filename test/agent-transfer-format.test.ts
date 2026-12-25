@@ -1242,6 +1242,8 @@ describe("what to look at before sharing", () => {
 
   it.each([
     ["- name: DB_PASS\n  value: tucano@example.com", "DB_PASS: ••••"],
+    ["name: DB_PASS\nvalue: |\n  11912345678", "DB_PASS: ••••"],
+    ["name: DB_PASS\nvalue: 11912345678", "DB_PASS: ••••"],
     [
       '{\n  "name": "DB_PASS",\n  "value": "ab tucano@example.com"\n}',
       '"DB_PASS": ••••',

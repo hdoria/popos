@@ -115,7 +115,7 @@ const BLOCK =
 // The value of what the line above names: "- name: DB_PASS", "value: tucano".
 const NAMING =
   /^\s*(?:-\s+)?["']?name["']?\s*:\s*["']?(?<name>[\w.-]{1,60})(?![\w.-])["']?\s*(?:,\s*)?$/iu;
-const VALUING = /^(?<start>\s+["']?)value(?=["']?\s*:)/iu;
+const VALUING = /^(?<start>\s*["']?)value(?=["']?\s*:)/iu;
 const KEYED =
   /^[\s>]{0,12}(?:-\s+)?(?<quote>["'])(?<name>[^"']{1,60})\k<quote>\s*:$/u;
 // The name of more than one password, with nothing else beside it: each item of the
@@ -323,8 +323,8 @@ const closed = (line: string, isAnnounced: boolean): string => {
 
 // "value: tucano" as "DB_PASS: tucano", when that is what the line above names it.
 const valued = (line: string, above: string): string => {
-  const { start = "" } = VALUING.exec(line)?.groups ?? {};
-  const { name = "" } = (start ? NAMING.exec(above) : null)?.groups ?? {};
+  const { name = "" } =
+    (VALUING.test(line) ? NAMING.exec(above) : null)?.groups ?? {};
   return LABELED.test(name) ? line.replace(VALUING, `$<start>${name}`) : line;
 };
 
