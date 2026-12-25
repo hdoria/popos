@@ -389,6 +389,8 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
     await lost(owner).getByRole("button", { name: "Recarregar" }).click();
+    // The page before is there until the server answers, the title too.
+    await dialog.waitFor({ state: "detached" });
     await title(owner, AI).waitFor();
     errors.length = 0;
     await owner.getByRole("radio", { name: "Só eu" }).check();
