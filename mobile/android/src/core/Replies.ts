@@ -73,13 +73,14 @@ export class ReplyBook {
   private readonly lists = new Map<string, readonly AgentReply[]>()
   private clock = 0
   private opened = 0
-  private readonly news = new Map<string, number>()
+  /** When what's here of each conversation was said or asked for. */
+  private readonly told = new Map<string, number>()
 
   /** A new snapshot: what was here is from before it. */
   open(access: ReplyAccess): void {
     this.access = access
     this.lists.clear()
-    this.news.clear()
+    this.told.clear()
     this.opened = ++this.clock
   }
 
@@ -96,23 +97,24 @@ export class ReplyBook {
   }
 
   heard(conversationId: string, list: readonly AgentReply[]): void {
-    this.news.set(conversationId, ++this.clock)
+    this.told.set(conversationId, ++this.clock)
     this.lists.set(conversationId, list)
   }
 
   forget(conversationId: string): void {
-    this.news.set(conversationId, ++this.clock)
+    this.told.set(conversationId, ++this.clock)
     this.lists.delete(conversationId)
   }
 
   /** Taken when a read goes out; `read` gives it back with the answer. */
   reading(): number {
-    return this.clock
+    return ++this.clock
   }
 
-  /** A read's answer, dropped (false) when news of the conversation came after the read went out. */
+  /** A read's answer, dropped (false) when news of the conversation, or a later read's answer, came first. */
   read(conversationId: string, since: number, list: readonly AgentReply[]): boolean {
-    if (since < Math.max(this.opened, this.news.get(conversationId) ?? 0)) return false
+    if (since < Math.max(this.opened, this.told.get(conversationId) ?? 0)) return false
+    this.told.set(conversationId, since)
     this.lists.set(conversationId, list)
     return true
   }

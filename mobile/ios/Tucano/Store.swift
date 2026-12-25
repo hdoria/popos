@@ -343,8 +343,8 @@ final class Store {
         case .conversation(let c):
             let before = conversation(c.id)
             upsert(&conversations, c)
-            // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
-            if before?.unread == c.unread, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+            // This comes with every message and every read: only a change in who answers is worth another read.
+            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
         case .conversationRemoved(let id):
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
@@ -600,7 +600,7 @@ final class Store {
 
     private func loadReplies(_ conversationId: String) async {
         guard phase == .live, replyBook.access.available else { return }
-        let since = replyBook.reading
+        let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
         replyBook.read(conversationId, since: since, list)

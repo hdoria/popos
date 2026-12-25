@@ -96,20 +96,45 @@ struct RepliesTests {
     @Test("a read that started before the news is older than it")
     func staleReads() throws {
         var b = book()
-        let early = b.reading
+        let early = b.reading()
         b.heard("c", [try reply("r1", "done")])
         b.read("c", since: early, [try reply("r1", "running")])
         #expect(b.going("c", thread: nil).isEmpty)
-        b.read("c", since: b.reading, [try reply("r2", "running")])
+        let next = b.reading()
+        b.read("c", since: next, [try reply("r2", "running")])
         #expect(b.going("c", thread: nil).map(\.id) == ["r2"])
-        let late = b.reading
+        let late = b.reading()
         b.forget("c")
         b.read("c", since: late, [try reply("r3", "running")])
         #expect(b.going("c", thread: nil).isEmpty)
-        let old = b.reading
+        let old = b.reading()
         b.open(ReplyAccess(available: true, paused: false))
         b.read("c", since: old, [try reply("r4", "running")])
         #expect(b.going("c", thread: nil).isEmpty)
+    }
+
+    @Test("of two reads on their way, the one that went out last stands")
+    func overlappingReads() throws {
+        var b = book()
+        let first = b.reading()
+        let second = b.reading()
+        b.read("c", since: second, [try reply("r2", "running")])
+        b.read("c", since: first, [try reply("r1", "running")])
+        #expect(b.going("c", thread: nil).map(\.id) == ["r2"])
+    }
+
+    @Test("who is in a conversation or answers there changed: its replies are read again; only what is unread did: they are not")
+    func rereads() throws {
+        func chat(members: String = #"["a","b"]"#, answers: String = #""lead""#, lead: String = #""a""#, more: String = #""unread":1"#) throws -> Conversation {
+            try JSONDecoder().decode(Conversation.self, from: Data(#"{"id":"c","kind":"channel","name":"team","members":\#(members),"answers":\#(answers),"lead":\#(lead),\#(more)}"#.utf8))
+        }
+        let before = try chat()
+        #expect(before.answersLike(try chat(more: #""unread":4,"topic":"Launch","summary":"So far""#)))
+        #expect(!before.answersLike(try chat(members: #"["a"]"#)))
+        #expect(!before.answersLike(try chat(answers: #""auto""#)))
+        #expect(!before.answersLike(try chat(answers: "null", lead: "null")))
+        #expect(!before.answersLike(try chat(lead: #""b""#)))
+        #expect(!before.answersLike(try chat(more: #""unread":1,"archived":true"#)))
     }
 
     @Test("the opening says whether agents answer here and whether they are paused")

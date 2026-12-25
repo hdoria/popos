@@ -597,8 +597,8 @@ export class Store {
       case 'conversation': {
         const before = this.conversation(e.conversation.id)
         this.conversations = upsert(this.conversations, e.conversation, (x) => x.id)
-        // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
-        if (before?.unread === e.conversation.unread && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
+        // This comes with every message and every read: only a change in who answers is worth another read.
+        if (before?.answersLike(e.conversation) !== true && this._onScreen.includes(e.conversation.id)) void this.loadReplies(e.conversation.id)
         break
       }
       case 'conversationRemoved':

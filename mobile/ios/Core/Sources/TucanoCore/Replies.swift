@@ -66,36 +66,40 @@ public struct ReplyBook: Sendable {
     private var lists: [String: [AgentReply]] = [:]
     private var clock = 0
     private var opened = 0
-    private var news: [String: Int] = [:]
+    private var told: [String: Int] = [:] // when what's here of each conversation was said or asked for
     public init() {}
 
     /// A new snapshot: what was here is from before it.
     public mutating func open(_ access: ReplyAccess) {
         self.access = access
         lists = [:]
-        news = [:]
+        told = [:]
         clock += 1
         opened = clock
     }
 
     public mutating func heard(_ conversationId: String, _ list: [AgentReply]) {
         clock += 1
-        news[conversationId] = clock
+        told[conversationId] = clock
         lists[conversationId] = list
     }
 
     public mutating func forget(_ conversationId: String) {
         clock += 1
-        news[conversationId] = clock
+        told[conversationId] = clock
         lists[conversationId] = nil
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
-    public var reading: Int { clock }
+    public mutating func reading() -> Int {
+        clock += 1
+        return clock
+    }
 
-    /// A read's answer, dropped when news of the conversation came after the read went out.
+    /// A read's answer, dropped when news of the conversation, or a later read's answer, came first.
     public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
-        guard since >= max(opened, news[conversationId] ?? 0) else { return }
+        guard since >= max(opened, told[conversationId] ?? 0) else { return }
+        told[conversationId] = since
         lists[conversationId] = list
     }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { type JSON, Snapshot, decodeWith } from '../Models'
+import { Conversation, type JSON, Snapshot, decodeWith } from '../Models'
 import { AgentReply, ReplyBook } from '../Replies'
 import { Incoming } from '../Wire'
 
@@ -99,6 +99,24 @@ describe('RepliesTests', () => {
     const old = b.reading()
     b.open({ available: true, paused: false })
     expect(b.read('c', old, [reply('r4', 'running')])).toBe(false)
+  })
+
+  test('of two reads on their way, the one that went out last stands', () => {
+    const b = book()
+    const [first, second] = [b.reading(), b.reading()]
+    expect(b.read('c', second, [reply('r2', 'running')])).toBe(true)
+    expect(b.read('c', first, [reply('r1', 'running')])).toBe(false)
+    expect(ids(b.going('c', null))).toEqual(['r2'])
+  })
+
+  test('who is in a conversation or answers there changed: its replies are read again; only what is unread did: they are not', () => {
+    const chat = (more: Record<string, JSON> = {}) => Conversation.decode({ id: 'c', kind: 'channel', name: 'team', members: ['a', 'b'], answers: 'lead', lead: 'a', unread: 1, ...more })
+    const before = chat()
+    expect(before.answersLike(chat({ unread: 4, topic: 'Launch', summary: 'So far' }))).toBe(true)
+    const changes: Record<string, JSON>[] = [{ members: ['a'] }, { answers: 'auto' }, { answers: null, lead: null }, { lead: 'b' }, { archived: true }]
+    for (const change of changes) {
+      expect(before.answersLike(chat(change))).toBe(false)
+    }
   })
 
   test('the opening says whether agents answer here and whether they are paused', () => {

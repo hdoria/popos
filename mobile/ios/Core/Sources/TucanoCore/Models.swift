@@ -122,8 +122,11 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var summary: String? // what it covered before its recent messages
     public var owner: String? // a DM's person: only they read it
     public var createdBy: String? // a channel's maker
+    public var answers: String? // who answers a message that names no agent: lead | auto
+    public var lead: String?
+    public var archived: Bool
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -135,9 +138,17 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         summary = c.maybe(.summary)
         owner = c.maybe(.owner)
         createdBy = c.maybe(.createdBy)
+        answers = c.maybe(.answers)
+        lead = c.maybe(.lead)
+        archived = c.value(.archived, false)
     }
 
     public var isChannel: Bool { kind == "channel" }
+
+    /// The same agents may answer here: a reply that could be asked again still can.
+    public func answersLike(_ other: Conversation) -> Bool {
+        members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
 }
 
 /// Who wrote a message. `.person` is someone of the Tucano (src/shared/types.ts Author); `.me` is how

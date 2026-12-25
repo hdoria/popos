@@ -429,6 +429,10 @@ export class Conversation {
   readonly owner: string | null
   /** A channel's maker. */
   readonly createdBy: string | null
+  /** Who answers a message that names no agent (lead | auto), and which one leads. */
+  readonly answers: string | null
+  readonly lead: string | null
+  readonly archived: boolean
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -440,10 +444,18 @@ export class Conversation {
     this.summary = f.summary ?? null
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
+    this.answers = f.answers ?? null
+    this.lead = f.lead ?? null
+    this.archived = f.archived ?? false
   }
 
   get isChannel(): boolean {
     return this.kind === 'channel'
+  }
+
+  /** The same agents may answer here: a reply that could be asked again still can. */
+  answersLike(other: Conversation): boolean {
+    return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -466,6 +478,9 @@ export class Conversation {
       summary: c.str('summary'),
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
+      answers: c.str('answers'),
+      lead: c.str('lead'),
+      archived: c.bool('archived', false),
     })
   }
 
