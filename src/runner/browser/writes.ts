@@ -1,5 +1,6 @@
 // What a page may send while the agent drives, told by the request itself: a
 // page can call its button anything (docs/adr/0017).
+import { CUT } from "./typed-secrets.ts";
 import { list, record, text } from "./values.ts";
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -7,9 +8,6 @@ const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 const REPORTS = new Set(["CSPViolationReport", "Ping"]);
 
 const MOST_FIELDS = 20;
-// Shorter once what a person typed is hidden in it.
-const MOST_NAME = 1000;
-const MOST_URL = 4000;
 
 export const isRead = (method: string): boolean => READS.has(method);
 
@@ -97,9 +95,9 @@ export function describeWrite(request: Record<string, unknown>): Write {
     fields: [...new Set(names)]
       .filter((name) => name !== "")
       .slice(0, MOST_FIELDS)
-      .map((name) => name.slice(0, MOST_NAME)),
-    method: text(request.method).slice(0, MOST_NAME),
-    url: `${url.origin}${url.pathname}`.slice(0, MOST_URL),
+      .map((name) => name.slice(0, CUT.words)),
+    method: text(request.method).slice(0, CUT.words),
+    url: `${url.origin}${url.pathname}`.slice(0, CUT.url),
   };
 }
 

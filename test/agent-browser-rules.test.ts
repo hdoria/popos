@@ -179,11 +179,52 @@ describe("what a person typed into a password field", () => {
     { password: "Coração 9", shown: "cora%C3%A7%C3%A3o%209" },
     { password: "100%25 sure", shown: "100%2525%20sure" },
     { password: "a😀bc", shown: "A%F0%9F%98%80BC" },
+    { password: "Coração 9", shown: "coracao 9" },
+    { password: "Straße", shown: "STRASSE" },
+    { password: "a b+cdef", shown: "a+b+cdef" },
+    { password: "a b+cdef", shown: "a b cdef" },
+    { password: "%cafe1234", shown: "%25cafe1234" },
+    { password: "abc 50%", shown: "abc%2050%25" },
   ])("hides $password shown as $shown", ({ password, shown }) => {
     const secrets = new TypedSecrets();
     secrets.typed(password);
     secrets.done();
     expect(secrets.mask(`é ${shown}é`)).toBe("é ••••é");
+  });
+
+  it.each([
+    { hidden: "50••••", password: "%cafe1234", shown: "50%cafe1234" },
+    { hidden: "50%••••", password: "cafe1234", shown: "50%cafe1234" },
+    { hidden: "••••de", password: "abc50%", shown: "abc50%de" },
+    { hidden: "••••de", password: "abc50%", shown: "abc50%25de" },
+    { hidden: "••••de", password: "ab 50%", shown: "ab%2050%25de" },
+  ])("tells $password from what is around it", ({ hidden, ...rest }) => {
+    const secrets = new TypedSecrets();
+    secrets.typed(rest.password);
+    secrets.done();
+    expect(secrets.mask(rest.shown)).toBe(hidden);
+  });
+
+  it.each(["%20%20", "\u0301\u0301\u0301\u0301", "+ + +"])(
+    "leaves the spaces of a page after someone typed %j",
+    (password) => {
+      const secrets = new TypedSecrets();
+      secrets.typed(password);
+      secrets.done();
+      expect(secrets.mask("a  b c")).toBe("a  b c");
+    }
+  );
+
+  it("is hidden where the words were cut in the middle of it", () => {
+    const secrets = new TypedSecrets();
+    secrets.typed("Zé9 secret");
+    secrets.done();
+    expect(secrets.mask("is Z%C3%A9", true)).toBe("is ••••");
+    expect(secrets.mask("is Zé9 secret, ze9 se", true)).toBe("is ••••, ••••");
+    expect(secrets.mask("Zé9 secret".repeat(200).slice(0, 995), true)).toBe(
+      "••••"
+    );
+    expect(secrets.mask("is Zé9 se")).toBe("is Zé9 se");
   });
 
   it("hides words of any size, whatever they are, and at once", () => {

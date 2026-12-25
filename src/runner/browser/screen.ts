@@ -38,6 +38,8 @@ export class Screen {
   #captured = 0;
   #capturing = false;
   #changed = false;
+  // How many times it was hidden: a capture begun before is of what was there.
+  #era = 0;
   #hidden = false;
   #newest?: Picture;
   #seq = 0;
@@ -54,7 +56,8 @@ export class Screen {
     const before = this.#tab;
     this.#tab = tab;
     if (before && before !== tab) {
-      await quietly(before.call("Page.stopScreencast"));
+      // One that is busy with itself doesn't keep the next one waiting.
+      void quietly(before.call("Page.stopScreencast"));
     }
     await quietly(
       tab.call("Page.startScreencast", {
@@ -68,13 +71,16 @@ export class Screen {
   // What was on the screen is forgotten, and nothing is shown until told.
   hide(): void {
     this.#hidden = true;
+    this.#era += 1;
     this.#newest = undefined;
     this.#told = "";
   }
 
   show(): void {
     this.#hidden = false;
+    this.#captured = Date.now();
     this.#changed = true;
+    this.#wake();
   }
 
   heard(said: Record<string, unknown>, session: string): void {
@@ -143,6 +149,11 @@ export class Screen {
     }
     this.#seq += 1;
     this.#newest = { jpeg: Buffer.from(data, "base64"), seq: this.#seq };
+    this.#wake();
+  }
+
+  // Whoever waits looks again.
+  #wake(): void {
     const waiting = this.#waiting;
     this.#waiting = new Set();
     for (const wake of waiting) {
@@ -173,13 +184,14 @@ export class Screen {
     this.#capturing = true;
     this.#changed = false;
     const began = Date.now();
+    const era = this.#era;
     try {
       const { data } = await tab.call(
         "Page.captureScreenshot",
         { format: "jpeg", quality: QUALITY },
         CAPTURE_MS
       );
-      if (tab === this.#tab) {
+      if (tab === this.#tab && era === this.#era) {
         this.#captured = began;
         this.#take(text(data));
       }

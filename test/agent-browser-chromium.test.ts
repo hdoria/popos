@@ -38,7 +38,7 @@ const codeOf = async (work: Promise<unknown>): Promise<string> => {
   }
 };
 
-describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
+describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
   let site: Site;
   let opened: Opened;
   let reader: BrowserOfTheTest;
@@ -412,6 +412,18 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     }
   });
 
+  it("hides it where the page's words were cut in the middle", async () => {
+    await open("/login-plain");
+    await take();
+    await write("hunter2xyz");
+    await handBack();
+    const page = await open("/welcome-cut?password=hunter2xyz");
+    expect(page.title).toBe("-••••");
+    expect(page.elements).toMatchObject([{ label: "-••••" }]);
+    expect(page.text).toMatch(/^-••••/u);
+    expect(JSON.stringify(page)).not.toContain("hun");
+  });
+
   it("never goes back to the page a person was on", async () => {
     await open("/draft");
     await take();
@@ -454,6 +466,40 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
     const back = await handBack();
     expect(back.url).toBe(site.url("/loop"));
   }, 120_000);
+
+  it("goes on after a page in another tab is busy with itself", async () => {
+    await clickIt(await open("/loop-aside")).catch(() => {});
+    await wait(1000);
+    const home = await open("/");
+    expect(home.title).toBe("Home");
+
+    await open("/loop-aside");
+    await take();
+    await press("tab", "enter");
+    await wait(1500);
+    await expect(handBack()).resolves.toBeDefined();
+    const again = await open("/");
+    expect(again.title).toBe("Home");
+  }, 120_000);
+
+  it("reads a page of any size without stopping for it", async () => {
+    const page = await open("/long");
+    expect(page.title).toBe("Long");
+    expect(page.text).toMatch(/^word word /u);
+    expect(page.text).toHaveLength(8000);
+  });
+
+  it("shows nothing of the person's from when they give it back", async () => {
+    await open("/login");
+    await take();
+    const seen = await opened.browser.picture(0, 5000);
+    expect(seen).toBeDefined();
+    const looking = opened.browser.picture(seen!.seq, 5000);
+    const giving = handBack();
+    await expect(opened.browser.picture(0, 0)).resolves.toBeUndefined();
+    await giving;
+    await looking;
+  });
 
   it("gives up on a site that doesn't answer, and stays open", async () => {
     await expect(open("/never")).rejects.toMatchObject({ code: "failed" });
@@ -612,77 +658,81 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", () => {
   });
 });
 
-describe.skipIf(NO_CHROMIUM)("a session of the agents' browser", () => {
-  it("is still signed in when it opens again", async () => {
-    const site = await openSite();
-    const first = await openBrowser(["127.0.0.1"]);
-    const signing = await first.browser.act(0, {
-      do: "open",
-      url: site.url("/login"),
-    });
-    await first.browser.act(0, {
-      do: "type",
-      enter: true,
-      ref: signing.elements[1]!.ref,
-      text: "a password",
-    });
-    await first.browser.close();
-    const second = await openBrowser(["127.0.0.1"], first.profile);
-    const view = await second.browser.act(0, {
-      do: "open",
-      url: site.url("/cookie"),
-    });
-    expect(view.text).toBe("in=yes");
-    await second.close();
-    site.close();
-  }, 120_000);
-
-  it.each(["/never", "/loop"])(
-    "is a person's at once, whatever %s does",
-    async (page) => {
+describe.skipIf(NO_CHROMIUM)(
+  "a session of the agents' browser",
+  { timeout: 60_000 },
+  () => {
+    it("is still signed in when it opens again", async () => {
       const site = await openSite();
-      const { browser, close } = await openBrowser(["127.0.0.1"]);
+      const first = await openBrowser(["127.0.0.1"]);
+      const signing = await first.browser.act(0, {
+        do: "open",
+        url: site.url("/login"),
+      });
+      await first.browser.act(0, {
+        do: "type",
+        enter: true,
+        ref: signing.elements[1]!.ref,
+        text: "a password",
+      });
+      await first.browser.close();
+      const second = await openBrowser(["127.0.0.1"], first.profile);
+      const view = await second.browser.act(0, {
+        do: "open",
+        url: site.url("/cookie"),
+      });
+      expect(view.text).toBe("in=yes");
+      await second.close();
+      site.close();
+    }, 120_000);
+
+    it.each(["/never", "/loop"])(
+      "is a person's at once, whatever %s does",
+      async (page) => {
+        const site = await openSite();
+        const { browser, close } = await openBrowser(["127.0.0.1"]);
+        const view = await browser.act(0, {
+          do: "open",
+          url: site.url(page === "/loop" ? page : "/"),
+        });
+        const step: Step =
+          page === "/loop"
+            ? { do: "click", ref: view.elements[0]!.ref }
+            : { do: "open", url: site.url(page) };
+        const going = codeOf(browser.act(0, step));
+        await wait(1000);
+        const asked = Date.now();
+        await browser.take(1);
+        expect(Date.now() - asked).toBeLessThan(5000);
+        await expect(going).resolves.toBe("turn");
+        await close();
+        site.close();
+      },
+      120_000
+    );
+
+    it("shows a frame of another site, and refuses once Chrome ended", async () => {
+      const site = await openSite();
+      const { browser, close, proc } = await openBrowser([
+        "127.0.0.1",
+        "localhost",
+      ]);
       const view = await browser.act(0, {
         do: "open",
-        url: site.url(page === "/loop" ? page : "/"),
+        url: site.url("/frame"),
       });
-      const step: Step =
-        page === "/loop"
-          ? { do: "click", ref: view.elements[0]!.ref }
-          : { do: "open", url: site.url(page) };
-      const going = codeOf(browser.act(0, step));
-      await wait(1000);
-      const asked = Date.now();
-      await browser.take(1);
-      expect(Date.now() - asked).toBeLessThan(5000);
-      await expect(going).resolves.toBe("turn");
+      expect(view.url).toBe(site.url("/frame"));
+      await vi.waitFor(async () => {
+        const { text } = await browser.act(0, { do: "look" });
+        expect(text).toContain("The frame came");
+      }, SOON);
+      proc.kill("SIGKILL");
+      await browser.closed;
+      await expect(browser.act(0, { do: "look" })).rejects.toMatchObject({
+        code: "closed",
+      });
       await close();
       site.close();
-    },
-    120_000
-  );
-
-  it("shows a frame of another site, and refuses once Chrome ended", async () => {
-    const site = await openSite();
-    const { browser, close, proc } = await openBrowser([
-      "127.0.0.1",
-      "localhost",
-    ]);
-    const view = await browser.act(0, {
-      do: "open",
-      url: site.url("/frame"),
-    });
-    expect(view.url).toBe(site.url("/frame"));
-    await vi.waitFor(async () => {
-      const { text } = await browser.act(0, { do: "look" });
-      expect(text).toContain("The frame came");
-    }, SOON);
-    proc.kill("SIGKILL");
-    await browser.closed;
-    await expect(browser.act(0, { do: "look" })).rejects.toMatchObject({
-      code: "closed",
-    });
-    await close();
-    site.close();
-  }, 120_000);
-});
+    }, 120_000);
+  }
+);

@@ -16,7 +16,7 @@ import { RefusalError } from "./refusal.ts";
 import { Screen } from "./screen.ts";
 import type { Picture } from "./screen.ts";
 import { Tab } from "./tab.ts";
-import { TypedSecrets } from "./typed-secrets.ts";
+import { CUT, TypedSecrets } from "./typed-secrets.ts";
 import { list, number, record, text } from "./values.ts";
 import { WriteGate } from "./write-gate.ts";
 import type { HeldWrite } from "./write-gate.ts";
@@ -34,8 +34,6 @@ const FOCUS_MS = 1000;
 const STEP_MS = 100;
 const PAUSE_MS = 300;
 const MOST_ROLE = 30;
-// Of what a box says, what is kept until what a person typed is hidden in it.
-const MOST_HEARD = 1000;
 const MOST_SAID = 200;
 const BLANK = "about:blank";
 
@@ -303,6 +301,8 @@ export class Browser {
   // open, the page is empty.
   async handBack(turn: number): Promise<View> {
     const over = this.#change(turn, false);
+    // Whoever watches sees nothing more of what the person had.
+    this.#screen.hide();
     return await this.#next(async () => {
       try {
         await this.#settle(over, LEAVE_MS);
@@ -310,10 +310,10 @@ export class Browser {
       } catch (error) {
         // Halfway, the page a person used could be left for the agent to read.
         // Taken again meanwhile, it is still a person's.
-        if (over.aborted) {
-          this.#screen.show();
-        } else {
+        if (!over.aborted) {
           await this.close();
+        } else if (this.#person) {
+          this.#screen.show();
         }
         throw error;
       }
@@ -457,7 +457,7 @@ export class Browser {
   // Nothing is confirmed for anyone: a question is answered no.
   async #dialog(said: Record<string, unknown>, session: string): Promise<void> {
     const kind = text(said.type);
-    this.#said = text(said.message).slice(0, MOST_HEARD);
+    this.#said = text(said.message).slice(0, CUT.words);
     try {
       await this.#chrome.call(
         "Page.handleJavaScriptDialog",
@@ -534,7 +534,7 @@ export class Browser {
         throw new RefusalError("site");
       }
       // Nothing of where it was stays behind.
-      const fresh = await this.#answering(over);
+      const fresh = await this.#answering(await this.#tab(over), over);
       await this.#closeOthers(fresh);
       await go(fresh, address.href);
       return;
@@ -642,12 +642,12 @@ export class Browser {
 
   async #reopen(over: AbortSignal): Promise<void> {
     this.#secrets.done();
-    this.#screen.hide();
     this.#gate.toAgent();
     this.#gate.forget();
     this.#said = "";
-    const tab = await this.#answering(over);
-    const url = await tab.address();
+    const before = await this.#tab(over);
+    const url = await before.address();
+    const tab = await this.#answering(before, over);
     await tab.call("Page.navigate", { url: BLANK });
     const until = Date.now() + LEAVE_MS;
     // oxlint-disable-next-line no-await-in-loop -- until it left the page
@@ -661,6 +661,9 @@ export class Browser {
     await this.#closeOthers(tab);
     // Before any page can use it: "back" would bring what the person had.
     await forgetHistory(tab);
+    if (over.aborted) {
+      throw new RefusalError("turn");
+    }
     this.#screen.show();
     if (onSites(url, this.#sites)) {
       try {
@@ -675,32 +678,59 @@ export class Browser {
     }
   }
 
-  // The page in use, ended when it is busy with itself and would take nothing
-  // more. Its tab stays, and opens the next address.
-  async #answering(over: AbortSignal): Promise<Tab> {
-    const tab = await this.#tab(over);
-    if (await isStuck(tab.run("0", LEAVE_MS))) {
-      // Nobody is left there to answer this one either.
-      await isStuck(tab.call("Page.crash", {}, FOCUS_MS));
+  // This page, or an empty one in its place when it is busy with itself and
+  // would take no other address.
+  async #answering(tab: Tab, over: AbortSignal): Promise<Tab> {
+    if (!(await isStuck(tab.run("0", LEAVE_MS)))) {
+      return tab;
     }
-    return tab;
+    const { targetId } = await this.#chrome.call("Target.createTarget", {
+      url: BLANK,
+    });
+    const until = Date.now() + LEAVE_MS;
+    while (!this.#tabs.has(text(targetId)) && Date.now() < until) {
+      // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
+      await wait(STEP_MS);
+    }
+    const fresh = this.#tabs.get(text(targetId));
+    if (!fresh) {
+      throw new RefusalError("closed");
+    }
+    await fresh.page.ready;
+    return fresh.until(over);
   }
 
-  // Closing, a page may open another.
+  async #closeTab(tab: Tab, busy: boolean): Promise<void> {
+    if (busy) {
+      // Nobody is left there to answer this one.
+      await isStuck(tab.call("Page.crash", {}, FOCUS_MS));
+    }
+    await this.#chrome.call(
+      "Target.closeTarget",
+      { targetId: tab.target },
+      { withinMs: FOCUS_MS }
+    );
+  }
+
+  // Closing, a page may open another. One that is still there after a while is
+  // busy with itself.
   async #closeOthers(tab: Tab): Promise<void> {
-    const until = Date.now() + LEAVE_MS;
+    const since = Date.now();
     for (;;) {
-      const others = [...this.#tabs.keys()].filter((id) => id !== tab.target);
+      const others = [...this.#tabs.values()].filter(
+        (other) => other.target !== tab.target
+      );
       if (others.length === 0) {
         break;
       }
-      if (Date.now() > until) {
+      const spent = Date.now() - since;
+      if (spent > LEAVE_MS) {
         throw new RefusalError("closed");
       }
       // oxlint-disable-next-line no-await-in-loop -- until none is left
       await Promise.allSettled(
-        others.map(async (targetId) => {
-          await this.#chrome.call("Target.closeTarget", { targetId });
+        others.map(async (other) => {
+          await this.#closeTab(other, spent > FOCUS_MS);
         })
       );
       // oxlint-disable-next-line no-await-in-loop -- until Chrome tells of it
@@ -773,8 +803,14 @@ export class Browser {
   // All of it passes here, and what a person typed is hidden before it is cut.
   async #view(over: AbortSignal): Promise<View> {
     const tab = await this.#tab(over);
-    const mask = (v: unknown, most: number): string =>
-      this.#secrets.mask(text(v)).slice(0, most);
+    const mask = (
+      v: unknown,
+      most: number,
+      kept: number = CUT.words
+    ): string => {
+      const words = text(v).slice(0, kept);
+      return this.#secrets.mask(words, words.length >= kept).slice(0, most);
+    };
     const page = await this.#read(tab);
     const { away, dropped } = this.#gate.told();
     return {
@@ -795,13 +831,13 @@ export class Browser {
         fields: held.fields.map((field) => mask(field, PAGE_LIMITS.label)),
         id: held.id,
         method: mask(held.method, MOST_ROLE),
-        url: mask(held.url, PAGE_LIMITS.url),
+        url: mask(held.url, PAGE_LIMITS.url, CUT.url),
       })),
       password: page.password === true,
       said: mask(this.#said, MOST_SAID),
-      text: mask(page.text, PAGE_LIMITS.text),
+      text: mask(page.text, PAGE_LIMITS.text, CUT.text),
       title: mask(page.title, PAGE_LIMITS.label),
-      url: mask(page.url, PAGE_LIMITS.url),
+      url: mask(page.url, PAGE_LIMITS.url, CUT.url),
     };
   }
 }

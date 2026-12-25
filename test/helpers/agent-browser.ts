@@ -119,6 +119,12 @@ const PAGES: Record<string, string> = {
   "/login-plain":
     '<form action="/welcome"><input name="password" type="password" autofocus></form>',
   "/loop": button("for(;;);"),
+  // Opens a page it can't reach, that is then busy with itself.
+  "/loop-aside": button("window.open('/loops','_blank','noopener')"),
+  "/loops": "<h1>Busy</h1><script>setTimeout(()=>{for(;;);},300)</script>",
+  // Words of a size nobody reads, in one piece.
+  "/long":
+    "<title>Long</title><p></p><script>document.querySelector('p').textContent='word '.repeat(4e6)</script>",
   "/moves": '<a href="/moved">Next</a>',
   "/moves-fetch": button(
     "fetch('/moved').then((r)=>{document.title=r.url.replace(location.origin,'')})"
@@ -197,6 +203,9 @@ const MADE: Record<string, (said: string) => string> = {
   "/to": (page) => `<a href="${page}">There</a>`,
   "/welcome": (password) =>
     `<title>Hi ${password}</title><p>Your password is ${password}.<label>Again<input value="${password}"></label><p id="in"></p><script>document.querySelector('#in').textContent='Signed in: '+document.cookie+' '+sessionStorage.getItem('in')</script>`,
+  // Says it so that a cut falls in the middle of it.
+  "/welcome-cut": (password) =>
+    `<title>-${password.repeat(200)}</title><p>-${password.repeat(3000)}</p><button>-${password.repeat(200)}</button>`,
   "/within": (page) => `<iframe src="${page}"></iframe>`,
 };
 
@@ -267,7 +276,8 @@ export async function openSite(): Promise<Site> {
   const server = createServer();
   let port = 0;
   answer(server, arrived, () => port);
-  server.listen(0);
+  // On every address, a busy machine sometimes gives its port to another too.
+  server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   port = typeof address === "object" && address ? address.port : 0;

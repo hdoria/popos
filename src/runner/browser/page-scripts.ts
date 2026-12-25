@@ -1,6 +1,8 @@
 // What runs inside a page, in a world of its own that the page can't see or
 // change. Ported from src/shared/page.ts, which speaks Portuguese to the model
 // and keeps the app's saved logins; this one returns names a server translates.
+import { CUT } from "./typed-secrets.ts";
+
 export const PAGE_LIMITS = {
   elements: 200,
   label: 100,
@@ -8,11 +10,7 @@ export const PAGE_LIMITS = {
   url: 2000,
 } as const;
 
-const { elements, text } = PAGE_LIMITS;
-// Cut further once what a person typed is hidden: cut before, half of it could
-// be left in sight.
-const LONGEST = 1000;
-const LONGEST_URL = 4000;
+const { elements } = PAGE_LIMITS;
 
 // What can be clicked or filled, numbered, and the text a person reads, inside
 // shadow roots too. What a password field holds never leaves it.
@@ -42,14 +40,14 @@ export const LOOK = `(() => {
     const value = tag === 'select' ? clean(el.selectedOptions[0] && el.selectedOptions[0].text) : el.isContentEditable ? clean(el.innerText) : field ? (secret ? (el.value ? '••••' : '') : clean(el.value)) : ''
     const checked = type === 'checkbox' || type === 'radio' ? el.checked : el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true'
     refs.push(new WeakRef(el))
-    out.push({ ref: refs.length, role: role.slice(0, ${LONGEST}), label: label.slice(0, ${LONGEST}), value: value.slice(0, ${LONGEST}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
+    out.push({ ref: refs.length, role: role.slice(0, ${CUT.words}), label: label.slice(0, ${CUT.words}), value: value.slice(0, ${CUT.words}), checked, disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true' })
   }
   globalThis.__refs = refs
   const words = []
   let size = 0
   const read = (node) => {
     for (const c of (node.shadowRoot || node).childNodes) {
-      if (size > ${text}) return
+      if (size > ${CUT.text}) return
       if (c.nodeType === 3) { const t = c.data.replace(/\\s+/g, ' ').trim(); if (t) { words.push(t + ' '); size += t.length + 1 } }
       else if (c.nodeType === 1 && !SKIP.has(c.tagName)) {
         if (c.checkVisibility && !c.checkVisibility()) continue
@@ -61,7 +59,7 @@ export const LOOK = `(() => {
     }
   }
   if (document.body) read(document.body)
-  return { url: location.href.slice(0, ${LONGEST_URL}), title: document.title.slice(0, ${LONGEST}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim() }
+  return { url: location.href.slice(0, ${CUT.url}), title: document.title.slice(0, ${CUT.words}), elements: out, password, text: words.join('').replace(/ +\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim().slice(0, ${CUT.text}) }
 })()`;
 
 // Where to click an element of the last look, brought into view first. With
@@ -103,7 +101,7 @@ export const FOCUSED = `(() => {
   if (!el || !('value' in el)) return { secret: !(el && el.isContentEditable), value: '' }
   const says = [el.autocomplete, el.name, el.id].join(' ')
   const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)
-  return { secret, value: secret ? String(el.value).slice(0, ${LONGEST}) : '' }
+  return { secret, value: secret ? String(el.value).slice(0, ${CUT.text}) : '' }
 })()`;
 
 export const SIZE = "({ width: innerWidth, height: innerHeight })";

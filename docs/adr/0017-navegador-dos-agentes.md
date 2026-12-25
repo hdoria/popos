@@ -20,7 +20,7 @@ O navegador é do agente ou de uma pessoa, nunca dos dois. Cada troca aumenta o 
 
 - **Ao assumir**, o que o agente fazia para na hora, mesmo numa página travada, e o que esperava aprovação é cancelado. Até a pessoa clicar, digitar ou rolar, a página onde o agente mexeu continua sem enviar nada. Muitas páginas tentam de novo quando um envio falha, e quem assume para impedir uma compra não pode causá-la.
 - **Com a pessoa no controle**, o agente não lê nem age, e nada do que ela envia é retido.
-- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela.
+- **Ao devolver**, a aba vai para uma página vazia, as outras fecham, o histórico é apagado e só então o endereço é aberto de novo. Se algo falhar no meio, o navegador fecha, para o agente não ler a página que a pessoa usou. Se só o endereço não abrir, a página fica vazia. Se a pessoa assumir de novo no meio, ele continua aberto e é dela. Quem acompanha deixa de ver a página no instante em que ela é devolvida. Uma aba travada não atende mais nada: outra entra no lugar dela, e o que o site guardou só naquela aba (_sessionStorage_) se perde.
 
 ## Como o servidor reconhece um envio
 
