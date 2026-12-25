@@ -388,6 +388,49 @@ describe.skipIf(NO_CHROMIUM)("the agents' browser", { timeout: 60_000 }, () => {
     }
   );
 
+  it("hides one corrected in a frame of the same site", async () => {
+    await open("/within?page=/login-plain");
+    await take();
+    await press("tab");
+    await write("Xhunter2");
+    await press("home", "delete");
+    await handBack();
+    const page = await open("/welcome?password=hunter2");
+    expect(page.title).toBe("Hi ••••");
+  });
+
+  it("hides one that a page takes before it goes on to another", async () => {
+    // No other test types these: what one hid stays hidden in the next.
+    await open("/login-pin");
+    await take();
+    await write("8462");
+    await vi.waitFor(() => {
+      expect(site.arrived).toContain("typed 0");
+    }, SOON);
+    await write("margin5y");
+    await handBack();
+    for (const typed of ["8462", "margin5y"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after the other
+      const page = await open(`/welcome?password=${typed}`);
+      expect(page.title).toBe("Hi ••••");
+    }
+  });
+
+  it("hides each of those a page takes one after the other", async () => {
+    await open("/login-steps");
+    await take();
+    for (const letter of "7391hunter2xother987") {
+      // oxlint-disable-next-line no-await-in-loop -- one letter after the other
+      await write(letter);
+    }
+    await handBack();
+    for (const typed of ["7391", "hunter2x", "other987"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one page after the other
+      const page = await open(`/welcome?password=${typed}`);
+      expect(page.title).toBe("Hi ••••");
+    }
+  });
+
   it("hides it in all the agent is told", async () => {
     await open("/login-plain");
     await take();
