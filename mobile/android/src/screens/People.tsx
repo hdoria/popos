@@ -1,25 +1,23 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Share, Text, View, type StyleProp, type ViewStyle } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import QRCodeSvg from 'react-native-qrcode-svg'
+import { useState } from 'react'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useNav } from '../app/Nav'
 import { Servers } from '../app/Servers'
-import { Refusal, type Store, useStore } from '../app/Store'
-import { obj, plain, type Person } from '../core/Models'
+import { Refusal, useStore } from '../app/Store'
+import { type Person } from '../core/Models'
 import { PersonFace } from '../ui/Components'
-import { BigButton, GroupLabel, Icon, IconTile, Icons, QuietButton, SoftButton, card } from '../ui/Design'
+import { GroupLabel, Icon, IconTile, Icons, SoftButton, card } from '../ui/Design'
 import { L10n, t } from '../ui/L10n'
 import { Confirm, Screen, Sheet } from '../ui/Scaffolds'
-import { alpha, body, display, useTheme } from '../ui/Theme'
+import { alpha, body, useTheme } from '../ui/Theme'
 import { LocalServersHolder } from './Home'
+import { InviteMaker, InvitesCard, startsInvites, useInviteRights } from './Invites'
 import { NameSheet } from './Join'
-import { DropdownMenu, FormColumn, FormPicker, FormRow, FormSection, MenuChoice, Refreshable, rememberHaptics } from './TeamKit'
-import { YouDateTimeDialog, youCopy } from './YouForms'
+import { DropdownMenu, MenuChoice, Refreshable } from './TeamKit'
 
-// A Tucano shared by several people (src/core/people.ts): who they are, covering for each other,
-// and inviting someone. (People.swift; the questions agents ask people are in Asked.tsx.)
+// A Tucano shared by several people (src/core/people.ts): who they are.
+// (People.swift; inviting someone is in Invites.tsx, the questions agents ask people in Asked.tsx.)
 
-/** Who has access, who covers for me while I'm away, and (admins) inviting someone. (PeopleScreen) */
+/** Who has access, and (admins) inviting someone. (PeopleScreen) */
 export function PeopleScreen() {
   const store = useStore()
   const nav = useNav()
@@ -31,7 +29,7 @@ export function PeopleScreen() {
       title={t('Pessoas')}
       onBack={() => nav.back()}
       actions={
-        store.isAdmin ? (
+        startsInvites(store) ? (
           <Pressable
             onPress={() => setInviting(true)}
             accessibilityRole="button"
@@ -54,7 +52,7 @@ export function PeopleScreen() {
 }
 
 /**
- * The people, as soft cards: me (and who covers for me), the team, and leaving. Its own sheets and
+ * The people, as soft cards: me, the team, and leaving. Its own sheets and
  * dialogs come with it, so a screen can show it inside its own scroll (the Team tab's Pessoas). (PeopleContent)
  */
 export function PeopleContent({ inviting = false, onInviting = () => {} }: { inviting?: boolean; onInviting?: (on: boolean) => void }) {
@@ -62,14 +60,13 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
   const T = useTheme()
   const [leaving, setLeaving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [covering, setCovering] = useState(false)
   const [editingMe, setEditingMe] = useState(false)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const { rights } = useInviteRights()
 
   const me = store.me
   const others = store.people.filter((p) => p.id !== store.you)
-  const canCover = store.people.length >= 2
   const chevron = Icons.AutoMirrored.Rounded.KeyboardArrowRight
 
   return (
@@ -95,24 +92,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
                 </View>
                 <Icon name={chevron} size={20} color={T.text3} />
               </Pressable>
-              {store.serves('setDelegation') ? <Pressable
-                onPress={() => setCovering(true)}
-                disabled={!canCover}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !canCover }}
-                style={{ marginTop: 6, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12, opacity: canCover ? 1 : 0.5 }}
-              >
-                <IconTile icon={Icons.ManageAccounts} size={40} />
-                <Text style={[body(15, 'semibold'), { color: T.text, flex: 1 }]}>{t('Quem me cobre')}</Text>
-                <Text numberOfLines={1} style={[body(14), { color: T.text3, flexShrink: 1 }]}>{coverLine(store, me)}</Text>
-                <Icon name={chevron} size={20} color={T.text3} />
-              </Pressable> : null}
             </View>
-            {store.serves('setDelegation') ? (
-              <Text style={[body(13), { color: T.text3, paddingHorizontal: 4 }]}>
-                {t('Enquanto você estiver fora, quem te cobre responde às perguntas e decide as aprovações que seriam suas.')}
-              </Text>
-            ) : null}
           </>
         ) : null}
 
@@ -170,7 +150,7 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
               <Text style={[body(15), { color: T.text3 }]}>{t('Só você por enquanto.')}</Text>
             </View>
           ) : null}
-          {store.isAdmin ? (
+          {store.serves('invitePerson') && (rights?.issues ?? startsInvites(store)) ? (
             <Pressable
               onPress={() => onInviting(true)}
               accessibilityRole="button"
@@ -181,6 +161,8 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
             </Pressable>
           ) : null}
         </View>
+
+        {rights?.reads === true && store.serves('openInvites') ? <InvitesCard rights={rights} /> : null}
 
         <View style={{ paddingTop: 18, gap: 8 }}>
           {store.isOwner ? (
@@ -244,7 +226,6 @@ export function PeopleContent({ inviting = false, onInviting = () => {} }: { inv
         />
       ) : null}
       {inviting ? <InviteMaker onDismiss={() => onInviting(false)} /> : null}
-      {covering ? <CoverSheet onDismiss={() => setCovering(false)} /> : null}
       {editingMe ? <NameSheet onDismiss={() => setEditingMe(false)} /> : null}
     </>
   )
@@ -257,256 +238,4 @@ function role(r: string): string | null {
     case 'member': return t('membro')
     default: return null
   }
-}
-
-/** A date as the phone writes it, with these parts (Android's getBestDateTimePattern). */
-function dateText(ms: number, options: Intl.DateTimeFormatOptions): string {
-  try {
-    return new Intl.DateTimeFormat(L10n.locale, options).format(new Date(ms))
-  } catch {
-    return new Date(ms).toDateString()
-  }
-}
-
-/** "15 de nov", "Nov 15": a day and its month, short. */
-function dayMonth(ms: number): string {
-  return dateText(ms, { day: 'numeric', month: 'short' })
-}
-
-function coverLine(store: Store, me: Person): string {
-  const to = me.covering()
-  if (to == null) return t('ninguém')
-  const until = me.delegateUntil
-  if (until == null) return t('ninguém')
-  return t('%@ até %@', store.name(to), dayMonth(until))
-}
-
-/** A calendar day: that day's midnight, here. */
-function dayOf(ms: number): Date {
-  const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
-}
-
-/** Someone answers and approves for me until a day; or no one. (CoverSheet) */
-export function CoverSheet({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const me = useRef(store.me).current
-  const [who, setWho] = useState(me?.covering() ?? '')
-  const [until, setUntil] = useState<Date>(() => {
-    const ms = me != null && me.covering() != null ? me.delegateUntil : null
-    if (ms != null) return dayOf(ms)
-    const d = dayOf(Date.now())
-    d.setDate(d.getDate() + 7)
-    return d
-  })
-  const [problem, setProblem] = useState<string | null>(null)
-  const [picking, setPicking] = useState(false)
-
-  const save = () => {
-    store.launch(async () => {
-      try {
-        const end = new Date(until.getFullYear(), until.getMonth(), until.getDate(), 23, 59).getTime()
-        await store.delegate(who.length > 0 ? who : null, who.length === 0 ? null : end)
-        onDismiss()
-      } catch (e) {
-        if (e instanceof Refusal) setProblem(e.why)
-        else throw e
-      }
-    })
-  }
-
-  const options: [string, string][] = [['', t('Ninguém')], ...store.people.filter((p) => p.id !== store.you).map((p): [string, string] => [p.id, p.name])]
-  return (
-    <Sheet onDismiss={onDismiss} title={t('Quem me cobre')} confirm={t('Salvar')} onConfirm={save}>
-      <FormColumn>
-        <FormSection>
-          <FormPicker title={t('Quem')} selected={who} options={options} onSelect={setWho} />
-          {who.length > 0 ? (
-            <FormRow onClick={() => setPicking(true)}>
-              <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Até')}</Text>
-              <Text style={[body(16, 'medium'), { color: T.text, backgroundColor: T.chip, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 6 }]}>
-                {dateText(until.getTime(), { day: 'numeric', month: 'short', year: 'numeric' })}
-              </Text>
-            </FormRow>
-          ) : null}
-          {problem != null ? <Text style={[body(15), { color: T.danger, paddingVertical: 12 }]}>{problem}</Text> : null}
-        </FormSection>
-      </FormColumn>
-      {picking ? (
-        <YouDateTimeDialog
-          mode="date"
-          value={until}
-          minimumDate={new Date(Date.now() - 1000)}
-          onPick={(d) => setUntil(new Date(d.getFullYear(), d.getMonth(), d.getDate()))}
-          onDismiss={() => setPicking(false)}
-        />
-      ) : null}
-    </Sheet>
-  )
-}
-
-/**
- * An admin invites someone: a link good once, for a week, to send however they like, or a QR code
- * for someone right there. The link is made as the sheet opens, and again for another role. (InviteMaker)
- */
-export function InviteMaker({ onDismiss }: { onDismiss: () => void }) {
-  const store = useStore()
-  const T = useTheme()
-  const insets = useSafeAreaInsets()
-  const haptics = rememberHaptics()
-  const [role, setRole] = useState('member')
-  const [link, setLink] = useState<string | null>(null)
-  const [qr, setQr] = useState<ReactElement | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-
-  // The link, made for the role chosen: a new choice cancels the one on its way (that one's link loses).
-  useEffect(() => {
-    let active = true
-    setLink(null)
-    setQr(null)
-    setProblem(null)
-    void (async () => {
-      try {
-        const code = plain(obj(await store.request('createInvite', { role }))?.code)
-        if (code === undefined) throw new Refusal(t('O servidor não devolveu o convite.'))
-        if (!active) return
-        const u = new URL(store.server.origin)
-        u.pathname = '/'
-        u.search = ''
-        u.hash = ''
-        u.searchParams.append('invite', code)
-        const url = u.toString()
-        setLink(url)
-        setQr(QRCode.image(url))
-      } catch (e) {
-        if (active && e instanceof Refusal) setProblem(e.why)
-      }
-    })()
-    return () => {
-      active = false
-    }
-  }, [role, attempt, store])
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 2000)
-    return () => clearTimeout(timer)
-  }, [copied])
-
-  return (
-    <Sheet onDismiss={onDismiss} cancel={null} confirm={t('Fechar')} onConfirm={onDismiss}>
-      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 4, paddingBottom: 16 }}>
-        <Text style={[display(30, 'black'), { color: T.text }]}>{t('Chame seu time')}</Text>
-        <Text style={[body(15), { color: T.text2, paddingTop: 8 }]}>{t('Cada pessoa tem conversas próprias com os agentes, e as perguntas e aprovações que são dela.')}</Text>
-        <Text style={[body(14, 'semibold'), { color: T.text2, paddingTop: 20 }]}>{t('Entra como')}</Text>
-        <View style={{ paddingTop: 8, flexDirection: 'row', gap: 8 }}>
-          <RoleCard
-            id="member"
-            title={t('Membro')}
-            detail={t('Conversa e pede')}
-            chosen={role}
-            style={{ flex: 1 }}
-            pick={(r) => {
-              haptics.selection()
-              setRole(r)
-            }}
-          />
-          {store.isOwner ? (
-            <RoleCard
-              id="admin"
-              title={t('Admin')}
-              detail={t('Também cria agentes')}
-              chosen={role}
-              style={{ flex: 1 }}
-              pick={(r) => {
-                haptics.selection()
-                setRole(r)
-              }}
-            />
-          ) : null}
-        </View>
-        <View style={[card(T), { marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 16 }]}>
-          <View style={{ width: 112, height: 112, alignItems: 'center', justifyContent: 'center' }}>
-            {qr != null ? (
-              <View accessible accessibilityRole="image" accessibilityLabel={t('QR code do convite')} style={{ width: 112, height: 112, borderRadius: 12, overflow: 'hidden' }}>
-                {qr}
-              </View>
-            ) : problem == null ? (
-              <ActivityIndicator color={T.text3} size="small" style={{ width: 24, height: 24 }} />
-            ) : (
-              <Pressable
-                onPress={() => setAttempt((n) => n + 1)}
-                accessibilityRole="button"
-                accessibilityLabel={t('Tentar de novo')}
-                android_ripple={{ color: alpha(T.text, 0.12) }}
-                style={{ width: 44, height: 44, borderRadius: 22, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Icon name={Icons.Refresh} size={26} color={T.actionText} />
-              </Pressable>
-            )}
-          </View>
-          <Text style={[body(14), { color: T.text2, flex: 1 }]}>{t('Do lado? Peça pra pessoa apontar a câmera do celular aqui.')}</Text>
-        </View>
-        {problem != null ? <Text style={[body(13), { color: T.danger, paddingTop: 10 }]}>{problem}</Text> : null}
-      </ScrollView>
-      <View style={{ alignSelf: 'stretch', backgroundColor: T.bg, paddingHorizontal: 22, paddingTop: 8, paddingBottom: 6 + insets.bottom, alignItems: 'center', gap: 4 }}>
-        <BigButton
-          title={t('Mandar o convite')}
-          icon={Icons.IosShare}
-          enabled={link != null}
-          onClick={() => {
-            const l = link
-            if (l == null) return
-            void Share.share({ message: t('Entre no nosso Tucano por este link (vale uma vez, por 7 dias)') + '\n' + l }).catch(() => {})
-          }}
-        />
-        <QuietButton
-          title={copied ? t('Link copiado') : t('Copiar o link')}
-          color={T.text}
-          enabled={link != null}
-          onClick={() => {
-            const l = link
-            if (l == null) return
-            youCopy(l)
-            haptics.success()
-            setCopied(true)
-          }}
-        />
-        <Text style={[body(13), { color: T.text3 }]}>{t('Vale por 7 dias, pra uma pessoa.')}</Text>
-      </View>
-    </Sheet>
-  )
-}
-
-function RoleCard({ id, title, detail, chosen, style, pick }: { id: string; title: string; detail: string; chosen: string; style?: StyleProp<ViewStyle>; pick: (id: string) => void }) {
-  const T = useTheme()
-  const on = chosen === id
-  return (
-    <Pressable
-      onPress={() => {
-        if (!on) pick(id)
-      }}
-      accessible
-      accessibilityRole="radio"
-      accessibilityState={{ selected: on, checked: on }}
-      style={[{ minHeight: 56, borderRadius: 20, overflow: 'hidden', backgroundColor: on ? T.ink : T.sunk, paddingHorizontal: 14, paddingVertical: 12, gap: 2 }, style]}
-    >
-      <Text style={[body(15, 'bold'), { color: on ? T.onInk : T.text }]}>{title}</Text>
-      <Text style={[body(12), { color: on ? alpha(T.onInk, 0.75) : T.text2 }]}>{detail}</Text>
-    </Pressable>
-  )
-}
-
-/** A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too. (QRCode) */
-export const QRCode = {
-  INK: '#1d1a16',
-  PAPER: '#fffdf9',
-
-  /** The code of this text, `size` across (one module of margin), or null when it can't be made. */
-  image(text: string, size = 112): ReactElement | null {
-    if (text.length === 0) return null
-    return <QRCodeSvg value={text} size={size} color={QRCode.INK} backgroundColor={QRCode.PAPER} ecl="M" quietZone={Math.max(1, Math.round(size / 35))} />
-  },
 }

@@ -1586,6 +1586,16 @@ export interface RoutineCalls {
   online?: boolean // the relay's line is up (a desktop); undefined on a server
 }
 
+// What a routine can look up by itself, on PostgreSQL. Kinds, never which page, folder, document, skill or thread.
+export type RoutineSource = 'wiki' | 'documents' | 'skills' | 'threads' | 'services'
+export interface RoutineSources {
+  kinds: RoutineSource[]
+  // The names of those among the kinds, only for whoever already reads them.
+  services?: string[]
+  // Whoever saved it last can't run it any more: nothing is looked up until it is reviewed and saved.
+  review?: true
+}
+
 // An issue key in a message ("OAB-65", "SIM-12"): replies about it count toward it.
 export const workIn = (text: string): string | undefined => /\b([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(text)?.[1]
 export const POLL_MINUTES = [1, 5, 15, 60]

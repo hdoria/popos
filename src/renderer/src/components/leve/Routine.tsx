@@ -7,6 +7,7 @@ import { noNewsPhrase } from '../../../../shared/routine-news'
 import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
+import { RoutineSources, showsSources } from '../RoutineSources'
 import { scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
 import { useNow } from './hooks'
@@ -73,6 +74,14 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
               <RoutinePrompt text={r.prompt} className="lv-routine__prompt" buttonClass="lv-link" quote lines={8} perLine={64} />
             </dd>
           </div>
+          {showsSources() && (
+            <div>
+              <dt>{L('ui.routineSources.title')}</dt>
+              <dd>
+                <RoutineSources routine={r} />
+              </dd>
+            </div>
+          )}
           <div>
             <dt>{L('ui.leve.routine.when')}</dt>
             <dd>{schedule}</dd>

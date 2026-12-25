@@ -14,10 +14,11 @@ struct FirstAgentFlow: View {
     @State private var text = ""
     @State private var dictation = Dictation()
     @FocusState private var typing: Bool
-    @State private var busy = false
     @State private var problem: String?
-    @State private var fromScratch = false
-    @State private var createdFromScratch = false
+    @State private var form: Form? // the editor, from what was said, or blank
+    @State private var made = false
+
+    private struct Form: Identifiable { let id = UUID(); let job: String }
 
     var body: some View {
         Group {
@@ -31,8 +32,8 @@ struct FirstAgentFlow: View {
         .background(Theme.bg.ignoresSafeArea())
         .onDisappear { dictation.stop() }
         .onChange(of: dictation.problem) { if let p = dictation.problem { problem = p; dictation.problem = nil } }
-        .sheet(isPresented: $fromScratch, onDismiss: { if createdFromScratch { done() } }) {
-            AgentEditor(existing: nil) { _ in createdFromScratch = true }
+        .sheet(item: $form, onDismiss: { if made { done() } }) {
+            AgentEditor(existing: nil, job: $0.job) { _ in made = true }
         }
     }
 
@@ -105,12 +106,11 @@ struct FirstAgentFlow: View {
     }
 
     private var other: some View {
-        Button { Task { await tellTuca(String(localized: "Quero montar um agente pra outra coisa.")) } } label: {
+        Button { open("") } label: {
             tile(icon: "ellipsis", tint: Theme.text2, title: String(localized: "Outra coisa"))
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(PressStyle())
-        .disabled(busy)
     }
 
     private func tile(icon: String, tint: Color, title: String) -> some View {
@@ -130,12 +130,12 @@ struct FirstAgentFlow: View {
 
     private var composer: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 8) {
+            if store.draftsAgents { HStack(spacing: 8) {
                 TextField("Ou conte do seu jeito…", text: $text, axis: .vertical)
                     .font(.system(size: 16)).lineLimit(1...4).focused($typing)
                     .submitLabel(.send)
                     .onSubmit(sendText)
-                    .accessibilityLabel("Conte pra Tuca")
+                    .accessibilityLabel("Conte o que ele vai fazer")
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || dictation.listening {
                     Button { dictation.toggle { text = $0 } } label: {
                         Image(systemName: dictation.listening ? "stop.fill" : "mic").font(.system(size: 18, weight: .semibold))
@@ -149,16 +149,15 @@ struct FirstAgentFlow: View {
                         Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
                             .frame(width: 44, height: 44).background(Theme.action, in: Circle())
                     }
-                    .disabled(busy)
-                    .accessibilityLabel("Mandar pra Tuca")
+                    .accessibilityLabel("Escrever um rascunho")
                 }
             }
             .padding(.leading, 18).padding(.trailing, 6).padding(.vertical, 6)
             .frame(minHeight: 56)
             .background(Theme.panel, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
             .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
-            Button("Prefiro configurar do zero") { dictation.stop(); fromScratch = true }
+            .shadow(color: .black.opacity(0.08), radius: 12, y: 8) }
+            Button("Prefiro configurar do zero") { open("") }
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.actionText)
                 .frame(minHeight: 44)
         }
@@ -169,24 +168,13 @@ struct FirstAgentFlow: View {
     private func sendText() {
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !said.isEmpty else { return }
-        Task { await tellTuca(said) }
+        open(said)
     }
 
-    /// What doesn't fit a template goes to the Tuca: it asks what it needs and proposes the agent there.
-    private func tellTuca(_ said: String) async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
+    /// What doesn't fit a template goes to the form, where a draft is made of what was said.
+    private func open(_ job: String) {
         dictation.stop()
-        do {
-            guard let c = try await store.tuca() else { throw Refusal(String(localized: "Não consegui falar com a Tuca.")) }
-            await store.send(said, to: c)
-            text = ""
-            done()
-            // After this flow is gone (a sheet closing, or the tabs taking the onboarding's place), so the open tab takes the route.
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            store.go(.chat(c))
-        } catch { problem = error.localizedDescription }
+        form = Form(job: job)
     }
 }
 
@@ -225,7 +213,7 @@ struct AgentPlan: Equatable {
         template = t
         color = t.color
         let used = Set(taken.flatMap { [$0.name.lowercased(), $0.handle.lowercased()] })
-        name = t.names.first { !used.contains($0.lowercased()) && !used.contains(AgentEditor.slug($0)) }
+        name = t.names.first { !used.contains($0.lowercased()) && !used.contains(AgentHandle.from($0)) }
             ?? (2...99).lazy.map { "\(t.names[0]) \($0)" }.first { !used.contains($0.lowercased()) } ?? t.names[0]
     }
 }
@@ -258,8 +246,7 @@ private struct AgentBirth: View {
                     Spacer(minLength: 0)
                 }
                 card.padding(.top, 20)
-                limit.padding(.top, 14)
-                if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
+                if let told { Text(told).font(.footnote).foregroundStyle(Theme.danger).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading) }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 16)
         }
@@ -272,8 +259,8 @@ private struct AgentBirth: View {
                     }
                 }
                 .buttonStyle(.big)
-                .disabled(busy || name.isEmpty || handle.isEmpty)
-                Button("Ajustar com a Tuca", action: back).buttonStyle(.quiet).disabled(busy)
+                .disabled(busy || name.isEmpty || wrong != nil)
+                Button("Escolher outro", action: back).buttonStyle(.quiet).disabled(busy)
             }
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
             .background(Theme.bg)
@@ -285,7 +272,7 @@ private struct AgentBirth: View {
             BigFace(color: plan.color)
             HStack(spacing: 8) {
                 if naming {
-                    TextField("Nome", text: $plan.name)
+                    TextField("Nome", text: Binding(get: { plan.name }, set: { plan.name = $0.clipped(to: AgentLimits.name) }))
                         .font(.display(32, .black)).multilineTextAlignment(.center)
                         .textInputAutocapitalization(.words).autocorrectionDisabled()
                         .focused($nameFocused).submitLabel(.done)
@@ -345,73 +332,36 @@ private struct AgentBirth: View {
         .animation(.spring(duration: 0.3), value: plan.color)
     }
 
-    private var limit: some View {
-        let mi = (store.settings.defaultLimit / 1_000_000).formatted(.number.precision(.fractionLength(0...1)))
-        return HStack(spacing: 12) {
-            Image(systemName: "waveform.path.ecg").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text2).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Até \(mi) mi de tokens por mês").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(t.feminine ? "Dá pra mudar depois, no perfil dela" : "Dá pra mudar depois, no perfil dele").font(.system(size: 13)).foregroundStyle(Theme.text2)
-            }
-            Spacer(minLength: 0)
+    /// One made by a call whose answer never came is this same agent: calling again goes on with it.
+    private var others: [Agent] { let made = store.madeBefore(name)?.id; return store.agents.filter { $0.id != made } }
+    private var fields: AgentFields {
+        var f = AgentFields()
+        f.name = name; f.handle = AgentHandle.free(name, among: others); f.role = t.role; f.instructions = t.instructions
+        f.look.take(color: plan.color)
+        return f
+    }
+    private var wrong: AgentFields.Problem? { fields.problem(since: AgentFields(), of: nil, among: others) }
+    /// The handle comes from the name here, so a name that gives none is what has to change.
+    private var told: String? {
+        switch busy ? nil : wrong {
+        case nil: problem
+        case .nameTaken: String(localized: "Já existe um agente com esse nome.")
+        case .handle: String(localized: "Escolha um nome com pelo menos duas letras de A a Z ou números.")
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
-    /// The handle from the name, free among the agents (lia, lia-2…).
-    private var handle: String {
-        let base = AgentEditor.slug(name)
-        guard base.count >= 2 else { return base.isEmpty ? "" : base + "-1" }
-        let used = Set(store.agents.map(\.handle))
-        if !used.contains(base) { return base }
-        return (2...99).lazy.map { "\(base.prefix(29))-\($0)" }.first { !used.contains($0) } ?? base
-    }
-
-    /// The agent, as AgentEditor makes a new one, with the template's job and the server's monthly limit.
+    /// The agent, with the template's job. What isn't said here is the server's to fill in.
     private func call() async {
         busy = true
         defer { busy = false }
-        let model = await store.everydayModel()
-        let r: [String: JSON] = [
-            "id": .string(UUID().uuidString.lowercased()), "used": .number(0), "grants": .object([:]), "memory": .string("auto"),
-            "maxRoutines": .number(10), "archived": .bool(false),
-            "name": .string(name), "handle": .string(handle), "role": .string(t.role), "color": .string(plan.color),
-            "instructions": .string(t.instructions), "modelId": .string(model), "effort": .string("medium"),
-            "limit": .number(store.settings.defaultLimit.rounded()),
-            "computer": .bool(false), "web": .bool(true), "browser": .bool(false),
-        ]
         do {
-            try await store.saveAgent(r, channels: [])
+            _ = try await store.createAgent(fields, handleTyped: true)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             done()
         } catch {
             problem = error.localizedDescription
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
-    }
-}
-
-extension Store {
-    /// The model a new agent runs on, as the desktop picks it (agentModel, src/shared/onboarding.ts):
-    /// the everyday one of the first harness signed in on a plan (Claude's Sonnet, Codex's Luna),
-    /// else the first model another harness lists. Sonnet when the server doesn't say (an older one).
-    func everydayModel() async -> String {
-        guard case .object(let engines)? = settings.raw["engines"] else { return "sonnet" }
-        func ready(_ e: String) -> Bool {
-            guard case .object(let s)? = engines[e] else { return false }
-            return s["loggedIn"] == .bool(true) && s["soon"] != .bool(true) && s["off"] != .bool(true) && s["route"] != .string("gateway")
-        }
-        if ready("claude") { return "sonnet" }
-        if ready("codex") { return "gpt-5.6-luna" }
-        for e in ["opencode", "pi", "antigravity", "cursor", "grok"] where ready(e) {
-            if case .object(let o)? = try? await request("engineModels", ["engine": .string(e)]),
-               case .array(let models)? = o["models"], let first = models.first?.plain, !first.isEmpty {
-                return "\(e):\(first)"
-            }
-        }
-        return "sonnet"
     }
 }
 
@@ -457,15 +407,15 @@ struct AgentTemplate: Identifiable, Equatable {
     static var all: [AgentTemplate] {
         [
             AgentTemplate(
-                kind: .research, choice: String(localized: "Pesquisar e resumir"), icon: "magnifyingglass", iconTint: Theme.agentText("violet"),
-                names: ["Lia", "Ana", "Clara", "Iris"], feminine: true, role: String(localized: "Pesquisadora"), color: "violet",
-                does: [String(localized: "Pesquisa na web, em sites confiáveis"), String(localized: "Responde em tópicos, com as fontes"), String(localized: "Te pergunta quando tiver dúvida")],
-                instructions: String(localized: "Você pesquisa na web, em sites confiáveis, e responde com um resumo curto, em tópicos, sempre com as fontes. Quando o pedido não estiver claro, pergunte antes de começar. Diga quando não encontrar algo, em vez de inventar. Em português.")
+                kind: .research, choice: String(localized: "Resumir textos"), icon: "text.alignleft", iconTint: Theme.agentText("violet"),
+                names: ["Lia", "Ana", "Clara", "Iris"], feminine: true, role: String(localized: "Resumos"), color: "violet",
+                does: [String(localized: "Resume o texto que você colar na conversa"), String(localized: "Responde em tópicos curtos"), String(localized: "Te pergunta quando tiver dúvida")],
+                instructions: String(localized: "Você resume o que a pessoa manda na conversa: um resumo curto, em tópicos, só com o que está no material. Quando o pedido não estiver claro ou faltar o texto, pergunte antes de começar. Diga quando algo não estiver no material, em vez de inventar. Em português.")
             ),
             AgentTemplate(
                 kind: .writing, choice: String(localized: "Escrever e-mails e posts"), icon: "pencil", iconTint: Theme.agentText("amber"),
                 names: ["Theo", "Davi", "Leo", "Gael"], feminine: false, role: String(localized: "Redator"), color: "amber",
-                does: [String(localized: "Escreve e-mails, posts e anúncios"), String(localized: "Pergunta o tom quando não estiver claro"), String(localized: "Te mostra o texto antes de mandar")],
+                does: [String(localized: "Escreve e-mails, posts e anúncios"), String(localized: "Pergunta o tom quando não estiver claro"), String(localized: "Deixa o texto pronto pra você mandar")],
                 instructions: String(localized: "Você escreve textos claros e curtos: e-mails, posts, anúncios e respostas a clientes. Pergunte o tom e o público quando não estiverem claros. Mostre o texto antes; nunca envie nem publique nada sem a pessoa aprovar. Em português.")
             ),
             AgentTemplate(
@@ -481,10 +431,10 @@ struct AgentTemplate: Identifiable, Equatable {
                 instructions: String(localized: "Você ajuda a responder clientes: mensagens gentis, diretas e que resolvem, no tom da empresa. Quando faltar uma informação (prazo, preço, política), pergunte antes de responder. Nunca prometa nada que não foi combinado e não envie nada sem a pessoa aprovar. Em português.")
             ),
             AgentTemplate(
-                kind: .sheets, choice: String(localized: "Cuidar de planilhas"), icon: "tablecells", iconTint: Theme.agentText("sky"),
+                kind: .sheets, choice: String(localized: "Montar tabelas e planilhas"), icon: "tablecells", iconTint: Theme.agentText("sky"),
                 names: ["Caio", "Rafa", "Enzo", "Igor"], feminine: false, role: String(localized: "Planilhas e dados"), color: "sky",
-                does: [String(localized: "Organiza e limpa planilhas"), String(localized: "Faz contas, tabelas e resumos"), String(localized: "Explica os números em palavras simples")],
-                instructions: String(localized: "Você cuida de planilhas e dados: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.")
+                does: [String(localized: "Organiza os dados que você colar na conversa"), String(localized: "Faz contas, tabelas e resumos"), String(localized: "Explica os números em palavras simples")],
+                instructions: String(localized: "Você cuida dos dados que a pessoa manda na conversa: organiza, limpa, confere, faz contas, tabelas e resumos. Explique os números em palavras simples e diga de onde cada um saiu. Quando faltar um dado, pergunte em vez de supor. Em português.")
             ),
         ]
     }

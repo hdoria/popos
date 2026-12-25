@@ -386,6 +386,20 @@ describe('LinkTests', { timeout: 30_000 }, () => {
     events.cancel()
   })
 
+  test('a draft is waited for as long as the server may take to write it', async () => {
+    const s = await server()
+    s.answer = () => null
+    const l = link(s.origin, s.token, null, Link.OPENING, 300)
+    const events = l.incoming()
+    await next(events)
+    const draft = l.call('draftAgent', { job: 'x' })
+    expect(await failure(l.call('x'))).toBeInstanceOf(Link.Failure.Timeout)
+    s.push('c1', 'data: {"id":1,"result":true}\n\n')
+    expect(await draft).toBe(true)
+    l.stop()
+    events.cancel()
+  })
+
   test('an answer nothing says is on its way is given up, though the line is alive', async () => {
     const s = await server()
     s.answer = () => null
