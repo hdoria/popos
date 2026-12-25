@@ -16,7 +16,7 @@ export interface Said {
   end?: "done" | "cut" | "refused" | "odd";
 }
 
-const anthropicSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
+const anthropicSays = ({ text, calls = [], end = "done" }: Said) => ({
   content: [
     { signature: "opaque", thinking: "", type: "thinking" },
     ...(text === undefined ? [] : [{ text, type: "text" }]),
@@ -36,7 +36,7 @@ const anthropicSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
   usage: { cache_read_input_tokens: 5, input_tokens: 10, output_tokens: 7 },
 });
 
-const geminiSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
+const geminiSays = ({ text, calls = [], end = "done" }: Said) => ({
   status: {
     cut: "incomplete",
     done: calls.length > 0 ? "requires_action" : "completed",
@@ -58,7 +58,7 @@ const geminiSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
   usage: { total_tokens: 22 },
 });
 
-const chatSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
+const chatSays = ({ text, calls = [], end = "done" }: Said) => ({
   choices: [
     {
       finish_reason: {
@@ -86,7 +86,7 @@ const chatSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
   usage: { total_tokens: 22 },
 });
 
-const openaiSays = ({ text, calls = [], end = "done" }: Said): unknown => ({
+const openaiSays = ({ text, calls = [], end = "done" }: Said) => ({
   ...(end === "cut"
     ? { incomplete_details: { reason: "max_output_tokens" } }
     : {}),
@@ -129,3 +129,173 @@ const SAYS: Partial<Record<AiProvider, (said: Said) => unknown>> = {
 
 export const says = (provider: AiProvider, said: Said): HttpAnswer =>
   ok((SAYS[provider] ?? chatSays)(said));
+
+// The same answer in parts, as each provider that sends them says it.
+const halves = (text: string): string[] => {
+  const middle = Math.ceil(text.length / 2);
+  return [text.slice(0, middle), text.slice(middle)];
+};
+const pieces = (args: Record<string, unknown>): string[] =>
+  halves(JSON.stringify(args));
+
+const blockDelta = (index: number, part: Record<string, unknown>): unknown => ({
+  delta: part,
+  index,
+  type: "content_block_delta",
+});
+
+const blockOf = (
+  index: number,
+  content_block: Record<string, unknown>,
+  parts: Record<string, unknown>[]
+): unknown[] => [
+  { content_block, index, type: "content_block_start" },
+  ...parts.map((part) => blockDelta(index, part)),
+  { index, type: "content_block_stop" },
+];
+
+const anthropicParts = (said: Said): unknown[] => {
+  const { text, calls = [] } = said;
+  const { stop_reason } = anthropicSays(said);
+  const first = text === undefined ? 1 : 2;
+  return [
+    {
+      message: {
+        content: [],
+        stop_reason: null,
+        usage: {
+          cache_read_input_tokens: 5,
+          input_tokens: 10,
+          output_tokens: 1,
+        },
+      },
+      type: "message_start",
+    },
+    { type: "ping" },
+    ...blockOf(0, { signature: "", thinking: "", type: "thinking" }, [
+      { signature: "opaque", type: "signature_delta" },
+    ]),
+    ...(text === undefined
+      ? []
+      : blockOf(
+          1,
+          { text: "", type: "text" },
+          halves(text).map((part) => ({ text: part, type: "text_delta" }))
+        )),
+    ...calls.flatMap((c, i) =>
+      blockOf(
+        first + i,
+        { id: c.id, input: {}, name: c.name, type: "tool_use" },
+        ["", ...pieces(c.args)].map((partial_json) => ({
+          partial_json,
+          type: "input_json_delta",
+        }))
+      )
+    ),
+    {
+      delta: { stop_reason },
+      type: "message_delta",
+      usage: { input_tokens: null, output_tokens: 7 },
+    },
+    { type: "message_stop" },
+  ];
+};
+
+const stepOf = (
+  index: number,
+  start: Record<string, unknown>,
+  deltas: Record<string, unknown>[]
+): unknown[] => [
+  { event_type: "step.start", index, step: start },
+  ...deltas.map((delta) => ({ delta, event_type: "step.delta", index })),
+  { event_type: "step.stop", index },
+];
+
+const geminiParts = (said: Said): unknown[] => {
+  const { text, calls = [] } = said;
+  const { status, usage } = geminiSays(said);
+  const first = text === undefined ? 1 : 2;
+  return [
+    { event_type: "interaction.created", interaction: { id: "i1" } },
+    ...stepOf(0, { type: "thought" }, [
+      { signature: "opaque", type: "thought_signature" },
+    ]),
+    ...(text === undefined
+      ? []
+      : stepOf(
+          1,
+          { type: "model_output" },
+          halves(text).map((part) => ({ text: part, type: "text" }))
+        )),
+    ...calls.flatMap((c, i) =>
+      stepOf(
+        first + i,
+        { arguments: {}, id: c.id, name: c.name, type: "function_call" },
+        pieces(c.args).map((part) => ({
+          arguments: part,
+          type: "arguments_delta",
+        }))
+      )
+    ),
+    { event_type: "interaction.completed", interaction: { status, usage } },
+  ];
+};
+
+const chunk = (delta: Record<string, unknown>): unknown => ({
+  choices: [{ delta, finish_reason: null, index: 0 }],
+});
+
+const chatParts = (said: Said): unknown[] => {
+  const { text, calls = [] } = said;
+  const whole = chatSays(said);
+  return [
+    chunk({ content: null, role: "assistant" }),
+    ...halves("opaque").map((part) => chunk({ reasoning_content: part })),
+    ...halves(text ?? "")
+      .filter((part) => part !== "")
+      .map((part) => chunk({ content: part })),
+    ...calls.flatMap((c, index) => [
+      chunk({
+        tool_calls: [
+          {
+            function: { arguments: "", name: c.name },
+            id: c.id,
+            index,
+            type: "function",
+          },
+        ],
+      }),
+      ...pieces(c.args).map((part) =>
+        chunk({ tool_calls: [{ function: { arguments: part }, index }] })
+      ),
+    ]),
+    {
+      choices: [
+        { delta: {}, finish_reason: whole.choices[0]?.finish_reason, index: 0 },
+      ],
+    },
+    // The count comes after the last choice.
+    { choices: [], usage: whole.usage },
+  ];
+};
+
+const openaiParts = (said: Said): unknown[] => {
+  const response = openaiSays(said);
+  return [
+    { response: { status: "in_progress" }, type: "response.created" },
+    ...halves(said.end === "refused" ? "" : (said.text ?? "")).map((delta) => ({
+      delta,
+      type: "response.output_text.delta",
+    })),
+    { response, type: `response.${response.status}` },
+  ];
+};
+
+const PARTS: Partial<Record<AiProvider, (said: Said) => unknown[]>> = {
+  anthropic: anthropicParts,
+  gemini: geminiParts,
+  openai: openaiParts,
+};
+
+export const partsSay = (provider: AiProvider, said: Said): unknown[] =>
+  (PARTS[provider] ?? chatParts)(said);

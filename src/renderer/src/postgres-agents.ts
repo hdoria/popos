@@ -160,8 +160,9 @@ export function loadAgentReplies(conversationId: string): void {
 export function answerCame({ author, conversationId, id, text, threadId }: Message): void {
   const list = replies.get(conversationId)
   const here = list?.filter((r) => author.kind === 'agent' && r.agentId === author.id && r.threadId === threadId && text.startsWith((r.draft ?? '').trimEnd()))
-  // One that failed at once may end before the page hears that it began.
-  const answered = here?.findLast((r) => r.status === 'running') ?? here?.findLast((r) => r.status === 'pending')
+  // The one whose words it goes on from, before an older one still at work. One that failed at once may end before the page
+  // hears that it began.
+  const answered = here?.findLast((r) => r.status === 'running' && writing(r)) ?? here?.findLast((r) => r.status === 'running') ?? here?.findLast((r) => r.status === 'pending')
   if (!list || !answered) {
     return
   }
