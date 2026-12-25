@@ -2,11 +2,18 @@
 // it and by when. The words are saved when the field is left or the card is
 // closed, together with the ones they replace: if someone changed those
 // meanwhile, what was typed stays here until its writer picks which to keep.
+// The notes come a moment after the rest (`opened`), and until then the words
+// are only read: what replaces them has to know them.
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { L } from "../../../shared/lang";
-import type { TeamBoard, TeamCard } from "../../../shared/team-board";
+import type {
+  OpenTeamCard,
+  TeamBoard,
+  TeamBoardCard,
+  TeamCard,
+} from "../../../shared/team-board";
 import { TEAM_BOARD_LIMITS } from "../../../shared/team-board";
 import { Refused } from "../rpc-errors";
 import type { CardChanges, Saved } from "../team-board";
@@ -17,7 +24,7 @@ interface Words {
   title: string;
 }
 
-const wordsOf = (card: TeamCard): Words => ({
+const wordsOf = (card: { notes?: string; title: string }): Words => ({
   notes: card.notes ?? "",
   title: card.title,
 });
@@ -25,28 +32,34 @@ const wordsOf = (card: TeamCard): Words => ({
 export const TeamCardPanel = ({
   board,
   card,
+  children,
   names,
   onClose,
   onMove,
   onRemove,
+  opened,
   save,
   say,
 }: {
   board: TeamBoard;
-  card: TeamCard;
+  card: TeamBoardCard;
+  // What goes under the card's own fields.
+  children: ReactNode;
   names: (id: string) => string;
   onClose: () => void;
   onMove: (column: string) => void;
   onRemove: () => void;
+  opened: OpenTeamCard | undefined;
   save: (changes: CardChanges, was?: Words) => Promise<Saved<TeamCard>>;
   // Tells what went wrong, if anything did.
   say: (saved: Saved<TeamCard>) => void;
 }): ReactNode => {
+  const saved = wordsOf({ notes: opened?.notes, title: card.title });
   // What is being written, null while the card shows what is saved.
   const [draft, setDraft] = useState<Words | null>(null);
   // The words the draft replaces: those there when the writing began, or the
   // last ones of mine that were saved.
-  const was = useRef<Words>(wordsOf(card));
+  const was = useRef<Words>(saved);
   // Someone else changed them since.
   const [clash, setClash] = useState(false);
   const sending = useRef<{ draft: Words; done: Promise<boolean> } | null>(null);
@@ -55,7 +68,6 @@ export const TeamCardPanel = ({
   // The day while it is typed: a year comes one figure at a time.
   const [day, setDay] = useState<string | null>(null);
 
-  const saved = wordsOf(card);
   const shown = draft ?? saved;
   const write = (words: Partial<Words>): void => {
     if (draft === null) {
@@ -239,6 +251,7 @@ export const TeamCardPanel = ({
               onChange={(e) => {
                 write({ title: e.target.value });
               }}
+              readOnly={opened === undefined}
               value={shown.title}
             />
             <label>
@@ -249,6 +262,7 @@ export const TeamCardPanel = ({
                 onChange={(e) => {
                   write({ notes: e.target.value });
                 }}
+                readOnly={opened === undefined}
                 value={shown.notes}
               />
             </label>
@@ -298,6 +312,7 @@ export const TeamCardPanel = ({
               </label>
             </div>
           </div>
+          {children}
         </div>
         <div className="bd-side-foot">
           <span className="cost">

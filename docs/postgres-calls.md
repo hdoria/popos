@@ -74,7 +74,7 @@ Depois que a sala abre, o servidor confere o acesso de novo antes de avisar algu
 
 ## No banco
 
-As migrações `0082_calls.sql` e `0084_call_entries.sql` criam `calls`, com as reuniões em andamento e as que ainda têm sala por fechar, e `call_people`, com quem está em cada uma, por qual entrada, ou está sendo chamado. Quando a sala fecha, a linha sai: não fica histórico de quem participou. Só a chamada perdida fica, como mensagem.
+As migrações `0082_calls.sql` e `0086_call_entries.sql` criam `calls`, com as reuniões em andamento e as que ainda têm sala por fechar, e `call_people`, com quem está em cada uma, por qual entrada, ou está sendo chamado. Quando a sala fecha, a linha sai: não fica histórico de quem participou. Só a chamada perdida fica, como mensagem.
 
 Apagar um canal acaba com a reunião dele, e a linha espera a sala fechar. Uma cópia restaurada volta sem ninguém nas reuniões, e as salas que ainda existirem são fechadas quando o servidor inicia.
 

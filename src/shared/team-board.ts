@@ -9,6 +9,9 @@ export const TEAM_BOARD_LIMITS = {
   cards: 500,
   columnName: 40,
   columns: 12,
+  comment: 2000,
+  // On one card.
+  comments: 200,
   notes: MAX_TASK_NOTES,
   title: MAX_TASK_TITLE,
 } as const;
@@ -37,16 +40,46 @@ export interface TeamCard {
   title: string;
 }
 
-// 'cards': adding, changing, moving and removing cards. 'columns': that, and
-// which columns there are.
+// A card as the board lists it. Its notes come only when it is open
+// (OpenTeamCard), so a board read again on every change stays small.
+export interface TeamBoardCard extends Omit<TeamCard, "notes"> {
+  // How many there are, left out when there is none.
+  comments?: number;
+}
+
+// What someone said on a card, as plain text.
+export interface TeamCardComment {
+  createdAt: number;
+  // When whoever wrote it last changed it.
+  editedAt?: number;
+  id: string;
+  // Who wrote it, also after they left. Left out once their data was deleted
+  // for good.
+  personId?: string;
+  text: string;
+}
+
+// The rest of the card a page has open, read in the same moment as the board.
+export interface OpenTeamCard {
+  // From the first to the last.
+  comments: TeamCardComment[];
+  id: string;
+  notes?: string;
+}
+
+// 'cards': adding, changing, moving and removing cards, saying something on
+// them, and changing or deleting what one said. 'columns': that, which columns
+// there are, and deleting what anyone said.
 export type TeamBoardRight = "cards" | "columns";
 
 export interface TeamBoard {
   // In the order of the columns, and inside each from top to bottom.
-  cards: TeamCard[];
+  cards: TeamBoardCard[];
   columns: TeamColumn[];
   id: string;
   name: string;
+  // The card asked for, if it is on this board.
+  open?: OpenTeamCard;
   // Everyone who sees this board now, by id: whom a card may be given to.
   people: string[];
   right: TeamBoardRight;

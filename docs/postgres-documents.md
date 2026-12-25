@@ -14,7 +14,7 @@ The server asks for consent before catalogue suggestions and before answering a 
 | `docFolderSave` | Makes a folder, or renames, describes, moves or shares one (below). |
 | `docFolderRemove` | Removes a folder when nothing is left in it. |
 | `docAdd` | Keeps a file in a folder the caller may change. |
-| `docSaveArtifact` | Copies a person's chat attachment into a folder after confirmation. |
+| `docSaveArtifact` | Copies a chat attachment, sent by a person or [made by an agent](postgres-agents.md#files-the-agent-makes), into a folder after confirmation. |
 | `docByArtifact` | Links readable attachments to their current visible copies. |
 | `docAddVersion` | Replaces the current bytes with a new upload in the same format. |
 | `docRestoreVersion` | Makes a previous revision current by creating another version. |
