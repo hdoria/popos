@@ -29,6 +29,8 @@ import type {
 } from "../../shared/connections";
 import { CATALOG, catalogInput } from "../../shared/connector-catalog";
 import type { CatalogEntry } from "../../shared/connector-catalog";
+import { ANY_DESTINATION, mayReach, placeOf } from "../../shared/destinations";
+import type { DestinationRules } from "../../shared/destinations";
 import { L } from "../../shared/lang";
 import { isAdmin } from "../policy-people";
 import { cleaner } from "../remote-mcp/clean";
@@ -55,6 +57,13 @@ import {
   connectionName,
   credential,
 } from "./connector-request";
+import {
+  blockedPlace,
+  blockedRefusal,
+  destinationRules,
+  saveDestinations,
+  tellBlocked,
+} from "./destinations";
 import { drizzleOn } from "./drizzle";
 import type { Tx } from "./drizzle";
 import { Refusal } from "./refusal";
@@ -137,7 +146,7 @@ export interface ConnectorsOptions {
   changed?: () => void;
 }
 
-const PROBLEMS: Record<RemoteProblem, () => string> = {
+const PROBLEMS: Record<Exclude<RemoteProblem, "blocked">, () => string> = {
   failed: () => L("core.remote.notMcp"),
   forbidden: () => L("core.remote.forbidden"),
   inside: () => L("core.remote.inside", { variable: INTERNAL_ENV }),
@@ -156,7 +165,11 @@ const said = (error: unknown): Refusal => {
   if (error instanceof Refusal) {
     return error;
   }
-  return new SaidRefusal(PROBLEMS[remoteProblem(error)]);
+  if (error instanceof RemoteError && error.problem === "blocked") {
+    return blockedRefusal(error.place);
+  }
+  const problem = remoteProblem(error);
+  return new SaidRefusal(PROBLEMS[problem === "blocked" ? "failed" : problem]);
 };
 
 const isSecret = (v: unknown): v is Secret =>
@@ -175,6 +188,13 @@ const tokenOf = (secret: Secret): { token?: string } => {
     token: secret.auth === "token" ? secret.token : secret.grant.tokens.access,
   };
 };
+
+// Everywhere this server goes for a connector: the service, and whoever renews
+// its sign-in, often somewhere else.
+const reachedBy = (origin: string, secret: Secret | undefined): string[] =>
+  secret?.auth === "oauth"
+    ? [origin, secret.grant.authority.token_endpoint]
+    : [origin];
 
 const cleanerOf = (secret: Secret): ((text: string) => string) =>
   cleaner({ ...tokenOf(secret), url: secret.url });
@@ -317,11 +337,60 @@ export class PostgresConnectors {
 
   // ---------- the service ----------
 
-  private remote(
+  // `work` over the guarded fetch, and to nowhere the team left out: asked
+  // before each request, so before its name is even looked up. What stopped it
+  // is told as it was, since the protocol's own steps would call it something
+  // else.
+  private async reaching<T>(
     url: string,
+    work: (o: OAuthOptions) => Promise<T>,
     signal = AbortSignal.timeout(SERVICE_MS)
-  ): OAuthOptions {
-    return { ...reachFrom(url, this.o), name: this.o.name, signal };
+  ): Promise<T> {
+    const { fetch, internal } = reachFrom(url, this.o);
+    let blocked: RemoteError | undefined;
+    const allowed: RemoteFetch = async (at, init) => {
+      try {
+        const place = await transaction(
+          this.pool,
+          async (c) => ({ blocked: await blockedPlace(c, at) }),
+          SNAPSHOT
+        );
+        if (place.blocked !== undefined) {
+          throw new RemoteError("blocked", place.blocked);
+        }
+        return await fetch(at, init);
+      } catch (error) {
+        if (error instanceof RemoteError && error.problem === "blocked") {
+          blocked ??= error;
+        }
+        throw error;
+      }
+    };
+    try {
+      return await work({
+        fetch: allowed,
+        internal,
+        name: this.o.name,
+        signal,
+      });
+    } catch (error) {
+      throw blocked ?? error;
+    }
+  }
+
+  // What stopped a person who manages connectors, in their words, and in the
+  // history when it was the team's own list.
+  private async stopped(
+    error: unknown,
+    by: { actor: string; name: string; target: string }
+  ): Promise<Refusal> {
+    if (error instanceof RemoteError && error.problem === "blocked") {
+      const { place } = error;
+      await transaction(this.pool, async (c) => {
+        await tellBlocked(drizzleOn(c), { ...by, at: Date.now(), place });
+      });
+    }
+    return said(error);
   }
 
   private async ask<T>(
@@ -331,14 +400,15 @@ export class PostgresConnectors {
     signal?: AbortSignal
   ): Promise<T> {
     const readTools = entryNamed(catalog)?.readTools;
-    return await withRemote(
-      {
-        ...tokenOf(secret),
-        url: secret.url,
-        ...(readTools === undefined ? {} : { readTools }),
-      },
-      this.remote(secret.url, signal),
-      work
+    const target = {
+      ...tokenOf(secret),
+      url: secret.url,
+      ...(readTools === undefined ? {} : { readTools }),
+    };
+    return await this.reaching(
+      secret.url,
+      async (o) => await withRemote(target, o, work),
+      signal
     );
   }
 
@@ -435,7 +505,10 @@ export class PostgresConnectors {
       throw new RemoteError("unauthorized");
     }
     try {
-      const grant = await renewGrant(kept.grant, this.remote(kept.url));
+      const grant = await this.reaching(
+        kept.url,
+        async (o) => await renewGrant(kept.grant, o)
+      );
       const secret: Secret = { ...kept, grant };
       const sealed = this.seal(row.id, secret);
       await transaction(this.pool, async (c) => {
@@ -517,27 +590,41 @@ export class PostgresConnectors {
           .from(connectorTools)
           .groupBy(connectorTools.connectorId, connectorTools.reads);
         const access = await db.select().from(connectorAccess);
+        const destinations = await destinationRules(db);
         const counted = (id: string, reads: boolean): number =>
           tools.find((t) => t.id === id && t.reads === reads)?.n ?? 0;
-        const connections = rows.map((row): ConnectionView => ({
-          access: access
-            .filter((a) => a.connectorId === row.id)
-            .map(({ agentId, level }) => ({ agentId, level })),
-          auth: row.auth,
-          checkedAt: row.checkedAt,
-          id: row.id,
-          leftOut: row.leftOut,
-          name: row.name,
-          origin: row.origin,
-          reads: counted(row.id, true),
-          state: this.unseal(row) === undefined ? "unreadable" : row.status,
-          writes: counted(row.id, false),
-          ...(row.catalog === null ? {} : { catalog: row.catalog }),
-        }));
+        const connections = rows.map((row): ConnectionView => {
+          const secret = this.unseal(row);
+          const blocked = reachedBy(row.origin, secret)
+            .map((at) => new URL(at))
+            .filter((at) => !mayReach(destinations, at))
+            .map(placeOf);
+          return {
+            access: access
+              .filter((a) => a.connectorId === row.id)
+              .map(({ agentId, level }) => ({ agentId, level })),
+            auth: row.auth,
+            checkedAt: row.checkedAt,
+            id: row.id,
+            leftOut: row.leftOut,
+            name: row.name,
+            origin: row.origin,
+            reads: counted(row.id, true),
+            state: secret === undefined ? "unreadable" : row.status,
+            writes: counted(row.id, false),
+            ...(row.catalog === null ? {} : { catalog: row.catalog }),
+            ...(blocked.length === 0 ? {} : { blocked: [...new Set(blocked)] }),
+          };
+        });
         const signedIn = [...this.landed].flatMap(([id, { personId }]) =>
           personId === actorId ? [id] : []
         );
-        return { callback: this.o.callback, connections, signedIn };
+        return {
+          callback: this.o.callback,
+          connections,
+          destinations,
+          signedIn,
+        };
       },
       SNAPSHOT
     );
@@ -659,19 +746,28 @@ export class PostgresConnectors {
     if (own !== undefined && app === undefined) {
       return { needsApp: true };
     }
-    const begun = await beginSignIn(
-      {
-        redirectUrl: this.o.callback,
-        url: wanted.url,
-        ...(app === undefined ? {} : { app }),
-        ...(own === undefined ? {} : { scope: own.scopes.join(" ") }),
-        ...(own?.provider === "google"
-          ? { extra: { access_type: "offline", prompt: "consent" } }
-          : {}),
-      },
-      this.remote(wanted.url)
-    ).catch((error: unknown) => {
-      throw said(error);
+    const request = {
+      redirectUrl: this.o.callback,
+      url: wanted.url,
+      ...(app === undefined ? {} : { app }),
+      ...(own === undefined ? {} : { scope: own.scopes.join(" ") }),
+      ...(own?.provider === "google"
+        ? { extra: { access_type: "offline", prompt: "consent" } }
+        : {}),
+    };
+    const begun = await this.reaching(wanted.url, async (o) => {
+      const answer = await beginSignIn(request, o);
+      if (answer !== "no-registration") {
+        // Where the code is traded, before the person signs in for nothing.
+        await this.mayTrade(answer.pending.authority.token_endpoint);
+      }
+      return answer;
+    }).catch(async (error: unknown) => {
+      throw await this.stopped(error, {
+        actor: from.personId,
+        name: wanted.name,
+        target: from.connectorId ?? "connectors",
+      });
     });
     if (
       begun === "no-registration" ||
@@ -687,6 +783,15 @@ export class PostgresConnectors {
       pending: begun.pending,
     });
     return { page: begun.page, signIn: id };
+  }
+
+  private async mayTrade(url: string): Promise<void> {
+    const { place } = await transaction(this.pool, async (c) => ({
+      place: await blockedPlace(c, url),
+    }));
+    if (place !== undefined) {
+      throw new RemoteError("blocked", place);
+    }
   }
 
   private forgetOld(): void {
@@ -725,12 +830,17 @@ export class PostgresConnectors {
     await transaction(this.pool, async (c) => {
       await administrator(c, personId, askedAt);
     });
-    const grant = await finishSignIn(
-      pending,
-      iss === null ? { code } : { code, iss },
-      this.remote(wanted.url)
-    ).catch((error: unknown) => {
-      throw said(error);
+    const by = {
+      actor: personId,
+      name: wanted.name,
+      target: connectorId ?? "connectors",
+    };
+    const grant = await this.reaching(
+      wanted.url,
+      async (o) =>
+        await finishSignIn(pending, iss === null ? { code } : { code, iss }, o)
+    ).catch(async (error: unknown) => {
+      throw await this.stopped(error, by);
     });
     const secret: Secret = {
       auth: "oauth",
@@ -753,7 +863,11 @@ export class PostgresConnectors {
     secret: Secret
   ): Promise<string> {
     const catalog = wanted.entry?.id ?? null;
-    const found = await this.inspect(secret, catalog);
+    const found = await this.inspect(secret, catalog, {
+      actor: actorId,
+      name: wanted.name,
+      target: "connectors",
+    });
     const id = randomUUID();
     await this.change(
       actorId,
@@ -797,12 +911,13 @@ export class PostgresConnectors {
 
   private async inspect(
     secret: Secret,
-    catalog: string | null
+    catalog: string | null,
+    by: { actor: string; name: string; target: string }
   ): Promise<RemoteTools> {
     try {
       return await this.ask(secret, catalog, async (s) => await s.tools());
     } catch (error) {
-      throw said(error);
+      throw await this.stopped(error, by);
     }
   }
 
@@ -863,8 +978,12 @@ export class PostgresConnectors {
     secret: Secret
   ): Promise<void> {
     let ended: { conversationId: string; personId: string }[] = [];
-    const { catalog } = await this.read(actorId, id);
-    const found = await this.inspect(secret, catalog);
+    const { catalog, name: known } = await this.read(actorId, id);
+    const found = await this.inspect(secret, catalog, {
+      actor: actorId,
+      name: known,
+      target: id,
+    });
     await this.change(
       actorId,
       async (c, db, now) => {
@@ -874,6 +993,8 @@ export class PostgresConnectors {
           .set({
             checkedAt: now,
             leftOut: found.leftOut,
+            // The catalog's address may have moved since it was connected.
+            origin: new URL(secret.url).origin,
             sealed: this.seal(id, secret),
             signedInAt: now,
             status: "ready",
@@ -934,8 +1055,12 @@ export class PostgresConnectors {
     const { found, used } = await this.withService(
       row,
       async (session, held) => ({ found: await session.tools(), used: held })
-    ).catch((error: unknown) => {
-      throw said(error);
+    ).catch(async (error: unknown) => {
+      throw await this.stopped(error, {
+        actor: actorId,
+        name: row.name,
+        target: row.id,
+      });
     });
     let kept = false;
     await this.change(
@@ -1050,6 +1175,18 @@ export class PostgresConnectors {
         target: connectorId,
       });
     });
+  }
+
+  // Where agents may reach (destinations.ts).
+  async setDestinations(
+    actorId: string,
+    p: { domains?: unknown; restricted?: unknown; revision?: unknown }
+  ): Promise<DestinationRules> {
+    let saved = ANY_DESTINATION;
+    await this.change(actorId, async (c, _db, now) => {
+      saved = await saveDestinations(c, actorId, p, now);
+    });
+    return saved;
   }
 
   private async read(actorId: string, id: unknown): Promise<Row> {

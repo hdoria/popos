@@ -3,6 +3,8 @@
 // signatures included, then the results. It has no switch for one call per
 // answer, so more than one can come even where only one may go.
 import type { AiModel } from "../../shared/ai-providers";
+import { failedWith, piece, piecedArguments } from "./event-stream";
+import type { Parts } from "./event-stream";
 import {
   exchange,
   isRecord,
@@ -44,7 +46,10 @@ const callNames = (items: unknown[]): unknown[] =>
     .filter((s) => s.type === "function_call")
     .map((s) => s.name);
 
-function bodyOf(request: ReplyRequest, model: AiModel): unknown {
+function bodyOf(
+  request: ReplyRequest,
+  model: AiModel
+): Record<string, unknown> {
   const reads = request.reads ?? [];
   const offered = request.tools ?? [];
   const tools =
@@ -93,6 +98,14 @@ const ENDS: Record<string, Answer["end"]> = {
   requires_action: "completed",
 };
 
+const textOf = (steps: Record<string, unknown>[]): string =>
+  steps
+    .filter((s) => s.type === "model_output")
+    .flatMap((s) => records(s.content))
+    .filter((p) => p.type === "text" && typeof p.text === "string")
+    .map((p) => p.text)
+    .join("");
+
 function answerOf(body: Record<string, unknown>): Answer {
   const steps = records(body.steps);
   return {
@@ -101,12 +114,65 @@ function answerOf(body: Record<string, unknown>): Answer {
       .map((s) => ({ arguments: s.arguments, id: s.id, name: s.name })),
     end: wordIn(ENDS, body.status) ?? "failed",
     items: steps,
-    text: steps
-      .filter((s) => s.type === "model_output")
-      .flatMap((s) => records(s.content))
-      .filter((p) => p.type === "text" && typeof p.text === "string")
-      .map((p) => p.text)
-      .join(""),
+    text: textOf(steps),
+  };
+}
+
+// The events of ai.google.dev/gemini-api/docs/interactions/streaming. The last
+// one brings how it ended and the count, but no step: those are put together
+// from their own pieces. An answer cut before it, or by an `error`, is none.
+function partsOf(): Parts {
+  const steps = new Map<unknown, Record<string, unknown>>();
+  const pieces = new Map<unknown, string>();
+  let end: Record<string, unknown> = {};
+  const grows = (index: unknown, delta: Record<string, unknown>): void => {
+    const step = steps.get(index);
+    if (step === undefined) {
+      return;
+    }
+    if (delta.type === "text") {
+      const content = records(step.content);
+      const last = content.at(-1);
+      step.content =
+        last?.type === "text"
+          ? [
+              ...content.slice(0, -1),
+              { ...last, text: piece(last.text) + piece(delta.text) },
+            ]
+          : [...content, { text: piece(delta.text), type: "text" }];
+    } else if (delta.type === "thought_signature") {
+      step.signature = delta.signature;
+    } else if (delta.type === "thought_summary") {
+      step.summary = [...records(step.summary), delta.content];
+    } else if (delta.type === "arguments_delta") {
+      pieces.set(index, piece(pieces.get(index)) + piece(delta.arguments));
+    }
+  };
+  return {
+    hear: ({ delta, error, event_type: type, index, interaction, step }) => {
+      if (type === "step.start" && isRecord(step)) {
+        steps.set(index, { ...step });
+      } else if (type === "step.delta" && isRecord(delta)) {
+        grows(index, delta);
+      } else if (type === "interaction.completed" && isRecord(interaction)) {
+        end = interaction;
+        return "last";
+      } else if (type === "error") {
+        return failedWith(isRecord(error) && error.code, steps.size > 0);
+      }
+      return "more";
+    },
+    said: () => textOf([...steps.values()]),
+    whole: () => ({
+      status: end.status,
+      steps: [...steps].map(([index, step]) => {
+        const args = piece(pieces.get(index));
+        return args === ""
+          ? step
+          : { ...step, arguments: piecedArguments(args) };
+      }),
+      usage: end.usage,
+    }),
   };
 }
 
@@ -124,6 +190,11 @@ export function geminiService(
         {
           body: bodyOf(request, model),
           headers: geminiHeaders(key),
+          parts: {
+            asks: { stream: true },
+            start: partsOf,
+            wrote: request.wrote,
+          },
           url: `${GEMINI_URL}/interactions`,
         },
         signal,

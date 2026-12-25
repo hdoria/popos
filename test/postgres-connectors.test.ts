@@ -34,6 +34,10 @@ import { INTERNAL_ENV, remoteFetch } from "../src/core/remote-mcp/reach";
 import { AdministrationRefusal } from "../src/shared/administration";
 import { CONNECTION_LIMITS } from "../src/shared/connections";
 import type { ConnectOutcome } from "../src/shared/connections";
+import {
+  ANY_DESTINATION,
+  DESTINATION_LIMITS,
+} from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
 import { noPrograms } from "./helpers/fake-claude";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
@@ -145,20 +149,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const server = async (
       fake: FakeRemote | undefined,
-      o: { installation?: ProofInstallation; serverKey?: Buffer } = {}
+      o: {
+        // Another name for the same service, as where its sign-in is renewed.
+        alias?: string;
+        installation?: ProofInstallation;
+        serverKey?: Buffer;
+      } = {}
     ) => {
       const installation = o.installation ?? alpha;
       const pool = await startInstallation(installation);
       pools.push(pool);
+      const { alias } = o;
       const internal = fake === undefined ? [] : [fake.origin];
+      const real = remoteFetch({ internal });
       const changed = vi.fn<() => void>();
       const key =
         o.serverKey ?? Buffer.from(installation.secrets.serverKey, "base64");
       const connectors = new PostgresConnectors(pool, {
         callback: CALLBACK,
         changed,
-        fetch: remoteFetch({ internal }),
-        internal,
+        fetch: async (url, init) => {
+          const at = String(url);
+          return await real(
+            alias === undefined || fake === undefined
+              ? at
+              : at.replace(alias, fake.origin),
+            init
+          );
+        },
+        internal: alias === undefined ? internal : [...internal, alias],
         name: "PopOS",
         sealer: sealer(key, installation.identity.id, "connectors v1"),
       });
@@ -187,7 +206,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     const cleared = async (): Promise<void> => {
       await sql.query("DELETE FROM connectors");
-      await sql.query("DELETE FROM activity WHERE kind LIKE 'connector.%'");
+      await sql.query("DELETE FROM allowed_destinations");
+      await sql.query(
+        "DELETE FROM activity WHERE kind LIKE 'connector.%' OR kind LIKE 'destination.%'"
+      );
     };
 
     beforeAll(async () => {
@@ -291,6 +313,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toStrictEqual({
         callback: CALLBACK,
         connections: [],
+        destinations: ANY_DESTINATION,
         signedIn: [],
       });
 
@@ -633,6 +656,228 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(s.connectors.list(owner)).resolves.toMatchObject({
         connections: [],
       });
+    }, 60_000);
+
+    it("lets only the owner and administrators say where agents may reach, and keeps it", async () => {
+      const s = await server(undefined);
+      const admin = await s.joins("admin");
+      const member = await s.joins("member");
+      const wanted = {
+        domains: [" Example.com ", "*.example.com", "https://example.com/a"],
+        restricted: true,
+        revision: 0,
+      };
+      await expect(
+        refusal(s.connectors.setDestinations(member, wanted))
+      ).resolves.toBe("not-allowed");
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        destinations: ANY_DESTINATION,
+      });
+
+      const kept = {
+        domains: ["example.com", "*.example.com"],
+        restricted: true,
+        revision: 1,
+      };
+      await expect(
+        s.connectors.setDestinations(admin, wanted)
+      ).resolves.toStrictEqual(kept);
+      // Saved over what they did not see, or not a domain: nothing changes.
+      const refused = [
+        [wanted, L("core.destinations.changed")],
+        [
+          { ...kept, domains: ["*.com"] },
+          L("shared.destinations.invalid", { typed: "*.com" }),
+        ],
+        [
+          {
+            ...kept,
+            domains: Array.from(
+              { length: DESTINATION_LIMITS.domains + 1 },
+              (_, i) => `n${i}.example.com`
+            ),
+          },
+          L("shared.destinations.tooMany", { max: DESTINATION_LIMITS.domains }),
+        ],
+        [{ ...kept, domains: "example.com" }, "invalid"],
+        [{ ...kept, restricted: "false" }, "invalid"],
+        [{ ...kept, revision: undefined }, L("core.destinations.changed")],
+      ] as const;
+      const said = refused.map(
+        async ([p]) => await refusal(s.connectors.setDestinations(owner, p))
+      );
+      await expect(Promise.all(said)).resolves.toStrictEqual(
+        refused.map(([, why]) => why)
+      );
+      // The same again is no change.
+      await expect(
+        s.connectors.setDestinations(owner, kept)
+      ).resolves.toStrictEqual(kept);
+
+      // Another start, and another installation.
+      const again = await server(undefined);
+      await expect(again.connectors.list(owner)).resolves.toMatchObject({
+        destinations: kept,
+      });
+      const other = await server(undefined, { installation: beta });
+      await expect(other.connectors.list(owner)).resolves.toMatchObject({
+        destinations: ANY_DESTINATION,
+      });
+
+      await again.connectors.setDestinations(owner, {
+        domains: ["example.com", "new.example"],
+        restricted: false,
+        revision: 1,
+      });
+      const history = await new PostgresTeamHistory(s.pool).activity(owner, {
+        kind: "destination",
+      });
+      expect(history.map((e) => [e.personId, e.kind, e.detail])).toStrictEqual([
+        [
+          owner,
+          "destination.changed",
+          { added: "new.example", mode: "any", removed: "*.example.com" },
+        ],
+        [
+          admin,
+          "destination.changed",
+          { added: "example.com, *.example.com", mode: "listed" },
+        ],
+      ]);
+
+      await s.admin.suspendPerson(owner, admin);
+      await expect(
+        refusal(
+          s.connectors.setDestinations(admin, {
+            ...ANY_DESTINATION,
+            revision: 2,
+          })
+        )
+      ).resolves.toBe("not-allowed");
+    }, 60_000);
+
+    it("reaches no service the team left out, says where, and sends it no secret", async () => {
+      const fake = await service({ auth: { token: TOKEN } });
+      const s = await server(fake);
+      const place = new URL(fake.origin).host;
+      const blocked = L("core.destinations.blocked", { place });
+      // Nobody set a list: as before there was one.
+      const id = idOf(await s.connectors.connect(owner, byToken(fake)));
+      const before = fake.asked.length;
+
+      const domains = ["example.com"];
+      await s.connectors.setDestinations(owner, {
+        domains,
+        restricted: true,
+        revision: 0,
+      });
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        connections: [{ blocked: [place], id, state: "ready" }],
+      });
+      const tried = [
+        s.connectors.connect(owner, byToken(fake, "Other")),
+        s.connectors.reconnect(owner, { id, token: OTHER_TOKEN }),
+        s.connectors.check(owner, id),
+      ].map(refusal);
+      await expect(Promise.all(tried)).resolves.toStrictEqual([
+        blocked,
+        blocked,
+        blocked,
+      ]);
+      expect(fake.asked).toHaveLength(before);
+      const history = await new PostgresTeamHistory(s.pool).activity(owner, {
+        kind: "destination.refused",
+      });
+      // Asked at the same time, so told in any order.
+      const told = history.map((e) => JSON.stringify([e.personId, e.detail]));
+      expect(told.toSorted()).toStrictEqual(
+        ["Other", "Tracker", "Tracker"].map((name) =>
+          JSON.stringify([owner, { destination: place, name }])
+        )
+      );
+      const seen = JSON.stringify([await everything(s.pool), history, logged]);
+      for (const secret of [TOKEN, OTHER_TOKEN, fake.url]) {
+        expect(seen).not.toContain(secret);
+      }
+
+      await s.connectors.setDestinations(owner, {
+        domains: [...domains, place],
+        restricted: true,
+        revision: 1,
+      });
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe("ok");
+      const { connections } = await s.connectors.list(owner);
+      expect(connections[0]).not.toHaveProperty("blocked");
+
+      // A rule nobody can read lets nothing out.
+      const asked = fake.asked.length;
+      await sql.query("ALTER TABLE allowed_destinations RENAME TO gone");
+      try {
+        await expect(refusal(s.connectors.check(owner, id))).resolves.not.toBe(
+          "ok"
+        );
+      } finally {
+        await sql.query("ALTER TABLE gone RENAME TO allowed_destinations");
+      }
+      expect(fake.asked).toHaveLength(asked);
+    }, 60_000);
+
+    it("checks where a sign-in is traded and renewed too, and keeps it when that is left out", async () => {
+      const fake = await service({ auth: "oauth" });
+      const { port } = new URL(fake.origin);
+      const alias = `http://login.test:${port}`;
+      const elsewhere = new URL(alias).host;
+      const place = new URL(fake.origin).host;
+      fake.oauth.metadata.token_endpoint = `${alias}/token`;
+      const s = await server(fake, { alias });
+      const blocked = L("core.destinations.blocked", { place: elsewhere });
+      const asked = { auth: "oauth", name: "Tracker", url: fake.url };
+      const allow = async (domains: string[]): Promise<void> => {
+        const { destinations } = await s.connectors.list(owner);
+        const { revision } = destinations;
+        const p = { domains, restricted: true, revision };
+        await s.connectors.setDestinations(owner, p);
+      };
+      const traded = () => fake.asked.filter((a) => a.path === "/token").length;
+
+      // Before the person goes and signs in for nothing.
+      await allow([place]);
+      await expect(refusal(s.connectors.connect(owner, asked))).resolves.toBe(
+        blocked
+      );
+      // Left out while they were at the service's page.
+      await allow([place, elsewhere]);
+      const away = await signInAt(
+        pageOf(await s.connectors.connect(owner, asked))
+      );
+      await allow([place]);
+      await expect(refusal(s.connectors.finish(owner, away))).resolves.toBe(
+        blocked
+      );
+      expect(traded()).toBe(0);
+
+      await allow([place, elsewhere]);
+      const back = await signInAt(
+        pageOf(await s.connectors.connect(owner, asked))
+      );
+      await s.connectors.finish(owner, back);
+      const { connections } = await s.connectors.list(owner);
+      const id = connections[0]?.id;
+      expect(traded()).toBe(1);
+
+      // Not a sign-in that ended: let in again, it renews as it would have.
+      await allow([place]);
+      fake.oauth.live.clear();
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe(
+        blocked
+      );
+      expect(traded()).toBe(1);
+      await expect(s.connectors.list(owner)).resolves.toMatchObject({
+        connections: [{ blocked: [elsewhere], id, state: "ready" }],
+      });
+      await allow([place, elsewhere]);
+      await expect(refusal(s.connectors.check(owner, id))).resolves.toBe("ok");
+      expect(traded()).toBe(2);
     }, 60_000);
 
     it("gives an agent nothing until told to, and takes it back with the agent or the connector", async () => {

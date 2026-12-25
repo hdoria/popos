@@ -6,6 +6,7 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionsView } from "../src/shared/connections";
+import { ANY_DESTINATION } from "../src/shared/destinations";
 import { L } from "../src/shared/lang";
 
 const { document, window } = parseHTML(
@@ -48,7 +49,12 @@ const { ConnectionsCard } =
   await import("../src/renderer/src/components/Connections");
 const { connect } = await import("../src/renderer/src/rpc");
 
-const result: ConnectionsView = { callback: "", connections: [], signedIn: [] };
+const result: ConnectionsView = {
+  callback: "",
+  connections: [],
+  destinations: ANY_DESTINATION,
+  signedIn: [],
+};
 const LOST = { transport: 0 };
 
 let root: Root;
