@@ -12,6 +12,8 @@ import type { Asked } from "./provider-itself";
 export type Plan = "enterprise" | "max" | "pro" | "team";
 
 const HOURS = 3_600_000;
+// The most a sign-out waits for the settings to be asked for.
+const SETTINGS_MS = 5000;
 const ACCOUNT = "aaaaaaaa-0000-4000-8000-000000000001";
 const ORGANIZATION = "bbbbbbbb-0000-4000-8000-000000000002";
 const EMAIL = "dona@example.com";
@@ -120,6 +122,12 @@ export class FakeAnthropic extends ProviderItself {
   // old, and how many times it did.
   giving = 0;
   renewed = 0;
+  // How long a sign-out waits for its answer once the workspace's settings went
+  // out. The program asks for both at once and does what the settings say only
+  // when it has them: an answer that comes first is a sign-out without them.
+  // Undefined: it waits for nothing.
+  settles: number | undefined;
+  private settingsOut = false;
   // Those it takes. A refresh token is good once.
   private tokens = FIRST;
 
@@ -134,6 +142,8 @@ export class FakeAnthropic extends ProviderItself {
     this.thinks = 0;
     this.parts = ["Hi!"];
     this.giving = 0;
+    this.settles = undefined;
+    this.settingsOut = false;
     this.named = "Casa Fixture";
     this.settings = undefined;
   }
@@ -148,6 +158,9 @@ export class FakeAnthropic extends ProviderItself {
     res: ServerResponse
   ): Promise<void> {
     const where = `${host}${url.split("?")[0]}`;
+    if (this.settles !== undefined && where.endsWith("/revoke")) {
+      await this.settled(this.settles);
+    }
     const fails = Object.entries(this.fails).find(([end]) =>
       where.endsWith(end)
     )?.[1];
@@ -169,6 +182,17 @@ export class FakeAnthropic extends ProviderItself {
     }
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(said));
+    this.settingsOut ||= where.endsWith("/settings");
+  }
+
+  // Not for ever: a program that never asks for them is still answered.
+  private async settled(ms: number): Promise<void> {
+    const by = Date.now() + SETTINGS_MS;
+    while (!this.settingsOut && Date.now() < by) {
+      // oxlint-disable-next-line no-await-in-loop -- asks again until it is so
+      await delay(5);
+    }
+    await delay(ms);
   }
 
   private reply(asked: string, body: string): [number, object] {
