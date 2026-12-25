@@ -28,11 +28,16 @@ afterEach(() => {
   refused = false;
 });
 
-async function refusing(o?: { bytes: number; ms: number }): Promise<number> {
+async function refusing(
+  o?: { bytes: number; ms: number },
+  first?: number
+): Promise<number> {
   const mine = createServer((req, res) => {
     asked = req;
     const read = async (): Promise<void> => {
       try {
+        // As long as it takes to know who asks.
+        await delay(first);
         await body(req, LIMIT);
         res.writeHead(204).end();
       } catch {
@@ -109,13 +114,16 @@ describe("a request too big to be taken", () => {
     expect(heard()).toMatch(/^x-content-type-options: nosniff\r$/imu);
   });
 
-  it("is told so when all of it had arrived", async () => {
-    const port = await refusing();
-    const { ended, heard, socket } = await sender(port, LIMIT + 1);
-    socket.write(Buffer.alloc(LIMIT + 1));
-    await expect(ended()).resolves.toBe("");
-    expect(heard()).toMatch(/^HTTP\/1\.1 413 /u);
-  });
+  it.each([0, 50])(
+    "is told so when all of it had arrived, %i ms before",
+    async (first) => {
+      const port = await refusing(undefined, first);
+      const { ended, heard, socket } = await sender(port, LIMIT + 1);
+      socket.write(Buffer.alloc(LIMIT + 1));
+      await expect(ended()).resolves.toBe("");
+      expect(heard()).toMatch(/^HTTP\/1\.1 413 /u);
+    }
+  );
 
   it("is told so every time to whoever sends it at once, as a page does", async () => {
     const port = await refusing();

@@ -11,9 +11,9 @@ import type {
 } from "node:http";
 
 // Reading on without an end would let anyone keep the server busy. Our own page
-// sends no more than this in one call (index.ts), and a minute is enough for it
-// at 9 Mbit/s. Past either, the connection is cut.
-const REST = { bytes: 64 * 1024 * 1024, ms: 60_000 };
+// sends no more than this in one call, and waits no longer for its answer
+// (index.ts). Past either, the connection is cut.
+const REST = { bytes: 64 * 1024 * 1024, ms: 120_000 };
 
 export function refuseTooLarge(
   req: IncomingMessage,
