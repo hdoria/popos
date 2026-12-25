@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { postgresSnapshot } from "../src/server/postgres-chat";
-import type { Method, Result } from "../src/shared/rpc";
+import type { Method, Params, Result } from "../src/shared/rpc";
 
 const noop = (): void => {};
 const { document, window } = parseHTML(
@@ -62,7 +62,10 @@ const snapshot = postgresSnapshot(
     prefs: { language: "en" },
   }
 );
-async function fakeCall<M extends Method>(method: M): Promise<Result<M>> {
+async function fakeCall<M extends Method>(
+  method: M,
+  ..._params: Params<M> extends undefined ? [] : [Params<M>]
+): Promise<Result<M>> {
   await Promise.resolve();
   if (method !== "snapshot") {
     throw new Error(`Nothing answers ${method}`);
