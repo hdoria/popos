@@ -561,6 +561,29 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     expect(output).not.toContain(KEY);
   }, 240_000);
 
+  it("gets the app's own styles when the network loses them once", async () => {
+    const page = await signIn(DESKTOP);
+    await page.locator(".sidebar").waitFor();
+    const asked: string[] = [];
+    page.on("request", (r) => {
+      if (/\/index-[^/]*\.css$/u.test(r.url())) {
+        asked.push(r.url());
+      }
+    });
+    await lose(page, /\/index-[^/]*\.css$/u, 1);
+    await page.reload();
+    await expect
+      .poll(
+        async () =>
+          await page
+            .locator(".main")
+            .evaluate((e) => getComputedStyle(e).display)
+      )
+      .toBe("flex");
+    expect(asked).toHaveLength(2);
+    expect(errors).toStrictEqual([]);
+  }, 120_000);
+
   // Its styles come in the subscriptions' file, which it shares.
   it.each([
     ["script", /\/PeopleRoles-[^/]*\.js$/u],
