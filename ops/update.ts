@@ -445,6 +445,11 @@ async function goBack(
       throw new Error(`PostgreSQL did not say whether ${BEFORE} is there`);
     }
     await one.psql(aside === "1" ? PUT_BACK : LEAVE);
+    // An exit code alone doesn't say that it ran, and what comes next removes
+    // whatever still has the name of the one from before.
+    if (aside === "1" && (await one.psql(IS_ASIDE)) !== "0") {
+      throw new Error(`PostgreSQL did not say that ${BEFORE} was put back`);
+    }
     await freeRoom(one, d);
     await one.psql(rolesSql(readIdentity(one.layout.identity)));
     await startServer(one, under.from, d);

@@ -858,6 +858,29 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
   });
 
+  it("removes nothing until it is told that the one from before was put back", async () => {
+    const real = docker;
+    // Ends well, and what it was given never ran.
+    const deaf: Deps["docker"] = (signal) => async (args, o) =>
+      o?.input?.includes("popos_before RENAME TO popos;") === true
+        ? ""
+        : await real(signal)(args, o);
+    ways.set(NEW, "unhealthy");
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: deaf,
+      })
+    ).rejects.toThrow("was put back");
+    expect(host("acme").databases.get("popos_before")?.holds).toStrictEqual([
+      "history",
+    ]);
+    expect(isOpen("acme")).toBeFalsy();
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+  });
+
   // A power cut could open it again, with the new version behind it.
   it("is sure that the disk says that the site is closed before it goes on", async () => {
     const sites = path.dirname(layout("acme").site);

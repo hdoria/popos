@@ -1,7 +1,7 @@
 // What an installation made by ops/new-client.ts is: its names, the files in its directory and when to refuse.
 // Nothing here talks to Docker. docs/new-client.md says what each file is for.
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { INSTALLATION_ID } from '../src/core/postgres/revocations'
@@ -287,7 +287,7 @@ function writeBeside(path: string, text: string, mode: number): string {
   const fd = openSync(temp, 'wx', mode)
   try {
     try {
-      writeSync(fd, text)
+      writeFileSync(fd, text)
       fsyncSync(fd)
     } finally {
       closeSync(fd)
