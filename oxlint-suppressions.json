@@ -21227,7 +21227,7 @@
       "count": 1
     },
     "curly": {
-      "count": 6
+      "count": 5
     },
     "eqeqeq": {
       "count": 2
@@ -21238,23 +21238,17 @@
     "no-eq-null": {
       "count": 2
     },
-    "no-plusplus": {
-      "count": 2
-    },
     "no-sequences": {
       "count": 1
     },
     "no-use-before-define": {
       "count": 1
     },
-    "promise/always-return": {
+    "promise/prefer-catch": {
       "count": 1
     },
-    "promise/prefer-catch": {
-      "count": 3
-    },
     "react-hooks/exhaustive-deps": {
-      "count": 2
+      "count": 1
     },
     "react/button-has-type": {
       "count": 5
@@ -21269,7 +21263,7 @@
       "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 12
+      "count": 9
     },
     "typescript/no-unnecessary-type-assertion": {
       "count": 1

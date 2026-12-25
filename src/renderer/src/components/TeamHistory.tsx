@@ -9,6 +9,7 @@ import type { PersonView } from '../../../shared/people-view'
 import type { Result } from '../../../shared/rpc'
 import type { ActivityEntry } from '../../../shared/types'
 import { productName } from '../brand'
+import { readAgain } from '../read-again'
 import { call } from '../rpc'
 import { serves } from '../served'
 import { roleLabel, useStore } from '../store'
@@ -284,14 +285,11 @@ export function TeamHistory({ people, suspended, owner }: { people: PersonView[]
   }
   useEffect(() => {
     if (!departures || failed) return
-    let live = true
-    void call('removedPeople', canPurge ? { includeUnpurged: true } : undefined).then(
-      (list) => live && setRemoved(list),
-      () => live && setFailed('read')
-    )
-    return () => {
-      live = false
-    }
+    return readAgain(async () => await call('removedPeople', canPurge ? { includeUnpurged: true } : undefined), setRemoved, (again) => {
+      if (!again) {
+        setFailed('read')
+      }
+    })
   }, [departures, failed, revision, canPurge])
 
   // A refusal can mean the reader lost access. Clear both cards, including already loaded pages.
@@ -345,31 +343,31 @@ function Activity({ names, revision, onFailure }: { names: Map<string, string>; 
   const [entries, setEntries] = useState<ActivityEntry[]>([])
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(true)
-  const request = useRef(0)
+  const stop = useRef<(() => void) | null>(null)
 
   const load = (last?: ActivityEntry): void => {
-    const current = ++request.current
+    stop.current?.()
     setBusy(true)
     if (!last) setEntries([])
-    void call('activity', {
+    stop.current = readAgain(async () => await call('activity', {
       ...(personId ? { personId } : {}),
       ...(kind ? { kind } : {}),
       ...(last ? { before: last.at, beforeId: last.id } : {})
-    }).then(
-      (page) => {
-        if (request.current !== current) return
-        setEntries((items) => (last ? [...items, ...page] : page))
-        setMore(page.length === ACTIVITY_PAGE_SIZE)
-        setBusy(false)
-      },
-      () => request.current === current && onFailure()
-    )
+    }), (page) => {
+      setEntries((items) => (last ? [...items, ...page] : page))
+      setMore(page.length === ACTIVITY_PAGE_SIZE)
+      setBusy(false)
+    }, (again) => {
+      if (!again) {
+        onFailure()
+      }
+    })
   }
   useEffect(() => {
     load()
     return () => {
       // Ignore a late page after a filter change, refresh or demotion.
-      request.current++
+      stop.current?.()
     }
   }, [personId, kind, invites, agents, revision])
 

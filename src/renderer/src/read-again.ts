@@ -6,21 +6,24 @@ import { NoAnswer } from "./rpc-errors";
 const AGAIN_MS = [1000, 3000, 9000];
 
 // How long to wait before asking again, with `lost` reads lost before this one.
-// Nothing when the server did answer, or after the last of them.
+// Nothing after a refusal, or after the last of them.
 export const againIn = (error: unknown, lost: number): number | undefined =>
   error instanceof NoAnswer ? AGAIN_MS[lost] : undefined;
 
-// Reads until an answer comes, saying each one lost. Only for what changes
-// nothing: a change that got no answer may have been made. Returns what stops it.
+// Reads until an answer comes. Each failure is told, and whether the read is
+// asked for again. Only for what changes nothing: a change that got no answer
+// may have been made. Returns what stops it, and drops an answer still to come.
 export const readAgain = <Found>(
   read: () => Promise<Found>,
   came: (found: Found) => void,
-  failed: () => void
+  failed: (again: boolean) => void
 ): (() => void) => {
   let live = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const start = (lost: number): void => {
-    ask(lost).catch(failed);
+    ask(lost).catch(() => {
+      failed(false);
+    });
   };
   const ask = async (lost: number): Promise<void> => {
     let found: Found;
@@ -30,8 +33,8 @@ export const readAgain = <Found>(
       if (!live) {
         return;
       }
-      failed();
       const wait = againIn(error, lost);
+      failed(wait !== undefined);
       if (wait !== undefined) {
         timer = setTimeout(() => {
           start(lost + 1);
