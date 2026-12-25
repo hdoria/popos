@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { Server, ServerResponse } from "node:http";
+import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 
@@ -23,7 +23,6 @@ describe("the last requests of a server that stops", () => {
   let done: EventTarget;
   let working: number;
   let stream: EventStream | undefined;
-  let events: ServerResponse | undefined;
   const clients: Socket[] = [];
 
   const send = async (text: string): Promise<Socket> => {
@@ -48,7 +47,6 @@ describe("the last requests of a server that stops", () => {
     done = new EventTarget();
     working = 0;
     stream = undefined;
-    events = undefined;
     server = createServer((req, res) => {
       void (async () => {
         for await (const _part of req) {
@@ -63,7 +61,6 @@ describe("the last requests of a server that stops", () => {
           stream = openEventStream(res, page, {});
           // More than the connection holds while nobody reads it.
           stream.write(randomBytes(20_000_000).toString("hex"));
-          events = res;
           return;
         }
         working += 1;
@@ -130,7 +127,7 @@ describe("the last requests of a server that stops", () => {
     const client = await send(get("/events"));
     client.pause();
     await vi.waitFor(() => {
-      expect(events?.writableNeedDrain).toBeTruthy();
+      expect(stream?.unsent()).toBeGreaterThan(0);
     });
     const closed = once(server, "close");
     last.stop();

@@ -15,6 +15,13 @@ export interface Outbox {
 
 // One write at most this large, so even a slow page shows that it takes some.
 const PIECE = 16 * 1024;
+// The sockets of the lines that have bytes to send now.
+const sending = new WeakSet<Writable>();
+
+// Whether a line still has bytes to send on this socket. The socket itself can't
+// say it: only one piece at a time is in it.
+export const stillSending = (socket: Writable): boolean => sending.has(socket);
+
 // How often a line with bytes to send is looked at again: the time it is given
 // can get shorter while it waits.
 const LOOK_MS = 5000;
@@ -39,6 +46,11 @@ export const outbox = (
 
   const change = (bytes: number): void => {
     unsent += bytes;
+    if (unsent > 0) {
+      sending.add(socket);
+    } else {
+      sending.delete(socket);
+    }
     if (bytes !== 0) {
       count?.(bytes);
     }

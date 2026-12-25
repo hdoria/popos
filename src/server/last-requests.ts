@@ -5,6 +5,8 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
+import { stillSending } from "./outbox";
+
 export class LastRequests {
   private readonly open = new Map<ServerResponse, IncomingMessage>();
   private readonly sockets = new Set<Socket>();
@@ -37,11 +39,12 @@ export class LastRequests {
   }
 
   // How many connections it closed. An answer nobody reads is no work either,
-  // also while whoever writes it waits to end it (event-stream.ts).
+  // also while whoever writes it waits to end it (event-stream.ts, outbox.ts).
   cut(): number {
     const working = new Set<Socket>();
     for (const [res, { complete, socket }] of this.open) {
-      if (complete && !res.writableEnded && !res.writableNeedDrain) {
+      const unread = res.writableNeedDrain || stillSending(res);
+      if (complete && !res.writableEnded && !unread) {
         working.add(socket);
       }
     }
