@@ -523,7 +523,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file', 'run_code', 'web_read'] as const
 // One tool a round asked for, by its name alone, and whether its arguments made sense.
 export interface ReceiptCall {
   tool: (typeof RECEIPT_TOOLS)[number]
@@ -625,9 +625,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'remember', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page', 'create_document', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080, 0086, 0093: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086, 0093, 0097: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {

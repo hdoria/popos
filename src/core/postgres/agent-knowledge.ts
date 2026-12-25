@@ -11,6 +11,7 @@ import type { Asked } from './agent-access'
 import { canReadFolder, readableVersion, type KnowledgeAudience } from './agent-knowledge-access'
 import { ownerIdIn } from './agents'
 import { loadWorld, subtree } from './document-access'
+import type { World } from './document-access'
 import { documentContains, documentSnippet } from './document-search'
 import { documentVersions as old } from './document-versions-schema'
 import { shareDocsLock } from './documents'
@@ -63,14 +64,15 @@ export async function audienceOf(c: PoolClient, a: Asked, personal: boolean): Pr
   return { kind: 'channel', readers: people.filter(p => sees(p, a.conversation, owner)) }
 }
 
-async function foldersFor(c: PoolClient, a: Asked, personal: boolean): Promise<DocFolder[]> {
+// The folders the agent reads there, for whoever will read what it says, and all that whoever asked may know about.
+export async function readableFolders(c: PoolClient, a: Asked, personal: boolean): Promise<{ folders: DocFolder[]; world: World } | undefined> {
   // Most installations have no grants. Avoid fetching a folder tree for every mention.
   if (!personal && !(await c.query(
     `SELECT 1 FROM document_folder_agent_access WHERE agent_id = $1
-     UNION ALL SELECT 1 FROM document_folders WHERE all_agents = 'read' LIMIT 1`, [a.agent.id])).rowCount) return []
+     UNION ALL SELECT 1 FROM document_folders WHERE all_agents = 'read' LIMIT 1`, [a.agent.id])).rowCount) return undefined
   const audience = await audienceOf(c, a, personal)
-  const { folders } = await loadWorld(c, a.person)
-  return folders.filter(f => canReadFolder(a.person, a.agent, audience, folders, f.id))
+  const world = await loadWorld(c, a.person)
+  return { folders: world.folders.filter(f => canReadFolder(a.person, a.agent, audience, world.folders, f.id)), world }
 }
 
 const missing = JSON.stringify({ available: false })
@@ -307,7 +309,7 @@ export async function knowledgeFor(c: PoolClient, a: Asked, personal: boolean, r
   if (calls.some(k => WIKI.includes(k.name))) await c.query('SELECT pg_advisory_xact_lock_shared($1)', [WIKI_LOCK])
   if (needsDocs) await shareDocsLock(c)
   if (needsRecipes) await shareSkillsLock(c)
-  const folders = await foldersFor(c, a, personal)
+  const { folders } = await readableFolders(c, a, personal) ?? { folders: [] }
   const offered: ReadTool[] = [...(a.agent.wiki === 'read' ? WIKI : []), ...(folders.length ? DOCS : [])]
   const db = drizzleOn(c)
   if (privateChat && !calls.length && searchable.length) offered.push('search_memories')

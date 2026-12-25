@@ -13,7 +13,7 @@ import { drizzleOn } from './drizzle'
 import { noticesFor } from './notices-to-read'
 import { sees } from './opening'
 import { agentQuestions, agentReplies, agents, conversationPeople, conversations, invites, messages, people, toolApprovals } from './schema'
-import { proposalOfRow } from './tool-approvals'
+import { foldersOf, proposalOfRow } from './tool-approvals'
 import { transaction } from './transaction'
 
 const recentJoin = (issuer: string, now: number) => and(
@@ -85,10 +85,11 @@ export async function inboxFor(pool: Pool, docs: Pick<PostgresDocuments, 'waitin
         ...(q.decisions ? { decisions: q.decisions, answers: q.answers ?? [] } : {})
       })
     }
+    const folders = await foldersOf(c, id, proposals)
     for (const p of proposals) {
       const row = visible.get(p.replyId)
       if (!row || row.conversationId !== p.conversationId || row.agentId !== p.agentId) continue
-      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(row.answerId === null ? {} : { messageId: row.answerId }), proposal: proposalOfRow(p, now) })
+      ;(inbox.toolProposals ??= []).push({ agentId: p.agentId, conversationId: p.conversationId, ...(row.answerId === null ? {} : { messageId: row.answerId }), proposal: proposalOfRow(p, now, folders) })
     }
     return { inbox, admin }
   }, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
