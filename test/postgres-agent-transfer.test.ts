@@ -660,10 +660,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(listed(without)).resolves.toStrictEqual(
         [faro.id, nilo].toSorted()
       );
-      const told = JSON.stringify([
-        without.events(),
-        await without.call("snapshot"),
-      ]);
+      const now = await without.call("snapshot");
+      const told = JSON.stringify([without.events(), now]);
       for (const id of [lia, secret.id, rita.id]) {
         expect(told).not.toContain(id);
       }
@@ -706,7 +704,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       }
     });
 
-    it("tells no one of the import or the release but who it gave something, and who looks after people", async () => {
+    it("sends the people again only to who the import or the release gave something, and who looks after them", async () => {
       const boss = await pageOf(owner);
       const faro = await make(boss, "Faro");
       await select(narrow, [faro.id]);
@@ -804,10 +802,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await pageOf(alike),
         await pageOf(member),
       ]) {
-        const told = JSON.stringify([
-          page.events(),
-          await page.call("snapshot"),
-        ]);
+        // The answer comes after whatever news was on its way.
+        const opening = await page.call("snapshot");
+        const told = JSON.stringify([page.events(), opening]);
         expect(told).not.toContain(lia);
         expect(told).not.toContain("Lia");
       }
