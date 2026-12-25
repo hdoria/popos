@@ -21,7 +21,10 @@ import {
 } from "vitest";
 
 import { OidcProviders } from "../src/core/oidc/provider";
-import { PostgresAdministration } from "../src/core/postgres/administration";
+import {
+  PostgresAdministration,
+  shareAdministration,
+} from "../src/core/postgres/administration";
 import { PostgresCompanySignIn } from "../src/core/postgres/company-sign-in";
 import type {
   CameBack,
@@ -36,6 +39,7 @@ import { PostgresTeams } from "../src/core/postgres/teams";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { FakeOidc } from "./helpers/fake-oidc";
 import type { FakeAccount } from "./helpers/fake-oidc";
+import { waitFor } from "./helpers/postgres-page";
 import {
   cleanProof,
   defaultRevocations,
@@ -52,7 +56,7 @@ const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
 // How long the same yes still opens after it brought someone in.
 const AGAIN = 10_000;
-// How many keys one yes makes at most: its own and its second clicks'.
+// The keys someone may have from then on before it no longer does.
 const KEYS = 5;
 const LABEL = "Chrome · macOS";
 const STRANGER = { status: "stranger" };
@@ -776,7 +780,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     );
 
     it(
-      "opens nothing for a second click once the server's clock was set back",
+      "opens nothing for a second click with the clock set back ten seconds or more",
       async () => {
         const start = Date.now();
         const account = someone();
@@ -800,7 +804,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     );
 
     it(
-      "opens for a few second clicks and no more, even when they come together",
+      "opens for a few second clicks and no more",
       async () => {
         const start = Date.now();
         const account = someone();
@@ -933,6 +937,66 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         ]);
         const [one, two] = await Promise.all(both.map(personOf));
         expect(one).toBe(two);
+      },
+      LATE
+    );
+
+    it(
+      "counts each second click before the next one opens",
+      async () => {
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code);
+        const at = Date.now();
+        const person = await personOf(await join(page, account.name, at));
+        const clicks = KEYS + 1;
+        const waiting = async (which: string): Promise<boolean> => {
+          const found = await rowsOf(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+              AND wait_event_type = 'Lock' AND wait_event ${which} 'advisory'`
+          );
+          return found.length === clicks;
+        };
+        const [first, last] = [await pool.connect(), await pool.connect()];
+        try {
+          // None goes on before all are here, and no key is written before all
+          // have come as far as they can: they never take turns by luck.
+          await first.query("BEGIN");
+          await shareAdministration(first);
+          await last.query("BEGIN");
+          await last.query("LOCK TABLE person_keys IN SHARE MODE");
+          const coming = Promise.all(
+            Array.from(
+              { length: clicks },
+              async () => await join(page, account.name, at)
+            )
+          );
+          await waitFor(
+            "every click at the door",
+            async () => await waiting("=")
+          );
+          await first.query("COMMIT");
+          await waitFor(
+            "every click at its key",
+            async () => await waiting("<>")
+          );
+          await last.query("COMMIT");
+          const done = await coming;
+          expect(done.map(({ status }) => status).toSorted()).toStrictEqual([
+            "in",
+            "in",
+            "in",
+            "in",
+            "stale",
+            "stale",
+          ]);
+        } finally {
+          await first.query("ROLLBACK");
+          await last.query("ROLLBACK");
+          first.release();
+          last.release();
+        }
+        await expect(keysOf(person)).resolves.toStrictEqual([{ keys: KEYS }]);
       },
       LATE
     );

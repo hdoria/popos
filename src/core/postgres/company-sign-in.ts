@@ -51,7 +51,8 @@ const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
 // How long after the yes that linked an account another one for it still opens,
-// and how many keys they make in all: second clicks, not other devices.
+// and with how many keys made since then it no longer does: second clicks, not
+// other devices.
 const SECOND_CLICK_MS = 10_000;
 const MOST_KEYS = 5;
 const LONGEST_SEALED = 6000;
