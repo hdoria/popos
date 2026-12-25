@@ -480,6 +480,13 @@ describe.skipIf(!PROOF)('the web server on PostgreSQL', () => {
     expect(served.status).toBe(200)
     expect(served.headers.get('cache-control')).toBe('private, no-cache')
     expect(bridge).toContain(createHash('sha256').update(await served.text()).digest('hex').slice(0, 16))
+    // What opens the page again when the network loses the rest: beside the page, whatever its folder, and kept by the browser.
+    const reopens = /<script src="\.(?<path>\/lost-app\.js\?v=[0-9a-f]{16})"><\/script>/u.exec(page)?.groups?.path
+    expect(reopens).toBeDefined()
+    const kept = await fetch(at(server, reopens!), { headers: withKey(browser) })
+    expect(kept.status).toBe(200)
+    expect(kept.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+    expect(reopens).toContain(createHash('sha256').update(await kept.text()).digest('hex').slice(0, 16))
     expect(page).toContain('<title>Acme Works</title>')
     expect(page).toContain('id="brand-data"')
     expect(page).toContain('"name":"Acme Works"')

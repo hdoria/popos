@@ -3,6 +3,7 @@
 // browser keeps them for good and never asks again; the rest are asked again each time, and the
 // server answers "unchanged" when they are. Text goes compressed (brotli, or gzip), made once per
 // file and kept in memory: the page's script is ~3.6 MB as is and ~1 MB compressed.
+import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { sep } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
@@ -25,7 +26,7 @@ export const pickEncoding = (accept: string | undefined): Encoding => (accepts(a
 // A built file whose name has its content's hash (Vite's assets/): the same name is the same bytes forever.
 export const isHashed = (path: string, root: string): boolean => path.startsWith(`${root}${sep}assets${sep}`)
 
-type Kept = { mtimeMs: number; size: number; raw: Buffer; br?: Buffer; gzip?: Buffer }
+type Kept = { mtimeMs: number; size: number; raw: Buffer; br?: Buffer; gzip?: Buffer; version?: string }
 // By the file itself (device and inode), not its path: on a case-insensitive disk (a server on a Mac)
 // "Index.js" and "index.js" are one file and one entry. The build has a few dozen files; a bound all
 // the same, the least recently used going first.
@@ -54,6 +55,13 @@ function read(path: string): Kept | undefined {
   return now
 }
 
+// What a file has in it, for an address that says so (?v=): one whose name doesn't can then be kept for good too.
+const contentOf = (file: Kept): string => (file.version ??= createHash('sha256').update(file.raw).digest('hex').slice(0, 16))
+export const versionOf = (path: string): string | undefined => {
+  const file = read(path)
+  return file === undefined ? undefined : contentOf(file)
+}
+
 function encoded(file: Kept, encoding: Encoding): Buffer {
   if (encoding === 'br') return (file.br ??= brotliCompressSync(file.raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5, [constants.BROTLI_PARAM_SIZE_HINT]: file.raw.length } }))
   if (encoding === 'gzip') return (file.gzip ??= gzipSync(file.raw, { level: 6 }))
@@ -61,7 +69,7 @@ function encoded(file: Kept, encoding: Encoding): Buffer {
 }
 
 // The answer for one of the app's files: 404 when it isn't there, 304 when the browser already has this one.
-export function appFile(path: string, root: string, type: string, req: { acceptEncoding?: string; ifNoneMatch?: string }): AppFile {
+export function appFile(path: string, root: string, type: string, req: { acceptEncoding?: string; ifNoneMatch?: string; version?: string | undefined }): AppFile {
   const file = read(path)
   if (!file) return { status: 404, headers: {} }
   const encoding = COMPRESSIBLE.test(path) && file.size >= SMALL ? pickEncoding(req.acceptEncoding) : 'identity'
@@ -69,7 +77,7 @@ export function appFile(path: string, root: string, type: string, req: { acceptE
   const tag = `"${file.size.toString(36)}-${Math.trunc(file.mtimeMs).toString(36)}${encoding === 'identity' ? '' : `-${encoding}`}"`
   // private: the files come only after signing in, so no cache shared between people keeps them;
   // the browser (and the desktop app's server window) still keeps them for good.
-  const caching = isHashed(path, root) ? 'private, max-age=31536000, immutable' : 'private, no-cache'
+  const caching = isHashed(path, root) || req.version === contentOf(file) ? 'private, max-age=31536000, immutable' : 'private, no-cache'
   const base = { etag: tag, 'cache-control': caching, vary: 'accept-encoding' }
   if (req.ifNoneMatch && req.ifNoneMatch.split(',').some((t) => t.trim().replace(/^W\//, '') === tag)) return { status: 304, headers: base }
   const body = encoded(file, encoding)

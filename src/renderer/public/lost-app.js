@@ -4,9 +4,10 @@
 // the others and with nothing of the app's in it. Once the app has opened, this
 // is over: lost-styles.ts and ScreenGuard.tsx see to what gets lost later.
 //
-// A browser keeps the failure of a module for as long as the page is there, so
-// asking again is loading the page again. That also brings the new names of the
-// files when the server has moved to another version.
+// It loads the whole page again, not the file alone: a server that has moved to
+// another version has files of other names, and the bridge has to run before the
+// app. The server has the browser keep this file (src/server/app-files.ts), or a
+// network that loses the bridge would lose it too.
 (() => {
   // How many times in a row the page opened without all it needs, in the tab,
   // which keeps it from one load to the next.

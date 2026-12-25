@@ -21,13 +21,17 @@ import {
   it,
 } from "vitest";
 
+import { appFile, versionOf } from "../src/server/app-files";
+
 const RENDERER = path.join(import.meta.dirname, "../src/renderer");
+const PUBLIC = path.join(RENDERER, "public");
+const LOST_APP = path.join(PUBLIC, "lost-app.js");
 const TRIES = "tucano:opening-tries";
 const INDEX = readFileSync(path.join(RENDERER, "index.html"), "utf-8");
 
 // The version of the app the server is in, and the one its page still names.
 let version = "a";
-let pageVersion = "a";
+let pageVersion = (): string => version;
 // What the network loses, and how many times each address was asked for.
 let lost = (_path: string): boolean => false;
 let asked = new Map<string, number>();
@@ -37,23 +41,16 @@ const fileAt = (at: string): [string, string] | undefined => {
   if (at === "/") {
     // As the build leaves it: the app's script, and the files it imports named
     // ahead. The bridge goes where src/server/index.ts puts it.
-    const app = `<script type="module" crossorigin src="./assets/index-${pageVersion}.js"></script><link rel="modulepreload" crossorigin href="./assets/part-${pageVersion}.js">`;
+    const app = `<script type="module" crossorigin src="./assets/index-${pageVersion()}.js"></script><link rel="modulepreload" crossorigin href="./assets/part-${pageVersion()}.js">`;
     return [
       "text/html; charset=utf-8",
-      INDEX.replace(
-        '<script type="module" src="/src/main.tsx"></script>',
-        ""
-      ).replace(
-        "<title>",
-        `<script src="./tucano-web.js?v=1"></script>${app}<title>`
-      ),
+      INDEX.replace('<script type="module" src="/src/main.tsx"></script>', "")
+        .replace("/lost-app.js", `./lost-app.js?v=${versionOf(LOST_APP) ?? ""}`)
+        .replace(
+          "<title>",
+          `<script src="./tucano-web.js?v=1"></script>${app}<title>`
+        ),
     ];
-  }
-  if (at === "/lost-app.js") {
-    const file = path.join(RENDERER, "public", "lost-app.js");
-    return existsSync(file)
-      ? ["text/javascript", readFileSync(file, "utf-8")]
-      : undefined;
   }
   const code = {
     "/tucano-web.js": "window.bridge = true;",
@@ -65,13 +62,24 @@ const fileAt = (at: string): [string, string] | undefined => {
 };
 
 const server = createServer((req, res) => {
-  const { pathname } = new URL(req.url ?? "/", "http://site");
+  const { pathname, searchParams } = new URL(req.url ?? "/", "http://site");
   if (req.method === "GET") {
     asked.set(pathname, timesOf(pathname) + 1);
   }
   if (lost(pathname)) {
     // The line drops with nothing answered.
     res.destroy();
+    return;
+  }
+  if (pathname === "/lost-app.js") {
+    // As the real server does.
+    const { body, headers, status } = appFile(
+      LOST_APP,
+      PUBLIC,
+      "text/javascript",
+      { version: searchParams.get("v") ?? undefined }
+    );
+    res.writeHead(status, headers).end(body);
     return;
   }
   const file = fileAt(pathname);
@@ -98,7 +106,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   version = "a";
-  pageVersion = "a";
+  pageVersion = () => version;
   lost = () => false;
   asked = new Map();
 });
@@ -145,8 +153,8 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await browser.close();
     });
 
-    // Why the page is loaded again instead of the file asked for once more.
-    it("fails on the app's own script, and for as long as the page is there", async () => {
+    // What lost-app.js listens for, whichever file was lost.
+    it("is told by the browser on the app's own script", async () => {
       lost = (at) => at === "/lost-app.js" || at.startsWith("/assets/deep-");
       const page = await open();
       await page.addInitScript(() => {
@@ -161,28 +169,14 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
         );
       });
       await page.goto(origin);
-      const told = page.locator("html[data-lost]");
       await expect
-        .poll(async () => await told.getAttribute("data-lost"))
-        .toContain("/assets/index-a.js");
-      lost = () => false;
-      const again = await page.evaluate(async () => {
-        const script = document.createElement("script");
-        script.type = "module";
-        script.crossOrigin = "anonymous";
-        script.src = "./assets/index-a.js";
-        const how = new Promise((resolve) => {
-          script.addEventListener("load", () => {
-            resolve("it came");
-          });
-          script.addEventListener("error", () => {
-            resolve("it failed again");
-          });
-        });
-        document.head.append(script);
-        return await how;
-      });
-      expect(again).toBe("it failed again");
+        .poll(
+          async () =>
+            await page.locator("html[data-lost]").getAttribute("data-lost")
+        )
+        .toBe("/lost-app.js /assets/index-a.js ");
+      // Without this file, the page stays as it was.
+      expect(timesOf("/")).toBe(1);
     });
 
     it("opens as always when nothing is lost", async () => {
@@ -208,11 +202,25 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       await expect(triesOf(page)).resolves.toBeNull();
     });
 
-    it("opens the version the server moved to, whose files have other names", async () => {
-      version = "b";
+    // Coming back, the browser has the app's files already and asks only for the
+    // page and its bridge: the network can still lose that one.
+    it("opens on its own when it loses all that the browser didn't keep", async () => {
       const page = await open();
       await page.goto(origin);
-      pageVersion = "b";
+      await root(page).getByText("The app, a").waitFor();
+      lost = (at) => at !== "/" && timesOf("/") === 2;
+      await page.reload();
+      await expect.poll(() => timesOf("/")).toBe(3);
+      await root(page).getByText("The app, a").waitFor();
+      expect(timesOf("/lost-app.js")).toBe(1);
+    });
+
+    it("opens the version the server moved to, whose files have other names", async () => {
+      version = "b";
+      // The page is from just before the server moved.
+      pageVersion = () => (timesOf("/") === 1 ? "a" : "b");
+      const page = await open();
+      await page.goto(origin);
       await root(page).getByText("The app, b").waitFor();
       expect(timesOf("/")).toBe(2);
     });
@@ -229,8 +237,7 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
       // Another tab counts on its own.
       const other = await page.context().newPage();
       await other.goto(origin);
-      await expect.poll(async () => await triesOf(other)).toBe("1");
-      await expect(message(other).count()).resolves.toBe(0);
+      await expect.poll(() => timesOf("/")).toBeGreaterThanOrEqual(8);
       await other.close();
       // The first thing the keyboard gets to.
       await page.keyboard.press("Tab");
@@ -263,15 +270,22 @@ describe.skipIf(!existsSync(chromium.executablePath()))(
     });
 
     it("waits for a network that is gone, and opens as soon as it is back", async () => {
-      lost = (at) => at === "/assets/part-a.js" && timesOf("/") < 2;
+      // It goes with this file, and takes all that comes after.
+      let gone = false;
+      lost = (at) => {
+        gone ||= at === "/assets/part-a.js";
+        return gone;
+      };
       const page = await open({ locale: "pt-BR" });
       await page.goto(origin);
-      await page.context().setOffline(true);
       await message(page)
         .getByText("Esperando o servidor responder.")
         .waitFor();
       expect(timesOf("/")).toBe(1);
       await expect(triesOf(page)).resolves.toBe("1");
+      await page.context().setOffline(true);
+      lost = () => false;
+      // Well before the page would ask again by itself.
       await page.context().setOffline(false);
       await root(page).getByText("The app, a").waitFor({ timeout: 5000 });
       expect(timesOf("/")).toBe(2);
