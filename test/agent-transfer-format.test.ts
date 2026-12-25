@@ -657,6 +657,7 @@ describe("what to look at before sharing", () => {
     "Senha:\n```text\nCaio 912345678\n```",
     "Senha:\n\n---\n\n- Caio 912345678",
     "Senha: Caio! 912345678",
+    "Senha:\n \n\t\nCaio 912345678",
   ])("shows none of the password of %j", (text) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([
       ["secret", "Senha: ••••"],
@@ -671,9 +672,23 @@ describe("what to look at before sharing", () => {
           "The password is tucano123, network: Shop",
           "La clave es tucano azul, usuario: ana",
           "Şifre tucano123, kullanıcı: ana",
+          "Use a senha Loja@24 no site: https://example.com",
+          "Digite a senha tucanoazul e o usuário: ana",
+          "A senha do cofre tucanoazul e o usuário: ana",
+          "Wi-Fi: senha tucano123, rede:",
+          "Loja",
         ].join("\n")
       )
-    ).toStrictEqual([]);
+    ).toStrictEqual([
+      ["secret", "A senha ••••"],
+      ["secret", "The password ••••"],
+      ["secret", "La clave ••••"],
+      ["secret", "Şifre ••••"],
+      ["secret", "Use a senha ••••"],
+      ["secret", "Digite a senha ••••"],
+      ["secret", "Wi-Fi: senha ••••"],
+      ["link", "https://example.com"],
+    ]);
   });
 
   it("still finds an address that a sentence about a password gives", () => {
@@ -689,7 +704,7 @@ describe("what to look at before sharing", () => {
       )
     ).toStrictEqual([
       ["secret", "Para trocar a senha: ••••"],
-      ["secret", "Troca de senha no app: ••••"],
+      ["secret", "Troca de senha ••••"],
       [
         "secret",
         "See https://example.com/?access_token=•••• and write to help@example.com",
@@ -711,6 +726,7 @@ describe("what to look at before sharing", () => {
           "- Atender Caio em https://example.com",
           "Palavras-chave: vendas, entrega",
           "Puntos clave: ventas",
+          "The secret to a great headline: short words",
           "Token budget: keep it short",
           "Tokens per answer: 400",
         ].join("\n"),
@@ -795,26 +811,7 @@ describe("what to look at before sharing", () => {
 
   it("answers fast whatever the text is", () => {
     const start = performance.now();
-    for (const piece of [
-      "a",
-      "1 ",
-      "@",
-      "a.",
-      "https://",
-      "senha:",
-      "-",
-      "senha ",
-      "senha: a. ",
-      "senha:\n",
-      "https://hooks.slack.com/",
-      "senha do ",
-      "senha_",
-      "token of ",
-      "senha (a ",
-      "senha:\n- ",
-      "senha:**",
-      "a-",
-    ]) {
+    for (const piece of ["a", "1 ", "@", "a.", "https://", "senha:", "-"]) {
       findingsIn(
         [
           {
@@ -825,6 +822,31 @@ describe("what to look at before sharing", () => {
         ["Bia Souza"]
       );
     }
+    expect(performance.now() - start).toBeLessThan(20_000);
+  });
+
+  it.each([
+    ["senha ", ""],
+    ["senha: a. ", ""],
+    ["senha:\n", ""],
+    ["senha:\n- ", ""],
+    ["senha:**", ""],
+    ["senha do ", ""],
+    ["senha_", ""],
+    ["senha (a ", ""],
+    ["token of ", ""],
+    ["a-", ""],
+    ["https://hooks.slack.com/", ""],
+    // What repeats, and then what doesn't match it.
+    [" ", "x"],
+    ["\t", "x"],
+    ["* ", "x"],
+    ["`", "x"],
+    ["-", "x"],
+  ])("answers fast to a long text of %j and then %j", (piece, end) => {
+    const start = performance.now();
+    const text = `senha:\n${piece.repeat(AGENT_FILE.text / piece.length)}${end}`;
+    findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
     expect(performance.now() - start).toBeLessThan(20_000);
   });
 });
