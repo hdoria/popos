@@ -167,7 +167,7 @@ export class Accounts {
       key = (await this.ask<{ key?: string }>({ type: 'device-key', person: found.id, label, email }))?.key
     }
     if (purpose.type !== 'vincular' && !key) return void res.writeHead(503, headers).end()
-    if (key) res.setHeader('set-cookie', [this.cookie(req), cookieFor(req, key)])
+    if (key) res.setHeader('set-cookie', [this.cookie(req), cookieFor(req, key, '/')])
     res.writeHead(302, { ...headers, location: '/' }).end()
   }
 }
