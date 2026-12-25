@@ -8,6 +8,7 @@ import { inArray, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
 
 import { L } from "../../shared/lang";
+import { freeHolds } from "./browser-holds";
 import { drizzleOn } from "./drizzle";
 import { Refusal } from "./refusal";
 import { agentPause, agentReplies } from "./schema";
@@ -74,6 +75,9 @@ export async function setPaused(
       target: agentPause.singleton,
     })
     .returning({ revision: agentPause.revision });
+  if (paused) {
+    await freeHolds(c, { by: "agent" });
+  }
   // Cancelled, as when whoever asked stops one: they can ask for another attempt once agents work again.
   const ended = paused
     ? await db

@@ -1,6 +1,6 @@
 // 0053: teams of people and what each gives them (teams.ts).
 import { bigint, boolean, index, pgTable, primaryKey, text } from 'drizzle-orm/pg-core'
-import { agents, conversations, invites, people } from './schema'
+import { agents, browserSessions, conversations, invites, people } from './schema'
 import { teams } from './team-schema'
 
 export { teams } from './team-schema'
@@ -49,4 +49,14 @@ export const inviteTeams = pgTable(
     teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' })
   },
   (t) => [primaryKey({ columns: [t.invite, t.teamId] }), index('invite_teams_by_team').on(t.teamId)]
+)
+
+// 0095: the teams whose people may use a browser session.
+export const browserSessionTeams = pgTable(
+  'browser_session_teams',
+  {
+    sessionId: text('session_id').notNull().references(() => browserSessions.id, { onDelete: 'cascade' }),
+    teamId: text('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' })
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.teamId] }), index('browser_session_teams_by_team').on(t.teamId)]
 )

@@ -10,6 +10,7 @@ import type { Answer, Decision } from '../../shared/questions'
 import type { AgentLook } from '../../shared/agents'
 import { AI_PROVIDERS } from '../../shared/ai-providers'
 import { AGENT_EFFORTS } from '../../shared/effort'
+import { BROWSER_HANDS } from '../../shared/browser-sessions'
 import { CONNECTION_LEVELS } from '../../shared/connections'
 import { SERVICE_TOOL_NAMES } from '../../shared/agent-service-tools'
 import { PROPOSAL_STATUSES } from '../../shared/tool-approvals'
@@ -266,7 +267,7 @@ export const messages = pgTable(
     // 0079, 0090: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why'),
-    // 0095: the web pages an agent read for its answer.
+    // 0096: the web pages an agent read for its answer.
     webPages: text('web_pages').array()
   },
   (t) => [
@@ -446,7 +447,7 @@ export const agents = pgTable(
     aiAccount: text('ai_account'),
     // 0075: made and not released to the team yet; only whoever manages agents sees it.
     testing: boolean('testing').notNull().default(false),
-    // 0095: whether it opens web pages; not unless the owner or an administrator turns it on.
+    // 0096: whether it opens web pages; not unless the owner or an administrator turns it on.
     web: boolean('web').notNull().default(false)
   },
   (t) => [
@@ -800,6 +801,66 @@ export const connectorAccess = pgTable(
   ]
 )
 
+// ---------- 0095: the browsers agents use (docs/adr/0017) ----------
+
+// Each belongs to one agent. heldBy, personId and until, all unset: nobody has it.
+export const browserSessions = pgTable(
+  'browser_sessions',
+  {
+    agentId: text('agent_id')
+      .notNull()
+      .references(() => agents.id, { onDelete: 'cascade' }),
+    createdAt: int8('created_at').notNull(),
+    heldBy: text('held_by', { enum: BROWSER_HANDS }),
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    personId: text('person_id').references(() => people.id),
+    sites: text('sites').array().notNull(),
+    turn: int8('turn').notNull().default(0),
+    until: int8('until'),
+    updatedAt: int8('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('browser_sessions_by_name').on(t.agentId, sql.raw('lower(name)')),
+    check(
+      'browser_sessions_name_check',
+      sql.raw('((length(name) >= 1) AND (length(name) <= 60))')
+    ),
+    check(
+      'browser_sessions_sites_check',
+      sql.raw('((cardinality(sites) >= 1) AND (cardinality(sites) <= 20))')
+    ),
+    check('browser_sessions_turn_check', sql.raw('(turn >= 0)')),
+    check(
+      'browser_sessions_held_by_check',
+      sql.raw("(held_by = ANY (ARRAY['agent'::text, 'person'::text]))")
+    ),
+    check(
+      'browser_sessions_held_check',
+      sql.raw(
+        '(num_nulls(held_by, person_id, until) = ANY (ARRAY[0, 3]))'
+      )
+    ),
+  ]
+)
+
+// Who may use a session, with browserSessionTeams (teams-schema.ts). No row: nobody.
+export const browserSessionPeople = pgTable(
+  'browser_session_people',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => people.id),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => browserSessions.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.personId] }),
+    index('browser_session_people_by_person').on(t.personId),
+  ]
+)
+
 // ---------- 0062: signing in with a code sent by email (docs/adr/0013) ----------
 
 const EMAIL_CODE_PURPOSES = ['sign-in', 'confirm'] as const
@@ -1007,5 +1068,5 @@ export const callPeople = pgTable(
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
-export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
+export { browserSessionTeams, inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

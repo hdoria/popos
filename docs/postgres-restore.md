@@ -99,6 +99,10 @@ A copy doesn't carry the sign-ins of the [subscriptions](postgres-agents.md#subs
 
 Every [connector](postgres-connectors.md) comes back waiting for a check, and no agent has access to any. The access may have been taken away after the snapshot, or the token replaced. An administrator checks each connector, then gives the agents their access again. An ordinary restart changes nothing.
 
+### Agents' browsers
+
+Every [browser session](postgres-browser.md) comes back with nobody allowed to use it. Someone may have been taken off its list after the snapshot. A copy never has a session's sign-ins, but a runner still in place may keep them. An administrator lists its people again. An ordinary restart changes nothing.
+
 ### Connecting the agents' computer again
 
 A restore removes every [runner](agent-computers.md) and the access of every agent to one, because a key may have been taken away after the snapshot. An administrator connects the computer again, with a new key, and turns on the agents. An ordinary restart changes nothing.

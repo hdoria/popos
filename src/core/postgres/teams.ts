@@ -9,7 +9,8 @@ import type { Pool, PoolClient } from 'pg'
 import type { PersonNotice } from '../../shared/administration'
 import { type AccessGrant, type AccessOrigin, type EffectiveAccess, MAX_TEAM_CHANGE, MAX_TEAM_NAME, MAX_TEAMS, type TeamLosses, teamPersonRefusal, type TeamRight, teamRight, type TeamView } from '../../shared/teams'
 import { cleanName } from '../people-rules'
-import { actorOf, audit, type Change, changeOf, check, holder, holders, lockAdministration, refuse } from './administration'
+import { actorOf, audit, type Change, changeOf, check, holder, holders, lockAdministration, permissionsIn, refuse } from './administration'
+import { freeLost } from './browser-holds'
 import { startBoard } from './team-board'
 import { transaction } from './transaction'
 
@@ -355,7 +356,9 @@ export class PostgresTeams {
   private change<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
     return transaction(this.pool, async (c) => {
       await lockAdministration(c)
-      return fn(c)
+      const done = await fn(c)
+      await freeLost(c, permissionsIn)
+      return done
     })
   }
 }

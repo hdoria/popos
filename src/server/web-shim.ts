@@ -177,27 +177,32 @@ export const ACCESS_SHIM = `const access = (() => {
 // once the server answers: reloaded the moment the computer wakes, before its network is back, the
 // page would fail to load and leave a blank window or an error in its place. Defines `reloader` for
 // the bridge: `start()` asks the server, and reloads as soon as it answers (any answer from the
-// Tucano itself, a refusal too: the page shows that); until then it asks again, waiting longer each
-// time, up to 15 s. `nudge()` (the network came back, the page is on screen again) asks right away.
+// Tucano itself, a refusal too: the page shows that, or a redirect: a sign-in in front of it, which only
+// a real load can follow to its own site); until then it asks again, waiting longer each time, up to
+// 15 s. `nudge()` (the network came back, the page is on screen again) asks right away, or a second
+// after the request already out, if that one fails: one at a time.
 // A 401 is said to the app first, as ACCESS_SHIM does: the page that opens next doesn't have it.
 export const RELOAD_SHIM = `const reloader = (() => {
   let waiting = false
+  let asking = false
   let wait = 1000
   let timer = null
   const later = () => {
-    clearTimeout(timer)
+    asking = false
     timer = setTimeout(ask, wait)
     wait = Math.min(wait * 2, 15000)
   }
   const ask = () => {
+    if (asking) return
+    asking = true
     clearTimeout(timer)
     const ctl = new AbortController()
     const cut = setTimeout(() => ctl.abort(), 5000)
-    fetch('./', { method: 'HEAD', cache: 'no-store', signal: ctl.signal }).then(
+    fetch('./', { method: 'HEAD', cache: 'no-store', redirect: 'manual', signal: ctl.signal }).then(
       (r) => {
         clearTimeout(cut)
         if (r.status === 401) window.dispatchEvent(new Event('tucano:signed-out'))
-        if (r.ok || r.status === 401 || r.status === 403) location.reload()
+        if (r.ok || r.status === 401 || r.status === 403 || r.type === 'opaqueredirect') location.reload()
         else later()
       },
       () => {

@@ -68,6 +68,27 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
   }
 }
 
+// As a service's: both names are kept with the entry.
+function browserChange(kind: `browser.${string}`, { agent, name, self }: { agent: string; name: string; self: string }): string {
+  switch (kind) {
+    case 'browser.created': {
+      return L('ui.teamHistory.createdBrowser', { agent, name })
+    }
+    case 'browser.access': {
+      return L('ui.teamHistory.browserAccess', { agent, name, self })
+    }
+    case 'browser.removed': {
+      return L('ui.teamHistory.removedBrowser', { agent, name })
+    }
+    case 'browser.taken': {
+      return L('ui.teamHistory.tookBrowser', { agent, name })
+    }
+    default: {
+      return L('ui.teamHistory.changedBrowser', { agent, name })
+    }
+  }
+}
+
 // Undefined when the entry lacks a name it is about.
 function computerChange(kind: string, { agent, level, name }: { agent: string | undefined; level: string | undefined; name: string | undefined }): string | undefined {
   if (kind === 'computer.access') {
@@ -259,6 +280,14 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'web.read': {
       const [agent, destination] = [text('agent'), text('destination')]
       return agent === undefined || destination === undefined ? L('ui.teamHistory.updated') : L('ui.teamHistory.webRead', { agent, destination })
+    }
+    case 'browser.created':
+    case 'browser.changed':
+    case 'browser.access':
+    case 'browser.removed':
+    case 'browser.taken': {
+      const agent = text('agent')
+      return name === undefined || agent === undefined ? L('ui.teamHistory.updated') : browserChange(e.kind, { agent, name, self: text('self') ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')
