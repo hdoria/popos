@@ -9,7 +9,12 @@ import {
   Track,
   TrackEvent,
 } from "livekit-client";
-import type { LocalTrack, Participant } from "livekit-client";
+import type {
+  LocalTrack,
+  Participant,
+  RemoteParticipant,
+  RemoteTrack,
+} from "livekit-client";
 
 import type { DeviceKind, Wants } from "./call-devices";
 
@@ -25,6 +30,8 @@ export interface Seat {
   muted: boolean;
   picture?: Picture;
   speaking: boolean;
+  // Their microphone is on, and nothing of it arrives here.
+  unheard: boolean;
 }
 
 export interface MediaNews {
@@ -59,7 +66,32 @@ const SEATS = [
   RoomEvent.TrackUnsubscribed,
 ] as const;
 
-const seatOf = (one: Participant): Seat => {
+// A microphone that is on sends something even in silence: this many looks in a
+// row without a byte more, and it isn't arriving.
+const LOOK_MS = 2000;
+const LOOKS = 3;
+
+// `undefined`: the browser didn't say, which is no reason to doubt the sound.
+const bytesOf = async (
+  track: RemoteTrack | undefined
+): Promise<number | undefined> => {
+  let report: RTCStatsReport | undefined;
+  try {
+    report = await track?.getRTCStatsReport();
+  } catch {
+    return undefined;
+  }
+  let bytes = 0;
+  // oxlint-disable-next-line unicorn/no-array-for-each -- the browser's own report offers no typed iterator
+  report?.forEach((one: Record<string, unknown>) => {
+    if (one.type === "inbound-rtp" && typeof one.bytesReceived === "number") {
+      bytes += one.bytesReceived;
+    }
+  });
+  return bytes;
+};
+
+const seatOf = (one: Participant): Omit<Seat, "unheard"> => {
   const camera = one.getTrackPublication(Track.Source.Camera);
   const picture =
     camera?.isMuted === false ? (camera.videoTrack ?? undefined) : undefined;
@@ -101,13 +133,36 @@ export async function openMedia(
     return {
       muted: own.get("microphone")?.isMuted !== false,
       speaking: me.isSpeaking,
+      unheard: false,
       ...(camera?.isMuted === false ? { picture: camera } : {}),
     };
   };
+  // What had arrived of each one's sound, and for how many looks it is the same.
+  const sound = new Map<string, { bytes: number; still: number }>();
+  const unheard = (identity: string): boolean =>
+    (sound.get(identity)?.still ?? 0) >= LOOKS;
+  // Whoever has the microphone on, while this page has a line to hear them by.
+  const speakers = (): RemoteParticipant[] =>
+    line === "on"
+      ? [...room.remoteParticipants.values()].filter(
+          (one) => one.isMicrophoneEnabled
+        )
+      : [];
   const tell = (): void => {
-    const others = [...room.remoteParticipants.values()].map(
-      (one) => [one.identity, seatOf(one)] as const
-    );
+    // Muted, gone or out of reach: it starts over when they are back.
+    const now = new Set(speakers().map((one) => one.identity));
+    for (const identity of sound.keys()) {
+      if (!now.has(identity)) {
+        sound.delete(identity);
+      }
+    }
+    const others = [...room.remoteParticipants.values()].map((one) => {
+      const { identity } = one;
+      return [
+        identity,
+        { ...seatOf(one), unheard: unheard(identity) },
+      ] as const;
+    });
     const seats = new Map(
       [[me.identity, mySeat()] as const, ...others]
         .filter(([identity]) => identity.startsWith("u:"))
@@ -136,12 +191,44 @@ export async function openMedia(
   }
   room.on(RoomEvent.Reconnecting, now("retrying"));
   room.on(RoomEvent.Reconnected, now("on"));
+  let left = false;
+  // One look at a time: many answered together would count as many.
+  let busy = false;
+  const look = async (): Promise<void> => {
+    if (busy) {
+      return;
+    }
+    busy = true;
+    const looked = await Promise.all(
+      speakers().map(async (one) => {
+        const heard = one.getTrackPublication(Track.Source.Microphone);
+        return [one.identity, await bytesOf(heard?.track)] as const;
+      })
+    );
+    busy = false;
+    if (left) {
+      return;
+    }
+    for (const [identity, bytes] of looked) {
+      const last = sound.get(identity);
+      if (bytes === undefined) {
+        sound.delete(identity);
+      } else {
+        const still = last?.bytes === bytes ? last.still + 1 : 0;
+        sound.set(identity, { bytes, still });
+      }
+    }
+    tell();
+  };
+  const looking = setInterval(() => {
+    void look();
+  }, LOOK_MS);
   // LiveKit goes on opening a device after its room is left, and would leave the
   // camera's light on: each one is opened here, and stopped with the call.
   const opened = new Set<LocalTrack>();
-  let left = false;
   const stopAll = (): void => {
     left = true;
+    clearInterval(looking);
     for (const track of opened) {
       track.stop();
     }
