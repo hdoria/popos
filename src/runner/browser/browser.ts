@@ -709,14 +709,28 @@ export class Browser {
       if (["enter", "tab"].includes(input.key)) {
         this.#secrets.done();
       }
-      await press(tab, input.key);
-      const after = await focused(tab);
-      if (input.key === "backspace") {
-        this.#secrets.erased();
-      } else if (input.key === "space" && (before.secret || after.secret)) {
+      await this.#key(tab, input.key, before);
+    }
+  }
+
+  async #key(tab: Tab, key: string, before: Focused): Promise<void> {
+    let after: Focused | undefined;
+    try {
+      await press(tab, key);
+      after = await focused(tab);
+    } finally {
+      // Given back halfway, it may have got there all the same.
+      if (key === "backspace") {
+        this.#secrets.erased(after === undefined);
+      } else if (
+        key === "space" &&
+        (before.secret || after?.secret !== false)
+      ) {
         this.#secrets.typed(" ");
       }
-      this.#shown(after);
+      if (after) {
+        this.#shown(after);
+      }
     }
   }
 
@@ -771,6 +785,9 @@ export class Browser {
     this.#gate.forget();
     this.#said = "";
     const before = await this.#newest(over);
+    // What the last key did, when nobody was left to look.
+    this.#shown(await focused(before));
+    this.#secrets.done();
     const url = await before.address();
     const tab = await this.#empty(before, over);
     if (over.aborted) {

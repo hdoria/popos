@@ -703,6 +703,63 @@ describe("what a person types while the page moves on", () => {
     30_000
   );
 
+  // A key that got there or not: Chrome never says.
+  it.each([
+    { key: "backspace", now: "", title: "hunter2xyz" },
+    { key: "backspace", now: "", title: "hunter2xyzz" },
+    { key: "delete", now: "other9876", title: "other9876" },
+  ])(
+    "is hidden when given back during $key, as $title",
+    async ({ key, now, title }) => {
+      const { asked, from, say, to } = chromeThat(({ method, params }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        } else if (method === "Input.dispatchKeyEvent") {
+          return { id: -1 };
+        }
+        const pressed = asked.some(
+          (command) => command.method === "Input.dispatchKeyEvent"
+        );
+        const page = {
+          [FOCUSED]: { ...password, value: pressed ? now : "" },
+          [LOOK]: { title: `Hi ${title}` },
+        };
+        const results: Record<string, Record<string, unknown>> = {
+          "Runtime.evaluate": {
+            result: { value: page[text(params.expression)] ?? "complete" },
+          },
+          "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+        };
+        return { result: results[method] ?? {} };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      await browser.take(1);
+      const typing = Promise.allSettled([
+        browser.input(1, [
+          { kind: "text", text: "hunter2xyzz" },
+          { key, kind: "key" },
+        ]),
+      ]);
+      await vi.waitFor(() => {
+        expect(
+          asked.some(({ method }) => method === "Input.dispatchKeyEvent")
+        ).toBeTruthy();
+      });
+      const view = await browser.handBack(2);
+      await expect(typing).resolves.toMatchObject([
+        { reason: { code: "turn" }, status: "rejected" },
+      ]);
+      expect(view.title).toBe("Hi ••••");
+    },
+    30_000
+  );
+
   it("is hidden when it went into a password field after all", async () => {
     const title = await typedInto(
       [plain, plain, password],

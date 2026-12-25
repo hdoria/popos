@@ -234,7 +234,12 @@ export class TypedSecrets {
     this.#whole += words;
   }
 
-  erased(): void {
+  // unsure: it may not have got there. As it was before is hidden too.
+  erased(unsure = false): void {
+    if (unsure) {
+      this.#keep(this.#run.trim());
+      this.#keep(this.#whole.trim());
+    }
     this.#run = this.#run.replace(/.$/su, "");
     this.#whole = this.#whole.replace(/.$/su, "");
   }
