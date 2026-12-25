@@ -339,8 +339,11 @@ describe.skipIf(!ready)('the people page in the browser on PostgreSQL', () => {
     await inTeam.getByText('O servidor não está respondendo.').waitFor()
     expect(await inTeam.getByRole('checkbox', { name: '#geral' }).isChecked()).toBe(true)
     expect(await inTeam.getByRole('button', { name: 'Salvar' }).isEnabled()).toBe(false)
-    await owner.unroute('**/rpc?*')
+    // Asked while the server is still away: once it is back, the page may read the list by itself before the click.
     await inTeam.getByRole('button', { name: 'Tentar de novo' }).click()
+    await expect(inTeam.getByText('O servidor não está respondendo.').isVisible()).resolves.toBeTruthy()
+    await owner.unroute('**/rpc?*')
+    await inTeam.getByText('O servidor não está respondendo.').waitFor({ state: 'detached' })
     await inTeam.getByRole('button', { name: 'Salvar' }).click()
     await inTeam.getByRole('tab', { name: 'O que a equipe dá (1)' }).waitFor()
     await expect.poll(() => owner.evaluate(() => document.activeElement?.id)).toBe('team-panel')
