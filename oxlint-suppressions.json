@@ -1994,7 +1994,7 @@
   },
   "scripts/shard-weights.mjs": {
     "curly": {
-      "count": 3
+      "count": 1
     },
     "no-control-regex": {
       "count": 1
@@ -2008,19 +2008,7 @@
     "require-unicode-regexp": {
       "count": 2
     },
-    "typescript/no-unsafe-argument": {
-      "count": 1
-    },
     "typescript/no-unsafe-assignment": {
-      "count": 3
-    },
-    "typescript/no-unsafe-member-access": {
-      "count": 5
-    },
-    "typescript/no-unsafe-return": {
-      "count": 1
-    },
-    "typescript/strict-boolean-expressions": {
       "count": 1
     },
     "unicorn/escape-case": {
@@ -2033,9 +2021,6 @@
       "count": 1
     },
     "unicorn/prefer-string-replace-all": {
-      "count": 1
-    },
-    "unicorn/text-encoding-identifier-case": {
       "count": 1
     }
   },
@@ -37964,7 +37949,7 @@
       "count": 3
     },
     "no-await-in-loop": {
-      "count": 20
+      "count": 18
     },
     "no-bitwise": {
       "count": 1
