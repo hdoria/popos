@@ -145,7 +145,7 @@ A private network isn't PopOS alone. If the tailnet's rules let every device rea
 |  |  |
 | --- | --- |
 | `<root>/acme/secrets.env` | LiveKit's key and secret and the voice service's token. Written once |
-| `<root>/acme/settings.env` | Addresses, ports, memory limits, the voice service's image and the last one that worked. No secrets |
+| `<root>/acme/settings.env` | Addresses, ports, limits of memory and CPU, the voice service's image and the last one that worked. No secrets |
 | `<root>/acme/popos.env` | What PopOS needs. Written again by each run that works, and gone while the last one didn't |
 | Containers `popos-calls_acme-livekit-1` and `popos-calls_acme-voice-1` | From [`deploy/calls.yaml`](../deploy/calls.yaml). They run as a user that the host doesn't have, with no capabilities and a read-only disk |
 | Network `popos-calls_acme_calls` | Only those two |
@@ -159,7 +159,7 @@ LiveKit runs as this file says, and these settings matter:
 - **`token_revocation.enabled: true`.** Taking someone out also refuses the credentials they had. The voice service has to send `revoke_token_ts`, or the ones made in the last minute still work. A credential made in the same second as the cut still works too. PopOS keeps the ones it asks for to itself, and stops asking for that person before it takes them out. LiveKit, though, renews the credential of whoever is inside and sends it to their browser. It is of no use through PopOS, which never takes a credential from a browser. That is why nobody else may reach 7880.
 - **No Redis.** With one, a LiveKit that died came back with whoever had been in it. [ADR 0015](adr/0015-porta-da-reuniao.md#sem-redis) has what was measured.
 
-LiveKit has limits of memory and processes but none of CPU. One would hold its audio back in the middle of a call when it is reached. On a host shared with PopOS, a large call competes with it.
+LiveKit has limits of memory and processes but none of CPU. One would hold its audio back in the middle of a call when it is reached. On a host shared with PopOS, a large call competes with it. To keep some of the host for the others, set `POPOS_CALLS_LIVEKIT_CPUS` in `settings.env` to a number of processors well above what the calls use, such as `3` on a host with four, and run the command again. That restarts LiveKit, which ends the calls in progress.
 
 LiveKit's log has the ids of people and calls and the network addresses of who joined. It keeps up to 30 MB.
 

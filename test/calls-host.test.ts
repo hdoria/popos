@@ -358,12 +358,14 @@ describe.skipIf(process.platform === "win32")("calls-host on a host", () => {
     writeFileSync(
       files().settings,
       setEnv(readFileSync(files().settings, "utf-8"), {
+        POPOS_CALLS_LIVEKIT_CPUS: "3",
         POPOS_CALLS_LIVEKIT_MEMORY: "8g",
         POPOS_CALLS_SIGNAL_PORT: "17880",
       })
     );
     await run("acme", "--voice-image", "agentes-voice:two");
     expect(settings()).toMatchObject({
+      POPOS_CALLS_LIVEKIT_CPUS: "3",
       POPOS_CALLS_LIVEKIT_MEMORY: "8g",
       POPOS_CALLS_SIGNAL_PORT: "17880",
       POPOS_CALLS_VOICE_IMAGE: `sha256:${"b".repeat(64)}`,

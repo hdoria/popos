@@ -202,6 +202,8 @@ const PORTS = {
 type Ports = typeof PORTS;
 
 const LIMITS: Env = {
+  // None: one that is reached cuts the sound. For a host shared with others.
+  POPOS_CALLS_LIVEKIT_CPUS: "0",
   POPOS_CALLS_LIVEKIT_MEMORY: "4g",
   POPOS_CALLS_VOICE_MEMORY: "1g",
 };
@@ -306,7 +308,7 @@ const secretsText = (): string =>
   ].join("\n");
 
 const SETTINGS_HEAD = `# The settings of these calls, read by deploy/calls.yaml. No secrets here.
-# Change the ports or the memory and run ops/calls-host.ts again. It rewrites the rest.
+# Change the ports, the memory or the processors and run ops/calls-host.ts again. It rewrites the rest.
 `;
 
 // Never says what the file holds, only that it isn't what was written.
