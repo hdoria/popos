@@ -15,6 +15,9 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'site/**', 'mobile/**'],
     // Split across CI's machines by how long each file takes, not by how many there are.
     sequence: { sequencer: ByWeight },
+    // Half the cores on a person's computer, where agents often test at the same time: as fast as one worker a core, with
+    // about a quarter less memory. CI's machines run nothing else. `--maxWorkers` still wins.
+    ...(process.env.CI === undefined ? { maxWorkers: '50%' } : {}),
     // No waiting for the disk on each write to a database the test throws away (src/core/db.ts).
     env: { TUCANO_DB_SYNC: 'off' },
     testTimeout: process.platform === 'win32' ? 60_000 : 5_000,
