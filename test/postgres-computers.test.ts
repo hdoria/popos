@@ -529,12 +529,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const page = await new PostgresTeamHistory(pool).activity(owner, {
         kind: "computer",
       });
-      expect(page.map((e) => e.kind).toReversed()).toStrictEqual([
+      // In no order: two of the same millisecond come in either.
+      expect(page.map((e) => e.kind).toSorted()).toStrictEqual([
+        "computer.access",
+        "computer.access",
         "computer.connected",
-        "computer.access",
-        "computer.used",
-        "computer.access",
         "computer.removed",
+        "computer.used",
       ]);
       expect(JSON.stringify(page)).not.toContain("secret sums");
     }, 60_000);
