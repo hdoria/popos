@@ -368,6 +368,10 @@ main[tabindex="-1"]:focus {
     flex-wrap: wrap;
     padding-left: 40px;
   }
+  /* The menu's button is over the call, not over the header below it. */
+  .main > .call-stage ~ .split .topbar {
+    padding-left: 12px;
+  }
   .call-seats {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
@@ -377,11 +381,14 @@ main[tabindex="-1"]:focus {
   }
 }
 @media (width <= 480px) {
-  /* A few letters of it, in the room the name needs. */
-  .topbar:has(.topbar__call) .topbar__topic {
+  /* A few letters of it, in the room the name needs. During a call there is no
+     button to start one, and no more room. */
+  .topbar:has(:is(.topbar__call, .topbar__who))
+    .topbar__title
+    > :is(.topbar__topic, button.tag) {
     display: none;
   }
-  .topbar:has(.topbar__call)
+  .topbar:has(:is(.topbar__call, .topbar__who))
     .topbar__title:not(:has(> span.tag))
     > .topbar__name {
     flex-shrink: 1;

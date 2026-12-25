@@ -509,6 +509,20 @@ describe.skipIf(!ready)("calls on the page", () => {
     const waited = seat(bia, "Ana Prado");
     await waited.getByText("Sem conexão").waitFor();
     await shot(bia, "14-seats-narrow");
+    // The menu's button is over the call now, and leaves its header the room for
+    // the whole name.
+    await expect(
+      name.evaluate((h1) => h1.scrollWidth - h1.clientWidth)
+    ).resolves.toBeLessThanOrEqual(0);
+    await expect(
+      bia.tab.locator(".conversation .topbar").evaluate((bar) => {
+        const actions = bar.querySelector(".topbar__actions");
+        const edge = actions?.getBoundingClientRect().left ?? 0;
+        return [...bar.querySelectorAll(".topbar__title > *")].every(
+          (one) => one.getBoundingClientRect().right <= edge
+        );
+      })
+    ).resolves.toBeTruthy();
     // The whole name, over what is wrong.
     await expect(
       waited
