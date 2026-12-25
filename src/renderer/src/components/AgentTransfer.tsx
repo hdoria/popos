@@ -136,7 +136,7 @@ const Ready = ({ file }: { file: AgentFileExport }): ReactNode => (
   </>
 );
 
-const ExportDialog = ({
+export const ExportDialog = ({
   agent,
   onClose,
 }: {
@@ -240,34 +240,10 @@ const ExportDialog = ({
   );
 };
 
-export const ExportAgent = ({ agent }: { agent: Agent }): ReactNode => {
+// Whether this person can take this agent out in a file.
+export const useMayExport = (agent: Agent): boolean => {
   const manages = useAgentAccess()?.manage === true;
-  const [open, setOpen] = useState(false);
-  return (
-    manages &&
-    !agent.archived &&
-    serves("exportAgents") && (
-      <>
-        <button
-          className="btn btn--sm"
-          onClick={() => {
-            setOpen(true);
-          }}
-          type="button"
-        >
-          {L("ui.agentTransfer.export")}
-        </button>
-        {open && (
-          <ExportDialog
-            agent={agent}
-            onClose={() => {
-              setOpen(false);
-            }}
-          />
-        )}
-      </>
-    )
-  );
+  return manages && !agent.archived && serves("exportAgents");
 };
 
 // ---------- In ----------

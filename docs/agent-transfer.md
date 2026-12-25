@@ -4,7 +4,7 @@ Whoever [manages agents](postgres-agents.md) can take agents out of an installat
 
 ## Exporting
 
-Open an agent's page and choose **Export**. Other agents can go in the same file. The server writes the file, and the page shows it before the download.
+On an agent's page, open **More actions** and choose **Export**. Other agents can go in the same file. The server writes the file, and the page shows it before the download.
 
 | In the file | Never in the file |
 | --- | --- |

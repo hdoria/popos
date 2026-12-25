@@ -32,9 +32,9 @@ import { AgentAiField } from "./AgentAi";
 import { AgentHero } from "./AgentHero";
 import { lookOf } from "./AgentIdentityFields";
 import { ReleaseAgent } from "./AgentTest";
-import { ExportAgent } from "./AgentTransfer";
+import { ExportDialog, useMayExport } from "./AgentTransfer";
 import { ContextMenu } from "./Dialogs";
-import type { MenuState } from "./Dialogs";
+import type { MenuItem, MenuState } from "./Dialogs";
 import { message } from "./Invite";
 import { ColorPicker, LookPicker } from "./LookPicker";
 import { Section } from "./Pages";
@@ -72,6 +72,8 @@ const Look = ({ agent, shown }: { agent: Agent; shown: Agent }): ReactNode => {
 
 export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
   const [menu, setMenu] = useState<MenuState>(null);
+  const [exporting, setExporting] = useState(false);
+  const mayExport = useMayExport(agent);
   const { look, ...fields } = { ...fieldsOf(agent), ...edits };
   const shown: Agent = {
     ...agent,
@@ -84,6 +86,30 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
     talkTo(agent.id);
   };
   const active = !agent.archived;
+  const more: MenuItem[] = [
+    ...(mayExport
+      ? [
+          {
+            icon: "doc" as const,
+            label: L("ui.agentTransfer.export"),
+            onClick: () => {
+              setExporting(true);
+            },
+          },
+        ]
+      : []),
+    ...(active && serves("archiveAgent")
+      ? [
+          {
+            icon: "archive" as const,
+            label: L("ui.pages.archive"),
+            onClick: () => {
+              openArchive(agent.id);
+            },
+          },
+        ]
+      : []),
+  ];
   return (
     <>
       <AgentHero
@@ -91,7 +117,6 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           active && (
             <>
               <ReleaseAgent agent={agent} />
-              <ExportAgent agent={agent} />
               <button className="btn btn--primary" onClick={talk} type="button">
                 <Icon name="bubble" size={15} /> {L("ui.agentCard.message")}
               </button>
@@ -121,22 +146,10 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           // Nothing is saved before the save button.
         }}
         onMore={
-          active && serves("archiveAgent")
+          more.length > 0
             ? (button) => {
                 const at = button.getBoundingClientRect();
-                setMenu({
-                  items: [
-                    {
-                      icon: "archive",
-                      label: L("ui.pages.archive"),
-                      onClick: () => {
-                        openArchive(agent.id);
-                      },
-                    },
-                  ],
-                  x: at.right - 230,
-                  y: at.bottom + 4,
-                });
+                setMenu({ items: more, x: at.right - 230, y: at.bottom + 4 });
               }
             : undefined
         }
@@ -149,6 +162,14 @@ export const AgentHead = ({ agent, edits }: Edited): ReactNode => {
           menu={menu}
           onClose={() => {
             setMenu(null);
+          }}
+        />
+      )}
+      {exporting && mayExport && (
+        <ExportDialog
+          agent={agent}
+          onClose={() => {
+            setExporting(false);
           }}
         />
       )}
