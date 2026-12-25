@@ -737,6 +737,22 @@ describe("the server's side of a line", () => {
     expect(after).toStrictEqual({ hold: [], jobs: [] });
   });
 
+  it("says again what to let go of when that did not arrive", async () => {
+    const line = await up();
+    void problem(line.ask(open("one"), "code", { ms: 1000 }));
+    await line.next("me", [...state], never);
+    line.close("one");
+    const lost = await line.next("me", [...state], never);
+    expect(lost).toStrictEqual({ hold: [], jobs: [] });
+    line.undelivered(lost?.jobs ?? []);
+    const heard = vi.fn<(next: unknown) => void>();
+    void (async () => {
+      heard(await line.next("me", [...state], never));
+    })();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalledWith({ hold: [], jobs: [] });
+  });
+
   it("keeps the jobs for the question that is still being asked", async () => {
     const line = await up();
     const old = line.next("me", [...state], never);

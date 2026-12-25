@@ -144,11 +144,13 @@ export class RunnerLine {
   }
 
   // These went out and did not arrive. Nobody knows whether they were done, so
-  // they are never sent again and their environments end.
+  // they are never sent again and their environments end. What to hold did not
+  // arrive either, and is said at once to the next question.
   undelivered(jobs: readonly Job[]): void {
     for (const { env } of jobs) {
       this.close(env);
     }
+    this.tell();
   }
 
   // The job whose answer is coming in, for one request at a time: a file is held
