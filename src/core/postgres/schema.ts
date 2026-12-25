@@ -898,6 +898,38 @@ export const companyAccounts = pgTable(
   ]
 )
 
+// 0082: the calls in progress and who is in them (calls.ts).
+export const calls = pgTable(
+  'calls',
+  {
+    conversationId: text('conversation_id').unique().references(() => conversations.id, { onDelete: 'set null' }),
+    id: text('id').primaryKey(),
+    startedAt: int8('started_at').notNull(),
+    startedBy: text('started_by').notNull().references(() => people.id),
+    state: text('state', { enum: ['opening', 'open', 'ending'] }).notNull(),
+  },
+  () => [
+    check('calls_state_check', sql.raw("(state = ANY (ARRAY['opening'::text, 'open'::text, 'ending'::text]))")),
+    check('calls_somewhere', sql.raw("((conversation_id IS NOT NULL) OR (state = 'ending'::text))")),
+  ]
+)
+
+export const callPeople = pgTable(
+  'call_people',
+  {
+    callId: text('call_id').notNull().references(() => calls.id, { onDelete: 'cascade' }),
+    device: text('device'),
+    joinedAt: int8('joined_at'),
+    personId: text('person_id').notNull().references(() => people.id),
+    ringsUntil: int8('rings_until'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.callId, t.personId] }),
+    check('call_people_joined_or_ringing', sql.raw('((joined_at IS NULL) <> (rings_until IS NULL))')),
+    check('call_people_device', sql.raw('((device IS NULL) OR (joined_at IS NOT NULL))')),
+  ]
+)
+
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
 export { teamCards, teamColumns } from './team-board-schema'

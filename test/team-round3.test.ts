@@ -147,6 +147,8 @@ describe('G. every event reaches only who may see what it is about', () => {
       skills_changed: { event: { type: 'skills_changed' }, is: 'none' },
       routines_changed: { event: { type: 'routines_changed' }, is: 'none' },
       thread_summary: { event: { type: 'thread_summary', conversationId: 'dm-ana', rootId: 'root', summary: { text: 'private', at: 1, until: 1 } }, is: 'none' },
+      call: { event: { type: 'call', conversationId: 'dm-ana', call: { id: 'k', conversationId: 'dm-ana', people: [], startedAt: 1, startedBy: 'ana' } }, is: 'none' },
+      call_ended: { event: { type: 'call_ended', conversationId: 'dm-ana', callId: 'k', why: 'over' }, is: 'none' },
       message_reactions: { event: { type: 'message_reactions', conversationId: 'dm-ana', messageId: 'm', reactions: [] }, is: 'none' },
       message_changed: { event: { type: 'message_changed', message: { id: 'm', conversationId: 'dm-ana', author: { kind: 'person', id: 'ana' }, text: 'x', at: 1 } }, is: 'none' },
       agent_replies: { event: { type: 'agent_replies', conversationId: 'dm-ana', replies: [] }, is: 'none' },

@@ -561,6 +561,11 @@ export class PostgresChat {
     })
   }
 
+  // Whether what arrives in this conversation now is read already by this person.
+  watches(personId: string, conversationId: string): boolean {
+    return this.viewing.get(personId) === conversationId
+  }
+
   // A page that had this conversation open closed: from now on, what arrives there is news to the person,
   // unless they look at it from another word. Not a word itself: one said before it still takes effect when it
   // answers.
