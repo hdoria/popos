@@ -16,13 +16,16 @@ public actor Link {
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
     private var stream: Task<Void, Never>?
     private var heard = Date()
+    private var movedAt = Date.distantPast // a piece of a large answer came down: whatever else is asked comes behind it
+    private var waitedAt = Date.distantPast // the server said that this line's snapshot waits its turn there
     private var continuation: AsyncStream<Incoming>.Continuation?
     private var generation = 0 // which run() is the current one: an old one, cancelled, leaves the state alone
     private var snapshots: Set<Int> = [] // requests for a snapshot, whose answer is marked in the stream (.synced)
 
     /// pin: the certificate's fingerprint, for a computer at home (Pin); nil for a server with a real certificate.
-    public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING) {
+    public init(origin: URL, token: String, pin: String? = nil, opening: TimeInterval = Link.OPENING, answer: TimeInterval = Link.ANSWER) {
         self.origin = origin
+        patience = answer
         self.opening = opening
         self.token = token
         home = pin != nil
@@ -151,12 +154,19 @@ public actor Link {
         var parser = SSEParser()
         var line = Data()
         for try await byte in bytes {
-            if byte != 0x0A { line.append(byte); continue }
+            if byte != 0x0A {
+                line.append(byte)
+                // A large answer is one line, which can take minutes on a slow connection: its pieces
+                // say the line is alive, and that what was asked is on its way.
+                if line.count % Self.LARGE == 0 { heard = Date(); movedAt = heard }
+                continue
+            }
             if line.last == 0x0D { line.removeLast() }
             let text = String(decoding: line, as: UTF8.self)
             line.removeAll(keepingCapacity: true)
             guard let (event, data) = parser.feed(text) else { continue }
             heard = Date()
+            if event == "wait" { waitedAt = heard }
             guard let incoming = Incoming.parse(event: event, data: data) else { continue }
             switch incoming {
             case .hello(let id): client = id
@@ -189,6 +199,10 @@ public actor Link {
     }
     public static let OPENING: TimeInterval = 15
     private let opening: TimeInterval
+    /// How long a call waits for its answer while nothing says it is on its way.
+    public static let ANSWER: TimeInterval = 60
+    private let patience: TimeInterval
+    private static let LARGE = 16 * 1024
 
     /// Coming back to the app: whether the line it had is taken for dead without asking. Away for
     /// more than a moment, the system froze it; quiet for longer than the server's beat (25 s), it
@@ -237,8 +251,15 @@ public actor Link {
                     if status != 204 && status != 200 { self.answer(id, .failure(status == 401 ? Failure.signedOut : Failure.offline)) }
                 } catch { self.answer(id, .failure(Failure.offline)) }
             }
+            let asked = Date()
             Task {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                while true {
+                    guard self.waiting[id] != nil else { return } // answered, or its line ended
+                    let last = max(asked, self.movedAt, method == "snapshot" ? self.waitedAt : asked)
+                    let left = self.patience - Date().timeIntervalSince(last)
+                    if left <= 0 { break }
+                    try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
+                }
                 post.cancel() // not left to land later, after the person was told it didn't
                 self.snapshots.remove(id)
                 self.answer(id, .failure(Failure.timeout))

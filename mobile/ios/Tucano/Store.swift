@@ -99,6 +99,7 @@ final class Store {
     private var cursors: [String: Double] = [:]
     private(set) var wholeHistory: Set<String> = []
     @ObservationIgnored private var syncing = false // a snapshot is on its way: text chunks before it are in it
+    @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
     @ObservationIgnored private var loaded = false // a snapshot came, at least once
@@ -215,10 +216,13 @@ final class Store {
         switch incoming {
         case .hello:
             phase = .connecting
-            await reload()
+            // One asked while there was no line may have given up as this one came: then one of its own.
+            await reloading?.value
+            if phase == .connecting || phase == .offline { await catchUp() }
             tellViewing()
-        // The line is back; with no snapshot yet (it failed when the line opened), one first.
-        case .ping: if phase == .offline { if loaded { phase = .live; flushQueue(); registerPush() } else { await reload() } }
+        // The line is there and the snapshot failed: once more, also with one from before. Without it
+        // the app would go on with what it had, and miss what came meanwhile.
+        case .ping: if phase == .offline { await catchUp() }
         case .down: if phase != .signedOut { phase = .offline }
         case .event(let e): apply(e)
         case .notify(let title, let body, let conversationId):
@@ -229,8 +233,25 @@ final class Store {
         }
     }
 
-    /// The whole state again: when the line opens, and when pulled down.
+    /// The whole state again, as it is from now on: one already on its way may be from before.
     func reload() async {
+        await reloading?.value
+        await catchUp()
+    }
+
+    /// The whole state, for a line that opens or comes back: the one on its way serves. One at a
+    /// time: with two, the failure of one would undo what the other brought.
+    func catchUp() async {
+        if let reloading { return await reloading.value }
+        let task = Task {
+            await takeSnapshot()
+            reloading = nil
+        }
+        reloading = task
+        await task.value
+    }
+
+    private func takeSnapshot() async {
         // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
         syncing = true
         do {

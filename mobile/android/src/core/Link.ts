@@ -26,6 +26,8 @@ import { Incoming, Request, SSEParser } from './Wire'
 export class Link {
   /** How long an attempt to open the line waits for the server's answer, in milliseconds. */
   static readonly OPENING = 15_000
+  /** How long a call waits for its answer, in milliseconds, while nothing says it is on its way. */
+  static readonly ANSWER = 60_000
 
   /**
    * Coming back to the app: whether the line it had is taken for dead without asking. Away for
@@ -43,6 +45,10 @@ export class Link {
   private readonly waiting = new Map<number, Deferred<JSON | null>>()
   private stream: AbortController | null = null
   private heard = now()
+  /** When a piece of a large answer last came down. Whatever else is asked comes behind it. */
+  private movedAt = -Infinity
+  /** When the server last said that this line's snapshot waits its turn there. */
+  private waitedAt = -Infinity
   private channel: Channel<Incoming> | null = null
   /** Which run() is the current one: an old one, cancelled, leaves the state alone. */
   private generation = 0
@@ -57,6 +63,7 @@ export class Link {
     pin: string | null = null,
     private readonly opening: number = Link.OPENING,
     http?: Http,
+    private readonly patience: number = Link.ANSWER,
   ) {
     this.home = pin !== null
     this.base = origin.replace(/\/+$/, '') + '/'
@@ -250,6 +257,7 @@ export class Link {
       const incoming = Incoming.parse(item.event, item.data)
       if (g !== this.generation) throw new CancellationError('an old line')
       this.heard = now()
+      if (item.event === 'wait') this.waitedAt = this.heard
       if (incoming === null) return
       switch (incoming.kind) {
         case 'hello':
@@ -286,6 +294,9 @@ export class Link {
         if (raw.endsWith('\r')) raw = raw.slice(0, -1)
         line(raw)
       }
+      // A large answer is one line, which can take minutes on a slow connection: its pieces say the
+      // line is alive, and that what was asked is on its way.
+      if (buffer.length >= LARGE && g === this.generation) this.heard = this.movedAt = now()
     }
   }
 
@@ -374,12 +385,20 @@ export class Link {
         this.answer(id, new Link.Failure.Offline())
       }
     })()
-    const timer = setTimeout(() => {
+    const asked = now()
+    const giveUp = () => {
+      if (!this.waiting.has(id)) return // answered, or its line ended
+      const last = Math.max(asked, this.movedAt, method === 'snapshot' ? this.waitedAt : asked)
+      const left = last + this.patience - now()
+      if (left > 0) {
+        unref(setTimeout(giveUp, left))
+        return
+      }
       post.abort() // not left to land later, after the person was told it didn't
       this.snapshots.delete(id)
       this.answer(id, new Link.Failure.Timeout())
-    }, 60_000)
-    unref(timer)
+    }
+    unref(setTimeout(giveUp, this.patience))
     return answer.promise
   }
 
@@ -491,6 +510,9 @@ export namespace Link {
     }
   }
 }
+
+/** From how much of an unfinished line, in characters, it is a large answer on its way. */
+const LARGE = 16 * 1024
 
 const JSON_TYPE = 'application/json; charset=utf-8'
 
