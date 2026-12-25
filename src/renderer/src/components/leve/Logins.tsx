@@ -9,6 +9,7 @@ import { loginOrigin, type VaultLogin } from '../../../../shared/vault'
 import { amAdmin, removeVaultLogin, saveVaultLogin, teamMode, useStore, vaultLogins } from '../../store'
 import { AgentAvatar, Icon } from '../ui'
 import { Back, PageHead } from './Leve'
+import { useSheetFocus } from './use-sheet-focus'
 
 const host = (origin: string): string => origin.replace(/^https:\/\//, '')
 const errorText = (e: unknown): string => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
@@ -87,6 +88,7 @@ export function LeveLogins(): ReactNode {
 // Keeping a login, or changing or deleting one. The username and password, when changing, stay as
 // they were unless typed again: neither is ever shown back.
 function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; mine: boolean; onClose: () => void; onDone: () => void }): ReactNode {
+  const box = useSheetFocus()
   const team = useStore((s) => s.agents.filter((a) => isTeam(a) && !a.archived))
   const [site, setSite] = useState(l ? host(l.origin) : '')
   const [username, setUsername] = useState('')
@@ -122,6 +124,7 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
   return (
     <div className="lv-sheet" role="presentation" onClick={onClose}>
       <form
+        ref={box}
         className="lv-sheet__box lv-login"
         role="dialog"
         aria-modal="true"
@@ -135,7 +138,7 @@ function LoginSheet({ login: l, mine, onClose, onDone }: { login?: VaultLogin; m
         <span className="lv-sheet__icon">
           <Icon name="key" size={20} />
         </span>
-        <h2 id="lv-login-title" className="lv-h2">
+        <h2 id="lv-login-title" className="lv-h2" tabIndex={-1}>
           {l ? L('ui.leve.logins.loginForHost', { host: host(l.origin) }) : L('ui.leve.logins.keepALogin')}
         </h2>
         <label className="lv-field">
