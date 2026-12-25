@@ -10,8 +10,8 @@ export const READER_LIMITS = {
   // What V8 may hold.
   heapMb: 192,
   // All the process may hold, with what is outside V8. Two read at once (document-reader.ts), and together they leave the
-  // server more than a third of what its container has (deploy/compose.yaml).
-  memoryMb: 320,
+  // server a quarter of what its container has (deploy/compose.yaml).
+  memoryMb: 384,
   // Longer than whoever asked ever waits, for a server that ended without a word.
   ms: 60_000,
 } as const;
