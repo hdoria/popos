@@ -97,6 +97,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
 - Saving the same list sends no event.
 - Taking an agent out ends at once what it was answering there without being mentioned, waiting or under way, and aborts its call, as archiving does (`src/core/postgres/agent-leaving.ts`). The run of a routine it does there ends too. What someone called it for with an @ goes on, since an @ calls an agent from outside the channel too, and so does what it is answering in other channels.
+- What it proposed there and still waits for a decision ends in the same transaction, when the change is what takes the approval away: `revoked`, or `expired` past its time, as when the agent is archived. Whoever asked sees the card close, and nobody else hears of it. The rule is the one the approval checks (`stillProposed` in `src/core/postgres/proposal-standing.ts`), asked before and after the change. So what someone called the agent for with an @ still waits, and so does what a suspended person may approve once they are back.
 - Storing an agent here doesn't make it answer by itself. That is the next choice.
 
 ### Who answers when no one is mentioned
@@ -106,6 +107,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 - The same people choose as fix the agents. A pair and a DM have no such choice; the database refuses it too.
 - The lead must be fixed in the channel, seen by the caller, not set aside and released. Otherwise nothing changes and the page hears why.
 - `setChannelMembers` without the lead sets the channel to `mention` in the same transaction.
+- What an agent proposed there ends with the change too, by the same rule as [when one is taken out](#fixed-agents), when that agent no longer answers: the lead of before, or any of them once only who is mentioned does.
 - Each `conversation` carries `answers`, and `lead` for readers who see that agent. The others know a lead exists, not which, until it answers: an answer names its author and says it came from the lead, or was chosen by the AI, for everyone who reads it.
 - Saving the same choice sends no event.
 

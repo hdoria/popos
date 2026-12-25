@@ -41,6 +41,7 @@ import { releasedAgents } from './agent-rows'
 import { endWhereLeft } from './agent-leaving'
 import type { Ended } from './message-edits'
 import { activeMembers, sees } from './opening'
+import { endLost, standingIn } from './proposal-standing'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
 
@@ -77,7 +78,8 @@ function changed(...parts: (ChannelChange | undefined)[]): ChannelChange | undef
 export class PostgresChannels {
   private readonly agentsLeft: ((ended: Ended[]) => void) | undefined
 
-  // `agentsLeft`: once the change committed, ends the calls of the answers that went with an agent, and tells whoever asked.
+  // `agentsLeft`: once the change committed, ends the calls of the answers that went with an agent, and tells whoever
+  // asked, of those and of the proposals that went with it.
   constructor(
     private readonly pool: Pool,
     private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel' | 'changeMembership'>,
@@ -285,12 +287,12 @@ export class PostgresChannels {
       if (conv.kind === 'channel' && !mayEditChannel(at.person, conv, at.ownerId)) throw new Refusal(channelEditError())
       const changes = await patch(c, conv, at)
       if (!changes) return []
-      await drizzleOn(c).update(conversations).set(changes).where(eq(conversations.id, id))
-      const { agentIds } = changes
+      const { agentIds, answers } = changes
       const left = agentIds ? conv.members.filter((agent) => !agentIds.includes(agent)) : []
-      if (left.length > 0) {
-        ended = await endWhereLeft(c, id, left)
-      }
+      // Once another way of answering is chosen, anyone there may lose their turn, and not only who left.
+      const standing = await standingIn(c, id, answers ? 'any' : left)
+      await drizzleOn(c).update(conversations).set(changes).where(eq(conversations.id, id))
+      ended = [...(left.length > 0 ? await endWhereLeft(c, id, left) : []), ...(await endLost(c, standing))]
       return madeFor(c, at, id)
     })
     if (ended.length > 0) {
