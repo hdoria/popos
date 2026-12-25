@@ -132,7 +132,7 @@ test('a snapshot that fails is asked for again at the next beat, also with one f
   expect(store.messages.has('meanwhile')).toBe(true)
 })
 
-test('only one snapshot is on its way at a time: who asks meanwhile gets that one', async () => {
+test('one snapshot at a time: a line coming back takes the one on its way, a refresh asks after it', async () => {
   const store = new Store({ id: 's', origin: 'http://localhost', pin: null } as Server, 'test')
   const inside = store as unknown as { handle(i: unknown): Promise<void>; link: { viewing(): Promise<boolean> } }
   inside.link.viewing = async () => true
@@ -156,12 +156,46 @@ test('only one snapshot is on its way at a time: who asks meanwhile gets that on
 
   // The next one is a new one, also after a failure.
   const failed = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(2))
   asked[1]!.fail()
   await failed
   expect(store.phase).toBe('offline')
   const again = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(3))
   asked[2]!.bring('two')
   await again
   expect(store.phase).toBe('live')
   expect(store.messages.has('two')).toBe(true)
+
+  // A refresh while one is on its way: that one may be from before, so another after it.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  const refresh = store.reload()
+  await vi.waitFor(() => expect(asked).toHaveLength(4))
+  asked[3]!.bring('three')
+  await vi.waitFor(() => expect(asked).toHaveLength(5))
+  asked[4]!.bring('four')
+  await refresh
+  expect(store.messages.has('four')).toBe(true)
+
+  // A line opens as the one asked without it gives up: it asks its own.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  await vi.waitFor(() => expect(asked).toHaveLength(6))
+  const hello = inside.handle({ kind: 'hello' })
+  asked[5]!.fail()
+  await vi.waitFor(() => expect(asked).toHaveLength(7))
+  asked[6]!.bring('five')
+  await hello
+  expect(store.phase).toBe('live')
+
+  // And takes it when it comes.
+  await inside.handle({ kind: 'down' })
+  store.resume()
+  await vi.waitFor(() => expect(asked).toHaveLength(8))
+  const joined = inside.handle({ kind: 'hello' })
+  asked[7]!.bring('six')
+  await joined
+  expect(store.phase).toBe('live')
+  expect(asked).toHaveLength(8)
 })

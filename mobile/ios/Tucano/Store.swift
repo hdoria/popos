@@ -216,11 +216,13 @@ final class Store {
         switch incoming {
         case .hello:
             phase = .connecting
-            await reload()
+            // One asked while there was no line may have given up as this one came: then one of its own.
+            await reloading?.value
+            if phase == .connecting || phase == .offline { await catchUp() }
             tellViewing()
         // The line is there and the snapshot failed: once more, also with one from before. Without it
         // the app would go on with what it had, and miss what came meanwhile.
-        case .ping: if phase == .offline { await reload() }
+        case .ping: if phase == .offline { await catchUp() }
         case .down: if phase != .signedOut { phase = .offline }
         case .event(let e): apply(e)
         case .notify(let title, let body, let conversationId):
@@ -231,10 +233,15 @@ final class Store {
         }
     }
 
-    /// The whole state again: when the line opens, and when pulled down.
+    /// The whole state again, as it is from now on: one already on its way may be from before.
     func reload() async {
-        // One at a time: whoever asks meanwhile gets the one on its way. With two, the failure of one
-        // would undo what the other brought. A line that ends fails its calls, so none is left over.
+        await reloading?.value
+        await catchUp()
+    }
+
+    /// The whole state, for a line that opens or comes back: the one on its way serves. One at a
+    /// time: with two, the failure of one would undo what the other brought.
+    func catchUp() async {
         if let reloading { return await reloading.value }
         let task = Task {
             await takeSnapshot()
@@ -242,12 +249,6 @@ final class Store {
         }
         reloading = task
         await task.value
-    }
-
-    /// The whole state again, after something this phone changed: one on its way may be from before it.
-    func reloadAfterChange() async {
-        await reloading?.value
-        await reload()
     }
 
     private func takeSnapshot() async {

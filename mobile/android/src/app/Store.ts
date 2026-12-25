@@ -429,7 +429,7 @@ export class Store {
     const away = this.pausedAt !== null ? (Date.now() - this.pausedAt) / 1000 : 0
     this.pausedAt = null
     if (this.phase !== 'live') {
-      this.launch(() => this.reload())
+      this.launch(() => this.catchUp())
       return
     }
     this.registerPush()
@@ -453,13 +453,15 @@ export class Store {
     switch (incoming.kind) {
       case 'hello':
         this.phase = 'connecting'
-        await this.reload()
+        // One asked while there was no line may have given up as this one came: then one of its own.
+        if (this.reloading !== null) await this.reloading
+        if (this.phase === 'connecting' || this.phase === 'offline') await this.catchUp()
         this.tellViewing()
         break
       case 'ping':
         // The line is there and the snapshot failed: once more, also with one from before. Without it
         // the app would go on with what it had, and miss what came meanwhile.
-        if (this.phase === 'offline') await this.reload()
+        if (this.phase === 'offline') await this.catchUp()
         break
       case 'down':
         if (Notifications.liveServer === this.server.id) Notifications.liveServer = null
@@ -485,10 +487,17 @@ export class Store {
     }
   }
 
-  /** The whole state again: when the line opens, and when pulled down. */
-  reload(): Promise<void> {
-    // One at a time: whoever asks meanwhile gets the one on its way. With two, the failure of one
-    // would undo what the other brought. A line that ends fails its calls, so none is left over.
+  /** The whole state again, as it is from now on: one already on its way may be from before. */
+  async reload(): Promise<void> {
+    await this.reloading
+    await this.catchUp()
+  }
+
+  /**
+   * The whole state, for a line that opens or comes back: the one on its way serves. One at a time:
+   * with two, the failure of one would undo what the other brought.
+   */
+  private catchUp(): Promise<void> {
     this.reloading ??= this.takeSnapshot().finally(() => { this.reloading = null })
     return this.reloading
   }
@@ -835,7 +844,6 @@ export class Store {
     if (note != null && note.length > 0) p.note = note
     await this.request('docDecide', p)
     this.notice = approve ? t('Documento aprovado') : t('Ajustes solicitados')
-    await this.reloading // one from before the decision doesn't have it
     await this.reload()
   }
 
