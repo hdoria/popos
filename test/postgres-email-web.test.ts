@@ -726,10 +726,11 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
 
         // The page opened again before the answer: it asks for the code as it did,
         // and the same one lets them in on the device it had made.
+        // Not reload(): it fails with the form it gives up on, still waiting.
         const hasty = await atCode();
         const typed = await hasty.locator("#code").inputValue();
         await enterInVain(hasty);
-        await hasty.reload();
+        await hasty.goto(door.url);
         await expect(hasty.locator("#email").count()).resolves.toBe(0);
         await hasty.locator("#code").fill(typed);
         await hasty.keyboard.press("Enter");
