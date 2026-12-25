@@ -52,15 +52,55 @@ const page = (main: string): string => `
   * { font-family: monospace !important; animation: none !important }</style>
   <div class="app"><button class="mobile-nav" data-see="menu"></button><aside class="sidebar"></aside><main class="main">${main}</main></div>`;
 
-const CARD = `<div class="bd-scrim"></div><aside class="bd-side"><div class="bd-side-body"><div class="bd-side-top">
-  <span class="bd-pill todo" data-see="team">NAME</span><span class="bd-grow"></span><button class="bd-icon-btn" data-see="close">x</button>
-</div></div></aside>`;
+const opened = (head: string): string =>
+  `<div class="bd-scrim"></div><aside class="bd-side" data-see="card"><div class="bd-side-body"><div class="bd-side-top">
+    ${head}<button class="bd-icon-btn" data-see="close">x</button>
+  </div></div></aside>`;
+const CARD = opened(
+  '<span class="bd-pill todo" data-see="team">NAME</span><span class="bd-grow"></span>'
+);
+
+// A card of the board of requests: who does it, and the state with the longest words.
+const taken = (faces: string, name: string, role: string): string =>
+  opened(`${faces}<div data-see="who"><b data-see="name">${name}</b><small>${role}</small></div>
+    <span class="bd-grow"></span><span class="bd-pill you" data-see="state">Precisa de você</span>`);
+const face = (size: number): string =>
+  `<span class="avatar" style="width: ${size}px; height: ${size}px"></span>`;
+const FACE = `<span class="bd-av">${face(44)}</span>`;
+const crew = (size: number): string =>
+  `<span class="bd-crew big">${`<span class="bd-crew-face">${face(30)}</span>`.repeat(size)}</span>`;
+const TAKEN: [string, string][] = [
+  ["a short name", taken(FACE, "Lia", "Vendas")],
+  [
+    "a long name",
+    taken(FACE, "Ana Relacionamento", "Relacionamento com fornecedores"),
+  ],
+  ["a name of one long word", taken(FACE, "relacionamento".repeat(4), "")],
+  [
+    "nobody",
+    taken('<span class="bd-none md"></span>', "Sem agente", "Escolha quem faz"),
+  ],
+  [
+    "three long names",
+    taken(crew(3), "Ana Relacionamento, Bia Financeiro e Caio", "1 de 2"),
+  ],
+];
 
 const board = (name: string, card = ""): string =>
   page(`<div class="bd flat"><div class="bd-top"><header class="bd-head">
     <div><h1 data-see="title">${name}</h1><div class="bd-date">3 people</div></div><div class="bd-grow"></div>
     <div class="bd-tools"><select class="tb-pick"><option>${name}</option></select><button class="bd-btn soft">Columns</button></div>
   </header></div><div class="bd-wrap"></div>${card.replace("NAME", name)}</div>`);
+
+// On a Mac, the window's own buttons come before the menu's: 90px on the screen, whatever the zoom (Workspaces.tsx).
+// The narrowest window there, 900px, is where they take the most of a page zoomed in to this width.
+const inWindow = (where: string, width: number, html: string): string =>
+  where === "a browser"
+    ? html
+    : html.replace(
+        "<html>",
+        `<html data-os="mac" style="--buttons-w: ${(90 * width) / 900}px">`
+      );
 
 const action = (what: string, text: string): string =>
   `<button class="btn btn--sm" data-see="${what}">${ICON} ${text}</button>`;
@@ -81,6 +121,8 @@ const proposal =
 
 interface Seen {
   bottom: number;
+  /** Whether some of its lines are left out. */
+  cut: boolean;
   left: number;
   right: number;
   /** How much of its own words shows, from 0 to 1. */
@@ -102,8 +144,11 @@ const look = async (
     all.map((element): [string, Seen] => {
       const { bottom, left, right, top } = element.getBoundingClientRect();
       const shown = element.clientWidth / (element.scrollWidth || 1);
+      const hides = getComputedStyle(element).overflow === "hidden";
+      // Letters may stand a little out of their line.
+      const cut = hides && element.scrollHeight > element.clientHeight + 4;
       const what = element.dataset.see ?? "";
-      return [what, { bottom, left, right, shown, top }];
+      return [what, { bottom, cut, left, right, shown, top }];
     })
   );
   await view.close();
@@ -146,6 +191,75 @@ describe.skipIf(!browser)("a board on a phone", () => {
       expect(apart(at("team"), at("menu"))).toBeTruthy();
       expect(apart(at("team"), at("close"))).toBeTruthy();
       expect(at("close").right).toBeLessThanOrEqual(width);
+    }
+  );
+});
+
+describe.skipIf(!browser)("an open card of the board of requests", () => {
+  const names = Array.from({ length: 10 }, () => "Ana Relacionamento");
+  // So many faces fit only where they may take a second line.
+  const many = taken(crew(10), names.join(", "), "1 de 9");
+  const cases = [320, 360, 390, 500, 1280].flatMap((width) =>
+    [...TAKEN, ...(width > 500 ? [] : [["ten names", many] as const])].map(
+      ([who, html]): [number, string, string] => [width, who, html]
+    )
+  );
+
+  it.each(cases)("at %i, closes, with %s", async (width, _who, html) => {
+    const at = await look(width, board(SHORT, html));
+    // In its corner, as far from the edge as the panel's own padding.
+    expect(at("card").right - at("close").right).toBeCloseTo(24, 0);
+    expect(widthOf(at("close"))).toBe(34);
+    expect(at("state").right).toBeLessThan(at("card").right);
+    expect(widthOf(at("who"))).toBeGreaterThan(24);
+    // Two lines, however many names there are.
+    expect(at("name").bottom - at("name").top).toBeLessThan(50);
+    for (const [one, other] of [
+      ["who", "close"],
+      ["who", "state"],
+      ["state", "close"],
+    ] as const) {
+      expect(apart(at(one), at(other))).toBeTruthy();
+    }
+  });
+
+  it.each([...PHONES, 1280])("at %i, says who does it", async (width) => {
+    const html = taken(FACE, "Ana Relacionamento", "Relacionamento");
+    const at = await look(width, board(SHORT, html));
+    expect(at("name").cut).toBeFalsy();
+  });
+
+  it.each(PHONES)("at %i, cuts a name of too many lines", async (width) => {
+    const at = await look(width, board(SHORT, many));
+    expect(at("name").cut).toBeTruthy();
+  });
+});
+
+describe.skipIf(!browser)("the menu button of a board", () => {
+  // Whether it has room beside an open card.
+  const windows: [number, string, boolean][] = [
+    [540, "a browser", false],
+    [541, "a browser", true],
+    [520, "a Mac's window", false],
+    [541, "a Mac's window", false],
+    [560, "a Mac's window", false],
+    [590, "a Mac's window", false],
+    [591, "a Mac's window", true],
+    [760, "a Mac's window", true],
+  ];
+
+  it.each(windows)("at %i, in %s, is off the title", async (width, where) => {
+    const at = await look(width, inWindow(where, width, board(SHORT)));
+    expect(widthOf(at("menu"))).toBe(36);
+    expect(apart(at("title"), at("menu"))).toBeTruthy();
+  });
+
+  it.each(windows)(
+    "at %i, in %s, is off an open card, beside it: %s",
+    async (width, where, beside) => {
+      const at = await look(width, inWindow(where, width, board(SHORT, CARD)));
+      expect(apart(at("card"), at("menu"))).toBeTruthy();
+      expect(widthOf(at("menu"))).toBe(beside ? 36 : 0);
     }
   );
 });

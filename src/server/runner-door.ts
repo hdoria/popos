@@ -8,9 +8,9 @@ import type { RunnerLine } from "../core/runners/line.ts";
 import type { Runners } from "../core/runners/runners.ts";
 import { BOX_LIMITS, isRecord } from "../runner/protocol.ts";
 import {
-  boxStates,
   isJobProblem,
   isWireId,
+  questionOf,
   RUNNER_KEY,
   WIRE,
 } from "../runner/wire.ts";
@@ -22,7 +22,7 @@ const HEADERS = {
 };
 const BYTES = "application/octet-stream";
 const BODY_MS = 60_000;
-// What a link says of its boxes.
+// What a link says when it asks.
 const STATE = 64_000;
 
 export interface RunnerDoor {
@@ -95,12 +95,13 @@ async function ask({ line, link, ms, req, res }: Asking): Promise<void> {
     gone.abort();
   });
   const body = await sent(req, STATE, ms);
-  const boxes = typeof body === "string" ? undefined : boxStates(read(body));
-  if (boxes === undefined) {
+  const question =
+    typeof body === "string" ? undefined : questionOf(read(body));
+  if (question === undefined) {
     end(res, 400);
     return;
   }
-  const found = await line.next(link, boxes, gone.signal);
+  const found = await line.next(link, question, gone.signal);
   if (found === undefined) {
     // Another link has this key.
     end(res, 409);

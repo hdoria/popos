@@ -83,6 +83,7 @@ import { CONNECTOR_CALLBACK, nobodyHere, serveConnectors, signedInAtService } fr
 import { PostgresComputers } from '../core/postgres/computers'
 import { Runners } from '../core/runners/runners.ts'
 import { serveComputers } from './postgres-computers'
+import { LastRequests } from './last-requests'
 import { answerRunner, isRunnerPath } from './runner-door.ts'
 import { basePath } from '../shared/base-path'
 import { inviteLink, type PairingLink, pairingLinks } from '../shared/servers'
@@ -432,6 +433,7 @@ const server = createServer((req, res) => {
     if (!res.headersSent) res.writeHead(400, BASE_HEADERS).end()
   }
 })
+const lastRequests = new LastRequests(server)
 
 // The brand anyone may see (its name, colors, icon, documents and web manifest), before signing in.
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
@@ -1045,16 +1047,24 @@ try {
     timeout.unref()
     // Their links hold a request open.
     runners.stop()
+    lastRequests.stop()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
     // A request that never ends, such as a body that stops half way, must not keep the rest from being put away.
-    setTimeout(() => { server.closeAllConnections() }, 10_000).unref()
+    setTimeout(() => {
+      const cut = lastRequests.cut()
+      if (cut > 0) {
+        // oxlint-disable-next-line no-console -- the server's log is its output
+        console.error(`[server] stopping: closed ${cut} connection(s) that did not end by themselves`)
+      }
+    }, 10_000).unref()
     void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))
   }
-  process.once('SIGTERM', shutdown)
-  process.once('SIGINT', shutdown)
+  // Each time: with nobody listening, a second one would end the process at once.
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
 } catch (error) {
   refuseToStart(error)
 }

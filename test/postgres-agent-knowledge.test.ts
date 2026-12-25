@@ -99,7 +99,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     return { agent, actor, dm, ask, send, folder }
   }
 
-  it('offers only the enabled wiki, and nothing else once it read it', async () => {
+  it('offers only the enabled wiki, and nothing but a page of it to propose once it read it', async () => {
     const { ask, agent } = await setup('archivist')
     await wiki.save(owner, { title: 'Building', kind: 'Project', body: 'Meet in the amethyst room' })
     expect(await ask()).toMatchObject({ status: 'done' })
@@ -112,10 +112,11 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('agent knowledge on Postg
     expect(names(bodies[1]!)).toContain('ask_question')
     expect(JSON.stringify(bodies[1])).not.toContain('amethyst')
     expect(result(bodies[2]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
-    expect(names(bodies[2]!)).toEqual(['wiki_index', 'wiki_search', 'wiki_read'])
+    expect(names(bodies[2]!).toSorted()).toEqual(['create_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
     expect(result(bodies[3]!)).toContainEqual(expect.objectContaining({ title: 'Building' }))
     expect(result(bodies[4]!)).toMatchObject({ text: 'Meet in the amethyst room\n' })
-    expect(names(bodies[4]!)).toEqual(['wiki_index', 'wiki_search', 'wiki_read'])
+    // A change to a page, only once it read one.
+    expect(names(bodies[4]!).toSorted()).toEqual(['create_wiki_page', 'edit_wiki_page', 'wiki_index', 'wiki_read', 'wiki_search'])
   })
 
   describe('skill reads', () => {

@@ -306,6 +306,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await stop(one);
       }
       await sql.query("DELETE FROM agent_pause");
+      // Every server runs what is due: at nine, one left here would call the
+      // service in the middle of another test.
+      await sql.query("UPDATE routines SET enabled = false, next_at = NULL");
     }, 60_000);
 
     afterAll(async () => {

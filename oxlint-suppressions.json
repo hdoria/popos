@@ -9455,16 +9455,13 @@
       "count": 4
     },
     "typescript/return-await": {
-      "count": 8
+      "count": 7
     },
     "typescript/strict-boolean-expressions": {
       "count": 28
     },
     "unicorn/no-await-expression-member": {
       "count": 13
-    },
-    "unicorn/no-lonely-if": {
-      "count": 1
     },
     "unicorn/no-negated-condition": {
       "count": 1

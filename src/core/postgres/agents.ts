@@ -35,6 +35,7 @@ import { agentNameKey, matchesPerson, NAME_LOCK } from './person-names'
 import { openSince } from './person-suspension'
 import { agentQuestions, agentReplies, agents, conversations, routines, tasks, toolApprovals } from './schema'
 import { transaction } from './transaction'
+import { endUnfinished } from './unfinished-choice'
 import { WhatsAppStore } from './whatsapp-store'
 
 // Someone here now, with what they see; undefined for someone removed, suspended or never here. `askedAt`: when they asked
@@ -112,8 +113,10 @@ const withWhereShown = async (db: Tx, id: string, news: ChatDelivery[]): Promise
 // End open work in the archive transaction. Otherwise a quick restore could publish a late
 // answer or authorize an old proposal. Keep all messages, receipts and completed decisions. A reply whose agent the AI
 // is still choosing isn't this one's, even while it holds its place: it goes on with those left (AgentReplies.choose).
+// One the AI gave it goes back unfinished, unless part of its answer is out already (unfinished-choice.ts).
 async function pauseAgent(db: Tx, id: string, now: number) {
   await db.update(routines).set({ enabled: false, nextAt: null }).where(eq(routines.agentId, id))
+  const given = await endUnfinished(db, eq(agentReplies.agentId, id), now)
   const replies = await db.update(agentReplies).set({ status: 'refused', reason: 'revoked', finishedAt: now })
     .where(and(eq(agentReplies.agentId, id), inArray(agentReplies.status, ['pending', 'running']), sql`${agentReplies.picked} IS DISTINCT FROM 'choosing'`))
     .returning({ id: agentReplies.id, requestedBy: agentReplies.requestedBy, conversationId: agentReplies.conversationId })
@@ -125,7 +128,7 @@ async function pauseAgent(db: Tx, id: string, now: number) {
     .set({ status: sql`CASE WHEN ${toolApprovals.expiresAt} <= ${now} THEN 'expired' ELSE 'revoked' END`, decidedAt: now })
     .where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.status, 'pending')))
     .returning({ id: toolApprovals.replyId, requestedBy: toolApprovals.requestedBy, conversationId: toolApprovals.conversationId })
-  return [...replies, ...questions, ...approvals]
+  return [...given, ...replies, ...questions, ...approvals]
 }
 
 // An agent about to be made, each value already as it may be stored. `id`: set by a caller that named it somewhere first.

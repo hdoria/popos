@@ -14,6 +14,7 @@ import type {
   JobProblem,
   JobRequest,
   Next,
+  Question,
 } from "../../runner/wire.ts";
 
 // How a job went, as its link said and checked against what was asked.
@@ -92,10 +93,11 @@ export class RunnerLine {
   // ---------- the link ----------
 
   // Undefined: another link is using this key. A link let in, or one whose key
-  // was taken away meanwhile, hears at once what to hold: nothing.
+  // was taken away meanwhile, hears at once what to hold: nothing. So does one
+  // that heard something else, whichever way the answer before was lost.
   async next(
     link: string,
-    boxes: BoxState[],
+    { boxes, hold: told }: Question,
     signal: AbortSignal
   ): Promise<Next | undefined> {
     if (!this.is(link)) {
@@ -108,16 +110,16 @@ export class RunnerLine {
       this.news = true;
     }
     clearTimeout(this.lost);
-    const told = JSON.stringify(this.boxes) !== JSON.stringify(boxes);
+    const differ = JSON.stringify(this.boxes) !== JSON.stringify(boxes);
     this.boxes = boxes;
-    if (told) {
+    if (differ) {
       this.changed();
     }
     // One it asked before and gave up on. Nobody reads that answer.
     this.turn += 1;
     const { turn } = this;
     this.wake?.();
-    if (!this.news) {
+    if (!this.news && this.holdsOnly(told)) {
       await this.waited(signal);
     }
     // Ended, or taken by another, while it waited.
@@ -144,13 +146,11 @@ export class RunnerLine {
   }
 
   // These went out and did not arrive. Nobody knows whether they were done, so
-  // they are never sent again and their environments end. What to hold did not
-  // arrive either, and is said at once to the next question.
+  // they are never sent again and their environments end.
   undelivered(jobs: readonly Job[]): void {
     for (const { env } of jobs) {
       this.close(env);
     }
-    this.tell();
   }
 
   // The job whose answer is coming in, for one request at a time: a file is held
@@ -301,6 +301,11 @@ export class RunnerLine {
   private forget(id: string): void {
     clearTimeout(this.asked.get(id)?.timer);
     this.asked.delete(id);
+  }
+
+  private holdsOnly(envs: readonly string[]): boolean {
+    const said = new Set(envs);
+    return said.size === this.held.size && envs.every((e) => this.held.has(e));
   }
 
   private tell(): void {
