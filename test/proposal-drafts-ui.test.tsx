@@ -1,6 +1,6 @@
 // The page keeps what was written over a proposal while it reloads, and forgets
-// it once this device is signed out (src/renderer/src/App.tsx). What is kept,
-// and for whom, is test/proposal-drafts.test.ts.
+// it once this device is signed out (src/renderer/src/App.tsx and
+// signed-out.ts). What is kept, and for whom, is test/proposal-drafts.test.ts.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -85,6 +85,7 @@ const { createRoot } = await import("react-dom/client");
 const { App } = await import("../src/renderer/src/App");
 const { keepProposalDraft, proposalDraft } =
   await import("../src/renderer/src/proposal-drafts");
+const { closeWithAccess } = await import("../src/renderer/src/signed-out");
 const store = await import("../src/renderer/src/store");
 
 const settle = async (what: () => void): Promise<void> => {
@@ -103,6 +104,7 @@ if (holder === null) {
   throw new Error("no place for the page");
 }
 const root = createRoot(holder);
+closeWithAccess(root);
 
 beforeEach(async () => {
   tab.set(KEY, JSON.stringify({ account: "someone else", drafts: {} }));
@@ -117,7 +119,7 @@ afterEach(async () => {
   });
 });
 
-test("keeps them for a reload, and drops them when this device is signed out", () => {
+test("keeps them for a reload, and drops them when this device is signed out", async () => {
   // Read, and out of the tab, as soon as the page knows who it is.
   expect(tab.get(KEY)).toBeUndefined();
   keepProposalDraft("p1", { words: { title: "Call Ana" } });
@@ -127,7 +129,9 @@ test("keeps them for a reload, and drops them when this device is signed out", (
   keepProposalDraft("p1", { words: { title: "Call Bia" } });
   hear("pagehide");
   expect(tab.get(KEY)).toContain("Call Bia");
-  hear("tucano:signed-out");
+  await settle(() => {
+    hear("tucano:signed-out");
+  });
   expect(proposalDraft("p1")).toStrictEqual({});
   // The page still goes, and leaves nothing.
   hear("pagehide");
