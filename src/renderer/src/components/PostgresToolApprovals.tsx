@@ -8,7 +8,7 @@
 //
 // They may change its words first (ProposalEditor.tsx): the card then reads as it would run, and only from there can it
 // be approved, with those words.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { previewOf, typedIn, typedOver, withWords } from '../../../shared/proposal-edits'
 import type { EditableProposal, ProposalTexts } from '../../../shared/proposal-edits'
@@ -456,9 +456,39 @@ export function ToolProposalCard({ proposal, agentId }: { proposal: ToolProposal
   )
 }
 
+// The proposals whose cards don't come back while the page is open, by conversation: those this person closed, and those
+// that had ended when a newer one came. That one may leave the list, with the message that asked for it or with its
+// file, and the one before is the first again.
+const pastCards = new Map<string, ReadonlySet<string>>()
+
+const isPast = ({ conversationId, proposal }: AgentReplyView): boolean => proposal !== undefined && pastCards.get(conversationId)?.has(proposal.id) === true
+
+// A call still running has yet to say how it went.
+const hasEnded = ({ proposal }: AgentReplyView): boolean => proposal !== undefined && proposal.status !== 'pending' && proposal.status !== 'running'
+
+const closeCard = ({ conversationId, proposal }: AgentReplyView): void => {
+  if (proposal) {
+    pastCards.set(conversationId, new Set([...(pastCards.get(conversationId) ?? []), proposal.id]))
+  }
+}
+
+// With each list, newest first. Only what is still on it is remembered.
+function leaveBehind(replies: AgentReplyView[]): void {
+  const [latest] = replies
+  // Not read yet, or being read again.
+  if (!latest) {
+    return
+  }
+  const past = replies.filter((r) => r.proposal).filter((r, at) => isPast(r) || (at > 0 && hasEnded(r)))
+  pastCards.set(latest.conversationId, new Set(past.flatMap((r) => r.proposal?.id ?? [])))
+}
+
 // Over the field: this person's pending proposals here, oldest first, and the last one that ended until they close it.
 export function ToolProposals({ replies }: { replies: AgentReplyView[] }): ReactNode {
-  const [closed, setClosed] = useState<string | null>(null)
+  const [, drawAgain] = useReducer((times: number) => times + 1, 0)
+  useEffect(() => {
+    leaveBehind(replies)
+  }, [replies])
   // Decided, here or on another device, or out of time: what was written there and not used goes.
   useEffect(() => {
     for (const { proposal } of replies) {
@@ -470,8 +500,8 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
   if (!serves('decideApproval')) return null
   const withProposal = replies.filter((r) => r.proposal)
   const pending = withProposal.filter((r) => r.proposal!.status === 'pending').reverse()
-  const last = withProposal.find((r) => r.proposal!.status !== 'pending' && r.proposal!.id !== closed)
-  const shown = [...pending, ...(last && last === withProposal[0] ? [last] : [])]
+  const last = withProposal.slice(0, 1).filter((r) => r.proposal!.status !== 'pending' && !isPast(r))
+  const shown = [...pending, ...last]
   if (!shown.length) return null
   return (
     <div className="tool-proposals" role="region" aria-label={L('ui.toolApprovals.region')}>
@@ -479,7 +509,15 @@ export function ToolProposals({ replies }: { replies: AgentReplyView[] }): React
         <div key={r.proposal!.id} className="tool-proposals__item">
           <ToolProposalCard proposal={r.proposal!} agentId={r.agentId} />
           {r.proposal!.status !== 'pending' && (
-            <button className="icon-btn icon-btn--sm tool-proposals__close" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(r.proposal!.id)}>
+            <button
+              className="icon-btn icon-btn--sm tool-proposals__close"
+              aria-label={L('ui.postgresAgents.dismiss')}
+              title={L('ui.postgresAgents.dismiss')}
+              onClick={() => {
+                closeCard(r)
+                drawAgain()
+              }}
+            >
               <Icon name="x" size={12} />
             </button>
           )}

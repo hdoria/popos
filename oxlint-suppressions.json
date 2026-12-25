@@ -20229,10 +20229,10 @@
       "count": 4
     },
     "typescript/no-confusing-void-expression": {
-      "count": 4
+      "count": 3
     },
     "typescript/no-non-null-assertion": {
-      "count": 8
+      "count": 6
     },
     "typescript/strict-boolean-expressions": {
       "count": 1
