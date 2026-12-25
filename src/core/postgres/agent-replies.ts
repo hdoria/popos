@@ -79,7 +79,7 @@
 // a reply that was with the service ends as interrupted, one still waiting runs.
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, eq, isNull, not, sql } from 'drizzle-orm'
+import { and, eq, isNull, not, notInArray, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesAgent } from '../../shared/access'
 import { AGENT_FILES, agentFiles, type AgentFilesRefusal, isAgentFileKind } from '../../shared/agent-files'
@@ -1812,13 +1812,13 @@ export class AgentReplies implements ChatAgents {
   }
 
   // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile
-  // whoever wrote is told.
+  // whoever wrote is told. `row` may be from before the choice (kick): which agent it has now is read where it is written.
   private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
-    if (status !== 'done' && row.picked === 'auto') {
+    if (status !== 'done' && (row.picked === 'auto' || row.picked === 'choosing')) {
       await transaction(this.pool, async (c) => {
         const left = await candidatesFor(c, row)
-        if (left?.some((a) => a.id === row.agent_id) === false) {
-          await endUnfinished(drizzleOn(c), eq(agentReplies.id, row.id), now)
+        if (left) {
+          await endUnfinished(drizzleOn(c), sql`${eq(agentReplies.id, row.id)} AND ${notInArray(agentReplies.agentId, left.map((a) => a.id))}`, now)
         }
       })
     }

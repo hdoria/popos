@@ -3,6 +3,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { drizzleOn } from './drizzle'
+import { tellFreed } from './browser-holds'
 import { agentMemories, agents, browserSessions, computerAccess, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
 import { forgetWordsOf } from './proposal-words'
 import { WhatsAppStore } from './whatsapp-store'
@@ -33,6 +34,7 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.tool, 'remember')))
   await db.delete(browserSessions).where(eq(browserSessions.agentId, id))
+  await tellFreed(c)
   await db.delete(teamAgents).where(eq(teamAgents.agentId, id))
   await new WhatsAppStore(c).dropAgent(id)
   const removed = await db.delete(routines).where(eq(routines.agentId, id)).returning({ owner: routines.owner })

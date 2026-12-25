@@ -38,6 +38,8 @@ import { drizzleOn } from './drizzle'
 import { systemLine } from './channel-keeper'
 import { activity, conversations } from './schema'
 import { releasedAgents } from './agent-rows'
+import { endWhereLeft } from './agent-leaving'
+import type { Ended } from './message-edits'
 import { activeMembers, sees } from './opening'
 import { Refusal } from './refusal'
 import { transaction } from './transaction'
@@ -73,11 +75,17 @@ function changed(...parts: (ChannelChange | undefined)[]): ChannelChange | undef
 }
 
 export class PostgresChannels {
+  private readonly agentsLeft: ((ended: Ended[]) => void) | undefined
+
+  // `agentsLeft`: once the change committed, ends the calls of the answers that went with an agent, and tells whoever asked.
   constructor(
     private readonly pool: Pool,
     private readonly chat: Pick<PostgresChat, 'announce' | 'changeChannel' | 'changeMembership'>,
-    private readonly abortDeleted?: (ids: string[]) => void
-  ) {}
+    private readonly abortDeleted?: (ids: string[]) => void,
+    agentsLeft?: (ended: Ended[]) => void
+  ) {
+    this.agentsLeft = agentsLeft
+  }
 
   // A missing or invisible conversation has the same answer, including on a retry.
   async deleteConversation(who: Pick<Person, 'id'>, { id }: { id: string }, now = Date.now()): Promise<void> {
@@ -261,13 +269,14 @@ export class PostgresChannels {
     })
   }
 
-  private edit(
+  private async edit(
     personId: string,
     id: string,
     field: 'channel' | 'reply-location',
     patch: (c: PoolClient, conv: Conversation, at: People) => Promise<ChannelChange | undefined>
   ): Promise<void> {
-    return this.chat.changeChannel(id, async (c) => {
+    let ended: Ended[] = []
+    await this.chat.changeChannel(id, async (c) => {
       await shareAdministration(c)
       const conv = await conversationAt(c, id, 'FOR NO KEY UPDATE')
       const at = await present(c, personId)
@@ -277,8 +286,16 @@ export class PostgresChannels {
       const changes = await patch(c, conv, at)
       if (!changes) return []
       await drizzleOn(c).update(conversations).set(changes).where(eq(conversations.id, id))
+      const { agentIds } = changes
+      const left = agentIds ? conv.members.filter((agent) => !agentIds.includes(agent)) : []
+      if (left.length > 0) {
+        ended = await endWhereLeft(c, id, left)
+      }
       return madeFor(c, at, id)
     })
+    if (ended.length > 0) {
+      this.agentsLeft?.(ended)
+    }
   }
 }
 

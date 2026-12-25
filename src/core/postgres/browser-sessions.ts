@@ -38,6 +38,7 @@ import {
   listedFor,
   mayUse,
   putControl,
+  tellFreed,
 } from "./browser-holds";
 import type { BrowserRow } from "./browser-holds";
 import { drizzleOn } from "./drizzle";
@@ -212,11 +213,8 @@ export class PostgresBrowserSessions {
     now: number
   ): Promise<BrowserTurn> {
     return await this.#move(use, async (c, row) => {
-      const was = controlOf(row);
-      const next = handBack(was, use, now);
-      return typeof next !== "string" && (await agentsPaused(c))
-        ? freed(was)
-        : next;
+      const paused = await agentsPaused(c);
+      return handBack(controlOf(row), { ...use, paused }, now);
     });
   }
 
@@ -265,6 +263,7 @@ export class PostgresBrowserSessions {
         .for("update");
       if (row !== undefined && going(controlOf(row), use, now)) {
         await putControl(db, row.id, freed(controlOf(row)));
+        await tellFreed(c);
       }
     });
   }
@@ -338,6 +337,9 @@ export class PostgresBrowserSessions {
         return no(control);
       }
       await putControl(drizzleOn(c), row.id, control);
+      if (control.hold === undefined) {
+        await tellFreed(c);
+      }
       return {
         hands: control.hold?.by ?? "free",
         sites: row.sites,

@@ -9681,7 +9681,7 @@
       "count": 2
     },
     "typescript/promise-function-async": {
-      "count": 9
+      "count": 8
     },
     "typescript/return-await": {
       "count": 6
@@ -20182,7 +20182,7 @@
   },
   "src/renderer/src/components/PostgresAgents.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 1

@@ -96,6 +96,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 - The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
 - Saving the same list sends no event.
+- Taking an agent out ends at once what it was answering there without being mentioned, waiting or under way, and aborts its call, as archiving does (`src/core/postgres/agent-leaving.ts`). The run of a routine it does there ends too. What someone called it for with an @ goes on, since an @ calls an agent from outside the channel too, and so does what it is answering in other channels.
 - Storing an agent here doesn't make it answer by itself. That is the next choice.
 
 ### Who answers when no one is mentioned

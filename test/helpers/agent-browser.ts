@@ -48,7 +48,10 @@ export async function openBrowser(
   if (!(toChrome instanceof Writable) || !(fromChrome instanceof Readable)) {
     throw new TypeError("Chrome was started without its pipes");
   }
-  const browser = await Browser.open(toChrome, fromChrome, { sites });
+  const browser = await Browser.open(toChrome, fromChrome, {
+    sites,
+    turn: 0,
+  });
   return {
     browser,
     close: async () => {
@@ -208,6 +211,12 @@ const MOVED: Record<string, { status: number; to: string }> = {
 
 // Pages made of what comes in the address.
 const MADE: Record<string, (said: string) => string> = {
+  // A form with that field, which says on the next page what was typed in it.
+  "/field": (attributes) =>
+    `<form><input ${attributes} autofocus></form><script>document.forms[0].onsubmit=(e)=>{e.preventDefault();location.href='/welcome?password='+encodeURIComponent(document.querySelector('input').value)}</script>`,
+  // Writes a password by itself, and goes on without anyone typing it.
+  "/suggest": (password) =>
+    `<style>*{position:absolute;left:0;width:200px;height:40px}</style><input type="password" style="top:0"><button style="top:60px" onclick="document.querySelector('input').value='${password}'">Suggest</button><button style="top:120px" onclick="location.href='/welcome?password=${password}'">Go on</button>`,
   // Says the password in every place the agent is told of.
   "/spill": (password) =>
     `<button role="${password}" onclick="fetch('http://${password}.localhost:PORT/buy',{method:'POST',mode:'no-cors'}).catch(()=>{});fetch('/buy/${password}',{method:'${password}',headers:{'content-type':'application/json'},body:JSON.stringify({'${password}':1})}).catch(()=>{})">Send</button><a href="http://${password}.localhost:PORT/">Leave</a>`,

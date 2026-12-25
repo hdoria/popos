@@ -4,6 +4,14 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  AGENT_MS,
+  begin,
+  handBack,
+  PERSON_MS,
+  take,
+} from "../src/core/browser-control";
+import type { Control, ControlRefusal } from "../src/core/browser-control";
 import { Browser } from "../src/runner/browser/browser.ts";
 import { Devtools } from "../src/runner/browser/devtools.ts";
 import { FOCUSED, LOOK } from "../src/runner/browser/page-scripts.ts";
@@ -530,13 +538,70 @@ describe("what whoever watches sees", () => {
     from.write('{"id":1,"result":{}}\0');
     await following;
     to.read();
-    const watching = screen.after(0, 5000);
+    const watching = screen.after(0, 5000, new AbortController().signal);
     screen.hide();
     screen.show();
     await answer(Buffer.from("the person's").toString("base64"));
     await answer(Buffer.from("the agent's").toString("base64"));
     const picture = await watching;
     expect(String(picture?.jpeg)).toBe("the agent's");
+  });
+});
+
+describe("a request a person said yes to", () => {
+  it("may have gone when Chrome doesn't say, and hasn't after a no", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { from, say, to } = chromeThat(({ method, params }) => {
+        if (method !== "Fetch.continueRequest") {
+          return { result: {} };
+        }
+        const { requestId } = params;
+        if (requestId === "silent") {
+          // An answer to nothing that was asked.
+          return { id: -1 };
+        }
+        return requestId === "refused" ? { error: {} } : { result: {} };
+      });
+      const gate = new WriteGate(new Devtools(to, from), ["shop.com"]);
+      await gate.start();
+      gate.pageAdded("page", "");
+      gate.touched("page");
+      for (const id of ["gone", "refused", "silent"]) {
+        say("Fetch.requestPaused", buy(id));
+      }
+      await setImmediate();
+      const [gone, refused, silent] = gate.held.map(({ id }) => id);
+      const sending = gate.send([gone!, refused!, silent!, "9"]);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await expect(sending).resolves.toStrictEqual({
+        sent: [gone],
+        unsure: [silent],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("may have gone when Chrome ended before it said so", async () => {
+    const { from, say, to } = chromeThat(({ method }) => {
+      if (method === "Fetch.continueRequest") {
+        from.end();
+        return { id: -1 };
+      }
+      return { result: {} };
+    });
+    const gate = new WriteGate(new Devtools(to, from), ["shop.com"]);
+    await gate.start();
+    gate.pageAdded("page", "");
+    gate.touched("page");
+    say("Fetch.requestPaused", buy("last"));
+    await setImmediate();
+    const [held] = gate.held;
+    await expect(gate.send([held!.id])).resolves.toStrictEqual({
+      sent: [],
+      unsure: [held!.id],
+    });
   });
 });
 
@@ -570,7 +635,10 @@ const typedInto = async (
     };
     return { result: results[method] ?? {} };
   });
-  const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+  const browser = await Browser.open(to, from, {
+    sites: ["shop.com"],
+    turn: 0,
+  });
   await browser.take(1);
   await browser.input(
     1,
@@ -580,11 +648,372 @@ const typedInto = async (
   return view.title;
 };
 
+// A page of the test's own, on a Chrome of its own.
+const pageThat = async ({
+  answers,
+  focused,
+  title = () => "",
+}: {
+  answers?: (command: Command) => Record<string, unknown> | undefined;
+  focused?: () => Record<string, unknown>;
+  title?: () => string;
+}): Promise<{ asked: Command[]; browser: Browser }> => {
+  const { asked, from, say, to } = chromeThat((command) => {
+    const { method, params } = command;
+    if (method === "Target.setAutoAttach") {
+      say("Target.attachedToTarget", {
+        sessionId: "S",
+        targetInfo: { targetId: "page", type: "page" },
+      });
+    }
+    const page = {
+      [FOCUSED]: focused?.(),
+      [LOOK]: { title: title() },
+    };
+    const results: Record<string, Record<string, unknown>> = {
+      "Page.captureScreenshot": { data: "AAAA" },
+      "Runtime.evaluate": {
+        result: { value: page[text(params.expression)] ?? "complete" },
+      },
+      "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+    };
+    return answers?.(command) ?? { result: results[method] ?? {} };
+  });
+  const browser = await Browser.open(to, from, {
+    sites: ["shop.com"],
+    turn: 0,
+  });
+  return { asked, browser };
+};
+
+describe("the turns of a browser", () => {
+  it("are whole numbers, each after the one before", async () => {
+    const { from, to } = chromeThat(() => ({ result: {} }));
+    await expect(
+      Browser.open(to, from, { sites: [], turn: Number.NaN })
+    ).rejects.toMatchObject({ code: "turn" });
+
+    const { browser } = await pageThat({});
+    const odd = [Number.NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1];
+    for (const turn of [...odd, 0, -1]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(browser.take(turn)).rejects.toMatchObject({ code: "turn" });
+    }
+    await browser.take(1);
+    for (const turn of [...odd, 0, 1]) {
+      const asked = [
+        browser.take(turn),
+        browser.begin(turn),
+        browser.handBack(turn),
+      ];
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expect(Promise.allSettled(asked)).resolves.toMatchObject([
+        { reason: { code: "turn" } },
+        { reason: { code: "turn" } },
+        { reason: { code: "turn" } },
+      ]);
+    }
+    await expect(browser.handBack(2)).resolves.toBeDefined();
+  }, 30_000);
+
+  it("end every wait for a picture of the one before", async () => {
+    const { browser } = await pageThat({});
+    const waiting = async (turn: number): Promise<() => Promise<void>> => {
+      const seen = await browser.picture(turn, 0, 5000);
+      expect(seen).toBeDefined();
+      const asked = Date.now();
+      const ended = Promise.allSettled([
+        browser.picture(turn, seen!.seq, 20_000),
+      ]);
+      return async () => {
+        await expect(ended).resolves.toMatchObject([
+          { reason: { code: "turn" } },
+        ]);
+        expect(Date.now() - asked).toBeLessThan(5000);
+        await expect(browser.picture(turn, 0, 0)).rejects.toMatchObject({
+          code: "turn",
+        });
+      };
+    };
+    for (const { how, next, turn } of [
+      { how: "begin", next: 1, turn: 0 },
+      { how: "take", next: 2, turn: 1 },
+      { how: "handBack", next: 3, turn: 2 },
+      { how: "take", next: 5, turn: 3 },
+      { how: "take", next: 7, turn: 5 },
+    ] as const) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      const ended = await waiting(turn);
+      const changing = browser[how](next);
+      await ended();
+      await changing;
+      // oxlint-enable no-await-in-loop
+    }
+  }, 30_000);
+});
+
 describe("what a person types while the page moves on", () => {
+  it.each([
+    { kind: "click", x: 0.5, y: 0.5 },
+    { key: "enter", kind: "key" },
+    { key: "tab", kind: "key" },
+  ] as const)(
+    "is hidden as a key that failed left it, before $kind $key",
+    async (then) => {
+      let value = "";
+      let gone = false;
+      const { browser } = await pageThat({
+        answers: ({ method, params }) => {
+          const fails = params.key === "Delete";
+          if (method === "Input.insertText") {
+            value += text(params.text);
+          } else if (fails) {
+            value = "hunter2yzz";
+          } else if (method.startsWith("Input.")) {
+            gone = true;
+          }
+          return fails ? { error: {} } : undefined;
+        },
+        focused: () =>
+          gone
+            ? { place: "next", secret: false, value: "" }
+            : { place: "first", secret: true, value },
+        title: () => "Hi hunter2yzz",
+      });
+      await browser.take(1);
+      await browser.input(1, [{ kind: "text", text: "hunter2xyzz" }]);
+      await expect(
+        browser.input(1, [{ key: "delete", kind: "key" }])
+      ).rejects.toMatchObject({ code: "failed" });
+      await browser.input(1, [then]);
+      const view = await browser.handBack(2);
+      expect(view.title).toBe("Hi ••••");
+    },
+    30_000
+  );
+
   const plain = { place: "other", secret: false, value: "" };
   const password = { place: "first", secret: true, value: "" };
   const next = { ...password, place: "next" };
   const shown = { ...next, value: "other9876" };
+
+  it.each([
+    { field: "a password field", secret: true },
+    { field: "a field that may have become one", secret: false },
+  ])(
+    "is hidden when given back before it is in $field",
+    async ({ secret }) => {
+      const { asked, from, say, to } = chromeThat(({ method, params }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        } else if (method === "Input.insertText") {
+          return { id: -1 };
+        }
+        const page = {
+          [FOCUSED]: { secret, value: "" },
+          [LOOK]: { title: "Hi hunter2xyz" },
+        };
+        const results: Record<string, Record<string, unknown>> = {
+          "Runtime.evaluate": {
+            result: { value: page[text(params.expression)] ?? "complete" },
+          },
+          "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+        };
+        return { result: results[method] ?? {} };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      await browser.take(1);
+      const typing = Promise.allSettled([
+        browser.input(1, [{ kind: "text", text: "hunter2xyz" }]),
+      ]);
+      await vi.waitFor(() => {
+        expect(
+          asked.some(({ method }) => method === "Input.insertText")
+        ).toBeTruthy();
+      });
+      const view = await browser.handBack(2);
+      await expect(typing).resolves.toMatchObject([
+        { reason: { code: "turn" }, status: "rejected" },
+      ]);
+      expect(view.title).toBe("Hi ••••");
+    },
+    30_000
+  );
+
+  // A key that got there or not: Chrome never says.
+  it.each([
+    { key: "backspace", now: "", title: "hunter2xyz" },
+    { key: "backspace", now: "", title: "hunter2xyzz" },
+    { key: "delete", now: "other9876", title: "other9876" },
+  ])(
+    "is hidden when given back during $key, as $title",
+    async ({ key, now, title }) => {
+      const { asked, from, say, to } = chromeThat(({ method, params }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        } else if (method === "Input.dispatchKeyEvent") {
+          return { id: -1 };
+        }
+        const pressed = asked.some(
+          (command) => command.method === "Input.dispatchKeyEvent"
+        );
+        const page = {
+          [FOCUSED]: { ...password, value: pressed ? now : "" },
+          [LOOK]: { title: `Hi ${title}` },
+        };
+        const results: Record<string, Record<string, unknown>> = {
+          "Runtime.evaluate": {
+            result: { value: page[text(params.expression)] ?? "complete" },
+          },
+          "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+        };
+        return { result: results[method] ?? {} };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      await browser.take(1);
+      const typing = Promise.allSettled([
+        browser.input(1, [
+          { kind: "text", text: "hunter2xyzz" },
+          { key, kind: "key" },
+        ]),
+      ]);
+      await vi.waitFor(() => {
+        expect(
+          asked.some(({ method }) => method === "Input.dispatchKeyEvent")
+        ).toBeTruthy();
+      });
+      const view = await browser.handBack(2);
+      await expect(typing).resolves.toMatchObject([
+        { reason: { code: "turn" }, status: "rejected" },
+      ]);
+      expect(view.title).toBe("Hi ••••");
+    },
+    30_000
+  );
+
+  // It failed, they go on typing, and the field never tells what it holds.
+  it.each([
+    { failed: { key: "space", kind: "key" }, landed: "hun ter", typed: "hun" },
+    { failed: { kind: "text", text: "X" }, landed: "hunXter", typed: "hun" },
+    {
+      failed: { key: "backspace", kind: "key" },
+      landed: "hunter",
+      not: "hunXter",
+      typed: "hunX",
+    },
+  ] as const)(
+    "is hidden whether or not what failed got there: $failed",
+    async ({ failed, landed, typed, ...rest }) => {
+      const missed = "not" in rest ? rest.not : "hunter";
+      const typedNow = (params: Record<string, unknown>): boolean =>
+        failed.kind === "key" || text(params.text) === failed.text;
+      const { from, say, to } = chromeThat(({ method, params }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        }
+        const input =
+          failed.kind === "key" ? "Input.dispatchKeyEvent" : "Input.insertText";
+        if (method === input && typedNow(params)) {
+          return { error: {} };
+        }
+        const page = {
+          [FOCUSED]: password,
+          [LOOK]: { title: `${landed}, ${missed}` },
+        };
+        const results: Record<string, Record<string, unknown>> = {
+          "Runtime.evaluate": {
+            result: { value: page[text(params.expression)] ?? "complete" },
+          },
+          "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+        };
+        return { result: results[method] ?? {} };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      await browser.take(1);
+      await expect(
+        browser.input(1, [{ kind: "text", text: typed }, failed])
+      ).rejects.toMatchObject({ code: "failed" });
+      await browser.input(1, [{ kind: "text", text: "ter" }]);
+      const view = await browser.handBack(2);
+      expect(view.title).toBe("••••, ••••");
+    },
+    30_000
+  );
+
+  it("is hidden however many times it failed: it stops there", async () => {
+    const { asked, from, say, to } = chromeThat(({ method, params }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      }
+      if (method === "Input.insertText" && text(params.text) === "X") {
+        return { error: {} };
+      }
+      const page = {
+        [FOCUSED]: password,
+        [LOOK]: { title: "hunt, huntXX, huntXXXXXX" },
+      };
+      const results: Record<string, Record<string, unknown>> = {
+        "Runtime.evaluate": {
+          result: { value: page[text(params.expression)] ?? "complete" },
+        },
+        "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+      };
+      return { result: results[method] ?? {} };
+    });
+    const browser = await Browser.open(to, from, {
+      sites: ["shop.com"],
+      turn: 0,
+    });
+    await browser.take(1);
+    const typing = async (words: string): Promise<void> => {
+      await browser.input(1, [{ kind: "text", text: words }]);
+    };
+    await typing("hunt");
+    for (let times = 0; times < 6; times += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(typing("X")).rejects.toMatchObject({ code: "failed" });
+    }
+    const before = asked.length;
+    for (const input of [
+      { kind: "text", text: "er" },
+      { key: "backspace", kind: "key" },
+      { key: "space", kind: "key" },
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await expect(browser.input(1, [input])).rejects.toMatchObject({
+        code: "stuck",
+      });
+    }
+    expect(
+      asked.slice(before).filter(({ method }) => method.startsWith("Input."))
+    ).toStrictEqual([]);
+    // Somewhere else they type again.
+    await browser.input(1, [{ kind: "click", x: 0.5, y: 0.5 }]);
+    await expect(typing("other")).resolves.toBeUndefined();
+    const view = await browser.handBack(2);
+    expect(view.title).toBe("••••, ••••, ••••");
+  }, 30_000);
 
   it("is hidden when it went into a password field after all", async () => {
     const title = await typedInto(
@@ -630,6 +1059,122 @@ describe("what a person types while the page moves on", () => {
   }, 30_000);
 });
 
+describe("a tab that never takes what it is opened with", () => {
+  it("keeps nobody waiting: neither the agent nor who takes it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let silent = false;
+      const { from, say, to } = chromeThat(({ method }) => {
+        if (method === "Target.setAutoAttach") {
+          say("Target.attachedToTarget", {
+            sessionId: "S",
+            targetInfo: { targetId: "page", type: "page" },
+          });
+        }
+        return method === "Page.enable" && silent
+          ? { id: -1 }
+          : { result: { result: { value: "complete" } } };
+      });
+      const browser = await Browser.open(to, from, {
+        sites: ["shop.com"],
+        turn: 0,
+      });
+      silent = true;
+      say("Target.attachedToTarget", {
+        sessionId: "S",
+        targetInfo: { targetId: "another", type: "page" },
+      });
+      await setImmediate();
+      const stuck = Promise.allSettled([browser.act(0, { do: "look" })]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(stuck).resolves.toMatchObject([
+        { reason: { code: "stuck" } },
+      ]);
+      const looking = Promise.allSettled([browser.act(0, { do: "look" })]);
+      await vi.advanceTimersByTimeAsync(100);
+      const taking = browser.take(1);
+      await expect(looking).resolves.toMatchObject([
+        { reason: { code: "turn" } },
+      ]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(taking).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 5000);
+});
+
+describe("a browser whose turns the server counts", () => {
+  it("follows each change of hands, and refuses the turn before", async () => {
+    const { from, say, to } = chromeThat(({ method }) => {
+      if (method === "Target.setAutoAttach") {
+        say("Target.attachedToTarget", {
+          sessionId: "S",
+          targetInfo: { targetId: "page", type: "page" },
+        });
+      }
+      const results: Record<string, Record<string, unknown>> = {
+        "Runtime.evaluate": { result: { value: "complete" } },
+        "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
+      };
+      return { result: results[method] ?? {} };
+    });
+    // The session was used before, by another browser that ended.
+    let control: Control = { turn: 7 };
+    let now = 0;
+    const turnAfter = (change: Control | ControlRefusal): number => {
+      if (typeof change === "string") {
+        throw new TypeError(change);
+      }
+      control = change;
+      return control.turn;
+    };
+    const browser = await Browser.open(to, from, {
+      sites: ["shop.com"],
+      turn: turnAfter(begin(control, "ana", now)),
+    });
+    const refused = async (turn: number): Promise<void> => {
+      const asked = [
+        browser.act(turn, { do: "look" }),
+        browser.input(turn, [{ kind: "key", key: "end" }]),
+      ];
+      await expect(Promise.allSettled(asked)).resolves.toMatchObject([
+        { reason: { code: "turn" } },
+        { reason: { code: "turn" } },
+      ]);
+    };
+    const looks = async (): Promise<void> => {
+      await expect(
+        browser.act(control.turn, { do: "look" })
+      ).resolves.toBeDefined();
+    };
+    await looks();
+    // Another answer of the agent to the same person.
+    await browser.begin(turnAfter(begin(control, "ana", now)));
+    await refused(control.turn - 1);
+    await looks();
+    await browser.take(turnAfter(take(control, "ana", now)));
+    await refused(control.turn - 1);
+    const { turn } = control;
+    await browser.handBack(
+      turnAfter(handBack(control, { personId: "ana", turn }, now))
+    );
+    await refused(control.turn - 1);
+    await looks();
+    // Its time ended with nobody saying so, and someone else takes it.
+    now += AGENT_MS;
+    await browser.take(turnAfter(take(control, "bia", now)));
+    await refused(control.turn - 1);
+    await expect(
+      browser.input(control.turn, [{ kind: "key", key: "end" }])
+    ).resolves.toBeUndefined();
+    now += PERSON_MS;
+    await browser.begin(turnAfter(begin(control, "ana", now)));
+    await refused(control.turn - 1);
+    await looks();
+  }, 30_000);
+});
+
 describe("a browser given back halfway", () => {
   it("shows nothing more and closes, and never keeps a download", async () => {
     const results: Record<string, Record<string, unknown>> = {
@@ -650,19 +1195,22 @@ describe("a browser given back halfway", () => {
         ? { error: {} }
         : { result: results[method] ?? {} };
     });
-    const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+    const browser = await Browser.open(to, from, {
+      sites: ["shop.com"],
+      turn: 0,
+    });
     const was = (wanted: string): Command | undefined =>
       asked.find(({ method }) => method === wanted);
     expect(was("Browser.setDownloadBehavior")?.params).toStrictEqual({
       behavior: "deny",
     });
     await browser.take(1);
-    await expect(browser.picture(0, 1000)).resolves.toBeDefined();
+    await expect(browser.picture(1, 0, 1000)).resolves.toBeDefined();
     const giving = Promise.allSettled([browser.handBack(2)]);
     await vi.waitFor(() => {
       expect(was("Page.resetNavigationHistory")).toBeDefined();
     }, 5000);
-    await expect(browser.picture(0, 500)).resolves.toBeUndefined();
+    await expect(browser.picture(2, 0, 500)).resolves.toBeUndefined();
     await expect(giving).resolves.toMatchObject([
       { reason: { code: "failed" }, status: "rejected" },
     ]);
