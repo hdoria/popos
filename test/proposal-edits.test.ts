@@ -261,6 +261,15 @@ describe("the words a person changes in a proposal", () => {
     expect(approvedWith(routine, { name: "Costs" })).toBeUndefined();
   });
 
+  it("aren't offered in a memory, and none is taken for one", () => {
+    const memory = {
+      args: { text: "Ana decides the prices" },
+      tool: "remember",
+    } as const;
+    expect(editableOf(memory)).toBeUndefined();
+    expect(approvedWith(memory, { text: "Bea decides" })).toBeUndefined();
+  });
+
   it("show on the card as they run", () => {
     for (const [p, words] of [
       [CHANNEL, { name: "Q3 plan", topic: "" }],

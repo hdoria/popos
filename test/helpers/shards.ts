@@ -12,11 +12,19 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node'
 // average 0.3 s), or one that is new since they were written.
 export const UNKNOWN = 0.3
 
+// What only the first machine does besides its tests (ci.yml: types, the build, the Go program;
+// postgres-proof.yml: the screen tests and the proof's commands), as seconds of tests: how long it
+// takes there, times the test workers that wait meanwhile.
+const FIRST_ALSO: Record<string, number> = { darwin: 95, linux: 60, 'postgres-proof': 60, win32: 140 }
+
+// Which times to go by: the system's, or those of a workflow that runs its own files its own way.
+const WEIGHTS = process.env.TEST_WEIGHTS ?? process.platform
+
 // Every machine works this out by itself from the same list, so the answer can only depend on the
-// names and the weights: ties go by name, and to the first machine.
-export function pack(files: string[], weights: Record<string, number>, count: number): string[][] {
+// names and the weights: ties go by name, and to the first machine. `first`: what that one starts with.
+export function pack(files: string[], weights: Record<string, number>, count: number, first = 0): string[][] {
   const weight = (f: string): number => weights[f] ?? UNKNOWN
-  const shards = Array.from({ length: count }, () => ({ files: [] as string[], load: 0 }))
+  const shards = Array.from({ length: count }, (_, i) => ({ files: [] as string[], load: i === 0 ? first : 0 }))
   for (const f of heaviestFirst(files, weights)) {
     const least = shards.reduce((a, b) => (b.load < a.load ? b : a))
     least.files.push(f)
@@ -36,7 +44,7 @@ export class ByWeight extends BaseSequencer {
   private weights(): Record<string, number> {
     if (!this.known) {
       const all = JSON.parse(readFileSync(join(this.ctx.config.root, 'test', 'shard-weights.json'), 'utf8')) as Record<string, Record<string, number>>
-      this.known = all[process.platform] ?? {}
+      this.known = all[WEIGHTS] ?? {}
     }
     return this.known
   }
@@ -48,7 +56,7 @@ export class ByWeight extends BaseSequencer {
 
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { index, count } = this.ctx.config.shard!
-    const mine = new Set(pack(files.map((f) => this.name(f)), this.weights(), count)[index - 1])
+    const mine = new Set(pack(files.map((f) => this.name(f)), this.weights(), count, FIRST_ALSO[WEIGHTS])[index - 1])
     return files.filter((f) => mine.has(this.name(f)))
   }
 

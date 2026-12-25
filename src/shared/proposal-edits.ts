@@ -185,7 +185,9 @@ function reworded(
     [{ arguments: JSON.stringify(args), name: p.tool }],
     [p.tool]
   );
-  return made?.tool === "create_routine" ? undefined : made;
+  return made?.tool === "create_channel" || made?.tool === "create_task"
+    ? made
+    : undefined;
 }
 
 const wordsIn = (p: EditableProposal): Map<string, string> =>
@@ -229,8 +231,8 @@ export function withWords(
   );
 }
 
-// What a page may change of a proposal, or nothing: a routine is approved or
-// refused as it is.
+// What a page may change of a proposal, or nothing: a routine and a memory are
+// approved or refused as they are.
 export function editableOf(p: Proposal): EditableProposal | undefined {
   if (p.tool === "service_propose") {
     const { tool } = p;

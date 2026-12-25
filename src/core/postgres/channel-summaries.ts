@@ -2,7 +2,7 @@
 // to the service before publishing a generated answer.
 import { isDeepStrictEqual } from 'node:util'
 import { askOnce } from '../ai/call-time'
-import { and, desc, eq, exists, gt, gte, isNull, lte, notExists, or, sql } from 'drizzle-orm'
+import { and, desc, eq, exists, gt, gte, isNull, lte, ne, notExists, or, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { seesChannel } from '../../shared/access'
 import { AGENT_LIMITS, missingFor } from '../../shared/agents'
@@ -83,11 +83,11 @@ async function openReaders(c: PoolClient, id: string) {
 async function context(c: PoolClient, { id, members, join, floor }: Channel, through?: number) {
   const audience = members ?? await openReaders(c, id)
   const db = drizzleOn(c)
-  // A failure notice and a proposal also appear under the agent's name.
+  // A failure notice and a proposal also appear under the agent's name. A note to keep goes with an answer of its own.
   const completed = db.select({ id: agentReplies.id }).from(agentReplies).where(and(
     eq(agentReplies.answerId, messages.id), eq(agentReplies.agentId, messages.authorId),
     eq(agentReplies.conversationId, id), isNull(agentReplies.threadId), eq(agentReplies.status, 'done'),
-    notExists(db.select({ id: toolApprovals.id }).from(toolApprovals).where(eq(toolApprovals.replyId, agentReplies.id)))
+    notExists(db.select({ id: toolApprovals.id }).from(toolApprovals).where(and(eq(toolApprovals.replyId, agentReplies.id), ne(toolApprovals.tool, 'remember'))))
   ))
   const since = !join || join.kept ? undefined : join.after === null ? gt(messages.at, join.since)
     : and(gte(messages.at, join.since), gt(messages.seq, join.after))

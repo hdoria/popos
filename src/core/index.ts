@@ -3619,6 +3619,9 @@ const api: Handlers = {
   createAgent: () => postgresOnly(),
   releaseAgent: () => postgresOnly(),
   draftAgent: () => postgresOnly(),
+  exportAgents: () => postgresOnly(),
+  previewAgentFile: () => postgresOnly(),
+  importAgentFile: () => postgresOnly(),
   updateAgent: () => postgresOnly(),
   cancelAgentReply: () => postgresOnly(),
   pauseAgents: () => postgresOnly(),
@@ -3630,6 +3633,9 @@ const api: Handlers = {
   retryAgentReply: () => postgresOnly(),
   continueAgentReply: () => postgresOnly(),
   agentReplies: () => postgresOnly(),
+  agentMemories: () => postgresOnly(),
+  editAgentMemory: () => postgresOnly(),
+  removeAgentMemory: () => postgresOnly(),
 
   // ---------- the board's to-dos (Quadro) ----------
   tasks: (_p, ctx) => db.tasks(ctx.person.id),

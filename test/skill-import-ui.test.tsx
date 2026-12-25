@@ -80,6 +80,8 @@ describe('finding existing skills', () => {
   })
 })
 
+const some = (): Element | undefined => [...document.querySelectorAll('.segmented button')][1]
+
 describe('who follows a skill', () => {
   const changed = vi.fn()
   const pill = (name: string): Element | undefined => [...document.querySelectorAll('.agent-pill')].find((b) => b.textContent!.includes(name))
@@ -88,6 +90,34 @@ describe('who follows a skill', () => {
     await act(async () => root.render(<AgentPicker value={['t', 'a1', 'a2']} onChange={changed} />))
     await click(pill('Tuca'))
     expect(changed).toHaveBeenCalledWith(['a1', 'a2'])
+  })
+
+  it('starts from those the team has, and one in test only when picked', async () => {
+    const draw = async (agents: Agent[], value: string[]): Promise<void> => {
+      fake = { ...fake, agents }
+      await act(async () => {
+        root.render(
+          <AgentPicker
+            value={value}
+            onChange={(ids) => {
+              changed(ids)
+            }}
+          />
+        )
+        await Promise.resolve()
+      })
+    }
+    const [iris, bob] = [agent('a1', 'Iris'), agent('a2', 'Bob', { testing: true })]
+    await draw([iris, bob], [])
+    await click(some())
+    expect(changed).toHaveBeenLastCalledWith(['a1'])
+    await draw([iris, bob], ['a1'])
+    await click(pill('Bob'))
+    expect(changed).toHaveBeenLastCalledWith(['a1', 'a2'])
+    // Never none, which would be every agent.
+    await draw([bob], [])
+    await click(some())
+    expect(changed).toHaveBeenLastCalledWith(['a2'])
   })
 
   it('one who is gone does not hold a place no one can untick', async () => {
