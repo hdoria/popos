@@ -29,7 +29,7 @@ O aviso diz o nome da instalação e uma frase pronta, no idioma do aparelho: "M
 
 O serviço do navegador entrega, mas não lê. A frase e o endereço da conversa vão cifrados para aquele aparelho (RFC 8291), sempre com o mesmo tamanho. O serviço fica sabendo que esta instalação avisou aquele aparelho, a que horas e com que urgência. Também percebe quando dois avisos são da mesma conversa, para um tomar o lugar do outro, mas não qual é a conversa.
 
-A cada envio, o servidor diz ao serviço o endereço dele, o de `TUCANO_URL`, para quem cuida do serviço saber de quem é. Sem `TUCANO_URL`, ou com um endereço que só a própria máquina atende, não diz nenhum.
+A cada envio, o servidor diz ao serviço o endereço dele, para quem cuida do serviço saber de quem é: o de `TUCANO_URL` ou, sem ele, aquele em que atende. Quando só a própria máquina responde ali, como em `localhost`, não diz nenhum.
 
 A chave com que o servidor se identifica (RFC 8292) sai da chave do próprio servidor, `server.key`. Ela é a mesma depois de reiniciar ou de restaurar uma cópia. Se a `server.key` for trocada, cada aparelho se inscreve de novo sozinho, na próxima vez que abrir o app.
 
