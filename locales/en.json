@@ -1521,7 +1521,7 @@
   "core.postgresAgentFiles.tooBig": "Each picture or PDF sent to the agent can have up to {mb} MB.",
   "core.postgresAgentFiles.tooMuch": "The pictures and PDFs sent to the agent add up to at most {total} MB.",
   "core.postgresChannels.chooseALead": "Choose one of this channel's agents to lead it.",
-  "core.postgresMadeFiles.asWord": "It is a Word document: a PDF made here can't have some of the letters in this text.",
+  "core.postgresMadeFiles.asWord": "It is a Word document: a PDF made here can't have some of the letters or signs in this text.",
   "core.postgresMadeFiles.cut": "The file has only the beginning: there was more than fits in one.",
   "core.postgresMadeFiles.failed": "I couldn't make the file. This is what I wrote for it:",
   "core.postgresMadeFiles.ready": "The file is attached.",

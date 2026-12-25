@@ -287,9 +287,12 @@ describe("a PDF", () => {
     await expect(
       extractFile("a.pdf", pdf("a → b ≤ c ✅ d ½ e\u00A0f \u{1F680}g"))
     ).resolves.toContain("a -> b <= c OK d ½ e f g");
+    await expect(
+      extractFile("a.pdf", pdf("➖5 ➕3 ➗2 🔟 m² ¼"))
+    ).resolves.toContain("-5 +3 ÷2 10 m² ¼");
   });
 
-  it.each(["Привет", "中文", "İstanbul ğ", "Łódź", "10⁶", "H₂O", "1⅓"])(
+  it.each(["Привет", "中文", "İstanbul ğ", "Łódź", "10⁶", "H₂O", "1⅓", "eˣ"])(
     "is not made with letters it can't write: %s",
     (text) => {
       expect(pdfOf(blocksOf(text).blocks, ABOUT)).toBeUndefined();

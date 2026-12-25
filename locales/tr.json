@@ -661,7 +661,7 @@
   "core.policyPeople.thatQuestionIsntForYou": "Bu soru sana değil.",
   "core.policyPeople.tucanoOwnersAccessDoesnt": "{product} sahibinin erişimi değişmez.",
   "core.postgresMadeFiles.ready": "Dosya ektedir.",
-  "core.postgresMadeFiles.asWord": "Word belgesi olarak hazırlandı: burada oluşturulan PDF'lerde bu metindeki bazı harfler yer alamıyor.",
+  "core.postgresMadeFiles.asWord": "Word belgesi olarak hazırlandı: burada oluşturulan PDF'lerde bu metindeki bazı harfler ya da işaretler yer alamıyor.",
   "core.postgresMadeFiles.cut": "Dosyada yalnızca baş kısmı var: içerik bir dosyaya sığandan fazlaydı.",
   "core.postgresMadeFiles.failed": "Dosyayı oluşturamadım. Onun için yazdıklarım:",
   "core.postgresMadeFiles.sheet": "Sayfa 1",

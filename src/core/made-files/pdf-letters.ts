@@ -60,6 +60,10 @@ const INSTEAD: Record<string, string> = {
   "☆": "*",
   "☐": "[ ]",
   "☑": "[x]",
+  "➕": "+",
+  "➖": "-",
+  "➗": "÷",
+  "🔟": "10",
   "✅": "OK",
   "✓": "OK",
   "✔": "OK",
@@ -72,8 +76,8 @@ const INSTEAD: Record<string, string> = {
 const UNSEEN =
   /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Default_Ignorable_Code_Point}\u20E3]$/u;
 
-// Raised and lowered signs, fractions and numbers in circles: written as plain ones, 10⁶ would read 106.
-const SMALL_NUMBER = /^[\p{No}\u2070-\u209F]$/u;
+// Raised and lowered signs and letters, fractions and numbers in circles: written as plain ones, 10⁶ would read 106.
+const SMALL = /^[\p{No}\p{Lm}\u2070-\u209F]$/u;
 
 function drawn(letter: string): string | undefined {
   if (codes.has(letter) || letter === "\n") {
@@ -86,7 +90,7 @@ function drawn(letter: string): string | undefined {
   if (letter === "\t" || /^\p{Zs}$/u.test(letter)) {
     return " ";
   }
-  if (SMALL_NUMBER.test(letter)) {
+  if (SMALL.test(letter)) {
     return undefined;
   }
   // One sign for several letters, such as a ligature.
