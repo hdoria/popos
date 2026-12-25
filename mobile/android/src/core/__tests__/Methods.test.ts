@@ -18,10 +18,6 @@ const EXCEPTIONS: Record<string, string[]> = {
   '#486 invites': ['createInvite'],
   '#488 memories': ['decideMemory'],
   '#489 skills': ['decideSkill', 'linkSkill', 'localSkills'],
-  '#490 connectors': [
-    'addCatalogConnector', 'addConnector', 'authorizeConnector', 'connectorCatalog', 'finishConnectorAuth', 'ownApp',
-    'ownAppGuide', 'reconnectConnector', 'removeConnector', 'setConnectorToken', 'setOwnApp', 'updateTool',
-  ],
   '#491 settings': ['updateSettings'],
   '#492 AI accounts': [
     'addAccount', 'installEngine', 'loginAccount', 'loginEngine', 'loginInput', 'loginScreen', 'refreshEngines',
@@ -36,10 +32,6 @@ const EXCEPTIONS: Record<string, string[]> = {
 /** The exceptions that no `serves` names, by why. Any other has to be asked about in both apps. */
 const UNGATED: Record<string, string[]> = {
   'on screen on purpose: #486 is changing this call': ['createInvite'],
-  'in the connectors, which open with connectorCatalog, addCatalogConnector and addConnector': [
-    'authorizeConnector', 'finishConnectorAuth', 'ownApp', 'ownAppGuide', 'reconnectConnector', 'removeConnector',
-    'setConnectorToken', 'setOwnApp', 'updateTool',
-  ],
   'in the sign-in sheet, which loginEngine and loginAccount open': ['loginInput', 'loginScreen', 'stopLogin'],
 }
 

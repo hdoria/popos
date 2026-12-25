@@ -42,6 +42,7 @@ final class Store {
                 routines = []
                 artifacts = []
                 connectors = []
+                forgetConnections()
                 skills = []
                 drafts.removeAll()
                 openDrafts.removeAll()
@@ -63,6 +64,9 @@ final class Store {
     var routines: [Routine] = []
     var memories: [Memory] = []
     var connectors: [Connector] = []
+    private(set) var connections: Connections? // the services connected here, for who manages them; nil until read
+    private(set) var connectionsUnread = false // the last read of them failed
+    private var changingConnections: Set<String> = [] // what is being done to them now
     var skills: [Skill] = []
     var artifacts: [Artifact] = []
     var computers: [String: ComputerInfo] = [:] // by agent
@@ -78,6 +82,8 @@ final class Store {
     // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
     private var replyBook = ReplyBook()
     @ObservationIgnored private var inboxReads = Reread()
+    @ObservationIgnored private var connectionReads = Reread()
+    @ObservationIgnored private var connectionSession = 0 // goes up with each session, and each time the right to them is lost
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: a reply streaming in word by word changes its
@@ -317,6 +323,7 @@ final class Store {
             loaded = true
             phase = .live
             loadOpenReplies()
+            if managesConnections { Task { await readConnections() } } else { forgetConnections() }
             try? offline.cache(snap)
             flushQueue()
             registerPush()
@@ -377,12 +384,15 @@ final class Store {
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
+            // A role that changed says so only here.
+            if !managesConnections { forgetConnections() } else if connections == nil { Task { await readConnections() } }
         case .inbox(let i?):
             inboxReads.told()
             inbox = i
         case .inbox(nil): Task { await readInbox() }
         case .asks(let list): asks = list
         case .ai: aiRevision += 1
+        case .connections: Task { await readConnections() }
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
             if replyBook.heard(id, list) { Task { await readInbox() } }
@@ -873,14 +883,91 @@ final class Store {
     func removeRoutine(_ id: String) async throws { try await request("removeRoutine", ["id": .string(id)]) }
     func checkTrigger(_ trigger: JSON) async throws -> String { try await request("checkTrigger", ["trigger": trigger])?.plain ?? "" }
 
-    // connectors
-    func addConnector(_ input: [String: JSON]) async throws -> String? { try await request("addConnector", ["input": .object(input)])?.plain }
-    func authorizeConnector(_ id: String) async throws -> URL? {
-        guard case .object(let o)? = try await request("authorizeConnector", ["id": .string(id)]) else { return nil }
-        return o["url"]?.plain.flatMap(URL.init(string:))
+    // the connected services
+    /// Sees and changes them: an admin, once the app knows who this is.
+    var managesConnections: Bool { you != nil && isAdmin && serves("connections") }
+
+    /// Nothing read before this counts any more: an answer to it is let go.
+    private func forgetConnections() {
+        connectionSession += 1
+        connectionReads = Reread()
+        connections = nil
+        connectionsUnread = false
     }
-    func setConnectorToken(_ id: String, _ token: String) async throws { try await request("setConnectorToken", ["id": .string(id), "token": .string(token)]) }
-    func updateTool(_ connector: String, _ tool: String, _ patch: [String: JSON]) async { await act("updateTool", ["connectorId": .string(connector), "name": .string(tool), "patch": .object(patch)], failed: String(localized: "Não consegui mudar a ferramenta.")) }
+
+    /// The services as they are now. The news of them says nothing else.
+    func readConnections() async {
+        guard phase == .live, managesConnections, connectionReads.ask() else { return }
+        let session = connectionSession
+        // Without an answer, what's here stays, and the screen says that it may be old.
+        let read = try? await link.call("connections", as: Connections.self)
+        guard !stopped, session == connectionSession else { return }
+        let (_, again) = connectionReads.ended()
+        connectionsUnread = read == nil
+        if let read { connections = read }
+        if again { await readConnections() }
+    }
+
+    /// Being changed now: the service itself, or what one agent may do with it.
+    func changingConnection(_ id: String, agent: String? = nil) -> Bool { changingConnections.contains(agent.map { "\(id) \($0)" } ?? id) }
+
+    /// Once at a time for each thing changed. Nil: it is on its way already.
+    private func changeConnection<T>(_ key: String, _ change: () async throws -> T) async throws -> T? {
+        guard changingConnections.insert(key).inserted else { return nil }
+        defer { changingConnections.remove(key) }
+        return try await change()
+    }
+
+    /// The same, with a banner when it fails: whether it went through.
+    private func tryChange(_ key: String, failed: String, _ change: () async throws -> Void) async -> Bool {
+        do {
+            return try await changeConnection(key, change) != nil
+        } catch {
+            if phase != .signedOut { problem = (error as? Refusal).map { "\(failed) \($0.why)" } ?? failed }
+            return false
+        }
+    }
+
+    /// Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Nil: one is on its way already.
+    func connect(_ target: ServiceTarget, _ typed: [String: String]) async throws -> ConnectOutcome? {
+        let late = String(localized: "O serviço está demorando demais. Confira a lista antes de tentar de novo.")
+        let p = target.params(typed)
+        if case .again(let c, _) = target {
+            return try await changeConnection(c.id) { try await request("reconnectService", p, as: ConnectOutcome.self, late: late) }
+        }
+        return try await changeConnection("") { try await request("connectService", p, as: ConnectOutcome.self, late: late) }
+    }
+    func connectionTools(_ id: String) async throws -> [ConnectionTool] { try await request("connectionTools", ["id": .string(id)], as: [ConnectionTool].self) }
+    func checkConnection(_ c: Connection) async {
+        if await tryChange(c.id, failed: String(localized: "Não consegui conferir."), { try await request("checkConnection", ["id": .string(c.id)]) }) {
+            notice = String(localized: "\(c.name) respondeu e as ferramentas estão atualizadas.")
+        }
+    }
+    func renameConnection(_ c: Connection, _ name: String) async {
+        _ = await tryChange(c.id, failed: String(localized: "Não consegui mudar o nome.")) {
+            try await request("renameConnection", ["id": .string(c.id), "name": .string(name.trimmingCharacters(in: .whitespacesAndNewlines))])
+        }
+    }
+    func removeConnection(_ c: Connection) async -> Bool {
+        await tryChange(c.id, failed: String(localized: "Não consegui remover.")) { try await request("removeConnection", ["id": .string(c.id)]) }
+    }
+    func setConnectionAccess(_ c: Connection, agent: String, _ level: ConnectionLevel) async {
+        _ = await tryChange("\(c.id) \(agent)", failed: String(localized: "Não consegui mudar o acesso.")) {
+            try await request("setConnectionAccess", ["id": .string(c.id), "agentId": .string(agent), "level": .string(level.rawValue)])
+        }
+    }
+    func finishes(_ back: SignInReturn) -> Bool { back.isOf(server.origin) }
+    /// Ends a sign-in whose page sent the person back to the app (SignInReturn).
+    func finishSignIn(_ back: SignInReturn) async {
+        let end = await link.finishSignIn(back, language: Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true ? "en" : "pt-BR")
+        guard !stopped, phase != .signedOut else { return }
+        switch end {
+        case .connected(let name): notice = String(localized: "\(name) foi conectado.")
+        case .refused(let why): problem = why
+        case .inDoubt: problem = String(localized: "Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.")
+        }
+        await readConnections()
+    }
 
     // skills
     func saveSkill(_ skill: [String: JSON]) async throws { try await request("saveSkill", ["skill": .object(skill)]) }

@@ -46,8 +46,12 @@ import { Served } from '../core/Served'
 import { AgentAccess } from '../core/AgentAccess'
 import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
 import { type AiChoice, AiOptions } from '../core/AiOptions'
+import {
+  type Connection, type ConnectionLevel, Connections, ConnectionTool, type ConnectOutcome, type ServiceTarget, type SignInReturn, type Typed,
+  connectOutcome, connectParams,
+} from '../core/Connections'
 import type { Event, Incoming } from '../core/Wire'
-import { t } from '../ui/L10n'
+import { L10n, t } from '../ui/L10n'
 import { Route } from './Nav'
 import { Notifications } from './Notifications'
 import type { Server } from './Servers'
@@ -148,6 +152,9 @@ export class Store {
     routines: [] as Routine[],
     memories: [] as Memory[],
     connectors: [] as Connector[],
+    connections: null as Connections | null, // the services connected here, for who manages them; null until read
+    connectionsUnread: false, // the last read of them failed
+    changingConnections: new Set<string>() as ReadonlySet<string>, // what is being done to them now
     skills: [] as Skill[],
     artifacts: [] as Artifact[],
     computers: {} as Record<string, ComputerInfo>, // by agent
@@ -196,6 +203,7 @@ export class Store {
       this.s.skills = []
       this.s.people = []
       this.s.connectors = []
+      this.forgetConnections()
       this.s.artifacts = []
       this.s.revision++
       this.replyBook.open({ available: false, paused: false })
@@ -218,6 +226,8 @@ export class Store {
   set memories(v: Memory[]) { this.set('memories', v) }
   get connectors(): Connector[] { return this.s.connectors }
   set connectors(v: Connector[]) { this.set('connectors', v) }
+  get connections(): Connections | null { return this.s.connections }
+  get connectionsUnread(): boolean { return this.s.connectionsUnread }
   get skills(): Skill[] { return this.s.skills }
   set skills(v: Skill[]) { this.set('skills', v) }
   get computers(): Record<string, ComputerInfo> { return this.s.computers }
@@ -563,6 +573,8 @@ export class Store {
       this.s.phase = 'live'
       this.changed()
       this.loadOpenReplies()
+      if (this.managesConnections) void this.readConnections()
+      else this.forgetConnections()
       try { this.offline.cache(snap) } catch { /* The connection remains usable without disk space. */ }
       void this.flushQueue()
       this.registerPush()
@@ -634,6 +646,9 @@ export class Store {
         this.people = e.people
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
+        // A role that changed says so only here.
+        if (!this.managesConnections) this.forgetConnections()
+        else if (this.connections === null) void this.readConnections()
         break
       case 'inbox':
         if (e.inbox === null) void this.readInbox()
@@ -644,6 +659,7 @@ export class Store {
         break
       case 'asks': this.asks = e.asks; break
       case 'ai': this.set('aiRevision', this.aiRevision + 1); break
+      case 'connections': void this.readConnections(); break
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
         if (this.replyBook.heard(e.conversationId, e.replies)) void this.readInbox()
@@ -1179,12 +1195,87 @@ export class Store {
   async removeRoutine(id: string): Promise<void> { await this.request('removeRoutine', { id }) }
   async checkTrigger(trigger: JSON): Promise<string> { return plain(await this.request('checkTrigger', { trigger })) ?? '' }
 
-  // connectors
-  async addConnector(input: Record<string, JSON>): Promise<string | null> { return plain(await this.request('addConnector', { input })) ?? null }
-  async authorizeConnector(id: string): Promise<string | null> { return plain(obj(await this.request('authorizeConnector', { id }))?.url) ?? null }
-  async setConnectorToken(id: string, token: string): Promise<void> { await this.request('setConnectorToken', { id, token }) }
-  updateTool(connector: string, tool: string, patch: Record<string, JSON>): Promise<void> {
-    return this.act('updateTool', { connectorId: connector, name: tool, patch }, t('Não consegui mudar a ferramenta.'))
+  // the connected services
+  /** Sees and changes them: an admin, once the app knows who this is. */
+  get managesConnections(): boolean { return this.you !== null && this.isAdmin && this.serves('connections') }
+
+  /** A new one with each session and each time the right is lost: an answer to an older one is let go. */
+  private connectionReads = new Reread()
+  private forgetConnections(): void {
+    this.connectionReads = new Reread()
+    this.set('connections', null)
+    this.set('connectionsUnread', false)
+  }
+
+  /** The services as they are now. The news of them says nothing else. */
+  async readConnections(): Promise<void> {
+    const reads = this.connectionReads
+    if (this.phase !== 'live' || !this.managesConnections || !reads.ask()) return
+    let read: Connections | null = null
+    try {
+      read = await this.link.call('connections', Connections)
+    } catch { /* What's here stays, and the screen says that it may be old. */ }
+    const { again } = reads.ended()
+    if (this.closed || reads !== this.connectionReads) return
+    this.set('connectionsUnread', read === null)
+    if (read !== null) this.set('connections', read)
+    if (again) void this.readConnections()
+  }
+
+  /** Being changed now: the service itself, or what one agent may do with it. */
+  changingConnection(id: string, agentId?: string): boolean { return this.s.changingConnections.has(agentId === undefined ? id : `${id} ${agentId}`) }
+
+  /** Once at a time for each thing changed, from the first tap and not from the next drawing. Null: it is on its way already. */
+  private async changeConnection<T>(key: string, change: () => Promise<T>): Promise<T | null> {
+    if (this.s.changingConnections.has(key)) return null
+    this.set('changingConnections', new Set([...this.s.changingConnections, key]))
+    try {
+      return await change()
+    } finally {
+      this.set('changingConnections', new Set([...this.s.changingConnections].filter((k) => k !== key)))
+    }
+  }
+
+  /** The same, with a banner when it fails: whether it went through. */
+  private async tryChange(key: string, failed: string, change: () => Promise<unknown>): Promise<boolean> {
+    try {
+      return (await this.changeConnection(key, async () => { await change(); return true })) === true
+    } catch (e) {
+      if (this.phase !== 'signedOut') this.problem = e instanceof Refusal ? `${failed} ${e.why}` : failed
+      return false
+    }
+  }
+
+  /** Connects a service, or signs in again to one; what was typed goes up and is kept nowhere. Null: one is on its way already. */
+  connect(target: ServiceTarget, typed: Typed): Promise<ConnectOutcome | null> {
+    const late = t('O serviço está demorando demais. Confira a lista antes de tentar de novo.')
+    const p = connectParams(target, typed)
+    if (target.kind !== 'again') return this.changeConnection('', () => this.request('connectService', p, connectOutcome, late))
+    return this.changeConnection(target.connection.id, () => this.request('reconnectService', p, connectOutcome, late))
+  }
+  connectionTools(id: string): Promise<ConnectionTool[]> { return this.request('connectionTools', { id }, ConnectionTool.list) }
+  async checkConnection(c: Connection): Promise<boolean> {
+    const done = await this.tryChange(c.id, t('Não consegui conferir.'), () => this.request('checkConnection', { id: c.id }))
+    if (done) this.notice = t('%@ respondeu e as ferramentas estão atualizadas.', c.name)
+    return done
+  }
+  renameConnection(c: Connection, name: string): Promise<boolean> {
+    return this.tryChange(c.id, t('Não consegui mudar o nome.'), () => this.request('renameConnection', { id: c.id, name: name.trim() }))
+  }
+  removeConnection(c: Connection): Promise<boolean> {
+    return this.tryChange(c.id, t('Não consegui remover.'), () => this.request('removeConnection', { id: c.id }))
+  }
+  setConnectionAccess(c: Connection, agentId: string, level: ConnectionLevel): Promise<boolean> {
+    return this.tryChange(`${c.id} ${agentId}`, t('Não consegui mudar o acesso.'), () => this.request('setConnectionAccess', { id: c.id, agentId, level }))
+  }
+  /** Ends a sign-in whose page sent the person back to the app (SignInReturn). */
+  async finishSignIn(back: SignInReturn): Promise<void> {
+    const end = await this.link.finishSignIn(back, L10n.isEnglish ? 'en' : 'pt-BR')
+    if (this.closed || this.phase === 'signedOut') return
+    if (end.kind === 'connected') this.notice = t('%@ foi conectado.', end.name)
+    else if (end.kind === 'refused') this.problem = end.why
+    else this.problem = t('Não sei se o serviço foi conectado. Confira a lista antes de tentar de novo.')
+    void this.readConnections()
   }
 
   // skills

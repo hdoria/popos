@@ -16,6 +16,7 @@ struct Home: View {
     @State private var inviting: Pairing? // an invite: a name first, then in
     @State private var pending: Pairing? // a link that came from outside: asked about first
     @State private var arrived: URL? // a link from outside while a cover was up: read once it's closed
+    @State private var returned: SignInReturn? // back from a service's sign-in, for the open Tucano to finish
     @State private var busy = false // a code being traded at the server
 
     /// What went wrong, for the alert: and, when the fix is there, a way to the iPhone's Settings.
@@ -29,7 +30,7 @@ struct Home: View {
         Group {
             if let s = active, let token = servers.token(for: s), !picking {
                 // A new key for the same Tucano (connected again) starts it over, with the new key.
-                RootView(server: s, token: token) { picking = true }.id("\(s.id.uuidString)|\(s.origin)|\(token)")
+                RootView(server: s, token: token, returned: $returned) { picking = true }.id("\(s.id.uuidString)|\(s.origin)|\(token)")
             } else if servers.list.isEmpty {
                 Welcome(scan: { scanning = true }, paste: paste)
             } else {
@@ -201,11 +202,23 @@ struct Home: View {
             return
         }
         problem = nil
+        if SignInReturn.claims(url.absoluteString) { finish(SignInReturn(url.absoluteString)); return }
         guard let p = Pairing.parse(url.absoluteString) else {
             problem = Problem(title: String(localized: "Esse não é um link de conexão do Tucano"), text: Help.whereToConnect)
             return
         }
         if p.invite != nil { inviting = p } else { pending = p }
+    }
+
+    /// Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key.
+    private func finish(_ back: SignInReturn?) {
+        guard let back, let on = servers.list.first(where: { back.isOf($0.origin) && servers.token(for: $0) != nil }) else {
+            problem = Problem(title: String(localized: "Não deu pra terminar a entrada"), text: String(localized: "Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá."))
+            return
+        }
+        current = on.id.uuidString
+        picking = false
+        returned = back
     }
 
     private func openArrived() {

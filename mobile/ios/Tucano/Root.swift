@@ -18,12 +18,14 @@ struct RootView: View {
     @AppStorage("appearance") private var appearance = "system" // this phone's, not the Tucano's: system, light, dark, oled
     @AppStorage private var aiConsent: Bool // this person said yes to what goes to the AI providers, for this Tucano
     var switchServer: () -> Void
+    @Binding private var returned: SignInReturn? // back from a service's sign-in in the browser, to be finished once
 
-    init(server: Server, token: String, switchServer: @escaping () -> Void) {
+    init(server: Server, token: String, returned: Binding<SignInReturn?>, switchServer: @escaping () -> Void) {
         self.server = server
         _store = State(initialValue: Store(server: server, token: token))
         _aiConsent = AppStorage(wrappedValue: false, "ai-consent-\(server.id.uuidString)")
         self.switchServer = switchServer
+        _returned = returned
     }
 
     // Before anything, once per Tucano: the first minutes, with what goes to the AI providers and a
@@ -31,6 +33,16 @@ struct RootView: View {
     // arrives (just paired) gets dropped. The store connects so the steps know who you are and the
     // team; nothing goes to the AI before the yes.
     var body: some View {
+        screens.onChange(of: returned, initial: true) { finishSignIn() }
+    }
+
+    private func finishSignIn() {
+        guard let back = returned, store.finishes(back) else { return }
+        returned = nil
+        Task { await store.finishSignIn(back) }
+    }
+
+    @ViewBuilder private var screens: some View {
         if aiConsent {
             tabs
         } else {
@@ -325,8 +337,8 @@ struct MoreScreen: View {
                     VStack(alignment: .leading, spacing: 8) {
                         GroupLabel(text: String(localized: "O Tucano")).padding(.horizontal, 6)
                         group {
-                            if ConnectorsScreen.offered(by: store) {
-                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", "\(store.connectors.filter { $0.status == "connected" }.count)/\(store.connectors.count)")
+                            if store.managesConnections {
+                                link(.connectors, String(localized: "Conectores"), "puzzlepiece.extension.fill", store.connections.map { "\($0.list.count)" } ?? "")
                             }
                             link(.skills, String(localized: "Skills"), "wand.and.stars", store.serves("decideSkill") && store.skills.contains { $0.state == "pending" } ? String(localized: "\(store.skills.filter { $0.state == "pending" }.count) esperando") : "\(store.skills.filter { $0.state == "active" }.count)")
                             link(.wikiChanges, String(localized: "Mudanças na wiki"), "tray.full.fill", "")

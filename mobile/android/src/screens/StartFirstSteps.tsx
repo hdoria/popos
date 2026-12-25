@@ -12,7 +12,6 @@ import { t } from '../ui/L10n';
 import { Sheet } from '../ui/Scaffolds';
 import { body, display, useTheme } from '../ui/Theme';
 import { advancedSections } from './Advanced';
-import { offersConnectors } from './Connectors';
 import { FirstAgentBack, FirstAgentFlow } from './StartFirstAgent';
 import { AnimatedVisibility, animate, pullUp } from './StartPieces';
 
@@ -89,7 +88,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'invite':
         return store.people.length > 1;
       case 'tool':
-        return store.connectors.some((it) => it.status === 'connected');
+        return (store.connections?.list.length ?? 0) > 0;
       case 'alerts':
         return alerts === true;
     }
@@ -151,7 +150,7 @@ function FirstStepsCard({ store, hiddenKey }: { store: Store; hiddenKey: string 
       case 'invite':
         return store.you != null;
       case 'tool':
-        return offersConnectors(store);
+        return store.managesConnections && store.serves('connectService');
       case 'alerts':
         return store.serves('setPush');
     }

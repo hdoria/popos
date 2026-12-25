@@ -1,0 +1,255 @@
+import SwiftUI
+import TucanoCore
+import UIKit
+
+/// Connects a service: which one, what it asks for, and its own page when it wants a sign-in there. With `again`,
+/// signs in again to one that is connected. What is typed goes up and nowhere else, and leaves with the sheet.
+struct ServiceSheet: View {
+    let again: Connection?
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var target: ServiceTarget?
+    @State private var typed: [String: String] = [:]
+    // Kept by the server from the first time, so signing in again asks only if it is refused.
+    @State private var asksApp = false
+    @State private var signIn: (page: String, id: String)?
+    @State private var error: String?
+
+    init(again: Connection? = nil) {
+        self.again = again
+        _target = State(initialValue: again.map { .again($0, ServiceCatalog.shared.entry($0.catalog)) })
+    }
+
+    private var busy: Bool { store.changingConnection(again?.id ?? "") }
+    /// The server says that this sign-in ended, however the person came back.
+    private var ended: Bool { signIn.map { store.connections?.signedIn.contains($0.id) == true } ?? false }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let signIn {
+                    Form {
+                        SignInStep(page: signIn.page)
+                        // How it ended, when it wasn't well: the app's own banner is under the sheet.
+                        if let problem = store.problem { Section { Text(problem).foregroundStyle(Theme.danger) } }
+                    }
+                }
+                else if let target { form(target) }
+                else { ServiceCatalogList(pick: pick) }
+            }
+            .scrollContentBackground(.hidden).background(Theme.bg)
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if signIn != nil { Button("Fechar") { dismiss() } }
+                    else if target != nil, again == nil { Button("Voltar") { pick(nil) }.disabled(busy) }
+                    else { Button("Cancelar") { dismiss() }.disabled(busy) }
+                }
+                if let target, signIn == nil {
+                    ToolbarItem(placement: .confirmationAction) { SavingButton("Continuar", busy: busy) { Task { await go(target) } } }
+                }
+            }
+            .interactiveDismissDisabled(busy)
+        }
+        .tint(Theme.accent)
+        .onChange(of: ended) { if $1 { dismiss() } }
+    }
+
+    private var title: String {
+        switch target {
+        case nil: String(localized: "Conectar um serviço")
+        case .address: String(localized: "Conectar pelo endereço")
+        case .service(let s): String(localized: "Conectar \(s.name)")
+        case .again(let c, _): String(localized: "Conectar \(c.name) de novo")
+        }
+    }
+
+    private func entry(_ target: ServiceTarget) -> CatalogService? {
+        switch target {
+        case .service(let s): s
+        case .again(_, let s): s
+        case .address: nil
+        }
+    }
+
+    private func form(_ target: ServiceTarget) -> some View {
+        Form {
+            if let entry = entry(target) {
+                Section {
+                    HStack(spacing: 12) {
+                        ServiceMark(name: entry.name, category: entry.category)
+                        Text(entry.about).foregroundStyle(Theme.text2)
+                    }
+                }
+                if let warning = entry.warning { Section { Text(warning) } }
+                if let note = entry.note { Section { Text(note) } }
+            }
+            Group {
+                if target == .address { AddressFields(typed: $typed) }
+                ForEach(target.fields) { f in
+                    Section {
+                        Asked(id: f.id, placeholder: f.placeholder, secret: f.secret, typed: $typed)
+                    } header: { Text(f.label ?? String(localized: "Token")) } footer: { if let hint = f.hint { Text(hint) } }
+                }
+                if asksApp {
+                    let callback = store.connections?.callback ?? ""
+                    OwnApp(guide: ServiceCatalog.shared.guide(entry(target)?.app, callback: callback), callback: callback, typed: $typed)
+                }
+            }
+            .disabled(busy)
+            if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+            Section { Text("Tudo o que os agentes fizerem lá sai na conta usada para entrar. O que dá acesso a ela fica criptografado e não aparece de novo.").font(.footnote).foregroundStyle(Theme.text2) }
+        }
+    }
+
+    private func pick(_ to: ServiceTarget?) {
+        target = to
+        typed = [:]
+        error = nil
+        asksApp = to.flatMap(entry)?.app != nil
+    }
+
+    private func go(_ target: ServiceTarget) async {
+        error = nil
+        do {
+            switch try await store.connect(target, typed) {
+            case nil: break
+            case .needsApp:
+                error = asksApp ? String(localized: "Preencha o Client ID do aplicativo para continuar.") : nil
+                asksApp = true
+            case .page(let page, let id):
+                typed = [:]
+                store.problem = nil
+                signIn = (page, id)
+            case .connected:
+                typed = [:]
+                dismiss()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// What is asked here is an address, a name of theirs or a key: nothing to correct, to suggest or to fill in.
+private struct Asked: View {
+    let id: String
+    var placeholder = ""
+    var secret = false
+    @Binding var typed: [String: String]
+
+    var body: some View {
+        let value = Binding(get: { typed[id] ?? "" }, set: { typed[id] = $0 })
+        Group {
+            if secret { SecureField(placeholder, text: value).privacySensitive() } else { TextField(placeholder, text: value) }
+        }
+        .textInputAutocapitalization(.never).autocorrectionDisabled().textContentType(nil)
+    }
+}
+
+private struct AddressFields: View {
+    @Binding var typed: [String: String]
+
+    var body: some View {
+        Section {
+            Asked(id: "url", placeholder: "https://mcp.example.com/mcp", typed: $typed).keyboardType(.URL)
+        } header: { Text("Endereço do servidor MCP") } footer: { Text("O endereço MCP remoto do serviço, começando com https://.") }
+        Section("Nome aqui") { Asked(id: "name", typed: $typed) }
+        Section {
+            Picker("Como entrar", selection: Binding(get: { typed["auth"] ?? ConnectionAuth.oauth.rawValue }, set: { typed["auth"] = $0 })) {
+                Text("Na página do serviço (OAuth)").tag(ConnectionAuth.oauth.rawValue)
+                Text("Com um token").tag(ConnectionAuth.token.rawValue)
+                Text("Não pede entrada").tag(ConnectionAuth.none.rawValue)
+            }
+        }
+        if typed["auth"] == ConnectionAuth.token.rawValue { Section("Token") { Asked(id: "token", secret: true, typed: $typed) } }
+    }
+}
+
+/// The company's own app at the service, for one that signs in no app it hasn't met: how to make it, and what it gave.
+private struct OwnApp: View {
+    let guide: OwnAppGuide?
+    let callback: String
+    @Binding var typed: [String: String]
+    @State private var copied = false // said here: the app's own notice is under the sheet
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Section(guide?.title ?? String(localized: "Um aplicativo da sua empresa")) {
+            Text(guide?.lead ?? String(localized: "Este serviço não cadastra aplicativos novos sozinho. Crie um nas configurações de desenvolvedor dele, com o endereço de retorno abaixo, e cole aqui o que ele der.")).foregroundStyle(Theme.text2)
+            ForEach(Array((guide?.steps ?? []).enumerated()), id: \.offset) { i, step in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: "\(i + 1). \(step.linkText ?? "")\(step.text)")
+                    if let link = step.link.flatMap(URL.init(string:)), let words = step.linkText { Button(words) { openURL(link) }.font(.callout.weight(.semibold)) }
+                }
+            }
+        }
+        Section("Endereço de retorno") {
+            Text(callback).font(.callout.monospaced()).textSelection(.enabled)
+            Button(copied ? "Endereço copiado" : "Copiar endereço", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                UIPasteboard.general.string = callback
+                copied = true
+            }
+        }
+        Section(guide?.idLabel ?? "Client ID") { Asked(id: Typed.appId, placeholder: guide?.idPlaceholder ?? "", typed: $typed) }
+        Section {
+            Asked(id: Typed.appSecret, placeholder: guide?.secretPlaceholder ?? "", secret: true, typed: $typed)
+        } header: { Text(guide?.secretLabel ?? "Client Secret") } footer: { if let notes = guide?.notes, !notes.isEmpty { Text(notes.joined(separator: "\n\n")) } }
+    }
+}
+
+/// The service's own page, in the phone's browser. Only on https: with any other there is no button, and why is said.
+private struct SignInStep: View {
+    let page: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let safe = SignInPage(page) {
+            Section {
+                Text("O serviço pede que você entre na página dele, em \(safe.host). Use uma conta que tenha só o que os agentes precisam.")
+                Button("Abrir a página de entrada", systemImage: "safari") { openURL(safe.url) }
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Esperando você entrar…").font(.footnote).foregroundStyle(Theme.text3)
+                }
+            } footer: { Text("Abre no navegador do celular. Se a página do servidor pedir, no fim, toque em “Abrir no app”. Quando a entrada terminar, esta tela fecha sozinha. O link vale por 10 minutos.") }
+        } else {
+            Section { Text("O serviço deu uma página de entrada que não é um endereço https seguro, então o app não abre. Nada foi conectado.").foregroundStyle(Theme.danger) }
+        }
+    }
+}
+
+private struct ServiceCatalogList: View {
+    let pick: (ServiceTarget?) -> Void
+    @State private var query = ""
+
+    var body: some View {
+        let all = ServiceCatalog.shared, found = all.search(query)
+        List {
+            Section { Button("Conectar pelo endereço", systemImage: "link") { pick(.address) } }.listRowBackground(Theme.panel)
+            if found.isEmpty {
+                Section { Text("Nada com “\(query.trimmingCharacters(in: .whitespaces))” aqui. Se o serviço tem um servidor MCP, conecte pelo endereço.").foregroundStyle(Theme.text2) }
+                    .listRowBackground(Theme.panel)
+            }
+            ForEach(all.categories) { k in
+                let items = found.filter { $0.category == k.id }
+                if !items.isEmpty {
+                    Section(k.name) { ForEach(items) { s in Button { pick(.service(s)) } label: { row(s) }.buttonStyle(.plain) } }.listRowBackground(Theme.panel)
+                }
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Buscar conectores")
+        .autocorrectionDisabled()
+    }
+
+    private func row(_ s: CatalogService) -> some View {
+        HStack(spacing: 12) {
+            ServiceMark(name: s.name, category: s.category)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.name).font(.body.weight(.medium)).foregroundStyle(Theme.text)
+                Text(s.about).font(.caption).foregroundStyle(Theme.text3).lineLimit(2)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.text3)
+        }
+        .contentShape(Rectangle())
+    }
+}

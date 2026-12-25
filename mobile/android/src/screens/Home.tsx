@@ -24,6 +24,7 @@ import { Links, useArrived } from '../app/Links'
 import { useOpening } from '../app/Notifications'
 import { RootView } from '../app/Root'
 import { redeemErrorWords, useServers, type Server, type Servers } from '../app/Servers'
+import { SignInReturn } from '../core/Connections'
 import { Agent } from '../core/Models'
 import { Pairing } from '../core/Pairing'
 import { AgentFace } from '../ui/Components'
@@ -81,6 +82,7 @@ export function Home({ servers }: { servers: Servers }) {
   const [inviting, setInviting] = useState<Pairing | null>(null) // an invite: a name first, then in
   const [pending, setPending] = useState<Pairing | null>(null) // a link that came from outside: asked about first
   const [arrived, setArrived] = useState<string | null>(null) // a link from outside while a cover was up: read once it's closed
+  const [returned, setReturned] = useState<SignInReturn | null>(null) // back from a service's sign-in, for the open Tucano to finish
   const [busy, setBusy] = useState(false) // a code being traded at the server
   const busyNow = useRef(false) // the same, at once (two taps in one frame)
 
@@ -147,6 +149,10 @@ export function Home({ servers }: { servers: Servers }) {
       return
     }
     setProblem(null)
+    if (SignInReturn.claims(url)) {
+      finish(SignInReturn.parse(url))
+      return
+    }
     const p = Pairing.parse(url)
     if (p == null) {
       setProblem(HomeProblem(Help.whereToConnect, t('Esse não é um link de conexão do Tucano')))
@@ -154,6 +160,18 @@ export function Home({ servers }: { servers: Servers }) {
     }
     if (p.invite != null) setInviting(p)
     else setPending(p)
+  }
+
+  /** Back from a service's sign-in in the browser: the Tucano it was started on opens and finishes it with its own key. */
+  const finish = (back: SignInReturn | null) => {
+    const on = back === null ? undefined : list.find((s) => Pairing.origin(s.origin) === back.origin && servers.token(s) !== null)
+    if (on === undefined) {
+      setProblem(HomeProblem(t('Este celular não está conectado ao servidor dessa entrada. Termine no app ou no navegador em que você começou, ou comece de novo por lá.'), t('Não deu pra terminar a entrada')))
+      return
+    }
+    open(on.id)
+    setPicking(false)
+    setReturned(back)
   }
 
   const openArrived = () => {
@@ -247,7 +265,7 @@ export function Home({ servers }: { servers: Servers }) {
     content = null // the one open last, still being read
   } else if (s != null && token != null && !picking) {
     // A new key for the same Tucano (connected again) starts it over, with the new key.
-    content = <RootView key={`${s.id}\n${s.originText}\n${token}`} server={s} token={token} switchServer={() => setPicking(true)} />
+    content = <RootView key={`${s.id}\n${s.originText}\n${token}`} server={s} token={token} switchServer={() => setPicking(true)} returned={returned} onReturned={() => setReturned(null)} />
   } else if (list.length === 0) {
     content = <Welcome scan={() => setScanning(true)} paste={paste} />
   } else {
