@@ -25300,17 +25300,14 @@
     "import/no-cycle": {
       "count": 1
     },
-    "no-void": {
-      "count": 1
-    },
     "promise/always-return": {
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 3

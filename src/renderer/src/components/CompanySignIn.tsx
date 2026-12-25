@@ -1,7 +1,7 @@
 // Signing in with the company's account (docs/adr/0014), in People and roles:
 // the owner's card, where the identity provider is connected, and each person's
 // own row in their profile, where they link the account they have there.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode, SyntheticEvent } from "react";
 
 import { COMPANY_LIMITS } from "../../../shared/company-sign-in";
@@ -12,6 +12,7 @@ import type {
 import { L, lang, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
+import { useReadAgain } from "../use-read-again";
 import { LoadFailed } from "./AccessOrigins";
 import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
@@ -34,47 +35,6 @@ const askSettings = async (): Promise<CompanySignIn> =>
 
 const askMine = async (): Promise<MyCompanyAccount> =>
   await call("myCompanyAccount");
-
-// Reads an answer again whenever the provider or an account linked to it
-// changes. The last answer stays while the next one is on its way.
-function useRead<T>(
-  read: () => Promise<T>
-): [seen: T | undefined, set: (now: T) => void, retry?: () => void] {
-  const rev = useStore((s) => s.companySignInRev);
-  const [seen, setSeen] = useState<T>();
-  const [unread, setUnread] = useState(false);
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let live = true;
-    const ask = async (): Promise<void> => {
-      try {
-        const now = await read();
-        if (live) {
-          setSeen(now);
-          setUnread(false);
-        }
-      } catch {
-        if (live) {
-          setUnread(true);
-        }
-      }
-    };
-    void ask();
-    return () => {
-      live = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the last two say the answer is old
-  }, [read, rev, tries]);
-  return [
-    seen,
-    setSeen,
-    unread
-      ? () => {
-          setTries((n) => n + 1);
-        }
-      : undefined,
-  ];
-}
 
 // ---------- the owner's ----------
 
@@ -286,7 +246,8 @@ async function turnOff(linked: number): Promise<void> {
 }
 
 export function CompanySignInCard(): ReactNode {
-  const [view, setView, retry] = useRead(askSettings);
+  const rev = useStore((s) => s.companySignInRev);
+  const { found: view, keep, retry, said } = useReadAgain(askSettings, rev);
   const [open, setOpen] = useState(false);
   const connected = view?.connected;
   return (
@@ -307,8 +268,8 @@ export function CompanySignInCard(): ReactNode {
       lead={L("ui.companySignIn.lead")}
       title={L("ui.companySignIn.title")}
     >
-      {retry !== undefined && <LoadFailed retry={retry} />}
-      {view === undefined && retry === undefined && (
+      {said && <LoadFailed retry={retry} />}
+      {view === undefined && !said && (
         <p className="muted small" role="status">
           {L("ui.account.loading")}
         </p>
@@ -330,7 +291,7 @@ export function CompanySignInCard(): ReactNode {
             setOpen(false);
           }}
           onDone={(now) => {
-            setView(now);
+            keep(now);
             setOpen(false);
             toast(L("ui.companySignIn.done"), undefined, "ok");
           }}
@@ -368,9 +329,13 @@ async function unlink(): Promise<void> {
 // The provider's page is another site: this browser goes there and comes back.
 // The desktop app has no way back, so it only says where to do it.
 export function MyCompanyAccountRow(): ReactNode {
-  const [mine] = useRead(askMine);
+  const rev = useStore((s) => s.companySignInRev);
+  const { found: mine, over, retry, said } = useReadAgain(askMine, rev);
   const [busy, setBusy] = useState(false);
-  if (mine?.offered !== true) {
+  // No row where the installation has no such way in. Without an answer nobody
+  // knows, so it is said only once nothing else will ask for it: before that,
+  // the row would come and go where there is none.
+  if (mine === undefined ? !over : !mine.offered) {
     return null;
   }
   const during = async (work: () => Promise<void>): Promise<void> => {
@@ -382,15 +347,16 @@ export function MyCompanyAccountRow(): ReactNode {
     }
     setBusy(false);
   };
-  const { linked } = mine;
+  const linked = mine?.linked;
   return (
     <div className="key-row company-sign-in" data-testid="my-company-account">
       <Icon name="key" />
       <div className="grow">
         <strong>{L("ui.companySignIn.mineTitle")}</strong>
-        <p className="muted small">{mineWords(mine)}</p>
+        {mine !== undefined && <p className="muted small">{mineWords(mine)}</p>}
+        {said && <LoadFailed retry={retry} />}
       </div>
-      {(linked !== undefined || !hasServers()) && (
+      {mine !== undefined && (linked !== undefined || !hasServers()) && (
         <button
           className="btn btn--sm"
           disabled={busy}
