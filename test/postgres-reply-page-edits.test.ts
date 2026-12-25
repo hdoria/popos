@@ -430,7 +430,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         ]);
       }, 60_000);
 
-      it("ends when it calls for anything but the wiki", async () => {
+      it("ends when all it calls for is a routine", async () => {
         const d = await setup([...twice, routine]);
         await d.ask();
         const { reply, said } = await d.attempt("retry");

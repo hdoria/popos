@@ -1367,7 +1367,7 @@ export class AgentReplies implements ChatAgents {
         }
         return
       }
-      // A new attempt calls nothing, but for the wiki where it reads it again (rereadsWiki).
+      // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
       // Nobody called a lead: what it looked up goes out as it says it, or it stays quiet, and no note goes with it.
       const leadFound = row.picked !== null && state.looked.length > 0
