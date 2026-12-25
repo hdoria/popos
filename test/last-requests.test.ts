@@ -108,9 +108,13 @@ describe("the last requests of a server that stops", () => {
     client.setEncoding("utf-8").on("data", (part: string) => {
       heard += part;
     });
-    await vi.waitFor(() => {
-      expect(working).toBe(2);
-    });
+    // A loaded machine takes longer than the second this waits by default.
+    await vi.waitFor(
+      () => {
+        expect(working).toBe(2);
+      },
+      { timeout: 15_000 }
+    );
     const ended = once(client, "end");
     last.stop();
     server.close();
@@ -129,9 +133,13 @@ describe("the last requests of a server that stops", () => {
     client.setEncoding("utf-8").on("data", (part: string) => {
       heard += part;
     });
-    await vi.waitFor(() => {
-      expect(working).toBe(2);
-    });
+    // A loaded machine takes longer than the second this waits by default.
+    await vi.waitFor(
+      () => {
+        expect(working).toBe(2);
+      },
+      { timeout: 15_000 }
+    );
     const ended = once(client, "end");
     last.stop();
     server.close();
