@@ -7,8 +7,8 @@ import { hashSecret } from "../people-rules";
 
 export const KNOWN_MS = 365 * 24 * 60 * 60_000;
 
-// After `key` let this browser in. The secret it held before counts no more. The
-// person is held, and then the key's row, so neither a removal nor a device being
+// After `key` let this browser in. The secret it held before counts no more. Asked
+// again with the same key and secret, nothing more is kept. The person is held, and then the key's row, so neither a removal nor a device being
 // disconnected right now leaves one behind.
 export async function rememberBrowser(
   c: PoolClient,
@@ -21,11 +21,13 @@ export async function rememberBrowser(
   await c.query(
     `INSERT INTO known_browsers (id, person_id, key_hash, created_at)
      SELECT $1, k.person_id, k.hash, $3 FROM person_keys k JOIN people p ON p.id = k.person_id
-      WHERE k.hash = $2 AND p.active FOR SHARE OF k`,
+      WHERE k.hash = $2 AND p.active FOR SHARE OF k
+     ON CONFLICT (id) DO NOTHING`,
     [hashSecret(p.secret), hashSecret(p.key), p.now]
   );
-  await c.query("DELETE FROM known_browsers WHERE id = $1", [
+  await c.query("DELETE FROM known_browsers WHERE id = $1 AND id <> $2", [
     hashSecret(typeof p.before === "string" ? p.before : ""),
+    hashSecret(p.secret),
   ]);
 }
 

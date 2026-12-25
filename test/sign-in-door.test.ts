@@ -29,10 +29,18 @@ const emails = new EmailSignIn(pool, {
   secrets: emailSecrets(Buffer.alloc(32), "installation"),
 });
 const flowOf = vi.spyOn(emails, "flow");
+const asks = vi.spyOn(emails, "ask");
 const invite = vi.spyOn(emails, "invite");
 const join = vi.spyOn(emails, "join");
 const use = vi.spyOn(emails, "use");
 vi.spyOn(emails, "remember").mockResolvedValue("r".repeat(43));
+const SENT = {
+  email: "caio@example.com",
+  expiresAt: 0,
+  flow: "f".repeat(43),
+  resendAt: 0,
+  status: "sent",
+} as const;
 
 const SECRET = "s".repeat(43);
 const KEY = `p_${"k".repeat(43)}`;
@@ -194,13 +202,7 @@ const app = (): ServerDoor =>
 // The app at the name: an address, a code, and an invite waiting for it.
 async function atName(): Promise<{ door: Door; kept: string[] }> {
   const kept: string[] = [];
-  vi.spyOn(emails, "ask").mockResolvedValue({
-    email: "caio@example.com",
-    expiresAt: 0,
-    flow: "f".repeat(43),
-    resendAt: 0,
-    status: "sent",
-  });
+  asks.mockResolvedValue(SENT);
   use.mockResolvedValue({ flow: SECRET, status: "join" });
   const door = new Door({
     canKeep: () => true,
@@ -318,4 +320,15 @@ test("never lets an app already installed accept an invite it didn't show, and s
   await old(SECRET);
   expect(join.mock.lastCall?.[0]).toBe(SECRET);
   expect(lastShown()).toBe("");
+});
+
+// The request it held ends with the new one, or a proof nobody asks for any more
+// would stay good for half an hour.
+test("tells which request the app had when it asks for another code, invite or not", async () => {
+  asks.mockResolvedValue(SENT);
+  for (const flow of [SECRET, SECRET + BIAS.shown]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+    await app().ask("caio@example.com", "en", flow);
+    expect(asks.mock.lastCall?.[1]).toBe(SECRET);
+  }
 });

@@ -11,18 +11,21 @@ import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 
 import type { Lang } from "../../shared/lang";
+import { typedCode } from "../../shared/sign-in-email";
 import type { PendingEmail } from "../../shared/sign-in-email";
 import type { Invite, InviteInfo, Person } from "../../shared/types";
-import { hashSecret, newKey } from "../people-rules";
+import { hashSecret } from "../people-rules";
 import { shareAdministration } from "./administration";
-import { keepKey } from "./device-keys";
+import { isSecondClick, keepKey } from "./device-keys";
 import {
   CODE_COLUMNS,
   codeMatches,
   deleteCode,
+  isSpent,
   langIn,
   missedCode,
   pendingOf,
+  spendCode,
   writeCode,
 } from "./email-codes";
 import type { CodeRow, Wrong } from "./email-codes";
@@ -48,15 +51,28 @@ export type Asked =
   | ({ status: "early" } & PendingEmail)
   | { retryAt: number; status: "limited" };
 
+type Again = { key: string; status: "in" } | { status: "gone" };
+
 export type Used =
-  | { key: string; status: "in" }
+  | Again
   // The address is proved and an invite waits for it. `flow`: the secret that
   // holds the proof from now on, unless the code had already been typed.
   | { flow?: string; status: "join" }
-  | { status: "gone" }
   | Wrong;
 
 export type Flow = PendingEmail & { lang: Lang; proven: boolean };
+
+export type Joined =
+  | { changed: Offer }
+  | { error: string }
+  | { invite: Invite; key: string; person: Person }
+  // The same yes again, just after the one that let them in.
+  | { key: string };
+
+// What lets someone in on a request: the code, or the invite their page showed,
+// by its mark, with their name.
+type Yes = readonly ["code" | "invite", string];
+const yesByCode = (code: unknown): Yes => ["code", typedCode(code) ?? ""];
 
 // An invite as its page shows it. `shown` comes back with the person's yes and
 // says which one that was for.
@@ -170,17 +186,50 @@ export class EmailSignIn {
     return asked;
   }
 
+  // The key a yes gives comes from it and from the server's own key, as when a
+  // server moves into a folder (src/server/folder-key.ts): the same yes twice
+  // gives the same one. Without the request's secret nobody can tell it, and
+  // that is kept nowhere here.
+  private keyFor(flow: unknown, [kind, said]: Yes): string {
+    const secret = typeof flow === "string" ? flow : "";
+    return `p_${this.secrets.mark("key", kind, secret, said)}`;
+  }
+
+  // The same yes again on a request that has just let someone in: a second click,
+  // whose first answer the browser gave up on. It gives the key the first one
+  // gave, and never another. That key ends with the person's access and with the
+  // device, so finding it is enough, while the address is still theirs. Anything
+  // else ends the request, or whoever held its secret could go on guessing the
+  // code. The caller holds the request and shares the administration lock.
+  private async again(
+    c: PoolClient,
+    row: CodeRow,
+    o: { flow: unknown; now: number; yes: Yes }
+  ): Promise<Again> {
+    const key = this.keyFor(o.flow, o.yes);
+    const { rowCount } = await c.query(
+      `SELECT 1 FROM person_keys k JOIN person_emails e ON e.person_id = k.person_id
+        WHERE k.hash = $1 AND e.email = $2`,
+      [hashSecret(key), row.email]
+    );
+    if (rowCount === 1 && isSecondClick(Number(row.proven_at), o.now)) {
+      return { key, status: "in" };
+    }
+    await deleteCode(c, row.id);
+    return { status: "gone" };
+  }
+
   // What this browser is waiting for, to show the right step again.
   async flow(flow: unknown, now = Date.now()): Promise<Flow | undefined> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
-      return (
-        row && {
-          ...pendingOf(row),
-          lang: langIn(row.lang),
-          proven: row.proven_at !== null,
-        }
-      );
+      return row && !isSpent(row)
+        ? {
+            ...pendingOf(row),
+            lang: langIn(row.lang),
+            proven: row.proven_at !== null,
+          }
+        : undefined;
     });
   }
 
@@ -193,10 +242,10 @@ export class EmailSignIn {
     }
   }
 
-  // The code, once. A right one from someone who may not come in now (suspended,
-  // removed or never here) reads as a wrong one. The person is held until their
-  // key is written: a suspension under way ends first and wins, and one that
-  // comes after takes the key with the others.
+  // The code, once, or a few times in a row. A right one from someone who may not
+  // come in now (suspended, removed or never here) reads as a wrong one. The
+  // person is held until their key is written: a suspension under way ends first
+  // and wins, and one that comes after takes the key with the others.
   async use(
     flow: unknown,
     code: unknown,
@@ -209,6 +258,9 @@ export class EmailSignIn {
       if (!row) {
         return { status: "gone" };
       }
+      if (isSpent(row)) {
+        return await this.again(c, row, { flow, now, yes: yesByCode(code) });
+      }
       if (row.proven_at !== null) {
         return { status: "join" };
       }
@@ -217,8 +269,8 @@ export class EmailSignIn {
       }
       const person = await personWith(c, row);
       if (person !== undefined) {
-        await deleteCode(c, row.id);
-        const key = newKey();
+        await spendCode(c, row.id, now);
+        const key = this.keyFor(flow, yesByCode(code));
         await keepKey(c, key, { label, now, personId: person });
         return { key, status: "in" };
       }
@@ -244,7 +296,7 @@ export class EmailSignIn {
   ): Promise<Offer | { info: InviteInfo; shown?: undefined }> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
-      if (!row || row.proven_at === null) {
+      if (!row || row.proven_at === null || isSpent(row)) {
         return { info: {} };
       }
       const invite = await openInviteFor(c, row.email, now);
@@ -266,6 +318,7 @@ export class EmailSignIn {
   // Someone new comes in by the address they proved, as an invite's link does,
   // and only by the invite they were shown. The newest one may be another by
   // now, with another role: then nothing is written, and they see that one first.
+  // The same yes twice in a row makes one person, and each answer lets them in.
   async join(
     flow: unknown,
     name: unknown,
@@ -276,17 +329,16 @@ export class EmailSignIn {
       shown: string | undefined;
     },
     now = Date.now()
-  ): Promise<
-    | { changed: Offer }
-    | { error: string }
-    | { invite: Invite; key: string; person: Person }
-  > {
-    const seen: { other?: Offer } = {};
+  ): Promise<Joined> {
+    const yes: Yes = ["invite", more.shown ?? ""];
+    const seen: { other?: Offer; spent?: boolean } = {};
     const joined = await this.people.accept(
       async (c) => {
         const row = await held(c, flow, now);
+        seen.spent = row && isSpent(row);
         if (
           !row ||
+          seen.spent === true ||
           row.proven_at === null ||
           (await emailTaken(c, row.email))
         ) {
@@ -300,24 +352,38 @@ export class EmailSignIn {
           seen.other = await this.offer(c, row, invite);
           return null;
         }
-        await deleteCode(c, row.id);
+        await spendCode(c, row.id, now);
         return { email: row.email, invite };
       },
       name,
       now,
-      more
+      { ...more, key: this.keyFor(flow, yes) }
     );
-    return seen.other === undefined ? joined : { changed: seen.other };
+    if (seen.other !== undefined) {
+      return { changed: seen.other };
+    }
+    if (seen.spent !== true) {
+      return joined;
+    }
+    const second = await transaction<Again>(this.pool, async (c) => {
+      await shareAdministration(c);
+      const row = await held(c, flow, now);
+      return row && isSpent(row)
+        ? await this.again(c, row, { flow, now, yes })
+        : { status: "gone" };
+    });
+    return second.status === "in" ? { key: second.key } : joined;
   }
 
   // What a browser that just came in keeps, so its next requests count apart from
-  // strangers'. It opens nothing.
+  // strangers'. It opens nothing. A second click has the same key, and gets the
+  // same here.
   async remember(
     key: string,
     before: unknown,
     now = Date.now()
   ): Promise<string> {
-    const secret = newSecret();
+    const secret = this.secrets.mark("known", key);
     await transaction(this.pool, async (c) => {
       await rememberBrowser(c, { before, key, now, secret });
     });
