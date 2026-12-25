@@ -22,6 +22,7 @@ import { changeFolderKey, folderSecret } from './folder-key'
 import type { FolderKeys } from './folder-key'
 import { heldKey } from './key-cookie'
 import { renewKey } from '../core/postgres/device-keys'
+import { endCalls } from '../core/postgres/call-store'
 import { deviceIdOf, PostgresDevices } from '../core/postgres/devices'
 import { activateOwner, claimRevocations, personHere, revocationsDir, serverDatabase, startPostgres } from './postgres-mode'
 import { holdInstanceLock } from './instance-lock'
@@ -30,6 +31,9 @@ import { PostgresChatPages } from './postgres-chat'
 import { PostgresWhatsApp } from './postgres-whatsapp'
 import { whatsappConfig } from './whatsapp-config'
 import { mailConfig } from './mail-config'
+import { voiceConfig } from './voice-config'
+import { startCalls } from './calls'
+import type { Calls } from './calls'
 import { startEmails } from './emails'
 import type { Emails } from './emails'
 import { COMPANY_CALLBACK, companySignIn, isCompanyPath } from './company-sign-in-http'
@@ -165,6 +169,14 @@ const mail = (() => {
     return refuseToStart(error)
   }
 })()
+// Where the media of calls goes (docs/server.md). None: nobody starts a call here.
+const voice = (() => {
+  try {
+    return voiceConfig(process.env)
+  } catch (error) {
+    return refuseToStart(error)
+  }
+})()
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 // Before the server reads anything in them. The commands below run beside a server that may be answering, whose
 // files are its own to open.
@@ -238,6 +250,8 @@ let postgresPeople: PostgresPeople | undefined
 let postgresChat: PostgresChatPages | undefined
 let connectors: PostgresConnectors | undefined
 let emails: Emails | undefined
+// Calls, on a server with somewhere for their media to go.
+let calls: Calls | undefined
 let signOut: SignOut | undefined
 // Only in a folder of an address: a key from before this server moved there is changed as its browser opens the page.
 let folderKeys: FolderKeys | undefined
@@ -416,7 +430,7 @@ const server = createServer((req, res) => {
 // Signing in by email or with the company's account answers there too, and so does the worker a browser wakes for a
 // notice (push-worker.ts).
 function forAnyone(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
-  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || atSignIn({ ip, req, res, url })
+  return serveBrand(brand, req, res, url) || servePushWorker(req, res, url.pathname) || (calls?.answer(req, res) ?? false) || atSignIn({ ip, req, res, url })
 }
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
@@ -985,6 +999,11 @@ try {
   serveWikiSources(postgresChat, pool, { extract: postgresChat.extractDocument, service })
   serveWikiChanges(postgresChat, pool)
   serveWikiReview(postgresChat, pool)
+  if (voice) {
+    calls = startCalls(postgresChat, pool, { config: voice, installationId: database.installation.id, who: signedInHere })
+  } else {
+    await endCalls(pool)
+  }
   const whatsapp = new PostgresWhatsApp(postgresChat, pool, links)
   await whatsapp.start()
 
@@ -997,7 +1016,7 @@ try {
     const timeout = setTimeout(() => process.exit(1), 20_000)
     timeout.unref()
     const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
+    void Promise.all([closed, postgresChat!.stop(), subscriptions.close(), emails?.stop(), calls?.stop()]).finally(async () => { await Promise.all([whatsapp.stop(), push.stop()]) })
       .then(() => pool.end())
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))
@@ -1008,8 +1027,14 @@ try {
   refuseToStart(error)
 }
 
-// WebSockets: none are served.
-server.on('upgrade', (_req: IncomingMessage, socket: Socket) => socket.destroy())
+// WebSockets: only a call's signalling (call-door.ts).
+server.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+  if (calls) {
+    calls.upgrade(req, socket, head)
+  } else {
+    socket.destroy()
+  }
+})
 
 server.listen(port, host, () => {
   console.log(`Tucano server: ${publicUrl}`)
