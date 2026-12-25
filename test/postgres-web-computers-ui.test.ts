@@ -239,6 +239,17 @@ describe.skipIf(!ready)("the agents' computer, in the browser", () => {
         )
         .toBeTruthy();
       await shoot(page, "made", sheet);
+      // A file beside a picture isn't as tall as it, and one with a long name is
+      // whole on a phone.
+      const { height = 0 } = (await sheet.boundingBox()) ?? {};
+      expect(height).toBeGreaterThan(0);
+      expect(height).toBeLessThan(90);
+      await page.setViewportSize({ height: 860, width: 390 });
+      const sent = await page
+        .locator(".artifact-card", { hasText: "vendas de março" })
+        .boundingBox();
+      expect(sent?.x).toBeGreaterThanOrEqual(0);
+      await page.setViewportSize({ height: 860, width: 1280 });
       await page.getByRole("button", { name: "Pessoas e papéis" }).click();
 
       await row.getByRole("button", { name: "Remover" }).click();
