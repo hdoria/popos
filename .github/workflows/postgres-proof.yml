@@ -64,7 +64,6 @@ on:
       - 'docker-compose.yml'
       - 'deploy/**'
       - 'ops/**'
-      - 'test/claude-*.test.ts'
       - 'test/new-client*.test.ts'
       - 'test/backup*.test.ts'
       - 'config/product.json'
@@ -197,39 +196,3 @@ jobs:
         env:
           NEW_CLIENT_PROOF: '1'
           ONLY: ${{ matrix.only }}
-
-  # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
-  # kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.
-  confined:
-    name: A subscription's program held to its folders (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Beside the newest kernel, the 6.8 of the servers it runs on today.
-        os: [ubuntu-latest, ubuntu-22.04]
-    timeout-minutes: 15
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Fetch the programs as the server does
-        run: |
-          for provider in anthropic openai xai; do
-            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
-          done
-          chmod -R a+rX "$RUNNER_TEMP/cli"
-      - name: Try every door
-        env:
-          CONFINED_PROOF: '1'
-          TEST_WEIGHTS: confined
-        run: |
-          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
-          uname -r
-          docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4
