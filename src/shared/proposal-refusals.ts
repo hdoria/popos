@@ -125,14 +125,17 @@ export function proposalRefusal(
   return refusal;
 }
 
-// Of two rounds of the same answer: all that either called for, and the last reason.
+// Of two rounds of the same answer: all that either called for, and the last reason. A memory goes without saying, and
+// so does why it wasn't kept.
 export function bothRefusals(
   before: ProposalRefusal | undefined,
   now: ProposalRefusal | undefined
 ): ProposalRefusal | undefined {
-  return before && now
-    ? { called: [...new Set([...before.called, ...now.called])], why: now.why }
-    : (now ?? before);
+  if (!before || !now) {
+    return now ?? before;
+  }
+  const { why } = onlyMemory(now) ? before : now;
+  return { called: [...new Set([...before.called, ...now.called])], why };
 }
 
 // What is still missed of it once the answer makes its file.
@@ -186,7 +189,12 @@ export function proposalRefusalNote(
   // The answer looked something up or makes a file: something was done, whatever else wasn't.
   some = false
 ): string {
-  const { called, why } = refusal;
+  const told = refusal.called.filter((name) => name !== "remember");
+  // Asking on its own for a tool there is none of brings nothing either.
+  const why =
+    refusal.why === "together" && !told.some(exists)
+      ? "unavailable"
+      : refusal.why;
   if (onlyMemory(refusal)) {
     return L("shared.toolApprovals.noMemory");
   }
@@ -200,12 +208,9 @@ export function proposalRefusalNote(
     ? "shared.toolApprovals.partNotDone"
     : "shared.toolApprovals.nothingDone";
   // By its own words only: the model may call for a name that every object has.
-  const missed = called
-    .filter((name) => name !== "remember")
-    .map(
-      (name) =>
-        (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
-    );
+  const missed = told.map(
+    (name) => (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
+  );
   const said = missed.includes(rest) ? [rest] : missed;
   // A page it would create and one it would change are told of once.
   return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");

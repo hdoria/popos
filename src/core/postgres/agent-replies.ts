@@ -1476,7 +1476,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
