@@ -7,12 +7,6 @@ public struct ReplyAccess: Equatable, Sendable {
     public init(available: Bool, paused: Bool) { self.available = available; self.paused = paused }
 }
 
-/// What the server says of its agents (src/shared/agents.ts AgentAccess).
-struct AgentAccess: Decodable {
-    let service: String
-    var available: Bool { service == "available" }
-}
-
 /// A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking
 /// again goes by its id, not the message's.
 public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
