@@ -85,7 +85,13 @@ Some company networks let nothing out but TLS through port 443. For them, LiveKi
 npm run calls-host -- acme --turn-domain turn.example.com
 ```
 
-It checks the name before it starts anything, because Let's Encrypt stops answering a host that fails too often. Then it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port. If any of that fails, the calls that don't need port 443 work all the same, and PopOS gets its `popos.env`.
+Before it touches anything, it checks that no other program on the host answers on port 443, and that the name leads to this host, because Let's Encrypt stops answering a host that fails too often. It looks the name up again only when the name or the public address changes. Then it starts the calls, gives PopOS its `popos.env`, and only after that opens port 443: it waits for the certificate, asks LiveKit for a relay as a browser would, and checks that the host reaches its own public address from inside, which is how a relay gets to the media port.
+
+If port 443 fails there, the calls work for whoever connects by the other ports. But LiveKit goes on offering it, and keeps a browser that once failed by the other ports on it for at least 5 minutes, even if those would work by then. Until it is fixed, close it, which also ends the calls in progress:
+
+```bash
+npm run calls-host -- acme --turn-domain none
+```
 
 If the host doesn't reach its own public address, give it that address too, and make it last through a reboot in the system's network settings. If the host's own firewall refuses what comes from Docker's networks, let `7881/tcp` and `7882/udp` in from them.
 
@@ -98,6 +104,8 @@ What keeps this from being a way around PopOS:
 - **Who may use it.** LiveKit gives a credential to whoever it let in, and it opens a relay for 5 minutes. One that is open goes on for as long as the browser keeps it, which is what a long call needs, but it only leads to LiveKit, where whoever was taken out has nothing left.
 - **Where it leads.** To the media port of this host's public address and nowhere else: no private address, no other public one, no other port of the host.
 - **What listens.** Traefik takes the TLS off and passes that one name to LiveKit. It renews the certificate without ending calls, runs with no rights, and has no dashboard. Port 80 stays closed.
+- **What that could reach.** Traefik shares a network with LiveKit alone, so the voice service's 7890 is out of its reach. LiveKit's 7880 isn't, because LiveKit listens on it in every network it is on. Whoever took Traefik over could talk to 7880, and would still need a credential there.
+- **How much it takes.** Anybody can connect before showing a credential. One address holds up to 300 connections, enough for some 150 people in calls behind one office's address, and a connection that says nothing ends in 10 seconds. That doesn't stop an attack from many addresses: each connection takes about 100 KB of the 1 GB Traefik has. When that is over, Traefik starts again, which drops whoever came in through 443 and nobody else.
 
 This was proved between browsers that could use nothing else, on one Linux machine. A real network that blocks everything else wasn't tried yet.
 
@@ -140,8 +148,8 @@ A private network isn't PopOS alone. If the tailnet's rules let every device rea
 | `<root>/acme/settings.env` | Addresses, ports, memory limits, the voice service's image and the last one that worked. No secrets |
 | `<root>/acme/popos.env` | What PopOS needs. Written again by each run that works, and gone while the last one didn't |
 | Containers `popos-calls_acme-livekit-1` and `popos-calls_acme-voice-1` | From [`deploy/calls.yaml`](../deploy/calls.yaml). They run as a user that the host doesn't have, with no capabilities and a read-only disk |
-| Network `popos-calls_acme_calls` | Only those two, and the next |
-| With `--turn-domain`, container `popos-calls_acme-turn-1` and volume `popos-calls_acme_certificates` | From [`deploy/calls-turn.yaml`](../deploy/calls-turn.yaml). The volume keeps the certificate and its key. `popos-calls_acme-turn-files-1` prepares it and ends |
+| Network `popos-calls_acme_calls` | Only those two |
+| With `--turn-domain`, container `popos-calls_acme-turn-1`, network `popos-calls_acme_turn`, which it shares with LiveKit alone, and volume `popos-calls_acme_certificates` | From [`deploy/calls-turn.yaml`](../deploy/calls-turn.yaml). The volume keeps the certificate and its key. `popos-calls_acme-turn-files-1` prepares it and ends |
 
 The folder has mode `0700` and its files `0600`.
 
@@ -159,7 +167,7 @@ LiveKit's log has the ids of people and calls and the network addresses of who j
 
 - **Another address, port or limit.** Run the command with the new address, or edit `settings.env` and run it with only the slug. If the private address or a private port changed, give PopOS the new `popos.env`.
 - **Another version of the voice service.** Run it with `--voice-image`. Calls go on: only the voice service restarts, and for those seconds nobody new comes in. If the new one doesn't work, [go back](#go-back-to-the-voice-service-that-worked).
-- **Another LiveKit.** Its version is in `deploy/calls.yaml`, so it changes with the checkout. LiveKit restarts and PopOS ends the calls in progress. Do it when nobody is in one.
+- **Another LiveKit.** Its version and its settings are in `deploy/calls.yaml`, so they change with the checkout. LiveKit restarts and PopOS ends the calls in progress. Do it when nobody is in one. The first run with the version that brought `--turn-domain` does this too, even for whoever doesn't use port 443.
 - **New secrets.** Remove the containers and `secrets.env`, run the command and give PopOS the new `popos.env`. Calls in progress end.
 
 ### Go back to the voice service that worked
@@ -178,7 +186,7 @@ To remove everything, take the three lines out of the installation's `server.env
 
 ```bash
 docker rm --force popos-calls_acme-livekit-1 popos-calls_acme-voice-1 popos-calls_acme-turn-1 popos-calls_acme-turn-files-1
-docker network rm popos-calls_acme_calls
+docker network rm --force popos-calls_acme_calls popos-calls_acme_turn
 docker volume rm --force popos-calls_acme_certificates
 rm -r ~/.config/popos/calls/acme
 ```

@@ -13,6 +13,15 @@ x-turn: &turn
       max-file: "3"
 
 services:
+  livekit:
+    networks:
+      calls: {}
+      # Docker gives the two in any order, and LiveKit's media answers only on the first it takes. By this name, it
+      # leaves this one out.
+      turn:
+        driver_opts:
+          com.docker.network.endpoint.ifname: turn0
+
   # Docker makes the volume root's. This gives it to the user below, and ends.
   turn-files:
     <<: *turn
@@ -29,7 +38,8 @@ services:
     init: true
     restart: unless-stopped
     user: "57880:57880"
-    networks: [calls]
+    # With LiveKit alone, so the voice service is out of its reach.
+    networks: [turn]
     depends_on:
       livekit:
         condition: service_healthy
@@ -39,6 +49,8 @@ services:
       [sh, -c, 'printf %s "$$ROUTES" > /tmp/routes.yaml && exec traefik']
     environment:
       TRAEFIK_ENTRYPOINTS_TURN_ADDRESS: ":443"
+      # For whoever connects and says nothing, whom the limit below doesn't count yet.
+      TRAEFIK_ENTRYPOINTS_TURN_TRANSPORT_RESPONDINGTIMEOUTS_READTIMEOUT: 10s
       TRAEFIK_PROVIDERS_FILE_FILENAME: /tmp/routes.yaml
       TRAEFIK_PROVIDERS_FILE_WATCH: "false"
       # It answers the authority on 443 itself, so port 80 stays closed.
@@ -54,9 +66,16 @@ services:
             turn:
               entryPoints: [turn]
               rule: HostSNI(`${POPOS_CALLS_TURN_DOMAIN:?Run ops/calls-host.ts}`)
+              middlewares: [perAddress]
               service: livekit
               tls:
                 certResolver: public
+          # A connection takes about 100 KB before it shows a credential. A person in a call holds two, and a whole
+          # office comes from one address.
+          middlewares:
+            perAddress:
+              inFlightConn:
+                amount: 300
           serversTransports:
             livekit:
               proxyProtocol:
@@ -78,8 +97,11 @@ services:
     tmpfs:
       - /tmp:size=1m,mode=1777
     cpus: 1
-    mem_limit: 256m
+    mem_limit: 1g
     pids_limit: 128
+
+networks:
+  turn: {}
 
 volumes:
   # Losing it asks for another certificate, and the authority gives few a week.

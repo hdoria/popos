@@ -44,6 +44,7 @@ import {
   checkTurnDomain,
   everyoneBut,
   lookUp,
+  portTaken,
   tryTurn,
 } from "./turn";
 import type { Names, TurnReach } from "./turn";
@@ -447,6 +448,7 @@ export interface Deps {
   names?: (name: string) => Promise<Names>;
   say: (line: string) => void;
   startMs?: number;
+  taken?: (addresses: string[]) => Promise<boolean>;
   tryOut?: (reach: Reach) => Promise<void>;
   tryTurn?: (reach: TurnReach) => Promise<void>;
 }
@@ -469,27 +471,61 @@ const within = async (ms: number, attempt: () => Promise<void>) => {
   }
 };
 
-// The certificate, and then the way back: a relay reaches LiveKit by this host's
+const again = (slug: string, { dir }: Files, more: string): string => {
+  const root = path.dirname(dir);
+  const where =
+    root === defaultRoot() ? "" : ` --root '${root.replaceAll("'", "'\\''")}'`;
+  return `npm run calls-host -- ${slug} ${more}${where}`;
+};
+
+const compose = (
+  { files, turnDomain }: Plan,
+  ...services: string[]
+): string[] => [
+  "compose",
+  "--progress",
+  "quiet",
+  "--env-file",
+  files.settings,
+  "--env-file",
+  files.secrets,
+  "--file",
+  path.join(REPO, "deploy", "calls.yaml"),
+  ...(turnDomain === ""
+    ? []
+    : ["--file", path.join(REPO, "deploy", "calls-turn.yaml")]),
+  ...UP,
+  // What listened on 443, once the name is taken away.
+  "--remove-orphans",
+  ...services,
+];
+
+// Started after the rest, so nothing about port 443 keeps the calls from working.
+// Then the certificate, and then the way back: a relay reaches LiveKit by this host's
 // public address, and not every cloud lets a machine reach its own.
 async function turnAnswered(
   slug: string,
-  { ports, publicIp, turnDomain }: Plan,
+  plan: Plan,
   {
     certificateMs = CERTIFICATE_MS,
     docker: run,
     tryTurn: attempt = tryTurn,
   }: Deps
 ): Promise<void> {
+  const { files, ports, publicIp, turnDomain } = plan;
   const name = `${projectOf(slug)}-turn-1`;
+  // LiveKit remembers for 5 minutes or more who it sent there.
+  const untilThen = `\nUntil it does, LiveKit goes on sending there whoever failed to connect by the other ports. To stop that, which ends the calls in progress: ${again(slug, files, "--turn-domain none")}`;
   try {
+    await run(compose(plan, "turn"));
     await within(certificateMs, async () => {
       await attempt({ domain: turnDomain });
     });
   } catch (error) {
     // Started again, it asks for the certificate again. Left running, it may not.
-    await run(["stop", name]);
+    await Promise.allSettled([run(["stop", name])]);
     throw new Error(
-      `The calls work, but not through port 443: ${message(error)}. Is 443/tcp open to the internet? See why with: docker logs --tail 50 ${name}`,
+      `The calls work, but not through port 443: ${message(error)}. Is 443/tcp open to the internet? See why with: docker logs --tail 50 ${name}${untilThen}`,
       { cause: error }
     );
   }
@@ -506,7 +542,7 @@ async function turnAnswered(
     ]);
   } catch (error) {
     throw new Error(
-      `The calls work, but not through port 443: from inside, this host doesn't reach its own public address ${publicIp}. See "Networks that only let 443 out" in docs/calls-host.md`,
+      `The calls work, but not through port 443: from inside, this host doesn't reach its own public address ${publicIp}. See "Networks that only let 443 out" in docs/calls-host.md${untilThen}`,
       { cause: error }
     );
   }
@@ -588,12 +624,36 @@ async function checkMade(
   }
 }
 
+// Before anything is touched: LiveKit starts again with the name, which ends the
+// calls in progress.
+async function checkFree(
+  slug: string,
+  addresses: string[],
+  { docker: run, taken = portTaken }: Deps
+): Promise<void> {
+  const own = await run([
+    "ps",
+    "--filter",
+    `label=com.docker.compose.project=${projectOf(slug)}`,
+    "--filter",
+    "publish=443",
+    "--format",
+    "{{.Names}}",
+  ]);
+  if (own === "" && (await taken(addresses))) {
+    throw new Error(
+      "Another program on this host answers on port 443, which --turn-domain needs for itself. Stop it, or run this with --turn-domain none"
+    );
+  }
+}
+
 // Everything is read and checked before anything is written.
 async function planOf(
   options: Options,
   files: Files,
-  { addresses = addressesHere, docker: run, names = lookUp }: Deps
+  deps: Deps
 ): Promise<Plan> {
+  const { addresses = addressesHere, docker: run, names = lookUp } = deps;
   const settings = readNamed(files.settings, SETTINGS);
   const privateIp = options.privateIp ?? settings.POPOS_CALLS_PRIVATE_IP;
   const publicIp = options.publicIp ?? settings.POPOS_CALLS_PUBLIC_IP;
@@ -622,7 +682,15 @@ async function planOf(
         `--turn-domain needs a --public-ip that the internet reaches, and ${publicIp} is of a private network. Without it: --turn-domain none`
       );
     }
-    checkNames(turnDomain, publicIp, await names(turnDomain));
+    // Only what changed, so a DNS that is down doesn't keep the calls from
+    // being mended.
+    if (
+      turnDomain !== settings.POPOS_CALLS_TURN_DOMAIN ||
+      publicIp !== settings.POPOS_CALLS_PUBLIC_IP
+    ) {
+      checkNames(turnDomain, publicIp, await names(turnDomain));
+    }
+    await checkFree(options.slug, addresses(), deps);
   }
   const image = await voiceImage(run, ref, options.dryRun);
   // After what takes long: whoever else starts these is seen as late as it can be.
@@ -671,42 +739,20 @@ const sayPlan = (
 };
 
 // Up and working, or why not, with the way back when another image worked.
-async function start(
-  slug: string,
-  { files, ports, privateIp, turnDomain, worked }: Plan,
-  deps: Deps
-): Promise<Reach> {
+async function start(slug: string, plan: Plan, deps: Deps): Promise<Reach> {
+  const { files, ports, privateIp, worked } = plan;
   const { startMs = START_MS, tryOut: attempt = tryOut } = deps;
   const reach: Reach = {
     livekit: `http://${privateIp}:${ports.POPOS_CALLS_SIGNAL_PORT}`,
     token: voiceTokenIn(files.secrets),
     voice: `http://${privateIp}:${ports.POPOS_CALLS_VOICE_PORT}`,
   };
-  const root = path.dirname(files.dir);
-  const where =
-    root === defaultRoot() ? "" : ` --root '${root.replaceAll("'", "'\\''")}'`;
   const goBack =
     worked === undefined
       ? ""
-      : `\nTo go back to the voice service that worked: npm run calls-host -- ${slug} --voice-image ${worked}${where}`;
+      : `\nTo go back to the voice service that worked: ${again(slug, files, `--voice-image ${worked}`)}`;
   try {
-    await deps.docker([
-      "compose",
-      "--progress",
-      "quiet",
-      "--env-file",
-      files.settings,
-      "--env-file",
-      files.secrets,
-      "--file",
-      path.join(REPO, "deploy", "calls.yaml"),
-      ...(turnDomain === ""
-        ? []
-        : ["--file", path.join(REPO, "deploy", "calls-turn.yaml")]),
-      ...UP,
-      // What listened on 443, once the name is taken away.
-      "--remove-orphans",
-    ]);
+    await deps.docker(compose(plan, "livekit", "voice"));
   } catch (error) {
     throw new Error(`${message(error)}${goBack}`, { cause: error });
   }

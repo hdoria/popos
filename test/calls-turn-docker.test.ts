@@ -5,6 +5,7 @@
 // takes port 443. Runs with CALLS_HOST_PROOF=1, and takes away what it made.
 import { randomBytes } from "node:crypto";
 import { createSocket } from "node:dgram";
+import { once } from "node:events";
 import {
   mkdirSync,
   mkdtempSync,
@@ -14,8 +15,11 @@ import {
 } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { connect as connectPlain } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
+import { connect } from "node:tls";
+import type { TLSSocket } from "node:tls";
 
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
@@ -289,7 +293,7 @@ describe.skipIf(
             // It finds the name by the public address, from outside this host's programs.
             extra_hosts: [`${DOMAIN}:${PUBLIC}`],
             image: PEBBLE,
-            networks: ["calls"],
+            networks: ["turn"],
             volumes: [`${path.join(base, "pebble.json")}:/pebble.json:ro`],
           },
           turn: {
@@ -327,7 +331,10 @@ describe.skipIf(
         container(slug, service)
       )
     );
-    await quiet("network", "rm", "--force", `${projectOf(slug)}_calls`);
+    for (const network of ["calls", "turn"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await quiet("network", "rm", "--force", `${projectOf(slug)}_${network}`);
+    }
     await quiet("volume", "rm", "--force", `${projectOf(slug)}_certificates`);
     if (mine) {
       await address("del");
@@ -376,6 +383,138 @@ describe.skipIf(
     expect(rights).toBe("57880:57880 true [ALL] [] [no-new-privileges:true]");
   }, 400_000);
 
+  it("shows the internet one name and nothing of its own", async () => {
+    const mounts = await docker(
+      "inspect",
+      "--format",
+      "{{range .Mounts}}{{println .Type .Name .Destination}}{{end}}",
+      container(slug, "turn")
+    );
+    // And the test's own authority.
+    expect(mounts.split("\n").toSorted()).toStrictEqual([
+      "bind  /minica.pem",
+      `volume ${projectOf(slug)}_certificates /certificates`,
+    ]);
+    // Its API and its dashboard, had it any.
+    const listening = await docker(
+      "exec",
+      container(slug, "turn"),
+      "sh",
+      "-c",
+      "cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == \"0A\" {print $2}' | grep -v 0B00007F"
+    );
+    expect(
+      listening.split("\n").map((line) => line.split(":").at(-1))
+    ).toStrictEqual(["01BB"]);
+
+    // Another name gets no certificate, whether or not it asks for one.
+    const ca = await theRoot();
+    for (const servername of ["other.proof.example", ""]) {
+      const socket = connect({
+        host: PRIVATE,
+        port: 443,
+        rejectUnauthorized: false,
+        servername,
+      });
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await expect(
+        once(socket, "secureConnect", { signal: AbortSignal.timeout(5000) })
+      ).rejects.toThrow(/alert|disconnected|reset|closed/iu);
+      socket.destroy();
+    }
+
+    // Nor does it believe who a connection says it is from.
+    const plain = connectPlain({ host: PRIVATE, port: 443 });
+    await once(plain, "connect");
+    plain.write("PROXY TCP4 198.51.100.1 203.0.113.7 40000 443\r\n");
+    const claimed = connect({ ca, servername: DOMAIN, socket: plain });
+    await expect(
+      once(claimed, "secureConnect", { signal: AbortSignal.timeout(5000) })
+    ).rejects.toThrow(/alert|disconnected|reset|closed|aborted|wrong/iu);
+    claimed.destroy();
+  }, 60_000);
+
+  it("reaches LiveKit and not the voice service", async () => {
+    const reaches = async (service: string, port: string): Promise<string> =>
+      await docker(
+        "exec",
+        container(slug, "turn"),
+        "sh",
+        "-c",
+        `nc -z -w 3 ${service} ${port} && echo reached || echo not reached`
+      );
+    // By its name, LiveKit keeps this network out of its media (deploy/calls.yaml).
+    await docker(
+      "exec",
+      container(slug, "livekit"),
+      "test",
+      "-e",
+      "/sys/class/net/turn0"
+    );
+    const voice = await docker(
+      "inspect",
+      "--format",
+      "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+      container(slug, "voice")
+    );
+    expect(voice).toMatch(/^[\d.]+$/u);
+    await expect(reaches("livekit", "5349")).resolves.toBe("reached");
+    await expect(reaches("voice", "7890")).resolves.toBe("not reached");
+    await expect(reaches(voice, "7890")).resolves.toBe("not reached");
+  }, 60_000);
+
+  it("holds few connections of one address, and none that says nothing", async () => {
+    const ca = await theRoot();
+    const lines: TLSSocket[] = Array.from({ length: 340 }, () =>
+      connect({ ca, host: PRIVATE, port: 443, servername: DOMAIN })
+    );
+    const silent = connectPlain({ host: PRIVATE, port: 443 });
+    const since = Date.now();
+    let left = 0;
+    silent.on("close", () => {
+      left = Date.now() - since;
+    });
+    // Whoever connects and says nothing gets no answer, only the end.
+    silent.on("error", () => {
+      silent.destroy();
+    });
+    silent.resume();
+    // Whoever is refused gets an error, an end or both.
+    const how = lines.map(async (line) => {
+      line.on("error", () => {
+        line.destroy();
+      });
+      return await Promise.race([
+        once(line, "secureConnect").then(() => "open"),
+        once(line, "close").then(() => "ended"),
+      ]).catch(() => "ended");
+    });
+    try {
+      const all = await Promise.all(how);
+      expect(all.filter((one) => one === "open")).toHaveLength(300);
+      await waitFor("the end of the silent one", () => left > 0, 20_000);
+      expect(left).toBeLessThan(15_000);
+    } finally {
+      for (const line of lines) {
+        line.destroy();
+      }
+      silent.destroy();
+    }
+    // They count no more once they are gone.
+    await waitFor(
+      "room for another",
+      async () => {
+        try {
+          await tryTurn({ ca, domain: DOMAIN });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      10_000
+    );
+  }, 90_000);
+
   it("carries sound between two browsers that may use nothing else", async () => {
     const tabs = await meet("sound");
     await Promise.all(
@@ -423,7 +562,7 @@ describe.skipIf(
       const inside = await docker(
         "inspect",
         "--format",
-        "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.Gateway}}{{end}}",
+        "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.Gateway}} {{end}}",
         container(slug, "livekit")
       );
       for (const ip of [

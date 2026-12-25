@@ -38,6 +38,9 @@ services:
           udp_port: ${POPOS_CALLS_UDP_PORT:-7882}
           use_external_ip: false
           node_ip: ${POPOS_CALLS_PUBLIC_IP:?Run ops/calls-host.ts}
+          interfaces:
+            # What leads to deploy/calls-turn.yaml alone.
+            excludes: [turn0]
         room:
           auto_create: false
         token_revocation:
@@ -97,5 +100,5 @@ services:
     pids_limit: 128
 
 networks:
-  # Of this company's two services only.
+  # Of this company's two services only. LiveKit has another one with what listens on 443 (deploy/calls-turn.yaml).
   calls: {}

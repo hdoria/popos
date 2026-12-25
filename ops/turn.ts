@@ -1,8 +1,9 @@
 // The way in through port 443, for networks that let nothing else out: what its
 // name and its relay may be, and whether it answers (deploy/calls-turn.yaml).
 import { randomBytes } from "node:crypto";
-import { resolve4, resolve6 } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import { once } from "node:events";
+import { connect as connectPlain, isIPv4 } from "node:net";
 import { connect } from "node:tls";
 
 export interface Names {
@@ -19,10 +20,13 @@ const none = (error: unknown): string[] => {
   throw new Error(`DNS didn't answer (${code || "unknown"})`, { cause: error });
 };
 
-export const lookUp = async (name: string): Promise<Names> => {
+export const lookUp = async (
+  name: string,
+  resolver = new Resolver({ timeout: 3000, tries: 2 })
+): Promise<Names> => {
   const [v4, v6] = await Promise.all([
-    resolve4(name).catch(none),
-    resolve6(name).catch(none),
+    resolver.resolve4(name).catch(none),
+    resolver.resolve6(name).catch(none),
   ]);
   return { v4, v6 };
 };
@@ -51,6 +55,30 @@ export function checkNames(name: string, publicIp: string, found: Names): void {
       `${name} must lead to ${publicIp} alone, and leads to ${all.length === 0 ? "nothing" : all.join(" and ")}. It needs one DNS record, "A ${name} ${publicIp}", with no proxy in front of it and no AAAA`
     );
   }
+}
+
+// Whether some program already listens there, on any of this host's addresses.
+// Asked by connecting, since only root may try to listen on 443 itself.
+export async function portTaken(
+  addresses: readonly string[],
+  port = 443
+): Promise<boolean> {
+  const answers = await Promise.all(
+    addresses
+      .filter((address) => isIPv4(address))
+      .map(async (host) => {
+        const socket = connectPlain({ host, port });
+        try {
+          await once(socket, "connect", { signal: AbortSignal.timeout(1000) });
+          return true;
+        } catch {
+          return false;
+        } finally {
+          socket.destroy();
+        }
+      })
+  );
+  return answers.includes(true);
 }
 
 // Every IPv4 address but one, in blocks: the other half of each half that has it.
@@ -107,10 +135,11 @@ export async function tryTurn({
     ...(ca === undefined ? {} : { ca }),
   });
   const signal = AbortSignal.timeout(5000);
+  const question = asked();
   let heard: unknown[];
   try {
     await once(socket, "secureConnect", { signal });
-    socket.write(asked());
+    socket.write(question);
     heard = await once(socket, "data", { signal });
   } finally {
     socket.destroy();
@@ -119,7 +148,9 @@ export async function tryTurn({
   if (
     !(answer instanceof Buffer) ||
     answer.length < 20 ||
-    answer.readUInt16BE(0) !== REFUSED
+    answer.readUInt16BE(0) !== REFUSED ||
+    // The answer to this question, by its cookie and its id.
+    !answer.subarray(4, 20).equals(question.subarray(4, 20))
   ) {
     throw new Error("It didn't refuse a relay to whoever has no credential");
   }
