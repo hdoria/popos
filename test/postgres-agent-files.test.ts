@@ -445,7 +445,7 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
         return { cut: false, ok: true, text: 'Read' }
       }
     }
-    const s = await server(alpha, { service, limits: { running: 2 } })
+    const s = await server(alpha, { service, limits: { running: 2, timeoutMs: 30_000 } })
     const ana = await newcomer(s)
     const agent = await s.agents.create(FIXTURE.owner, { name: 'Both', handle: 'both' })
     const dm = await s.agents.openDm(ana, agent.id)
@@ -466,8 +466,9 @@ describe.skipIf(!PROOF)('pictures and PDFs sent to an agent on PostgreSQL', () =
     await s.settle()
     await expect(replyOf(second)).resolves.toStrictEqual({ status: 'done', reason: null, shares_files: false })
     expect(sent).toHaveLength(2)
+    expect(sent[0]).toContain('"files"')
     expect(sent[1]).toContain("can't open: 1 PDF")
-    expect(sent[1]).not.toContain(b64(PDF))
+    expect(sent[1]).not.toContain('"files"')
   }, 60_000)
 
   it('defaults to no sharing and can run migrations again', async () => {

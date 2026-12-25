@@ -49,7 +49,7 @@ Uma resposta em andamento segue estas regras:
 - **Edição que tira a citação do agente, antes de ele começar:** ele não é mais chamado. Vale também quando outro agente entra no lugar dele, e o que entrou não é chamado.
 - **Edição que deixa só os arquivos, antes de ele começar:** ele não é mais chamado, porque arquivo sem texto não chama ninguém.
 - **Remoção do pedido:** a resposta é cancelada, e a chamada ao serviço de IA, interrompida.
-- **Remoção de outra mensagem que ele leu:** ela fica fora das próximas rodadas da mesma resposta, e o resumo privado que saiu com ela também. Se a chamada ainda esperava a vez na assinatura, é montada de novo sem ela. O que já saiu para o serviço de IA não volta.
+- **Remoção de outra mensagem que ele leu:** ela fica fora das próximas rodadas da mesma resposta, com o aviso dos arquivos que tinha, e o resumo privado que saiu com ela também. Se a chamada ainda esperava a vez na assinatura, é montada de novo sem ela. O que já saiu para o serviço de IA não volta.
 - **Edição ou remoção numa conversa lateral que ele pesquisou:** a resposta para sem ser publicada, porque o que ele achou mudou.
 
 ## Resumos

@@ -155,6 +155,9 @@ interface Reading {
   // What each message said when it first read them. Once some of it went out, one edited meanwhile changes nothing
   // here; the words of one deleted meanwhile are left out from then on (docs/postgres-message-edits.md).
   words?: Map<string, string>
+  // The files each came with then, and whether the agent had got them: what it was told of them stays the same too, even
+  // if the message is deleted, or the answer that got them ends meanwhile.
+  files?: Map<string, { files: AttachmentKind[]; got: boolean }>
   // The private summary it first read. One that went with a message of the conversation is left out like its words.
   summary?: string
   // How much of the above the last round left out. More went while a call waited for its turn, or it is the first one
@@ -1218,7 +1221,7 @@ export class AgentReplies implements ChatAgents {
     const joined = conv.people?.find((p) => p.id === a.person.id)?.since ?? 0
     const floor = channel ? await historyLimit(c) : 0
     // Only the server can write a receipt with a space in its id. A typed @mention stays in the input.
-    const { rows } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
+    const { rows: found } = await c.query<{ id: string; author_kind: string; author_id: string | null; text: string; deleted: boolean; named: boolean; files: AttachmentKind[]; got: boolean; task: boolean }>(
       `SELECT id, author_kind, author_id, text, deleted_at IS NOT NULL AS deleted,
               (edited_at IS NOT NULL AND sent_with_handles IS TRUE) AS named,
               ARRAY(SELECT f.kind FROM message_attachments f WHERE f.message_id = messages.id ORDER BY f.ordinal) AS files,
@@ -1237,15 +1240,17 @@ export class AgentReplies implements ChatAgents {
     )
     if (!state.words) {
       // Just before it began, an edit left it only its files, which alone call no one, or took out the @ that called.
-      const asked = rows.find((r) => r.id === row.request_id)
+      const asked = found.find((r) => r.id === row.request_id)
       const uncalled = channel && row.parent_reply_id === null && asked?.named === true && agentsMentioned(mentionedHandles(asked.text), [a.agent]).length === 0
       if (asked?.text === '' || uncalled) {
         return undefined
       }
-      state.words = new Map(rows.map((r) => [r.id, r.text]))
+      state.words = new Map(found.map((r) => [r.id, r.text]))
+      state.files = new Map(found.map(({ id, files, got }) => [id, { files, got }]))
       state.summary = conv.summary
     }
-    const { words } = state
+    const { words, files: told } = state
+    const rows = found.map((r) => ({ ...r, ...told?.get(r.id) }))
     const withdrawn = new Set<ReplyTurn>()
     let edited = false
     const ids = [...new Set(rows.map((r) => r.author_id).filter((id): id is string => !!id))]
