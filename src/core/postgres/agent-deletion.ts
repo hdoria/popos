@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg'
 import { drizzleOn } from './drizzle'
 import { tellFreed } from './browser-holds'
 import { agentMemories, agents, browserSessions, computerAccess, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
+import { forgetWordsOf } from './proposal-words'
 import { WhatsAppStore } from './whatsapp-store'
 
 export async function retireAgent(c: PoolClient, id: string, now: number) {
@@ -27,6 +28,8 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
   await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
+  // The words of what it proposed and nobody took.
+  await forgetWordsOf(c, [id])
   // What it kept of conversations, and what it proposed to keep.
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.tool, 'remember')))

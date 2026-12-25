@@ -2,7 +2,7 @@
 // Word (mammoth), spreadsheets (exceljs, each sheet a table), CSV, plain text and Markdown;
 // a web page through Readability, so only its main content comes along. All in the core,
 // nothing leaves the computer except the fetch of the link itself.
-import type { CellValue } from 'exceljs'
+import type { Cell, CellValue } from 'exceljs'
 import { extname } from 'node:path'
 import { L, locale } from '../shared/lang'
 import { MAX_WIKI_FILE } from '../shared/rpc-shapes'
@@ -21,7 +21,10 @@ const clip = (s: string): string => {
 
 // A grid as a Markdown table; a long one keeps its first rows.
 function table(rows: string[][], max = 400): string {
-  const width = Math.max(0, ...rows.map((r) => r.length))
+  let width = 0
+  for (const r of rows) {
+    width = Math.max(width, r.length)
+  }
   if (!width) return ''
   const cell = (v: string): string => v.replace(/\|/g, '\\|').replace(/\n/g, ' ').trim()
   const pad = (r: string[]): string[] => Array.from({ length: width }, (_, k) => cell(r[k] ?? ''))
@@ -77,15 +80,63 @@ export function checkZip(data: Buffer): void {
   }
 }
 
+const DAY_MS = 86_400_000
+const two = (n: number): string => String(n).padStart(2, '0')
+// A cell's number format for what is above zero, and that without its quoted words and what goes in brackets.
+const formatOf = (cell: Cell): string => (cell.numFmt ?? '').split(';')[0] ?? ''
+const bare = (format: string): string => format.replaceAll(/"[^"]*"|\[[^\]]*\]|\\./gu, '')
+
+// A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC. A time alone comes as a part of the day
+// the sheet counts from, and a sum of hours (a format in [h]) as a day after it.
+function whenText(at: Date, format: string, from: number): string {
+  if (Number.isNaN(at.getTime())) {
+    return ''
+  }
+  const seconds = Math.round((at.getTime() - from) / 1000)
+  const clock = (hours: number): string => `${two(hours)}:${two(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${two(seconds % 60)}` : ''}`
+  if (seconds >= 0 && /\[h+\]/iu.test(format)) {
+    return clock(Math.floor(seconds / 3600))
+  }
+  const time = /[hs]/iu.test(bare(format)) ? clock(Math.floor(seconds / 3600) % 24) : ''
+  if (time && seconds >= 0 && seconds < DAY_MS / 1000) {
+    return time
+  }
+  const day = at.toLocaleDateString(locale(), { timeZone: 'UTC' })
+  return time && seconds % (DAY_MS / 1000) ? `${day} ${time}` : day
+}
+
+// A number says it is a percentage or money only by its format. What the format would round off stays, up to cents.
+function numberText(n: number, format: string): string {
+  const plain = bare(format)
+  const { after = '' } = /\.(?<after>[0#?]+)/u.exec(plain)?.groups ?? {}
+  // A sheet shows 30 at most; what a number takes here is limited too.
+  const minimumFractionDigits = Math.min(after.length, 20)
+  const digits = { maximumFractionDigits: Math.max(minimumFractionDigits, 2), minimumFractionDigits }
+  if (plain.includes('%')) {
+    return n.toLocaleString(locale(), { ...digits, style: 'percent' })
+  }
+  // [$R$-416], "R$" or a bare sign; [$-416] is only a language.
+  const money = /\[\$(?<tagged>[^\]-]+)[^\]]*\]|"(?<quoted>[^"]*\p{Sc}[^"]*)"|(?<alone>\p{Sc})(?![^[]*\])/u.exec(format)
+  const { tagged, quoted, alone } = money?.groups ?? {}
+  const sign = (tagged ?? quoted ?? alone ?? '').trim()
+  if (!money || !sign) {
+    return String(n)
+  }
+  const amount = n.toLocaleString(locale(), digits)
+  return money.index < format.search(/[0#?]/u) ? `${sign} ${amount}` : `${amount} ${sign}`
+}
+
 // A spreadsheet's cell as it reads in the sheet. ExcelJS gives an object for formatted text, a link, an error and a
 // formula, one inside the other at times. A formula with nothing kept reads as blank, and noResult counts it.
-function cellText(v: CellValue): string {
+function cellText(v: CellValue, format: string, from: number): string {
   if (v === null || v === undefined) {
     return ''
   }
-  // A day of the sheet has no time zone, and ExcelJS gives it at midnight UTC.
   if (v instanceof Date) {
-    return Number.isNaN(v.getTime()) ? '' : v.toLocaleDateString(locale(), { timeZone: 'UTC' })
+    return whenText(v, format, from)
+  }
+  if (typeof v === 'number') {
+    return numberText(v, format)
   }
   if (typeof v !== 'object') {
     return String(v)
@@ -96,7 +147,7 @@ function cellText(v: CellValue): string {
   if ('error' in v) {
     return v.error
   }
-  return cellText('text' in v ? v.text : v.result)
+  return cellText('text' in v ? v.text : v.result, format, from)
 }
 
 // A formula whose result isn't in the file: never calculated, or an empty text, which ExcelJS doesn't tell apart. In a
@@ -128,13 +179,23 @@ export async function extractFile(name: string, data: Buffer): Promise<string> {
     const book = new ExcelJS.Workbook()
     await book.xlsx.load(data as unknown as ArrayBuffer)
     const parts: string[] = []
+    const from = book.properties.date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30)
     book.eachSheet((sheet) => {
       const rows: string[][] = []
       let blank = 0
       sheet.eachRow({ includeEmpty: false }, (row) => {
-        const values = (row.values as CellValue[]).slice(1)
-        rows.push(values.map(cellText))
-        blank += values.filter(noResult).length
+        const cells: string[] = []
+        row.eachCell((cell, column) => {
+          // What cells were merged into says it once, in the first of them.
+          if (cell.isMerged && cell.master !== cell) {
+            return
+          }
+          cells[column - 1] = cellText(cell.value, formatOf(cell), from)
+          blank += noResult(cell.value) ? 1 : 0
+        })
+        if (cells.length) {
+          rows.push(cells)
+        }
       })
       // Over the table, so it stays when a long text is cut.
       const note = blank ? `${L('core.wikiExtract.formulasWithoutAResult', { n: blank })}\n\n` : ''

@@ -184,6 +184,11 @@ describe.skipIf(!PROOF)('an agent question in a DM on PostgreSQL', () => {
     expect(fake.sent).toHaveLength(2)
     expect((await stored(card.id)).status).toBe('answered')
     expect((await inbox(ana)).questions).toEqual([])
+    // Its message still says it was a question, as it came, in an opening and in older messages. No other does.
+    const came = (s.heard.get(ana) ?? []).flatMap((e) => (e.type === 'message' ? [e.message] : []))
+    const opening = await s.chat.snapshot({ id: ana })
+    const older = await s.chat.olderMessages({ id: ana }, { before: Date.now() + 1000, conversationId: dm.id })
+    expect([came, opening.messages, older.messages].map((list) => list.filter((m) => m.asked === true).map((m) => m.id))).toStrictEqual([[id], [id], [id]])
     expect((await sql.query('SELECT answers FROM agent_questions WHERE id=$1', [card.id])).rows[0].answers).toBeNull()
     expect(await outcome(s.chat.answerQuestion(ana, id, 'changed'))).toBe(CONFLICT())
     expect(await outcome(s.replies.changeQuestion(ana, id, draft))).toBe(CLOSED())

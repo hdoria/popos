@@ -144,7 +144,7 @@ import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
-import { ALONE, askedIn, asksRun, asksService, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
+import { ALONE, askedIn, asksRun, asksService, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -219,10 +219,14 @@ interface Reading {
   turned?: true
   // What it called for and wasn't taken: unless it asks, or proposes more than a memory, after, the person hears of it.
   refused?: ProposalRefusal
+  // The round that asked for a change with a tool that only reads, with `refused` before and after it.
+  misread?: { round: Round; before: ProposalRefusal | undefined; after: ProposalRefusal | undefined } | undefined
   results: KnowledgeRead[]
   exchanges: ReadExchange[]
   // Each lookup made with what came back, in the same order: the same one twice, and it is getting nowhere.
   looked: string[]
+  // One of them found something out, or it makes a file: a change its service couldn't take is neither.
+  found?: boolean
   // The rounds that came back from the service and the lookups made, a file it makes counted as one, over both tries when
   // it started over.
   rounds: number
@@ -256,6 +260,24 @@ interface Reading {
   answers?: string
   // How much it thinks, from the first round on: the time it has goes by it.
   effort?: AgentEffort
+}
+
+// What the calls of a round came to, for whoever asked. A change its service couldn't take: what the answer says from
+// here on may call it done. Or something found, and what it asked to change by mistake may be what it reads now.
+const weigh = (state: Reading, round: Round): void => {
+  const [first] = madeIn(round)
+  const { misread, refused } = state
+  // Nothing else was turned back since, and it calls the same tool again.
+  const again = misread !== undefined && refused === misread.after && callsAgain(round, misread.round)
+  const before = again ? misread.before : refused
+  if (first?.refused !== undefined) {
+    state.refused = bothRefusals(refused, { called: ['service_propose'], why: first.refused })
+    state.misread = first.refused === 'reads' ? { round, before, after: state.refused } : undefined
+    return
+  }
+  state.found = state.found === true || first !== undefined
+  state.refused = before
+  state.misread = again ? undefined : misread
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.
@@ -1072,9 +1094,11 @@ export class AgentReplies implements ChatAgents {
     state.next = undefined
     state.turned = undefined
     state.refused = undefined
+    state.misread = undefined
     state.results = []
     state.exchanges = []
     state.looked = []
+    state.found = false
     state.uses = []
     state.file = undefined
     // Nor what it left on its computer.
@@ -1164,6 +1188,9 @@ export class AgentReplies implements ChatAgents {
           return
         }
         l.output = served.output
+        if (served.refused !== undefined) {
+          l.refused = served.refused
+        }
         if (served.use !== undefined) {
           uses.set(l.callId, served.use)
         }
@@ -1242,14 +1269,17 @@ export class AgentReplies implements ChatAgents {
       const proposal: Proposal = { args: served.proposal, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)
-    } else if (state.last) {
-      // After the last round nobody is left to hear why a request was not taken.
-      await this.fail(row, 'incomplete')
     } else {
-      state.next = round
-      state.made += madeIn(round).length
       state.uses.push(...served)
-      return true
+      weigh(state, round)
+      if (!state.last) {
+        state.next = round
+        state.made += madeIn(round).length
+        return true
+      }
+      // After the last round the model has no other try at a request that was not taken: only the person hears why.
+      await (state.refused ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, 'incomplete'))
+      return state.edited === true && await this.startOver(row, state)
     }
     return false
   }
@@ -1464,7 +1494,7 @@ export class AgentReplies implements ChatAgents {
       if (!outcome.ok) {
         // Turned back over a proposal, it may have nothing more to say.
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
+        await (state.refused && !onlyMemory(state.refused) && !state.file && outcome.reason === 'empty' ? this.refuseProposal(row, state, proposalRefusalNote(state.refused, Date.now(), state.found)) : this.fail(row, outcome.reason, Date.now(), outcome.until))
         // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
         if (state.edited === true && (await this.startOver(row, state))) {
           continue
@@ -1473,6 +1503,15 @@ export class AgentReplies implements ChatAgents {
       }
       // A new attempt calls nothing. One that reads the wiki again (rereadsWiki) may look things up, as any answer does.
       if (row.parent_reply_id && outcome.calls?.length && !(round && dispatched.tools.length)) return this.fail(row, 'incomplete')
+      if (placed === 'edited') {
+        // Its page was edited after it was read. The change is never sent without its place in the page as it is.
+        state.edited = true
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one try after the other
+        if (await this.startOver(row, state)) {
+          continue
+        }
+        return
+      }
       // Only the database tells that a page's title is taken, or that the passage it changes isn't there.
       const missedNow = called !== undefined && typeof placed === 'string'
         ? { called: [called.tool], why: placed }
@@ -1485,7 +1524,7 @@ export class AgentReplies implements ChatAgents {
       // Nobody hears of a memory a lead would keep, or of one it proposes now.
       const settled = refused !== undefined && onlyMemory(refused) && (row.picked !== null || proposal !== undefined)
       state.refused = instead || settled ? undefined : refused
-      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.looked.length > 0) : ''
+      const missed = state.refused ? proposalRefusalNote(state.refused, Date.now(), state.found) : ''
       // A file or a memory still goes out, with the note.
       const goesOn = proposal !== undefined || file !== undefined || state.file !== undefined
       // What a lead says before it is done is no answer of its own.
@@ -1510,6 +1549,7 @@ export class AgentReplies implements ChatAgents {
         state.file = file
         state.exchanges.push({ items: continuation.items, results: continuation.callIds.map(callId => ({ callId, output: FILE_CALLED })) })
         state.looked.push(JSON.stringify([file, FILE_CALLED]))
+        state.found = true
         state.made += 1
         if (this.steps.went(row.id, { kind: 'file' })) {
           this.tell(row.requested_by, row.conversation_id)
@@ -1589,7 +1629,7 @@ export class AgentReplies implements ChatAgents {
   // answer a memory goes along with.
   private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     const words = said?.text.trim() ?? ''
-    const found = state.looked.length > 0 || (state.refused !== undefined && onlyMemory(state.refused)) ? words : ''
+    const found = state.found === true || (state.refused !== undefined && onlyMemory(state.refused)) ? words : ''
     if (row.picked) {
       // Nobody called a channel's lead: a note never makes it speak, and only goes with what it found and says anyway.
       // Cut at something it was making, that may call it done. A call with no words isn't its silence.
@@ -1660,7 +1700,7 @@ export class AgentReplies implements ChatAgents {
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }
-    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed' }, gate, now)
+    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), failed: status === 'failed', asked: question !== undefined }, gate, now)
     if (!written && state?.edited === true) {
       return
     }

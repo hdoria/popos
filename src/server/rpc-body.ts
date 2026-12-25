@@ -1,4 +1,4 @@
-// How big a call may be (/rpc, src/server/postgres-chat.ts), decided while it arrives: what goes past this isn't read,
+// How big a call may be (/rpc, src/server/postgres-chat.ts), decided while it arrives: what goes past this isn't kept,
 // so a call that carries no file doesn't hold the memory that one with files does.
 import {
   base64Length,

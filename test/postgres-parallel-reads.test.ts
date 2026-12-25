@@ -422,6 +422,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         `${L("shared.toolApprovals.noServiceAction")} ${L("shared.toolApprovals.notMadeTogether")}`
       );
       expect(d.sent).toHaveLength(4);
+      // Or what it asks them instead, without the words that may call it done.
+      const which = "Which tree goes first?";
+      const asks = call("ask_question", {
+        questions: [{ kind: "text", options: [], question: which }],
+      });
+      const instead = await d.ask(
+        all(propose("Fig tree"), propose("Medlar tree")),
+        () => ({ calls: [asks], text: "Done, both are in" })
+      );
+      expect(instead).toMatchObject({ question: {}, status: "done" });
+      const question = await d.last();
+      expect(question).toContain(which);
+      expect(question).not.toContain("both are in");
+      expect(question).not.toContain(L("shared.toolApprovals.noServiceAction"));
       // Nothing changed in the service.
       expect(d.tracker.calls.map((c) => c.name)).toStrictEqual([FIND.name]);
     }, 60_000);

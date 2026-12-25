@@ -14864,7 +14864,7 @@
       "count": 1
     },
     "typescript/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "typescript/prefer-nullish-coalescing": {
       "count": 3
@@ -27626,7 +27626,7 @@
   },
   "src/server/guard.ts": {
     "curly": {
-      "count": 14
+      "count": 13
     },
     "max-classes-per-file": {
       "count": 1
@@ -28167,7 +28167,7 @@
       "count": 1
     },
     "curly": {
-      "count": 71
+      "count": 69
     },
     "import/consistent-type-specifier-style": {
       "count": 9
@@ -28243,9 +28243,6 @@
     },
     "typescript/strict-boolean-expressions": {
       "count": 6
-    },
-    "typescript/strict-void-return": {
-      "count": 2
     },
     "typescript/use-unknown-in-catch-callback-variable": {
       "count": 1
@@ -51850,7 +51847,7 @@
   },
   "test/postgres-web-chat.test.ts": {
     "curly": {
-      "count": 23
+      "count": 22
     },
     "import/consistent-type-specifier-style": {
       "count": 2
@@ -51859,7 +51856,7 @@
       "count": 1
     },
     "no-await-in-loop": {
-      "count": 48
+      "count": 47
     },
     "no-plusplus": {
       "count": 1

@@ -646,6 +646,32 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     }, 60_000);
 
+    it("says that it can't do what a tool that doesn't exist would, once the file it came with is made", async () => {
+      await start();
+      const dm = await dmWith("draft-file-with-email");
+      const email = { arguments: "{}", name: "send_email" };
+      await send(dm, "Make me a file with the prices and send it to Caio");
+      const first = await call();
+      first.answer(calling(email, FILE));
+      const second = await call(2);
+      second.answer(calling(FILE));
+      const third = await call(3);
+      third.answer(says("# Prices"));
+      await settle();
+      // With nothing more to say, it had looked something up all the same.
+      await send(dm, "Where do we meet? Send it to Caio");
+      const fourth = await call(4);
+      fourth.answer(calling(WIKI, email));
+      const fifth = await call(5);
+      fifth.answer({ ok: false, reason: "empty" });
+      await settle();
+      const note = notMade("partNotDone", "notMadeHere");
+      await expect(said(dm)).resolves.toStrictEqual([
+        `Here are the prices, and you get them every day\n\n${note}`,
+        note,
+      ]);
+    }, 60_000);
+
     it("says that no file was made of two asked for at once, and not that they are done", async () => {
       await start();
       const dm = await dmWith("draft-two-files");
@@ -752,12 +778,15 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         text: "Done, both of them",
       });
       await settle();
+      // Cut only at what it would remember: what it found still goes out, with the note of the routine.
+      await looksUp(25, cut("The one upstairs", "remember"));
       const elsewhere = notMade("routineElsewhere");
       await expect(said(room)).resolves.toStrictEqual([
         `In the amethyst room\n\n${elsewhere}`,
         `The amethyst one\n\n${elsewhere}`,
         `${elsewhere}\n\nIn the amethyst room, and`,
         `${claim}\n\n${notMade("noTask", "notMadeTogether")}`,
+        `${elsewhere}\n\nThe one upstairs`,
       ]);
       const { rows } = await pool.query(
         "SELECT status, reason FROM agent_replies WHERE agent_id = $1 ORDER BY finished_at",
@@ -777,6 +806,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         { reason: "incomplete", status: "failed" },
         { reason: "incomplete", status: "failed" },
         { reason: "incomplete", status: "failed" },
+        { reason: null, status: "done" },
       ]);
     }, 90_000);
 
