@@ -132,14 +132,6 @@ public enum Decisions {
     }
 }
 
-public extension Run {
-    /// The decisions asked. A message saved before decisions existed has only a question: it reads as one text decision.
-    var decisions: [Decision] {
-        if !questions.isEmpty { return questions }
-        return question.map { [Decision(question: $0, kind: .text)] } ?? []
-    }
-}
-
 public extension Question {
     /// What it asks, in a line: the first decision (and how many more), or the text of one from before decisions.
     var headline: String {

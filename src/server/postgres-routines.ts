@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { Refusal } from '../core/postgres/refusal'
+import { routineSources } from '../core/postgres/routine-sources'
 import { PostgresRoutines } from '../core/postgres/routines'
 import { AgentRefusal } from '../shared/agents'
 import type { Params } from '../shared/rpc'
@@ -7,7 +8,7 @@ import { limitError, paramsError } from '../shared/rpc-shapes'
 import type { PostgresChatPages } from './postgres-chat'
 
 type Pages = Pick<PostgresChatPages, 'tell'> & { chat: Pick<PostgresChatPages['chat'], 'runRoutine'> }
-type Method = 'listRoutines' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
+type Method = 'listRoutines' | 'routineSources' | 'saveRoutine' | 'watchRoutine' | 'removeRoutine' | 'runRoutine'
 
 function checked<M extends Method>(method: M, params: unknown): Params<M> {
   const wrong = paramsError(method, params) ?? limitError(method, params)
@@ -24,6 +25,7 @@ export function serveRoutines(pages: Pages & Pick<PostgresChatPages, 'register'>
     checked('listRoutines', params)
     return store.list(person.id)
   })
+  pages.register('routineSources', async ({ person, params }) => await routineSources(pool, person.id, checked('routineSources', params).id))
   pages.register('saveRoutine', async ({ person, params, now }) => {
     const saved = await store.save(person.id, checked('saveRoutine', params).routine, now)
     changed(saved.scope === 'channel' ? undefined : person.id)

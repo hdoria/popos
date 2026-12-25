@@ -7,6 +7,34 @@ public struct ReplyAccess: Equatable, Sendable {
     public init(available: Bool, paused: Bool) { self.available = available; self.paused = paused }
 }
 
+/// An agent at work on something this person asked, wherever it is, as a header or a list says it.
+public struct AtWork: Hashable, Sendable {
+    public var agentId: String
+    public var conversationId: String
+    public var threadId: String?
+    public var searching: Bool // looking on the web right now
+}
+
+/// Who is at work when the line opens (src/shared/rpc.ts Snapshot.postgres): the replies to the messages it brought,
+/// then the direct conversations with one still on its way to an older message. Until each conversation's own news.
+func atWorkAtOpening(_ postgres: JSON?, _ conversations: [Conversation]) -> [AtWork] {
+    guard case .object(let o)? = postgres else { return [] }
+    func items(_ name: String) -> [JSON] { if case .array(let list)? = o[name] { list } else { [] } }
+    let known = items("boardReplies").compactMap { json -> AtWork? in
+        guard case .object(let r) = json, case .string(let agent)? = r["agentId"], case .string(let conversation)? = r["conversationId"] else { return nil }
+        // Nobody named the one that was picked: it may end without a word.
+        if case .string? = r["picked"] { return nil }
+        guard r["status"] == .string("pending") || r["status"] == .string("running") else { return nil }
+        let thread: String? = if case .string(let t)? = r["threadId"] { t } else { nil }
+        return AtWork(agentId: agent, conversationId: conversation, threadId: thread, searching: false)
+    }
+    let others = items("pendingDms").compactMap { id -> AtWork? in
+        guard case .string(let id) = id, let dm = conversations.first(where: { $0.id == id && !$0.isChannel }), !known.contains(where: { $0.conversationId == id }) else { return nil }
+        return AtWork(agentId: dm.name, conversationId: id, threadId: nil, searching: false)
+    }
+    return known + others
+}
+
 /// A reply this person asked an agent for (src/shared/agents.ts AgentReplyView). Stopping it or asking
 /// again goes by its id, not the message's.
 public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
@@ -22,12 +50,14 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var reason: String?
     public var considering: Bool // an agent still deciding whether it answers
     public var leadOut: Bool // why the channel's lead stayed out, not a reply of its own
+    public var draft: String? // its words so far, only while it is written
+    public var searching: Bool // looking on the web right now
     var truncated: Bool
     var unavailable: Bool
     var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
     var rest: [String: JSON]
 
-    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, truncated, unavailable = "attemptUnavailable" }
+    enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -40,6 +70,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         reason = c.maybe(.reason)
         considering = c.value(.considering, false)
         leadOut = c.value(.leadOut, false)
+        draft = c.maybe(.draft)
+        if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
         rest = try d.singleValueContainer().decode([String: JSON].self)
@@ -90,11 +122,16 @@ public struct ReplyBook: Sendable {
     private var opened = 0
     private var told: [String: Int] = [:] // when what's here of each conversation was said or asked for
     private var news: [String: [AgentReply]] = [:] // the last news of each conversation
+    private var atOpening: [AtWork] = []
+    // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
+    private var heardWords: [String: [String: String]] = [:]
     public init() {}
 
     /// A new snapshot: what was here is from before it.
-    public mutating func open(_ access: ReplyAccess) {
+    public mutating func open(_ access: ReplyAccess, _ atWork: [AtWork] = []) {
         self.access = access
+        atOpening = atWork
+        heardWords = [:]
         lists = [:]
         told = [:]
         news = [:]
@@ -108,9 +145,54 @@ public struct ReplyBook: Sendable {
         let last = news[conversationId]
         clock += 1
         told[conversationId] = clock
-        lists[conversationId] = list
         news[conversationId] = list
+        if !list.contains(where: { $0.status == "running" }) { heardWords[conversationId] = nil }
+        keep(conversationId, list)
         return last?.map(\.rest) != list.map(\.rest) || last?.map(\.now) == list.map(\.now)
+    }
+
+    private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
+        let heard = heardWords[conversationId] ?? [:]
+        lists[conversationId] = list.map { r in
+            // One without words may be from after this person lost them: it is taken as it came.
+            guard r.draft != nil, let words = heard[r.id] else { return r }
+            var r = r
+            r.draft = words
+            return r
+        }
+    }
+
+    /// All the words of a reply so far, in place of the ones before. True when it is here to show them.
+    public mutating func wrote(_ conversationId: String, _ replyId: String, _ words: String) -> Bool {
+        heardWords[conversationId, default: [:]][replyId] = words
+        guard let i = lists[conversationId]?.firstIndex(where: { $0.id == replyId && $0.status == "running" }) else { return false }
+        lists[conversationId]?[i].draft = words
+        return true
+    }
+
+    /// What a reply being written says so far: empty until its first words.
+    public func words(_ conversationId: String, _ replyId: String) -> String {
+        lists[conversationId]?.first { $0.id == replyId }?.draft ?? ""
+    }
+
+    /// An agent's message comes before the news that its reply ended: that reply goes at once, so the two never show
+    /// together. True when one went. The message may answer someone else, so whoever calls reads the replies again.
+    public mutating func answered(_ m: Message) -> Bool {
+        guard let list = lists[m.conversationId], let agent = m.author.agentId else { return false }
+        func goesOn(_ r: AgentReply) -> Bool {
+            var words = r.draft ?? ""
+            while words.last?.isWhitespace == true { words.removeLast() }
+            return words.isEmpty || m.text.hasPrefix(words)
+        }
+        let here = Array(list.indices.filter { list[$0].agentId == agent && list[$0].threadId == m.threadId && !list[$0].choosing && goesOn(list[$0]) }.reversed())
+        let running = here.filter { list[$0].status == "running" }
+        // The one whose words it goes on from, before an older one still at work.
+        guard let ended = running.first(where: { list[$0].draft?.isEmpty == false }) ?? running.first ?? here.first(where: { list[$0].status == "pending" }) else { return false }
+        if list[ended].draft?.isEmpty == false { heardWords[m.conversationId, default: [:]][list[ended].id] = "" }
+        lists[m.conversationId]?[ended].status = "done"
+        clock += 1
+        told[m.conversationId] = clock
+        return true
     }
 
     public mutating func forget(_ conversationId: String) {
@@ -118,6 +200,8 @@ public struct ReplyBook: Sendable {
         told[conversationId] = clock
         lists[conversationId] = nil
         news[conversationId] = nil
+        heardWords[conversationId] = nil
+        atOpening.removeAll { $0.conversationId == conversationId }
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
@@ -130,7 +214,7 @@ public struct ReplyBook: Sendable {
     public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
         guard since >= max(opened, told[conversationId] ?? 0) else { return }
         told[conversationId] = since
-        lists[conversationId] = list
+        keep(conversationId, list)
     }
 
     /// What can be stopped, the latest last. In a thread, only its own.
@@ -160,7 +244,19 @@ public struct ReplyBook: Sendable {
         return !list.contains { $0.id == reply.id && $0.attempt != nil }
     }
 
+    /// Who is at work, everywhere. Not one still choosing who answers, or whether it does.
+    public var working: [AtWork] {
+        guard active else { return [] }
+        let heard = lists.sorted { $0.key < $1.key }.flatMap { _, list in
+            list.filter { $0.going && !$0.choosing && !$0.considering }
+                .map { AtWork(agentId: $0.agentId, conversationId: $0.conversationId, threadId: $0.threadId, searching: $0.searching) }
+        }
+        return heard + atOpening.filter { lists[$0.conversationId] == nil }
+    }
+
+    private var active: Bool { access.available && !access.paused }
+
     private func shown(_ conversationId: String) -> [AgentReply] {
-        access.available && !access.paused ? lists[conversationId] ?? [] : []
+        active ? lists[conversationId] ?? [] : []
     }
 }

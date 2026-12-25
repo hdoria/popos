@@ -9,6 +9,19 @@ private extension Store {
     func name(of reply: AgentReply) -> String { agent(reply.agentId)?.name ?? String(localized: "O agente") }
 }
 
+/// The words so far: only this redraws as they arrive.
+private struct ReplyWords: View {
+    let live: LiveText
+
+    var body: some View {
+        if live.text.contains(where: { !$0.isWhitespace }) {
+            MarkdownView(text: live.text, size: 16).foregroundStyle(Theme.text)
+                .padding(.horizontal, 16).padding(.vertical, 13)
+                .background(Theme.panel, in: Bubble(mine: false))
+        }
+    }
+}
+
 /// What is waiting or being written, each with its Stop.
 struct GoingReplies: View {
     let conversationId: String
@@ -27,10 +40,14 @@ struct GoingReplies: View {
                         Text(text(reply)).font(.system(size: 15)).foregroundStyle(Theme.text2)
                     }
                     .frame(minHeight: 32)
+                    // In a channel, an answer that goes to a thread is read there.
+                    if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                     HStack(spacing: 8) {
-                        ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
-                            .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
-                            .disabled(stopping.contains(reply.id))
+                        if store.serves("cancelAgentReply") {
+                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                                .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
+                                .disabled(stopping.contains(reply.id))
+                        }
                         if inChannel, let root = reply.threadId {
                             ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
                         }

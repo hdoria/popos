@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { AgentAccess } from '../AgentAccess'
-import { Conversation, type JSON, Snapshot, decodeWith } from '../Models'
+import { Conversation, type JSON, Message, Snapshot, decodeWith } from '../Models'
 import { AgentReply, ReplyBook } from '../Replies'
 import { Incoming } from '../Wire'
 
@@ -210,5 +210,178 @@ describe('RepliesTests', () => {
     expect(event({ type: 'inbox' })).toEqual({ kind: 'inbox', inbox: null })
     expect(event({ type: 'agent_access', access: { service: 'unavailable', manage: false } })).toEqual({ kind: 'agentAccess', access: new AgentAccess(false, false) })
     expect(event({ type: 'agents_paused', paused: true })).toEqual({ kind: 'agentsPaused', paused: true })
+  })
+
+  const agentMessage = (text: string, more: Record<string, JSON> = {}): Message =>
+    Message.decode({ id: 'm9', conversationId: 'c', author: { kind: 'agent', id: 'a' }, text, at: 9, ...more })
+
+  test('the words so far take the place of the ones before: a repeated or late piece never doubles them', () => {
+    const b = book(reply('r1', 'running'))
+    expect(b.words('c', 'r1')).toBe('')
+    expect(b.wrote('c', 'r1', 'Bom')).toBe(true)
+    expect(b.wrote('c', 'r1', 'Bom dia')).toBe(true)
+    expect(b.wrote('c', 'r1', 'Bom dia')).toBe(true)
+    expect(b.words('c', 'r1')).toBe('Bom dia')
+    // The model was asked again, from the start.
+    b.wrote('c', 'r1', '')
+    expect(b.words('c', 'r1')).toBe('')
+  })
+
+  test('news of the replies keeps the last words heard, over the older ones it brings', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom dia, Ana')
+    b.heard('c', [reply('r1', 'running', { draft: 'Bom', step: { kind: 'web' } })])
+    expect(b.words('c', 'r1')).toBe('Bom dia, Ana')
+    // Read without words: they may not be this person's to read any more.
+    b.heard('c', [reply('r1', 'running')])
+    expect(b.words('c', 'r1')).toBe('')
+  })
+
+  test('words heard before their reply is known wait for the read that brings it', () => {
+    const b = new ReplyBook()
+    b.open({ available: true, paused: false })
+    const since = b.reading()
+    expect(b.wrote('c', 'r1', 'Bom dia, Ana')).toBe(false)
+    expect(b.read('c', since, [reply('r1', 'running', { draft: 'Bom' })])).toBe(true)
+    expect(b.words('c', 'r1')).toBe('Bom dia, Ana')
+  })
+
+  test('after a lost connection the words are the ones the server reads back, whole', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom')
+    b.open({ available: true, paused: false })
+    expect(b.going('c', null)).toEqual([])
+    expect(b.words('c', 'r1')).toBe('')
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'Bom dia, Ana. Tudo' })])
+    b.wrote('c', 'r1', 'Bom dia, Ana. Tudo certo?')
+    expect(b.words('c', 'r1')).toBe('Bom dia, Ana. Tudo certo?')
+  })
+
+  test('one that ended while the connection was down is at work nowhere', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom')
+    b.open({ available: true, paused: false }, [])
+    expect(b.working).toEqual([])
+    b.read('c', b.reading(), [reply('r1', 'done')])
+    expect(b.wrote('c', 'r1', 'Bom dia')).toBe(false)
+    expect(b.going('c', null)).toEqual([])
+    expect(b.working).toEqual([])
+  })
+
+  test("the agent's message takes the place of the reply it ends, before the news of it", () => {
+    const b = book(reply('r2', 'running'), reply('r1', 'running', { agentId: 'b' }))
+    b.wrote('c', 'r2', 'Bom dia ')
+    const early = b.reading()
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+    // What was asked before the message came would bring it back.
+    expect(b.read('c', early, [reply('r2', 'running', { draft: 'Bom' })])).toBe(false)
+    // Late words of it don't either.
+    expect(b.wrote('c', 'r2', 'Bom dia, Ana')).toBe(false)
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+  })
+
+  test("a message that isn't its answer leaves the reply going", () => {
+    const writing = () => {
+      const b = book(reply('r1', 'running', { threadId: 't' }))
+      b.wrote('c', 'r1', 'Bom dia')
+      return b
+    }
+    expect(writing().answered(agentMessage('Outra coisa', { threadId: 't' }))).toBe(false)
+    expect(writing().answered(agentMessage('Bom dia, Ana.'))).toBe(false)
+    expect(writing().answered(agentMessage('Bom dia, Ana.', { threadId: 't', author: { kind: 'agent', id: 'b' } }))).toBe(false)
+    expect(writing().answered(agentMessage('Bom dia, Ana.', { threadId: 't', author: { kind: 'person', id: 'a' } }))).toBe(false)
+    expect(writing().answered(agentMessage('Bom dia, Ana.', { threadId: 't' }))).toBe(true)
+    expect(book(reply('r1', 'running', { picked: 'choosing' })).answered(agentMessage('Oi'))).toBe(false)
+    expect(new ReplyBook().answered(agentMessage('Oi'))).toBe(false)
+  })
+
+  test('with two at work, the message ends the one whose words it goes on from', () => {
+    const b = book(reply('r3', 'running'), reply('r2', 'running'), reply('r1', 'pending'))
+    b.wrote('c', 'r3', 'Bom')
+    expect(b.answered(agentMessage('Bom dia'))).toBe(true)
+    expect(ids(b.going('c', null))).toEqual(['r1', 'r2'])
+    expect(b.answered(agentMessage('Já vi'))).toBe(true)
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+  })
+
+  test('the words that became a message are not shown again, even if their reply is still at work', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'Bom dia')
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    // It answered someone else: this one goes on.
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'Bom dia' })])
+    expect(ids(b.going('c', null))).toEqual(['r1'])
+    expect(b.words('c', 'r1')).toBe('')
+  })
+
+  test('the message ends a reply still said to be waiting', () => {
+    const b = book(reply('r1', 'pending'))
+    expect(b.answered(agentMessage('Bom dia, Ana.'))).toBe(true)
+    expect(b.going('c', null)).toEqual([])
+  })
+
+  test('words of a conversation this person left are not kept for when they come back', () => {
+    const b = book(reply('r1', 'running'))
+    b.wrote('c', 'r1', 'De antes')
+    b.forget('c')
+    b.read('c', b.reading(), [reply('r1', 'running', { draft: 'De agora' })])
+    expect(b.words('c', 'r1')).toBe('De agora')
+  })
+
+  test('who is at work, wherever it is: from the opening, then from the news', () => {
+    const opening = decodeWith(
+      {
+        conversations: [{ id: 'dm', kind: 'dm', name: 'z' }, { id: 'dm2', kind: 'dm', name: 'y' }],
+        postgres: {
+          methods: [],
+          agents: { service: 'available', manage: false },
+          pendingDms: ['dm', 'dm2', 'gone'],
+          boardReplies: [
+            { conversationId: 'c', requestId: 'm1', agentId: 'a', status: 'running', threadId: 't' },
+            { conversationId: 'c', requestId: 'm1', agentId: 'b', status: 'done' },
+            { conversationId: 'c', requestId: 'm2', agentId: 'c', status: 'pending', picked: 'choosing' },
+            { conversationId: 'dm2', requestId: 'm3', agentId: 'y', status: 'pending', threadId: null },
+          ],
+        },
+      },
+      Snapshot,
+    )
+    const b = new ReplyBook()
+    b.open(opening.replies, opening.atWork)
+    const at = () => b.working.map((w) => [w.conversationId, w.threadId, w.agentId])
+    expect(at()).toEqual([['c', 't', 'a'], ['dm2', null, 'y'], ['dm', null, 'z']])
+    b.heard('c', [reply('r2', 'running', { step: { kind: 'web' } }), reply('r1', 'done')])
+    expect(at()).toEqual([['c', null, 'a'], ['dm2', null, 'y'], ['dm', null, 'z']])
+    expect(b.working[0].searching).toBe(true)
+    b.heard('c', [reply('r2', 'done')])
+    b.heard('dm', [])
+    b.forget('dm2')
+    expect(b.working).toEqual([])
+  })
+
+  test('one that may still say nothing is not at work, nor is any while agents are paused or out', () => {
+    const b = book(reply('r3', 'running', { picked: 'choosing' }), reply('r2', 'running', { picked: 'lead', reading: true }), reply('r1', 'pending'))
+    expect(b.working).toHaveLength(1)
+    b.paused(true)
+    expect(b.working).toEqual([])
+    b.paused(false)
+    b.available(false)
+    expect(b.working).toEqual([])
+  })
+
+  test('the words come down the stream', () => {
+    const i = Incoming.parse('message', JSON.stringify({ event: { type: 'agent_draft', conversationId: 'c', replyId: 'r', draft: 'Bom dia' } }))
+    expect(i?.kind === 'event' ? i.event : null).toEqual({ kind: 'agentDraft', conversationId: 'c', replyId: 'r', draft: 'Bom dia' })
+    const broken = Incoming.parse('message', JSON.stringify({ event: { type: 'agent_draft', conversationId: 'c', replyId: 'r' } }))
+    expect(broken?.kind === 'event' ? broken.event : null).toBeNull()
+  })
+
+  test('a whole answer is not the note left in place of one, nor a question', () => {
+    expect(agentMessage('Pronto.').isAnswer).toBe(true)
+    expect(agentMessage('Não consegui.', { failed: true }).isAnswer).toBe(false)
+    expect(agentMessage('Qual prazo?', { asked: true }).isAnswer).toBe(false)
+    expect(agentMessage('').isAnswer).toBe(false)
+    expect(agentMessage('Oi', { author: { kind: 'person', id: 'p' } }).isAnswer).toBe(false)
   })
 })

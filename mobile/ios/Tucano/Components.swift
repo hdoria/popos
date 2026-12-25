@@ -147,27 +147,6 @@ struct Pill: View {
     }
 }
 
-/// "Writing…", as a chat says it: three dots hopping in a bubble, and what it's doing now.
-struct TypingBubble: View {
-    var label: String? = nil
-    @State private var hop = false
-    var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 5) {
-                ForEach(0..<3) { i in
-                    Circle().fill(Theme.text3).frame(width: 7, height: 7)
-                        .offset(y: hop ? -3 : 2)
-                        .animation(.easeInOut(duration: 0.42).repeatForever().delay(Double(i) * 0.14), value: hop)
-                }
-            }
-            if let label { Text(label).font(.subheadline).foregroundStyle(Theme.text2).lineLimit(1).contentTransition(.opacity) }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background(Theme.panel, in: Bubble(mine: false))
-        .onAppear { hop = true }
-    }
-}
-
 /// A chat bubble: round, with the bottom corner by the speaker tighter (on the last of a group).
 struct Bubble: InsettableShape {
     var mine: Bool

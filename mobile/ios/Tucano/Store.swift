@@ -48,6 +48,8 @@ final class Store {
                 index = MessageIndex()
                 // The same book: a new one starts its clock over, and a read from before would pass for a later one.
                 replyBook.open(ReplyAccess(available: false, paused: false))
+                lives.removeAll()
+                replyNews += 1
                 conversations = []
                 agents = []
                 revision += 1
@@ -71,26 +73,24 @@ final class Store {
     var isolatedComputers = false // agents can have an isolated Linux computer (Docker is there)
     // People: who has access, who this phone is, and what waits on them. An older server (before
     // people, 0.2.14) sends none of this: it has one person, and everything is theirs.
-    var asks: [Ask] = [] // work agents handed one another (AskNotes), open or just ended
     var people: [Person] = []
     var former: [Person] = [] // those who left, for what they wrote before
     var you: String?
     var needsName = false // the owner hasn't said their name yet
-    // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
-    private var replyBook = ReplyBook()
+    // The replies this person asked for, by conversation: read when it opens, then kept by the server's news. Read only
+    // through `replyNews`: the words of one being written change its own LiveText (live(_:)), and nothing else redraws.
+    @ObservationIgnored private var replyBook = ReplyBook()
+    private var replyNews = 0 // goes up with every change to the replies but their words
+    @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
     @ObservationIgnored private var inboxReads = Reread()
-    var inbox: Inbox? // nil: an older server, where what waits is read from the messages
+    var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
-    // The messages, read only through `revision`: a reply streaming in word by word changes its
-    // own LiveText (live(_:)), not every screen that lists messages, and the other changes come
-    // together at most ten times a second (bump). The screens stay still while agents write.
+    // The messages, read only through `revision`: their changes come together at most ten times
+    // a second (bump). The screens stay still while agents write.
     @ObservationIgnored private var index = MessageIndex()
     private var stored: [String: Message] { index.messages }
     var messages: [String: Message] { _ = revision; return stored }
     private(set) var revision = 0 // goes up with every change to the messages, for the lists that read them
-    @ObservationIgnored private var lives: [String: LiveText] = [:]
-    @ObservationIgnored private var pendingText: [String: String] = [:]
-    @ObservationIgnored private var flushing = false
     @ObservationIgnored private var bumping = false
     @ObservationIgnored private var lastBump = Date.distantPast
     private var lostCreation: LostCreation?
@@ -108,8 +108,7 @@ final class Store {
     /// Conversations whose whole history is here (the snapshot brings only the latest).
     private var cursors: [String: Double] = [:]
     private(set) var wholeHistory: Set<String> = []
-    @ObservationIgnored private var syncing = false // a snapshot is on its way: text chunks before it are in it
-    @ObservationIgnored private var reloading: Task<Void, Never>? // that snapshot, for whoever asks meanwhile
+    @ObservationIgnored private var reloading: Task<Void, Never>? // the snapshot on its way, for whoever asks meanwhile
     var problem: String? // an action that didn't go through, for a banner
     var notice: String? // something that went well, for a moment
     private(set) var loaded = false // a snapshot came, at least once: what is here isn't from the cache
@@ -241,7 +240,8 @@ final class Store {
             if body == "signed-out" { phase = .signedOut; return }
             notify(title: title, body: body, conversationId: conversationId)
         case .response: break
-        case .synced: syncing = false
+        // What comes behind the snapshot is newer than it: it waits for the snapshot to be in place.
+        case .synced: await reloading?.value
         }
     }
 
@@ -264,8 +264,6 @@ final class Store {
     }
 
     private func takeSnapshot() async {
-        // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
-        syncing = true
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
@@ -306,16 +304,15 @@ final class Store {
             cursors = bounds
             wholeHistory = complete
             index = MessageIndex(fresh)
-            pendingText = [:]
-            for (id, live) in lives { live.text = stored[id]?.text ?? live.text }
             people = snap.people
             former = snap.former
             you = snap.you
             needsName = snap.needsName
             inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
-            asks = snap.asks
-            replyBook.open(snap.replies)
+            replyBook.open(snap.replies, snap.atWork)
+            lives.removeAll()
+            replyNews += 1
             revision += 1
             invitesRevision += 1
             loaded = true
@@ -325,10 +322,8 @@ final class Store {
             flushQueue()
             registerPush()
         } catch Link.Failure.signedOut {
-            syncing = false
             phase = .signedOut
         } catch {
-            syncing = false
             // A key taken off stays said: the snapshot can't come without one (only a hello clears it).
             if phase != .signedOut { phase = .offline }
         }
@@ -337,16 +332,14 @@ final class Store {
     private func apply(_ e: Event) {
         switch e {
         case .message(let m):
-            // Its text already has the words that came before it.
-            pendingText[m.id] = nil
             index.put(m)
-            lives[m.id]?.text = m.text
             bump()
-        case .delta(let id, let text):
-            // Before the snapshot's answer: already in it.
-            guard stored[id] != nil, !syncing else { return }
-            pendingText[id, default: ""] += text
-            flushText()
+            if replyBook.answered(m) {
+                // The message shows as its reply goes: waiting for the burst would leave neither for a moment.
+                revision += 1
+                repliesChanged(m.conversationId)
+                Task { await loadReplies(m.conversationId) }
+            }
         case .agent(let a):
             let before = agent(a.id)
             upsert(&agents, a)
@@ -359,8 +352,8 @@ final class Store {
         case .conversationRemoved(let id):
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
+            repliesChanged(id)
         case .messagesRemoved(let ids):
-            for id in ids { pendingText[id] = nil }
             index.remove(ids)
             bump()
         case .approval(let a): upsert(&approvals, a)
@@ -387,16 +380,21 @@ final class Store {
             inboxReads.told()
             inbox = i
         case .inbox(nil): Task { await readInbox() }
-        case .asks(let list): asks = list
         case .ai: aiRevision += 1
         case .agentReplies(let id, let list):
             // A question asked, answered or closed says so only here: the server sends no inbox with it.
             if replyBook.heard(id, list) { Task { await readInbox() } }
+            repliesChanged(id)
+        // Only the row that shows the words redraws.
+        case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
         case .agentAccess(let access):
             agentAccess = access
             replyBook.access.available = access.answers
+            replyNews += 1
             loadOpenReplies()
-        case .agentsPaused(let paused): replyBook.access.paused = paused
+        case .agentsPaused(let paused):
+            replyBook.access.paused = paused
+            replyNews += 1
         case .other: break
         }
     }
@@ -447,33 +445,6 @@ final class Store {
     func agent(_ id: String?) -> Agent? { id.flatMap { id in agents.first { $0.id == id } } }
     func conversation(_ id: String) -> Conversation? { conversations.first { $0.id == id } }
     func messageById(_ id: String) -> Message? { messages[id] }
-
-    /// A message's text as it streams in: only the views that show it follow it.
-    func live(_ m: Message) -> LiveText {
-        if let l = lives[m.id] { return l }
-        let l = LiveText(stored[m.id]?.text ?? m.text)
-        lives[m.id] = l
-        return l
-    }
-
-    /// The words that arrived, onto their messages, about ten times a second.
-    private func flushText() {
-        guard !flushing else { return }
-        flushing = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard let self else { return }
-            self.flushing = false
-            let pending = self.pendingText
-            self.pendingText = [:]
-            for (id, text) in pending {
-                guard var m = self.stored[id] else { continue }
-                m.text += text
-                self.index.put(m)
-                self.lives[id]?.text = m.text
-            }
-        }
-    }
 
     /// The lists, told that messages changed: at once when it's been a while, else once the burst settles.
     private func bump() {
@@ -538,31 +509,24 @@ final class Store {
     /// Questions agents asked this person.
     var asked: [Question] { (inbox?.questions ?? []).filter { $0.state == "open" }.sorted { $0.createdAt > $1.createdAt } }
 
-    /// On an older server: replies waiting for an answer of mine (the agent asked something).
-    var questions: [Message] {
-        _ = revision
-        guard inbox == nil else { return [] }
-        return messages.values.filter { $0.run?.status == "waiting_input" }.sorted { $0.at > $1.at }
-    }
-
     /// Everything that waits on this person.
     var waitingDocuments: [WaitingDocument] { (inbox?.documents ?? []).sorted { $0.updatedAt < $1.updatedAt } }
-    var waitingCount: Int { pendingApprovals.count + asked.count + questions.count + waitingDocuments.count }
+    var waitingCount: Int { pendingApprovals.count + asked.count + waitingDocuments.count }
 
-    var working: [Message] {
-        _ = revision
-        return index.working
+    /// Who is at work on what this person asked. Without the line, nobody knows.
+    var working: [AtWork] {
+        _ = replyNews
+        return phase == .live ? replyBook.working : []
     }
 
-    /// What the team finished lately, newest first.
-    func finished(limit: Int) -> [Message] {
-        _ = revision
-        return Array(messages.values.filter { $0.run?.status == "done" && !$0.text.isEmpty }.sorted { $0.at > $1.at }.prefix(limit))
+    /// The agents at work in a conversation, each one once.
+    func workingIn(_ conversationId: String) -> [String] {
+        working.reduce(into: []) { ids, w in if w.conversationId == conversationId, !ids.contains(w.agentId) { ids.append(w.agentId) } }
     }
 
     var upcomingRoutines: [Routine] { routines.filter { $0.enabled && $0.nextAt != nil }.sorted { ($0.nextAt ?? 0) < ($1.nextAt ?? 0) } }
 
-    func isWorking(_ agentId: String) -> Bool { _ = revision; return index.isWorking(agentId) }
+    func isWorking(_ agentId: String) -> Bool { working.contains { $0.agentId == agentId } }
 
     // MARK: actions
 
@@ -618,13 +582,15 @@ final class Store {
         }
     }
 
-    /// Waiting or being written, with Stop.
+    /// Waiting or being written.
     func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
-        phase == .live && serves("cancelAgentReply") ? replyBook.going(conversationId, thread: thread) : []
+        _ = replyNews
+        return phase == .live ? replyBook.going(conversationId, thread: thread) : []
     }
 
     /// Ended without a whole answer, with another go.
     func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
+        _ = replyNews
         guard phase == .live else { return [] }
         return replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true }
             .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
@@ -632,11 +598,32 @@ final class Store {
 
     /// Ended badly, with nothing to try.
     func replyOver(_ conversationId: String, thread: String?) -> AgentReply? {
-        phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
+        _ = replyNews
+        return phase == .live ? replyBook.over(conversationId, thread: thread) { agent($0)?.archived == true } : nil
     }
 
     /// Another go at it would be refused: it was repeated already, here or on another device.
-    func attemptGone(_ reply: AgentReply) -> Bool { phase == .live && replyBook.gone(reply) }
+    func attemptGone(_ reply: AgentReply) -> Bool {
+        _ = replyNews
+        return phase == .live && replyBook.gone(reply)
+    }
+
+    /// The words of a reply being written: only the views that show them follow them.
+    func live(_ reply: AgentReply) -> LiveText {
+        if let l = lives[reply.id] { return l.words }
+        let words = LiveText(replyBook.words(reply.conversationId, reply.id))
+        lives[reply.id] = (reply.conversationId, words)
+        return words
+    }
+
+    private func showWords(_ conversationId: String) {
+        for (id, l) in lives where l.conversationId == conversationId { l.words.text = replyBook.words(conversationId, id) }
+    }
+
+    private func repliesChanged(_ conversationId: String) {
+        showWords(conversationId)
+        replyNews += 1
+    }
 
     private func loadReplies(_ conversationId: String) async {
         guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
@@ -644,6 +631,7 @@ final class Store {
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
         replyBook.read(conversationId, since: since, list)
+        repliesChanged(conversationId)
     }
 
     private func loadOpenReplies() {
@@ -857,14 +845,10 @@ final class Store {
     }
     /// What is connected here for an agent to answer through.
     func aiOptions() async throws -> AiOptions { try await request("aiOptions", as: AiOptions.self) }
-    /// Where a piece of handed work was delivered, as a list names it: "#dados", or "DM".
-    func place(_ conversationId: String) -> String? {
-        guard let c = conversation(conversationId) else { return nil }
-        return c.isChannel ? "#\(c.name)" : String(localized: "DM")
+    /// Opens where an agent is at work.
+    func openWork(_ w: AtWork) {
+        if let thread = w.threadId { open(conversation: w.conversationId, root: thread) } else { go(.chat(w.conversationId)) }
     }
-    /// Opens a request where it lives: its thread in a channel, or the direct conversation it is in.
-    func open(_ ref: AskRef) { open(conversation: ref.conversationId, root: ref.workThread) }
-    func open(_ ask: Ask) { open(conversation: ask.conversationId, root: ask.workThread) }
     private func open(conversation id: String, root: String) {
         guard let c = conversation(id) else { return }
         go(c.isChannel ? .thread(id, root) : .chat(id))
@@ -990,7 +974,7 @@ final class Store {
     }
 }
 
-/// One message's text while it streams in (Store.live): a row that shows it follows this, and
+/// One reply's words while it is written (Store.live): the row that shows them follows this, and
 /// nothing else redraws.
 @MainActor @Observable
 final class LiveText {
