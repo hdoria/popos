@@ -50,6 +50,9 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
+// How long the same yes still opens once it linked the account: a second click,
+// not a second device.
+const SECOND_CLICK_MS = 10_000;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
 
@@ -138,7 +141,8 @@ export type Joined =
   | { key: string; status: "in" }
   | { status: "gone" | "stale" | "uninvited" };
 
-type Entered = { key: string; status: "in" } | { status: "stranger" };
+// `stale`: the account was linked too long ago for the way they came.
+type Entered = { key: string; status: "in" } | { status: "stale" | "stranger" };
 
 export type Linked =
   | { account?: string; status: "linked" }
@@ -498,7 +502,7 @@ export class PostgresCompanySignIn {
         label: o.label,
         now,
       });
-      if (came.status === "in") {
+      if (came.status !== "stranger") {
         return came;
       }
       const arrival: Arrival = {
@@ -625,11 +629,15 @@ export class PostgresCompanySignIn {
         ...named(arrival.account),
       };
     }
-    // This same account may have come in already, in another tab or on a second
-    // click.
-    const { at } = arrival;
-    const came = await this.enter(arrival, { at, label: p.label, now });
-    return came.status === "in" ? came : { status: seen.refused };
+    // This same account may have come in just now, in another tab or on a second
+    // click. Later than that, the way in is the provider's page, as on any day.
+    const came = await this.enter(arrival, {
+      at: arrival.at,
+      label: p.label,
+      linkedAfter: now - SECOND_CLICK_MS,
+      now,
+    });
+    return came.status === "stranger" ? { status: seen.refused } : came;
   }
 
   // Nobody the account opens for: whether an invite does, for the person to say
@@ -673,14 +681,15 @@ export class PostgresCompanySignIn {
   // is held until it is written, as with a code by email: a suspension under
   // way ends first and wins, and one that comes after takes the key with the
   // others. An account reactivated since they left takes only a newer visit.
+  // `linkedAfter`: for whoever didn't come straight from the provider.
   private async enter(
     proof: Proof,
-    o: { at: number; label: string; now: number }
+    o: { at: number; label: string; linkedAfter?: number; now: number }
   ): Promise<Entered> {
     return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
-      const { rows } = await c.query<{ id: string }>(
-        `SELECT p.id FROM company_accounts a
+      const { rows } = await c.query<{ id: string; linked_at: string }>(
+        `SELECT p.id, a.linked_at FROM company_accounts a
           JOIN company_sign_in s ON s.issuer = a.issuer
           JOIN people p ON p.id = a.person_id
          WHERE a.issuer = $1 AND a.subject = $2 AND s.client_id = $3
@@ -690,6 +699,9 @@ export class PostgresCompanySignIn {
       const [person] = rows;
       if (!person) {
         return { status: "stranger" };
+      }
+      if (Number(person.linked_at) <= (o.linkedAfter ?? 0)) {
+        return { status: "stale" };
       }
       const key = newKey();
       await keepKey(c, key, {

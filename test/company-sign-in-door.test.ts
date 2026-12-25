@@ -30,8 +30,9 @@ const company = new PostgresCompanySignIn(pool, {
 const comeBack = vi.spyOn(company, "back");
 const join = vi.spyOn(company, "join");
 
-// How long the database takes to say whose browser it is.
+// How long the database takes to say whose browser it is, and who it says.
 let lookup = 0;
+let here: Here | undefined;
 // The folder the server answers in.
 let base = "/";
 const server = createServer((req, res) => {
@@ -45,7 +46,7 @@ const server = createServer((req, res) => {
       linked: () => {
         // Nobody links here.
       },
-      me: async () => await sleep<Here | undefined>(lookup),
+      me: async () => await sleep(lookup, here),
     },
     ip: "203.0.113.7",
     req,
@@ -97,6 +98,7 @@ const waiting = (statuses: number[]): number =>
 
 beforeEach(async () => {
   base = "/";
+  here = undefined;
   doors = new Doors();
   comeBack.mockReset();
   join.mockReset();
@@ -227,6 +229,21 @@ test("shows an invite that changed before it counts, with what was typed", async
   // Nothing is wrong with the name, and this browser's half still serves.
   expect(html).not.toContain(`aria-invalid="true"`);
   expect(answer?.headers.getSetCookie()).toStrictEqual([]);
+});
+
+test("sends whoever is already in to the app, without another key", async () => {
+  lookup = 0;
+  here = { device: "device", name: "Ana", personId: "ana" };
+  const [answer] = await answers(1, "/sign-in/company/join", {
+    name: "Ana",
+    proof: "sealed",
+  });
+  expect(answer?.status).toBe(303);
+  expect(answer?.headers.get("location")).toBe("../../");
+  expect(answer?.headers.getSetCookie()).toStrictEqual([
+    expect.stringMatching(/^popos-company-join=; .*Max-Age=0$/u),
+  ]);
+  expect(join).not.toHaveBeenCalled();
 });
 
 test("holds nothing against who came in, or was turned down for who they are", async () => {

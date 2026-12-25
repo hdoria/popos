@@ -50,6 +50,8 @@ const PROOF = process.env.POSTGRES_PROOF === "1";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
+// How long the same yes still opens after it brought someone in.
+const AGAIN = 10_000;
 const LABEL = "Chrome · macOS";
 const STRANGER = { status: "stranger" };
 const UNINVITED = { status: "uninvited" };
@@ -732,6 +734,39 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
   });
 
   describe("the page that asks for the name", () => {
+    it(
+      "opens again for a second click, and for nothing later",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code, start);
+        // Open in another tab since then, with its own half of the proof.
+        const other = await welcomed(code, start);
+        const at = start + MINUTE;
+        const person = await personOf(await join(page, account.name, at));
+        for (const again of [page, other]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const second = await join(again, account.name, at + AGAIN - 1);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(personOf(second)).resolves.toBe(person);
+        }
+        const before = await written();
+        for (const later of [at + AGAIN, start + 29 * MINUTE]) {
+          for (const again of [page, other]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            await expect(
+              join(again, account.name, later)
+            ).resolves.toStrictEqual({ status: "stale" });
+          }
+        }
+        await expect(written()).resolves.toStrictEqual(before);
+        // Their account still opens it, from the start.
+        await expect(personOf(await come(code))).resolves.toBe(person);
+      },
+      LATE
+    );
+
     it(
       "serves only the browser that came back, for half an hour",
       async () => {
