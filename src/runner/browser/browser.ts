@@ -188,14 +188,25 @@ async function read(tab: Tab): Promise<Record<string, unknown>> {
   }
 }
 
+interface Focused {
+  // To another field, since it was last looked at.
+  moved: boolean;
+  secret: boolean;
+  value: string;
+}
+
 // Whether what is typed goes into a password field. One that can't be seen into
 // counts as one.
-async function focused(tab: Tab): Promise<{ secret: boolean; value: string }> {
+async function focused(tab: Tab): Promise<Focused> {
   try {
-    const { secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
-    return { secret: secret !== false, value: text(value) };
+    const { moved, secret, value } = record(await tab.run(FOCUSED, FOCUS_MS));
+    return {
+      moved: moved === true,
+      secret: secret !== false,
+      value: text(value),
+    };
   } catch {
-    return { secret: true, value: "" };
+    return { moved: false, secret: true, value: "" };
   }
 }
 
@@ -616,7 +627,11 @@ export class Browser {
   }
 
   async #input(tab: Tab, input: PersonInput): Promise<void> {
-    const { secret } = await focused(tab);
+    const { moved, secret } = await focused(tab);
+    // The page may have left the password by itself.
+    if (moved) {
+      this.#secrets.moved();
+    }
     if (input.kind === "text") {
       await write(tab, input.text);
       // The page may have moved to a password field in between.
@@ -658,7 +673,10 @@ export class Browser {
     await Promise.race([noted(), wait(FOCUS_MS)]);
   }
 
-  #shown({ secret, value }: { secret: boolean; value: string }): void {
+  #shown({ moved, secret, value }: Focused): void {
+    if (moved) {
+      this.#secrets.moved();
+    }
     if (secret && value !== "") {
       this.#secrets.shows(value);
     }

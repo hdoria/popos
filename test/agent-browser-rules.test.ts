@@ -286,6 +286,28 @@ describe("what a person typed into a password field", () => {
     );
   });
 
+  it("is hidden by field and whole when the page changed the field", () => {
+    const secrets = new TypedSecrets();
+    for (const digit of "7391") {
+      secrets.typed("0");
+      secrets.erased();
+      secrets.typed(digit);
+      secrets.shows(digit);
+      secrets.moved();
+    }
+    secrets.typed("hunter2xy");
+    secrets.erased();
+    secrets.moved();
+    secrets.typed("other987");
+    secrets.done();
+    expect(secrets.mask("7391hunter2x, hunter2x and other987")).toBe(
+      "••••, •••• and ••••"
+    );
+    secrets.typed("later123");
+    secrets.done();
+    expect(secrets.mask("7391, other987later123")).toBe("••••, ••••");
+  });
+
   it("leaves the page readable when it is very short", () => {
     const secrets = new TypedSecrets();
     secrets.typed("a1");
@@ -518,37 +540,85 @@ describe("what whoever watches sees", () => {
   });
 });
 
-describe("what a person types while the page moves on", () => {
-  it("is hidden when it went into a password field after all", async () => {
-    let inserted = false;
-    const valueOf = (expression: string): unknown => {
-      if (expression === FOCUSED) {
-        return { secret: inserted, value: "" };
-      }
-      return expression === LOOK ? { title: "Hi hunter2xyz" } : "complete";
+// What has the focus each time it is looked at: when they take the browser, and
+// before and after each text.
+const typedInto = async (
+  fields: { moved: boolean; secret: boolean; value: string }[],
+  texts: string[],
+  title: string
+): Promise<string> => {
+  let looks = 0;
+  const valueOf = (expression: string): unknown => {
+    if (expression === FOCUSED) {
+      looks += 1;
+      return fields[looks - 1];
+    }
+    return expression === LOOK ? { title } : "complete";
+  };
+  const { from, say, to } = chromeThat(({ method, params }) => {
+    if (method === "Target.setAutoAttach") {
+      say("Target.attachedToTarget", {
+        sessionId: "S",
+        targetInfo: { targetId: "page", type: "page" },
+      });
+    }
+    const results: Record<string, Record<string, unknown>> = {
+      "Runtime.evaluate": {
+        result: { value: valueOf(text(params?.expression)) },
+      },
+      "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
     };
-    const { from, say, to } = chromeThat(({ method, params }) => {
-      if (method === "Target.setAutoAttach") {
-        say("Target.attachedToTarget", {
-          sessionId: "S",
-          targetInfo: { targetId: "page", type: "page" },
-        });
-      }
-      inserted ||= method === "Input.insertText";
-      const results: Record<string, Record<string, unknown>> = {
-        "Runtime.evaluate": {
-          result: { value: valueOf(text(params?.expression)) },
-        },
-        "Target.getTargetInfo": { targetInfo: { url: "about:blank" } },
-      };
-      return { result: results[method] ?? {} };
-    });
-    const browser = await Browser.open(to, from, { sites: ["shop.com"] });
-    await browser.take(1);
-    await browser.input(1, [{ kind: "text", text: "hunter2xyz" }]);
-    const view = await browser.handBack(2);
-    expect(view.title).toBe("Hi ••••");
+    return { result: results[method] ?? {} };
+  });
+  const browser = await Browser.open(to, from, { sites: ["shop.com"] });
+  await browser.take(1);
+  await browser.input(
+    1,
+    texts.map((words) => ({ kind: "text", text: words }))
+  );
+  const view = await browser.handBack(2);
+  return view.title;
+};
+
+describe("what a person types while the page moves on", () => {
+  const plain = { moved: false, secret: false, value: "" };
+  const password = { moved: false, secret: true, value: "" };
+  const other = { ...password, value: "other9876" };
+
+  it("is hidden when it went into a password field after all", async () => {
+    const title = await typedInto(
+      [plain, plain, { ...password, moved: true }],
+      ["hunter2xyz"],
+      "Hi hunter2xyz"
+    );
+    expect(title).toBe("Hi ••••");
   }, 30_000);
+
+  it.each([
+    {
+      left: "a field of no password",
+      looks: [{ ...plain, moved: true }, plain, { ...other, moved: true }],
+    },
+    {
+      left: "another password at once",
+      looks: [{ ...password, moved: true }, password, other],
+    },
+    {
+      left: "another password later",
+      looks: [password, { ...password, moved: true }, other],
+    },
+  ])(
+    "leaves the password before it hidden, on to $left",
+    async ({ looks }) => {
+      const title = await typedInto(
+        [password, password, ...looks],
+        ["hunter2xyz", "other9876"],
+        "Hi hunter2xyz and other9876"
+      );
+      expect(title).toBe("Hi •••• and ••••");
+    },
+    30_000
+  );
 });
 
 describe("a browser given back halfway", () => {
