@@ -158,7 +158,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         ) : null}
         {store.phase === 'live' && <ActivityFeed />}
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
-        {store.phase === 'live' && !store.isAdmin ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
+        {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {deciding != null ? (
@@ -625,11 +625,11 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
     })
   }
 
-  const confirm = (ok: boolean) => {
+  const dismiss = () => {
     setBusy(true)
     store.launch(async () => {
       try {
-        await store.confirm(q, ok)
+        await store.dismissQuestion(q)
       } catch (e) {
         if (e instanceof Refusal) store.problem = e.why
         else throw e
@@ -639,14 +639,17 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
     })
   }
 
-  const who = <Who agentId={q.agentId} sentence={q.needsConfirm ? t('**%@** quer perguntar a %@', name, store.name(q.askedTo)) : t('**%@** pergunta', name)} />
+  const who = <Who agentId={q.agentId} sentence={t('**%@** pergunta', name)} />
   // With decisions (ask_user's options): the conversation's card, answered right here.
-  if (q.decisions.length > 0 && !q.needsConfirm) {
+  if (q.decisions.length > 0) {
     return (
       <>
         {who}
         <View style={{ paddingTop: 14 }}>
           <StoreAskCard id={q.id} questions={q.decisions} saved={q.answers} mode="answer" badge={null} fill="transparent" padding={0} />
+          <View style={{ paddingTop: 8 }}>
+            <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
+          </View>
         </View>
       </>
     )
@@ -657,12 +660,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
       {who}
       <Big text={plain(parts[0])} />
       <View style={{ paddingTop: 18, gap: 8 }}>
-        {q.needsConfirm ? (
-          <>
-            <InkButton title={t('Pode perguntar')} disabled={busy} onClick={() => confirm(true)} />
-            <SoftChoice title={t('Não')} disabled={busy} onClick={() => confirm(false)} />
-          </>
-        ) : parts[1].length > 0 ? (
+        {parts[1].length > 0 ? (
           <>
             {parts[1].map((o, i) => (
               <InkButton key={i} title={o} disabled={busy} onClick={() => reply(o)} />
@@ -675,6 +673,7 @@ function QuestionCard({ q, openConversation, answer }: { q: Question; openConver
             {c != null && store.conversation(c) != null ? <SoftChoice title={t('Abrir a conversa')} onClick={() => openConversation(c)} /> : null}
           </>
         )}
+        <SoftChoice title={t('Dispensar')} disabled={busy} onClick={dismiss} />
       </View>
     </>
   )
@@ -823,6 +822,9 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
       }
     })
   }
+
+  // With no agent and no channel, a request would go to the Tuca: only where there is one.
+  if (store.team.length === 0 && channels.length === 0 && !store.serves('ensureTuca')) return null
 
   return (
     <View

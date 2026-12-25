@@ -10,6 +10,11 @@ import TucanoCore
 // the agent picked) something without leaving. Around a conversation, the marks of handed work: what
 // a reply asked of whom, where a request's answer goes, and the answer that came back, folded.
 
+private extension Store {
+    /// May change who answers to whom, and the sectors: they are part of each agent.
+    var arranges: Bool { isAdmin && serves("saveAgent") }
+}
+
 /// The way in, on top of the team's cards.
 struct OrgEntry: View {
     @Environment(Store.self) private var store
@@ -82,7 +87,7 @@ struct OrgScreen: View {
             }
             .padding(.horizontal, 20).padding(.top, 8)
             if !store.openAsks.isEmpty { now.padding(.top, 14) }
-            if b.lines.isEmpty { start.padding(.horizontal, 20).padding(.top, 16) }
+            if b.lines.isEmpty, store.serves("saveAgent") { start.padding(.horizontal, 20).padding(.top, 16) }
 
             GeometryReader { geo in
                 let size = Self.size(of: b)
@@ -103,7 +108,7 @@ struct OrgScreen: View {
             }
             .overlay(alignment: .bottomTrailing) { tools(b).padding(12) }
             .overlay(alignment: .bottomLeading) {
-                if store.isAdmin, b.spots.count > 2 {
+                if store.arranges, b.spots.count > 2 {
                     Text(carried == nil ? "Segure um agente e leve até outro pra mudar a quem ele responde" : "Solte sobre quem ele vai responder (em você: ninguém)")
                         .font(.system(size: 11, weight: carried == nil ? .regular : .semibold)).foregroundStyle(carried == nil ? Theme.text3 : Theme.actionText)
                         .frame(maxWidth: 190, alignment: .leading).padding(.leading, 16).padding(.bottom, 14)
@@ -342,7 +347,7 @@ struct OrgScreen: View {
         .opacity(carried != nil && !held && !goes ? 0.4 : 1)
         .animation(.spring(duration: 0.25), value: held)
         .onTapGesture { picked = a }
-        .gesture(carry(a), isEnabled: store.isAdmin)
+        .gesture(carry(a), isEnabled: store.arranges)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -616,7 +621,7 @@ struct OrgSheet: View {
                         HStack {
                             Text("Responde a").foregroundStyle(Theme.text)
                             Spacer()
-                            if store.isAdmin {
+                            if store.arranges {
                                 Menu {
                                     Button("Ninguém") { change(nil) }
                                     ForEach(Org.bosses(for: a.id, in: store.agents)) { b in
@@ -635,7 +640,7 @@ struct OrgSheet: View {
                         }
                         .frame(minHeight: 48)
                         // Only for one that answers to no agent: an entry point is over the sectors, in none.
-                        if a.reportsTo == nil, store.isAdmin || a.entry {
+                        if a.reportsTo == nil, store.arranges || a.entry {
                             Divider().overlay(Theme.border)
                             Toggle(isOn: Binding(get: { a.entry }, set: { on in Task { do { try await store.setEntry(a, on) } catch { store.problem = error.localizedDescription } } })) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -643,7 +648,7 @@ struct OrgSheet: View {
                                     Text("Você fala com ele, e ele passa cada parte ao setor certo. Os times abaixo dele são os setores.").font(.footnote).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            .tint(Theme.action).disabled(!store.isAdmin).padding(.vertical, 10)
+                            .tint(Theme.action).disabled(!store.arranges).padding(.vertical, 10)
                         }
                         Divider().overlay(Theme.border)
                         fact("Canais", channels.isEmpty ? (a.reportsTo == nil ? String(localized: "Nenhum") : String(localized: "Nenhum: os pedidos chegam na DM dele")) : channels.map { "#\($0.name)" }.joined(separator: ", "))
@@ -734,7 +739,7 @@ struct SectorSheet: View {
         if let h = store.agent(headId) {
             let members = Org.below(h.id, in: store.agents).count + 1
             let asks = store.openAsks.filter { $0.to == h.id && Org.way(from: $0.from, to: $0.to, in: store.agents) == .sector }
-            let shown = Org.sectorName(store.isAdmin ? typed(h) : h, of: String(localized: "Setor de"))
+            let shown = Org.sectorName(store.arranges ? typed(h) : h, of: String(localized: "Setor de"))
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 14) {
@@ -746,7 +751,7 @@ struct SectorSheet: View {
                         }
                     }
 
-                    if store.isAdmin {
+                    if store.arranges {
                         VStack(alignment: .leading, spacing: 8) {
                             label("Nome do setor")
                             TextField(Org.sectorName(Agent(id: h.id, name: h.name), of: String(localized: "Setor de")), text: $name)
@@ -840,7 +845,7 @@ struct SectorSheet: View {
     }
 
     private func save(_ h: Agent) {
-        guard store.isAdmin, changed(h) else { return }
+        guard store.arranges, changed(h) else { return }
         let (n, d) = (clean(name), clean(does))
         Task {
             do {

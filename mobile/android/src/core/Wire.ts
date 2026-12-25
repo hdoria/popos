@@ -27,6 +27,7 @@ import {
   Skill as SkillModel,
 } from './Models'
 import { isSpaceSeparator } from './Markdown'
+import { AgentReply } from './Replies'
 
 /** The server's event stream (src/server: GET /events), line by line, into whole events. */
 export class SSEParser {
@@ -157,9 +158,14 @@ export type Event =
   /** Someone joined, left or changed their name. */
   | { readonly kind: 'people'; readonly people: Person[]; readonly former: Person[] }
   /** What waits on this person changed. */
-  | { readonly kind: 'inbox'; readonly inbox: InboxModel }
+  /** What waits on this person changed; null: it only says so, and the inbox has to be read again. */
+  | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
   | { readonly kind: 'asks'; readonly asks: Ask[] }
+  /** The replies this person asked for in a conversation, all of them again. */
+  | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
+  | { readonly kind: 'agentAccess'; readonly available: boolean }
+  | { readonly kind: 'agentsPaused'; readonly paused: boolean }
   | { readonly kind: 'other'; readonly type: string }
 
 export const Event = {
@@ -250,9 +256,17 @@ export const Event = {
       case 'people':
         return { kind: 'people', people: field('people', peopleList) ?? [], former: field('former', peopleList) ?? [] }
       case 'inbox':
-        return { kind: 'inbox', inbox: field('inbox', InboxModel) ?? new InboxModel() }
+        return { kind: 'inbox', inbox: field('inbox', InboxModel) }
       case 'delegations':
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
+      case 'agent_replies': {
+        const replies = field('replies', AgentReply.list)
+        return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
+      }
+      case 'agent_access':
+        return { kind: 'agentAccess', available: at(obj(at(o, 'access')), 'service') === 'available' }
+      case 'agents_paused':
+        return { kind: 'agentsPaused', paused: at(o, 'paused') === true }
       default:
         return { kind: 'other', type }
     }

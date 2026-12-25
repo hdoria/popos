@@ -569,7 +569,7 @@ export function CitedFiles({ message }: { message: Message }) {
   const working = message.run?.isWorking;
   useEffect(() => {
     if (found.id !== message.id) setFound({ id: message.id, files: [] });
-    if (working === true) return;
+    if (working === true || !store.serves('localPath')) return;
     const paths = citedPaths(message.text);
     if (paths.length === 0) return;
     let live = true;

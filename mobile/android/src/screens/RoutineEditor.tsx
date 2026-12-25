@@ -359,7 +359,7 @@ export function RoutineEditor({ existing, onDismiss }: { existing: Routine | nul
                     />
                     {argsJSON == null ? <Text style={[body(12), { color: T.danger }]}>{t('JSON inválido: use um objeto, ex.: {"state": "Todo"}')}</Text> : null}
                   </View>
-                  <FormButton title={t('Testar agora')} icon={Icons.Search} enabled={trigger != null} onClick={test} />
+                  {store.serves('checkTrigger') ? <FormButton title={t('Testar agora')} icon={Icons.Search} enabled={trigger != null} onClick={test} /> : null}
                   {check != null ? <Text style={[body(12), { color: T.text2, paddingBottom: 10 }]}>{check}</Text> : null}
                 </>
               )}

@@ -47,6 +47,9 @@ import { DropdownMenu, FormField, MenuChoice, TucanoSwitch, rememberHaptics } fr
 const WHITE = '#ffffff'; // Kotlin's Color.White
 const SHADOW = '#000000'; // Compose's shadow color
 
+/** May change who answers to whom, and the sectors: they are part of each agent. */
+const arranges = (store: Store): boolean => store.isAdmin && store.serves('saveAgent');
+
 /** The way in, on top of the team's cards. */
 export function OrgEntry() {
   const store = useStore();
@@ -216,7 +219,7 @@ export function OrgScreen() {
               <Text style={[body(15), { color: T.text2 }]}>{lede(b, agents)}</Text>
             </View>
             {openAsks.length > 0 ? <NowChips open={openAsks} style={{ marginTop: 14 }} /> : null}
-            {b.lines.length === 0 ? (
+            {b.lines.length === 0 && store.serves('saveAgent') ? (
               <StartCard
                 style={{ marginHorizontal: 20, marginTop: 16 }}
                 pick={(a) => move(store.team.filter((x) => x.id !== a.id && x.reportsTo === null).map((x) => x.id), a.id, t('Todos respondem a %@ agora.', a.name))}
@@ -472,7 +475,7 @@ function OrgBoard({
   const pills = useRef(new Map<string, number>()).current; // each sector name's width, for a tap on it
 
   const agents = store.agents;
-  const admin = store.isAdmin;
+  const admin = arranges(store);
   const size = m.size(b);
 
   useEffect(() => {
@@ -1391,7 +1394,7 @@ function OrgSheet({ agentId, change, ask, onDismiss }: { agentId: string; change
         <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 20, paddingHorizontal: 16 }}>
           <View style={{ alignSelf: 'stretch', minHeight: 48, flexDirection: 'row', alignItems: 'center' }}>
             <Text style={[body(16), { color: T.text, flex: 1 }]}>{t('Responde a')}</Text>
-            {store.isAdmin ? (
+            {arranges(store) ? (
               <View style={{ flexShrink: 1 }}>
                 <Pressable
                   onPress={() => setMenu(true)}
@@ -1415,14 +1418,14 @@ function OrgSheet({ agentId, change, ask, onDismiss }: { agentId: string; change
             )}
           </View>
           {/* Only for one that answers to no agent: an entry point is over the sectors, in none. */}
-          {a.reportsTo === null && (store.isAdmin || a.entry) ? (
+          {a.reportsTo === null && (arranges(store) || a.entry) ? (
             <>
               <Divider />
               <Pressable
                 onPress={() => set(!a.entry)}
-                disabled={!store.isAdmin}
+                disabled={!arranges(store)}
                 accessibilityRole="switch"
-                accessibilityState={{ checked: a.entry, disabled: !store.isAdmin }}
+                accessibilityState={{ checked: a.entry, disabled: !arranges(store) }}
                 style={{ alignSelf: 'stretch', paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
                 <View style={{ flex: 1, gap: 2 }}>
@@ -1430,7 +1433,7 @@ function OrgSheet({ agentId, change, ask, onDismiss }: { agentId: string; change
                   <Text style={[body(13), { color: T.text3 }]}>{t('Você fala com ele, e ele passa cada parte ao setor certo. Os times abaixo dele são os setores.')}</Text>
                 </View>
                 {/* the row takes the tap */}
-                <TucanoSwitch checked={a.entry} onChange={null} enabled={store.isAdmin} on={T.action} />
+                <TucanoSwitch checked={a.entry} onChange={null} enabled={arranges(store)} on={T.action} />
               </Pressable>
             </>
           ) : null}
@@ -1532,7 +1535,7 @@ function SectorSheet({ headId, onDismiss }: { headId: string; onDismiss: () => v
   const clean = (s: string): string => s.replace(/\s+/g, ' ').trim();
   const changed = (x: Agent): boolean => clean(name) !== clean(x.sectorName ?? '') || clean(does) !== clean(x.sectorDoes ?? '');
   const save = (x: Agent) => {
-    if (!store.isAdmin || !changed(x)) return;
+    if (!arranges(store) || !changed(x)) return;
     const n = clean(name);
     const d = clean(does);
     store.launch(async () => {
@@ -1564,7 +1567,7 @@ function SectorSheet({ headId, onDismiss }: { headId: string; onDismiss: () => v
   const members = Org.below(h.id, store.agents).length + 1;
   const asks = store.openAsks.filter((x) => x.to === h.id && Org.way(x.from, x.to, store.agents) === 'sector');
   // The head as it would be with the name being typed, for the title.
-  const shown = Sector.name(store.isAdmin ? h.copy({ sectorName: name }) : h);
+  const shown = Sector.name(arranges(store) ? h.copy({ sectorName: name }) : h);
   const field = 16;
   return (
     <Sheet onDismiss={onDismiss} cancel={t('Fechar')}>
@@ -1579,7 +1582,7 @@ function SectorSheet({ headId, onDismiss }: { headId: string; onDismiss: () => v
           </View>
         </View>
 
-        {store.isAdmin ? (
+        {arranges(store) ? (
           <View style={{ gap: 8 }}>
             <SectorLabel text={t('Nome do setor')} />
             <View style={{ alignSelf: 'stretch', minHeight: 46, backgroundColor: T.panel, borderRadius: field, paddingHorizontal: 14, justifyContent: 'center' }}>

@@ -613,8 +613,8 @@ export function DraftCard({ message }: { message: Message }) {
         <Text style={[body(12), { color: T.text3 }]}>{t('Trocada por uma proposta mais nova.')}</Text>
       ) : (
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <SoftButton title={t('Descartar')} style={{ flex: 1 }} enabled={!busy} onClick={() => store.launch(() => store.dismissDraft(message.id))} />
-          <SoftButton title={t('Criar %@', draft.name)} style={{ flex: 1 }} color={T.action} text="#ffffff" enabled={!busy} onClick={create} />
+          {store.serves('settleDraft') ? <SoftButton title={t('Descartar')} style={{ flex: 1 }} enabled={!busy} onClick={() => store.launch(() => store.dismissDraft(message.id))} /> : null}
+          {store.serves('createFromDraft') ? <SoftButton title={t('Criar %@', draft.name)} style={{ flex: 1 }} color={T.action} text="#ffffff" enabled={!busy} onClick={create} /> : null}
         </View>
       )}
     </View>
