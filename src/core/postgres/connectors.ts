@@ -747,6 +747,10 @@ export class PostgresConnectors {
       return { needsApp: true };
     }
     const request = {
+      // Before the person signs in for nothing.
+      mayTrade: async (url: string) => {
+        await this.mayTrade(url);
+      },
       redirectUrl: this.o.callback,
       url: wanted.url,
       ...(app === undefined ? {} : { app }),
@@ -755,14 +759,10 @@ export class PostgresConnectors {
         ? { extra: { access_type: "offline", prompt: "consent" } }
         : {}),
     };
-    const begun = await this.reaching(wanted.url, async (o) => {
-      const answer = await beginSignIn(request, o);
-      if (answer !== "no-registration") {
-        // Where the code is traded, before the person signs in for nothing.
-        await this.mayTrade(answer.pending.authority.token_endpoint);
-      }
-      return answer;
-    }).catch(async (error: unknown) => {
+    const begun = await this.reaching(
+      wanted.url,
+      async (o) => await beginSignIn(request, o)
+    ).catch(async (error: unknown) => {
       throw await this.stopped(error, {
         actor: from.personId,
         name: wanted.name,

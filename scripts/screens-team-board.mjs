@@ -117,9 +117,13 @@ const talk = () => [
   comment("last", "bruno", 5, "Já deixei a tabela na pasta de Vendas."),
 ];
 
+// On the card, in the app that is open now.
+/** @type {Comment[]} */
+let said = [];
+
 /** @type {(board: TeamBoard) => Parameters<typeof withApp>[0]["calls"]} */
 const serverOf = (board) => {
-  const said = talk();
+  said = talk();
   return {
     /** @type {(asked: Move, tell: Tell) => void} */
     moveTeamCard: ({ before, column, id }, tell) => {
@@ -285,6 +289,25 @@ const changes = async (page, board) => {
   await frame(page, "columns", ".tb-edit");
 };
 
+// Someone deletes the comment I am changing: the page hears of it when it reads
+// the card again.
+/** @type {Capture} */
+const deleted = async (page) => {
+  const quote = page.locator('[data-card="quote"]');
+  const mine = page.locator('[data-comment="answer"]');
+  await quote.click();
+  await mine.getByRole("button", { exact: true, name: "Editar" }).click();
+  await mine.locator("textarea").fill("Dá. Mando as duas contas até sexta.");
+  said = said.filter(({ id }) => id !== "answer");
+  await page.getByRole("button", { exact: true, name: "Fechar" }).click();
+  await quote.click();
+  await until(page, '[data-comment="answer"] [role="alert"]');
+  await frame(page, "comment-deleted", ".tb-talk");
+  await page.setViewportSize({ height: 844, width: 390 });
+  await mine.locator("textarea").scrollIntoViewIfNeeded();
+  await frame(page, "phone-comment-deleted", ".tb-talk");
+};
+
 /** @type {Capture} */
 const member = async (page) => {
   const columns = page.getByRole("button", { exact: true, name: "Columns" });
@@ -358,6 +381,7 @@ const story = async ({ out }) => {
   await inTheme("light");
   await inTheme("dark");
   await open("columns", { language: "pt", theme: "light" }, changes);
+  await open("columns", { language: "pt", theme: "light" }, deleted);
   await open("cards", { language: "en", theme: "light" }, member);
   await open("columns", { language: "pt", theme: "light" }, phone);
   await open("columns", { language: "pt", theme: "light" }, crowded);

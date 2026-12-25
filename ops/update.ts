@@ -74,8 +74,10 @@ when the one before works.
 export const BEFORE = `${DATABASE}_before`;
 const FAILED = `${DATABASE}_failed`;
 
+// psql runs what it has when its input ends, and both names start with the one
+// in use. Inside quotes, a name that was cut short is refused.
 const drop = (name: string): string =>
-  `DROP DATABASE IF EXISTS ${name} WITH (FORCE);`;
+  `DROP DATABASE IF EXISTS "${name}" WITH (FORCE);`;
 const LET_IN = `ALTER DATABASE ${DATABASE} ALLOW_CONNECTIONS true;`;
 const KEEP_OUT = [
   `ALTER DATABASE ${DATABASE} ALLOW_CONNECTIONS false;`,

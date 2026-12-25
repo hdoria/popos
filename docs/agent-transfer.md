@@ -4,7 +4,7 @@ Whoever [manages agents](postgres-agents.md) can take agents out of an installat
 
 ## Exporting
 
-Open an agent's page and choose **Export**. Other agents can go in the same file. The server writes the file, and the page shows it before the download.
+On an agent's page, open **More actions** and choose **Export**. Other agents can go in the same file. The server writes the file, and the page shows it before the download.
 
 | In the file | Never in the file |
 | --- | --- |
@@ -14,7 +14,7 @@ Open an agent's page and choose **Export**. Other agents can go in the same file
 
 The server writes each field by name. A field added to an agent or a skill later stays home until someone adds it to `src/core/postgres/agent-transfer-format.ts`. A skill that every agent uses goes as a skill of the exported ones, and a skill shared with an agent that stays doesn't mention it.
 
-People write the instructions and the skills, so they can hold a name, a price or a password. The page asks to read them again, and lists what looks like a password or key, an email, a phone or document number, an address, or the name of someone here. It shows a password or key masked, also inside an address. The list helps and can miss things: nothing is taken out of the file.
+People write the instructions and the skills, so they can hold a name, a price or a password. The page asks to read them again, and lists what looks like a password or key, an email, a phone or document number, an address, or the name of someone here. It shows a password or key masked, whole, also inside an address, on the line under "Password:" and in the address of a chat's webhook. The list helps and can miss things: nothing is taken out of the file.
 
 Someone who sees only some agents can export only those. To them, another agent's id gets the same answer as one that doesn't exist.
 
@@ -32,7 +32,7 @@ The file is text from anywhere, and nothing in it is trusted:
 - It holds up to 40 agents, 100 skills and 1,000,000 characters. An export that would go over is refused too.
 - A file cut short, from a newer version, with a part this version doesn't know, or with two equal handles or skill names is refused with the reason.
 - Each value passes the rules that apply to an agent or a skill made here. A skill's name becomes a short slug. No name is ever a path, an id or an address.
-- Characters that don't show, such as direction marks and tags, are removed from the texts, so the preview shows what the agent will be told. More than two empty lines in a row become two, and 80 blanks in a row become one space, so that nothing hides after them. A line with only signs that draw nothing, such as a joiner or an empty Braille cell, counts as empty.
+- Characters that don't show, such as direction marks and tags, are removed from the texts, so the preview shows what the agent will be told. More than two empty lines in a row become two, and 80 blanks in a row become one space, so that nothing hides after them. A line with only signs that draw nothing, such as a joiner, an empty Braille cell or a place Unicode gives to no character, counts as empty.
 
 ## The format
 

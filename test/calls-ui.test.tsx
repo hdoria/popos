@@ -197,6 +197,8 @@ const { CallPreview } =
 const { CallRings } = await import("../src/renderer/src/components/CallRing");
 const { CallStage } = await import("../src/renderer/src/components/CallStage");
 const { enterCall, leaveCall } = await import("../src/renderer/src/call-room");
+const { keepProposalDraft, proposalDraft } =
+  await import("../src/renderer/src/proposal-drafts");
 const { closeWithAccess } = await import("../src/renderer/src/signed-out");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
@@ -860,23 +862,27 @@ describe("the screens of a call", () => {
     expect(wanted).toMatchObject({ cameraId: "cam-2", microphoneId: "mic-2" });
   });
 
-  it("lets go of every device, and leaves the call, once this device is signed out", async () => {
+  it("lets go of every device, the call and what was written once this device is signed out", async () => {
     closeWithAccess(root);
     await enter(PAIR);
     await show(SALES);
     kept.set("tucano.call", '{"camera":true,"microphone":true}');
     await click("Meet");
     expect(open).toBe(2);
+    keepProposalDraft("p1", { typed: { title: "Call Ana" } });
+    expect(proposalDraft("p1")).not.toStrictEqual({});
     media.length = 0;
     await settle(() => {
       runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
         Event: window.Event,
         document,
+        window,
       });
     });
     expect(document.body.textContent).toContain("signed out");
     expect(open).toBe(0);
     expect(media).toStrictEqual(["leave"]);
+    expect(proposalDraft("p1")).toStrictEqual({});
   });
 
   it("closes the preview of whoever answers a call instead", async () => {

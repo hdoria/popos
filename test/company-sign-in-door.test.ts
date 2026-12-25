@@ -30,8 +30,9 @@ const company = new PostgresCompanySignIn(pool, {
 const comeBack = vi.spyOn(company, "back");
 const join = vi.spyOn(company, "join");
 
-// How long the database takes to say whose browser it is.
+// How long the database takes to say whose browser it is, and who it says.
 let lookup = 0;
+let here: Here | undefined;
 // The folder the server answers in.
 let base = "/";
 const server = createServer((req, res) => {
@@ -45,7 +46,7 @@ const server = createServer((req, res) => {
       linked: () => {
         // Nobody links here.
       },
-      me: async () => await sleep<Here | undefined>(lookup),
+      me: async () => await sleep(lookup, here),
     },
     ip: "203.0.113.7",
     req,
@@ -97,6 +98,7 @@ const waiting = (statuses: number[]): number =>
 
 beforeEach(async () => {
   base = "/";
+  here = undefined;
   doors = new Doors();
   comeBack.mockReset();
   join.mockReset();
@@ -157,6 +159,7 @@ test.each([
   { status: "stale" },
   { status: "uninvited" },
   { error: "That name is taken", info: { role: "member" }, status: "again" },
+  { info: { role: "member" }, proof: "sealed again", status: "changed" },
 ] satisfies Joined[])(
   "lets twenty tries at accepting an invite through when each ends $status",
   async (done) => {
@@ -198,6 +201,50 @@ test("asks someone new for their name, on a page only this browser can answer", 
     /^popos-company-join=\S+; HttpOnly; SameSite=Strict; Path=\/; Max-Age=1800$/u
   );
   expect(gone).toMatch(/^popos-company=; .*Max-Age=0$/u);
+});
+
+test("shows an invite that changed before it counts, with what was typed", async () => {
+  lookup = 0;
+  join.mockImplementation(
+    async () =>
+      await sleep(1, {
+        account: "ana@pomar.example.com",
+        info: { about: "Vendas", by: "Caio", name: "Ana", role: "admin" },
+        proof: "sealed again",
+        status: "changed",
+      } as const)
+  );
+  const [answer] = await answers(1, "/sign-in/company/join", {
+    about: "Compras",
+    name: "Ana Prado",
+    proof: "sealed",
+  });
+  const html = (await answer?.text()) ?? "";
+  expect(answer?.status).toBe(200);
+  expect(html).toContain("Caio invited you");
+  expect(html).toContain('role="alert">The invite changed');
+  expect(html).toContain("You join as an Admin, and you see everything.");
+  expect(html).toContain('name="proof" value="sealed again"');
+  expect(html).toContain('value="Ana Prado"');
+  expect(html).toContain('value="Compras"');
+  // Nothing is wrong with the name, and this browser's half still serves.
+  expect(html).not.toContain(`aria-invalid="true"`);
+  expect(answer?.headers.getSetCookie()).toStrictEqual([]);
+});
+
+test("sends whoever is already in to the app, without another key", async () => {
+  lookup = 0;
+  here = { device: "device", name: "Ana", personId: "ana" };
+  const [answer] = await answers(1, "/sign-in/company/join", {
+    name: "Ana",
+    proof: "sealed",
+  });
+  expect(answer?.status).toBe(303);
+  expect(answer?.headers.get("location")).toBe("../../");
+  expect(answer?.headers.getSetCookie()).toStrictEqual([
+    expect.stringMatching(/^popos-company-join=; .*Max-Age=0$/u),
+  ]);
+  expect(join).not.toHaveBeenCalled();
 });
 
 test("holds nothing against who came in, or was turned down for who they are", async () => {

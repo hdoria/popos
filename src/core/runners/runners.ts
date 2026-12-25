@@ -10,6 +10,8 @@ export class Runners {
   // that happens in a moment: a link says what it likes, as often as it likes.
   changed?: () => void;
   private readonly lines = new Map<string, RunnerLine>();
+  // No id is ever given twice.
+  private readonly removed = new Set<string>();
   private soon: NodeJS.Timeout | undefined;
   // The server is on its way out, and holds no link's question any more.
   stopped = false;
@@ -49,8 +51,14 @@ export class Runners {
 
   // Its key opens nothing any more: whatever was open there ends.
   drop(id: string): void {
+    this.removed.add(id);
     this.lines.get(id)?.end();
     this.lines.delete(id);
+  }
+
+  // Also for whoever found its key just before.
+  dropped(id: string): boolean {
+    return this.removed.has(id);
   }
 
   stop(): void {

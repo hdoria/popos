@@ -127,7 +127,6 @@ const lastPicture = (icon: string): string | undefined => {
   const made: Made[] = [];
   const document = {
     body: { replaceChildren: () => {} },
-    dispatchEvent: () => true,
     createElement: (tag: string): Made => {
       const node: Made = { append: () => {}, style: {}, tag };
       made.push(node);
@@ -138,7 +137,12 @@ const lastPicture = (icon: string): string | undefined => {
       textContent: JSON.stringify({ icon, name: "Acme" }),
     }),
   };
-  runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, { Event, document });
+  const window = { dispatchEvent: () => true };
+  runInNewContext(`${ACCESS_SHIM}; access.answer(401)`, {
+    document,
+    Event,
+    window,
+  });
   return made.find((node) => node.tag === "img")?.src;
 };
 

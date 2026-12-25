@@ -108,9 +108,10 @@ describe('the page shim for a browser outside a secure context', () => {
 // The page says so plainly and stops, instead of keeping what it showed and dropping what's sent.
 type Node = { tag: string; textContent: string; style: { cssText: string }; children: Node[]; append: (...n: Node[]) => void }
 // `brandData`: the text of the page's #brand-data, as the server writes it (src/server/brand.ts brandIndex).
-function page(lang: string, answer: () => Promise<{ status: number }>, brandData?: string): { access: { gone: boolean; answer: (s: number) => boolean; check: () => Promise<boolean> }; body: Node[]; asked: string[]; title: () => string } {
+function page(lang: string, answer: () => Promise<{ status: number }>, brandData?: string): { access: { gone: boolean; answer: (s: number) => boolean; check: () => Promise<boolean> }; body: Node[]; asked: string[]; heard: string[]; title: () => string } {
   const body: Node[] = []
   const asked: string[] = []
+  const heard: string[] = []
   const el = (tag: string): Node => {
     const n: Node = { tag, textContent: '', style: { cssText: '' }, children: [], append: (...c) => void n.children.push(...c) }
     return n
@@ -118,14 +119,14 @@ function page(lang: string, answer: () => Promise<{ status: number }>, brandData
   const document = {
     documentElement: { lang },
     title: 'Before',
-    dispatchEvent: () => true,
     createElement: el,
     getElementById: (id: string) => (id === 'brand-data' && brandData !== undefined ? { textContent: brandData } : null),
     body: { replaceChildren: (...n: Node[]) => void body.splice(0, body.length, ...n) }
   }
   const fetch = (url: string) => (asked.push(url), answer())
-  const access = new Function('document', 'fetch', `${ACCESS_SHIM}; return access`)(document, fetch)
-  return { access, body, asked, title: () => document.title }
+  const window = { dispatchEvent: (e: Event) => heard.push(e.type) }
+  const access = new Function('document', 'fetch', 'window', `${ACCESS_SHIM}; return access`)(document, fetch, window)
+  return { access, body, asked, heard, title: () => document.title }
 }
 const text = (n: Node): string => [n.textContent, ...n.children.map(text)].join(' ')
 
@@ -141,6 +142,15 @@ describe('the page when its access ends', () => {
     const en = page('en', async () => ({ status: 200 }))
     en.access.answer(401)
     expect(text(en.body[0]!)).toContain(`This device has been signed out of ${PRODUCT.displayName}.`)
+  })
+
+  it('tells the app once, which forgets what was written in it', () => {
+    const p = page('en', async () => ({ status: 200 }))
+    p.access.answer(200)
+    expect(p.heard).toStrictEqual([])
+    p.access.answer(401)
+    p.access.answer(401)
+    expect(p.heard).toStrictEqual(['tucano:signed-out'])
   })
 
   it.each([['pt-BR', 'Entrar de novo', 'desconectado'], ['tr', 'Yeniden giriş yap', 'oturumu kapatıldı'], ['en', 'Sign in again', 'signed out'], ['fr', 'Sign in again', 'signed out']])('in %s, offers the way back in the same language as the rest', (lang, back, title) => {
@@ -436,13 +446,20 @@ describe('the bridge script the server sends', () => {
 // reloaded while the network is still coming back, it would fail to load and leave a blank window.
 describe('starting the page again after a drop', () => {
   afterEach(() => vi.useRealTimers())
-  const browser = (answers: (() => Promise<{ ok: boolean; status: number }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number } => {
+  const browser = (answers: (() => Promise<{ ok: boolean; status: number }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
     const asked: { url: string; method?: string }[] = []
+    const heard: string[] = []
     let reloads = 0
     const fetch = (url: string, init?: { method?: string }) => (asked.push({ url, method: init?.method }), (answers.shift() ?? (() => Promise.reject(new Error('offline'))))())
-    const location = { reload: () => void reloads++ }
-    const reloader = new Function('fetch', 'location', 'AbortController', `${RELOAD_SHIM}; return reloader`)(fetch, location, AbortController)
-    return { reloader, asked, reloads: () => reloads }
+    const location = {
+      reload: () => {
+        heard.push('reload')
+        reloads++
+      }
+    }
+    const window = { dispatchEvent: (e: Event) => heard.push(e.type) }
+    const reloader = new Function('fetch', 'location', 'AbortController', 'window', `${RELOAD_SHIM}; return reloader`)(fetch, location, AbortController, window)
+    return { reloader, asked, reloads: () => reloads, heard }
   }
   const down = () => Promise.reject(new Error('offline'))
   const up = (status = 200) => () => Promise.resolve({ ok: status < 300, status })
@@ -491,6 +508,17 @@ describe('starting the page again after a drop', () => {
     const idle = browser([])
     idle.reloader.nudge() // nothing to start again: nothing asked
     expect(idle.asked).toHaveLength(0)
+  })
+
+  it('a device signed out while the line was down: the app hears it before the page goes', async () => {
+    const out = browser([up(401)])
+    out.reloader.start()
+    await flush()
+    expect(out.heard).toStrictEqual(['tucano:signed-out', 'reload'])
+    const here = browser([up()])
+    here.reloader.start()
+    await flush()
+    expect(here.heard).toStrictEqual(['reload'])
   })
 
   it('the bridge starts it instead of reloading, and the network coming back nudges it', () => {

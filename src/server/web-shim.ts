@@ -1,5 +1,4 @@
 import { DISPLAY_NAME, PRODUCT } from '../shared/product'
-import { SIGNED_OUT } from '../shared/signed-out'
 
 // What a browser keeps from a page that isn't a secure context. Over plain HTTP on a private
 // address (Tailscale, a home network) it has no crypto.randomUUID, no crypto.subtle and no
@@ -107,6 +106,8 @@ export const INSECURE_CONTEXT_SHIM = `(() => {
 // reconnecting, so nothing seems to work while it silently doesn't. Defines `access` for the bridge:
 // `answer(status)` with a server's answer (true: access is gone), `check()` after the line dropped
 // for good (asks the server once; a network error is not a refusal).
+// The app hears `tucano:signed-out` first, and forgets what was written over proposals, and lets go of the
+// camera and the microphone (signed-out.ts).
 // The page names the server by its brand: the name in the page's own copy of it (src/server/brand.ts
 // brandIndex), only when it passes the same check the server made, and only ever as text.
 export const ACCESS_SHIM = `const access = (() => {
@@ -127,6 +128,7 @@ export const ACCESS_SHIM = `const access = (() => {
   const show = () => {
     if (gone) return
     gone = true
+    window.dispatchEvent(new Event('tucano:signed-out'))
     const { name, icon } = pageBrand()
     const words = {
       en: { title: 'This device has been signed out of ' + name + '.', why: 'To sign in again, get a code on another connected device or ask for a new invite.', back: 'Sign in again' },
@@ -154,8 +156,6 @@ export const ACCESS_SHIM = `const access = (() => {
     back.style.cssText = 'display:inline-block;margin:16px 0 0;padding:8px 0;color:inherit;font-weight:600'
     back.textContent = said.back
     main.append(title, why, back)
-    // The app closes itself first, letting go of the camera and the microphone.
-    document.dispatchEvent(new Event(${JSON.stringify(SIGNED_OUT)}))
     document.body.replaceChildren(main)
     document.title = name
   }
@@ -179,6 +179,7 @@ export const ACCESS_SHIM = `const access = (() => {
 // the bridge: `start()` asks the server, and reloads as soon as it answers (any answer from the
 // Tucano itself, a refusal too: the page shows that); until then it asks again, waiting longer each
 // time, up to 15 s. `nudge()` (the network came back, the page is on screen again) asks right away.
+// A 401 is said to the app first, as ACCESS_SHIM does: the page that opens next doesn't have it.
 export const RELOAD_SHIM = `const reloader = (() => {
   let waiting = false
   let wait = 1000
@@ -195,6 +196,7 @@ export const RELOAD_SHIM = `const reloader = (() => {
     fetch('./', { method: 'HEAD', cache: 'no-store', signal: ctl.signal }).then(
       (r) => {
         clearTimeout(cut)
+        if (r.status === 401) window.dispatchEvent(new Event('tucano:signed-out'))
         if (r.ok || r.status === 401 || r.status === 403) location.reload()
         else later()
       },

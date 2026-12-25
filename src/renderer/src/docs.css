@@ -144,6 +144,7 @@
 .dc-acc + .dc-acc, .dc-acc-sector + .dc-acc-sector, .dc-acc-sector + .dc-acc { border-top: 1px solid var(--border); }
 .dc-acc__who { flex: 1; min-width: 0; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
 .dc-acc__who > span { display: block; color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-acc__who > .dc-acc__why { white-space: normal; }
 .dc-acc__ico { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--active); color: var(--text-2); }
 .dc-acc--agent { padding-left: 36px; font-size: 13px; }
 .dc-acc__more { display: block; margin: -2px 0 6px 36px; }

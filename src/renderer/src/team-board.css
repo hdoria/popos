@@ -22,6 +22,15 @@
 .bd-head h1 {
   overflow-wrap: anywhere;
 }
+/* The team's name on an open card, cut short: the close button stays in the panel. */
+.bd-side-top > .bd-pill:first-child {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+}
 .tb-columns {
   display: grid;
   grid-auto-columns: minmax(240px, 1fr);
