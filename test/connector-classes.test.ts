@@ -6,8 +6,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { ConnectorManager } from '../src/core/connectors'
 import { Db } from '../src/core/db'
 import { classify, legacyClassify } from '../src/core/policy'
+import { plainCipher, Secrets } from '../src/core/secrets'
+import { floorOf, META_FLOOR } from '../src/shared/classify'
+import { fakeRemote } from './helpers/fake-remote-mcp'
 
 const schema = { type: 'object', properties: {} }
 const listed = (names: string[]) => names.map((name) => ({ name, description: name, inputSchema: schema, cls: classify({ name }), legacyCls: legacyClassify({ name }) }))
@@ -46,5 +50,40 @@ describe("a tool's class across syncs", () => {
     db.syncTools('s', [{ name: 'chat_post_message', description: '', inputSchema: schema, cls: 'write' }, ...listed(['create_task'])]) // the rules change (an annotation, say)
     expect(cls(db, 'chat_post_message')).toBe('write')
     db.close()
+  })
+})
+
+describe('a tool named as something every object has', () => {
+  const NAMES = ['constructor', 'toString', 'valueOf', '__proto__']
+
+  it.each(NAMES)('%s has only the floor its service gives it', (name) => {
+    expect(floorOf({ name })).toBeUndefined()
+    expect(floorOf({ name, _meta: { [META_FLOOR]: 'sensitive' } })).toBe('sensitive')
+  })
+
+  it.each([
+    ['node_bash', 'write'],
+    ['node_write_file', 'write'],
+    ['node_edit_file', 'write'],
+    ['node_approved', 'sensitive']
+  ])("%s, a node's own, is never under %s, whatever the node says", (name, floor) => {
+    expect(floorOf({ name })).toBe(floor)
+    expect(floorOf({ name, _meta: { [META_FLOOR]: 'read' } })).toBe(floor)
+    expect(floorOf({ name, _meta: { [META_FLOOR]: 'sensitive' } })).toBe('sensitive')
+  })
+
+  it("doesn't cost its service the list", async () => {
+    const service = await fakeRemote({ tools: [...NAMES, 'list_tasks'].map((name) => ({ name })) })
+    const db = new Db(join(mkdtempSync(join(tmpdir(), 'tucano-classes-')), 'tucano.db'))
+    const connectors = new ConnectorManager({ db, secrets: new Secrets(db, plainCipher), emit: () => {}, openUrl: () => {}, oauthCallbackUrl: () => 'http://127.0.0.1:1/oauth/callback' })
+    try {
+      const id = await connectors.add({ name: 'Tasks', kind: 'remote', url: service.url })
+      await expect.poll(() => connectors.get(id)?.status, { timeout: 10_000 }).toBe('connected')
+      expect(db.tools(id).map((t) => `${t.name}: ${t.cls}`).toSorted()).toStrictEqual(['__proto__: write', 'constructor: write', 'list_tasks: read', 'toString: write', 'valueOf: write'])
+    } finally {
+      await connectors.closeAll()
+      await service.close()
+      db.close()
+    }
   })
 })

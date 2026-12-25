@@ -316,6 +316,26 @@ describe("a session with a connector", () => {
     ).toBe(reads);
   });
 
+  it("a tool named as something every object has is kept, never as reading", async () => {
+    const names = ["constructor", "toString", "valueOf", "__proto__"];
+    const fake = await start({
+      tools: ["whoami", ...names].map((name) => ({
+        annotations: { readOnlyHint: true },
+        name,
+      })),
+    });
+    const { leftOut, tools } = await withRemote(
+      { url: fake.url },
+      reaching(fake),
+      async (s) => await s.tools()
+    );
+    expect(tools.map((t) => [t.name, t.reads])).toStrictEqual([
+      ["whoami", true],
+      ...names.map((name) => [name, false]),
+    ]);
+    expect(leftOut).toBe(0);
+  });
+
   it("a tool PostgreSQL could not keep is left out, and the rest stay", async () => {
     const fake = await start({
       tools: [

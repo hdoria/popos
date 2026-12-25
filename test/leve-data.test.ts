@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Approval, Inbox, Memory, Message, Run } from '../src/shared/types'
 import { countByDay, dayStart, doneOf, firstLine, greeting, lastDays, leaderOf, monthDays, needsOf, rulesOf, tallyOf, totalOf } from '../src/renderer/src/components/leve/leve-data'
-import { asksKey, leveArgs, noWayBack } from '../src/renderer/src/components/leve/what'
+import { asksKey, leveApp, leveArgs, leveWhat, noWayBack } from '../src/renderer/src/components/leve/what'
 import { laneOut } from '../src/renderer/src/components/leve/Done'
 import { argLines } from '../src/renderer/src/components/leve/Decide'
 import type { Skill } from '../src/shared/types'
@@ -204,6 +204,17 @@ describe('plainTool', () => {
     expect(plainTool('create_order', 'pt')).toBe('Criar o pedido')
     expect(plainTool('frobnicate', 'pt')).toBeUndefined()
     expect(plainTool('delete_task', 'en')).toBeUndefined()
+  })
+
+  it('has no words for what every object has', async () => {
+    const { plainTool } = await import('../src/renderer/src/components/leve/leve-data')
+    expect(plainTool('constructor', 'pt')).toBeUndefined()
+    expect(plainTool('delete_constructor', 'pt')).toBe('Apagar')
+    expect(plainTool('constructor_delete_task', 'pt')).toBe('Apagar a tarefa')
+    const composio = { connectorName: 'Composio', args: { tool_slug: 'CONSTRUCTOR_SEND_EMAIL', arguments: {} } }
+    expect(leveApp(approval('a', { ...composio, tool: 'COMPOSIO_EXECUTE_TOOL' }))).toBe('Google')
+    const link = (kit: string): string => leveWhat(approval('b', { tool: 'COMPOSIO_MANAGE_CONNECTIONS', args: { toolkits: [kit] } }))
+    expect(link('constructor')).toBe(link('unknown'))
   })
 })
 
