@@ -1314,13 +1314,13 @@ const afterEmpty = (under: Under | null, first: boolean): Under | null =>
 const LONG = /^.*(?<![\p{L}\p{N}])\d{4}/u;
 const UNSAID = /^[^:=|]{0,60}(?:[:=][*_`]{0,3}\s*)?(?:\||$)/u;
 
-// Whether the line, or the cell, says nothing of them yet, and names no password before
-// them, as "Senha dos PINs" does: what they are is below.
+// Whether the line, or the cell, says nothing of them yet: what they are is below. In
+// "Senha dos PINs", and not in "Senhas e PINs", it is what the name before says.
 const isUnsaid = (line: string, at: number): boolean => {
   const before = line.slice(Math.max(0, at - 80), at - "pin".length);
   return (
     UNSAID.test(line.slice(at + 1, at + 80)) &&
-    !hasLabel(before.split("|").at(-1) ?? "")
+    !hasLabel(before.split("|").at(-1)?.split(JOINS).at(-1) ?? "")
   );
 };
 

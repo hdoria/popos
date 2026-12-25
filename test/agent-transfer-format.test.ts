@@ -1323,6 +1323,8 @@ describe("what to look at before sharing", () => {
     ["PINs:\n- a confirmar\n- Cofre: 11912345678", "PINs: ••••"],
     ["PINs:\n\nCofre: 4821\nPortão: 11912345678", "PINs: ••••"],
     ["## PINs\n- 4821\n- 11912345678", "## PINs ••••"],
+    ["## Senhas e PINs\n- 11912345678", "## Senhas ••••"],
+    ["Tokens e PINs:\n- 4821", "Tokens ••••"],
     ["| PINs | 4821 |", "| PINs | •••• |"],
     ["| PINs | Loja |\n|---|---|\n| 4821 | Centro |", "| •••• | Centro |"],
     ["| Senha | PINs |\n|---|---|\n| tucano9 | 4821 |", "| •••• | •••• |"],
