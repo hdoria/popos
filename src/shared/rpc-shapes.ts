@@ -4,6 +4,7 @@
 // s string, n number, b boolean, o object, a array, S string[], [x,y] one of these strings;
 // "|null" may also be null; "?" may be left out (or null).
 import { DRAFT_JOB } from './agent-draft'
+import { AGENT_MEMORY_LIMITS } from './agent-memories'
 import { AI_AUDIENCES, PLAN_PROVIDERS } from './ai-accounts'
 import { KEY_PROVIDERS } from './ai-providers'
 import { COMPANY_LIMITS } from './company-sign-in'
@@ -76,6 +77,9 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   retryAgentReply: { id: 's', note: 's?' },
   continueAgentReply: { id: 's' },
   agentReplies: { conversationId: 's' },
+  agentMemories: { agentId: 's?' },
+  editAgentMemory: { id: 's', text: 's' },
+  removeAgentMemory: { id: 's' },
   tasks: {},
   saveTask: { task: 'o' },
   removeTask: { id: 's' },
@@ -371,10 +375,12 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   teamLosses: { id: 's', people: 'S?', agents: 'S?', channels: 'S?' },
   effectiveAccess: { personId: 's' },
   teamBoards: {},
-  teamBoard: { team: 's' },
+  teamBoard: { team: 's', card: 's?' },
   saveTeamCard: { team: 's', card: 'o', was: 'o?' },
   moveTeamCard: { team: 's', id: 's', column: 's', before: 's?' },
   removeTeamCard: { team: 's', id: 's' },
+  saveTeamCardComment: { team: 's', card: 's', id: 's?', text: 's', was: 's?' },
+  removeTeamCardComment: { team: 's', card: 's', id: 's' },
   setTeamColumns: { team: 's', columns: 'a', was: 'a' },
   aiSettings: {},
   aiOptions: {},
@@ -521,6 +527,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   editSummary: { text: 20_000 },
   editThreadSummary: { text: 20_000 },
   addMemory: { text: 5_000 },
+  editAgentMemory: { text: AGENT_MEMORY_LIMITS.text },
   editMemory: { text: 5_000 },
   whatsappUpdate: { id: 100, name: 500, description: 5_000 },
   whatsappRemove: { id: 100 },

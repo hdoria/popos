@@ -4,7 +4,6 @@
 // here what it leaves out there: a closed channel, a folder or a routine the
 // reader doesn't see. People, connected services and WhatsApp are the owner's
 // and the admins'.
-import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import { seesAgent, withTeams } from "../../../shared/access";
@@ -25,6 +24,8 @@ import { useAgentAccess } from "../postgres-agents";
 import { call } from "../rpc";
 import { serves } from "../served";
 import { agentById, initials, navigate, useStore, youPerson } from "../store";
+import { useAnswer, Waiting } from "./agent-answer";
+import { AgentMemories } from "./AgentMemories";
 import {
   AgentHead,
   AgentProfile,
@@ -45,48 +46,6 @@ const readServices = async (): Promise<ConnectionsView> =>
   await call("connections");
 const readNumbers = async (): Promise<WhatsAppState> =>
   await call("whatsappState");
-
-interface Answer<T> {
-  failed: boolean;
-  onRetry: () => void;
-  value?: T;
-}
-
-// Read when the page opens and again each time `rev` changes. The last answer
-// stays while a newer one comes.
-const useAnswer = <T,>(read: () => Promise<T>, rev: unknown): Answer<T> => {
-  const [value, setValue] = useState<T>();
-  const [failed, setFailed] = useState(false);
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let live = true;
-    const ask = async (): Promise<void> => {
-      try {
-        const found = await read();
-        if (live) {
-          setValue(found);
-          setFailed(false);
-        }
-      } catch {
-        if (live) {
-          setFailed(true);
-        }
-      }
-    };
-    void ask();
-    return () => {
-      live = false;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the answer is old
-  }, [read, rev, tries]);
-  return {
-    failed,
-    onRetry: () => {
-      setTries((n) => n + 1);
-    },
-    ...(value === undefined ? {} : { value }),
-  };
-};
 
 interface Row {
   id: string;
@@ -117,31 +76,6 @@ const Rows = ({ empty, rows }: { empty: string; rows: Row[] }): ReactNode =>
         </button>
       ))}
     </div>
-  );
-
-// What a card shows until its answer comes, or when none does.
-const Waiting = ({
-  answer,
-}: {
-  answer: Pick<Answer<unknown>, "failed" | "onRetry">;
-}): ReactNode =>
-  answer.failed ? (
-    <p className="note note--error" role="alert">
-      {L("ui.agentPage.couldntLoad")}{" "}
-      <button
-        className="text-btn"
-        onClick={() => {
-          answer.onRetry();
-        }}
-        type="button"
-      >
-        {L("ui.peopleRoles.tryAgain")}
-      </button>
-    </p>
-  ) : (
-    <p className="muted small" role="status">
-      {L("ui.workspaceManager.loading")}
-    </p>
   );
 
 // Three cards open the same screen: `of` tells them apart to who only hears.
@@ -484,6 +418,13 @@ const RoutinesOfAgent = ({ agent }: { agent: Agent }): ReactNode => {
   );
 };
 
+const MemoriesOfAgent = ({ agent }: { agent: Agent }): ReactNode =>
+  serves("agentMemories") && (
+    <Card lead={L("ui.agentMemories.agentLead")} title={L("ui.memory.memory")}>
+      <AgentMemories agentId={agent.id} />
+    </Card>
+  );
+
 type Tab = "canais" | "ferramentas" | "perfil" | "pessoas";
 
 // Whoever runs the installation, owner or admin, sees more than who only
@@ -525,6 +466,7 @@ const Pane = ({
         <ChannelsOfAgent agent={agent} />
         {serves("listSkills", "saveSkill") && <SkillsOfAgent agent={agent} />}
         {serves("listRoutines") && <RoutinesOfAgent agent={agent} />}
+        <MemoriesOfAgent agent={agent} />
       </>
     );
   }

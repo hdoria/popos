@@ -9401,7 +9401,7 @@
       "count": 4
     },
     "curly": {
-      "count": 77
+      "count": 75
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -9461,7 +9461,7 @@
       "count": 10
     },
     "typescript/strict-boolean-expressions": {
-      "count": 30
+      "count": 29
     },
     "unicorn/no-await-expression-member": {
       "count": 13

@@ -1,7 +1,8 @@
 // The contract between the renderer and the core, carried over a MessagePort.
-import type { TeamBoard, TeamCard, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
+import type { TeamBoard, TeamCard, TeamCardComment, TeamCardInput, TeamCardWords, TeamColumn, TeamColumnInput } from './team-board'
 import type { AiAccount, AiAudience, AiSignIn, PlanProvider } from './ai-accounts'
 import type { AgentDraft } from './agent-draft'
+import type { AgentMemoryList } from './agent-memories'
 import type { AiChoice, AiOptions, AiSettings, KeyProvider } from './ai-providers'
 import type { AgentEffort } from './effort'
 import type { Arrival } from './arrival'
@@ -176,6 +177,13 @@ export interface Api {
   retryAgentReply(p: { id: string; note?: string }): void
   continueAgentReply(p: { id: string }): void
   agentReplies(p: { conversationId: string }): AgentReplyView[]
+  // What agents keep of the conversations this person reads, or one agent, the newest first (src/shared/agent-memories.ts).
+  agentMemories: (p: { agentId?: string }) => AgentMemoryList
+  // Its new words, for whoever reads that conversation from now on. The person of the DM; in a channel, whoever manages
+  // agents or approved it.
+  editAgentMemory: (p: { id: string; text: string }) => void
+  // The same people. Gone for good.
+  removeAgentMemory: (p: { id: string }) => void
   tasks(): Task[] // my to-dos on the board (Quadro), in order
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
@@ -503,12 +511,18 @@ export interface Api {
   // Each team's board (src/shared/team-board.ts), for its people, the owner and admins. Pages read one again on 'team_board'.
   // The teams whose board the caller sees.
   teamBoards: () => { id: string; name: string }[]
-  teamBoard: (p: { team: string }) => TeamBoard
+  // `card`: the one the page has open, whose notes and comments come along.
+  teamBoard: (p: { team: string; card?: string }) => TeamBoard
   // New, or changed: new words come with the ones they replace (`was`) and are refused if those changed since.
   saveTeamCard: (p: { team: string; card: TeamCardInput; was?: TeamCardWords }) => TeamCard
   // Above another card of that column, or at its end.
   moveTeamCard: (p: { team: string; id: string; column: string; before?: string }) => void
   removeTeamCard: (p: { team: string; id: string }) => void
+  // A new comment or, with an `id`, one of the caller's own in other words: these come with the ones they replace (`was`)
+  // and are refused if those changed since.
+  saveTeamCardComment: (p: { team: string; card: string; id?: string; text: string; was?: string }) => TeamCardComment
+  // Whoever wrote it, the team's managers and admins.
+  removeTeamCardComment: (p: { team: string; card: string; id: string }) => void
   // The team's managers' and admins': every column, in order. Refused if they changed since they were read, and one
   // with cards is never taken away.
   setTeamColumns: (p: { team: string; columns: TeamColumnInput[]; was: TeamColumn[] }) => TeamColumn[]

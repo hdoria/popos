@@ -11,7 +11,7 @@ import { once } from "node:events";
 import { chmodSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import type { Socket } from "node:net";
-import type { Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { Output } from "./output.ts";
@@ -30,6 +30,8 @@ const WORK = "/work";
 // The user the code runs as. The link and this program are other ones.
 const CODE = 10_002;
 const FILE_MS = 60_000;
+// To put in its place a file that has all come.
+const SETTLE_MS = 10_000;
 // Docker waits twice as long before each start, up to a minute, of a container
 // that keeps ending sooner than ten seconds after it started.
 const SHORTEST_S = 10;
@@ -48,8 +50,15 @@ const HELD =
   'echo 1000 >/proc/self/oom_score_adj; ulimit -c 0; cd /work && exec nice -n 10 "$@"';
 // 3: there is nowhere to put it.
 const NOWHERE = 3;
-const PUT =
-  '{ mkdir -p -- "$(dirname -- "$1")" && { [ ! -e "$1" ] || [ -f "$1" ]; } && : >"$1"; } || exit 3; exec cat >"$1"';
+// In its place only once it is whole, so a file that did not fit, or did not
+// all come, leaves what was there before. What a link names is what changes, and
+// a program stays one.
+const PUT = `
+f=$(realpath -m -- "$1") && d=$(dirname -- "$f")
+mkdir -p -- "$d" && { [ ! -e "$f" ] || [ -f "$f" ]; } && t=$(mktemp -- "$d/.put.XXXXXX") || exit ${NOWHERE}
+cat >"$t" && [ "$(stat -c %s -- "$t")" = "$2" ] && chmod 644 -- "$t" && { [ ! -e "$f" ] || chmod --reference="$f" -- "$t"; } && mv -fT -- "$t" "$f" && exit 0
+rm -f -- "$t"
+exit 4`;
 // What it is and its size, from the file it already opened, then its bytes.
 const GET =
   '[ -f "$1" ] && exec 3<"$1" && stat -L -c "%F|%s" /dev/fd/3 && exec cat <&3';
@@ -101,10 +110,14 @@ const started = (
   );
 
 // Ends with everything the command left behind, so its streams close too.
-const ended = async (child: ChildProcess): Promise<number | null> =>
+// Undefined when it never started. It doesn't reject: what waits for it may be
+// waiting for something else first, and this program must outlive that.
+const ended = async (child: ChildProcess): Promise<number | null | undefined> =>
   // oxlint-disable-next-line promise/avoid-new -- a process has events, not promises
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
+  await new Promise((resolve) => {
+    child.once("error", () => {
+      resolve(undefined);
+    });
     child.once("exit", endAll);
     child.once("close", (code) => {
       resolve(code);
@@ -114,7 +127,7 @@ const ended = async (child: ChildProcess): Promise<number | null> =>
 async function run(
   { command, output, timeoutMs }: Extract<BoxRequest, { op: "run" }>,
   link: Socket
-): Promise<Ran> {
+): Promise<Ran | undefined> {
   const child = started([command]);
   const [stdout, stderr] = [new Output(output), new Output(output)];
   child.stdout?.on("data", (d: Buffer) => {
@@ -132,12 +145,11 @@ async function run(
   link.once("end", endAll).once("close", endAll);
   // Read, so that the end is seen.
   link.resume();
-  let code: number | null = null;
-  try {
-    code = await ended(child);
-  } finally {
-    clearTimeout(timer);
-    link.off("end", endAll).off("close", endAll);
+  const code = await ended(child);
+  clearTimeout(timer);
+  link.off("end", endAll).off("close", endAll);
+  if (code === undefined) {
+    return undefined;
   }
   return {
     code,
@@ -149,13 +161,22 @@ async function run(
   };
 }
 
-// Room for more, or nobody left to take it.
+const closed = async (link: Socket): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- a socket has events, not promises
+  await new Promise<void>((resolve) => {
+    link.once("close", () => {
+      resolve();
+    });
+  });
+};
+
+// Room for more, or nobody left to take it or to send it.
 async function drained(
   stdin: Writable,
-  over: Promise<number | null>
+  ends: readonly Promise<unknown>[]
 ): Promise<void> {
   try {
-    await Promise.race([once(stdin, "drain"), over]);
+    await Promise.race([once(stdin, "drain"), ...ends]);
   } catch {
     // It closed.
   }
@@ -167,10 +188,11 @@ async function put(
   { path: to, size }: Extract<BoxRequest, { op: "put" }>,
   link: Socket
 ): Promise<BoxRefusal | undefined> {
-  const child = started([PUT, "bash", to], "pipe");
+  const child = started([PUT, "bash", to, String(size)], "pipe");
   const over = ended(child);
-  const timer = setTimeout(() => {
-    endAll();
+  const gone = closed(link);
+  // PUT is not killed for a late sender: it takes away what it had so far.
+  const late = setTimeout(() => {
     link.destroy();
   }, FILE_MS);
   const { stdin } = child;
@@ -189,24 +211,58 @@ async function put(
         break;
       }
       if (stdin?.writable === true && !stdin.write(chunk)) {
-        await drained(stdin, over);
+        await drained(stdin, [over, gone]);
       }
     }
-  } finally {
-    if (left !== 0) {
-      endAll();
-    }
-    stdin?.end();
+  } catch {
+    // Whoever sent it is gone. The file that didn't all come is not kept.
   }
+  clearTimeout(late);
+  stdin?.end();
+  const stuck = setTimeout(endAll, SETTLE_MS);
   const code = await over;
-  clearTimeout(timer);
+  clearTimeout(stuck);
   if (left !== 0) {
     return "invalid";
   }
   if (code === 0) {
     return undefined;
   }
+  if (code === undefined) {
+    return "crowded";
+  }
   return code === NOWHERE ? "missing" : "no-room";
+}
+
+// Sends what GET says. Undefined once it told a size, even if not all came.
+async function send(
+  stdout: Readable,
+  most: number,
+  link: Socket
+): Promise<BoxRefusal | undefined> {
+  let size = 0;
+  try {
+    const line = await firstLine(stdout);
+    const [kind = "", said = ""] = line.split("|");
+    size = Number(said);
+    if (!kind.startsWith("regular")) {
+      return "missing";
+    }
+  } catch {
+    return "missing";
+  }
+  if (size > most) {
+    return "too-big";
+  }
+  try {
+    link.write(lineOf({ ok: true, size }));
+    // Its end is said once the box is free again.
+    await pipeline(stdout, new Counted(size), link, { end: false });
+  } catch {
+    // The link sees that fewer bytes came.
+    link.destroy();
+  }
+  return undefined;
 }
 
 // Reads as the code would, so a link it left leads nowhere it can't go.
@@ -220,40 +276,16 @@ async function get(
     endAll();
     link.destroy();
   }, FILE_MS);
-  let told = false;
-  try {
-    if (child.stdout === null) {
-      return "missing";
-    }
-    const line = await firstLine(child.stdout);
-    const [kind = "", said = ""] = line.split("|");
-    const size = Number(said);
-    if (!kind.startsWith("regular")) {
-      return "missing";
-    }
-    if (size > most) {
-      return "too-big";
-    }
-    told = true;
-    link.write(lineOf({ ok: true, size }));
-    // Its end is said once the box is free again.
-    await pipeline(child.stdout, new Counted(size), link, { end: false });
+  const wrong =
+    child.stdout === null ? "missing" : await send(child.stdout, most, link);
+  clearTimeout(timer);
+  endAll();
+  const code = await over;
+  if (wrong === undefined) {
+    link.end();
     return undefined;
-  } catch {
-    if (!told) {
-      return "missing";
-    }
-    // Told a size, the link sees that fewer bytes came.
-    link.destroy();
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-    endAll();
-    await over;
-    if (told) {
-      link.end();
-    }
   }
+  return code === undefined ? "crowded" : wrong;
 }
 
 // The one environment this box is for, from its first request to its exit.
@@ -265,6 +297,9 @@ const server = createServer({ allowHalfOpen: true });
 
 // Nothing runs and nobody gets in from here on, even while the exit waits.
 const leave = (): void => {
+  if (leaving) {
+    return;
+  }
   leaving = true;
   endAll();
   server.close();
@@ -284,7 +319,14 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
     }
     environment = request.env;
     setTimeout(leave, request.lifeMs);
-    link.end(lineOf({ ok: true }));
+    // The environment is whose this connection is. When it ends, by a link that
+    // stopped or that gave up waiting, nobody is left to use or to close it.
+    link.once("end", leave).once("close", leave);
+    if (link.destroyed || link.readableEnded) {
+      leave();
+      return;
+    }
+    link.resume().write(lineOf({ ok: true }));
     return;
   }
   if (request.env !== environment) {
@@ -304,7 +346,11 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
   try {
     if (request.op === "run") {
       const ran = await run(request, link);
-      link.end(lineOf({ ok: true, ran }));
+      if (ran === undefined) {
+        refuse("crowded");
+      } else {
+        link.end(lineOf({ ok: true, ran }));
+      }
       return;
     }
     const wrong = await (request.op === "put"
