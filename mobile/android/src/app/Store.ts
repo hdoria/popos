@@ -568,6 +568,8 @@ export class Store {
       this.changed()
       this.loadOpenReplies()
       if (this.newsMeanwhile) {
+        // This snapshot may show what an access just took: a read that fails now asks for another.
+        if (this.onPostgres) this.unsure.add(this.inboxReads).add(this.routineReads)
         void this.readInbox()
         void this.readRoutines()
       }

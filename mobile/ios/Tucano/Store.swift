@@ -327,6 +327,8 @@ final class Store {
             phase = .live
             loadOpenReplies()
             if newsMeanwhile {
+                // This snapshot may show what an access just took: a read that fails now asks for another.
+                if onPostgres { unsure = [.inbox, .routines] }
                 Task { await readInbox() }
                 Task { await readRoutines() }
             }

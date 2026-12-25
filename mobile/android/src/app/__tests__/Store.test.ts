@@ -390,6 +390,25 @@ describe('the routines', () => {
     expect(listed()).toEqual(['r3'])
   })
 
+  test('an access that changed while the whole state was on its way is asked for again when the read after it fails', async () => {
+    const answers = held('snapshot')
+    void store.reload()
+    await settled()
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    await settled()
+    refusing('listRoutines')
+    const postgres = { methods: server.methods! }
+    // From before the change.
+    answers[0]!({ you: 'me', routines: [routine('r1')], postgres })
+    await settled()
+    expect(answers).toHaveLength(2)
+    answers[1]!({ you: 'me', routines: [], postgres })
+    await settled()
+    expect(listed()).toEqual([])
+    // The read that fails doesn't ask for it for ever.
+    expect(answers).toHaveLength(2)
+  })
+
   test('an older server, which sends each one whole, is not asked', async () => {
     server.methods = undefined
     await store.reload()
