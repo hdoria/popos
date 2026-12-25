@@ -603,6 +603,25 @@ describe("a runner connected to a server", () => {
       expect(new Set(went)).toStrictEqual(new Set(["not-open"]));
     });
 
+    it("gives nothing to a question that hung up as soon as it was asked", async () => {
+      await question();
+      const line = runners.line("runner");
+      const opened = problem(ask(line, open("one")));
+      // Between the end of what it says and the server going on with it.
+      server.prependOnceListener("request", (req, res) => {
+        req.once("end", () => {
+          res.destroy();
+          res.emit("close");
+        });
+      });
+      await expect(question()).rejects.toThrow("fetch failed");
+      await expect(question()).resolves.toMatchObject({
+        jobs: [{ env: "one", op: "open" }],
+      });
+      line.close("one");
+      await expect(opened).resolves.toBe("not-open");
+    });
+
     it("counts no request that hung up while its key was looked up", async () => {
       const line = runners.line("runner");
       const keyhole = new EventTarget();

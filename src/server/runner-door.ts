@@ -89,16 +89,17 @@ interface Asking {
 }
 
 async function ask({ line, link, ms, req, res }: Asking): Promise<void> {
+  // From before it is read: it can hang up right after its last byte.
+  const gone = new AbortController();
+  res.once("close", () => {
+    gone.abort();
+  });
   const body = await sent(req, STATE, ms);
   const boxes = typeof body === "string" ? undefined : boxStates(read(body));
   if (boxes === undefined) {
     end(res, 400);
     return;
   }
-  const gone = new AbortController();
-  res.once("close", () => {
-    gone.abort();
-  });
   const found = await line.next(link, boxes, gone.signal);
   if (found === undefined) {
     // Another link has this key.
