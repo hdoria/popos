@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { hashSecret } from "../src/core/people-rules";
 import { builtServer, builtServerReady } from "./helpers/built-server";
 import type { BuiltServer } from "./helpers/built-server";
+import { FAKE_DEVICES, linesOf, watchLines } from "./helpers/call-media";
 import { withoutFirstSetup } from "./helpers/first-setup";
 import { LiveKit, liveKitReady, voiceOn } from "./helpers/livekit";
 import type { Voice } from "./helpers/livekit";
@@ -27,7 +28,6 @@ declare global {
   interface Window {
     // How long a device takes to open, and each track one ever gave.
     devicesMs: number;
-    lines: RTCPeerConnection[];
     tracks: MediaStreamTrack[];
   }
 }
@@ -80,8 +80,8 @@ async function person(id: string, width: number): Promise<Someone> {
   await context.addCookies([
     { httpOnly: true, name: "tucano", url: server.url, value: key },
   ]);
+  await watchLines(context);
   await context.addInitScript(() => {
-    window.lines = [];
     window.tracks = [];
     window.devicesMs = 0;
     const ask = navigator.mediaDevices.getUserMedia.bind(
@@ -94,12 +94,6 @@ async function person(id: string, width: number): Promise<Someone> {
       const stream = await ask(what);
       window.tracks.push(...stream.getTracks());
       return stream;
-    };
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(...o: ConstructorParameters<typeof RTCPeerConnection>) {
-        super(...o);
-        window.lines.push(this);
-      }
     };
   });
   const tab = await context.newPage();
@@ -236,28 +230,26 @@ describe.skipIf(!ready)("calls on the page", () => {
       "INSERT INTO people (id, name, role, created_at) VALUES ('person-bia', 'Bia', 'member', 1)"
     );
     browser = await chromium.launch({
-      args: [
-        "--use-fake-device-for-media-stream",
-        "--use-fake-ui-for-media-stream",
-        "--autoplay-policy=no-user-gesture-required",
-      ],
+      args: FAKE_DEVICES,
     });
     ana = await person(rows[0]?.id ?? "", 1280);
     bia = await person("person-bia", 390);
     pair = await ask<string>(ana, "openPair", { personId: bia.id });
   }, 400_000);
 
+  // Which side stopped, and what each page showed.
   afterEach(async ({ task }) => {
     if (task.result?.state === "fail") {
-      await Promise.all(
-        [ana, bia]
-          .flatMap((one) => one.tab.context().pages())
-          .map(async (tab, i) => {
-            await tab.screenshot({
-              path: path.join(SHOTS ?? tmpdir(), `failed-${i}.png`),
-            });
-          })
+      const pages = [ana, bia].flatMap((one) => one.tab.context().pages());
+      const said = await Promise.all(
+        pages.map(async (tab, i) => {
+          await tab.screenshot({
+            path: path.join(SHOTS ?? tmpdir(), `failed-${i}.png`),
+          });
+          return await linesOf(tab);
+        })
       );
+      process.stderr.write(`${[...said, livekit.log].join("\n\n")}\n`);
     }
   });
 

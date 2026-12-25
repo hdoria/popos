@@ -9,13 +9,18 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Wants } from "../src/renderer/src/call-devices";
-import type { MediaNews } from "../src/renderer/src/call-media";
+import type { MediaNews, Picture } from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import type { Call, CallPerson, EnteredCall } from "../src/shared/calls";
 import type { CoreEvent, Method, Params, Result } from "../src/shared/rpc";
 import type { Conversation } from "../src/shared/types";
+import { latch } from "./helpers/latch";
 
 const noop = (): void => {};
+const PICTURE: Picture = {
+  attach: noop,
+  detach: noop,
+};
 const { document, window } = parseHTML(
   '<html><body><div id="root"></div></body></html>'
 );
@@ -628,6 +633,17 @@ describe("the screens of a call", () => {
     ]);
   });
 
+  it("leaves out, after a reload, whoever was taken out or left by another device", async () => {
+    opening.type = "reload";
+    kept.set(
+      "tucano.inCall",
+      '{"callId":"call-sales","entry":"entry-0","microphone":true}'
+    );
+    await show(SALES, { calls: [callIn(SALES, [joined("ana")])] });
+    expect(methods()).toStrictEqual([]);
+    expect(words()).toContain("Call under way");
+  });
+
   it("says the call ended while the page was closed", async () => {
     opening.type = "reload";
     kept.set(
@@ -674,6 +690,80 @@ describe("the screens of a call", () => {
     expect(named("Leave the call")).toBeDefined();
     expect(methods()).not.toContain("leaveCall");
     expect(media).not.toContain("leave");
+  });
+
+  it("stays out when they leave while it is coming back", async () => {
+    await enter(SALES);
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    media.length = 0;
+    const held = latch();
+    answers.joinCall = async () => {
+      await held.opened;
+      return { ...callIn(SALES, [joined("me")]), entry: "entry-2" };
+    };
+    await click("Join again");
+    await click("Leave the call");
+    await settle(held.open);
+    expect(asked.at(-1)).toStrictEqual([
+      "leaveCall",
+      { callId: "call-sales", entry: "entry-2" },
+    ]);
+    expect(named("Leave the call")).toBeUndefined();
+    expect(media).toStrictEqual([]);
+  });
+
+  it("keeps the preview opened after a cancelled one", async () => {
+    await show(SALES);
+    const held = latch();
+    answers.startCall = async () => {
+      await held.opened;
+      return { ...callIn(SALES, [joined("me")]), entry: "entry-1" };
+    };
+    await click("Meet");
+    await click("Start");
+    await click("Cancel");
+    await click("Meet");
+    await settle(held.open);
+    expect(named("Start")).toBeDefined();
+  });
+
+  it("leaves off a camera turned off while the microphone waited to be allowed", async () => {
+    const held = latch();
+    allowing = held.opened;
+    kept.set("tucano.call", '{"camera":true,"microphone":true}');
+    await enter(SALES);
+    allowing = undefined;
+    await click("Turn the camera on");
+    await settle(() => {
+      hear({
+        seats: new Map([
+          [
+            "me",
+            {
+              muted: true,
+              picture: PICTURE,
+              speaking: false,
+            },
+          ],
+        ]),
+      });
+    });
+    await click("Turn the camera off");
+    await settle(held.open);
+    expect(media.at(-1)).toBe("camera off");
+  });
+
+  it("lets them mute while the camera takes its time", async () => {
+    await enter(SALES);
+    const held = latch();
+    allowing = held.opened;
+    await click("Turn the camera on");
+    expect(named("Turn the camera on")?.disabled).toBeTruthy();
+    expect(named("Unmute the microphone")?.disabled).toBeFalsy();
+    await settle(held.open);
+    expect(named("Turn the camera on")?.disabled).toBeFalsy();
   });
 
   it("never turns on in one call the camera chosen for another", async () => {

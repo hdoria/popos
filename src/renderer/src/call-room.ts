@@ -120,7 +120,8 @@ async function turnIn(
   try {
     await line.turn(kind, on);
   } catch (error) {
-    trouble = troubleOf(error);
+    // Off, it hears and sees nothing, whatever LiveKit made of being told.
+    trouble = on ? troubleOf(error) : undefined;
   }
   const now = mine.get();
   if (now?.entry !== entry) {
@@ -173,9 +174,9 @@ async function connect({ callId, entry, wants }: Mine): Promise<void> {
   if (wants.microphone) {
     await turnIn(entry, opened, "microphone", true);
   }
-  // The microphone may have waited for the person to allow it, and they may be
-  // in another call since.
-  if (wants.camera && here()) {
+  // The microphone may have waited for the person to allow it: since then they
+  // may have changed their mind, or be in another call.
+  if (here() && mine.get()?.wants.camera === true) {
     await turnIn(entry, opened, "camera", true);
   }
 }
@@ -196,16 +197,18 @@ async function come(
   wants: Wants,
   given: AbortSignal | undefined
 ): Promise<void> {
-  const gaveUp = (): boolean => given?.aborted === true;
-  if (gaveUp()) {
+  if (given?.aborted === true) {
     return;
   }
+  const from = mine.get()?.callId;
   const entered: EnteredCall =
     "callId" in where
       ? await rpc("joinCall", where)
       : await rpc("startCall", where);
   const { conversationId, entry, id: callId } = entered;
-  if (gaveUp()) {
+  // They gave up, or left the call it was coming back to.
+  const gaveUp = [given].some((one) => one?.aborted === true);
+  if (gaveUp || (from === callId && mine.get() === undefined)) {
     await tellLeft({ callId, entry });
     return;
   }
@@ -338,8 +341,12 @@ export async function openedCalls(
     over.set({ why: "over" });
     return;
   }
-  // They may have gone to another device before this page noticed.
-  if (isIn(call, you) && (await whyLost(kept)) === "elsewhere") {
+  // They may have left it by another device, or gone there before this page
+  // noticed: the conversation's card says so, and coming in is theirs to ask.
+  if (!isIn(call, you) || (await whyLost(kept)) === "elsewhere") {
+    return;
+  }
+  if (mine.get() !== undefined) {
     return;
   }
   try {

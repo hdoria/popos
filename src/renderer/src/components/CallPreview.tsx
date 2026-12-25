@@ -189,7 +189,10 @@ export const CallPreview = ({
         },
         given.signal
       );
-      onClose();
+      // Closed already, what is open now is another.
+      if (!given.signal.aborted) {
+        onClose();
+      }
     } catch (error) {
       setRefusal(
         error instanceof Error ? error.message : L("ui.store.tryAgain")

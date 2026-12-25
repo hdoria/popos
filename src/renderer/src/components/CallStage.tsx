@@ -100,24 +100,25 @@ const lineWords = (line: Mine["line"], alone: boolean): string | undefined =>
     retrying: L("ui.calls.retrying"),
   })[line];
 
-type Run = (work: () => Promise<void>) => Promise<void>;
+// What the server refuses is said, in its own words.
+const run = async (work: () => Promise<void>): Promise<void> => {
+  try {
+    await work();
+  } catch (error) {
+    toast(error instanceof Error ? error.message : L("ui.store.tryAgain"));
+  }
+};
 
-const Controls = ({
-  busy,
-  mine,
-  run,
-}: {
-  busy: boolean;
-  mine: Mine;
-  run: Run;
-}): ReactNode => {
+const Controls = ({ mine }: { mine: Mine }): ReactNode => {
   const { line, seats, silent } = mine;
   const you = useStore((s) => s.you);
   const own = seats.get(you);
-  const flip = (kind: DeviceKind) => (on: boolean) => {
-    void run(async () => {
-      await turn(kind, on);
-    });
+  // Each by itself: a camera slow to open doesn't keep anyone from muting.
+  const [turning, setTurning] = useState<ReadonlySet<DeviceKind>>(new Set());
+  const flip = async (kind: DeviceKind, on: boolean): Promise<void> => {
+    setTurning((now) => new Set(now).add(kind));
+    await turn(kind, on);
+    setTurning((now) => new Set([...now].filter((one) => one !== kind)));
   };
   return (
     <>
@@ -133,16 +134,22 @@ const Controls = ({
         </button>
       )}
       <CallSwitch
-        disabled={busy || line === "connecting"}
+        disabled={turning.has("microphone") || line === "connecting"}
         kind="microphone"
         on={own?.muted === false}
-        onChange={flip("microphone")}
+        onChange={(on) => {
+          void flip("microphone", on);
+        }}
       />
       <CallSwitch
-        disabled={busy || line === "connecting" || !cameraOffered()}
+        disabled={
+          turning.has("camera") || line === "connecting" || !cameraOffered()
+        }
         kind="camera"
         on={own?.picture !== undefined}
-        onChange={flip("camera")}
+        onChange={(on) => {
+          void flip("camera", on);
+        }}
       />
     </>
   );
@@ -171,7 +178,9 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
       const { view: seen } = getState();
       if (seen?.kind === "conversation") {
         window.tucano.viewing(seen.id);
-        markRead(seen.id);
+        if (!document.hidden) {
+          markRead(seen.id);
+        }
       }
     };
   }, [wide]);
@@ -181,13 +190,11 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
   const out = line === "lost" || line === "elsewhere";
   // In it from another page, there is nothing to leave here.
   const away = line === "elsewhere" ? L("ui.modal.close") : L("ui.calls.leave");
-  const run: Run = async (work) => {
+  const comeBack = async (): Promise<void> => {
     setBusy(true);
-    try {
-      await work();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : L("ui.store.tryAgain"));
-    }
+    await run(async () => {
+      await enterCall({ callId }, wants);
+    });
     setBusy(false);
   };
   return (
@@ -221,9 +228,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
             className="btn btn--sm"
             disabled={busy}
             onClick={() => {
-              void run(async () => {
-                await enterCall({ callId }, wants);
-              });
+              void comeBack();
             }}
             type="button"
           >
@@ -233,7 +238,7 @@ const Stage = ({ mine }: { mine: Mine }): ReactNode => {
           </button>
         ) : (
           <>
-            <Controls busy={busy} mine={mine} run={run} />
+            <Controls mine={mine} />
             <button
               aria-label={wide ? L("ui.calls.shrink") : L("ui.calls.expand")}
               className="call-switch is-plain"

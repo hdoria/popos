@@ -6,11 +6,17 @@ import type { LocalTrack, Participant } from "livekit-client";
 
 import type { DeviceKind, Wants } from "./call-devices";
 
+// What puts a camera in a <video> of the page, and takes it out.
+export interface Picture {
+  attach: (element: HTMLMediaElement) => unknown;
+  detach: (element: HTMLMediaElement) => unknown;
+}
+
 // Someone in the room. Their name is never asked of LiveKit: it is looked up in
 // PopOS, by their id.
 export interface Seat {
   muted: boolean;
-  picture?: Pick<Track, "attach" | "detach">;
+  picture?: Picture;
   speaking: boolean;
 }
 
@@ -57,18 +63,6 @@ const seatOf = (one: Participant): Seat => {
   };
 };
 
-const seatsOf = (room: Room): ReadonlyMap<string, Seat> =>
-  new Map(
-    [room.localParticipant, ...room.remoteParticipants.values()]
-      .filter((one) => one.identity.startsWith("u:"))
-      .map((one) => [one.identity.slice(2), seatOf(one)])
-  );
-
-const SOURCES = {
-  camera: Track.Source.Camera,
-  microphone: Track.Source.Microphone,
-} as const;
-
 const chosen = (id: string | undefined): { deviceId?: string } =>
   id === undefined ? {} : { deviceId: id };
 
@@ -86,9 +80,31 @@ export async function openMedia(
     dynacast: true,
     videoCaptureDefaults: chosen(wants.cameraId),
   });
+  const me = room.localParticipant;
+  // One track of each device for the whole call, muted and unmuted. A muted
+  // camera is off. LiveKit takes both out and publishes them again when it
+  // reconnects, so its own list says nothing meanwhile: looking there, a second
+  // microphone would open, that no button mutes.
+  const own = new Map<DeviceKind, LocalTrack>();
   let line: MediaNews["line"] = "on";
+  const mySeat = (): Seat => {
+    const camera = own.get("camera");
+    return {
+      muted: own.get("microphone")?.isMuted !== false,
+      speaking: me.isSpeaking,
+      ...(camera?.isMuted === false ? { picture: camera } : {}),
+    };
+  };
   const tell = (): void => {
-    hear({ line, seats: seatsOf(room), silent: !room.canPlaybackAudio });
+    const others = [...room.remoteParticipants.values()].map(
+      (one) => [one.identity, seatOf(one)] as const
+    );
+    const seats = new Map(
+      [[me.identity, mySeat()] as const, ...others]
+        .filter(([identity]) => identity.startsWith("u:"))
+        .map(([identity, seat]) => [identity.slice(2), seat])
+    );
+    hear({ line, seats, silent: !room.canPlaybackAudio });
   };
   const now = (next: MediaNews["line"]) => (): void => {
     line = next;
@@ -113,61 +129,54 @@ export async function openMedia(
   room.on(RoomEvent.Reconnected, now("on"));
   // LiveKit goes on opening a device after its room is left, and would leave the
   // camera's light on: each one is opened here, and stopped with the call.
-  const me = room.localParticipant;
-  const open = new Set<LocalTrack>();
+  const opened = new Set<LocalTrack>();
   let left = false;
   const stopAll = (): void => {
     left = true;
-    for (const track of open) {
+    for (const track of opened) {
       track.stop();
     }
-    open.clear();
   };
   room.on(RoomEvent.Disconnected, () => {
     stopAll();
     now("lost")();
   });
-  const turnOff = async (kind: DeviceKind): Promise<void> => {
-    if (kind === "microphone") {
-      await me.setMicrophoneEnabled(false);
+  const publish = async (
+    kind: DeviceKind,
+    track: LocalTrack
+  ): Promise<void> => {
+    opened.add(track);
+    if (left) {
+      track.stop();
       return;
-    }
-    const track = me.getTrackPublication(SOURCES.camera)?.track;
-    if (track !== undefined) {
-      open.delete(track);
-      await me.unpublishTrack(track, true);
-    }
-  };
-  const turnOn = async (kind: DeviceKind): Promise<void> => {
-    const there = me.getTrackPublication(SOURCES[kind]);
-    if (there !== undefined) {
-      await there.unmute();
-      return;
-    }
-    const tracks = await me.createTracks(
-      kind === "camera" ? { video: true } : { audio: true }
-    );
-    for (const track of tracks) {
-      if (left) {
-        track.stop();
-      } else {
-        open.add(track);
-      }
     }
     try {
-      await Promise.all(
-        [...tracks]
-          .filter((track) => open.has(track))
-          .map(async (track) => await me.publishTrack(track))
-      );
+      await me.publishTrack(track);
+      own.set(kind, track);
     } catch {
-      for (const track of tracks) {
-        track.stop();
-        open.delete(track);
-      }
+      track.stop();
+      opened.delete(track);
       if (!left) {
         throw new DOMException("", "NetworkError");
       }
+    }
+  };
+  const turnOn = async (kind: DeviceKind): Promise<void> => {
+    const track = own.get(kind);
+    if (track === undefined) {
+      const tracks = await me.createTracks(
+        kind === "camera" ? { video: true } : { audio: true }
+      );
+      await Promise.all(
+        tracks.map(async (one) => {
+          await publish(kind, one);
+        })
+      );
+      return;
+    }
+    await track.unmute();
+    if (left) {
+      track.stop();
     }
   };
   // One at a time for each device, so what was asked last is how it stays.
@@ -188,7 +197,7 @@ export async function openMedia(
       const before = turning[kind];
       const work = (async () => {
         await before;
-        await (on ? turnOn(kind) : turnOff(kind));
+        await (on ? turnOn(kind) : own.get(kind)?.mute());
       })();
       turning[kind] = work.catch(() => {
         // Whoever asked for that one was told.
