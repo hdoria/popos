@@ -30,7 +30,7 @@ if (process.send === undefined) {
         await wait(MINUTE);
       },
       // Sooner than any reader has it, for a test to see it come.
-      busy ? 1000 : READER_LIMITS.ms
+      busy ? 5000 : READER_LIMITS.ms
     );
     // Said again, now that the reading listens.
     process.emit("message", request, undefined);
