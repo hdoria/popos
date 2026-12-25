@@ -43,9 +43,11 @@ struct GoingReplies: View {
                     // In a channel, an answer that goes to a thread is read there.
                     if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                     HStack(spacing: 8) {
-                        ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
-                            .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
-                            .disabled(stopping.contains(reply.id))
+                        if store.serves("cancelAgentReply") {
+                            ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                                .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
+                                .disabled(stopping.contains(reply.id))
+                        }
                         if inChannel, let root = reply.threadId {
                             ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
                         }

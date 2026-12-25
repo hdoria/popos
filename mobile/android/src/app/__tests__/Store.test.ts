@@ -141,7 +141,9 @@ describe('the replies', () => {
     server.methods = ['agentReplies', 'retryAgentReply']
     await store.reload()
     await news({ type: 'agent_replies', conversationId: 'c', replies: all })
-    expect(store.goingReplies('c', null)).toEqual([])
+    // It is at work all the same: only its Stop goes (Replies.tsx).
+    expect(store.goingReplies('c', null).map((r) => r.id)).toEqual(['r1'])
+    expect(store.serves('cancelAgentReply')).toBe(false)
     expect(store.replyAttempts('c', null).map((r) => r.id)).toEqual(['r2'])
 
     server.methods = []

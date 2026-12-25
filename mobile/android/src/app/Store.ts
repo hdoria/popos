@@ -828,9 +828,9 @@ export class Store {
   // The replies this person asked for, by conversation: read when it opens, then kept by the server's news.
   private readonly replyBook = new ReplyBook()
 
-  /** Waiting or being written, with Stop. */
+  /** Waiting or being written. */
   goingReplies(conversationId: string, threadId: string | null): AgentReply[] {
-    return this.phase === 'live' && this.serves('cancelAgentReply') ? this.replyBook.going(conversationId, threadId) : []
+    return this.phase === 'live' ? this.replyBook.going(conversationId, threadId) : []
   }
 
   /** Ended without a whole answer, with another go. */

@@ -566,7 +566,7 @@ final class Store {
         }
     }
 
-    /// Waiting or being written, with Stop.
+    /// Waiting or being written.
     func goingReplies(_ conversationId: String, thread: String?) -> [AgentReply] {
         _ = replyNews
         return phase == .live ? replyBook.going(conversationId, thread: thread) : []

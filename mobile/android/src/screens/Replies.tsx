@@ -69,7 +69,9 @@ export function GoingReplies({ conversationId, threadRootId }: { conversationId:
           {/* In a channel, an answer that goes to a thread is read there. */}
           {inChannel && threadId != null ? null : <Words reply={reply} />}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <PillButton title={t('Parar')} label={reply.choosing ? t('Parar a escolha de quem responde') : t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
+            {store.serves('cancelAgentReply') ? (
+              <PillButton title={t('Parar')} label={reply.choosing ? t('Parar a escolha de quem responde') : t('Parar a resposta de %@', nameOf(store, reply))} icon={Icons.Stop} fill={T.chip} text={T.text} enabled={!stopping.has(reply.id)} onClick={() => stop(reply)} />
+            ) : null}
             {inChannel && threadId != null ? (
               <PillButton title={t('Abrir a thread')} icon={Icons.Forum} fill={T.accentSoft} text={T.actionText} onClick={() => store.go(Route.Thread(conversationId, threadId))} />
             ) : null}
