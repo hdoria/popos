@@ -301,7 +301,12 @@ const unmarked = (text: string): string =>
 // A quote with no end holds all that is left of its line. `announced`: the line above
 // says that a password comes here.
 const closed = (line: string, isAnnounced: boolean): string => {
-  if (!OPENING.test(line) || !(isAnnounced || LABELED.test(line))) {
+  // One with a label at its end announces the next.
+  if (
+    !OPENING.test(line) ||
+    !(isAnnounced || LABELED.test(line)) ||
+    SIGNED_END.test(line)
+  ) {
     return line;
   }
   const found =
@@ -500,6 +505,9 @@ interface Named {
 }
 
 interface Columns extends Named {
+  // The titles that end with a sign. In a row with more cells than the title, the one
+  // before still counts.
+  signed: ReadonlySet<number>;
   // The ones with a title that says something.
   titled: ReadonlySet<number>;
   // How many cells a row has.
@@ -517,6 +525,7 @@ interface Table {
 const NO_COLUMNS: Columns = {
   labels: new Map(),
   more: new Map(),
+  signed: new Set(),
   titled: new Set(),
   width: 0,
 };
@@ -591,7 +600,8 @@ const pairedIn = (cells: string[], over: Columns, row: Named): Labels => {
       sure = own;
     } else if (
       row.labels.has(at) ||
-      /[:=]$/u.test(text) ||
+      cells[at - 1]?.trim() === "" ||
+      /[:=](?!\/\/)/u.test(text) ||
       BOTH.test((cells[at - 1] ?? "").trim()) ||
       (over.titled.has(at) && CONTACT.test(text))
     ) {
@@ -613,19 +623,24 @@ const saysOf = (cells: string[], over: Columns, row: Named): Said[] => {
   const extra = over.width > 0 ? cells.length - over.width : 0;
   const says: Said[] = [];
   let last = -Infinity;
+  let before = -Infinity;
   for (const [at, cell] of cells.entries()) {
     if (over.labels.has(at)) {
       last = at;
+      before = over.signed.has(at) ? before : at;
     }
     const goes = at - last <= extra && !LABELED.test(cell);
-    const own = [
+    const isBefore = goes && before !== last && at - before <= extra;
+    const named = [
       over.labels.get(goes ? last : at),
+      isBefore ? over.labels.get(before) : undefined,
       row.labels.get(at - 1),
-      paired.get(at),
     ].filter((label) => label !== undefined);
     const tight =
       spaced && /\S$/u.test(cells[at - 1] ?? "") && /^\S/u.test(cell);
-    const rest = own.length === 0 && tight;
+    const rest = named.length === 0 && tight;
+    const pair = paired.get(at);
+    const own = named.length === 0 && pair !== undefined ? [pair] : named;
     says.push({ labels: rest ? (says[at - 1]?.labels ?? []) : own, rest });
   }
   return says;
@@ -675,30 +690,44 @@ const isGivenIn = (cell: string): boolean =>
 
 // "Senha:" is a title too, unless what is beside it is the password. One that names a
 // password in other words is only for the rows that hold one anyway.
-const titlesIn = (cells: string[]): Named => {
-  const others = new Map<number, null>();
+const titlesIn = (cells: string[]): Columns => {
+  const signed = new Set<number>();
   const plain = cells.map((cell, at) => {
     if (!LABELED.test(cell) || isGivenIn(cells[at + 1] ?? "")) {
       return cell;
     }
     const title = cell.replace(TITLE_SIGN, "$<marks>");
     if (title !== cell) {
-      others.set(at, null);
+      signed.add(at);
     }
     return title;
   });
   const { labels, more } = labelsIn(plain);
-  return { labels: new Map([...others, ...labels]), more };
+  return {
+    labels: new Map([
+      ...[...signed].map((at) => [at, null] as const),
+      ...labels,
+    ]),
+    more,
+    signed,
+    titled: new Set(cells.flatMap((cell, at) => (cell.trim() ? [at] : []))),
+    width: cells.length,
+  };
 };
 
 // The row that names the columns. What looks like a code, or has one in it, beside a
 // label is no name, nor is the rest of it, in a row with more cells than the rule under
 // it. With one there, the row may hold more. In a quotation, any few words
 // count, for a warning too many is better than a password that nobody sees.
-const titleRow = (written: string, row: string, rule: string): Table => {
+// `own`: the row as it was written, for "password: |" has its "|" masked.
+const titleRow = (
+  written: string,
+  row: string,
+  rule: string,
+  own: string
+): Table => {
   const cells = row.split(BAR);
   const { labels, more } = labelsIn(cells);
-  const titles = titlesIn(cells);
   const beside = new Map(
     [...pairedIn(cells, NO_COLUMNS, { labels, more })].filter(([at]) =>
       VALUED.test((cells[at] ?? "").trim())
@@ -732,12 +761,7 @@ const titleRow = (written: string, row: string, rule: string): Table => {
   }
   return {
     all: cited(written, row) + all.text(),
-    columns: {
-      labels: titles.labels,
-      more: titles.more,
-      titled: new Set(cells.flatMap((cell, at) => (cell.trim() ? [at] : []))),
-      width: cells.length,
-    },
+    columns: titlesIn(own.split(BAR)),
     row: cited(written, row) + hiding.text(),
     sure: known,
   };
@@ -776,7 +800,12 @@ const bodyRow = (written: string, row: string, over: Columns): Table => {
 };
 
 // In a table, a password is beside its label, or in the column under it.
-const tableRow = (written: string, next: string, over: Columns): Table => {
+const tableRow = (
+  written: string,
+  next: string,
+  over: Columns,
+  own: string
+): Table => {
   const plain = { all: written, columns: over, row: written, sure: false };
   if (!written.includes("|")) {
     return { ...plain, columns: NO_COLUMNS };
@@ -788,7 +817,7 @@ const tableRow = (written: string, next: string, over: Columns): Table => {
   // A line out of the quotation isn't the title of the table in it.
   const below = row === written ? next : uncited(next);
   if (isRule(below)) {
-    return titleRow(written, row, below);
+    return titleRow(written, row, below, uncited(own));
   }
   // Out of a table, a line in a quotation may just have the sign.
   return bodyRow(written, over.labels.size > 0 ? row : written, over);
@@ -965,7 +994,7 @@ const readLine = (lines: string[], at: number, over: Columns): Line => {
   const kept = hidden(written);
   const { all, columns, row, sure } =
     labeled || over.labels.size > 0
-      ? tableRow(kept, next, over)
+      ? tableRow(kept, next, over, written)
       : { all: kept, columns: over, row: kept, sure: false };
   const found = spotsIn(row, labeled, below);
   const named = kept !== written || found.label !== null;

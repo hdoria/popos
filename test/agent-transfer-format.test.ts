@@ -945,6 +945,10 @@ describe("what to look at before sharing", () => {
     expect(
       kinds("| Usuário/Senha | bia | Fone: | 11987654321 |")
     ).toStrictEqual([["secret", "| Usuário/Senha ••••"]]);
+    expect(kinds("| Usuário/Senha | bia | Rede: 2 | tucano9 |")).toStrictEqual([
+      ["secret", "| Usuário/Senha ••••"],
+    ]);
+    expect(kinds("| Usuário/Senha | | Loja 2 | Centro |")).toStrictEqual([]);
     expect(
       kinds("| Usuário/Senha | bia | Senha Wi-Fi | tucano9 |")
     ).toStrictEqual([["secret", "| Usuário/Senha | •••• | Senha ••••"]]);
@@ -1084,14 +1088,40 @@ describe("what to look at before sharing", () => {
   it.each([
     ["Senha:", "| 11987654321 | x |", "| •••• | x |"],
     ["**Senha:**", "| tucano@example.com | x |", "| •••• | x |"],
+    ["Password:", "| 11987654321 | x |", "| •••• | x |"],
     ["Usuário/Senha:", "| bia | 11987654321 |", "| •••• | •••• |"],
   ])("reads the title %s of a column, with its sign", (title, row, shown) => {
     const last = title.includes("/") ? "" : "Loja";
     expect(
       kinds(`| ${title} | ${last} |\n| --- | --- |\n${row}`)
     ).toStrictEqual([
-      ["secret", expect.stringContaining("Senha:")],
+      ["secret", expect.stringMatching(/Senha:|Password:/u)],
       ["secret", shown],
+    ]);
+  });
+
+  it("still counts the title before one with a sign, in a row with more cells", () => {
+    expect(
+      kinds("| Senha | Token: |\n|---|---|\n| não tem | tucano | azul |")
+    ).toStrictEqual([
+      ["secret", "| Senha ••••"],
+      ["secret", "| •••• | •••• | •••• |"],
+    ]);
+  });
+
+  it("knows the titles after one in English with a sign", () => {
+    expect(
+      kinds("| Token: | PIN |\n|---|---|\n| não tem | tucano@example.com |")
+    ).toStrictEqual([
+      ["secret", "| Token: ••••"],
+      ["secret", "| •••• | •••• |"],
+    ]);
+  });
+
+  it("keeps announcing after a quote that nobody closes", () => {
+    expect(kinds("Token: “x9. Senha:\ntucano@example.com")).toStrictEqual([
+      ["secret", "Token: ••••"],
+      ["secret", "Senha: ••••"],
     ]);
   });
 
