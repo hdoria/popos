@@ -367,6 +367,8 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_MS),
     });
+  const close = async (): Promise<Response> =>
+    await expected("Closing it", ask("DELETE", `/${callId}`), 204);
   await expected(
     "Making a room through the voice service",
     ask("POST", "", { callId, kind: "channel", orgId: "popos-check" }),
@@ -403,9 +405,12 @@ export async function tryOut({ livekit, token, voice }: Reach): Promise<void> {
       knock(credential),
       401
     );
-  } finally {
-    await expected("Closing it", ask("DELETE", `/${callId}`), 204);
+  } catch (error) {
+    // What went wrong first is what to say, whether or not the room closes.
+    await Promise.allSettled([close()]);
+    throw error;
   }
+  await close();
   await expected("Asking for it again", ask("GET", `/${callId}/people`), 404);
   await expected(
     "Reaching LiveKit's signalling with no credential",

@@ -517,6 +517,18 @@ describe("trying the calls out", () => {
     expect(voice.rooms.size).toBe(0);
   });
 
+  it("says what failed first when the room can't be closed either", async () => {
+    door.one = 401;
+    // As it answers for a room it lost.
+    livekit.on("request", () => {
+      voice.rooms.clear();
+    });
+    await expect(tryOut(reach)).rejects.toThrow(
+      "Using it at LiveKit's signalling got 401, not 200"
+    );
+    expect(voice.asked.at(-1)?.path).toMatch(/^DELETE /u);
+  });
+
   it.each([
     ["another token", () => ({ token: "x".repeat(40) }), "401, not 204"],
     [
