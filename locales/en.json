@@ -12060,6 +12060,7 @@
   "ui.notices.couldntFinishIn": "couldn't finish in {where}",
   "ui.notices.deliveredFiles": "delivered {n, plural, one {a file} other {# files}}",
   "ui.notices.deliveredFilesIn": "delivered {n, plural, one {a file} other {# files}} in {where}",
+  "ui.notices.asked": "asked a question",
   "ui.notices.hasAQuestion": "has a question",
   "ui.notices.howTheWeekWent": "How the week went, in the Report",
   "ui.notices.isWorking": "is working",
