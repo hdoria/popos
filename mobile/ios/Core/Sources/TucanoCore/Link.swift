@@ -10,7 +10,7 @@ public actor Link {
     public nonisolated let origin: URL
     private let token: String
     private let home: Bool // a computer at home (pinned): reached on its Wi-Fi only, or not at all
-    private let session: URLSession
+    let session: URLSession
     private var client: String?
     private var seq = 0
     private var waiting: [Int: CheckedContinuation<JSON?, Error>] = [:]
@@ -285,6 +285,8 @@ public actor Link {
         guard status == 200 else { throw status == 401 ? Failure.signedOut : Failure.refused("HTTP \(status)") }
         return data
     }
+
+    func finishing(_ back: SignInReturn, language: String) -> URLRequest? { Self.finishing(back, at: origin, token: token, language: language) }
 
     /// A file up to the server (POST /upload): for a message it lands in ~/Enviados, where the
     /// agents find it. Returns where it landed.

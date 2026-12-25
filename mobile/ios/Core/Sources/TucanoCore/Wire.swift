@@ -79,6 +79,7 @@ public enum Event: Sendable {
     case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
     case agentAccess(AgentAccess) // what this person may do with agents changed
     case ai // what is connected for agents to answer through changed (aiOptions)
+    case connections // the connected services, or what some agent may do with them, changed (connections)
     case agentsPaused(Bool)
     case other(String)
 
@@ -110,6 +111,7 @@ public enum Event: Sendable {
         case "inbox": return .inbox(field("inbox", Inbox.self))
         case "agent_access": return .agentAccess(AgentAccess(o["access"]))
         case "ai": return .ai
+        case "connections": return .connections
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
         case "agents_paused": return .agentsPaused(field("paused", Bool.self) ?? false)
