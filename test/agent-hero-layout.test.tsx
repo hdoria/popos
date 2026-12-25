@@ -122,8 +122,8 @@ const placed = async (screen: number, html: string): Promise<string[]> => {
   return found;
 };
 
-// The widths of the top of the page, on a computer and on a phone.
-const WIDE = [780, 740, 710, 690, 664, 640, 600, 560, 529];
+// The widths of the top of the page: on a computer, down to a narrow window with the side bar open, and on a phone.
+const WIDE = [780, 740, 710, 690, 664, 640, 600, 560, 529, 480, 440, 400, 385];
 const PHONE = [528, 480, 414, 398, 380, 358, 343, 328, 288];
 
 describe.skipIf(!browser)("the buttons beside an agent's face", () => {
@@ -146,5 +146,22 @@ describe.skipIf(!browser)("the buttons beside an agent's face", () => {
     await expect(
       placed(560, page(LIA, labels, [358, 328]))
     ).resolves.toStrictEqual(["each", "each"]);
+  });
+
+  it("leave no empty line on a phone when there is none", async () => {
+    const view = await browser?.newPage({
+      viewport: { height: 600, width: 560 },
+    });
+    await view?.setContent(page(LIA, [], [358]));
+    const heights = await view
+      ?.locator(".agent-hero__body")
+      .evaluate((body) => {
+        const before = body.getBoundingClientRect().height;
+        body.querySelector(".agent-hero__actions")?.remove();
+        return [before, body.getBoundingClientRect().height];
+      });
+    await view?.close();
+    expect(heights?.[0]).toBeGreaterThan(0);
+    expect(heights?.[0]).toBe(heights?.[1]);
   });
 });
