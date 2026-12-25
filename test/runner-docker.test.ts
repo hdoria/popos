@@ -470,6 +470,17 @@ for (let n = 0; n < 60; n += 1) {
     expect(said).toStrictEqual(["crowded", "crowded", "crowded", "crowded"]);
   }, 60_000);
 
+  it("leave nothing of a file whose sender stopped in the middle", () => {
+    const said = inLink(`const { connect } = await import("node:net");
+      await opened(box, "slow");
+      const call = connect("/boxes/code/1/box.sock").on("error", () => {});
+      call.write(JSON.stringify({ env: "slow", op: "put", path: "late", size: 5_000_000 }) + "\\nsome");
+      const from = Date.now();
+      while (await problem(sh("slow", "true")) === "busy") await new Promise((r) => setTimeout(r, 500));
+      return { left: (await sh("slow", "ls -A")).stdout, soon: Date.now() - from < 65_000 };`);
+    expect(said).toStrictEqual({ left: "", soon: true });
+  }, 120_000);
+
   it("put a file where a link leads, and keep a program one", () => {
     const said = inLink(`await opened(box, "program");
       await sh("program", "mkdir real; echo old > real/run; chmod 755 real/run; ln -s real/run run");

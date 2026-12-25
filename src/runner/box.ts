@@ -30,6 +30,8 @@ const WORK = "/work";
 // The user the code runs as. The link and this program are other ones.
 const CODE = 10_002;
 const FILE_MS = 60_000;
+// To put in its place a file that has all come.
+const SETTLE_MS = 10_000;
 // Docker waits twice as long before each start, up to a minute, of a container
 // that keeps ending sooner than ten seconds after it started.
 const SHORTEST_S = 10;
@@ -159,10 +161,22 @@ async function run(
   };
 }
 
-// Room for more, or nobody left to take it.
-async function drained(stdin: Writable, over: Promise<unknown>): Promise<void> {
+const closed = async (link: Socket): Promise<void> => {
+  // oxlint-disable-next-line promise/avoid-new -- a socket has events, not promises
+  await new Promise<void>((resolve) => {
+    link.once("close", () => {
+      resolve();
+    });
+  });
+};
+
+// Room for more, or nobody left to take it or to send it.
+async function drained(
+  stdin: Writable,
+  ends: readonly Promise<unknown>[]
+): Promise<void> {
   try {
-    await Promise.race([once(stdin, "drain"), over]);
+    await Promise.race([once(stdin, "drain"), ...ends]);
   } catch {
     // It closed.
   }
@@ -176,8 +190,9 @@ async function put(
 ): Promise<BoxRefusal | undefined> {
   const child = started([PUT, "bash", to, String(size)], "pipe");
   const over = ended(child);
-  const timer = setTimeout(() => {
-    endAll();
+  const gone = closed(link);
+  // PUT is not killed for a late sender: it takes away what it had so far.
+  const late = setTimeout(() => {
     link.destroy();
   }, FILE_MS);
   const { stdin } = child;
@@ -196,15 +211,17 @@ async function put(
         break;
       }
       if (stdin?.writable === true && !stdin.write(chunk)) {
-        await drained(stdin, over);
+        await drained(stdin, [over, gone]);
       }
     }
   } catch {
     // Whoever sent it is gone. The file that didn't all come is not kept.
   }
+  clearTimeout(late);
   stdin?.end();
+  const stuck = setTimeout(endAll, SETTLE_MS);
   const code = await over;
-  clearTimeout(timer);
+  clearTimeout(stuck);
   if (left !== 0) {
     return "invalid";
   }
@@ -305,6 +322,10 @@ async function answer(request: BoxRequest, link: Socket): Promise<void> {
     // The environment is whose this connection is. When it ends, by a link that
     // stopped or that gave up waiting, nobody is left to use or to close it.
     link.once("end", leave).once("close", leave);
+    if (link.destroyed || link.readableEnded) {
+      leave();
+      return;
+    }
     link.resume().write(lineOf({ ok: true }));
     return;
   }
