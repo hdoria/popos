@@ -45,9 +45,12 @@ Quem clica duas vezes, ou segura Enter numa rede lenta, manda o mesmo formulári
 - **Só o mesmo sim serve:** o mesmo segredo e o mesmo código ou convite. E só enquanto aquela chave ainda abre: quem foi suspenso, removido, trocou de e-mail ou desconectou o aparelho nesse meio-tempo não entra. A resposta é a de sempre, a de um pedido que acabou, e não conta que alguém acabou de entrar.
 - **Um código errado nesses 10 segundos acaba com o pedido.** Sem isso, quem tivesse o segredo poderia tentar códigos sem limite até o prazo acabar.
 - **O pedido fica no banco por esse tempo, sem o código** nem a mensagem que o levava, e sai na limpeza dos que venceram. Se o relógio do servidor for acertado, os 10 segundos valem para os dois lados.
+- **Quando a primeira resposta chegou, mas a página ainda não trocou**, o navegador já tem a chave e já largou o pedido. O envio que vem sem pedido, de um navegador em que alguém já entrou, segue para o app, como na conta da empresa.
 - **Depois disso, repetir não abre nada.** Quem segura Enter por mais de 10 segundos sem que nenhuma resposta chegue volta à página do e-mail, lê que o código passou do prazo ou que o convite não vale mais, e entra com outro código.
 
-Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. Em `https`, outro site não consegue plantar esse cookie.
+Quem plantou um segredo no navegador de alguém e também leu o código que essa pessoa digitou poderia usá-los nesses 10 segundos. Já podia, até a pessoa enviar o código. A diferença é que os dois ficam com a mesma chave, e **Seus aparelhos** mostra um só: desconectá-lo tira os dois. Em `https`, outro site não consegue plantar esse cookie.
+
+O código de quem ainda vai aceitar um convite ficou de fora: ele troca o segredo do pedido por outro, e quem o envia duas vezes ainda pode precisar pedir um novo.
 
 ## Não dizer quem tem conta
 

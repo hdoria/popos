@@ -197,10 +197,11 @@ export class EmailSignIn {
 
   // The same yes again on a request that has just let someone in: a second click,
   // whose first answer the browser gave up on. It gives the key the first one
-  // gave, and never another. That key ends with the person's access and with the
-  // device, so finding it is enough, while the address is still theirs. Anything
-  // else ends the request, or whoever held its secret could go on guessing the
-  // code. The caller holds the request and shares the administration lock.
+  // gave, and never another. Whatever ends a person's access takes their keys or
+  // their address, and disconnecting a device takes its key: finding both is
+  // enough. Anything else ends the request, or whoever held its secret could go on
+  // guessing the code. The caller holds the request and shares the administration
+  // lock.
   private async again(
     c: PoolClient,
     row: CodeRow,

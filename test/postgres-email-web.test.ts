@@ -718,6 +718,21 @@ describe.skipIf(!ready)("signing in by email on the built server", () => {
 
         await enterTwice(await atCode());
         await expect(devicesOf(GIL)).resolves.toBe(2);
+
+        // The answer came, and the form went again before the page changed.
+        const { origin } = new URL(server.url);
+        const had = mailsTo(GIL).length;
+        const asked = await post({ do: "email", email: GIL }, { origin });
+        const form = { code: await codeTo(GIL, had), do: "code" };
+        const cookie = cookieOf(asked, "popos-signin");
+        const first = await post(form, { cookie, origin });
+        const key = cookieOf(first, "tucano");
+        const second = await post(form, { cookie: key, origin });
+        expect([second.status, second.headers.get("location")]).toStrictEqual([
+          303,
+          "./",
+        ]);
+        await expect(devicesOf(GIL)).resolves.toBe(3);
       } finally {
         await door.close();
       }

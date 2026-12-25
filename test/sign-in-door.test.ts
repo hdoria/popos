@@ -65,6 +65,7 @@ const server = createServer((req, res) => {
       company: false,
       emails,
       langOf: () => "en" as const,
+      me: async () => await Promise.resolve(here),
     },
     ip: "203.0.113.7",
     req,
@@ -75,6 +76,8 @@ const server = createServer((req, res) => {
     : signInDoorPage(visit, null, false));
 });
 let origin = "";
+// Whoever is signed in on the browser that asks.
+let here: object | undefined;
 
 beforeAll(async () => {
   await new Promise<void>((resolve) => {
@@ -86,6 +89,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  here = undefined;
   join.mockReset();
   use.mockReset();
   flowOf.mockResolvedValue({
@@ -195,6 +199,51 @@ test("makes no markup of the name of whoever invites", async () => {
   expect(html).toContain("&lt;img");
   expect(html).not.toContain("<img src=x");
 });
+
+const sendsForm = async (
+  fields: Record<string, string>,
+  held = ""
+): Promise<Response> =>
+  await fetch(`${origin}/sign-in`, {
+    body: new URLSearchParams(fields),
+    headers: { cookie: held, origin },
+    method: "POST",
+    redirect: "manual",
+  });
+
+const FORMS: Record<string, string>[] = [
+  { code: "123456", do: "code" },
+  { do: "join", name: "Caio Reis", shown: BIAS.shown },
+];
+
+// The key came and the page didn't change yet: the form goes again with the key,
+// and without the request it had.
+test.each(FORMS)(
+  "takes who is already in on to the app when the form goes again: $do",
+  async (form) => {
+    here = { name: "Caio Reis" };
+    const again = await sendsForm(form);
+    expect(again.status).toBe(303);
+    expect(again.headers.get("location")).toBe("./");
+    expect(again.headers.getSetCookie()).toStrictEqual([]);
+    expect(use).not.toHaveBeenCalled();
+    expect(join).not.toHaveBeenCalled();
+  }
+);
+
+test.each(FORMS)(
+  "answers as always when nobody is in, or when the browser still has a request: $do",
+  async (form) => {
+    flowOf.mockResolvedValue(undefined);
+    use.mockResolvedValue({ status: "gone" });
+    join.mockResolvedValue({ error: "gone" });
+    const stranger = await sendsForm(form);
+    expect(stranger.status).toBe(400);
+    here = { name: "Caio Reis" };
+    const late = await sendsForm(form, `popos-signin=${SECRET}`);
+    expect(late.status).toBe(400);
+  }
+);
 
 const app = (): ServerDoor =>
   new ServerDoor(origin, { name: "Mac", platform: "macos" });

@@ -517,6 +517,28 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "gives a key that the browser's secret and the code don't tell by themselves",
+      async () => {
+        const { email } = await resident();
+        const flow = await ask(email);
+        const code = lastCode(email);
+        await signIn.use(flow, code, "x");
+        // The same installation under another server.key.
+        const elsewhere = new EmailSignIn(pool, {
+          kick: () => {
+            count += 1;
+          },
+          people,
+          secrets: emailSecrets(randomBytes(32), alpha.identity.id),
+        });
+        await expect(elsewhere.use(flow, code, "x")).resolves.toStrictEqual({
+          status: "gone",
+        });
+      },
+      LATE
+    );
+
+    it(
       "leaves a request that let someone in good for nothing else",
       async () => {
         const { email } = await resident();
@@ -1014,6 +1036,32 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
           // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
           await expect(keysOf(first.person)).resolves.toBe(1);
         }
+      },
+      LATE
+    );
+
+    it(
+      "brings nobody in twice on a request already used, with another invite for its address",
+      async () => {
+        const email = address();
+        await invited(email);
+        const flow = await proved(email);
+        const { shown } = await signIn.invite(flow);
+        count += 1;
+        const joined = await say(flow, `Pessoa Ficticia ${count}`, shown);
+        if (!("person" in joined)) {
+          throw new Error("nobody came in");
+        }
+        await admin.removePerson(FIXTURE.owner, joined.person.id);
+        await invited(email);
+        count += 1;
+        const name = `Pessoa Ficticia ${count}`;
+        await expect(say(flow, name, shown)).resolves.toHaveProperty("error");
+        const { rowCount } = await pool.query(
+          "SELECT 1 FROM people WHERE name = $1",
+          [name]
+        );
+        expect(rowCount).toBe(0);
       },
       LATE
     );

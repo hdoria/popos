@@ -381,7 +381,19 @@ async function companyOffered(): Promise<boolean> {
   }
 }
 
-const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang })
+// Whoever is signed in on the browser that asks. No key, or a wrong one, is nobody, and no guess: the company's
+// account signs in without any.
+async function signedInHere(req: IncomingMessage): Promise<Here | undefined> {
+  const held = cookieKey(req)
+  if (held === undefined || !PERSON_KEY.test(held)) {
+    return undefined
+  }
+  const found = await ask<Person | { removed: true }>({ type: 'auth', key: held })
+  const device = deviceIdOf(held)
+  return found && !('removed' in found) && device !== undefined ? { device, name: found.name, personId: found.id } : undefined
+}
+
+const signInDoor = async (): Promise<SignInDoor> => ({ base: brand.base, brand: brand.page, company: await companyOffered(), emails: emails?.signIn, langOf: pageLang, me: signedInHere })
 const isIndex = (path: string): boolean => path === '/' || path === '/index.html'
 const opensPage = (req: IncomingMessage, url: URL): boolean =>
   req.method === 'GET' && isIndex(url.pathname) && (req.headers.accept ?? '').includes('text/html')
@@ -393,18 +405,6 @@ async function signInAt(visit: Omit<Visit, 'door'>): Promise<void> {
   } else {
     signInHello({ ...visit, door })
   }
-}
-
-// Whoever is signed in on the browser that asks. No key, or a wrong one, is nobody, and no guess: the company's
-// account signs in without any.
-async function signedInHere(req: IncomingMessage): Promise<Here | undefined> {
-  const held = cookieKey(req)
-  if (held === undefined || !PERSON_KEY.test(held)) {
-    return undefined
-  }
-  const found = await ask<Person | { removed: true }>({ type: 'auth', key: held })
-  const device = deviceIdOf(held)
-  return found && !('removed' in found) && device !== undefined ? { device, name: found.name, personId: found.id } : undefined
 }
 
 const companyLinked = (personId: string): void => postgresChat?.tell({ type: 'company_sign_in' }, personId)
