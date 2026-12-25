@@ -562,6 +562,30 @@ describe.skipIf(!PROOF)("signing in by email on PostgreSQL", () => {
     );
 
     it(
+      "gives each of two people a key of their own, when their codes are the same",
+      async () => {
+        const [ana, bia] = [await resident(), await resident()];
+        const flows = [await ask(ana.email), await ask(bia.email)];
+        const code = "123456";
+        await sameCode(flows, code);
+        const keys: string[] = [];
+        for (const flow of flows) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const used = await signIn.use(flow, code, "x");
+          keys.push(used.status === "in" ? used.key : used.status);
+        }
+        expect(new Set(keys).size).toBe(2);
+        for (const [i, { person }] of [ana, bia].entries()) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(
+            people.authenticate(keys[i] ?? "")
+          ).resolves.toMatchObject({ id: person.id });
+        }
+      },
+      LATE
+    );
+
+    it(
       "leaves a request that let someone in good for nothing else",
       async () => {
         const { email } = await resident();
