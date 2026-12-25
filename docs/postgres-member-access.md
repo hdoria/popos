@@ -7,7 +7,7 @@ O dono e os administradores escolhem os agentes e os canais abertos que cada mem
 - `all` permite ver todos os canais abertos e agentes da equipe, inclusive os criados depois. Um [agente em teste](postgres-agents.md#testing-before-the-team-sees-it) só aparece para quem tem `manage_agents`, até ser liberado.
 - `picked` permite ver os agentes e canais abertos selecionados. Uma seleção vazia é válida. Se a pessoa tiver permissão para criar canais, ela também vê os que criar. Se ela gerenciar agentes, também vê os que [importar de um arquivo](agent-transfer.md#importing), ainda em teste.
 - A participação explícita continua valendo nos canais fechados e nas conversas entre duas pessoas. Alterar a seleção não adiciona nem remove participantes. Uma conversa com um agente exige que a pessoa seja dona da conversa e tenha acesso ao agente.
-- Promover uma pessoa a administradora suspende a seleção. Se ela voltar a ser membro, a seleção volta a valer, com os agentes que ela tiver importado enquanto isso. Os papéis personalizados são removidos em cada mudança de papel base.
+- Promover uma pessoa a administradora suspende a seleção. Se ela voltar a ser membro, a seleção volta a valer, com os canais que ela tiver criado e os agentes que tiver importado enquanto isso. Os outros canais abertos continuam fora dela. Os papéis personalizados são removidos em cada mudança de papel base.
 
 ## Edição
 

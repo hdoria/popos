@@ -350,7 +350,6 @@ async function formJoin(p: Posted): Promise<void> {
     return;
   }
   const secret = cookie(p.req, "signin");
-  const flow = await p.emails.flow(secret);
   const { about, changed, name = "", shown } = p.fields;
   const joined = await p.emails.join(secret, name, {
     about,
@@ -368,7 +367,8 @@ async function formJoin(p: Posted): Promise<void> {
     show(p, p.lang, { ...step, step: "join" }, { status: 400 });
     return;
   }
-  const step = await stepOf(p.door, secret, flow);
+  // As it is after the answer: one that was used, and refused now, is gone.
+  const step = await stepOf(p.door, secret, await p.emails.flow(secret));
   show(
     p,
     p.lang,

@@ -11,6 +11,7 @@ export const PAGE_LIMITS = {
 } as const;
 
 const { elements } = PAGE_LIMITS;
+const MOST_OTHERS = 10;
 
 // What can be clicked or filled, numbered, and the text a person reads, inside
 // shadow roots too. What a password field holds never leaves it.
@@ -93,20 +94,32 @@ export const PICK = (ref: number, words: string): string => `(() => {
 // place it is: the same as before while it is the same field, whether or not
 // that answer arrived. A field that was a password still counts after "show
 // password", and so does whatever this can't see into, such as a sign-in in a
-// frame of another site.
+// frame of another site. others: what the page's other password fields hold, as
+// one it writes by itself when asked to suggest it.
 export const FOCUSED = `(() => {
   const known = globalThis.__passwords = globalThis.__passwords || new WeakSet()
-  const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.type === 'password') known.add(el); const inside = el.shadowRoot || el.contentDocument; if (inside) walk(inside) } }
+  const word = (words) => new RegExp('(^|[^a-z])(' + words + ')([^a-z]|$)')
+  const code = word('code|codigo|código'), notSecret = /zip|post|cep|country|area|promo|coupon|cupom|discount|voucher|product|item|sku|bar|qr|state|city|currency|language/
+  const named = (el) => {
+    const says = [el.autocomplete, el.name, el.id].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+    return /passw|pwd|senha|secret|one-time|otp|token/.test(says) || word('pass|pin|2fa|mfa').test(says) || (code.test(says) && !notSecret.test(says))
+  }
+  const isSecret = (el) => {
+    if (el.type === 'password' || (typeof el.value === 'string' && /^(input|textarea)$/i.test(el.tagName) && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file', 'hidden'].includes(el.type) && (named(el) || !['', 'none', undefined].includes(getComputedStyle(el).webkitTextSecurity)))) known.add(el)
+    return known.has(el)
+  }
+  const all = []
+  const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (isSecret(el)) all.push(el); const inside = el.shadowRoot || el.contentDocument; if (inside) walk(inside) } }
   walk(document)
   let el = document.activeElement
   for (let inside = el; inside; inside = (el.shadowRoot || el.contentDocument || {}).activeElement) el = inside
   const seen = globalThis.__focused = globalThis.__focused || { count: 0, page: Math.random() }
   if (seen.el !== el) { seen.el = el; seen.count += 1 }
   const place = seen.page + ' ' + seen.count
-  if (!el || !('value' in el)) return { place, secret: !(el && el.isContentEditable), value: '' }
-  const says = [el.autocomplete, el.name, el.id].join(' ')
-  const secret = known.has(el) || /passw|senha|secret|one-time|otp|\\bpin\\b|token/i.test(says)
-  return { place, secret, value: secret ? String(el.value).slice(0, ${CUT.url}) : '' }
+  const others = all.filter((other) => other !== el && other.value).slice(0, ${MOST_OTHERS}).map((other) => String(other.value).slice(0, ${CUT.words}))
+  if (!el || !('value' in el)) return { others, place, secret: !(el && el.isContentEditable), value: '' }
+  const secret = isSecret(el)
+  return { others, place, secret, value: secret ? String(el.value).slice(0, ${CUT.url}) : '' }
 })()`;
 
 export const SIZE = "({ width: innerWidth, height: innerHeight })";

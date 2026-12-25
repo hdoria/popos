@@ -208,9 +208,31 @@ describe('sending pictures and PDFs to an agent', () => {
     expect(computers.asked).toBe(1)
     expect(choice()?.checked).toBeFalsy()
     expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareAllFiles', { name: 'Lia' }))
+    const hint = L('ui.postgresAgents.shareAllFilesHint')
+    expect(document.querySelector('.composer__bar')?.textContent).not.toContain(hint)
     await tick()
+    // Said in full, where no pointer shows a title.
+    expect(document.querySelector('.composer__bar')?.textContent).toContain(hint)
     await submit()
     expect(shareOf()).toBe('any')
+  })
+
+  it('asks again when the agent gets a computer after the choice, which said pictures and PDFs only', async () => {
+    setServed({ postgres: { methods: ['snapshot', 'sendMessage', 'agentsWithComputer'] } })
+    computers.ids = []
+    await render('dm1', [lia])
+    await act(async () => {
+      draftFor('dm1').setItems([notes, pdf])
+      draftFor('dm1').setText('look')
+    })
+    await tick()
+    expect(document.querySelector('.composer__bar')?.textContent).toContain(L('ui.postgresAgents.shareFilesHint'))
+    computers.ids = ['a1']
+    fake = { ...fake, computersRev: 1 }
+    await render('dm1', [lia])
+    expect(choice()?.checked).toBeFalsy()
+    await submit()
+    expect(shareOf()).toBeFalsy()
   })
 
   it('takes the choice back when the agent no longer has the computer', async () => {

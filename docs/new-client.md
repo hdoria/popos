@@ -193,6 +193,8 @@ TUCANO_SMTP_PASSWORD='the password'
 
 **Connectors.** The owner [connects outside services](postgres-connectors.md) in the app. To let agents reach a server inside the company's network, put `TUCANO_CONNECTOR_INTERNAL_ORIGINS=https://mcp.example.internal` in the same `server.env` and run the command again.
 
+**Calls.** [`calls-host`](calls-host.md) makes the media and a `popos.env` with three lines. Add them to the same `server.env` and run the command again. A [restore](backup.md) doesn't bring them back: add them by hand, once the original installation is off.
+
 **Version.** An installation stays on its image when you run the command again, even after a `git pull`. [`update`](#move-to-another-version) moves it, and comes back by itself when the new version doesn't work. `new-client` with `--build` or `--image` also moves it, with no way back but a [restore](backup.md#restore).
 
 To stop one installation, run `docker stop popos-acme-server-1 popos-acme-database-1`. Start it again with `docker start` and the same names, or with `new-client`. The others keep running.
@@ -304,7 +306,6 @@ After the first publication, look at the package's visibility on GitHub: a packa
 ## What is not here yet
 
 - A [restore](backup.md) tried on a real server with real storage and a real amount of data.
-- Calls and corporate sign-in.
 - A history of how each installation was, and alerts of its own: [`installations`](#see-how-they-all-are) shows how they are now.
 - A command that [removes an installation](#remove-one).
 - Going back to an older version days after the [update](#move-to-another-version), without a restore on another host.

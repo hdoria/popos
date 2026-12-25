@@ -9,7 +9,7 @@ On an installation whose data lives in PostgreSQL, a signed-in person can create
 - Without `people` the channel is open: everyone who sees channels reads it. With `people` it is closed to them and its maker. Ids of people who were removed or never joined are dropped.
 - The name follows the SQLite rules: lowercase and hyphens. A name taken by a channel the caller reads is refused with "There's already a #name channel." A name taken only by a closed channel the caller doesn't read gets a number, with no message. The suffix can reveal that a name was taken. The caller gets no details of the other channel.
 - Making a channel requires `create_channels`. The server reads it from the database in the same transaction, from the signed-in person's id. A page that calls the method anyway gets the refusal in words it can show.
-- Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay.
+- Someone who sees only picked channels gets every channel they make added to their picked channels, open or closed, as on SQLite. A closed one they open later stays theirs. Channels made at the same time by the same person all stay. An administrator sees every open channel, but may have [a selection from before](postgres-member-access.md), which applies again if they become a member. The channels they make are added to it too.
 - A channel can also have a display label of up to 200 characters. The server trims its outer whitespace and keeps the original spelling. The sidebar and header show the label alongside the unique `#name`. Quick search accepts either. Message search shows the current label, falling back to the name. With an [agent service](postgres-agents.md) configured, people can call an agent by handle in a channel.
 - `agentIds` fixes agents in the channel (see [Fixed agents](#fixed-agents)). Ids of agents the maker doesn't see, agents set aside and unknown ids are dropped.
 
@@ -96,6 +96,7 @@ The [revocation registry](postgres-restore.md#the-revocation-registry) records t
 - The same people edit them as rename the channel (`mayEditChannel`). A pair and a DM have no fixed agents; the database refuses them too.
 - Only agents not set aside and that the caller sees (`seesAgent`) are added. Agents the caller doesn't see stay as they were, so a person shown only some agents never removes one they don't know of. This is `membersFor` in `src/core/access-policy.ts`.
 - Saving the same list sends no event.
+- Taking an agent out ends at once what it was answering there without being mentioned, waiting or under way, and aborts its call, as archiving does (`src/core/postgres/agent-leaving.ts`). The run of a routine it does there ends too. What someone called it for with an @ goes on, since an @ calls an agent from outside the channel too, and so does what it is answering in other channels.
 - Storing an agent here doesn't make it answer by itself. That is the next choice.
 
 ### Who answers when no one is mentioned
@@ -140,6 +141,7 @@ The server queues the events after commit. Each current reader gets one `convers
 
 - The new keeper isn't sent an inbox notification ("You look after a group now"): the inbox currently lists questions, tool proposals, documents awaiting review and [messages to read](postgres-notices.md). The line in the channel and `keptAt` on the conversation tell them.
 - [Routines](postgres-routines.md) check current access before posting. Deleting their destination removes the routines.
+- A channel made by an administrator joins the selection they had as a member. On SQLite it doesn't, so back as a member they no longer see it.
 - Opening a channel set aside to everyone is refused. On SQLite it opens, and then no one can bring it back.
 - A [restore](postgres-restore.md) can hand a channel to the named successor only if that person still reads it in the copy. If the keeper is gone, the longest-standing active reader takes over. The same fallback applies when a keeper leaves the installation. Nobody gains access.
 

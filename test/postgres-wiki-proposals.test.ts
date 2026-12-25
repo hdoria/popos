@@ -22,6 +22,7 @@ import type {
   ReplyRequest,
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
+import { WIKI_LIMITS } from "../src/core/postgres/wiki-rules";
 import { serveChannels } from "../src/server/postgres-channels";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import { serveMessageEdits } from "../src/server/postgres-message-edits";
@@ -139,12 +140,9 @@ function cardOf(p: ToolProposalView | undefined): Card {
   return p;
 }
 
-// What stays of a page refused, a change past its time and a page approved, once nobody reads the first two.
-const emptied = (title: string): unknown[] => [
-  { args: {}, status: "refused" },
-  { args: {}, status: "expired" },
-  { args: { body: "Ripe in **March**.", title }, status: "done" },
-];
+// The rows of everyEnd once all but the last lost their words: all else of them stays.
+const emptied = (rows: object[]): object[] =>
+  rows.map((row, at) => (at < rows.length - 1 ? { ...row, args: {} } : row));
 
 const decide = async (
   page: Page,
@@ -276,6 +274,108 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [conversationId]
       );
       return rows[0]?.text ?? "";
+    };
+
+    const left = async (
+      ids: string[]
+    ): Promise<{ args: object; status: string; tool: string }[]> => {
+      const { rows } = await sql.query<{
+        args: object;
+        status: string;
+        tool: string;
+      }>(
+        "SELECT * FROM tool_approvals WHERE id = ANY($1) ORDER BY array_position($1, id)",
+        [ids]
+      );
+      return rows;
+    };
+    // A page and a change for each way they end without being saved, and then a page that was: Plums.
+    const everyEnd = async (d: Awaited<ReturnType<typeof setup>>) => {
+      const { agent, boss, dm, page } = d;
+      const reads = async (wiki: "none" | "read"): Promise<void> => {
+        await sql.query("UPDATE agents SET wiki = $2 WHERE id = $1", [
+          agent.id,
+          wiki,
+        ]);
+      };
+      const refused = async (id: string): Promise<void> => {
+        await decide(page, id, "refused");
+      };
+      const expired = async (id: string): Promise<void> => {
+        await sql.query(
+          "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
+          [id]
+        );
+        await decide(page, id);
+      };
+      const revoked = async (id: string): Promise<void> => {
+        await reads("none");
+        await decide(page, id);
+        await reads("read");
+      };
+      const full = "Monday\n".padEnd(WIKI_LIMITS.body - 1, "a");
+      const change = [open, edit()];
+      const approved = async (id: string): Promise<void> => {
+        await decide(page, id);
+      };
+      const created = "create_wiki_page";
+      const edited = "edit_wiki_page";
+      const cases: {
+        as: [tool: string, status: string];
+        calls: Step[];
+        end: (id: string) => Promise<void>;
+      }[] = [
+        { as: [created, "refused"], calls: [create()], end: refused },
+        { as: [created, "expired"], calls: [create()], end: expired },
+        { as: [created, "revoked"], calls: [create()], end: revoked },
+        { as: [edited, "refused"], calls: change, end: refused },
+        { as: [edited, "expired"], calls: change, end: expired },
+        { as: [edited, "revoked"], calls: change, end: revoked },
+        {
+          as: [edited, "changed"],
+          calls: change,
+          end: async (id) => {
+            await boss.call("wikiSave", { body: NEXT, title: TITLE });
+            await decide(page, id);
+          },
+        },
+        // The page has no room for a longer word.
+        {
+          as: [edited, "failed"],
+          calls: [
+            calling(["wiki_read", { page: "Long" }]),
+            edit({ new: "Wednesday", page: "Long" }),
+          ],
+          end: approved,
+        },
+        // Its title is taken by then.
+        {
+          as: [created, "failed"],
+          calls: [create()],
+          end: async (id) => {
+            await boss.call("wikiSave", { body: "Mine", title: "Pears" });
+            await decide(page, id);
+          },
+        },
+        { as: [created, "done"], calls: [create("Plums")], end: approved },
+      ];
+      await boss.call("wikiSave", { body: BODY, title: TITLE });
+      await boss.call("wikiSave", { body: full, title: "Long" });
+      const ids: string[] = [];
+      for (const { calls, end } of cases) {
+        d.steps.push(...calls);
+        const { id } = cardOf(await d.say(page, dm));
+        await end(id);
+        ids.push(id);
+      }
+      const rows = await left(ids);
+      expect(rows.map((r) => [r.tool, r.status])).toStrictEqual(
+        cases.map(({ as }) => as)
+      );
+      expect(rows.map((r) => Object.keys(r.args).length > 0)).toStrictEqual(
+        ids.map(() => true)
+      );
+      return ids;
     };
 
     beforeAll(async () => {
@@ -683,63 +783,42 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(pageAt(boss)).resolves.toMatchObject({ body: BODY });
     }, 90_000);
 
-    it("loses the words of one nobody took with the message that asked for it, or with the agent, and of no other", async () => {
+    it("loses the words of one never saved with the message that asked for it, however it ended", async () => {
       const d = await setup([]);
-      const { agent, boss, dm, page } = d;
-      await boss.call("wikiSave", { body: BODY, title: TITLE });
-      // A page refused, a change past its time and a page approved.
-      const three = async (title: string) => {
-        d.steps.push(create(), open, edit(), create(title));
-        const refused = cardOf(await d.say(page, dm)).id;
-        await decide(page, refused, "refused");
-        const late = cardOf(await d.say(page, dm)).id;
-        await sql.query(
-          "UPDATE tool_approvals SET created_at = 1, expires_at = 2 WHERE id = $1",
-          [late]
-        );
-        await decide(page, late);
-        const done = cardOf(await d.say(page, dm)).id;
-        await decide(page, done);
-        return [refused, late, done];
-      };
-      const left = async (ids: string[]): Promise<unknown[]> => {
-        const { rows } = await sql.query<{ args: object; status: string }>(
-          "SELECT args, status FROM tool_approvals WHERE id = ANY($1) ORDER BY array_position($1, id)",
-          [ids]
-        );
-        return rows;
-      };
-
-      const first = await three("Plums");
+      const { dm, page } = d;
+      const ids = await everyEnd(d);
+      const before = await left(ids);
       const { rows: requests } = await sql.query<{ id: string }>(
         "SELECT r.request_id AS id FROM agent_replies r JOIN tool_approvals t ON t.reply_id = r.id WHERE t.id = ANY($1)",
-        [first]
+        [ids]
       );
       for (const { id } of requests) {
         await page.call("deleteMessage", { messageId: id });
       }
-      await expect(left(first)).resolves.toStrictEqual(emptied("Plums"));
+      await expect(left(ids)).resolves.toStrictEqual(emptied(before));
       // Nobody sees their cards any more, and the agent is told of none of them.
       const shown = await page.call<AgentReplyView[]>("agentReplies", {
         conversationId: dm,
       });
       expect(shown.flatMap((r) => r.proposal?.id ?? [])).toStrictEqual([
-        first[2],
+        ids.at(-1),
       ]);
       await d.say(page, dm, "and?");
-      expect(d.sent.at(-1)?.instructions).toContain('Wiki page "Plums"');
-      expect(d.sent.at(-1)?.instructions).not.toMatch(/Orchard|undefined/u);
+      const told = d.sent.at(-1)?.instructions;
+      expect(told).toContain('Wiki page "Plums"');
+      expect(told).not.toMatch(/Orchard|Pears|Long|undefined/u);
+    }, 90_000);
 
-      const next = await three("Figs");
-      await expect(left(next)).resolves.toMatchObject([
-        { args: { title: "Pears" } },
-        { args: { page: TITLE } },
-        {},
-      ]);
+    it("loses the words of one never saved with the agent, however it ended, and keeps the page that was", async () => {
+      const d = await setup([]);
+      const { agent, boss } = d;
+      const ids = await everyEnd(d);
+      const before = await left(ids);
       await boss.call("archiveAgent", { archived: true, id: agent.id });
+      await expect(left(ids)).resolves.toStrictEqual(before);
       await boss.call("deleteAgent", { id: agent.id });
-      await expect(left(next)).resolves.toStrictEqual(emptied("Figs"));
-      await expect(pageAt(boss, "Figs")).resolves.not.toBeNull();
+      await expect(left(ids)).resolves.toStrictEqual(emptied(before));
+      await expect(pageAt(boss, "Plums")).resolves.not.toBeNull();
     }, 90_000);
 
     it("says nothing of it where others read, and forgets the proposal with the person, not the page", async () => {

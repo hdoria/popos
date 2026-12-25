@@ -514,17 +514,26 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ["a format of its own", () => makes({ format: "exe" })],
       ["a path besides the name", () => makes({ path: "/etc" })],
     ])(
-      "ends the answer when it is asked for %s",
+      "makes no file when it is asked for %s, and the one it is asked for right after",
       async (_what, call) => {
         serial += 1;
-        const { ask, dm } = await setup(`refused-${serial}`);
-        steps = [call];
-        await expect(ask()).resolves.toMatchObject({
-          reason: "incomplete",
-          status: "failed",
-        });
-        expect(bodies).toHaveLength(1);
+        const { ask, dm, said } = await setup(`refused-${serial}`);
+        // Told once: the second time, whoever asked is.
+        steps = [call, call];
+        await expect(ask()).resolves.toMatchObject({ status: "done" });
+        expect(bodies).toHaveLength(2);
+        expect(JSON.stringify(bodies[1]?.input)).toContain("not_available");
+        const [told] = await said();
+        expect(told?.text).toBe(
+          `${L("shared.toolApprovals.noFile")} ${L("shared.toolApprovals.notMadeUnclear")}`
+        );
         await expect(kept(dm)).resolves.toBe(0);
+
+        steps = [call, () => makes(), () => says("# The plan")];
+        await expect(ask()).resolves.toMatchObject({ status: "done" });
+        await expect(kept(dm)).resolves.toBe(1);
+        const all = await said();
+        expect(all.at(-1)?.text).toBe("Here is the plan.");
       },
       60_000
     );

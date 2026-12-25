@@ -112,7 +112,7 @@ export function servePush(
       return;
     }
     if (!(await devices.set(me, subscribed(params), now))) {
-      throw new Refusal(L("core.index.thatDeviceWasAlreadyDisconnected"));
+      throw new Refusal(L("shared.devices.alreadyDisconnected"));
     }
   });
 }

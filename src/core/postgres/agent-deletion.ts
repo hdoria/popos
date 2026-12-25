@@ -3,6 +3,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { PoolClient } from 'pg'
 import { drizzleOn } from './drizzle'
+import { tellFreed } from './browser-holds'
 import { agentMemories, agents, browserSessions, computerAccess, connectorAccess, conversations, documentFolderAgentAccess, routines, tasks, teamAgents, toolApprovals } from './schema'
 import { forgetWordsOf } from './proposal-words'
 import { WhatsAppStore } from './whatsapp-store'
@@ -10,7 +11,7 @@ import { WhatsAppStore } from './whatsapp-store'
 export async function retireAgent(c: PoolClient, id: string, now: number) {
   const db = drizzleOn(c)
   const [changed] = await db.update(agents)
-    .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, role: '', instructions: '', wiki: 'none', aiProvider: null, aiModel: null, aiAccount: null, updatedAt: now })
+    .set({ deletedAt: now, archivedAt: sql`coalesce(${agents.archivedAt}, ${now})`, handle: null, role: '', instructions: '', wiki: 'none', web: false, aiProvider: null, aiModel: null, aiAccount: null, updatedAt: now })
     .where(and(eq(agents.id, id), isNull(agents.deletedAt)))
     .returning({ id: agents.id })
   if (!changed) return
@@ -27,12 +28,13 @@ export async function retireAgent(c: PoolClient, id: string, now: number) {
   await db.delete(documentFolderAgentAccess).where(eq(documentFolderAgentAccess.agentId, id))
   await db.delete(connectorAccess).where(eq(connectorAccess.agentId, id))
   await db.delete(computerAccess).where(eq(computerAccess.agentId, id))
-  // The words of what it proposed and nobody took.
+  // The words of what it proposed that was never made.
   await forgetWordsOf(c, [id])
   // What it kept of conversations, and what it proposed to keep.
   await db.delete(agentMemories).where(eq(agentMemories.agentId, id))
   await db.update(toolApprovals).set({ args: sql`'{}'::jsonb` }).where(and(eq(toolApprovals.agentId, id), eq(toolApprovals.tool, 'remember')))
   await db.delete(browserSessions).where(eq(browserSessions.agentId, id))
+  await tellFreed(c)
   await db.delete(teamAgents).where(eq(teamAgents.agentId, id))
   await new WhatsAppStore(c).dropAgent(id)
   const removed = await db.delete(routines).where(eq(routines.agentId, id)).returning({ owner: routines.owner })

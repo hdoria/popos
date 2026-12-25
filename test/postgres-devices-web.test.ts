@@ -16,7 +16,7 @@ import { L } from '../src/shared/lang'
 import type { Device, Person } from '../src/shared/types'
 import { openPage, waitFor, type Page } from './helpers/postgres-page'
 
-const gone = (): string => L('core.index.thatDeviceWasAlreadyDisconnected')
+const gone = (): string => L('shared.devices.alreadyDisconnected')
 
 interface KeyRow {
   hash: string

@@ -116,12 +116,11 @@ function directionsFor(reply: AgentReplyView, name: string): string {
 }
 
 // Keyed by attempt: a draft or a late acknowledgement never belongs to a replacement reply.
-function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }): ReactNode {
-  const [state, setState] = useState<'ready' | 'editing' | 'sending' | 'closed'>('ready')
+function ReplyAttempt({ reply, name, onClose }: { reply: AgentReplyView; name: string; onClose: () => void }): ReactNode {
+  const [state, setState] = useState<'ready' | 'editing' | 'sending'>('ready')
   const [note, setNote] = useState('')
   const submitted = useRef(false)
   const description = useId()
-  if (state === 'closed') return null
   const resume = reply.status === 'done'
   const label = resume ? L('ui.conversation.continue') : L('ui.conversation.tryAgain')
   const text = resume ? L('ui.postgresAgents.truncated', { name })
@@ -140,14 +139,14 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
     const request = resume ? call('continueAgentReply', { id }) : call('retryAgentReply', { id, ...(direction ? { note: direction } : {}) })
     request.then(
       () => {
-        setState('closed')
+        onClose()
         // The server can acknowledge a replay after the original status event was lost.
         loadAgentReplies(reply.conversationId)
       },
       (e: unknown) => {
         submitted.current = false
         loadAgentReplies(reply.conversationId)
-        setState((current) => current === 'closed' ? current : 'ready')
+        setState('ready')
         toast(message(e))
       }
     )
@@ -159,7 +158,7 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
         <button className="btn btn--sm" aria-describedby={description} aria-haspopup="dialog" disabled={state === 'sending'} onClick={() => setState('editing')}>
           {label}
         </button>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setState('closed')}>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={onClose}>
           <Icon name="x" size={12} />
         </button>
       </div>
@@ -186,7 +185,12 @@ function ReplyAttempt({ reply, name }: { reply: AgentReplyView; name: string }):
 
 function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReplyView[]; offline: boolean; paused: boolean; dmAgent?: Agent }): ReactNode {
   const names = useStore((s) => s.agents)
-  const [closed, setClosed] = useState<string | null>(null)
+  // By reply, whatever each says by now: one dismissed doesn't come back in other words when the agents it may be asked
+  // of change.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set())
+  const close = (id: string): void => {
+    setClosed((before) => new Set(before).add(id))
+  }
   if (offline || paused) {
     // In a channel, only for whoever has a reply that the pause stopped there: the sidebar tells everyone.
     if (!dmAgent && (offline || !replies.some((r) => r.requestId === replies[0]?.requestId && canAttempt(r)))) return null
@@ -204,14 +208,14 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   // One message may have called several agents. The server returns the latest attempt for each. The one a choice held
   // says nothing: archived, there may be others to choose.
   const attempts = replies.filter((r) => r.requestId === last?.requestId && canAttempt(r) && (r.picked === 'choosing' || !names.find((a) => a.id === r.agentId)?.archived))
-  const ended = last && last.id !== closed && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
+  const ended = last && !closed.has(last.id) && !attempts.includes(last) && (last.status === 'failed' || last.status === 'refused') ? last : undefined
   const text = ended && said(ended, nameOf(ended))
   const status = ended !== undefined && text !== undefined && (
     <div className="agent-status" role="status" aria-live="polite">
       <div className="agent-status__line is-fail">
         <Icon name="stop" size={13} />
         <span className="grow">{text}</span>
-        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => setClosed(ended.id)}>
+        <button className="icon-btn icon-btn--sm" aria-label={L('ui.postgresAgents.dismiss')} title={L('ui.postgresAgents.dismiss')} onClick={() => close(ended.id)}>
           <Icon name="x" size={12} />
         </button>
       </div>
@@ -219,7 +223,7 @@ function ReplyLines({ replies, offline, paused, dmAgent }: { replies: AgentReply
   )
   return (
     <>
-      {attempts.map((r) => <ReplyAttempt key={r.id} reply={r} name={nameOf(r)} />)}
+      {attempts.filter((r) => !closed.has(r.id)).map((r) => <ReplyAttempt key={r.id} reply={r} name={nameOf(r)} onClose={() => close(r.id)} />)}
       {status}
     </>
   )

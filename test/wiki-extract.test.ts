@@ -1,15 +1,48 @@
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
-import { describe, expect, it } from 'vitest'
+import type * as unpdf from 'unpdf'
+import { describe, expect, it, vi } from 'vitest'
 import { L } from '../src/shared/lang'
-import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
+import { extractAttachment, extractFile, extractLink, extractPublicPage, MAX_FILE, MAX_PAGE, MAX_TEXT, MAX_ZIP_READ, parseCsv } from '../src/core/wiki-extract'
 import { wordFile } from './helpers/word-file'
+
+// The pages of a PDF that were opened, by number.
+const opened = vi.hoisted((): number[] => [])
+vi.mock(import('unpdf'), async (original) => {
+  const real: typeof unpdf = await original()
+  return {
+    ...real,
+    getDocumentProxy: async (...args) => {
+      const pdf = await real.getDocumentProxy(...args)
+      const open = pdf.getPage.bind(pdf)
+      pdf.getPage = async (n) => {
+        opened.push(n)
+        return await open(n)
+      }
+      return pdf
+    }
+  }
+})
 
 // The smallest PDF with one line of text (pdf.js rebuilds the missing cross-reference table).
 const pdf = (line: string): Buffer => {
   const stream = `BT /F1 18 Tf 20 100 Td (${line}) Tj ET`
   return Buffer.from(
     `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 144]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n4 0 obj<</Length ${stream.length}>>stream\n${stream}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`,
+    'latin1'
+  )
+}
+
+// One with a page for each of these, line by line. What falls outside the page isn't read, so they take turns at two places.
+const pdfOf = (pages: string[][]): Buffer => {
+  const kids = pages.map((_, i) => `${10 + 2 * i} 0 R`).join(' ')
+  const objects = pages.map((lines, i) => {
+    const said = lines.map((line, k) => `(${line}) Tj 0 ${k % 2 ? 20 : -20} Td`)
+    const stream = `BT /F1 9 Tf 20 100 Td ${said.join(' ')} ET`
+    return `${10 + 2 * i} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 144]/Contents ${11 + 2 * i} 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj\n${11 + 2 * i} 0 obj<</Length ${stream.length}>>stream\n${stream}\nendstream endobj\n`
+  })
+  return Buffer.from(
+    `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[${kids}]/Count ${pages.length}>>endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n${objects.join('')}trailer<</Root 1 0 R>>\n%%EOF\n`,
     'latin1'
   )
 }
@@ -25,6 +58,15 @@ describe('reading files and links', () => {
     for (const type of ['image/png', 'application/octet-stream', '']) await expect(page(type)).rejects.toThrow()
   })
 
+  it('reads a public page up to a size, and a text of any the reader takes', async () => {
+    const words = 'word '.repeat(20).trim()
+    const page = async (type: string, length: number) => await extractPublicPage('https://example.com/notes', async () =>
+      await Promise.resolve(new Response(`<html><body><p>${words}</p></body></html>`.padEnd(length, '\n'), { headers: { 'content-type': type } })))
+    await expect(page('text/html', MAX_PAGE)).resolves.toMatchObject({ text: words })
+    await expect(page('text/html', MAX_PAGE + 1)).rejects.toThrow(/página/iu)
+    await expect(page('text/plain', MAX_PAGE + 1)).resolves.toHaveProperty('text')
+  })
+
   it('reads a PDF, a Word file, a spreadsheet, a CSV and text', async () => {
     expect(await extractFile('contrato.pdf', pdf('Contrato Silva e Souza'))).toContain('Contrato Silva e Souza')
     expect(await extractFile('contrato.docx', await wordFile(['Cliente: Silva & Souza', 'Valor: R$ 4.800']))).toBe('Cliente: Silva & Souza\n\nValor: R$ 4.800')
@@ -36,6 +78,19 @@ describe('reading files and links', () => {
     expect(await extractFile('g.csv', Buffer.from('nome;valor\n"Silva; Souza";4800\n'))).toContain('| Silva; Souza | 4800 |')
     expect(await extractFile('n.md', Buffer.from('# Nota\n\nTexto.'))).toBe('# Nota\n\nTexto.')
     await expect(extractFile('foto.heic', Buffer.from('x'))).rejects.toThrow('.heic')
+  })
+
+  it('reads the pages of a PDF in order, and none past what it keeps', async () => {
+    opened.length = 0
+    const three = await extractFile('notas.pdf', pdfOf([['first page of notes'], ['second page of notes'], ['third']]))
+    const page = L('core.wikiExtract.page')
+    expect(three).toBe(`${page} 1\n\nfirst page of notes\n\n${page} 2\n\nsecond page of notes\n\n${page} 3\n\nthird`)
+    expect(opened.splice(0)).toStrictEqual([1, 2, 3])
+    const half = Array.from({ length: MAX_TEXT / 100 }, () => 'word '.repeat(10))
+    const long = await extractFile('longo.pdf', pdfOf(Array.from({ length: 9 }, () => half)))
+    expect(long).toContain(`${page} 2`)
+    expect(long.slice(MAX_TEXT)).toBe(`\n\n${L('core.wikiExtract.restOfTheTextWasCut')}`)
+    expect(opened.splice(0)).toStrictEqual([1, 2, 3])
   })
 
   it('reads formatted text, links, errors, formulas and dates as the sheet shows them', async () => {

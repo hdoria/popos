@@ -9,7 +9,7 @@ import { isLang } from "../../shared/lang";
 import type { Lang } from "../../shared/lang";
 import { CODE_DIGITS, typedCode } from "../../shared/sign-in-email";
 import type { PendingEmail } from "../../shared/sign-in-email";
-import { SECOND_CLICK_MS } from "./device-keys";
+import { isSecondClick, SECOND_CLICK_MS } from "./device-keys";
 import { sameText } from "./email-secrets";
 import type { EmailSecrets } from "./email-secrets";
 
@@ -39,10 +39,11 @@ export interface Wrong {
 export const CODE_COLUMNS =
   "id, email, code_hash, lang, attempts, created_at, expires_at, proven_at, unsent";
 
+// Once the code was right there is no wait for another (EmailSignIn.ask).
 export const pendingOf = (row: CodeRow): PendingEmail => ({
   email: row.email,
   expiresAt: Number(row.expires_at),
-  resendAt: Number(row.created_at) + RESEND_MS,
+  resendAt: row.proven_at === null ? Number(row.created_at) + RESEND_MS : 0,
 });
 
 export const langIn = (lang: string): Lang => (isLang(lang) ? lang : "en");
@@ -58,10 +59,10 @@ export async function deleteCode(c: PoolClient, id: string): Promise<void> {
   await c.query("DELETE FROM email_codes WHERE id = $1", [id]);
 }
 
-// A request that let someone in stays for as long as a second click on it may
-// come, with nothing left of its code: neither the hash nor the message, if it
-// hadn't gone. `proven_at` is when that was. The clock may have been set back
-// since the code was asked for.
+// A request that let someone in, or took someone new to their name, stays for as
+// long as a second click on it may come, with nothing left of its code: neither
+// the hash nor the message, if it hadn't gone. `proven_at` is when that was. The
+// clock may have been set back since the code was asked for.
 export async function spendCode(
   c: PoolClient,
   id: string,
@@ -76,6 +77,27 @@ export async function spendCode(
 }
 
 export const isSpent = (row: CodeRow): boolean => row.code_hash === "";
+
+// The address a code proved, under an id of its own and with its time from now,
+// by the clock as it is now. It keeps nothing of the code, and takes none: it has
+// no tries.
+export async function writeProof(
+  c: PoolClient,
+  { email, lang }: CodeRow,
+  p: { expiresAt: number; id: string; now: number }
+): Promise<void> {
+  await c.query(
+    `INSERT INTO email_codes (id, purpose, email, code_hash, lang, attempts, created_at, expires_at, proven_at)
+     VALUES ($1, 'sign-in', $2, 'proved', $3, $4, $5, $6, $5)`,
+    [p.id, email, lang, MOST_TRIES, p.now, p.expiresAt]
+  );
+}
+
+// Whether the code this request was used with, sent again, still opens.
+export const takesCodeAgain = (row: CodeRow, now: number): boolean =>
+  isSpent(row) &&
+  row.attempts < MOST_TRIES &&
+  isSecondClick(Number(row.proven_at), now);
 
 // One try less. The last one takes the code with it.
 export async function missedCode(c: PoolClient, row: CodeRow): Promise<Wrong> {

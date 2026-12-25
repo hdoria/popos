@@ -2,14 +2,14 @@
 
 **Decisão de 24/12/2026.** O navegador nunca fala com o LiveKit sem passar pelo PopOS. A conexão de sinalização chega ao servidor do PopOS, no mesmo endereço da página, e ele confere a pessoa, o aparelho e a conversa no banco a cada conexão e reconexão. Só o áudio e o vídeo vão direto ao LiveKit. O serviço de voz (`agentes-voice`) continua sendo o único que controla o LiveKit, como diz a [decisão sobre o acesso às reuniões](0004-acesso-as-reunioes.md).
 
-As regras de iniciar, entrar, sair e recusar estão em [Reuniões](../postgres-calls.md). As telas e a instalação chegam em entregas seguintes.
+As regras de iniciar, entrar, sair e recusar estão em [Reuniões](../postgres-calls.md). A instalação está em [The media of calls in one command](../calls-host.md).
 
 ## Por que não basta tirar a pessoa da sala
 
 Medimos no LiveKit 1.14.1, com áudio de verdade:
 
 - Tirar a pessoa pela API para o áudio em milissegundos, mas ela volta com a credencial que já tinha, ou com uma renovada antes da remoção.
-- A revogação de credenciais do LiveKit (`token_revocation`) vem desligada. Sem Redis, ela fica só na memória e some quando o LiveKit reinicia. Ela também deixa passar as credenciais emitidas no minuto anterior, a não ser que quem remove diga a partir de quando (`revoke_token_ts`).
+- A revogação de credenciais do LiveKit (`token_revocation`) vem desligada. Sem Redis, ela fica só na memória e some quando o LiveKit reinicia, junto com as salas. Ela também deixa passar as credenciais emitidas no minuto anterior, a não ser que quem remove diga a partir de quando (`revoke_token_ts`).
 - Fechar só a sinalização para o áudio de um cliente comum em cerca de 0,3 segundo, mas a pessoa continua na sala.
 
 Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala e confirma que ela saiu.
@@ -23,11 +23,23 @@ Nenhuma das três resolve sozinha. O corte fecha a porta, tira a pessoa da sala 
 
 A porta do LiveKit que recebe a sinalização e os comandos fica numa rede privada, junto do serviço de voz. Só as portas de mídia são públicas.
 
-A revogação do LiveKit entra na instalação como segunda barreira, com Redis e `revoke_token_ts`. A porta não depende dela.
+A revogação do LiveKit entra na instalação como segunda barreira, com `revoke_token_ts` e a hora da retirada. Uma credencial emitida no mesmo segundo continua valendo, então a ordem importa: o servidor para de emitir para a pessoa e fecha as conexões dela antes de pedir a retirada, e só volta a emitir depois que ela saiu. A credencial que o servidor pede nunca chega ao navegador. A que o LiveKit renova para quem está dentro chega, mas não serve pela porta do PopOS, que não aceita credencial vinda do navegador: só serviria a quem alcançasse o LiveKit direto, e por isso a sinalização fica na rede privada. A porta não depende da revogação.
+
+## Sem Redis
+
+**Decisão de 25/12/2026.** A primeira versão deste documento previa Redis, para a revogação sobreviver a um reinício do LiveKit. Com um LiveKit só, ele atrapalha. Matamos o processo do LiveKit 1.14.1 com uma pessoa na sala, e ele voltou em seguida:
+
+|  | Com Redis | Sem Redis |
+| --- | --- | --- |
+| A sala, depois da volta | Continua lá, com a pessoa dentro sem estar, por mais de um minuto, até o fim do teste | Não existe mais |
+| Tirar a pessoa ou apagar a sala | Responde 503 | Não há o que tirar |
+| A credencial antiga |  | Recusada: a sala não existe e não é criada de novo |
+
+Sem Redis, o PopOS percebe que a sala sumiu e encerra a reunião. A lista de revogações some junto, mas as salas a que ela servia também, e `room.auto_create: false` impede que uma credencial as reabra. `test/calls-host-docker.test.ts` repete a queda e confere que a sala volta vazia. Se um dia houver mais de um LiveKit para a mesma empresa, Redis passa a ser necessário e esta decisão precisa ser revista.
 
 ## Redes que bloqueiam UDP
 
-O áudio e o vídeo usam UDP. Onde ele é bloqueado, o navegador tenta a porta TCP de mídia do LiveKit. Algumas redes de empresa só deixam sair TLS pela porta 443. Para elas é preciso ligar o TURN com TLS do próprio LiveKit, que pede um nome, um certificado e a porta 443 da máquina de mídia. A entrega da instalação decide isso e testa numa rede assim. O TURN só repassa a mídia de quem já entrou pela porta, então não abre outro caminho.
+O áudio e o vídeo usam UDP. Onde ele é bloqueado, o navegador tenta a porta TCP de mídia do LiveKit. Algumas redes de empresa só deixam sair TLS pela porta 443. Para elas é preciso ligar o TURN com TLS do próprio LiveKit, que pede um nome, um certificado e a porta 443 da máquina de mídia. A instalação ainda não liga o TURN: abrir essa porta é uma decisão à parte, e falta testar numa rede assim. O TURN só repassa a mídia de quem já entrou pela porta, então não abre outro caminho.
 
 ## Consequências
 

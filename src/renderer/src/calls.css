@@ -179,6 +179,16 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
+.call-stage:focus {
+  outline: none;
+}
+.call-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+main[tabindex="-1"]:focus {
+  outline: none;
+}
 .call-stage__bar {
   display: flex;
   align-items: center;
@@ -255,13 +265,22 @@
   grid-area: 1 / 1;
   object-fit: contain;
 }
+.call-seat__speaking {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--overlay-strong);
+  color: var(--on-ink);
+}
+/* What is wrong goes under the name: beside it, a narrow seat has room for one. */
 .call-seat__name {
   position: absolute;
   bottom: 6px;
   left: 6px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
   max-width: calc(100% - 12px);
   padding: 2px 8px;
   border-radius: 6px;
@@ -269,17 +288,23 @@
   color: var(--on-ink);
   font-size: 12px;
 }
+.call-seat__who {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
 .call-seat__words {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .call-seat__state {
-  flex: none;
   font-weight: 600;
 }
-.call-seat__state::before {
-  content: "· ";
+.call-seat:has(.call-seat__state) > [aria-hidden] {
+  align-self: start;
+  margin-top: 4px;
 }
 
 /* The call alone on the page, until it is shrunk or the person goes elsewhere. */
@@ -323,6 +348,16 @@
   .topbar:has(.topbar__call) .topbar__title > button.tag {
     display: none;
   }
+  .topbar:has(.topbar__call)
+    .topbar__title:not(:has(> :is(.topbar__topic, span.tag)))
+    > .topbar__name {
+    flex-shrink: 1;
+    max-width: none;
+  }
+  .conversation .topbar__actions:has(> .topbar__call),
+  .main > .call-stage ~ .split .topbar__actions {
+    gap: 0;
+  }
   .call-card {
     padding-inline: 12px;
   }
@@ -334,12 +369,39 @@
     flex-wrap: wrap;
     padding-left: 40px;
   }
+  /* The menu's button is over the call, not over the header below it. */
+  .main > .call-stage ~ .split .topbar {
+    padding-left: 12px;
+  }
   .call-seats {
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
   .call-seats.has-pictures {
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     grid-auto-rows: 120px;
+  }
+}
+@media (width <= 480px) {
+  /* A few letters of it, in the room the name needs: beside the button that
+     starts a call, and during one, when there is no more room than that. */
+  :is(
+      .topbar:has(.topbar__call),
+      .conversation:has(> .call-card) .topbar,
+      .main > .call-stage ~ .split .topbar
+    )
+    .topbar__title
+    > :is(.topbar__topic, button.tag) {
+    display: none;
+  }
+  :is(
+      .topbar:has(.topbar__call),
+      .conversation:has(> .call-card) .topbar,
+      .main > .call-stage ~ .split .topbar
+    )
+    .topbar__title:not(:has(> span.tag))
+    > .topbar__name {
+    flex-shrink: 1;
+    max-width: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

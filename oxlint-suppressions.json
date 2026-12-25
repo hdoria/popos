@@ -9681,7 +9681,7 @@
       "count": 2
     },
     "typescript/promise-function-async": {
-      "count": 9
+      "count": 8
     },
     "typescript/return-await": {
       "count": 6
@@ -11667,7 +11667,7 @@
   },
   "src/core/postgres/wiki-sources.ts": {
     "curly": {
-      "count": 22
+      "count": 21
     },
     "no-control-regex": {
       "count": 2
@@ -19876,7 +19876,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 9
+      "count": 8
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -20182,7 +20182,7 @@
   },
   "src/renderer/src/components/PostgresAgents.tsx": {
     "curly": {
-      "count": 10
+      "count": 9
     },
     "import/consistent-type-specifier-style": {
       "count": 1
@@ -25291,17 +25291,14 @@
     "import/no-cycle": {
       "count": 1
     },
-    "no-void": {
-      "count": 1
-    },
     "promise/always-return": {
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 2
+      "count": 1
     },
     "typescript/no-confusing-void-expression": {
-      "count": 2
+      "count": 1
     },
     "typescript/strict-boolean-expressions": {
       "count": 3
@@ -27574,19 +27571,13 @@
       "count": 2
     },
     "no-empty-function": {
-      "count": 2
-    },
-    "no-void": {
-      "count": 3
+      "count": 1
     },
     "require-unicode-regexp": {
       "count": 1
     },
     "typescript/consistent-type-definitions": {
       "count": 1
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 3
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -27708,7 +27699,7 @@
   },
   "src/server/index.ts": {
     "curly": {
-      "count": 37
+      "count": 36
     },
     "import/consistent-type-specifier-style": {
       "count": 6
@@ -28194,7 +28185,7 @@
       "count": 11
     },
     "no-void": {
-      "count": 14
+      "count": 13
     },
     "prefer-destructuring": {
       "count": 5
@@ -28224,7 +28215,7 @@
       "count": 6
     },
     "typescript/no-confusing-void-expression": {
-      "count": 18
+      "count": 17
     },
     "typescript/no-meaningless-void-operator": {
       "count": 1
@@ -28787,23 +28778,8 @@
     }
   },
   "src/server/read-document.ts": {
-    "promise/prefer-catch": {
-      "count": 1
-    },
-    "typescript/no-confusing-void-expression": {
-      "count": 2
-    },
-    "typescript/no-non-null-assertion": {
-      "count": 2
-    },
-    "typescript/no-unsafe-argument": {
-      "count": 1
-    },
     "typescript/return-await": {
       "count": 1
-    },
-    "unicorn/require-post-message-target-origin": {
-      "count": 2
     }
   },
   "src/server/reconcile.ts": {
@@ -47102,9 +47078,6 @@
     "no-await-in-loop": {
       "count": 1
     },
-    "prefer-template": {
-      "count": 1
-    },
     "typescript/no-confusing-void-expression": {
       "count": 5
     },
@@ -47124,7 +47097,7 @@
       "count": 12
     },
     "vitest/prefer-strict-equal": {
-      "count": 5
+      "count": 4
     },
     "vitest/require-to-throw-message": {
       "count": 4

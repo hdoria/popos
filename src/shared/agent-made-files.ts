@@ -110,4 +110,4 @@ export const writingRule = ({ format }: AskedFile): string =>
 export const FILE_CALLED = "Accepted. What goes in the file comes next.";
 
 // What goes with the instructions once the agent attached files to its earlier answers in the conversation.
-export const MADE_BEFORE_RULE = `You attached files to earlier answers here, and you can't open them again. To change one, make it again in full from what this conversation says, and ask for what is missing. Never say a file is attached without calling ${FILE_TOOL}.`;
+export const MADE_BEFORE_RULE = `You attached files to earlier answers here, and you can't open them again. To change one, make it again in full from what this conversation says, and ask for what is missing. Never say a file is attached without calling ${FILE_TOOL}, or attaching it from your computer when you have one.`;

@@ -1,9 +1,10 @@
 // "Seus aparelhos": where I am signed in to this Tucano (this computer, a phone, a browser), and "Tirar"
 // for each one that isn't the one I am on: it signs out right then.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { Device } from '../../../../../shared/types'
-import { myDevices, removeDevice, toast } from '../../../store'
+import { toast } from '../../../store'
+import type { DeviceList } from '../../../use-my-devices'
 import { message as errorText } from '../../Invite'
 import { Icon } from '../../ui'
 import { useNow } from '../hooks'
@@ -13,24 +14,15 @@ import { Sheet } from './bits'
 // A device by the name it was given; the one an invite's link made has none of its own.
 export const deviceName = (d: Pick<Device, 'label'>): string => (d.label === 'convite' ? L('ui.leve.team.sharedDevices.browserFromTheInvite') : d.label)
 
-// My devices, read once and again after one is taken out. Null until the first answer.
-export function useDevices(): { devices: Device[] | null; reload: () => void } {
-  const [devices, setDevices] = useState<Device[] | null>(null)
-  const reload = (): void => void myDevices().then(setDevices, () => setDevices((cur) => cur ?? []))
-  useEffect(reload, [])
-  return { devices, reload }
-}
-
-export function SharedDevicesSheet({ devices, reload, onClose }: { devices: Device[]; reload: () => void; onClose: () => void }): ReactNode {
+export function SharedDevicesSheet({ devices, retry, disconnect, onClose }: DeviceList & { onClose: () => void }): ReactNode {
   const now = useNow()
   const [busy, setBusy] = useState<string | null>(null)
   const take = (d: Device): void => {
     setBusy(d.id)
-    void removeDevice(d.id).then(
+    void disconnect(d.id).then(
       () => {
         toast(L('ui.leve.team.sharedDevices.devicenameIsSignedOutOfYour', { deviceName: deviceName(d) }))
         setBusy(null)
-        reload()
       },
       (e: unknown) => {
         toast(errorText(e))
@@ -40,9 +32,17 @@ export function SharedDevicesSheet({ devices, reload, onClose }: { devices: Devi
   }
   return (
     <Sheet id="lvt-devices" title={L('ui.leve.team.sharedDevices.yourDevices')} lead={L('ui.leve.team.sharedDevices.whereYouAreSignedInADevice')} onClose={onClose}>
-      {devices.length === 0 ? (
-        <p className="lvt-sheet__hint">{L('ui.leve.team.sharedDevices.youAreOnlyOnThisDevice')}</p>
-      ) : (
+      {retry && (
+        <p role="alert" className="lvt-sheet__hint">
+          {L('ui.peopleRoles.couldntLoad')}{' '}
+          <button type="button" className="lv-link" onClick={retry}>
+            {L('ui.peopleRoles.tryAgain')}
+          </button>
+        </p>
+      )}
+      {!devices && !retry && <p role="status" className="lvt-sheet__hint">{L('ui.account.loading')}</p>}
+      {devices?.length === 0 && !retry && <p className="lvt-sheet__hint">{L('ui.leve.team.sharedDevices.youAreOnlyOnThisDevice')}</p>}
+      {devices && devices.length > 0 && (
         <div className="lvt-acc__list">
           {devices.map((d) => (
             <div key={d.id} className="lvt-acc__row">

@@ -53,6 +53,12 @@ interface Page {
   touched: boolean;
 }
 
+// unsure: Chrome was told to send it and never said whether it did.
+export interface Sent {
+  sent: string[];
+  unsure: string[];
+}
+
 type Said = Record<string, unknown>;
 
 // Between the two, a person has it and hasn't done anything yet: what the page
@@ -172,26 +178,30 @@ export class WriteGate {
     this.#driver = "agent";
   }
 
-  // Those that were still there to be sent.
-  async send(ids: readonly string[]): Promise<string[]> {
-    const sent = await Promise.all(
+  // Of these, those that were still there to be sent.
+  async send(ids: readonly string[]): Promise<Sent> {
+    const all: Sent = { sent: [], unsure: [] };
+    await Promise.all(
       ids.map(async (id) => {
         const held = this.#take(id);
         if (!held) {
-          return [];
+          return;
         }
         try {
           await this.#chrome.call("Fetch.continueRequest", {
             interceptResponse: true,
             requestId: held.request,
           });
-          return [id];
-        } catch {
-          return [];
+          all.sent.push(id);
+        } catch (error) {
+          // Only a no from Chrome says that it didn't go.
+          if (!(error instanceof RefusalError && error.code === "failed")) {
+            all.unsure.push(id);
+          }
         }
       })
     );
-    return sent.flat();
+    return all;
   }
 
   async refuse(): Promise<void> {

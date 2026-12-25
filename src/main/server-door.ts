@@ -232,8 +232,13 @@ export class ServerDoor {
   }
 
   // An invite's own code (its link). Reading it spends nothing.
-  async invite(code: string): Promise<InviteWords | false | undefined> {
-    const answer = await this.#call(`/?invite=${encodeURIComponent(code)}`);
+  async invite(
+    code: string,
+    lang: string
+  ): Promise<InviteWords | false | undefined> {
+    const answer = await this.#call(
+      `/?${String(new URLSearchParams({ invite: code, lang }))}`
+    );
     // Too many guesses from this network: it may work in a while.
     return answer && answer.status !== 429
       ? (inviteOf(answer.body) ?? false)

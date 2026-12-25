@@ -10,14 +10,17 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
+import { WEB_TOOL, webCall } from "../../shared/agent-web-tools";
+import type { WebCall } from "../../shared/agent-web-tools";
 import type { ProposalRefusal } from "../../shared/proposal-refusals";
+import { unreadAlone } from "../../shared/proposal-refusals";
 import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
 import type { ReplyReceipt } from "./reply-receipts";
 import type { ReceiptCall } from "./schema";
 
 // A script to run is one of them: it goes back with what it wrote.
-export type Ask = ReadCall | RunCall | ServiceCall;
+export type Ask = ReadCall | RunCall | ServiceCall | WebCall;
 
 export interface Lookup {
   callId: string;
@@ -67,11 +70,11 @@ const NOT_MADE = {
   ),
   source: refusal(
     "one_source_per_answer",
-    "An answer reads one connected service, or the team's own knowledge."
+    "An answer reads one connected service, the team's own knowledge, or web pages."
   ),
   sourceOrRun: refusal(
     "one_source_per_answer",
-    "An answer reads one connected service, or the team's own knowledge and your computer."
+    "An answer reads one connected service, the team's own knowledge and your computer, or web pages."
   ),
   time: refusal(
     "time_limit",
@@ -83,8 +86,11 @@ export const asksService = (ask: Ask | undefined): ask is ServiceCall =>
   ask !== undefined && Object.hasOwn(SERVICE_TOOLS, ask.name);
 export const asksRun = (ask: Ask | undefined): ask is RunCall =>
   ask?.name === RUN_TOOL;
+export const asksWeb = (ask: Ask | undefined): ask is WebCall =>
+  ask?.name === WEB_TOOL;
 const looksUp = (name: string): boolean =>
   name === RUN_TOOL ||
+  name === WEB_TOOL ||
   Object.hasOwn(READ_TOOLS, name) ||
   (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
 const isRead = (ask: Ask | undefined): ask is ReadCall =>
@@ -97,6 +103,9 @@ function sourceOf(ask: Ask): string | undefined {
   if (isRead(ask) || asksRun(ask)) {
     return "team";
   }
+  if (asksWeb(ask)) {
+    return "web";
+  }
   return ask.name === "service_read"
     ? `service ${ask.service.toLowerCase()}`
     : undefined;
@@ -104,9 +113,10 @@ function sourceOf(ask: Ask): string | undefined {
 
 // What the server may do with the calls of one answer, or nothing: a single
 // call that looks nothing up is a proposal, a question or a mistake. A single
-// lookup that makes no sense is told why, as it is next to another. An answer
-// has one source (docs/adr/0011), and nothing here knows the results yet, so
-// the first lookup of the round says which.
+// lookup that makes no sense is told why, as it is next to another, and so is
+// an action in a service or a file it was offered. An answer has one source
+// (docs/adr/0011), and nothing here knows the results yet, so the first lookup
+// of the round says which.
 export function roundOf(
   calls: readonly ToolCall[],
   { callIds, items }: ReadContinuation,
@@ -119,13 +129,16 @@ export function roundOf(
     services: readonly ServiceTool[];
     // All it was offered, by name.
     tools: readonly FunctionTool[];
+    // Whether it may open a web page.
+    web: boolean;
   }
 ): Round | undefined {
   const asks = calls.map(
     (call) =>
       readCall([call], offered.reads) ??
       serviceCall([call], offered.services) ??
-      (offered.runs ? runCall([call]) : undefined)
+      (offered.runs ? runCall([call]) : undefined) ??
+      (offered.web ? webCall([call]) : undefined)
   );
   if (calls.length === 1) {
     const [ask] = asks;
@@ -135,7 +148,7 @@ export function roundOf(
       return undefined;
     }
     if (ask === undefined) {
-      return looksUp(call.name)
+      return looksUp(call.name) || unreadAlone(call, offered) === "unclear"
         ? { items, lookups: [{ callId, output: NOT_MADE.invalid }] }
         : undefined;
     }

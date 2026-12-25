@@ -1,6 +1,7 @@
-// Three cards of the people page when their read fails: the address I sign in
-// with, my subscriptions and my devices. Each is asked for again by itself when
-// the network lost it, and none passes for empty while nobody knows.
+// What the people page reads for me, when the read fails: the address I sign in
+// with, my subscriptions, my devices and the company's account, mine and the
+// owner's. Each is asked for again by itself when the network lost it, and none
+// passes for empty while nobody knows.
 import { parseHTML } from "linkedom";
 import { act } from "react";
 import type { ReactNode } from "react";
@@ -9,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { State } from "../src/renderer/src/store";
 import type { AiAccount } from "../src/shared/ai-accounts";
-import { L } from "../src/shared/lang";
+import type {
+  CompanySignIn,
+  MyCompanyAccount,
+} from "../src/shared/company-sign-in";
+import { inLang, L } from "../src/shared/lang";
 import type { MyEmail } from "../src/shared/sign-in-email";
 import type { Device } from "../src/shared/types";
 
@@ -23,6 +28,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
   localStorage: {
     getItem: (key: string) => kept.get(key) ?? null,
+    removeItem: (key: string) => kept.delete(key),
     setItem: (key: string, value: string) => kept.set(key, value),
   },
   Node: window.Node,
@@ -77,6 +83,8 @@ Object.assign(window, { tucano: { connect: arrive } });
 const { createRoot } = await import("react-dom/client");
 const { MyAiAccountsCard } =
   await import("../src/renderer/src/components/AiAccounts");
+const { CompanySignInCard, MyCompanyAccountRow } =
+  await import("../src/renderer/src/components/CompanySignIn");
 const { MyEmailRow } = await import("../src/renderer/src/components/MyEmail");
 const { MyDevices } = await import("../src/renderer/src/components/People");
 const { connect } = await import("../src/renderer/src/rpc");
@@ -109,6 +117,20 @@ const DEVICES: Device[] = [
   { createdAt: 1, current: true, id: "notebook", label: "Notebook" },
   { createdAt: 1, id: "phone", label: "Telefone antigo" },
 ];
+const LINKED: MyCompanyAccount = {
+  linked: { account: "ana@empresa.example", at: 1 },
+  offered: true,
+};
+const PROVIDER: CompanySignIn = {
+  callback: "https://popos.example/sign-in/company/callback",
+  connected: {
+    at: 1,
+    clientId: "popos",
+    hasSecret: true,
+    issuer: "https://entrada.example",
+    linked: 2,
+  },
+};
 
 let root: Root;
 const seconds = async (n: number): Promise<void> => {
@@ -186,6 +208,12 @@ const elsewhere = async (): Promise<void> => {
   await open(<MyEmailRow personId="ana" />);
 };
 
+// The company's provider, or what is linked to it, changed.
+const companyChanged = async (): Promise<void> => {
+  news = { companySignInRev: 1 };
+  await open(<MyCompanyAccountRow />);
+};
+
 beforeEach(async () => {
   vi.useFakeTimers();
   asked.length = 0;
@@ -205,6 +233,8 @@ afterEach(async () => {
 
 const email = <MyEmailRow personId="ana" />;
 const accounts = <MyAiAccountsCard />;
+const company = <MyCompanyAccountRow />;
+const provider = <CompanySignInCard />;
 const devices = (at = 0): ReactNode => (
   <MyDevices count={0} lead="Onde você está" refresh={at} />
 );
@@ -214,6 +244,8 @@ describe("a card whose read the network lost", () => {
     ["the email", email, EMAIL, "ana@exemplo.com"],
     ["the subscriptions", accounts, [ACCOUNT], "Claude da Ana"],
     ["the devices", devices(), DEVICES, "Telefone antigo"],
+    ["the company's account", company, LINKED, "ana@empresa.example"],
+    ["the owner's provider", provider, PROVIDER, "entrada.example"],
   ])("comes by itself: %s", async (_name, card, result, seen) => {
     await open(card);
     expect(asked).toHaveLength(1);
@@ -231,6 +263,13 @@ describe("a card whose read the network lost", () => {
   it.each([
     ["the email", email, EMAIL, "ana@exemplo.com", "ui.myEmail.title"],
     ["the devices", devices(), DEVICES, "Telefone antigo", undefined],
+    [
+      "the owner's provider",
+      provider,
+      PROVIDER,
+      "entrada.example",
+      "ui.companySignIn.title",
+    ],
   ] as const)(
     "says so from the second one lost, and is left to the person after the last: %s",
     async (_name, card, result, seen, title) => {
@@ -255,6 +294,8 @@ describe("a card whose read the network lost", () => {
     ["the email", email],
     ["the subscriptions", accounts],
     ["the devices", devices()],
+    ["the company's account", company],
+    ["the owner's provider", provider],
   ])("is not asked for again when the server refused: %s", async (_n, card) => {
     answer = () => REFUSED;
     await open(card);
@@ -267,6 +308,8 @@ describe("a card whose read the network lost", () => {
     ["the email", email],
     ["the subscriptions", accounts],
     ["the devices", devices()],
+    ["the company's account", company],
+    ["the owner's provider", provider],
   ])("asks nothing more once the page is left: %s", async (_name, card) => {
     await open(card);
     await open(null);
@@ -309,6 +352,69 @@ describe("my subscriptions", () => {
   });
 });
 
+describe("the company's account", () => {
+  it("stays out of an installation that has no such way in", async () => {
+    await open(company);
+    expect(page()).toBe("");
+    answer = () => ({ result: { offered: false } });
+    await seconds(1);
+    expect(asked).toHaveLength(2);
+    expect(page()).toBe("");
+    // Known not to be there, a later read that is lost brings nothing up.
+    answer = () => LOST;
+    await companyChanged();
+    await seconds(1 + 3 + 9);
+    expect(asked).toHaveLength(6);
+    expect(page()).toBe("");
+  });
+
+  it("shows nothing while the read may still come, and then says it didn't", async () => {
+    await open(company);
+    await seconds(1 + 3);
+    expect(asked).toHaveLength(3);
+    expect(page()).toBe("");
+    await seconds(9);
+    expect(asked).toHaveLength(4);
+    expect(says("ui.companySignIn.mineTitle")).toBeTruthy();
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    // Nobody knows whether there is one: nothing to link, or to unlink, yet.
+    expect(says("ui.companySignIn.mineNone")).toBeFalsy();
+    expect(document.querySelectorAll("button")).toHaveLength(1);
+    await seconds(600);
+    expect(asked).toHaveLength(4);
+    // Asked by hand, the row stays until an answer comes.
+    await click(L("ui.peopleRoles.tryAgain"));
+    expect(asked).toHaveLength(5);
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    answer = () => ({ result: LINKED });
+    await seconds(1);
+    expect(page()).toContain("ana@empresa.example");
+    expect(says("ui.peopleRoles.couldntLoad")).toBeFalsy();
+  });
+
+  it("goes away again when the answer is that there is no such way in", async () => {
+    await open(company);
+    await seconds(1 + 3 + 9);
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    answer = () => ({ result: { offered: false } });
+    await click(L("ui.peopleRoles.tryAgain"));
+    expect(page()).toBe("");
+  });
+
+  it("stays on the page when a later read is lost", async () => {
+    answer = () => ({ result: LINKED });
+    await open(company);
+    answer = () => LOST;
+    await companyChanged();
+    expect(page()).toContain("ana@empresa.example");
+    expect(says("ui.peopleRoles.couldntLoad")).toBeFalsy();
+    await seconds(1);
+    expect(page()).toContain("ana@empresa.example");
+    expect(says("ui.companySignIn.unlink")).toBeTruthy();
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+  });
+});
+
 describe("my devices", () => {
   it("are said to be on their way, never none", async () => {
     await open(devices());
@@ -334,6 +440,80 @@ describe("my devices", () => {
     expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
     expect(page()).not.toContain("Telefone antigo");
     expect(says("ui.peopleRoles.couldntLoad")).toBeFalsy();
+  });
+
+  it("leave the list once disconnected, even when the read after it is lost", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    expect(page()).not.toContain("Telefone antigo");
+    await seconds(1 + 3 + 9);
+    expect(says("ui.peopleRoles.couldntLoad")).toBeTruthy();
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain(`Notebook ${L("ui.people.thisOne")}`);
+  });
+
+  it("are read again when nobody answered whether one was disconnected", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = () => LOST;
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    // It may still be signed in: nobody said it is out.
+    expect(page()).toContain("Telefone antigo");
+    answer = () => ({ result: DEVICES.slice(0, 1) });
+    await seconds(1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Notebook");
+  });
+
+  it("lose the one the server says is already out, in whatever language it says it", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    const error = inLang("en", () => L("shared.devices.alreadyDisconnected"));
+    answer = (method) => (method === "removeDevice" ? { error } : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Notebook");
+  });
+
+  it("keep the one the server refused to disconnect, and are read again", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? REFUSED : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(asked.slice(-2)).toStrictEqual(["removeDevice", "myDevices"]);
+    expect(page()).toContain("Telefone antigo");
+  });
+
+  it("show the same phone again once it signs back in", async () => {
+    answer = () => ({ result: DEVICES });
+    await open(devices(1));
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    const back = { createdAt: 2, id: "phone-again", label: "Telefone antigo" };
+    answer = () => ({ result: [back, ...DEVICES.slice(0, 1)] });
+    await open(devices(2));
+    expect(page()).toContain("Telefone antigo");
+  });
+
+  it("keep apart two disconnected in a row, when only the first got through", async () => {
+    const tablet = { createdAt: 1, id: "tablet", label: "Tablet" };
+    answer = () => ({ result: [...DEVICES, tablet] });
+    await open(devices());
+    answer = (method) => (method === "removeDevice" ? {} : LOST);
+    await click(L("ui.people.disconnect"), 1);
+    answer = () => LOST;
+    await click(L("ui.people.disconnect"), 1);
+    expect(page()).not.toContain("Telefone antigo");
+    expect(page()).toContain("Tablet");
+    answer = () => ({ result: DEVICES.slice(0, 1) });
+    await seconds(1);
+    expect(page()).not.toContain("Tablet");
+    expect(page()).toContain("Notebook");
   });
 });
 
