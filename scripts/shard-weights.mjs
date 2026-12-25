@@ -6,11 +6,11 @@
 //   node scripts/shard-weights.mjs            the last runs that passed on main
 //   node scripts/shard-weights.mjs 45520079143   that run, of either workflow; the other's times stay
 //
-// Needs the GitHub CLI (gh), signed in.
+// Needs the GitHub CLI (gh), signed in, new enough to know --allow-escape-sequences.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 
-const gh = (...args) => execFileSync('gh', args, { encoding: 'utf-8', maxBuffer: 256 * 1024 * 1024 })
+const gh = (...args) => execFileSync('gh', args, { encoding: 'utf-8', maxBuffer: 256 * 1024 * 1024, timeout: 120_000 })
 // Which list a job's times go in, by its name: "Two isolated installations (1/2)", "ubuntu-latest (1/2)",
 // "test-macos (macos-latest, 1/4)". The first that fits: the proof's own files take their own time.
 /** @type {[RegExp, string | undefined][]} */

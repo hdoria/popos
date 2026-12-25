@@ -84,7 +84,7 @@ concurrency:
 
 jobs:
   proof:
-    name: Two isolated installations (${{ matrix.shard }}/2)
+    name: Two isolated installations (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The tests are split by how long each file takes here (test/helpers/shards.ts, test/shard-weights.json).
@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     env:
       # Enforce the same boundary in the build, proof CLI, test workers and child servers.
       NODE_OPTIONS: --no-experimental-sqlite
@@ -122,7 +122,7 @@ jobs:
       - name: Screen layout tests that need a browser
         if: matrix.shard == 1
         run: npx vitest run test/agent-card.test.ts test/board-stuck-row.test.ts test/rail-layout.test.ts test/sidebar-layout.test.ts test/steer-field-width.test.ts test/thinking-scroll.test.ts test/thought-boundary.test.ts test/thought-line.test.ts --maxWorkers=2 --testTimeout=30000
-      # On both machines: it also fetches PostgreSQL and tsx before any test's clock starts.
+      # On every machine: it also fetches PostgreSQL and tsx before any test's clock starts.
       - name: Prepare both installations
         run: $PROOF prepare
       - name: Start each installation and check isolation
@@ -135,7 +135,7 @@ jobs:
         if: matrix.shard == 1
         run: $PROOF restart
       - name: Isolation, restart, fail-closed, invite, closed channel and web server tests
-        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/docs-prompts.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts test/memory-search.test.ts test/agent-knowledge-tools.test.ts test/zip-write.test.ts test/screens-lib.test.ts test/artifact-download-ui.test.tsx test/server-artifact-download.test.ts test/team-rules.test.ts test/personal-browser-rules.test.ts test/tuca-front-rules.test.ts --shard=${{ matrix.shard }}/2 --maxWorkers=4
+        run: npx vitest run test/postgres-*.test.ts test/postgres-*.test.tsx test/server-postgres-mode.test.ts test/docs-access.test.ts test/docs-prompts.test.ts test/faster-turns.test.ts test/limit-zero.test.ts test/router-reserve.test.ts test/whatsapp-link.test.ts test/whatsapp-rules.test.ts test/whatsapp-agent-ui.test.tsx test/people-jobs-boundary.test.ts test/pair.test.ts test/home-link.test.ts test/wiki-extract.test.ts test/safe-fetch.test.ts test/memory-search.test.ts test/agent-knowledge-tools.test.ts test/zip-write.test.ts test/screens-lib.test.ts test/artifact-download-ui.test.tsx test/server-artifact-download.test.ts test/team-rules.test.ts test/personal-browser-rules.test.ts test/tuca-front-rules.test.ts --shard=${{ matrix.shard }}/3 --maxWorkers=4
         env:
           TEST_WEIGHTS: postgres-proof
           POSTGRES_PROOF: '1'
@@ -147,6 +147,8 @@ jobs:
   # The command that makes a company's installation (docs/new-client.md) and the one that brings it back
   # (docs/backup.md), with the real image, PostgreSQL and proxy. Beside the proof and each other, so none
   # waits. No certificate is asked for outside the runner.
+  # Moving to another version takes a third of the first one's time, so it has a machine too, with only the tests
+  # that make what it updates and read its output. The first leaves it out by name: under another name, it runs there.
   new-client:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -157,8 +159,13 @@ jobs:
         include:
           - name: Two companies from one command
             tests: test/new-client.test.ts test/new-client-docker.test.ts
+            only: '^(?!.*moves to another version, and goes back)'
+          - name: A company moved to another version and back
+            tests: test/new-client-docker.test.ts
+            only: 'on a dry run|finishes what runs killed|installs a second company|signs each owner in|removes an installation|moves to another version, and goes back|never says a secret'
           - name: A backup restored on a clean root
             tests: test/backup.test.ts test/backup-docker.test.ts
+            only: '.'
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -176,9 +183,10 @@ jobs:
       - run: npm ci
       # Install both, interrupt, repeat, change and restart them; or back one up while it runs, lose it and restore it.
       - name: Try it from beginning to end
-        run: npx vitest run ${{ matrix.tests }} --maxWorkers=1
+        run: npx vitest run ${{ matrix.tests }} --testNamePattern="$ONLY" --maxWorkers=1
         env:
           NEW_CLIENT_PROOF: '1'
+          ONLY: ${{ matrix.only }}
 
   # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
   # kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.
