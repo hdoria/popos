@@ -101,6 +101,20 @@ describe("the computer of an answer", () => {
     expect(late).not.toHaveProperty("exitCode");
   });
 
+  it.each([
+    ["ended badly", async () => ({ ...ok, code: 1 })],
+    ["ran out of time", async () => ({ ...ok, code: 137, timedOut: true })],
+    [
+      "took the computer with it",
+      async () => await Promise.reject(new JobError("away")),
+    ],
+  ])("counts a script that %s as run", async (_how, end) => {
+    const { run, use } = setup();
+    run.mockImplementationOnce(end);
+    await use.run("x", time);
+    expect(use.ran).toBeTruthy();
+  });
+
   it("tells no room apart from no answer, and tries again the next time", async () => {
     const { open, use } = setup();
     open.mockRejectedValueOnce(new JobError("taken"));
@@ -151,8 +165,10 @@ describe("the computer of an answer", () => {
   it("is as new after a reset", async () => {
     const { close, use } = setup();
     await use.run("x", time);
+    expect(use.ran).toBeTruthy();
     use.reset();
     expect(use.used).toBeFalsy();
+    expect(use.ran).toBeFalsy();
     expect(close).toHaveBeenCalledOnce();
   });
 
