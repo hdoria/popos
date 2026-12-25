@@ -2,12 +2,16 @@ import { randomBytes } from 'node:crypto'
 import { request, createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createGunzip } from 'node:zlib'
+import { Writable } from 'node:stream'
+import { constants, createGunzip, gunzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isPage, openEventStream, type EventStream } from '../src/server/event-stream'
 
 const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 const DESKTOP = 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Tucano/0.6.0 Chrome/138.0 Electron/37.2.0 Safari/537.36'
+
+// What stands in for a response where no real connection is wanted.
+const response = (made: object): import('node:http').ServerResponse => made as unknown as import('node:http').ServerResponse
 
 let server: Server | undefined
 afterEach(() => new Promise<void>((done) => (server ? (server.closeAllConnections(), server.close(() => done())) : done())))
@@ -123,35 +127,65 @@ describe("a page's event stream", () => {
     expect(left).toBe(2)
   })
 
-  // A page that reloads while a large answer is still on its way to it: whoever waits on that write hears of it.
+  // Whoever wrote a large answer waits only for it to be compressed, never for the page: here the socket takes one
+  // piece and no more, whatever the system's own buffers would hold.
   it.each([
-    ['a page', { 'user-agent': BROWSER, 'accept-encoding': 'gzip' }],
-    ['a phone app', { 'user-agent': 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
-  ])('tells %s’s writer, once, when it leaves in the middle of a large write', async (_who, headers) => {
-    const { stream, leave } = await line(headers, false)
-    // Nothing a compressor can shrink. How much a system takes while nobody reads differs (Windows takes a whole
-    // write, however large), so it is written one at a time until one is held back.
-    const large = `data: ${randomBytes(8 * 1024 * 1024).toString('base64')}\n\n`
-    const writes: { told: number }[] = []
-    const untilHeld = async (): Promise<number> => {
-      const write = { told: 0 }
-      writes.push(write)
-      stream.write(large, () => {
-        write.told += 1
-      })
-      await wait(300)
-      return write.told > 0 && writes.length < 12 ? await untilHeld() : write.told
-    }
-    await expect(untilHeld()).resolves.toBe(0)
+    ['a page', { userAgent: BROWSER, acceptEncoding: 'gzip' }],
+    ['a phone app', { userAgent: 'Tucano/12 CFNetwork/1568.100.1 Darwin/24.0.0' }]
+  ])('tells %s’s writer its text is ready though the page takes none of it, and keeps what follows in order', async (_who, req) => {
+    const held: (() => void)[] = []
+    const got: Buffer[] = []
+    const socket = new Writable({
+      write: (chunk: Buffer, _encoding, done) => {
+        got.push(chunk)
+        held.push(done)
+      }
+    })
+    const stream = openEventStream(response(Object.assign(socket, { writeHead: () => socket, flushHeaders: () => {} })), req, {})
+    const large = `data: ${randomBytes(2 * 1024 * 1024).toString('base64')}\n\n`
+    let ready = 0
+    stream.write(large, () => {
+      ready += 1
+    })
+    stream.write('data: after\n\n')
+    await expect.poll(() => ready, { timeout: 10_000 }).toBe(1)
+    expect(held).toHaveLength(1)
+    expect(stream.unsent()).toBeGreaterThan(1024 * 1024)
 
-    leave()
-    await expect.poll(() => writes.at(-1)?.told, { timeout: 5000 }).toBe(1)
+    // The page takes it at last: everything arrives, the large answer first.
+    await expect
+      .poll(
+        () => {
+          held.shift()?.()
+          return stream.unsent()
+        },
+        { timeout: 10_000, interval: 0 }
+      )
+      .toBe(0)
+    const sent = Buffer.concat(got)
+    const text = stream.compressed ? gunzipSync(sent, { finishFlush: constants.Z_SYNC_FLUSH }).toString() : sent.toString()
+    expect(text).toBe(`${large}data: after\n\n`)
+    expect(ready).toBe(1)
+  }, 30_000)
+
+  // A page that leaves while a large answer is still being compressed: whoever waits on that write hears of it.
+  it('tells a page’s writer, once, when the line closes before its text is ready', async () => {
+    const socket = new Writable({ write: () => {} })
+    socket.on('error', () => {})
+    const stream = openEventStream(response(Object.assign(socket, { writeHead: () => socket, flushHeaders: () => {} })), { userAgent: BROWSER, acceptEncoding: 'gzip' }, {})
+    let ready = 0
+    stream.write(`data: ${randomBytes(8 * 1024 * 1024).toString('base64')}\n\n`, () => {
+      ready += 1
+    })
+    socket.destroy()
+    await expect.poll(() => ready, { timeout: 5000 }).toBe(1)
     await wait(200)
-    expect(writes).toStrictEqual(writes.map(() => ({ told: 1 })))
+    expect(ready).toBe(1)
+    expect(stream.unsent()).toBe(0)
   }, 15_000)
 
   it('opens nothing for a page that left while it was being signed in', () => {
-    const res = { destroyed: true, closed: true, writeHead: () => { throw new Error('no headers for a closed line') } } as unknown as import('node:http').ServerResponse
+    const res = response({ destroyed: true, closed: true, writeHead: () => { throw new Error('no headers for a closed line') } })
     const s = openEventStream(res, { userAgent: BROWSER, acceptEncoding: 'gzip' }, {})
     expect(s.compressed).toBe(false)
     expect(() => (s.write('data: x\n\n'), s.end())).not.toThrow()

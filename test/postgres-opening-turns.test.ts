@@ -47,7 +47,29 @@ const member: Person = {
   name: "Bia",
   role: "member",
 };
-const PEOPLE = new Map([owner, member].map((p) => [p.id, p]));
+const caio: Person = {
+  about: "",
+  id: "person-caio",
+  name: "Caio",
+  role: "member",
+};
+const dora: Person = {
+  about: "",
+  id: "person-dora",
+  name: "Dora",
+  role: "member",
+};
+const PEOPLE = new Map([owner, member, caio, dora].map((p) => [p.id, p]));
+
+// What a call was answered: "answered", or the words of its refusal.
+const said = async (call: Promise<unknown>): Promise<string> => {
+  try {
+    await call;
+    return "answered";
+  } catch (error) {
+    return error instanceof Error ? error.message : "";
+  }
+};
 
 // Backends that wait for the table every opening reads last: the openings
 // being read right now.
@@ -63,18 +85,31 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     const pools: Pool[] = [];
     const running: {
       http: Server;
+      lines: AbortController[];
       list: Page[];
       pages: PostgresChatPages;
+      stopped: boolean;
     }[] = [];
     const letGo: (() => Promise<void>)[] = [];
 
-    const server = async (atOnce: number, turnMs?: number) => {
+    // `openings`: left out, the server's own numbers.
+    const server = async (
+      openings: {
+        atOnce?: number;
+        beatMs?: number;
+        ceiling?: number;
+        turnMs?: number;
+      } = {}
+    ) => {
       const pool = await startInstallation(alpha);
       pools.push(pool);
+      const logged: string[] = [];
       const pages = new PostgresChatPages(pool, revocationsOf(alpha), {
         installation: { name: "Pomar" },
-        log: () => {},
-        openings: { atOnce, ...(turnMs === undefined ? {} : { turnMs }) },
+        log: (line) => {
+          logged.push(line);
+        },
+        openings,
       });
       serveChannels(pages, pool);
       await pages.start();
@@ -93,31 +128,73 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // oxlint-disable-next-line no-unsafe-type-assertion -- it listens on a port, never on a pipe
       const { port } = http.address() as AddressInfo;
       const base = `http://127.0.0.1:${port}`;
-      const one = { http, list: [] as Page[], pages };
+      const one = {
+        http,
+        lines: [] as AbortController[],
+        list: [] as Page[],
+        pages,
+        stopped: false,
+      };
       running.push(one);
+      // Asks for a line's opening and returns once the server took the
+      // request, without waiting for the opening.
+      const ask = async (line: string, who: Person, id = 1): Promise<void> => {
+        const taken = await fetch(`${base}/rpc?c=${encodeURIComponent(line)}`, {
+          body: JSON.stringify({ id, method: "snapshot", params: {} }),
+          headers: {
+            "content-type": "application/json",
+            origin: base,
+            "x-person": who.id,
+          },
+          method: "POST",
+        });
+        expect(taken.status).toBe(204);
+      };
       return {
-        // Asks for a page's opening and returns once the server took the
-        // request, without waiting for the opening.
         ask: async (page: Page, who: Person): Promise<void> => {
-          const taken = await fetch(
-            `${base}/rpc?c=${encodeURIComponent(page.id)}`,
-            {
-              body: JSON.stringify({ id: 1, method: "snapshot", params: {} }),
-              headers: {
-                "content-type": "application/json",
-                origin: base,
-                "x-person": who.id,
-              },
-              method: "POST",
-            }
-          );
-          expect(taken.status).toBe(204);
+          await ask(page.id, who);
         },
+        // A line as it is on the wire, every event with its name: what a
+        // page's bridge hears. Its opening is asked for with `ask`.
+        line: async (who: Person) => {
+          const gone = new AbortController();
+          one.lines.push(gone);
+          const answer = await fetch(`${base}/events`, {
+            headers: { origin: base, "x-person": who.id },
+            signal: gone.signal,
+          });
+          let heard = "";
+          const read = async (): Promise<void> => {
+            try {
+              for await (const part of answer.body?.pipeThrough(
+                new TextDecoderStream()
+              ) ?? []) {
+                heard += part;
+              }
+            } catch {
+              // Closed by the test.
+            }
+          };
+          void read();
+          await waitFor("the line's hello", () => heard.includes("\n\n"));
+          const id = /^data: (?<id>.*)$/mu.exec(heard)?.groups?.id ?? "";
+          return {
+            ask: async (): Promise<void> => {
+              await ask(id, who);
+            },
+            heard: () => heard,
+          };
+        },
+        logged: () => logged,
         // `late`: its opening not asked for yet.
         page: async (who: Person, late = false): Promise<Page> => {
           const page = await openPage(base, { "x-person": who.id }, late);
           one.list.push(page);
           return page;
+        },
+        stop: async (): Promise<void> => {
+          one.stopped = true;
+          await pages.stop();
         },
       };
     };
@@ -175,6 +252,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       alpha = first;
       sql = new Pool(connection(alpha, "admin"));
       sql.on("error", () => {});
+      await sql.query(
+        "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, 'member', 1), ($3, $4, 'member', 2)",
+        [caio.id, caio.name, dora.id, dora.name]
+      );
     }, 300_000);
 
     afterEach(async () => {
@@ -185,7 +266,12 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         for (const page of one.list) {
           page.close();
         }
-        await one.pages.stop();
+        for (const line of one.lines) {
+          line.abort();
+        }
+        if (!one.stopped) {
+          await one.pages.stop();
+        }
         one.http.closeAllConnections();
         one.http.close();
       }
@@ -207,9 +293,9 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 120_000);
 
     it("reads no more openings at once than it was told, and all of them in the end", async () => {
-      const s = await server(2);
+      const s = await server({ atOnce: 2 });
       const open = await hold();
-      const people = [owner, member, owner, member, owner];
+      const people = [owner, member, caio, dora, owner];
       const pages: Page[] = [];
       for (const who of people) {
         pages.push(await s.page(who, true));
@@ -225,8 +311,124 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(openings.map((o) => o.you)).toStrictEqual(people.map((p) => p.id));
     }, 60_000);
 
+    it("reads two at once when it is told nothing", async () => {
+      const s = await server();
+      const open = await hold();
+      const people = [owner, member, caio, dora];
+      const pages: Page[] = [];
+      for (const who of people) {
+        pages.push(await s.page(who, true));
+      }
+      const asked = pages.map(
+        async (page) => await page.call<Snapshot>("snapshot", {})
+      );
+      await reads(2);
+      await expect(mostRead()).resolves.toBe(2);
+
+      await open();
+      await Promise.all(asked);
+    }, 60_000);
+
+    it("starts no opening while the bytes not yet sent are at their ceiling", async () => {
+      // A ceiling of nothing: whatever is unsent is already at it.
+      const s = await server({ ceiling: 0 });
+      await hold();
+      const page = await s.page(owner, true);
+      await s.ask(page, owner);
+      await expect(mostRead()).resolves.toBe(0);
+    }, 60_000);
+
+    it("reads one opening at a time for one person, whatever is free", async () => {
+      const s = await server({ atOnce: 2 });
+      const open = await hold();
+      const pages = [await s.page(member, true), await s.page(member, true)];
+      const asked = pages.map(
+        async (page) => await page.call<Snapshot>("snapshot", {})
+      );
+      await reads(1);
+      await expect(mostRead()).resolves.toBe(1);
+
+      await open();
+      const openings = await Promise.all(asked);
+      expect(openings.map((o) => o.you)).toStrictEqual([member.id, member.id]);
+    }, 60_000);
+
+    it("tells a line whose opening waits that it waits, in place of the beat", async () => {
+      const s = await server({ atOnce: 1, beatMs: 40 });
+      const open = await hold();
+      const first = await s.line(owner);
+      await first.ask();
+      await reads(1);
+      const second = await s.line(member);
+      await second.ask();
+      await waitFor("the second line hearing that it waits", () =>
+        second.heard().includes("event: wait\n")
+      );
+      // The one being read is on its way: it hears the beat a page counts.
+      await waitFor("the first line's beat", () =>
+        first.heard().includes("event: ping\n")
+      );
+      expect(first.heard()).not.toContain("event: wait\n");
+
+      await open();
+      await waitFor("the second line's opening", () =>
+        second.heard().includes('data: {"id":1,"result"')
+      );
+      const after = second.heard().length;
+      await waitFor("a beat after it", () =>
+        second.heard().slice(after).includes("event: ping\n")
+      );
+      expect(second.heard().slice(after)).not.toContain("event: wait\n");
+    }, 60_000);
+
+    it("keeps one opening for a line: the newest call takes its place, and nothing is read beside it", async () => {
+      const s = await server({ atOnce: 2 });
+      const boss = await s.page(owner);
+      const open = await hold();
+      const busy = await s.page(caio, true);
+      const ahead = busy.call<Snapshot>("snapshot", {});
+      const other = await s.page(dora, true);
+      const beside = other.call<Snapshot>("snapshot", {});
+      await reads(2);
+
+      // In line: the first call is told to try again, and the second has its place.
+      const page = await s.page(member, true);
+      const refused = said(page.call<Snapshot>("snapshot", {}));
+      await wait(100);
+      const newest = page.call<Snapshot>("snapshot", {});
+      await expect(refused).resolves.toBe(
+        L("server.postgresChat.couldntAnswerTryAgain")
+      );
+      // Being read: a new call for that line is read after it, never with it.
+      const again = busy.call<Snapshot>("snapshot", {});
+      await expect(mostRead()).resolves.toBe(2);
+      const words = "said while an opening waited";
+      await boss.call("sendMessage", {
+        conversationId: FIXTURE.general,
+        text: words,
+      });
+
+      await open();
+      const openings = await Promise.all([ahead, beside, newest, again]);
+      expect(openings.map((o) => o.you)).toStrictEqual([
+        caio.id,
+        dora.id,
+        member.id,
+        caio.id,
+      ]);
+      // What happened meanwhile reaches the page once, after its opening.
+      await waitFor("the message said meanwhile", () =>
+        page.events().some((e) => e.type === "message")
+      );
+      expect(
+        page
+          .events()
+          .filter((e) => e.type === "message" && e.message.text === words)
+      ).toHaveLength(1);
+    }, 60_000);
+
     it("reads nothing for a page that left while its opening waited", async () => {
-      const s = await server(1);
+      const s = await server({ atOnce: 1 });
       await hold();
       const first = await s.page(owner, true);
       const asked = first.call<Snapshot>("snapshot", {});
@@ -246,8 +448,25 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await expect(mostRead()).resolves.toBe(0);
     }, 60_000);
 
+    it("reads nothing, and reports no failure, for openings in line when the server stops", async () => {
+      const s = await server({ atOnce: 1 });
+      const open = await hold();
+      const first = await s.page(owner, true);
+      await s.ask(first, owner);
+      await reads(1);
+      const next = await s.page(member, true);
+      await s.ask(next, member);
+      await expect(mostRead()).resolves.toBe(1);
+
+      const stopped = s.stop();
+      await open();
+      await stopped;
+      await expect(mostRead()).resolves.toBe(0);
+      expect(s.logged()).toStrictEqual([]);
+    }, 60_000);
+
     it("gives the turn to the next page when an opening fails", async () => {
-      const s = await server(1);
+      const s = await server({ atOnce: 1 });
       const open = await hold();
       const first = await s.page(owner, true);
       const failed = first.call<Snapshot>("snapshot", {});
@@ -267,7 +486,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("lets the next page in when an opening keeps its turn too long", async () => {
-      const s = await server(1, 300);
+      const s = await server({ atOnce: 1, turnMs: 300 });
       const open = await hold();
       const stuck = await s.page(owner, true);
       const slow = stuck.call<Snapshot>("snapshot", {});
@@ -283,7 +502,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
     }, 60_000);
 
     it("never shows a channel its person was taken out of while the opening waited", async () => {
-      const s = await server(1);
+      const s = await server({ atOnce: 1 });
       const boss = await s.page(owner);
       const words = "only for whoever is in the room";
       const room = await boss.call<string>("createChannel", {
@@ -296,7 +515,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(seen.conversations.map((c) => c.id)).toContain(room);
 
       const open = await hold();
-      const first = await s.page(owner, true);
+      const first = await s.page(caio, true);
       const ahead = first.call<Snapshot>("snapshot", {});
       await reads(1);
       const late = await s.page(member, true);

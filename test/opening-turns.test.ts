@@ -1,8 +1,10 @@
-// Turns for openings (src/server/opening-turns.ts): how many at once, in what
-// order, and that a turn always comes back.
+// Turns for openings (src/server/opening-turns.ts): how many at once, whose
+// turn it is, and that a turn always comes back.
+/* oxlint-disable no-await-in-loop -- turns are given back one after another */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { turns } from "../src/server/opening-turns";
+import type { Turns } from "../src/server/opening-turns";
 
 const LONG = 60_000;
 
@@ -11,6 +13,31 @@ const settle = async (): Promise<void> => {
   await new Promise<void>((resolve) => {
     setImmediate(resolve);
   });
+};
+
+// Who was let in, in order, and what gives each turn back ("ana 2": that
+// person's second).
+const line = (some: Turns, limitMs = LONG) => {
+  const order: string[] = [];
+  const gives = new Map<string, () => void>();
+  const asked = new Map<string, number>();
+  return {
+    ask: (who: string): void => {
+      const nth = (asked.get(who) ?? 0) + 1;
+      asked.set(who, nth);
+      const name = nth === 1 ? who : `${who} ${nth}`;
+      const enter = async (): Promise<void> => {
+        gives.set(name, await some.take(who, limitMs));
+        order.push(name);
+      };
+      void enter();
+    },
+    give: async (name: string): Promise<void> => {
+      gives.get(name)?.();
+      await settle();
+    },
+    order,
+  };
 };
 
 describe(turns, () => {
@@ -23,88 +50,108 @@ describe(turns, () => {
   });
 
   it("lets in as many as it was told, and the rest in the order they came", async () => {
-    const two = turns(2);
-    const order: string[] = [];
-    const gives = new Map<string, () => void>();
-    const ask = async (name: string): Promise<void> => {
-      gives.set(name, await two.take(LONG));
-      order.push(name);
-    };
-    const all = ["a", "b", "c", "d"].map(ask);
+    const two = line(turns(2));
+    for (const who of ["ana", "bia", "caio", "dora"]) {
+      two.ask(who);
+    }
     await settle();
-    expect(order).toStrictEqual(["a", "b"]);
+    expect(two.order).toStrictEqual(["ana", "bia"]);
 
-    gives.get("b")?.();
+    await two.give("bia");
+    expect(two.order).toStrictEqual(["ana", "bia", "caio"]);
+
+    await two.give("ana");
+    expect(two.order).toStrictEqual(["ana", "bia", "caio", "dora"]);
+  });
+
+  it("gives one person one turn at a time, though a turn is free", async () => {
+    const two = line(turns(2));
+    two.ask("ana");
+    two.ask("ana");
     await settle();
-    expect(order).toStrictEqual(["a", "b", "c"]);
+    expect(two.order).toStrictEqual(["ana"]);
 
-    gives.get("a")?.();
+    two.ask("bia");
     await settle();
-    expect(order).toStrictEqual(["a", "b", "c", "d"]);
+    expect(two.order).toStrictEqual(["ana", "bia"]);
 
-    gives.get("c")?.();
-    gives.get("d")?.();
-    await Promise.all(all);
+    await two.give("ana");
+    expect(two.order).toStrictEqual(["ana", "bia", "ana 2"]);
+  });
+
+  it("goes round between people, so many pages of one person stand in line once", async () => {
+    const one = line(turns(1));
+    for (const who of ["ana", "ana", "ana", "bia", "caio"]) {
+      one.ask(who);
+    }
+    await settle();
+    expect(one.order).toStrictEqual(["ana"]);
+
+    for (const name of ["ana", "bia", "caio", "ana 2"]) {
+      await one.give(name);
+    }
+    expect(one.order).toStrictEqual(["ana", "bia", "caio", "ana 2", "ana 3"]);
   });
 
   it("counts a turn given back twice as one", async () => {
-    const one = turns(1);
-    const first = await one.take(LONG);
-    let entered = 0;
-    const later = [1, 2].map(async () => {
-      const give = await one.take(LONG);
-      entered += 1;
-      return give;
-    });
-    first();
-    first();
+    const one = line(turns(1));
+    for (const who of ["ana", "bia", "caio"]) {
+      one.ask(who);
+    }
     await settle();
-    expect(entered).toBe(1);
+    await one.give("ana");
+    await one.give("ana");
+    expect(one.order).toStrictEqual(["ana", "bia"]);
 
-    const second = await later[0];
-    second?.();
-    const third = await later[1];
-    third?.();
-    expect(entered).toBe(2);
-  });
-
-  it("is free again for whoever comes after everyone gave theirs back", async () => {
-    const one = turns(1);
-    const first = await one.take(LONG);
-    first();
-    let entered = 0;
-    const next = one.take(LONG).then((give) => {
-      entered += 1;
-      return give;
-    });
-    await settle();
-    expect(entered).toBe(1);
-    (await next)();
+    await one.give("bia");
+    expect(one.order).toStrictEqual(["ana", "bia", "caio"]);
   });
 
   it("takes back a turn kept past its limit, once", async () => {
-    const one = turns(1);
-    const stuck = await one.take(1000);
-    let entered = 0;
-    const waiting = [1, 2].map(async () => {
-      const give = await one.take(LONG);
-      entered += 1;
-      return give;
-    });
+    const one = line(turns(1), 1000);
+    for (const who of ["ana", "bia", "caio"]) {
+      one.ask(who);
+    }
     await settle();
-    expect(entered).toBe(0);
+    expect(one.order).toStrictEqual(["ana"]);
 
     vi.advanceTimersByTime(1000);
     await settle();
-    expect(entered).toBe(1);
+    expect(one.order).toStrictEqual(["ana", "bia"]);
 
     // What kept it too long ends at last: the turn it no longer has is not given twice.
-    stuck();
-    await settle();
-    expect(entered).toBe(1);
+    await one.give("ana");
+    expect(one.order).toStrictEqual(["ana", "bia"]);
+  });
 
-    (await waiting[0])?.();
-    (await waiting[1])?.();
-    expect(entered).toBe(2);
+  it("starts no turn while it is told not to, and starts them once told that changed", async () => {
+    let open = false;
+    const some = turns(2, () => open);
+    const held = line(some);
+    held.ask("ana");
+    held.ask("bia");
+    await settle();
+    expect(held.order).toStrictEqual([]);
+
+    open = true;
+    some.wake();
+    await settle();
+    expect(held.order).toStrictEqual(["ana", "bia"]);
+  });
+
+  it("holds back only the person it is told to, who keeps their place", async () => {
+    const heldBack = new Set(["ana"]);
+    const some = turns(1, (who) => !heldBack.has(who));
+    const one = line(some);
+    for (const who of ["ana", "bia", "caio"]) {
+      one.ask(who);
+    }
+    await settle();
+    expect(one.order).toStrictEqual(["bia"]);
+
+    heldBack.clear();
+    some.wake();
+    await one.give("bia");
+    expect(one.order).toStrictEqual(["bia", "ana"]);
   });
 });

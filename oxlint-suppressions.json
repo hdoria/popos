@@ -27594,17 +27594,11 @@
     "no-empty-function": {
       "count": 1
     },
-    "no-void": {
-      "count": 2
-    },
     "require-unicode-regexp": {
       "count": 1
     },
     "typescript/consistent-type-definitions": {
       "count": 1
-    },
-    "typescript/no-meaningless-void-operator": {
-      "count": 2
     },
     "typescript/strict-void-return": {
       "count": 1
@@ -28212,7 +28206,7 @@
       "count": 11
     },
     "no-void": {
-      "count": 14
+      "count": 13
     },
     "prefer-destructuring": {
       "count": 5
