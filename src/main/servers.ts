@@ -19,7 +19,7 @@ import { mediaGiven } from '../shared/server-media'
 import { parseSignInReturn } from '../shared/sign-in-return'
 import type { SignInReturn } from '../shared/sign-in-return'
 import { finishSignIn } from './finish-sign-in'
-import { askForCamera, giveMedia } from './server-media'
+import { askForCamera, giveMedia, Refusals } from './server-media'
 import { redeemCode, thisDevice } from './redeem'
 import { signOut } from './sign-out'
 
@@ -78,7 +78,8 @@ export interface ServersDeps {
 // (server-media.ts). Never the screen, files, devices or the location.
 interface Page {
   is: (sender: WebContents) => boolean
-  mayUseCamera: () => Promise<boolean>
+  mayUseCamera: (page: WebContents) => Promise<boolean>
+  seen: () => boolean
 }
 function guard(ses: Session, origin: string, page: Page): void {
   ses.setPermissionRequestHandler((sender, permission, done, details) => {
@@ -86,7 +87,7 @@ function guard(ses: Session, origin: string, page: Page): void {
     if (!onServer(frameUrl, origin)) return done(false)
     if (permission === 'media') {
       const types = 'mediaTypes' in details ? (details.mediaTypes ?? []) : []
-      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), page.mayUseCamera, done)
+      void giveMedia(mediaGiven({ frameUrl, mainFrame, types }, { origin, own: page.is(sender) }), { mayUseCamera: async () => await page.mayUseCamera(sender), seen: page.seen }, done)
       return
     }
     done(['notifications', 'clipboard-sanitized-write', 'fullscreen'].includes(permission))
@@ -108,7 +109,9 @@ export class Servers {
   private host: BrowserWindow | null = null // the window the view is in now
   private guarded = new WeakSet<Session>()
   private quitting = false
-  private readonly askingCamera = new Map<string, Promise<boolean>>()
+  // The question about a camera that is open now.
+  private cameraAsked: { access: string; answer: Promise<boolean> } | undefined
+  private readonly refusals = new Refusals()
   // A server's page that didn't load: the address it was at, since when, how many tries so far, the next one.
   private retries = new Map<string, { url: string; since: number; n: number; timer?: ReturnType<typeof setTimeout> }>()
   private hangs = new Map<string, ReturnType<typeof setTimeout>>() // a load still waiting for the server's first answer
@@ -363,7 +366,11 @@ export class Servers {
     }
     const ses = session.fromPartition(`persist:server-${s.id}`)
     if (!this.guarded.has(ses)) {
-      guard(ses, s.origin, { is: (sender) => this.views.get(s.id)?.webContents === sender, mayUseCamera: async () => await this.mayUseCamera(s.id) })
+      guard(ses, s.origin, {
+        is: (sender) => this.views.get(s.id)?.webContents === sender,
+        mayUseCamera: async (page) => await this.mayUseCamera(s.id, page),
+        seen: () => this.seen(s.id)
+      })
       this.follow(ses, s)
       this.guarded.add(ses)
     }
@@ -375,6 +382,7 @@ export class Servers {
     const view = new WebContentsView({ webPreferences: { ...webPreferences, preload: join(import.meta.dirname, '../preload/server.cjs') } })
     const wc = view.webContents
     this.views.set(s.id, view)
+    this.refusals.watch(s.id, wc)
     // A window of this server's own session, where its sign-in is (the system's browser hasn't signed
     // in to the server). It goes only to the server and its preview addresses; the rest opens in the system.
     const windowOptions = { width: 1100, height: 760, title: `${PRODUCT.displayName} · ${name}`, webPreferences }
@@ -512,25 +520,38 @@ export class Servers {
     })
   }
 
-  // Asked once, and only by the server on screen: one out of sight waits until it is seen.
-  private async mayUseCamera(id: string): Promise<boolean> {
-    const saved = this.list().find((s) => s.id === id)
-    if (saved === undefined || saved.camera === true) {
-      return saved?.camera === true
-    }
+  // Its page is what the person has in front of them.
+  private seen(id: string): boolean {
     const window = this.deps.window()
-    if (window === null || this.active !== id) {
+    return this.active === id && window !== null && !window.isDestroyed() && window.isVisible() && !window.isMinimized()
+  }
+
+  // Asked once, and never given out of sight, not even to a server that already may.
+  private async mayUseCamera(id: string, page: WebContents): Promise<boolean> {
+    const saved = this.list().find((s) => s.id === id)
+    const window = this.deps.window()
+    if (saved === undefined || window === null || !this.seen(id)) {
       return false
     }
-    // About this access: paired again meanwhile, the yes isn't the new one's.
-    const access = `${id} ${saved.token}`
-    const asking = this.askingCamera.get(access) ?? askForCamera(window, serverName(saved.origin)).finally(() => { this.askingCamera.delete(access) })
-    this.askingCamera.set(access, asking)
-    const allowed = (await asking) && this.list().some((s) => `${s.id} ${s.token}` === access)
-    if (allowed) {
-      this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
+    if (saved.camera === true) {
+      return true
     }
-    return allowed
+    // About this access: paired again meanwhile, the yes isn't the new one's. And one question at a time: a server
+    // can change its own access, and would have another each time.
+    const access = `${id} ${saved.token}`
+    if (this.cameraAsked === undefined ? this.refusals.holds(id) : this.cameraAsked.access !== access) {
+      return false
+    }
+    this.cameraAsked ??= { access, answer: askForCamera(window, serverName(saved.origin)).finally(() => { this.cameraAsked = undefined }) }
+    if (!(await this.cameraAsked.answer)) {
+      this.refusals.hold(id, page)
+      return false
+    }
+    if (!this.list().some((s) => `${s.id} ${s.token}` === access)) {
+      return false
+    }
+    this.save(this.list().map((s) => (s.id === id ? { ...s, camera: true } : s)))
+    return true
   }
 
   // The server whose page this is: its main frame, on its own address. Anything else, none.

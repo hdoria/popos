@@ -22,13 +22,16 @@ type Handler = (
   details: Details
 ) => void;
 
+type Listener = (event: object, input: { type: string }) => void;
+
 // A page, as far as these tests go.
-const contents = (): object => ({
+const contents = () => ({
   close: vi.fn<() => void>(),
   focus: vi.fn<() => void>(),
   isDestroyed: () => false,
   loadURL: vi.fn<(url: string) => Promise<void>>().mockResolvedValue(),
-  on: vi.fn<() => void>(),
+  off: vi.fn<() => void>(),
+  on: vi.fn<(event: string, listener: Listener) => void>(),
   setWindowOpenHandler: vi.fn<() => void>(),
 });
 
@@ -36,12 +39,14 @@ const fake = vi.hoisted(() => ({
   // Until when the person thinks about it.
   answering: Promise.resolve(),
   asked: [] as string[],
+  // How each question was put.
+  buttons: [] as unknown[],
   handlers: new Map<string, unknown>(),
   // What the person answers, and what the system does.
   says: 0,
   system: true,
   systemAsked: [] as string[],
-  views: [] as unknown[],
+  views: [] as ReturnType<typeof contents>[],
 }));
 
 // Hoisted with the mock that uses it.
@@ -69,8 +74,12 @@ vi.mock(import("electron"), () => {
       }
     },
     dialog: {
-      showMessageBox: async (_window: unknown, asks: { message: string }) => {
-        fake.asked.push(asks.message);
+      showMessageBox: async (
+        _window: unknown,
+        { message, ...asks }: { message: string }
+      ) => {
+        fake.asked.push(message);
+        fake.buttons.push(asks);
         await fake.answering;
         return { response: fake.says };
       },
@@ -107,6 +116,8 @@ const window = Object.assign(new BrowserWindow(), {
   },
   getContentBounds: () => ({ height: 800, width: 1000 }),
   isDestroyed: () => false,
+  isMinimized: vi.fn<() => boolean>(),
+  isVisible: vi.fn<() => boolean>(),
   setTitle: vi.fn<() => void>(),
   setWindowButtonPosition: vi.fn<() => void>(),
 });
@@ -127,6 +138,16 @@ const open = async (): Promise<void> => {
   });
   await servers.show("bia");
   await servers.show("ana");
+};
+// The person does something in the page on screen, or only moves over it.
+const input = (type: string): void => {
+  for (const { on: heard } of fake.views) {
+    for (const [event, listener] of heard.mock.calls) {
+      if (event === "input-event") {
+        listener({}, { type });
+      }
+    }
+  }
 };
 const pageOf = (id: string): unknown => fake.views[id === "bia" ? 0 : 1];
 
@@ -156,7 +177,10 @@ const on = (value: string): void => {
 
 beforeEach(async () => {
   setLang("en");
+  window.isMinimized.mockReturnValue(false);
+  window.isVisible.mockReturnValue(true);
   fake.asked.length = 0;
+  fake.buttons.length = 0;
   fake.systemAsked.length = 0;
   fake.answering = Promise.resolve();
   fake.says = 0;
@@ -233,12 +257,45 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(1);
   });
 
-  it("answered no, gives no camera and is asked again", async () => {
+  it("gives the camera for its own button alone, and no other way of closing it", async () => {
+    // One is Esc, the other no button at all.
+    for (const says of [1, 2]) {
+      fake.says = says;
+      // oxlint-disable-next-line no-await-in-loop -- one question after the other
+      await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+      input("mouseDown");
+    }
+    expect(fake.buttons[0]).toMatchObject({
+      buttons: ["Allow", "Don't allow"],
+      cancelId: 1,
+      defaultId: 1,
+    });
+    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
+  });
+
+  it("answered no, is asked again only after the person does something there", async () => {
     fake.says = 1;
     await expect(ask("ana", ["video"])).resolves.toBeFalsy();
-    expect(readFileSync(file(), "utf-8")).not.toContain("camera");
     fake.says = 0;
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    input("mouseMove");
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    input("mouseDown");
     await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(2);
+  });
+
+  it("is one at a time, even when the server changes its own access", async () => {
+    const answer = latch();
+    fake.answering = answer.opened;
+    const first = ask("ana", ["video"]);
+    const saved = readFileSync(file(), "utf-8");
+    writeFileSync(file(), saved.replaceAll('"sealed"', '"changed"'));
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    expect(fake.asked).toHaveLength(1);
+    answer.open();
+    await expect(first).resolves.toBeFalsy();
   });
 
   it("answered after the server was paired again, lets the new access nothing", async () => {
@@ -254,9 +311,34 @@ describe("the question about a server's camera", () => {
     expect(fake.asked).toHaveLength(2);
   });
 
-  it("never comes from a server out of sight", async () => {
+  it("never comes from a server out of sight, nor gives it the camera it may have", async () => {
     await expect(ask("bia", ["video"])).resolves.toBeFalsy();
     expect(fake.asked).toStrictEqual([]);
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    window.isVisible.mockReturnValue(false);
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    window.isVisible.mockReturnValue(true);
+    window.isMinimized.mockReturnValue(true);
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    window.isMinimized.mockReturnValue(false);
+    await servers.show("bia");
+    await expect(ask("ana", ["video"])).resolves.toBeFalsy();
+    await servers.show("ana");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(1);
+  });
+
+  it("gives no camera to a server the person left before answering", async () => {
+    const answer = latch();
+    fake.answering = answer.opened;
+    const asked = ask("ana", ["video"]);
+    await servers.show("bia");
+    answer.open();
+    await expect(asked).resolves.toBeFalsy();
+    // They did say yes to it.
+    await servers.show("ana");
+    await expect(ask("ana", ["video"])).resolves.toBeTruthy();
+    expect(fake.asked).toHaveLength(1);
   });
 
   it("is about the camera alone", async () => {

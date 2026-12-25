@@ -104,6 +104,15 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   };
   const asked = async (): Promise<unknown> =>
     await app.evaluate((): unknown => Reflect.get(globalThis, "asked"));
+  // As the person's own keyboard does: a click made by the page isn't one.
+  const touch = async (): Promise<void> => {
+    await app.evaluate(({ webContents }, origin) => {
+      webContents
+        .getAllWebContents()
+        .find((contents) => contents.getURL().startsWith(origin))
+        ?.sendInputEvent({ keyCode: "Shift", type: "keyDown" });
+    }, server.url);
+  };
   const tryCamera = async (): Promise<void> => {
     await press("Desligar a câmera");
     await press("Ligar a câmera");
@@ -197,6 +206,12 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await seen("the person's refusal", REFUSED);
     await expect(asked()).resolves.toHaveLength(1);
     await shot("app-1-refused");
+    // Told no, it doesn't ask again by itself.
+    await inApp(
+      "navigator.mediaDevices.getUserMedia({ video: true }).catch(() => {})"
+    );
+    await expect(asked()).resolves.toHaveLength(1);
+    await touch();
 
     if (process.platform === "darwin") {
       // They let the server, and the Mac didn't let the app.
