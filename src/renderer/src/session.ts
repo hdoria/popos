@@ -15,6 +15,23 @@ export function writeSession(key: string, value: string): void {
   try { if (scope) localStorage.setItem(scope + key, value) } catch { /* Storage may be disabled or full. */ }
 }
 
+// When the bell's list was last open. Kept on a server's page too, where the address is the workspace.
+const noticesKey = (viewer: string): string => `${scope || JSON.stringify(['', viewer])}notices`
+export function readNoticesSeen(viewer: string): number | undefined {
+  try {
+    return Number(localStorage.getItem(noticesKey(viewer))) || undefined
+  } catch {
+    return undefined
+  }
+}
+export function writeNoticesSeen(viewer: string, at: number): void {
+  try {
+    localStorage.setItem(noticesKey(viewer), String(at))
+  } catch {
+    // Storage may be disabled or full.
+  }
+}
+
 type Position = { id: string; offset: number }
 export function readingPosition(key: string): Position | undefined {
   try {

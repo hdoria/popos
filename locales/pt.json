@@ -12044,6 +12044,7 @@
   "ui.notices.couldntFinishIn": "não conseguiu terminar em {where}",
   "ui.notices.deliveredFiles": "entregou {n, plural, one {um arquivo} other {# arquivos}}",
   "ui.notices.deliveredFilesIn": "entregou {n, plural, one {um arquivo} other {# arquivos}} em {where}",
+  "ui.notices.asked": "fez uma pergunta",
   "ui.notices.hasAQuestion": "tem uma pergunta",
   "ui.notices.howTheWeekWent": "Como foi a semana, no Boletim",
   "ui.notices.isWorking": "está trabalhando",

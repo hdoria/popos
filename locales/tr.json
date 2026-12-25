@@ -5568,6 +5568,7 @@
   "ui.notices.couldntFinishIn": "{where} kanalında bitiremedi",
   "ui.notices.deliveredFiles": "{n, plural, one {bir dosya} other {# dosya}} teslim etti",
   "ui.notices.deliveredFilesIn": "{where} kanalında {n, plural, one {bir dosya} other {# dosya}} teslim etti",
+  "ui.notices.asked": "bir soru sordu",
   "ui.notices.hasAQuestion": "bir soru soruyor",
   "ui.notices.howTheWeekWent": "Haftanın nasıl geçtiği Raporda",
   "ui.notices.isWorking": "çalışıyor",

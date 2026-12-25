@@ -129,6 +129,26 @@ describe('what the agents did', () => {
     expect([hasNews(s, NOW - 2 * H), hasNews(s, NOW)]).toStrictEqual([true, false])
   })
 
+  // PostgreSQL again: the agent's message says what it proposes, and the bell already asks for the decision.
+  it('has what an agent proposed once, and its question as one after it is answered', () => {
+    const said = (id: string, p: Partial<Message> = {}): Message => ({ ...reply(id, 'nina-dm', 'nina', NOW - H, p), run: undefined })
+    const proposal: ToolProposalView = { id: 'p1', status: 'pending', state: 'pending', createdAt: NOW - H, expiresAt: NOW + H, tool: 'create_task', title: 'Ligar para a Silva' }
+    const s = state({
+      conversations: [room('nina-dm', { kind: 'dm', name: 'nina', unread: 1 })],
+      messages: { 'nina-dm': [said('propos', { threadId: 'raiz' }), said('perguntou', { asked: true, at: NOW - 2 * H })] },
+      artifacts: [],
+      inbox: { approvals: [], questions: [], toolProposals: [{ agentId: 'nina', conversationId: 'nina-dm', messageId: 'propos', proposal }] }
+    })
+    setServed({ postgres: { methods: ['snapshot'] } })
+    expect(waitingRows(s).map((r) => r.text)).toStrictEqual(['Ligar para a Silva'])
+    expect(newsRows(s, 0, 30).rows.map((r) => [r.key, r.what])).toStrictEqual([['perguntou', 'fez uma pergunta']])
+    waitingRows(s)[0]?.open()
+    expect(navigate).toHaveBeenLastCalledWith({ kind: 'conversation', id: 'nina-dm', message: 'raiz' })
+    expect(openThread).toHaveBeenLastCalledWith('raiz', 'propos')
+    // Decided, it is what the agent did.
+    expect(newsRows({ ...s, inbox: { approvals: [], questions: [] } }, 0, 30).rows.map((r) => r.key)).toStrictEqual(['propos', 'perguntou'])
+  })
+
   it('is new only after the last look, and only where something is unread', () => {
     expect(newsRows(state(), NOW - 2 * H, 30).rows.filter((r) => r.fresh).map((r) => r.key)).toEqual(['aviso'])
     expect(hasNews(state(), NOW - 2 * H)).toBe(true)
@@ -147,6 +167,27 @@ describe('the bell', () => {
     await draw(state({ conversations: [room('checkout')], inbox: { approvals: [approval('a1', NOW)], questions: [] } }))
     expect(bell().querySelector('i')).not.toBeNull()
     expect(bell().querySelector('.rail__label')!.textContent).toBe('Notificações, 1 esperando você')
+  })
+
+  // A server's page has no workspace to keep things under: its address is one.
+  it.each(['loja', undefined])('keeps the dot when the page is loaded again (workspace: %s), opened before or not', async (workspace) => {
+    scopeSession(workspace, 'ana')
+    const later = (at: number): State => state({ messages: { checkout: [reply('nova', 'checkout', 'caio', at)] } })
+    await draw(state())
+    vi.setSystemTime(NOW + 2 * H)
+    await draw(later(NOW + H))
+    expect(bell().querySelector('i')).not.toBeNull()
+    await click(bell())
+    await click(bell())
+    await draw(later(NOW + H))
+    expect(bell().querySelector('i')).toBeNull()
+    vi.setSystemTime(NOW + 4 * H)
+    await draw(later(NOW + 3 * H))
+    expect(bell().querySelector('i')).not.toBeNull()
+    // Someone else who signs in at the same address starts on their own.
+    scopeSession(workspace, 'bia')
+    await draw({ ...later(NOW + 3 * H), you: 'bia' })
+    expect(bell().querySelector('i')).toBeNull()
   })
 
   it('lists three of what waits, the rest at a press, and goes to the message', async () => {

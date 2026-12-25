@@ -24,7 +24,7 @@ import { attachmentAt, attachmentData, withAttachments } from './attachment-stor
 import { withReactions } from './reaction-store'
 import type { AttachmentKind } from './attachments'
 import { visibleAt } from '../message-routing'
-import { FAILED_COLUMN, historyLimit, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
+import { historyLimit, KIND_COLUMNS, threadSummaryColumn, sees, toConversation, toMessage, type ConversationRow, type MessageRow } from './opening'
 import { drizzleOn } from './drizzle'
 import { agents } from './schema'
 import { transaction } from './transaction'
@@ -71,7 +71,7 @@ export function olderMessages(pool: Pool, who: Pick<Person, 'id'>, p: { conversa
     const since = more ? oldest : 0
     if (!ids.length) return { messages: [], since }
     const page = ids.map((m) => m.id)
-    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${FAILED_COLUMN}, ${threadSummaryColumn('$3', '$4')} FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page, r.person.id, r.limit])).rows.map(toMessage)
+    const all = (await c.query<MessageRow>(`SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m WHERE conversation_id = $1 AND (id = ANY($2) OR thread_id = ANY($2)) ORDER BY at, seq`, [conv.id, page, r.person.id, r.limit])).rows.map(toMessage)
     const shown = pageFor(r, conv, all)
     // Past the history limit, to a member, there's nothing more to read.
     return { messages: await withReactions(c, await withAttachments(c, shown)), since: shown.length < all.length ? 0 : since }
@@ -87,7 +87,7 @@ export function threadMessages(pool: Pool, who: Pick<Person, 'id'>, p: { rootId:
     if (!root) return []
     const conv = reach(r, await conversationAt(c, root.conversationId))
     const result = await c.query<MessageRow>(
-      `SELECT ${MESSAGE}, ${FAILED_COLUMN}, ${threadSummaryColumn('$3', '$4')} FROM messages m
+      `SELECT ${MESSAGE}, ${KIND_COLUMNS}, ${threadSummaryColumn('$3', '$4')} FROM messages m
        WHERE conversation_id = $1 AND (id = $2 OR thread_id = $2)
        ORDER BY (id = $2) DESC, at DESC, seq DESC LIMIT $5`,
       [conv.id, root.id, r.person.id, r.limit, THREAD + 1]

@@ -8,7 +8,7 @@ import type { Agent, Artifact, Conversation, Message, RunStatus } from '../../..
 import { dayLabel, midnight } from '../approval-history'
 import { plainText } from '../plain'
 import { onPostgres, serves } from '../served'
-import { readSession, writeSession } from '../session'
+import { readNoticesSeen, writeNoticesSeen } from '../session'
 import { agentById, amAdmin, canSaveArtifact, conversationTitle, navigate, openPanel, openThread, saveArtifact, saveLabel, useStore, type State } from '../store'
 import { used } from '../usage'
 import { RailButton } from './RailButton'
@@ -54,14 +54,14 @@ export function waitingRows(s: State): Waiting[] {
       text: `${(a.why || a.tool).replace(/\.$/, '')} (${a.connectorName})`,
       open: () => goTo(s, a.conversationId, a.messageId, threadOf(a.conversationId, a.messageId))
     })),
-    ...(s.inbox.toolProposals ?? []).map(({ proposal, agentId, conversationId }) => ({
+    ...(s.inbox.toolProposals ?? []).map(({ proposal, agentId, conversationId, messageId }) => ({
       key: `p-${proposal.id}`,
       at: proposal.createdAt,
       agent: agentById(s, agentId),
       what: L('ui.notices.waitsForYourApproval'),
       text: proposed(proposal),
       open: () => {
-        goTo(s, conversationId)
+        goTo(s, conversationId, messageId, messageId === undefined ? undefined : threadOf(conversationId, messageId))
       }
     })),
     ...s.inbox.questions.map((q) => ({
@@ -82,8 +82,9 @@ const stateOf = (m: Message): News['state'] => (statusOf(m) === 'working' ? 'wor
 const timeOf = (m: Message): number => (statusOf(m) === 'working' ? m.at : (m.run?.endedAt ?? m.at))
 // Written first, without being asked (src/core/reach.ts), to whoever is looking: not a reply.
 const forMe = (s: State, m: Message): boolean => !!m.run?.reach && (!m.run.by || m.run.by === s.you)
-// A question still open is over the list, with what waits.
-const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && (m.run !== undefined || onPostgres()) && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !s.inbox.questions.some((q) => q.id === m.id)
+// On PostgreSQL what waits says nothing of it in the message: a question still open, or what the agent proposed.
+const waitsOver = (s: State, m: Message): boolean => s.inbox.questions.some((q) => q.id === m.id) || (s.inbox.toolProposals ?? []).some((p) => p.messageId === m.id)
+const didSomething = (s: State, m: Message): boolean => m.author.kind === 'agent' && (m.run !== undefined || onPostgres()) && m.deletedAt === undefined && !WAITS.includes(statusOf(m)) && !waitsOver(s, m)
 // `seen`: when the list was last open. New is what came after it in a conversation still unread, so a reply
 // read as it arrived isn't announced again.
 const isFresh = (c: Conversation, m: Message, seen: number): boolean => !!c.unread && statusOf(m) !== 'working' && timeOf(m) > seen
@@ -103,6 +104,7 @@ export function newsRows(s: State, seen: number, limit: number): { rows: News[];
     const say = (there: (where: string) => string, alone: () => string): string => (where ? there(where) : alone())
     const made = files.get(m.id) ?? []
     const state = stateOf(m)
+    // An agent asks only in a DM: a question names no place.
     const what =
       state === 'working'
         ? say((w) => L('ui.notices.isWorkingIn', { where: w }), () => L('ui.notices.isWorking'))
@@ -112,7 +114,7 @@ export function newsRows(s: State, seen: number, limit: number): { rows: News[];
             ? say((w) => L('ui.notices.deliveredFilesIn', { n: made.length, where: w }), () => L('ui.notices.deliveredFiles', { n: made.length }))
             : forMe(s, m)
               ? say((w) => L('ui.notices.wroteToYouIn', { where: w }), () => L('ui.notices.wroteToYou'))
-              : say((w) => L('ui.notices.repliedIn', { where: w }), () => L('ui.notices.replied'))
+              : say((w) => L('ui.notices.repliedIn', { where: w }), () => L(m.asked === true ? 'ui.notices.asked' : 'ui.notices.replied'))
     return { key: m.id, at: timeOf(m), agent: m.author.kind === 'agent' ? agentById(s, m.author.id) : undefined, what, text: textOf(m, state), files: made, state, fresh: isFresh(c, m, seen), open: () => goTo(s, c.id, m.id, m.threadId) }
   })
   return { rows, more: all.length > limit }
@@ -228,8 +230,14 @@ function Notices({ seen, onClose }: { seen: number; onClose: () => void }): Reac
 export function NoticesButton(): ReactNode {
   const [open, setOpen] = useState(false)
   useEffect(() => void (open && used('notices_open')), [open])
-  // Never opened: what was said before now is no news.
-  const [seen, setSeen] = useState(() => Number(readSession('notices')) || Date.now())
+  const you = useStore((s) => s.you)
+  // Never opened: what was said before the bell was first here is no news.
+  const [seen, setSeen] = useState(() => readNoticesSeen(you) ?? Date.now())
+  useEffect(() => {
+    if (readNoticesSeen(you) === undefined) {
+      writeNoticesSeen(you, seen)
+    }
+  }, [you, seen])
   const waiting = useStore((s) => s.inbox.questions.length + s.inbox.approvals.length + (s.inbox.toolProposals?.length ?? 0))
   const fresh = useStore((s) => hasNews(s, seen))
   useEffect(() => {
@@ -241,7 +249,7 @@ export function NoticesButton(): ReactNode {
     const now = Date.now()
     setOpen(false)
     setSeen(now)
-    writeSession('notices', String(now))
+    writeNoticesSeen(you, now)
   }
   const label = waiting ? L('ui.notices.notificationsNWaiting', { n: waiting }) : L('ui.notices.notifications')
   return (
