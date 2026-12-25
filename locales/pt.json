@@ -9905,6 +9905,7 @@
   "ui.rpc.notOnThisServerYet": "Isso ainda não está disponível neste servidor.",
   "ui.rpc.tucanoIsStillStartingTry": "O {product} ainda está abrindo. Tente de novo em instantes.",
   "ui.rpc.tucanoStoppedWorkingReopen": "O {product} parou de funcionar. Reabra pra continuar.",
+  "ui.screenGuard.failed": "Não deu pra carregar esta tela. A conexão pode ter caído, ou o app foi atualizado. Recarregue a página pra tentar de novo.",
   "ui.select.filter": "Filtrar…",
   "ui.select.filterOptions": "Filtrar opções",
   "ui.select.noMatches": "Nenhuma correspondência",

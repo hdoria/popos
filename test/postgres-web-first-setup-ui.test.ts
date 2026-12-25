@@ -57,6 +57,24 @@ const press = async (page: Page, name: string): Promise<void> => {
 };
 const notice = (page: Page, text: string): Locator =>
   page.locator(".email-banner", { hasText: text });
+// The network loses what the page asks for, as many times as said.
+const lose = async (
+  page: Page,
+  file: RegExp,
+  times?: number
+): Promise<void> => {
+  await page.route(
+    file,
+    async (route) => {
+      await route.abort("internetdisconnected");
+    },
+    times === undefined ? {} : { times }
+  );
+};
+const lost = (page: Page): Locator =>
+  page
+    .getByRole("alert")
+    .filter({ hasText: "Não deu pra carregar esta tela." });
 const JOB = "Oi, Ana. O que o primeiro agente vai fazer?";
 const AI = "Quem vai falar com Nina?";
 
@@ -339,12 +357,22 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
       .waitFor();
     await shots(owner, "4-ai");
 
-    // The subscriptions open for "só eu", and closing them changes nothing.
+    // The subscriptions open for "só eu". One style the network lost says so
+    // over the question, and loading the page again brings them.
+    const dialog = owner.getByRole("dialog");
+    await lose(owner, /\/AiAccountDialog-[^/]*\.css$/u, 1);
     await owner.getByRole("radio", { name: "Só eu" }).check();
     await press(owner, "Continuar");
-    const dialog = owner.getByRole("dialog");
-    await dialog.waitFor();
+    await dialog.and(owner.locator(":has([role=alert])")).waitFor();
+    await expect(setup(owner).count()).resolves.toBe(1);
+    await shots(owner, "5-lost");
+    await lost(owner).getByRole("button", { name: "Recarregar" }).click();
+    await title(owner, AI).waitFor();
+    await owner.getByRole("radio", { name: "Só eu" }).check();
+    await press(owner, "Continuar");
+    await dialog.getByRole("list").waitFor();
     // With the look it has in the people page, which was never opened here.
+    // Closing them changes nothing.
     await expect(
       dialog
         .getByRole("list")
@@ -507,4 +535,37 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     expect(errors).toStrictEqual([]);
     expect(output).not.toContain(KEY);
   }, 240_000);
+
+  // Its styles come in the subscriptions' file, which it shares.
+  it.each([
+    ["script", /\/PeopleRoles-[^/]*\.js$/u],
+    ["style", /\/AiAccountDialog-[^/]*\.css$/u],
+  ])(
+    "keeps the app when a page's %s doesn't arrive",
+    async (kind, file) => {
+      const page = await signIn(DESKTOP);
+      const people = page.getByRole("button", { name: "Pessoas e papéis" });
+      await lose(page, file);
+      await people.click();
+      await lost(page).waitFor();
+      await shots(page, `13-lost-${kind}`);
+      // The rest still works, and the way back to the page is the same.
+      await page
+        .locator(".sidebar")
+        .getByText("geral", { exact: true })
+        .click();
+      await page.locator(FIELD).waitFor();
+      await expect(lost(page).count()).resolves.toBe(0);
+      await people.click();
+      // Still without network, it says so again instead of a blank page.
+      await lost(page).getByRole("button", { name: "Recarregar" }).click();
+      await people.waitFor();
+      await lost(page).waitFor();
+      await page.unroute(file);
+      await lost(page).getByRole("button", { name: "Recarregar" }).click();
+      await page.locator(".people-roles").waitFor();
+      expect(errors).toStrictEqual([]);
+    },
+    120_000
+  );
 });
