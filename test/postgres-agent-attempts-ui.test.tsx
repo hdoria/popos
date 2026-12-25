@@ -99,6 +99,20 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     expect(attempt.mock.calls).toEqual([['retryAgentReply', { id: 'r1' }]])
   })
 
+  it('names no agent while the AI had not chosen one', async () => {
+    await open([reply('r1', 'cancelled', { picked: 'choosing' })])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.stopped'))
+    await click(retry()!)
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain(L('ui.channelAnswers.retryNote'))
+    expect(document.body.textContent).not.toContain('Desk')
+  })
+
+  it.each(['empty', 'incomplete', 'interrupted'] as const)('says no agent was chosen when the choice ended %s', async (reason) => {
+    await open([reply('r1', 'failed', { picked: 'choosing', reason })])
+    expect(document.body.textContent).toContain(L('ui.channelAnswers.notChosen'))
+    expect(document.body.textContent).not.toContain('Desk')
+  })
+
   it('drops a cancelled draft and allows dismissing the action without a send', async () => {
     await open([reply('r1', 'cancelled')])
     await click(retry()!)
@@ -187,6 +201,10 @@ describe('trying again and continuing a reply on PostgreSQL', () => {
     expect(line()).toBe('')
     await news(out('o3', 'account-private'))
     expect(line()).toContain(L('ui.channelAnswers.outPrivate', { name: 'Help' }))
+    // Where the AI couldn't say which agent answers, none is named.
+    const name = L('ui.channelAnswers.chooser')
+    await news({ ...out('o4', 'spending-limit'), agentId: '', picked: 'choosing' })
+    expect(line()).toBe(`${L('ui.postgresAgents.failSpendingLimit', { name })} ${L('ui.channelAnswers.out')}`)
     await news()
     expect(line()).toBe('')
   })

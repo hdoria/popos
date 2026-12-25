@@ -11,7 +11,14 @@ import type { PoolConfig } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { APP_ROLE, newIdentity, rolesSql } from "../ops/installation";
-import { FORGET, IS_ASIDE, LEAVE, PUT_BACK, SET_ASIDE } from "../ops/update";
+import {
+  COPIED,
+  FORGET,
+  IS_ASIDE,
+  LEAVE,
+  PUT_BACK,
+  SET_ASIDE,
+} from "../ops/update";
 import {
   cleanProof,
   connection,
@@ -156,7 +163,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
 
     it("copies it with someone connected, and lets nobody into the copy", async () => {
       const open = await as("app");
-      await run(SET_ASIDE);
+      await expect(run(SET_ASIDE)).resolves.toBe(COPIED);
       await expect(open.query("SELECT 1")).rejects.toThrow(/./u);
       await expect(databases()).resolves.toStrictEqual([
         "popos",
@@ -203,6 +210,20 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ]);
     });
 
+    it("starts over on what an earlier move left", async () => {
+      const superuser = await as("superuser", "postgres");
+      await superuser.query("CREATE DATABASE popos_failed");
+      await superuser.query("CREATE DATABASE popos_before");
+      await run(SET_ASIDE);
+      await expect(databases()).resolves.toStrictEqual([
+        "popos",
+        "popos_before (closed)",
+      ]);
+      await move();
+      await run(PUT_BACK);
+      await expect(said()).resolves.toStrictEqual(["before"]);
+    });
+
     it("brings back the login of each WhatsApp number, and lets nobody else in", async () => {
       const link = "wa_0f6b1d1c2e3a4b5c8d9e0f1a2b3c4d5e";
       const superuser = await as("superuser");
@@ -241,6 +262,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       async ({ done }) => {
         await run(SET_ASIDE.slice(0, done));
         await run(LEAVE);
+        await expect(said()).resolves.toStrictEqual(["before"]);
+        await run(FORGET);
         await expect(databases()).resolves.toStrictEqual(["popos"]);
         await expect(said()).resolves.toStrictEqual(["before"]);
       }
@@ -259,6 +282,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await expect(said()).resolves.toStrictEqual(["before"]);
         await run(FORGET);
         await expect(databases()).resolves.toStrictEqual(["popos"]);
+        await expect(said()).resolves.toStrictEqual(["before"]);
       }
     );
   }

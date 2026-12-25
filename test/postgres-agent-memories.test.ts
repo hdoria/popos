@@ -396,11 +396,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       for (const p of [boss, manager]) {
         await expect(words(p)).resolves.toStrictEqual([]);
         await expect(words(p, agent.id)).resolves.toStrictEqual([]);
+        // Each starts in its turn: one that refuses while another is awaited has nobody to hear it.
         for (const change of [
-          p.call("editAgentMemory", { id: card.id, text: "Mine" }),
-          p.call("removeAgentMemory", { id: card.id }),
+          async () =>
+            await p.call("editAgentMemory", { id: card.id, text: "Mine" }),
+          async () => await p.call("removeAgentMemory", { id: card.id }),
         ]) {
-          await expect(refusal(change)).resolves.toBe(
+          await expect(refusal(change())).resolves.toBe(
             L("core.agentMemories.notFound")
           );
         }

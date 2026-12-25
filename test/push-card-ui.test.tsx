@@ -124,12 +124,16 @@ const browser = (has: boolean, userAgent = "Chrome", secure = true): void => {
 
 // The server.
 let kept: PushLevel = "off";
+let away = false;
 const set = vi.fn<(asked: Params<"setWebPush">) => Promise<void>>();
 vi.mock(import("../src/renderer/src/rpc"), async (original) => ({
   ...(await original()),
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the card asks for these two alone
   call: (async (method: string, params: Params<"setWebPush">) => {
     if (method === "webPush") {
+      if (away) {
+        throw new Error("offline");
+      }
       return await Promise.resolve({ level: kept, publicKey: KEY });
     }
     await set(params);
@@ -154,6 +158,7 @@ beforeEach(() => {
   registered = false;
   registration.scope = HERE;
   kept = "off";
+  away = false;
   set.mockReset().mockResolvedValue(undefined);
   unsubscribed.mockReset();
   ask.mockClear();
@@ -252,6 +257,21 @@ describe("what this device is told of", () => {
     expect(chosen()).toBe(OFF);
     await choose(ALL);
     expect(chosen()).toBe(ALL);
+  });
+
+  it("says so when it can't be read, and reads it again when asked", async () => {
+    permission = "granted";
+    kept = "mine";
+    away = true;
+    await show();
+    expect(words()).toContain(L("ui.peopleRoles.couldntLoad"));
+    expect(document.querySelector('[role="radio"]')).toBeNull();
+    await choose(L("ui.peopleRoles.tryAgain"));
+    expect(words()).toContain(L("ui.peopleRoles.couldntLoad"));
+    away = false;
+    await choose(L("ui.peopleRoles.tryAgain"));
+    expect(words()).not.toContain(L("ui.peopleRoles.couldntLoad"));
+    expect(chosen()).toBe(MINE);
   });
 
   it("is nothing on a browser that stopped allowing it", async () => {
