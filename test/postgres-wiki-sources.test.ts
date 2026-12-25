@@ -14,6 +14,8 @@ import { transaction } from '../src/core/postgres/transaction'
 import { addWikiFile, addWikiNote, PostgresWikiSources } from '../src/core/postgres/wiki-sources'
 import type { PostgresMethod } from '../src/server/postgres-chat'
 import { serveWikiSources } from '../src/server/postgres-wiki-sources'
+import type { DestinationRules } from '../src/shared/destinations'
+import { ANY_DESTINATION } from '../src/shared/destinations'
 import { L, setLang } from '../src/shared/lang'
 import type { Method } from '../src/shared/rpc'
 import type { WikiSource } from '../src/shared/types'
@@ -176,6 +178,28 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('shared wiki sources on P
     const store = new PostgresWikiSources(pool, { readLink: async () => { throw busy } })
     await expect(store.addLink(member, link)).rejects.toBe(busy)
     expect(await wiki.list(owner)).toEqual(before)
+  })
+
+  it('reads a page only from where the team allows, and keeps where it was stopped', async () => {
+    const seen: DestinationRules[] = []
+    const store = new PostgresWikiSources(pool, { readLink: async (_, destinations) => {
+      seen.push(destinations)
+      return { blocked: 'other.example' }
+    } })
+    const link = { url: 'https://example.com/private-path?token=private-token' }
+    const before = await wiki.list(owner)
+    await sql.query(`INSERT INTO allowed_destinations (restricted, domains, revision) VALUES (true, '["example.com"]', 4)`)
+    try {
+      await expect(store.addLink(member, link)).rejects.toThrow(L('core.destinations.blocked', { place: 'other.example' }))
+    } finally {
+      await sql.query('DELETE FROM allowed_destinations')
+    }
+    await expect(store.addLink(member, link)).rejects.toBeInstanceOf(Refusal)
+    expect(seen).toStrictEqual([{ restricted: true, domains: ['example.com'], revision: 4 }, ANY_DESTINATION])
+    await expect(wiki.list(owner)).resolves.toStrictEqual(before)
+    const { rows } = await sql.query("SELECT person_id AS who, target, detail::json AS detail FROM activity WHERE kind = 'destination.refused'")
+    const refused = { who: member, target: 'wiki', detail: { destination: 'other.example' } }
+    expect(rows).toStrictEqual([refused, refused])
   })
 
   it('rechecks roles when saving the instructions and removing a file, keeping pages and their history', async () => {
