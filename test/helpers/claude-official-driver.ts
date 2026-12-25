@@ -335,12 +335,12 @@ async function alone(
   await child.stop();
   tools.close();
   await lists.close();
-  if (leaving === true && asked("/settings") === 0) {
-    throw new Error(
-      "it signed out without asking for the workspace's settings"
-    );
-  }
-  return { ...seen(account), left: its, through: through > 0 };
+  return {
+    ...seen(account),
+    left: its,
+    settings: asked("/settings"),
+    through: through > 0,
+  };
 }
 
 async function enter(
