@@ -37,6 +37,8 @@ export type BoxRequest =
 export type BoxRefusal =
   // Something else is running in it.
   | "busy"
+  // Nothing more can be started in it.
+  | "crowded"
   | "invalid"
   // No such file, or not one that can be read or written there.
   | "missing"
@@ -50,6 +52,7 @@ export type BoxRefusal =
 
 const REFUSALS: ReadonlySet<unknown> = new Set<BoxRefusal>([
   "busy",
+  "crowded",
   "invalid",
   "missing",
   "no-room",
