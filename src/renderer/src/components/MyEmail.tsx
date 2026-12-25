@@ -24,6 +24,33 @@ const remember = (personId: string, seen: string): void => {
 const seenHere = (personId: string): string | null =>
   localStorage.getItem(seenKey(personId));
 
+// The last sign-in this browser looked at my address in, by the server's clock.
+// Signing out leaves it and the mark, and what changed before the next sign-in
+// is no news to it. Apart from the mark, which a page of an older version reads.
+const lookedKey = (personId: string): string => `${seenKey(personId)}.signedIn`;
+const lastLooked = (personId: string): string | null =>
+  localStorage.getItem(lookedKey(personId));
+const keepLooked = (personId: string, { signedInAt = 0 }: MyEmail): void => {
+  if (signedInAt > Number(lastLooked(personId))) {
+    try {
+      localStorage.setItem(lookedKey(personId), String(signedInAt));
+    } catch {
+      // A full storage: the next time it is drawn tries again.
+    }
+  }
+};
+// A mark from before this was kept doesn't say, and is taken for one of this
+// sign-in: better a notice too many than one too few.
+const lookedSinceSignIn = (
+  personId: string,
+  { signedInAt = 0 }: MyEmail
+): boolean => {
+  const last = lastLooked(personId);
+  return last === null
+    ? seenHere(personId) !== null
+    : Number(last) >= signedInAt;
+};
+
 // The address asked for in this browser, and until when a code typed here for it
 // may have counted: 0 while none was. The network can lose the answer to one
 // that did, and then only this tells the change was made here. Every tab of this
@@ -381,19 +408,24 @@ interface Read {
   seen: string | null;
 }
 
-// Whether what was read is a change made somewhere else, for a browser whose
-// mark by now is `seen`.
-function changedElsewhere(found: Read, seen: string | null): boolean {
-  const at = found.mine.confirmedAt ?? 0;
-  // A device that never looked was told nothing: what counts is whether the
-  // address changed after it signed in.
+// Whether what was read is not what this browser last saw, its mark by now being
+// `seen`.
+function differs(found: Read, seen: string | null): boolean {
   if (seen === null) {
-    return at > (found.mine.signedInAt ?? 0);
+    return true;
   }
   // Any other one counts, an older one too: a backup brings it back. But a read
   // that left before the mark changed may have the address from before it.
-  return found.seen === seen ? mark(found.mine) !== seen : at > Number(seen);
+  return found.seen === seen
+    ? mark(found.mine) !== seen
+    : (found.mine.confirmedAt ?? 0) > Number(seen);
 }
+
+// What a device that didn't look since it signed in is not told: it signed in
+// after the change.
+const knownBySigningIn = (personId: string, mine: MyEmail): boolean =>
+  !lookedSinceSignIn(personId, mine) &&
+  (mine.confirmedAt ?? 0) <= (mine.signedInAt ?? 0);
 
 // Over every page, until it is answered: my address changed somewhere else.
 export function MyEmailNotice(): ReactNode {
@@ -410,16 +442,17 @@ export function MyEmailNotice(): ReactNode {
   }
   const { mine } = found;
   const now = mark(mine);
-  const seen = seenHere(personId);
-  const elsewhere = changedElsewhere(found, seen);
-  const news = elsewhere && !madeHere(personId, mine);
-  if (!news && (elsewhere || seen === null)) {
+  const changed = differs(found, seenHere(personId));
+  const own = madeHere(personId, mine);
+  const news = changed && !own && !knownBySigningIn(personId, mine);
+  if (changed && !news) {
     remember(personId, now);
+    // Only once the mark is there, for a tab that draws between the two.
+    if (own) {
+      forgetAsked(personId);
+    }
   }
-  // Only once the mark is there, for a tab that draws between the two.
-  if (elsewhere && !news) {
-    forgetAsked(personId);
-  }
+  keepLooked(personId, mine);
   if (mine.email === undefined || !news || answered === now) {
     return null;
   }

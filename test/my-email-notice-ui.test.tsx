@@ -149,6 +149,16 @@ const news = async (): Promise<void> => {
     }
   }
 };
+// A page opened, or told the news, that finds this in this sign-in.
+const opens = async (mine: MyEmail, signedInAt: number): Promise<void> => {
+  answer = () => ({ result: { ...mine, signedInAt } });
+  await close("tab");
+  await tab();
+};
+const reads = async (mine: MyEmail, signedInAt: number): Promise<void> => {
+  answer = () => ({ result: { ...mine, signedInAt } });
+  await news();
+};
 const click = async (label: string): Promise<void> => {
   const button = [...document.querySelectorAll("button")].find(
     (b) => b.textContent === label
@@ -348,6 +358,106 @@ describe("a change made on another device", () => {
       expect(notice()).toContain(opensWith(elsewhere.email));
     }
   );
+});
+
+// Signing out leaves what the browser kept: `signedInAt` is all that says it is
+// another sign-in (docs/adr/0013: who signed in after the change is not told).
+describe("a browser that signed in again", () => {
+  it("is told nothing of a change made before it, and of any made after", async () => {
+    await opens(OLD, 5);
+    await opens(THEIRS, 35);
+    expect(notice()).toBe("");
+    await reads({ confirmedAt: 50, email: "ultimo@exemplo.com" }, 35);
+    expect(notice()).toContain(opensWith("ultimo@exemplo.com"));
+  });
+
+  it.each(["open", "closed"])(
+    "is told when it was signed in at the time, with the page %s",
+    async (page) => {
+      await opens(OLD, 5);
+      await opens(OLD, 15);
+      await (page === "open" ? reads : opens)(THEIRS, 15);
+      expect(notice()).toContain(opensWith(THEIRS.email));
+      // Until it is answered, also when it opens again.
+      await opens(THEIRS, 15);
+      expect(notice()).toContain(opensWith(THEIRS.email));
+      await click(L("ui.myEmail.itWasMe"));
+      await opens(THEIRS, 15);
+      expect(notice()).toBe("");
+    }
+  );
+
+  it.each([
+    ["the same address", OLD],
+    ["the new one", MINE],
+  ])(
+    "is told of a later change by a server whose clock went back, once it saw %s",
+    async (_name, first) => {
+      await opens(OLD, 5);
+      await opens(first, 35);
+      expect(notice()).toBe("");
+      await reads(THEIRS, 35);
+      expect(notice()).toContain(opensWith(THEIRS.email));
+    }
+  );
+
+  it.each(["knew the last address", "never saw one"])(
+    "is told of a change made before it first looks, when it %s",
+    async (browser) => {
+      await opens(OLD, 5);
+      if (browser === "never saw one") {
+        kept.clear();
+      }
+      await opens(THEIRS, 25);
+      expect(notice()).toContain(opensWith(THEIRS.email));
+      // Not answered, and changed again once the clock went back.
+      await reads(MINE, 25);
+      expect(notice()).toContain(opensWith(MINE.email));
+    }
+  );
+
+  it("is told of that too with a page of the last sign-in still open", async () => {
+    await opens(OLD, 35);
+    // A one-time link opens another without closing the page there was.
+    await opens(OLD, 5);
+    await opens(THEIRS, 35);
+    expect(notice()).toContain(opensWith(THEIRS.email));
+  });
+
+  it("is told nothing of the address it knew, if the clock went back before", async () => {
+    await opens(OLD, 5);
+    await opens(OLD, 8);
+    expect(notice()).toBe("");
+  });
+
+  it("is told when its mark doesn't say of which sign-in it is, until answered", async () => {
+    // Kept by the version before.
+    await opens(THEIRS, 35);
+    expect(notice()).toContain(opensWith(THEIRS.email));
+    await click(L("ui.myEmail.itWasMe"));
+    expect(notice()).toBe("");
+    await opens({ confirmedAt: 50, email: "ultimo@exemplo.com" }, 60);
+    expect(notice()).toBe("");
+  });
+
+  it("keeps what was changed here over a read that left before it", async () => {
+    await opens(OLD, 5);
+    await close("tab");
+    answer = () => null;
+    const again = { ...PENDING, signedInAt: 15 };
+    await here();
+    // The page has it to show, and the notice over it not yet.
+    const [late, form] = held;
+    held = [form!];
+    await answers("myEmail", { result: again });
+    await typeCode();
+    await answers("confirmMyEmail", done);
+    held = [late!];
+    await answers("myEmail", { result: again });
+    expect(notice()).toBe("");
+    await reads(MINE, 15);
+    expect(notice()).toBe("");
+  });
 });
 
 // Whoever took this device's key shares its codes with it.
