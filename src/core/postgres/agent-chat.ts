@@ -22,12 +22,12 @@ import type { PostgresConnectors } from './connectors'
 import { ToolApprovals } from './tool-approvals'
 
 export function agentChat(pool: Pool, options: Omit<PostgresChatOptions, 'agents'> & Omit<AgentRepliesOptions, 'services'> & { connectors?: PostgresConnectors; computers?: PostgresComputers; actionFailed?: (error: unknown) => void; wikiChanged?: () => void }): { chat: PostgresChat; agents: PostgresAgents; replies: AgentReplies; tools: ToolApprovals } {
-  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, connectors, computers, actionFailed, wikiChanged, ...chatOptions } = options
+  const { service, limits, tools: toolLimits, questions, changed, receiptFailed, fileFailed, readPage, connectors, computers, actionFailed, wikiChanged, ...chatOptions } = options
   const services = connectors ? { services: new ConnectorUse(pool, connectors) } : {}
   if (connectors && changed) {
     connectors.requestEnded = changed
   }
-  const replies = new AgentReplies(pool, { receiptFailed, fileFailed, ...services, ...(computers ? { computers } : {}), ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
+  const replies = new AgentReplies(pool, { receiptFailed, fileFailed, ...(readPage ? { readPage } : {}), ...services, ...(computers ? { computers } : {}), ...(service ? { service } : {}), ...(limits ? { limits } : {}), ...(toolLimits ? { tools: toolLimits } : {}), ...(questions ? { questions } : {}), ...(changed ? { changed } : {}) })
   const chat = new PostgresChat(pool, { ...chatOptions, agents: replies })
   replies.attach(chat)
   // A proposal decided: the channel's events through the chat's queue, and whoever asked hears their replies again.

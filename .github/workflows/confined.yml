@@ -24,6 +24,7 @@ on:
       - "src/shared/agent-knowledge-tools.ts"
       - "src/shared/agent-made-files.ts"
       - "src/shared/agent-service-tools.ts"
+      - "src/shared/agent-web-tools.ts"
       - "src/shared/ai-accounts.ts"
       - "src/shared/ai-providers.ts"
       - "src/shared/destinations.ts"
