@@ -325,13 +325,17 @@
   margin: 0 auto 8px;
   box-sizing: border-box;
 }
+/* As wide as its card at most (.approval, in styles.css: --hang in a conversation), for the close button to be in the
+   card's corner. */
 .tool-proposals__item {
   position: relative;
+  max-width: var(--hang, 560px);
 }
 .tool-proposals__close {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  /* The card starts 10px down. */
+  top: 14px;
+  right: 4px;
 }
 /* The lines of a wiki page that go and those that come in their place (components/ProposedPage.tsx). */
 .approval__passage {

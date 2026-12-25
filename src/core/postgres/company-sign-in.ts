@@ -50,6 +50,9 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
+// How long after the yes that linked the account the same one still opens: a
+// second click, not a second device.
+const SECOND_CLICK_MS = 10_000;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
 
@@ -82,6 +85,9 @@ interface Proof {
 
 // The same for someone new, who left for the provider at `at`.
 type Arrival = Newcomer & Proof & { at: number };
+
+// What their page brings back: which invite it showed, and until when it serves.
+type Shown = Arrival & { shown: string; until: number };
 
 // Why someone leaves for the provider, when it isn't only to sign in.
 export type Leaving =
@@ -129,10 +135,17 @@ export interface Welcomed {
 export type Joined =
   // Something about the name, which can be typed again.
   | { account?: string; error: string; info: InviteInfo; status: "again" }
+  // Another invite waits for them now. Nothing is written until they say yes to
+  // that one, with this proof and the same secret.
+  | { account?: string; info: InviteInfo; proof: string; status: "changed" }
   | { key: string; status: "in" }
   | { status: "gone" | "stale" | "uninvited" };
 
-type Entered = { key: string; status: "in" } | { status: "stranger" };
+// `stale`: the account was linked too long ago for the way they came.
+type Entered =
+  | { key: string; status: "in" }
+  | { status: "stale" }
+  | { status: "stranger" };
 
 export type Linked =
   | { account?: string; status: "linked" }
@@ -492,7 +505,7 @@ export class PostgresCompanySignIn {
         label: o.label,
         now,
       });
-      if (came.status === "in") {
+      if (came.status !== "stranger") {
         return came;
       }
       const arrival: Arrival = {
@@ -543,7 +556,8 @@ export class PostgresCompanySignIn {
   // Someone new said their name, on the browser that came back from the
   // provider: they come in by the invite, as by its link or a code by email, and
   // their account there is linked in the same transaction. Everything the page
-  // was shown for is looked at again: it may have been open for half an hour.
+  // was shown for is looked at again: it may have been open for half an hour. An
+  // invite it didn't show is never accepted: they see that one first.
   async join(
     p: {
       about?: string | undefined;
@@ -555,17 +569,21 @@ export class PostgresCompanySignIn {
     },
     now = Date.now()
   ): Promise<Joined> {
-    const arrival =
-      p.secret === undefined
-        ? undefined
-        : // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sealed by welcome() below, as an Arrival
-          (this.read(["join", p.secret], p.proof, now) as Arrival | undefined);
+    const { secret } = p;
+    if (secret === undefined) {
+      return { status: "stale" };
+    }
+    const place = ["invited", secret];
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- sealed by pageFor() below, as a Shown
+    const arrival = this.read(place, p.proof, now) as Shown | undefined;
     if (!arrival) {
       return { status: "stale" };
     }
-    const seen: { info: InviteInfo; refused?: NoInvite | "stale" } = {
-      info: {},
-    };
+    const seen: {
+      info: InviteInfo;
+      other?: string;
+      refused?: NoInvite | "stale";
+    } = { info: {} };
     const joined = await this.people.accept(
       async (c) => {
         const invite = stillThere(await connected(c), arrival)
@@ -576,6 +594,10 @@ export class PostgresCompanySignIn {
           return null;
         }
         seen.info = await this.people.infoOf(c, invite);
+        if (invite.hash !== arrival.shown) {
+          seen.other = invite.hash;
+          return null;
+        }
         return {
           came: async (personId) => {
             await keepCompanyAccount(c, personId, { ...arrival, now });
@@ -594,6 +616,14 @@ export class PostgresCompanySignIn {
     if ("key" in joined) {
       return { key: joined.key, status: "in" };
     }
+    if (seen.other !== undefined) {
+      return {
+        info: seen.info,
+        proof: this.pageFor(secret, { ...arrival, shown: seen.other }),
+        status: "changed",
+        ...named(arrival.account),
+      };
+    }
     if (seen.refused === undefined) {
       return {
         error: joined.error,
@@ -602,11 +632,15 @@ export class PostgresCompanySignIn {
         ...named(arrival.account),
       };
     }
-    // This same account may have come in already, in another tab or on a second
-    // click.
-    const { at } = arrival;
-    const came = await this.enter(arrival, { at, label: p.label, now });
-    return came.status === "in" ? came : { status: seen.refused };
+    // This same account may have come in just now, in another tab or on a second
+    // click. Later than that, the way in is the provider's page, as on any day.
+    const came = await this.enter(arrival, {
+      at: arrival.at,
+      label: p.label,
+      linkedAfter: now - SECOND_CLICK_MS,
+      now,
+    });
+    return came.status === "stranger" ? { status: seen.refused } : came;
   }
 
   // Nobody the account opens for: whether an invite does, for the person to say
@@ -627,7 +661,11 @@ export class PostgresCompanySignIn {
       const secret = randomBytes(32).toString("base64url");
       return {
         info: await this.people.infoOf(c, invite),
-        proof: this.keep(["join", secret], arrival, now + JOIN_MS),
+        proof: this.pageFor(secret, {
+          ...arrival,
+          shown: invite.hash,
+          until: now + JOIN_MS,
+        }),
         secret,
         status: "join",
         ...named(arrival.account),
@@ -636,18 +674,25 @@ export class PostgresCompanySignIn {
     });
   }
 
+  // What the page that asks for the name holds, good only with its cookie. A new
+  // name for the place: a page from before it said its invite starts again.
+  private pageFor(secret: string, what: Shown): string {
+    return this.keep(["invited", secret], what, what.until);
+  }
+
   // A key for whoever linked this account, if they may come in now. The person
   // is held until it is written, as with a code by email: a suspension under
   // way ends first and wins, and one that comes after takes the key with the
   // others. An account reactivated since they left takes only a newer visit.
+  // `linkedAfter`: for whoever didn't come straight from the provider.
   private async enter(
     proof: Proof,
-    o: { at: number; label: string; now: number }
+    o: { at: number; label: string; linkedAfter?: number; now: number }
   ): Promise<Entered> {
     return await transaction<Entered>(this.pool, async (c) => {
       await shareAdministration(c);
-      const { rows } = await c.query<{ id: string }>(
-        `SELECT p.id FROM company_accounts a
+      const { rows } = await c.query<{ id: string; linked_at: string }>(
+        `SELECT p.id, a.linked_at FROM company_accounts a
           JOIN company_sign_in s ON s.issuer = a.issuer
           JOIN people p ON p.id = a.person_id
          WHERE a.issuer = $1 AND a.subject = $2 AND s.client_id = $3
@@ -657,6 +702,9 @@ export class PostgresCompanySignIn {
       const [person] = rows;
       if (!person) {
         return { status: "stranger" };
+      }
+      if (Number(person.linked_at) <= (o.linkedAfter ?? 0)) {
+        return { status: "stale" };
       }
       const key = newKey();
       await keepKey(c, key, {

@@ -258,6 +258,37 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(d.seen.map((s) => s.step)).toStrictEqual([undefined]);
     }, 60_000);
 
+    it("takes the step back when the answer starts over, until it looks something up again", async () => {
+      const d = await setup("step-over");
+      const wiki = new PostgresWiki(pool);
+      const page = "Moving rooms";
+      const write = async (body: string): Promise<void> => {
+        await wiki.save(owner, { body, kind: "Project", title: page });
+      };
+      await write("The opal room");
+      d.round(reads("wiki_read", { page }));
+      d.rounds.push(async () => {
+        const [view] = await d.views();
+        expect(view?.step).toStrictEqual({ kind: "wiki" });
+        await write("The topaz room");
+        return says("In the opal room");
+      });
+      d.round(reads("wiki_read", { page }));
+      d.round(says("In the topaz room"));
+      await d.send();
+      await d.settle();
+      await expect(d.views()).resolves.toMatchObject([{ status: "done" }]);
+      const [first, over, again] = d.seen;
+      expect([first?.step, over?.step, again?.step]).toStrictEqual([
+        undefined,
+        undefined,
+        { kind: "wiki" },
+      ]);
+      // The page was told of each: looking it up, starting over and looking it up again.
+      expect((over?.told ?? 0) - (first?.told ?? 0)).toBe(2);
+      expect((again?.told ?? 0) - (over?.told ?? 0)).toBe(1);
+    }, 60_000);
+
     it("forgets the step with the server that had it", async () => {
       const d = await setup("step-restarted");
       d.round(reads("wiki_index"));

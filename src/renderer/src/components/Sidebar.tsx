@@ -257,8 +257,18 @@ export function Sidebar(): ReactNode {
   const pairs = conversations.filter((c) => c.pair)
   // Everyone else here, each with our conversation when there is one; who just came in with my invite.
   const otherIn = (c: Conversation): string => c.people?.find((p) => p.id !== you)?.id ?? ''
-  const pairWith = (personId: string): Conversation | undefined => pairs.find((c) => otherIn(c) === personId)
+  // Looked up once per draw. The list is drawn again at every unread count, and searching the pairs for each
+  // person, then the people for each pair, grew with both of them at once.
+  const pairOf = new Map<string, Conversation>()
+  for (const c of pairs) {
+    const other = otherIn(c)
+    if (!pairOf.has(other)) {
+      pairOf.set(other, c)
+    }
+  }
+  const pairWith = (personId: string): Conversation | undefined => pairOf.get(personId)
   const others = people.filter((p) => p.id !== you)
+  const here = new Set(others.map((p) => p.id))
   const joined = useStore((s) => (s.inbox.joined ?? []).map((j) => j.personId).join(' ')).split(' ')
   // Whoever may invite here (an admin, on a server): the invites waiting, and a row to make one.
   const inviting = useStore(canInvite)
@@ -623,7 +633,7 @@ export function Sidebar(): ReactNode {
             ))}
             {/* Conversations with someone no longer here, to read. */}
             {pairs
-              .filter((c) => !others.some((p) => pairWith(p.id) === c))
+              .filter((c) => !(here.has(otherIn(c)) && pairWith(otherIn(c)) === c))
               .map((c) => (
                 <div key={c.id} className="channel-row">
                   <ChannelItem id={c.id} name={personName({ you, people, me: { name: me?.name ?? '', initials: '' } }, otherIn(c))} unread={c.unread} person />

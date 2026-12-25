@@ -31,6 +31,7 @@ import type {
 import { deviceIdOf } from "../src/core/postgres/devices";
 import { PostgresPeople } from "../src/core/postgres/people";
 import { sealer } from "../src/core/postgres/sealing";
+import type { Sealer } from "../src/core/postgres/sealing";
 import { PostgresTeams } from "../src/core/postgres/teams";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import { FakeOidc } from "./helpers/fake-oidc";
@@ -49,6 +50,8 @@ const PROOF = process.env.POSTGRES_PROOF === "1";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const LATE = 60_000;
+// How long the same yes still opens after it brought someone in.
+const AGAIN = 10_000;
 const LABEL = "Chrome · macOS";
 const STRANGER = { status: "stranger" };
 const UNINVITED = { status: "uninvited" };
@@ -60,6 +63,7 @@ let people: PostgresPeople;
 let admin: PostgresAdministration;
 let provider: FakeOidc;
 let company: PostgresCompanySignIn;
+let seals: Sealer;
 let count = 0;
 
 const connect = async (clientId = provider.clientId): Promise<void> => {
@@ -86,7 +90,12 @@ const someone = (over: Partial<FakeAccount> = {}) => {
 
 const inviteFor = async (
   email?: string,
-  more: { name?: string; now?: number; teams?: string[] } = {}
+  more: {
+    name?: string;
+    now?: number;
+    role?: "admin" | "member";
+    teams?: string[];
+  } = {}
 ) => {
   const { now, ...rest } = more;
   return await admin.createInvite(
@@ -188,6 +197,9 @@ const isOpen = async (id: string): Promise<boolean> => {
   return found.length === 1;
 };
 
+const roleOf = async (personId: string): Promise<unknown[]> =>
+  await rowsOf("SELECT role FROM people WHERE id = $1", personId);
+
 const emailOf = async (personId: string): Promise<unknown[]> =>
   await rowsOf(
     "SELECT email FROM person_emails WHERE person_id = $1",
@@ -210,6 +222,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     people = new PostgresPeople(pool);
     admin = new PostgresAdministration(pool);
     provider = await FakeOidc.start();
+    seals = sealer(randomBytes(32), alpha.identity.id, "company sign-in v1");
     const internal = [provider.issuer];
     company = new PostgresCompanySignIn(pool, {
       callback: "https://popos.example.com/sign-in/company/callback",
@@ -218,7 +231,7 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
         fetch: remoteFetch({ internal, maxBytes: 100_000 }),
         internal,
       }),
-      sealer: sealer(randomBytes(32), alpha.identity.id, "company sign-in v1"),
+      sealer: seals,
     });
   }, 300_000);
 
@@ -574,7 +587,186 @@ describe.skipIf(!PROOF)("an invite and the company's account", () => {
     );
   });
 
+  describe("the invite its page showed", () => {
+    it(
+      "is the only one accepted: another one is shown first",
+      async () => {
+        const account = someone();
+        const old = await inviteFor(account.email, {
+          name: "Bia do Pomar",
+          now: Date.now() - MINUTE,
+        });
+        const page = await welcomed();
+        expect(page.info).toMatchObject({ name: "Bia do Pomar" });
+        const newer = await inviteFor(account.email, {
+          name: "Bia Prado",
+          role: "admin",
+        });
+        const before = await written();
+        // However many times they say yes, and before anything about the name.
+        const said = await Promise.all([
+          join(page, account.name),
+          join(page, account.name),
+          join(page, ""),
+        ]);
+        for (const answer of said) {
+          expect(answer).toMatchObject({
+            account: account.email,
+            info: { name: "Bia Prado", role: "admin" },
+            status: "changed",
+          });
+        }
+        await expect(written()).resolves.toStrictEqual(before);
+        await expect(
+          Promise.all([isOpen(old.id), isOpen(newer.id)])
+        ).resolves.toStrictEqual([true, true]);
+
+        const [shown] = said;
+        if (shown.status !== "changed") {
+          throw new Error(shown.status);
+        }
+        const { proof } = shown;
+        // Good only with this browser's half, as the first one.
+        await expect(
+          join({ proof, secret: "another" }, account.name)
+        ).resolves.toStrictEqual({ status: "stale" });
+        const person = await personOf(
+          await join({ proof, secret: page.secret }, account.name)
+        );
+        await expect(roleOf(person)).resolves.toStrictEqual([
+          { role: "admin" },
+        ]);
+      },
+      LATE
+    );
+
+    it(
+      "gives way to an older one when it is taken back, and to none",
+      async () => {
+        const account = someone();
+        const old = await inviteFor(account.email, {
+          name: "Caio Reis",
+          now: Date.now() - MINUTE,
+        });
+        const newer = await inviteFor(account.email, { role: "admin" });
+        const page = await welcomed();
+        await admin.revokeInvite(FIXTURE.owner, newer.id);
+        const before = await written();
+        const answer = await join(page, account.name);
+        expect(answer).toMatchObject({
+          info: { name: "Caio Reis", role: "member" },
+          status: "changed",
+        });
+        await admin.revokeInvite(FIXTURE.owner, old.id);
+        await expect(join(page, account.name)).resolves.toStrictEqual(
+          UNINVITED
+        );
+        await expect(written()).resolves.toStrictEqual(before);
+      },
+      LATE
+    );
+
+    it(
+      "is the link's, whatever else was made for that email since",
+      async () => {
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code);
+        await inviteFor(account.email, { role: "admin" });
+        const person = await personOf(await join(page, account.name));
+        await expect(roleOf(person)).resolves.toStrictEqual([
+          { role: "member" },
+        ]);
+      },
+      LATE
+    );
+
+    it(
+      "gives no more time than the first page had",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        await inviteFor(account.email, { now: start - MINUTE });
+        const page = await welcomed(undefined, start);
+        await inviteFor(account.email, { now: start });
+        const at = start + 29 * MINUTE;
+        const answer = await join(page, account.name, at);
+        if (answer.status !== "changed") {
+          throw new Error(answer.status);
+        }
+        const { proof } = answer;
+        const { secret } = page;
+        await expect(
+          join({ proof, secret }, account.name, start + 30 * MINUTE)
+        ).resolves.toStrictEqual({ status: "stale" });
+        await expect(
+          join({ proof, secret }, account.name, at)
+        ).resolves.toMatchObject({ status: "in" });
+      },
+      LATE
+    );
+
+    it(
+      "has to be on the page: one from an earlier version starts again",
+      async () => {
+        const account = someone();
+        await inviteFor(account.email);
+        const before = await written();
+        const secret = "half-of-the-proof";
+        const what = {
+          at: Date.now(),
+          clientId: provider.clientId,
+          email: account.email,
+          issuer: provider.issuer,
+          subject: account.sub,
+        };
+        const proof = seals.seal(
+          ["join", secret],
+          JSON.stringify({ until: Date.now() + MINUTE, what })
+        );
+        await expect(
+          join({ proof, secret }, account.name)
+        ).resolves.toStrictEqual({ status: "stale" });
+        await expect(written()).resolves.toStrictEqual(before);
+      },
+      LATE
+    );
+  });
+
   describe("the page that asks for the name", () => {
+    it(
+      "opens again for a second click, and for nothing later",
+      async () => {
+        const start = Date.now();
+        const account = someone();
+        const { code } = await inviteFor(account.email);
+        const page = await welcomed(code, start);
+        // Open in another tab since then, with its own half of the proof.
+        const other = await welcomed(code, start);
+        const at = start + MINUTE;
+        const person = await personOf(await join(page, account.name, at));
+        for (const again of [page, other]) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          const second = await join(again, account.name, at + AGAIN - 1);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+          await expect(personOf(second)).resolves.toBe(person);
+        }
+        const before = await written();
+        for (const later of [at + AGAIN, start + 29 * MINUTE]) {
+          for (const again of [page, other]) {
+            // oxlint-disable-next-line eslint/no-await-in-loop -- one after the other
+            await expect(
+              join(again, account.name, later)
+            ).resolves.toStrictEqual({ status: "stale" });
+          }
+        }
+        await expect(written()).resolves.toStrictEqual(before);
+        // Their account still opens it, from the start.
+        await expect(personOf(await come(code))).resolves.toBe(person);
+      },
+      LATE
+    );
+
     it(
       "serves only the browser that came back, for half an hour",
       async () => {

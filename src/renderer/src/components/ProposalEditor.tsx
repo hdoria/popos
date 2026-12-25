@@ -3,6 +3,7 @@
 // back to the card, which then reads exactly as it would run.
 import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, SubmitEvent } from "react";
+import { createPortal } from "react-dom";
 
 import { L } from "../../../shared/lang";
 import { textsOf, withWords } from "../../../shared/proposal-edits";
@@ -11,6 +12,7 @@ import type {
   ProposalText,
   ProposalTexts,
 } from "../../../shared/proposal-edits";
+import { Modal } from "./Modal";
 
 // The proposal as it would run with the person's words, and those words.
 export interface OwnWords {
@@ -24,6 +26,8 @@ export interface ProposalEditorProps {
   onType: (typed: ProposalTexts) => void;
   // Nothing: the text is the agent's own again.
   onUse: (words: OwnWords | undefined) => void;
+  // What the fields read when they were opened.
+  started: ProposalTexts;
   // Every text of the proposal, as it reads in the fields.
   typed: ProposalTexts;
 }
@@ -65,11 +69,45 @@ const reasonFor = (field: ProposalText | undefined): string =>
     ? L("ui.toolApprovals.cantUseName")
     : L("ui.toolApprovals.cantUseText");
 
+// Before what they wrote goes: Enter and Escape keep it.
+const AskToDiscard = ({
+  onDiscard,
+  onStay,
+}: {
+  onDiscard: () => void;
+  onStay: () => void;
+}): ReactNode =>
+  createPortal(
+    <Modal onClose={onStay} title={L("ui.toolApprovals.discardTitle")}>
+      <p className="small modal__lead">{L("ui.toolApprovals.discardBody")}</p>
+      <footer className="modal__foot">
+        <span className="grow" />
+        <button
+          autoFocus
+          className="btn btn--ghost btn--sm"
+          onClick={onStay}
+          type="button"
+        >
+          {L("ui.dialogs.cancel")}
+        </button>
+        <button
+          className="btn btn--sm btn--danger"
+          onClick={onDiscard}
+          type="button"
+        >
+          {L("ui.toolApprovals.discard")}
+        </button>
+      </footer>
+    </Modal>,
+    document.body
+  );
+
 export function ProposalEditor({
   editable,
   onCancel,
   onType,
   onUse,
+  started,
   typed,
 }: ProposalEditorProps): ReactNode {
   const id = useId();
@@ -77,15 +115,21 @@ export function ProposalEditor({
   const fields = textsOf(editable);
   // The field that can't be used: -1 when it is all of them together.
   const [wrong, setWrong] = useState<number>();
+  const [leaving, setLeaving] = useState(false);
 
   const write = (at: string, text: string): void => {
     setWrong(undefined);
     onType({ ...typed, [at]: text });
   };
+  // Escape is pressed for many things: what they wrote goes only if they say so.
   const press = (e: KeyboardEvent): void => {
     if (e.key === "Escape" && !e.nativeEvent.isComposing) {
       e.stopPropagation();
-      onCancel();
+      if (fields.some(({ at }) => typed[at] !== started[at])) {
+        setLeaving(true);
+      } else {
+        onCancel();
+      }
     }
   };
   const submit = (e: SubmitEvent): void => {
@@ -162,6 +206,14 @@ export function ProposalEditor({
           {L("ui.dialogs.cancel")}
         </button>
       </div>
+      {leaving && (
+        <AskToDiscard
+          onDiscard={onCancel}
+          onStay={() => {
+            setLeaving(false);
+          }}
+        />
+      )}
     </form>
   );
 }
