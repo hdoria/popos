@@ -12,6 +12,8 @@ Por isso **o modelo nunca escreve o endereço que sai**. Ele diz qual quer abrir
 
 A comparação ignora o que não muda o pedido: maiúsculas no domínio, o que vem depois de `#` e a pontuação que a frase põe no fim. Um endereço escrito com `www.` e sem `https://` também vale.
 
+**Cada endereço abre uma vez por resposta**, tenha a página vindo ou não, e abrir uma das formas dele fecha as outras (com e sem o ponto do fim da frase). Sem isso, uma página poderia pedir ao agente que repetisse o pedido tantas vezes, ou de tal forma, e quem cuida do site contaria.
+
 ## De qual mensagem
 
 Só da **mensagem que chamou o agente**, escrita por quem fez o pedido.
@@ -26,13 +28,13 @@ Só da **mensagem que chamou o agente**, escrita por quem fez o pedido.
 | Rotina | Não | Ninguém está ali para ver o que foi aberto, e o texto pode ter vindo de uma proposta |
 | Nova tentativa e continuação | Não | Seguem a regra das outras consultas: não abrem nada de novo |
 
-Se a mensagem tem vários endereços, o agente escolhe quais abrir. São todos da pessoa, e é ela quem decide pôr todos na mesma mensagem. Um texto colado com endereços dentro conta como escrito por ela.
+Se a mensagem tem vários endereços, o agente escolhe quais abrir. São todos da pessoa, e é ela quem decide pôr todos na mesma mensagem. Quais ele abre, e em que ordem, é o pouco que ainda chega a um site. Um texto colado com endereços dentro conta como escrito por ela.
 
 A mensagem é lida como está na hora de abrir. Se a pessoa tirou o endereço ou apagou a mensagem, nada é aberto.
 
 ## A rede
 
-Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 20 MiB e 20 segundos, num processo separado que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
+Vale tudo o que já protege os links da wiki, também em cada redirecionamento: só HTTP e HTTPS na porta padrão, sem usuário nem senha, rede interna recusada pelo endereço para onde a conexão vai, até 20 MiB e 20 segundos, numa thread à parte que não herda os segredos do servidor. Os [destinos permitidos](../postgres-destinations.md) são conferidos antes de sair e em cada redirecionamento. O pedido é um GET sem cookie, chave ou login.
 
 Para onde um redirecionamento levou é a palavra do site. O modelo só ouve que foi barrado. O domínio fica no histórico, para o administrador.
 
@@ -55,9 +57,9 @@ Um pedido recusado, ou uma página que não abriu, não conta como fonte: nenhum
 
 ## O que a pessoa vê
 
-Embaixo da resposta aparecem as **páginas consultadas**, postas pelo servidor e nunca pelo agente. Entram só as que foram lidas. As recusadas e as que falharam ficam fora. Os endereços vão com a mensagem para quem a lê, e somem quando a mensagem que os trazia é apagada.
+Embaixo da resposta aparecem as **páginas consultadas**, postas pelo servidor e nunca pelo agente. Entram só as que foram lidas. As recusadas e as que falharam ficam fora. Os endereços vão com a mensagem para quem a lê, e somem quando a mensagem que os trazia é apagada. Editada, fica só o que ainda está no texto.
 
-O histórico da equipe guarda quem pediu, o agente e o domínio. O recibo da resposta guarda só o nome da ferramenta. Nenhum guarda o endereço inteiro nem o texto.
+O histórico da equipe guarda quem pediu, o agente e o domínio, antes de o pedido sair. Por isso diz que o agente foi ler, e não que leu. O recibo da resposta guarda só o nome da ferramenta. Nenhum guarda o endereço inteiro nem o texto.
 
 ## O que o texto da resposta carrega sozinho
 

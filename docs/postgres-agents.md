@@ -542,10 +542,11 @@ With its web on, an agent opens a public page or PDF and answers with its text. 
 
 - **Off by default.** Only the owner and administrators turn it on, on the agent's page (`updateAgent` with `web`). A new, imported or restored agent has it off.
 - **Only an address the person wrote** in the message that called the agent. `web_read` takes an address, and the server opens it only if it is there, in the message as it is now. One the model made or changed, one from another message, from somebody else, from an agent or from a page is refused with `address_not_written`. So is one in a to-do sent from the board or in an answer given on a question's card.
+- **Each address once in an answer**, whatever came back. Asked for again, or with another of its endings (with or without the period after it), it is refused with `already_opened`.
 - **The same guard as the [wiki's links](postgres-wiki-sources.md#links-públicos)**, at each redirect, with the [allowed destinations](postgres-destinations.md). Two pages at a time for all the agents, in a reader of their own. The rest wait in order.
 - **A source of its own.** Once a page was read, the answer opens only other pages of that message, runs no code, carries no personal notes and proposes nothing. Once it read anything else or ran code, it opens no page.
 - **Up to 12,000 characters** of each page go to the model, marked as untrusted. Each page counts as a lookup.
-- **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted.
+- **The addresses it read** go with the message (`messages.web_pages`, `Message.webPages`), put there by the server. One that was refused or did not open isn't among them. They go when the message that had them is deleted, and one an edit takes out of it goes too.
 - **Not in a routine**, in another attempt, or in an answer nobody asked for.
 
 Access, the switch and the pause are checked before each page, before each call to the model and before the answer is published. With the web turned off meanwhile, an answer that read a page ends as `revoked`. The [team history](postgres-team-history.md) gets `web.read` with who asked, the agent and the domain, and the receipt only the tool's name.

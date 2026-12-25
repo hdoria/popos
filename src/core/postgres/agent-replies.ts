@@ -157,7 +157,7 @@ import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
 import { endUnfinished } from './unfinished-choice'
 import { placedInWiki } from './wiki-proposals'
-import { offersWeb, webRule, WebUse } from './web-use'
+import { offersWeb, stillWritten, webRule, WebUse } from './web-use'
 import type { ReadPage } from './web-use'
 
 // The round after an answer reached one of its limits (AgentReplies.closing).
@@ -253,8 +253,9 @@ interface Reading {
   computer?: ComputerUse | null
   // The call under way may write a script.
   scripting?: boolean
-  // The addresses of the web pages whose words are in the exchanges, each once.
+  // The addresses of the web pages whose words are in the exchanges, each once, and all it asked for (web-use.ts).
   pages: string[]
+  visited: Set<string>
   startedAt?: number
   // Its limits, and how long it waited for its turn in a subscription, which is not in its own time.
   time: CallTime
@@ -1098,6 +1099,7 @@ export class AgentReplies implements ChatAgents {
     state.looked = []
     state.uses = []
     state.pages = []
+    state.visited = new Set()
     state.file = undefined
     // Nor what it left on its computer.
     state.computer?.reset()
@@ -1250,7 +1252,8 @@ export class AgentReplies implements ChatAgents {
       const page = await this.web?.open(l.ask, {
         permit: async (c) => await this.permitted(c, row, call),
         requestId: row.request_id,
-        signal: AbortSignal.any([call.signal, AbortSignal.timeout(Math.max(1, this.left(state, true)))])
+        signal: AbortSignal.any([call.signal, AbortSignal.timeout(Math.max(1, this.left(state, true)))]),
+        visited: state.visited
       })
       if (!page) {
         return undefined
@@ -1306,7 +1309,7 @@ export class AgentReplies implements ChatAgents {
   }
 
   private freshRead(call: AbortController): Reading {
-    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], pages: [], time: new CallTime(waitLimit(this.limits), () => call.abort()) }
+    return { contextAt: Date.now(), results: [], exchanges: [], looked: [], rounds: 0, made: 0, last: false, tokens: 0, uses: [], pages: [], visited: new Set(), time: new CallTime(waitLimit(this.limits), () => call.abort()) }
   }
 
   // What the AI reads to choose who answers, and who it chooses among, while the reply is still theirs to have. Until
@@ -1698,6 +1701,9 @@ export class AgentReplies implements ChatAgents {
           state.edited = sources === 'edited'
         }
         if (sources !== 'same' || question && a.conversation.kind !== 'dm') return false
+        if (status === 'done' && state) {
+          gate.webPages = await stillWritten(c, a, row.request_id, state.pages)
+        }
         if (proposal?.tool === 'service_propose') {
           const may = await mayAct(c, a, proposal.args)
           // Left out of the allowed destinations meanwhile: approving it says so, and sends nothing.
@@ -1711,7 +1717,7 @@ export class AgentReplies implements ChatAgents {
         if (question) await insertQuestion(c, { ...reply, requestId: row.request_id }, question, message.id, now, this.questionLimits)
       }
     }
-    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }), ...(status === 'done' && state && state.pages.length > 0 ? { webPages: state.pages } : {}) }, gate, now)
+    const written = await this.chat!.agentMessage({ conversationId: row.conversation_id, agentId: row.agent_id, text, ...(carries.file ? { attachments: [carries.file] } : {}), ...(row.thread_id ? { threadId: row.thread_id } : {}), ...(row.picked === null || row.picked === 'choosing' ? {} : { picked: row.picked }), ...(row.picked_why === null ? {} : { pickedWhy: row.picked_why }) }, gate, now)
     if (!written && state?.edited === true) {
       return
     }

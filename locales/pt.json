@@ -8813,7 +8813,7 @@
   "ui.teamHistory.serviceAction": "{outcome, select, refused {recusou o pedido de {agent} para executar {tool} em {name}} done {aprovou {agent} a executar {tool} em {name}} failed {aprovou {agent} a executar {tool} em {name}, e falhou} unknown {aprovou {agent} a executar {tool} em {name}, com resultado desconhecido} other {aprovou {agent} a executar {tool} em {name}, e não foi executado}}",
   "ui.teamHistory.destinations": "{mode, select, listed {deixou os agentes chegarem só aos destinos permitidos} other {deixou os agentes chegarem a qualquer endereço}}{hasAdded, select, true {. Incluiu: {added}} other {}}{hasRemoved, select, true {. Tirou: {removed}} other {}}",
   "ui.teamHistory.destinationRefused": "{by, select, agent {pediu a {agent}, e o servidor impediu a saída para {destination}} other {tentou chegar a {destination}, e o servidor impediu}}{hasService, select, true { (serviço: {service})} other {}}",
-  "ui.teamHistory.webRead": "pediu a {agent}, que acessou uma página de {destination}",
+  "ui.teamHistory.webRead": "pediu a {agent}, que foi ler uma página de {destination}",
   "ui.teamHistory.connectedComputer": "conectou o computador {name}",
   "ui.teamHistory.removedComputer": "removeu o computador {name}",
   "ui.teamHistory.computerAccess": "{level, select, on {deixou {agent} usar o computador} other {tirou de {agent} o uso do computador}}",

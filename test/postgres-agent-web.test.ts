@@ -22,7 +22,9 @@ import type {
 } from "../src/core/ai/service";
 import { PostgresAdministration } from "../src/core/postgres/administration";
 import { agentChat } from "../src/core/postgres/agent-chat";
+import { PostgresChannels } from "../src/core/postgres/channels";
 import { threadMessages } from "../src/core/postgres/history";
+import { PersonalMemories } from "../src/core/postgres/memories";
 import { PostgresMessageEdits } from "../src/core/postgres/message-edits";
 import { openingFor } from "../src/core/postgres/opening";
 import { PostgresPeople } from "../src/core/postgres/people";
@@ -551,9 +553,80 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       const now = await d.last();
       expect(now.said?.pages).toBeNull();
-      await expect(
-        threadMessages(pool, { id: d.actor }, { rootId: said?.id ?? "" })
-      ).resolves.toBeDefined();
+      const [first] = await threadMessages(
+        pool,
+        { id: d.actor },
+        { rootId: said?.id ?? "" }
+      );
+      expect(first).toMatchObject({ id: said?.id });
+      expect(first).not.toHaveProperty("webPages");
+    }, 60_000);
+
+    it("shows no address whoever wrote it took out, before the answer or after", async () => {
+      const other = "https://example.com/other";
+      const both = `Read ${PLANS} and ${other}`;
+      const d = await setup([]);
+      const edits = new PostgresMessageEdits(pool, d.chat, vi.fn<() => void>());
+      const edit = async (messageId = "", text = ""): Promise<void> => {
+        await edits.edit(d.actor, { messageId, text }, Date.now());
+      };
+      d.next([open(PLANS), open(other), says("Ten a month.")]);
+      const { reply, said } = await d.ask(both);
+      expect(said?.pages).toStrictEqual([PLANS, other]);
+      await edit(reply?.request, `Read ${other}`);
+      const kept = await d.last();
+      expect(kept.said?.pages).toStrictEqual([other]);
+      await edit(reply?.request, "Read them");
+      const none = await d.last();
+      expect(none.said?.pages).toBeNull();
+
+      // While the answer is being written.
+      d.next([
+        open(PLANS),
+        during(async () => {
+          const { reply: running } = await d.last();
+          await edit(running?.request, "Read the plans");
+        }, says("Ten a month.")),
+      ]);
+      const { said: late } = await d.ask(`Now ${PLANS}`);
+      expect(late?.id).not.toBe(said?.id);
+      expect(late?.pages).toBeNull();
+    }, 90_000);
+
+    it("carries nothing it knows of the person past a page", async () => {
+      const NOTE = "Earns 9300 a month";
+      const d = await setup([open(PLANS), says("Ten a month.")]);
+      await new PersonalMemories(pool, () => {}).save(
+        d.actor,
+        { op: "add", scope: "me", text: NOTE },
+        Date.now()
+      );
+      await d.ask(`Read ${PLANS}`);
+      expect(JSON.stringify(d.sent[0])).toContain(NOTE);
+      expect(d.opened).toStrictEqual([PLANS]);
+      expect(JSON.stringify(d.sent[1])).not.toContain(NOTE);
+    }, 60_000);
+
+    it("opens nothing for what nobody said to it, as a channel's lead", async () => {
+      const d = await setup([open(PLANS), says("Nothing.")]);
+      const channels = new PostgresChannels(pool, d.chat);
+      const channel = await channels.createChannel(
+        { id: owner },
+        {
+          agentIds: [d.agent.id],
+          name: `web-${(made += 1)}`,
+          people: [d.actor],
+        }
+      );
+      await channels.setChannelAnswers(
+        { id: owner },
+        { agentId: d.agent.id, answers: "lead", id: channel }
+      );
+      await d.write(`Look at ${PLANS}`, channel);
+      await d.settle();
+      expect(d.sent.length).toBeGreaterThan(0);
+      expect(tools(d.sent[0])).not.toContain("web_read");
+      expect(d.opened).toStrictEqual([]);
     }, 60_000);
 
     it("lets only an agent's message have them", async () => {

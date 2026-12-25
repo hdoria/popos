@@ -8813,7 +8813,7 @@
   "ui.teamHistory.serviceAction": "{outcome, select, refused {refused {agent}''s request to run {tool} in {name}} done {approved {agent} running {tool} in {name}} failed {approved {agent} running {tool} in {name}, and it failed} unknown {approved {agent} running {tool} in {name}, with an unknown result} other {approved {agent} running {tool} in {name}, and it did not run}}",
   "ui.teamHistory.destinations": "{mode, select, listed {let agents reach only the allowed destinations} other {let agents reach any address}}{hasAdded, select, true {. Added: {added}} other {}}{hasRemoved, select, true {. Removed: {removed}} other {}}",
   "ui.teamHistory.destinationRefused": "{by, select, agent {asked {agent}, and the server stopped it from reaching {destination}} other {tried to reach {destination}, and the server stopped it}}{hasService, select, true { (service: {service})} other {}}",
-  "ui.teamHistory.webRead": "asked {agent}, which visited a page on {destination}",
+  "ui.teamHistory.webRead": "asked {agent}, which went to read a page on {destination}",
   "ui.teamHistory.connectedComputer": "connected the computer {name}",
   "ui.teamHistory.removedComputer": "removed the computer {name}",
   "ui.teamHistory.computerAccess": "{level, select, on {let {agent} use the computer} other {stopped {agent} from using the computer}}",

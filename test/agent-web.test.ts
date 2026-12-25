@@ -57,7 +57,7 @@ describe("the addresses in a message", () => {
     ["HTTPS://EXAMPLE.com/A", []],
     ["https://pt.example.org/Um_(dois)", []],
   ])("has the one %s was written with", (text, longer) => {
-    const found = addressesIn(text);
+    const found = addressesIn(text).flat();
     // As written, and without what the sentence puts after it.
     for (const address of longer) {
       expect(found).toContain(new URL(address).href);
@@ -81,17 +81,52 @@ describe("the addresses in a message", () => {
       "http://127.0.0.1/a",
       "https://ana:secret@example.com/a",
       "http://192.168.0.10/a",
+      // Longer than any name.
+      `https://${"é".repeat(300)}/a`,
     ]) {
       expect(addressesIn(text)).toStrictEqual([]);
     }
   });
 
-  it("takes a long run of signs without going slow", () => {
+  it("has the whole of one with brackets, and what Markdown puts one in", () => {
+    const filter = "https://example.com/list?filter[city]=natal&p=2";
+    expect(addressesIn(`Read ${filter} now`)).toStrictEqual([
+      [new URL(filter).href, "https://example.com/list?filter"],
+    ]);
+    const [first, second] = addressesIn(
+      "[https://example.com/a](https://example.com/b)"
+    );
+    expect(first).toContain("https://example.com/a");
+    expect(second).toContain("https://example.com/b");
+  });
+
+  // Everyone waits while the server reads them.
+  it.each([
+    ["signs", `https://example.com/${"!".repeat(3900)}`],
+    [
+      "a name no site has",
+      `https://${String.fromCodePoint(
+        ...Array.from({ length: 2000 }, (_, i) => 0x4e_00 + i)
+      )}${"!".repeat(1990)}`,
+    ],
+    ["letters it has to spell out", `https://${"é".repeat(2000)}`],
+    [
+      "a long path of them",
+      `https://example.com/${"é".repeat(1900)}${"!".repeat(1900)}`,
+    ],
+    ["many addresses", "https://é.example/é.!) ".repeat(170)],
+    ["many in one", "https://é.example/[".repeat(210)],
+  ])("reads a message full of %s without going slow", (_, text) => {
+    expect(text.length).toBeLessThanOrEqual(4000);
     const started = performance.now();
-    expect(
-      addressesIn(`https://example.com/${"!".repeat(3900)}`).length
-    ).toBeGreaterThan(0);
-    expect(performance.now() - started).toBeLessThan(2000);
+    addressesIn(text);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("has one without all that follows it, however much that is", () => {
+    const [found] = addressesIn(`Look: https://example.com/a${"!".repeat(50)}`);
+    expect(found).toContain("https://example.com/a");
+    expect(found?.length).toBeLessThan(12);
   });
 });
 
@@ -164,7 +199,11 @@ const setup = (
       o.read ?? (async () => await Promise.resolve(page("Ten a month")))
     )(url, rules, signal);
   });
-  const open = async (url: string, signal = new AbortController().signal) =>
+  const open = async (
+    url: string,
+    signal = new AbortController().signal,
+    visited = new Set<string>()
+  ) =>
     await use.open(
       { name: "web_read", url },
       {
@@ -172,6 +211,7 @@ const setup = (
           await Promise.resolve(o.permit === undefined ? asked() : o.permit()),
         requestId: "message-1",
         signal,
+        visited,
       }
     );
   return { ...database, open, opened, use };
@@ -226,6 +266,38 @@ describe("a page an agent asks to open", () => {
     const refused = await d.open(next);
     expect(refused?.output).toContain("address_not_written");
     expect(d.opened).toStrictEqual([PLANS]);
+  });
+
+  it("opens once in an answer, by one of its endings, whatever came back", async () => {
+    const d = setup({
+      read: vi.fn<ReadPage>(),
+      text: () => "Read **https://example.com/a**. And https://example.com/b",
+    });
+    const { signal } = new AbortController();
+    const visited = new Set<string>();
+    const answers: (string | undefined)[] = [];
+    for (const url of [
+      "https://example.com/a",
+      "https://example.com/a#1",
+      "https://example.com/a**",
+      "https://example.com/a**.",
+      "https://example.com/b",
+      "https://EXAMPLE.com/b",
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as an answer asks
+      const answer = await d.open(url, signal, visited);
+      answers.push(answer?.output);
+    }
+    expect(d.opened).toStrictEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+    ]);
+    expect(answers.map((a = "") => a.includes("already_opened"))).toStrictEqual(
+      [false, true, true, true, false, true]
+    );
+    // The next answer opens it again.
+    await d.open("https://example.com/a");
+    expect(d.opened).toHaveLength(3);
   });
 
   it("is looked for in the message as it is now", async () => {

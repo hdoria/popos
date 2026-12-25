@@ -36,6 +36,7 @@ import { PostgresPeople } from "../src/core/postgres/people";
 import { reconcile } from "../src/core/postgres/restore";
 import { sealer } from "../src/core/postgres/sealing";
 import { PostgresTeamHistory } from "../src/core/postgres/team-history";
+import type { ReadPage } from "../src/core/postgres/web-use";
 import { PostgresWiki } from "../src/core/postgres/wiki";
 import { remoteFetch } from "../src/core/remote-mcp/reach";
 import type { RemoteFetch } from "../src/core/remote-mcp/reach";
@@ -44,6 +45,7 @@ import {
   SERVICE_LIMITS,
   SERVICE_TOOLS,
 } from "../src/shared/agent-service-tools";
+import { WEB_SPEC } from "../src/shared/agent-web-tools";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import type { AgentLimits } from "../src/shared/agents";
 import { AI_CATALOG, KEY_PROVIDERS } from "../src/shared/ai-providers";
@@ -219,6 +221,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         installation?: ProofInstallation;
         limits?: Partial<AgentLimits>;
         provider?: AiProvider;
+        readPage?: ReadPage;
         tools?: Partial<ToolLimits>;
       } = {}
     ) => {
@@ -255,6 +258,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         revocations: revocationsOf(installation),
         service: ai,
         ...(o.changed === undefined ? {} : { changed: o.changed }),
+        ...(o.readPage === undefined ? {} : { readPage: o.readPage }),
         ...(o.tools === undefined ? {} : { tools: o.tools }),
       });
       running.push(wired.replies, wired.tools);
@@ -1167,6 +1171,35 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(s.sent[1]).toContain('"service_read"');
       expect(s.sent[1]).not.toContain(NOTE);
       expect(fake.calls).toStrictEqual([{ args: PEAR, name: READ.name }]);
+    }, 60_000);
+
+    it("reads a service or a web page in one answer, never both", async () => {
+      const page = "https://example.com/plans";
+      const opened: string[] = [];
+      const fake = await service();
+      const s = await server({
+        readPage: async (url) => {
+          opened.push(url);
+          return await Promise.resolve({ text: "Ten a month", title: "Plans" });
+        },
+      });
+      const d = await desk(s, { fake });
+      await s.agents.update(owner, d.agent.id, { web: true });
+      const opens = calling("web_read", { url: page });
+      // After the page, no service: not to read, nor to ask for a change.
+      await d.ask([opens, read(), say("Ten")], `Read ${page}`);
+      expect(opened).toStrictEqual([page]);
+      expect(s.sent[1]).toContain('"web_read"');
+      expect(offered(s.sent[1])).toStrictEqual([]);
+      expect(fake.calls).toStrictEqual([]);
+      // After the service, no page.
+      s.sent.length = 0;
+      await d.ask([read(), opens, say("None")], `Read ${page}`);
+      expect(fake.calls).toHaveLength(1);
+      expect(offered(s.sent[1])).toContain("service_read");
+      expect(s.sent[0]).toContain(JSON.stringify(WEB_SPEC.description));
+      expect(s.sent[1]).not.toContain(JSON.stringify(WEB_SPEC.description));
+      expect(opened).toHaveLength(1);
     }, 60_000);
 
     it("asks for a number too large to keep as text, and sends it as written", async () => {
