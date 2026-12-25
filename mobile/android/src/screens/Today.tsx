@@ -152,7 +152,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
             }}
             answer={setAnswering}
           />
-        ) : !anyoneWorking && store.phase === 'live' ? (
+        ) : !anyoneWorking && store.phase === 'live' && store.inboxKnown ? (
           <AllClear style={{ marginHorizontal: 20 }} />
         ) : null}
         {store.phase === 'live' && <ActivityFeed />}

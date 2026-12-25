@@ -85,14 +85,18 @@ struct AnswerSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 10) {
-                        AgentFace(agent: agent, size: 36)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(agent?.name ?? String(localized: "Um agente")).font(.headline)
-                            Text(context).font(.caption).foregroundStyle(Theme.text3)
+                    if open {
+                        HStack(spacing: 10) {
+                            AgentFace(agent: agent, size: 36)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(agent?.name ?? String(localized: "Um agente")).font(.headline)
+                                Text(context).font(.caption).foregroundStyle(Theme.text3)
+                            }
                         }
                     }
-                    if !question.decisions.isEmpty {
+                    if !open {
+                        Text("Carregando…").font(.subheadline).foregroundStyle(Theme.text3)
+                    } else if !question.decisions.isEmpty {
                         // With decisions, their card: answered there.
                         AskCard(messageId: question.id, questions: question.decisions, saved: question.answers, mode: .answer,
                                 badge: question.askedTo == store.you ? String(localized: "Esperando você") : String(localized: "Respondendo no lugar de \(store.name(ofPerson: question.askedTo))")) { dismiss() }
@@ -107,12 +111,12 @@ struct AnswerSheet: View {
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
                         Button { send() } label: { Text("Responder").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).controlSize(.large)
-                            .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!open || busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     Button { dismissQuestion() } label: { Text("Dispensar").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered).controlSize(.large).disabled(busy)
+                        .buttonStyle(.bordered).controlSize(.large).disabled(!open || busy)
                     if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger) }
-                    if let c = question.conversationId, store.conversation(c) != nil {
+                    if open, let c = question.conversationId, store.conversation(c) != nil {
                         Button("Abrir a conversa", systemImage: "bubble.left.and.bubble.right") { dismiss(); openConversation(c) }.font(.subheadline)
                     }
                 }
@@ -125,9 +129,12 @@ struct AnswerSheet: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .onAppear { focused = question.decisions.isEmpty }
-        // Answered elsewhere (another phone, the page, someone covering): nothing left to do here.
-        .onChange(of: store.asked.contains { $0.id == question.id }) { if !$1 { dismiss() } }
+        // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
+        // that changed, only what was typed stays until the inbox is read again and says whether the question does.
+        .onChange(of: store.inboxKnown && !open) { if $1 { dismiss() } }
     }
+
+    private var open: Bool { store.asked.contains { $0.id == question.id } }
 
     private var context: String {
         let requester = question.requestedBy.isEmpty || question.requestedBy == store.you ? nil : String(localized: "a pedido de \(store.name(ofPerson: question.requestedBy))")

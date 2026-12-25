@@ -48,11 +48,13 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  // Answered elsewhere (another phone, the page, someone covering): nothing left to do here.
+  // Answered elsewhere (another phone, the page, someone covering): nothing left to do here. After an access
+  // that changed, only what was typed stays until the inbox is read again and says whether the question does.
   const open = store.asked.some((q) => q.id === question.id);
+  const known = store.inboxKnown;
   useEffect(() => {
-    if (!open) onDismiss();
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (known && !open) onDismiss();
+  }, [known, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let context: string;
   {
@@ -96,14 +98,20 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
   return (
     <Sheet onDismiss={onDismiss} cancel={t('Fechar')}>
       <ScrollView style={{ flex: 1, alignSelf: 'stretch' }} contentContainerStyle={{ padding: 20, gap: 16 }} keyboardShouldPersistTaps="handled">
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <AgentFace agent={agent} size={36} />
-          <View style={{ gap: 1, flexShrink: 1 }}>
-            <Text style={[body(17, 'semibold'), { color: T.text }]}>{agent?.name ?? t('Um agente')}</Text>
-            <Text style={[body(12), { color: T.text3 }]}>{context}</Text>
+        {open ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <AgentFace agent={agent} size={36} />
+            <View style={{ gap: 1, flexShrink: 1 }}>
+              <Text style={[body(17, 'semibold'), { color: T.text }]}>{agent?.name ?? t('Um agente')}</Text>
+              <Text style={[body(12), { color: T.text3 }]}>{context}</Text>
+            </View>
           </View>
-        </View>
-        <MarkdownView text={question.text} style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16, padding: 14 }} />
+        ) : null}
+        {open ? (
+          <MarkdownView text={question.text} style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 16, padding: 14 }} />
+        ) : (
+          <Text style={[body(15), { color: T.text3 }]}>{t('Carregando…')}</Text>
+        )}
         <View style={{ alignSelf: 'stretch', backgroundColor: T.panel, borderRadius: 14, borderWidth: 1, borderColor: T.border, padding: 11 /* 12 less the border */ }}>
           <Field
             value={text}
@@ -117,10 +125,10 @@ export function AnswerSheet({ question, openConversation, onDismiss }: { questio
             style={{ alignSelf: 'stretch' }}
           />
         </View>
-        <BigButton title={t('Responder')} enabled={!busy && text.trim().length > 0} busy={busy} onClick={send} />
-        <SoftButton title={t('Dispensar')} enabled={!busy} onClick={dismissQuestion} />
+        <BigButton title={t('Responder')} enabled={open && !busy && text.trim().length > 0} busy={busy} onClick={send} />
+        <SoftButton title={t('Dispensar')} enabled={open && !busy} onClick={dismissQuestion} />
         {problem != null ? <Text style={[body(13), { color: T.danger }]}>{problem}</Text> : null}
-        {c != null && store.conversation(c) != null ? (
+        {open && c != null && store.conversation(c) != null ? (
           <Pressable
             onPress={() => { onDismiss(); openConversation(c); }}
             accessibilityRole="button"

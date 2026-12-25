@@ -390,21 +390,21 @@ describe('the routines', () => {
     expect(listed()).toEqual(['r3'])
   })
 
-  test('an access that changed while the whole state was on its way is asked for again when the read after it fails', async () => {
+  test('a whole state from before an access changed brings none back, and is asked for again when the read fails', async () => {
     const answers = held('snapshot')
     void store.reload()
     await settled()
-    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
-    await settled()
     refusing('listRoutines')
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
     const postgres = { methods: server.methods! }
     // From before the change.
     answers[0]!({ you: 'me', routines: [routine('r1')], postgres })
     await settled()
-    expect(answers).toHaveLength(2)
-    answers[1]!({ you: 'me', routines: [], postgres })
-    await settled()
     expect(listed()).toEqual([])
+    expect(answers).toHaveLength(2)
+    answers[1]!({ you: 'me', routines: [routine('r2')], postgres })
+    await settled()
+    expect(listed()).toEqual(['r2'])
     // The read that fails doesn't ask for it for ever.
     expect(answers).toHaveLength(2)
   })
@@ -433,29 +433,66 @@ describe('the inbox, with an access that changed', () => {
     }
   })
 
-  test('loses at once what a conversation that went asked, and keeps the rest until it is read', async () => {
+  test('leaves at once, as on the page, and comes back with the read', async () => {
+    const lost: Record<string, Json>[] = [
+      { type: 'people', people: [{ id: 'me', name: 'Me' }] }, { type: 'agent_access', access: { service: 'available', manage: false } },
+      { type: 'conversation_removed', id: 'x' },
+    ]
     const answers = held('inbox')
-    await news({ type: 'inbox', inbox: { approvals: [], questions: [question('q1'), { id: 'q2', conversationId: 'd', agentId: 'a', text: 'q2', state: 'open', createdAt: 1 }] } })
-    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
-    expect(waiting().sort()).toEqual(['q1', 'q2'])
-    await news({ type: 'conversation_removed', id: 'd' })
-    expect(waiting()).toEqual(['q1'])
-    answers[0]!(inbox('q1', 'q2'))
-    await settled()
-    expect(waiting()).toEqual(['q1'])
-    answers[1]!(inbox('q1'))
-    await settled()
-    expect(waiting()).toEqual(['q1'])
+    for (const event of lost) {
+      expect([waiting(), store.inboxKnown], String(event.type)).toEqual([['q1'], true])
+      await news(event)
+      expect([waiting(), store.inboxKnown], String(event.type)).toEqual([[], false])
+      answers.pop()!(inbox('q1'))
+      await settled()
+    }
+    expect([waiting(), store.inboxKnown]).toEqual([['q1'], true])
   })
 
-  test('comes with the whole state when that read fails', async () => {
+  test('is not known until an answer from after the last change', async () => {
+    const answers = held('inbox')
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    await news({ type: 'conversation_removed', id: 'x' })
+    answers[0]!(inbox('q1'))
+    await settled()
+    expect([waiting(), store.inboxKnown]).toEqual([[], false])
+    answers[1]!(inbox('q2'))
+    await settled()
+    expect([waiting(), store.inboxKnown]).toEqual([['q2'], true])
+  })
+
+  test('stays empty when the read fails, until the whole state comes', async () => {
+    const answers = held('snapshot')
     refusing('inbox')
-    server.inbox = inbox()
-    server.calls = []
     await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
     await settled()
-    expect(asked('snapshot')).toHaveLength(1)
-    expect(waiting()).toEqual([])
+    expect([waiting(), store.inboxKnown]).toEqual([[], false])
+    expect(answers).toHaveLength(1)
+    answers[0]!({ you: 'me', inbox: inbox('q2'), postgres: { methods: server.methods! } })
+    await settled()
+    expect([waiting(), store.inboxKnown]).toEqual([['q2'], true])
+  })
+
+  test('is not brought back by a whole state from before the change', async () => {
+    const states = held('snapshot')
+    void store.reload()
+    await settled()
+    const answers = held('inbox')
+    await news({ type: 'people', people: [{ id: 'me', name: 'Me' }] })
+    states[0]!({ you: 'me', inbox: inbox('q1'), postgres: { methods: server.methods! } })
+    await settled()
+    expect([waiting(), store.inboxKnown]).toEqual([[], false])
+    answers[0]!(inbox('q1'))
+    await settled()
+    answers[1]!(inbox())
+    await settled()
+    expect([waiting(), store.inboxKnown]).toEqual([[], true])
+  })
+
+  test('a change to documents alone leaves it as it is until the read', async () => {
+    held('inbox')
+    await news({ type: 'docs' })
+    expect([waiting(), store.inboxKnown]).toEqual([['q1'], true])
   })
 })
 

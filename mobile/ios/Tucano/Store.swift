@@ -81,7 +81,9 @@ final class Store {
     @ObservationIgnored private var routineReads = Reread()
     private enum Listed { case inbox, routines }
     /// What an access that changed may have taken from this person, until it is read again.
-    @ObservationIgnored private var unsure: Set<Listed> = []
+    private var unsure: Set<Listed> = []
+    /// What an access took since the last snapshot was asked for.
+    @ObservationIgnored private var withdrawn: Set<Listed> = []
     /// The server said something changed while a snapshot was on its way, which may be from before it.
     @ObservationIgnored private var newsMeanwhile = false
     var inbox: Inbox? // nil: an older server, where what waits is read from the messages
@@ -270,6 +272,7 @@ final class Store {
         // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
         syncing = true
         newsMeanwhile = false
+        withdrawn = []
         do {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
@@ -279,7 +282,6 @@ final class Store {
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
-            routines = snap.routines
             memories = snap.memories
             connectors = snap.connectors
             skills = snap.skills
@@ -317,9 +319,16 @@ final class Store {
             you = snap.you
             needsName = snap.needsName
             inboxReads.told()
-            inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             routineReads.told()
-            unsure = []
+            // What an access took while this was on its way stays out: this may be from before it.
+            if !withdrawn.contains(.inbox) {
+                inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
+                unsure.remove(.inbox)
+            }
+            if !withdrawn.contains(.routines) {
+                routines = snap.routines
+                unsure.remove(.routines)
+            }
             asks = snap.asks
             replyBook.open(snap.replies)
             revision += 1
@@ -327,8 +336,6 @@ final class Store {
             phase = .live
             loadOpenReplies()
             if newsMeanwhile {
-                // This snapshot may show what an access just took: a read that fails now asks for another.
-                if onPostgres { unsure = [.inbox, .routines] }
                 Task { await readInbox() }
                 Task { await readRoutines() }
             }
@@ -386,7 +393,7 @@ final class Store {
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
             withdrawRoutines { $0.conversationId == id }
-            withdrawInbox(of: id)
+            withdrawInbox()
         case .messagesRemoved(let ids):
             for id in ids { pendingText[id] = nil }
             index.remove(ids)
@@ -416,7 +423,7 @@ final class Store {
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
             withdrawRoutines { _ in true }
-            withdrawInbox(of: nil)
+            withdrawInbox()
         case .personPicture(let id, let picture):
             if let i = people.firstIndex(where: { $0.id == id }) { people[i].picture = picture }
         case .inbox(let i?):
@@ -433,7 +440,7 @@ final class Store {
             replyBook.access.available = access.answers
             loadOpenReplies()
             withdrawRoutines { _ in true }
-            withdrawInbox(of: nil)
+            withdrawInbox()
         case .agentsPaused(let paused): replyBook.access.paused = paused
         case .other: break
         }
@@ -715,15 +722,15 @@ final class Store {
         if again { await readInbox() } else if unsure.contains(.inbox) { await reload() }
     }
 
-    /// An access changed: the inbox is read again, and what a conversation that went asked leaves now. The
-    /// rest stays until then, unlike on the page: an answer being typed closes when its question goes.
-    private func withdrawInbox(of conversationId: String?) {
+    /// What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again.
+    var inboxKnown: Bool { !unsure.contains(.inbox) }
+
+    /// An access changed: the inbox empties now, as on the page, and is read again.
+    private func withdrawInbox() {
         guard onPostgres, inbox != nil, serves("inbox") else { return }
-        if let conversationId {
-            inbox?.approvals.removeAll { $0.conversationId == conversationId }
-            inbox?.questions.removeAll { $0.conversationId == conversationId }
-        }
         unsure.insert(.inbox)
+        withdrawn.insert(.inbox)
+        inbox = Inbox()
         inboxReads.told()
         readInboxAgain()
     }
@@ -749,6 +756,7 @@ final class Store {
         guard onPostgres, serves("listRoutines") else { return }
         routines.removeAll(where: lost)
         unsure.insert(.routines)
+        withdrawn.insert(.routines)
         routineReads.told()
         readRoutinesAgain()
     }

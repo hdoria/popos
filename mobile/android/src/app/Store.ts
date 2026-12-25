@@ -514,6 +514,7 @@ export class Store {
     // Until the snapshot's answer passes in the stream (.synced): the chunks before it are in it.
     this.syncing = true
     this.newsMeanwhile = false
+    this.withdrawn.clear()
     try {
       const snap = await this.link.call('snapshot', Snapshot)
       if (this.closed || this.phase === 'signedOut') return
@@ -523,7 +524,6 @@ export class Store {
       this.s.agents = snap.agents
       this.s.conversations = snap.conversations
       this.s.approvals = snap.approvals
-      this.s.routines = snap.routines
       this.s.memories = snap.memories
       this.s.connectors = snap.connectors
       this.s.skills = snap.skills
@@ -557,9 +557,16 @@ export class Store {
       this.s.you = snap.you
       this.s.needsName = snap.needsName
       this.inboxReads.told()
-      this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.routineReads.told()
-      this.unsure.clear()
+      // What an access took while this was on its way stays out: this may be from before it.
+      if (!this.withdrawn.has(this.inboxReads)) {
+        this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
+        this.unsure.delete(this.inboxReads)
+      }
+      if (!this.withdrawn.has(this.routineReads)) {
+        this.s.routines = snap.routines
+        this.unsure.delete(this.routineReads)
+      }
       this.s.asks = snap.asks
       this.replyBook.open(snap.replies)
       this.s.revision++
@@ -568,8 +575,6 @@ export class Store {
       this.changed()
       this.loadOpenReplies()
       if (this.newsMeanwhile) {
-        // This snapshot may show what an access just took: a read that fails now asks for another.
-        if (this.onPostgres) this.unsure.add(this.inboxReads).add(this.routineReads)
         void this.readInbox()
         void this.readRoutines()
       }
@@ -638,7 +643,7 @@ export class Store {
         this.conversations = this.conversations.filter((c) => c.id !== e.id)
         this.replyBook.forget(e.id)
         this.withdrawRoutines((r) => r.conversationId === e.id)
-        this.withdrawInbox((x) => x.conversationId === e.id)
+        this.withdrawInbox()
         break
       case 'messagesRemoved':
         for (const id of e.ids) this.pendingText.delete(id)
@@ -668,7 +673,7 @@ export class Store {
         if (e.former.length > 0) this.former = e.former
         if ((this.me?.name ?? '').length > 0) this.needsName = false
         this.withdrawRoutines(() => true)
-        this.withdrawInbox(() => false)
+        this.withdrawInbox()
         break
       case 'personPicture': this.people = this.people.map((p) => (p.id === e.id ? p.copy({ picture: e.picture }) : p)); break
       case 'inbox':
@@ -691,7 +696,7 @@ export class Store {
         this.changed()
         this.loadOpenReplies()
         this.withdrawRoutines(() => true)
-        this.withdrawInbox(() => false)
+        this.withdrawInbox()
         break
       case 'agentsPaused': this.replyBook.paused(e.paused); this.changed(); break
       case 'other': break
@@ -962,6 +967,8 @@ export class Store {
   private readonly routineReads = new Reread()
   /** What an access that changed may have taken from this person, until it is read again. */
   private readonly unsure = new Set<Reread>()
+  /** What an access took since the last snapshot was asked for. */
+  private readonly withdrawn = new Set<Reread>()
   /** The server said something changed while a snapshot was on its way, which may be from before it. */
   private newsMeanwhile = false
 
@@ -976,22 +983,22 @@ export class Store {
     const { keep, again } = this.inboxReads.ended()
     if (this.closed || this.phase !== 'live') return
     if (read !== null && keep) {
-      this.inbox = read
       this.unsure.delete(this.inboxReads)
+      this.inbox = read
     }
     if (again) void this.readInbox()
     else if (this.unsure.has(this.inboxReads)) void this.reload()
   }
 
-  /**
-   * An access changed: the inbox is read again, and what this person surely lost leaves now. The
-   * rest stays until then, unlike on the page: an answer being typed closes when its question goes.
-   */
-  private withdrawInbox(lost: (x: { readonly conversationId: string | null }) => boolean): void {
+  /** What's in the inbox is what this person may see now. False: an access changed, and it is empty until it is read again. */
+  get inboxKnown(): boolean { return !this.unsure.has(this.inboxReads) }
+
+  /** An access changed: the inbox empties now, as on the page, and is read again. */
+  private withdrawInbox(): void {
     if (!this.onPostgres || this.inbox === null || !this.serves('inbox')) return
-    const { approvals, questions } = this.inbox
-    if (approvals.some(lost) || questions.some(lost)) this.inbox = this.inbox.copy({ approvals: approvals.filter((x) => !lost(x)), questions: questions.filter((x) => !lost(x)) })
     this.unsure.add(this.inboxReads)
+    this.withdrawn.add(this.inboxReads)
+    this.inbox = new Inbox({})
     this.inboxReads.told()
     void this.readInbox()
   }
@@ -1019,6 +1026,7 @@ export class Store {
     if (!this.onPostgres || !this.serves('listRoutines')) return
     if (this.routines.some(lost)) this.routines = this.routines.filter((r) => !lost(r))
     this.unsure.add(this.routineReads)
+    this.withdrawn.add(this.routineReads)
     this.routineReads.told()
     void this.readRoutines()
   }
