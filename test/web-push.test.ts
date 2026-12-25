@@ -3,10 +3,15 @@
 // means, and the line they wait in. No service is reached.
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 
+import { Pool } from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PostgresPush } from "../src/core/postgres/push";
+import { PostgresPushDevices } from "../src/core/postgres/push-devices";
+import type { PushTarget } from "../src/core/postgres/push-devices";
 import { areKeys, encrypted } from "../src/core/web-push/encrypt";
 import { PushQueue } from "../src/core/web-push/queue";
+import type { Attempt } from "../src/core/web-push/queue";
 import {
   isPushService,
   pushSender,
@@ -14,6 +19,7 @@ import {
 } from "../src/core/web-push/send";
 import type { Sent } from "../src/core/web-push/send";
 import { PushIdentity } from "../src/core/web-push/vapid";
+import type { PushWhy } from "../src/shared/push";
 import { pushBrowser } from "./helpers/push-browser";
 
 const ENDPOINT = "https://fcm.googleapis.com/fcm/send/a-device";
@@ -276,6 +282,25 @@ describe("the sending", () => {
 const SENT: Sent = { status: "sent" };
 const busy = (after: number) => says({ after, code: 429, status: "later" });
 const place = (key: string) => ({ key, service: "one" });
+// A hundred to one service.
+const fill = (line: PushQueue, name: string, attempt: Attempt): void => {
+  for (let i = 0; i < 100; i += 1) {
+    line.add({ key: `${name} ${i}`, service: name }, attempt);
+  }
+};
+// Goes under that key and no other.
+const moves = (key: string) =>
+  vi.fn<Attempt>(async (_, under) => {
+    await Promise.resolve();
+    return under === key ? SENT : { key, status: "moved" };
+  });
+// Ends only when the line stops.
+const endless: Attempt = async (signal) =>
+  await new Promise((resolve) => {
+    signal.addEventListener("abort", () => {
+      resolve(SENT);
+    });
+  });
 
 describe("the waiting line", () => {
   beforeEach(() => {
@@ -403,6 +428,179 @@ describe("the waiting line", () => {
     expect(stuck).toHaveBeenCalledTimes(6);
   });
 
+  describe("how many go to one service", () => {
+    // Answers after so long, and counts how many wait for it at once.
+    const service = (after: () => number, answer: Sent = SENT) => {
+      const seen = { most: 0, now: 0, times: 0 };
+      const attempt = async (): Promise<Sent> => {
+        seen.now += 1;
+        seen.times += 1;
+        seen.most = Math.max(seen.most, seen.now);
+        await new Promise((resolve) => {
+          setTimeout(resolve, after());
+        });
+        seen.now -= 1;
+        return answer;
+      };
+      return { attempt, seen };
+    };
+
+    it("is more once it answers soon, and still leaves room", async () => {
+      const line = new PushQueue();
+      const { attempt, seen } = service(() => 100);
+      fill(line, "up", attempt);
+      await settle();
+      // Nothing is known of it yet.
+      expect(seen.now).toBe(3);
+      await settle(500);
+      expect(seen.now).toBe(6);
+      const other = says(SENT);
+      line.add({ key: "a", service: "other" }, other);
+      await settle();
+      expect(other).toHaveBeenCalledOnce();
+      await settle(10_000);
+      expect(seen).toStrictEqual({ most: 6, now: 0, times: 100 });
+    });
+
+    it.each<[string, number, Sent]>([
+      ["answers late", 3000, SENT],
+      ["fails", 100, { code: 503, status: "later" }],
+    ])("is three while it %s", async (_, after, answer) => {
+      const line = new PushQueue();
+      const { attempt, seen } = service(() => after, answer);
+      fill(line, "down", attempt);
+      await settle(4500);
+      expect(seen.times).toBeGreaterThan(3);
+      expect(seen.most).toBe(3);
+    });
+
+    it("is three again once it stops answering, and nobody waits for it", async () => {
+      const line = new PushQueue();
+      let after = 100;
+      const { attempt, seen } = service(() => after);
+      fill(line, "up", attempt);
+      await settle(500);
+      expect(seen.now).toBe(6);
+      after = 10_000;
+      await settle(100);
+      const other = says(SENT);
+      fill(line, "other", other);
+      await settle();
+      expect(seen.now).toBe(6);
+      expect(other).toHaveBeenCalledTimes(100);
+      await settle(10_000);
+      expect(seen.now).toBe(3);
+    });
+  });
+
+  describe("when one has to go under another key", () => {
+    it("waits what was asked of that key, in the place of an older one", async () => {
+      const line = new PushQueue();
+      const [older, one] = [busy(60_000), moves("a")];
+      line.add(place("a"), older);
+      line.add(place("b"), one);
+      await settle(59_999);
+      expect(one).toHaveBeenCalledOnce();
+      await settle(1);
+      expect(one).toHaveBeenCalledTimes(2);
+      expect(older).toHaveBeenCalledOnce();
+    });
+
+    it("gives way to a newer one, waiting or on its way", async () => {
+      const line = new PushQueue();
+      const [first, waiting] = [moves("a"), busy(60_000)];
+      first.mockResolvedValueOnce({ status: "later" });
+      line.add(place("b"), first);
+      line.add(place("a"), waiting);
+      await settle(600_000);
+      expect(first).toHaveBeenCalledTimes(2);
+      expect(waiting).toHaveBeenCalledTimes(3);
+
+      const second = moves("d");
+      let end: (() => void) | undefined;
+      const leaving = vi.fn<Attempt>(
+        async () =>
+          await new Promise((resolve) => {
+            end = () => {
+              resolve(SENT);
+            };
+          })
+      );
+      line.add(place("c"), second);
+      line.add(place("d"), leaving);
+      await settle();
+      end?.();
+      await settle(600_000);
+      expect(second).toHaveBeenCalledOnce();
+      expect(leaving).toHaveBeenCalledOnce();
+    });
+
+    it("goes after an older one on its way", async () => {
+      const line = new PushQueue();
+      let end: (() => void) | undefined;
+      const older = vi.fn<Attempt>(
+        async () =>
+          await new Promise((resolve) => {
+            end = () => {
+              resolve({ after: 60_000, code: 429, status: "later" });
+            };
+          })
+      );
+      const one = moves("a");
+      line.add(place("a"), older);
+      line.add(place("b"), one);
+      await settle(1000);
+      expect(one).toHaveBeenCalledOnce();
+      end?.();
+      await settle(59_999);
+      expect(one).toHaveBeenCalledOnce();
+      await settle(1);
+      expect(one).toHaveBeenCalledTimes(2);
+      expect(older).toHaveBeenCalledOnce();
+    });
+
+    it("still goes where a newer one was given up", async () => {
+      const line = new PushQueue();
+      let under = "b";
+      const one = vi.fn<Attempt>(async (_, key) => {
+        await Promise.resolve();
+        if (key !== under) {
+          return { key: under, status: "moved" };
+        }
+        return key === "b"
+          ? { after: 250_000, code: 429, status: "later" }
+          : SENT;
+      });
+      line.add(place("b"), one);
+      const newer = busy(100_000);
+      line.add(place("a"), newer);
+      await settle(200_000);
+      expect(newer).toHaveBeenCalledTimes(3);
+      under = "a";
+      await settle(99_999);
+      expect(one).toHaveBeenCalledTimes(2);
+      await settle(1);
+      expect(one).toHaveBeenCalledTimes(3);
+    });
+
+    it("has three tries in all", async () => {
+      const gaveUp = vi.fn<(code: number | undefined) => void>();
+      const line = new PushQueue({ gaveUp });
+      const tried: string[] = [];
+      line.add(place("b"), async (_, key) => {
+        await Promise.resolve();
+        if (tried.length > 0 && key === "b") {
+          return { key: "a", status: "moved" };
+        }
+        tried.push(key);
+        return { code: 503, status: "later" };
+      });
+      await settle(600_000);
+      expect(tried).toStrictEqual(["b", "a", "a"]);
+      expect(gaveUp).toHaveBeenCalledExactlyOnceWith(503);
+    });
+  });
+
   describe("when the service asks for time", () => {
     it("makes a newer one with the same key wait too", async () => {
       const line = new PushQueue();
@@ -490,5 +688,155 @@ describe("the waiting line", () => {
     await settle(600_000);
     expect(cut).toBeTruthy();
     expect(next).not.toHaveBeenCalled();
+  });
+});
+
+// How long a thousand take to leave while so many wait for a stuck service.
+const cost = async (waiting: number): Promise<number> => {
+  const line = new PushQueue();
+  for (let i = 0; i < waiting; i += 1) {
+    line.add({ key: `stuck ${i}`, service: "down" }, endless);
+  }
+  const start = performance.now();
+  for (let i = 0; i < 1000; i += 1) {
+    line.add(
+      { key: `${i}`, service: "up" },
+      async () => await Promise.resolve(SENT)
+    );
+  }
+  // Not idle(): what the stuck service has never ends.
+  await new Promise((resolve) => {
+    line.add({ key: "last", service: "up" }, async () => {
+      resolve(true);
+      return await Promise.resolve(SENT);
+    });
+  });
+  const took = performance.now() - start;
+  await line.stop();
+  return took;
+};
+
+// Sending one asks nothing of those that wait: it costs the same past none as
+// past thousands. Taken against itself, on whatever machine this runs.
+describe("a long line", () => {
+  it("costs no more to send past", async () => {
+    await cost(0);
+    const long: number[] = [];
+    const none: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      // One at a time, or they slow each other.
+      // oxlint-disable-next-line no-await-in-loop
+      long.push(await cost(9000));
+      // oxlint-disable-next-line no-await-in-loop
+      none.push(await cost(0));
+    }
+    expect(Math.min(...long)).toBeLessThan(Math.min(...none) * 5 + 20);
+  });
+});
+
+describe("a notice whose reason changes while it waits", () => {
+  // What the database would say, with nothing connected.
+  class Devices extends PostgresPushDevices {
+    readonly why = new Map<string, PushWhy>();
+
+    constructor() {
+      super(new Pool());
+    }
+
+    override async targets(id: string): Promise<PushTarget[]> {
+      return [await this.still({ id })];
+    }
+
+    override async still({ id }: { id: string }): Promise<PushTarget> {
+      return await Promise.resolve({
+        keyHash: "key",
+        lang: "en",
+        personId: "bia",
+        to: { auth: "", endpoint: ENDPOINT, p256dh: "" },
+        why: this.why.get(id) ?? "message",
+      });
+    }
+  }
+
+  const FAILS: Sent = { code: 503, status: "later" };
+  const LATER: Sent = { after: 60_000, code: 429, status: "later" };
+  // What reached the service: when, for what reason and of which message,
+  // told apart by its thread.
+  let reached: string[];
+  let answer: (tag: string) => Sent;
+  let devices: Devices;
+  let push: PostgresPush;
+  const arrive = async (id: string, why: PushWhy): Promise<void> => {
+    devices.why.set(id, why);
+    push.arrived({
+      message: { conversationId: "c", id, threadId: id },
+      viewing: () => false,
+    });
+    await settle();
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+    reached = [];
+    devices = new Devices();
+    push = new PostgresPush(devices, {
+      brand: "Pomar",
+      log: () => {},
+      send: async (_, { tag, text: note }) => {
+        const thread = /"threadId":"(?<id>\w+)"/u.exec(note);
+        reached.push(`${Date.now() / 1000}s ${tag} ${thread?.groups?.id}`);
+        return await Promise.resolve(answer(tag));
+      },
+    });
+  });
+  afterEach(async () => {
+    await push.stop();
+    vi.useRealTimers();
+  });
+
+  it("waits what the service asked for the reason it has now", async () => {
+    answer = (tag) => (tag === "direct:c" ? LATER : FAILS);
+    await arrive("older", "direct");
+    await arrive("asked", "approval");
+    devices.why.set("asked", "direct");
+    answer = () => SENT;
+    await settle(600_000);
+    expect(reached).toStrictEqual([
+      "0s direct:c older",
+      "0s approval:c asked",
+      "60s direct:c asked",
+    ]);
+  });
+
+  it("leaves the telling to a newer one with that reason", async () => {
+    answer = (tag) => (tag === "direct:c" ? LATER : FAILS);
+    await arrive("asked", "approval");
+    await arrive("newer", "direct");
+    devices.why.set("asked", "direct");
+    answer = () => SENT;
+    await settle(600_000);
+    expect(reached).toStrictEqual([
+      "0s approval:c asked",
+      "0s direct:c newer",
+      "60s direct:c newer",
+    ]);
+  });
+
+  it("holds only those with the reason the service last heard", async () => {
+    answer = () => FAILS;
+    await arrive("asked", "approval");
+    devices.why.set("asked", "direct");
+    answer = (tag) => (tag === "direct:c" ? LATER : SENT);
+    await settle(5000);
+    await arrive("next", "approval");
+    await arrive("newer", "direct");
+    answer = () => SENT;
+    await settle(600_000);
+    expect(reached).toStrictEqual([
+      "0s approval:c asked",
+      "5s direct:c asked",
+      "5s approval:c next",
+      "65s direct:c newer",
+    ]);
   });
 });

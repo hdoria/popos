@@ -89,6 +89,7 @@ import { call, connect, disconnect } from './rpc'
 import { onPostgres, serves, setServed } from './served'
 import { refreshPush } from './push'
 import { heardMessage, heardTyping } from './typists'
+import { heardCall, lostConversation, openedCalls } from './call-room'
 import { TYPING } from '../../shared/typing'
 import { agentsMentioned, mentionedHandles } from '../../shared/agents'
 import { agentNews, agentsCanAnswer, answerCame, draftNews, forgetAgentReplies, managesAgents, onlyStepsMoved, setAgentAccess } from './postgres-agents'
@@ -228,7 +229,7 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see; `email`: whom this server is
 // emailing it to, or couldn't); 'person-access': what a member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people' | 'call'; id: string } | { kind: 'new-agent' } | { kind: 'agent-archive'; agentId: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string; email?: { mail: InviteMail; to: string } } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean; edit?: string; copy?: string } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
 export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
@@ -1024,6 +1025,7 @@ function apply(e: CoreEvent): void {
     lastIndex.delete(e.id)
     if (openNext?.conversationId === e.id) openNext = null
     forgetAgentReplies(e.id)
+    lostConversation(e.id)
   }
   if (onPostgres() && (
     ((e.type === 'message' || e.type === 'message_changed') && withdrawn(e.message.conversationId)) ||
@@ -1061,8 +1063,8 @@ function apply(e: CoreEvent): void {
   }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
-  // No screen shows a call yet (docs/postgres-calls.md).
   if (e.type === 'call' || e.type === 'call_ended') {
+    heardCall(e, state.you)
     return
   }
   set((s) => {
@@ -1213,7 +1215,7 @@ function apply(e: CoreEvent): void {
         const closes = (p: Panel | null) => here || (p?.kind === 'artifact' && files.has(p.id)) || (p?.kind === 'thread' && ids.includes(p.id))
         const closesPanel = closes(s.panel)
         const closesDialog = s.dialog?.kind === 'search' ? s.dialog.conversationId === e.id :
-          (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people') && s.dialog.id === e.id
+          (s.dialog?.kind === 'members' || s.dialog?.kind === 'settings' || s.dialog?.kind === 'channel-people' || s.dialog?.kind === 'call') && s.dialog.id === e.id
         // Never walk back (or forward) into a conversation that no longer exists.
         const notGone = (v: View): boolean => !(v.kind === 'conversation' && v.id === e.id)
         return {
@@ -1497,6 +1499,7 @@ export async function start(): Promise<void> {
     })
   })
   void refreshPush()
+  void openedCalls(snap.calls ?? [], snap.you)
   // On a server, whose clock is its own: where this person is, for whatever goes by their day.
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   if (snap.zone !== undefined && zone && snap.zone !== zone) updateSettings({ timeZone: zone })
