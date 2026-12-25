@@ -51,7 +51,7 @@ Changes to one board wait for each other, on a lock of that board alone.
 - **Places.** The server numbers the cards of a column again on each move. Two people moving the same card leave it in one place, the last one asked. If the card named in `before` left the column meanwhile, the moved card goes to the end.
 - **Words.** A new title or new notes come with the ones they replace, in `was`. If those changed meanwhile, the save is refused with the code `changed` and nothing is written. The page keeps what was typed, shows what the card says now and asks which to keep.
 - **Person and date.** The last choice stays.
-- **Comments.** Two people writing at once leave two comments. A changed one comes with the text it replaces, in `was`, so the same person on two screens doesn't write over themselves.
+- **Comments.** Two people writing at once leave two comments. A changed one comes with the text it replaces, in `was`, so the same person on two screens doesn't write over themselves. If a comment is deleted while its author changes it, what they were writing stays in its place, and can go as a new comment.
 - **Columns.** `was` has the columns as they were read. If any changed, the save is refused. A column with cards is never removed, even if the card arrived a moment before.
 
 ## On the page

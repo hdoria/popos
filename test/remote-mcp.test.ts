@@ -678,6 +678,24 @@ describe("signing in to a connector", () => {
     await expect(beginAt(fake)).resolves.toHaveProperty("page");
   });
 
+  it("asks about where the code is traded before it registers anywhere", async () => {
+    const fake = await start({ auth: "oauth" });
+    const asked: string[] = [];
+    const refused = new RemoteError("blocked", "login.example.com");
+    const mayTrade = async (url: string): Promise<void> => {
+      asked.push(url);
+      await Promise.reject(refused);
+    };
+    await expect(
+      beginSignIn(
+        { mayTrade, redirectUrl: REDIRECT, url: fake.url },
+        reaching(fake)
+      )
+    ).rejects.toBe(refused);
+    expect(asked).toStrictEqual([`${fake.origin}/token`]);
+    expect(fake.oauth.registered).toStrictEqual([]);
+  });
+
   it("registration down for now is not a service without it", async () => {
     const fake = await start({ auth: "oauth" });
     let answer = { body: "<h1>Bad gateway</h1>", status: 502 };

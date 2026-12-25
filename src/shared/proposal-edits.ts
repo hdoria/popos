@@ -197,6 +197,16 @@ const wordsIn = (p: EditableProposal): Map<string, string> =>
 export const typedIn = (p: EditableProposal): ProposalTexts =>
   Object.fromEntries(wordsIn(p));
 
+// Words kept from an earlier visit, back in the places this proposal has. One
+// they say nothing of reads as the agent wrote it.
+export const typedOver = (
+  p: EditableProposal,
+  kept: ProposalTexts
+): ProposalTexts =>
+  Object.fromEntries(
+    [...wordsIn(p)].map(([at, text]) => [at, kept[at] ?? text])
+  );
+
 // A proposal as it would run with these words, and only the words that differ
 // from the agent's, as they are kept. Undefined when one has no place in it,
 // is empty where it can't be, or is too long.

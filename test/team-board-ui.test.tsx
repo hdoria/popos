@@ -738,6 +738,73 @@ describe("a team's board on the page", () => {
     expect(asked("saveTeamCardComment")).toHaveLength(2);
   });
 
+  it("keeps my words in sight when the comment I was changing is deleted, to send as a new one", async () => {
+    await open("sales");
+    await fire(find('[data-card="quote"]'), "click");
+    const at = '[data-comment="mine"]';
+    await press(L("ui.teamBoard.edit"));
+    await type(find(`${at} textarea`), "The bakery on Main Street");
+    const field = find(`${at} textarea`);
+    // By whoever manages the team.
+    talk.quote = talk.quote?.filter((c) => c.id !== "mine");
+    await news();
+    expect(typed(`${at} textarea`)).toBe("The bakery on Main Street");
+    // The very same field: the keyboard is where it was.
+    expect(find(`${at} textarea`)).toBe(field);
+    expect(find(`${at} [role="alert"]`).textContent).toBe(
+      L("ui.teamBoard.commentDeleted")
+    );
+    // Only on its own card, and there again when it opens.
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="call"]'), "click");
+    expect(document.querySelector(at)).toBeNull();
+    await press(L("ui.board.close"));
+    await fire(find('[data-card="quote"]'), "click");
+    expect(typed(`${at} textarea`)).toBe("The bakery on Main Street");
+
+    const { saveTeamCardComment } = answers;
+    answers.saveTeamCardComment = () => {
+      throw new Refused("Full", "limit");
+    };
+    await fire(find(`${at} form`), "submit");
+    expect(typed(`${at} textarea`)).toBe("The bakery on Main Street");
+    answers.saveTeamCardComment = saveTeamCardComment;
+    await fire(find(`${at} form`), "submit");
+    expect(asked("saveTeamCardComment").at(-1)).toStrictEqual({
+      card: "quote",
+      id: undefined,
+      team: "sales",
+      text: "The bakery on Main Street",
+      was: undefined,
+    });
+    expect(document.querySelector(at)).toBeNull();
+    expect(find('[data-comment="new"] p').textContent).toBe(
+      "The bakery on Main Street"
+    );
+  });
+
+  it("finds out as it saves that the comment is gone, and lets go of the words when told", async () => {
+    talk = { quote: talk.quote?.slice(1) };
+    await open("sales");
+    await fire(find('[data-card="quote"]'), "click");
+    const at = '[data-comment="mine"]';
+    await press(L("ui.teamBoard.edit"));
+    await type(find(`${at} textarea`), "The café");
+    answers.saveTeamCardComment = () => {
+      talk.quote = [];
+      throw new Refused("Gone", "not-found");
+    };
+    await fire(find(`${at} form`), "submit");
+    expect(said).toStrictEqual(["Gone"]);
+    expect(typed(`${at} textarea`)).toBe("The café");
+    expect(find(`${at} [role="alert"]`).textContent).toBe(
+      L("ui.teamBoard.commentDeleted")
+    );
+    await press(L("ui.board.cancel"));
+    expect(document.querySelector(at)).toBeNull();
+    expect(document.activeElement).toBe(find(".tb-talk"));
+  });
+
   it("sends a comment once also when the card is closed and opened on its way", async () => {
     await open("sales");
     await fire(find('[data-card="call"]'), "click");
