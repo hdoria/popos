@@ -56,7 +56,7 @@ Quem plantou um segredo no navegador de alguém e também leu o código que essa
 - **O pedido e a prova são duas linhas.** Um código errado, ou o fim dos 10 segundos, acaba com o pedido. A prova de quem acertou continua, com os 30 minutos que tem para dizer o nome, e não guarda nada do código.
 - **Os 30 minutos contam da hora em que o código foi aceito**, pelo relógio de então. Se ele foi atrasado desde o pedido, a pessoa chega ao nome do mesmo jeito.
 
-**A página recarregada antes da resposta mostra de novo o passo do código**, enquanto ele ainda pode ser repetido. O mesmo código leva a pessoa aonde a resposta perdida levaria, no mesmo aparelho. Só o segredo não basta: a página não entra sozinha, porque quem o plantou também poderia recarregar. Depois dos 10 segundos, ou recarregada depois de enviar o nome, ela volta ao e-mail. O aparelho da resposta perdida fica em **Seus aparelhos**, sem uso, até a pessoa desconectá-lo.
+**A página recarregada antes da resposta mostra de novo o passo do código**, enquanto ele ainda pode ser repetido. O mesmo código leva a pessoa aonde a resposta perdida levaria, no mesmo aparelho. Só o segredo não basta: a página não entra sozinha, porque quem o plantou também poderia recarregar. Depois dos 10 segundos, ou recarregada depois que o nome foi aceito, ela volta ao e-mail. O aparelho da resposta perdida fica em **Seus aparelhos**, sem uso, até a pessoa desconectá-lo.
 
 ## Não dizer quem tem conta
 

@@ -247,8 +247,8 @@ export class EmailSignIn {
 
   // What this browser is waiting for, to show the right step again. Opened again
   // before the answer to its code came, it asks for the code as it did while the
-  // same one still opens: no secret does without it. After the name was said there
-  // is nothing left to ask for.
+  // same one still opens: no secret does without it. Once a name was accepted
+  // there is nothing left to ask for.
   async flow(flow: unknown, now = Date.now()): Promise<Flow | undefined> {
     return await transaction(this.pool, async (c) => {
       const row = await held(c, flow, now);
