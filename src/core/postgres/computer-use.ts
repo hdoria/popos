@@ -33,7 +33,7 @@ const ONE_EACH = failure(
 );
 const ENDED = failure(
   "computer_ended",
-  "The computer ended before it answered, with everything that was on it. The next script starts on an empty one, with only the files of this message."
+  "The computer ended before it answered, with everything that was on it. The next script starts on an empty one, with only the files of this message. Nothing this script was to attach is attached."
 );
 const NOT_ALLOWED = failure(
   "not_allowed",
@@ -111,6 +111,11 @@ export class ComputerUse {
     try {
       this.computer ??= await this.started();
       this.ran = true;
+      // Named again, it is being changed. As it was before, it may have what
+      // this script was to take out.
+      for (const file of attach) {
+        this.attachments.drop(file);
+      }
       const ran = await this.computer.run({
         command: script,
         output: RUN_LIMITS.output,
@@ -178,7 +183,10 @@ export class ComputerUse {
     computer: Opened,
     file: string
   ): Promise<{ name: string } | string> {
-    const room = this.attachments.room(file);
+    if (file.length > RUN_LIMITS.path) {
+      return `Where it is has more than ${RUN_LIMITS.path} characters.`;
+    }
+    const room = this.attachments.room();
     if (typeof room === "string") {
       return room;
     }

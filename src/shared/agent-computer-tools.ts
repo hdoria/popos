@@ -18,7 +18,10 @@ export const RUN_LIMITS = {
   // What the model may write in a round that offers it: a script is longer than
   // an answer.
   outputTokens: 4096,
-  // Characters of where a file to attach is.
+  // Files to attach that are read of a call. The ones an answer has no room for
+  // are told apart after the script, which runs all the same.
+  files: 20,
+  // Characters of where a file to attach is, from the root.
   path: 1000,
 } as const;
 
@@ -59,7 +62,6 @@ const BROKEN = /\p{Surrogate}/u;
 const isPath = (v: unknown): v is string =>
   typeof v === "string" &&
   v.trim() !== "" &&
-  v.length <= RUN_LIMITS.path &&
   !v.includes("\0") &&
   !BROKEN.test(v);
 
@@ -71,17 +73,23 @@ const isScript = (v: unknown): v is string =>
   !BROKEN.test(v);
 
 // Undefined: not a list of files. Left out, there are none. A script starts in
-// /work, and so does a path with no root.
+// /work, and so does a path with no root. The same place is written one way.
 function pathsOf(v: unknown): string[] | undefined {
   const list: unknown = v ?? [];
   if (
     !Array.isArray(list) ||
-    list.length > MESSAGE_ATTACHMENTS.count ||
+    list.length > RUN_LIMITS.files ||
     !list.every(isPath)
   ) {
     return undefined;
   }
-  return [...new Set(list.map((p) => (p.startsWith("/") ? p : `/work/${p}`)))];
+  return [
+    ...new Set(
+      list.map((p) =>
+        (p.startsWith("/") ? p : `/work/${p}`).replaceAll(/\/(?:\.?\/)+/gu, "/")
+      )
+    ),
+  ];
 }
 
 // Exactly one call, to this tool, with a script a computer takes.

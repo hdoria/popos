@@ -29,20 +29,19 @@ const { bytes: EACH, count: COUNT, total: TOTAL } = MESSAGE_ATTACHMENTS;
 export const TOO_BIG = `Too big: a file may have ${mb(EACH)}, and all of an answer's ${mb(TOTAL)}.`;
 
 export class ComputerAttachments {
-  // By where each was on the computer: taken again from there, it is replaced.
+  // By where each was on the computer.
   private readonly taken = new Map<string, NewAttachment>();
 
   get files(): NewAttachment[] {
     return [...this.taken.values()];
   }
 
-  // The most a file from there may have, or why none is taken.
-  room(from: string): number | string {
-    const others = this.others(from);
-    if (others.length >= COUNT) {
+  // The most another file may have, or why none is taken.
+  room(): number | string {
+    if (this.taken.size >= COUNT) {
       return `An answer carries at most ${COUNT} files.`;
     }
-    const used = others.reduce((sum, { data }) => sum + data.length, 0);
+    const used = this.files.reduce((sum, { data }) => sum + data.length, 0);
     return used >= TOTAL ? TOO_BIG : Math.min(EACH, TOTAL - used);
   }
 
@@ -55,20 +54,19 @@ export class ComputerAttachments {
     if (file === undefined) {
       return "Only a picture (png, jpg, gif, webp), a PDF, a text (txt, md, csv, tsv, json, yaml, log) or an office file (docx, xlsx, pptx) with no macros, controls, embedded objects or attached template can be attached, with the extension of what it is.";
     }
-    if (this.others(from).some(({ name }) => name === file.name)) {
+    if (this.files.some(({ name }) => name === file.name)) {
       return "Another file of this answer has this name.";
     }
     this.taken.set(from, file);
     return { name: file.name };
   }
 
-  clear(): void {
-    this.taken.clear();
+  // What was taken from there no longer goes out.
+  drop(from: string): void {
+    this.taken.delete(from);
   }
 
-  private others(from: string): NewAttachment[] {
-    return [...this.taken]
-      .filter(([where]) => where !== from)
-      .map(([, file]) => file);
+  clear(): void {
+    this.taken.clear();
   }
 }

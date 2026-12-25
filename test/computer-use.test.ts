@@ -10,6 +10,7 @@ import type { Computer } from "../src/core/postgres/open-computer";
 import type { Ran } from "../src/runner/protocol.ts";
 import { JobError } from "../src/runner/wire.ts";
 import { AdministrationRefusal } from "../src/shared/administration";
+import { RUN_LIMITS } from "../src/shared/agent-computer-tools";
 import { MESSAGE_ATTACHMENTS } from "../src/shared/message-attachments";
 
 const ok: Ran = {
@@ -222,6 +223,66 @@ describe("the computer of an answer", () => {
       expect(use.attached).toStrictEqual([]);
     }
   );
+
+  it.each([
+    [
+      "can't be taken",
+      ({ get }: ReturnType<typeof setup>) =>
+        get.mockRejectedValueOnce(new JobError("too-big")),
+    ],
+    [
+      "is no longer what its name says",
+      ({ get }: ReturnType<typeof setup>) =>
+        get.mockResolvedValueOnce(Buffer.from([0, 1])),
+    ],
+    [
+      "comes from a script that failed",
+      ({ run }: ReturnType<typeof setup>) =>
+        run.mockResolvedValueOnce({ ...ok, code: 1 }),
+    ],
+    [
+      "goes with the computer",
+      ({ run }: ReturnType<typeof setup>) =>
+        run.mockRejectedValueOnce(new JobError("away")),
+    ],
+  ])(
+    "sends no file as it was before when the new one %s",
+    async (_why, fails) => {
+      const made = setup();
+      const { use } = made;
+      await use.run(does("x", "/work/a.csv", "/work/b.csv"), time);
+      fails(made);
+      const said = await use.run(does("y", "/work/a.csv"), time);
+      expect(told(said)).not.toHaveProperty("attached");
+      expect(use.attached.map(({ name }) => name)).toStrictEqual(["b.csv"]);
+    }
+  );
+
+  it("keeps what it had when nothing ran", async () => {
+    const { open, run, use } = setup();
+    await use.run(does("x", "/work/a.csv"), time);
+    run.mockRejectedValueOnce(new JobError("away"));
+    await use.run(does("y"), time);
+    open.mockRejectedValueOnce(new JobError("taken"));
+    await use.run(does("z", "/work/a.csv"), time);
+    expect(use.attached.map(({ name }) => name)).toStrictEqual(["a.csv"]);
+  });
+
+  it("runs all the same when it names too many files, or one too far", async () => {
+    const { get, use } = setup();
+    const far = `/work/${"a".repeat(RUN_LIMITS.path)}.csv`;
+    const seven = Array.from({ length: 7 }, (_, n) => `/work/${n}.csv`);
+    const said = told(await use.run(does("x", far, ...seven), time));
+    expect(said).toMatchObject({
+      attached: seven.slice(0, 6).map((file) => file.slice("/work/".length)),
+      notAttached: [
+        { file: far, why: "Where it is has more than 1000 characters." },
+        { file: seven[6], why: "An answer carries at most 6 files." },
+      ],
+      stdout: "42",
+    });
+    expect(get).toHaveBeenCalledTimes(6);
+  });
 
   it("takes no file once it may no longer be used", async () => {
     const { close, get, use } = setup();

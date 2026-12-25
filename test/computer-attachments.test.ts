@@ -189,14 +189,15 @@ describe("a file an agent may send", () => {
 });
 
 describe("the files of one answer", () => {
-  it("are as many as a message carries, and one more only in place of its own", () => {
+  it("are as many as a message carries, and one more only in place of another", () => {
     const all = new ComputerAttachments();
     for (let n = 0; n < MESSAGE_ATTACHMENTS.count; n += 1) {
-      expect(all.room(`/work/${n}.csv`)).toBe(MESSAGE_ATTACHMENTS.bytes);
+      expect(all.room()).toBe(MESSAGE_ATTACHMENTS.bytes);
       all.add(`/work/${n}.csv`, TEXT);
     }
-    expect(all.room("/work/more.csv")).toContain("at most 6 files");
-    expect(all.room("/work/0.csv")).toBe(MESSAGE_ATTACHMENTS.bytes);
+    expect(all.room()).toContain("at most 6 files");
+    all.drop("/work/0.csv");
+    expect(all.room()).toBe(MESSAGE_ATTACHMENTS.bytes);
   });
 
   it("have together what a message carries", () => {
@@ -204,10 +205,11 @@ describe("the files of one answer", () => {
     const all = new ComputerAttachments();
     all.add("/work/a.txt", many(bytes));
     all.add("/work/b.txt", many(bytes - 10));
-    expect(all.room("/work/c.txt")).toBe(10);
+    expect(all.room()).toBe(10);
+    all.drop("/work/b.txt");
     all.add("/work/b.txt", many(bytes));
     expect(total).toBe(bytes * 2);
-    expect(all.room("/work/c.txt")).toBe(TOO_BIG);
+    expect(all.room()).toBe(TOO_BIG);
   });
 
   it("have each a name of its own, and something in it", () => {

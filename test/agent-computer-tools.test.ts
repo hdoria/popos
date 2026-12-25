@@ -44,8 +44,16 @@ describe("a call to run code", () => {
     ["a file that is no text", [call({ attach: [7], script: "ls" })]],
     ["a NUL in a file's name", [call({ attach: ["a\0"], script: "ls" })]],
     [
-      "more files than an answer carries",
-      [call({ attach: ["1", "2", "3", "4", "5", "6", "7"], script: "ls" })],
+      "more files than are read",
+      [
+        call({
+          attach: Array.from(
+            { length: RUN_LIMITS.files + 1 },
+            (_, n) => `${n}`
+          ),
+          script: "ls",
+        }),
+      ],
     ],
   ])("is refused with %s", (_what, calls) => {
     expect(runCall(calls)).toBeUndefined();
@@ -59,6 +67,21 @@ describe("the files a script makes to go with the answer", () => {
       "/work/out/a.pdf",
       "/tmp/b.csv",
     ]);
+  });
+
+  it("are the same however the way there is written", () => {
+    const attach = ["./a.csv", "/work/./a.csv", "/work//a.csv", "//work/a.csv"];
+    expect(runCall([call({ attach, script: "ls" })])?.attach).toStrictEqual([
+      "/work/a.csv",
+    ]);
+  });
+
+  it("don't keep the script from running when there are too many", () => {
+    const attach = Array.from({ length: RUN_LIMITS.files }, (_, n) => `${n}`);
+    attach[0] = "a".repeat(RUN_LIMITS.path + 1);
+    expect(runCall([call({ attach, script: "ls" })])?.attach).toHaveLength(
+      RUN_LIMITS.files
+    );
   });
 });
 
