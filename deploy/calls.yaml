@@ -1,0 +1,88 @@
+# The media of one company's calls: LiveKit, which carries it, and the voice service (agentes-voice), which controls
+# LiveKit. ops/calls-host.ts makes the settings and the secrets this file asks for, and runs it (docs/calls-host.md).
+# Nothing here keeps anything: a call lives in PopOS's database, and only its room is here.
+name: popos-calls_${POPOS_CALLS_SLUG:?Run ops/calls-host.ts}
+
+x-service: &service
+  init: true
+  restart: unless-stopped
+  # Nobody, with no rights and nowhere to write.
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [calls]
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  livekit:
+    <<: *service
+    # The version the proof runs (test/helpers/livekit-api.ts). test/calls-host.test.ts keeps them the same.
+    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
+    # Told to stop, it waits for everyone in a call to leave. Whoever stops it has decided.
+    stop_grace_period: 5s
+    environment:
+      # The secret is quoted for LiveKit, which would read one made only of digits as a number and drop it.
+      LIVEKIT_KEYS: '${POPOS_CALLS_LIVEKIT_KEY:?Run ops/calls-host.ts}: "${POPOS_CALLS_LIVEKIT_SECRET:?Run ops/calls-host.ts}"'
+      # No Redis on purpose: with one, a LiveKit that died comes back with whoever was in it still there (docs/adr/0015).
+      LIVEKIT_CONFIG: |
+        port: 7880
+        logging:
+          level: info
+        rtc:
+          tcp_port: ${POPOS_CALLS_TCP_PORT:-7881}
+          udp_port: ${POPOS_CALLS_UDP_PORT:-7882}
+          use_external_ip: false
+          node_ip: ${POPOS_CALLS_PUBLIC_IP:?Run ops/calls-host.ts}
+        room:
+          auto_create: false
+        token_revocation:
+          enabled: true
+    ports:
+      # Signalling and commands. Whoever reaches this port with an old credential goes around PopOS.
+      - ${POPOS_CALLS_PRIVATE_IP:?Run ops/calls-host.ts}:${POPOS_CALLS_SIGNAL_PORT:-7880}:7880
+      # Media. LiveKit tells browsers the port it listens on, so it is the same on both sides.
+      - 0.0.0.0:${POPOS_CALLS_TCP_PORT:-7881}:${POPOS_CALLS_TCP_PORT:-7881}
+      - 0.0.0.0:${POPOS_CALLS_UDP_PORT:-7882}:${POPOS_CALLS_UDP_PORT:-7882}/udp
+    healthcheck:
+      test: [CMD, wget, -q, -T, "4", -O, /dev/null, "http://127.0.0.1:7880/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    mem_limit: ${POPOS_CALLS_LIVEKIT_MEMORY:-4g}
+    pids_limit: 512
+
+  voice:
+    <<: *service
+    # By its content, so a tag that moves changes nothing here. It is on this host already: nothing publishes it.
+    image: ${POPOS_CALLS_VOICE_IMAGE:?Run ops/calls-host.ts}
+    pull_policy: never
+    stop_grace_period: 10s
+    depends_on:
+      livekit:
+        condition: service_healthy
+    environment:
+      SERVICE_TOKEN: ${POPOS_CALLS_VOICE_TOKEN:?Run ops/calls-host.ts}
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_API_KEY: ${POPOS_CALLS_LIVEKIT_KEY}
+      LIVEKIT_API_SECRET: ${POPOS_CALLS_LIVEKIT_SECRET}
+      DATA_DIR: /data
+    ports:
+      - ${POPOS_CALLS_PRIVATE_IP}:${POPOS_CALLS_VOICE_PORT:-7890}:7890
+    # What ops/calls-host.ts asks before it says the calls are up is more than a check from here could.
+    tmpfs:
+      - /data:size=16m,mode=1777
+      - /tmp:size=64m,mode=1777
+    cpus: 1
+    mem_limit: ${POPOS_CALLS_VOICE_MEMORY:-1g}
+    pids_limit: 128
+
+networks:
+  # Of this company's two services only.
+  calls: {}

@@ -2,7 +2,7 @@
 
 Uma reunião de áudio ou vídeo acontece dentro de uma conversa, e quem lê a conversa pode entrar. Só há uma por conversa.
 
-O botão de reunião só aparece quando o servidor recebe [as variáveis de reunião](server.md#calls). A instalação do LiveKit e do serviço de voz ainda não vem com o PopOS.
+O botão de reunião só aparece quando o servidor recebe [as variáveis de reunião](server.md#calls). O comando [`calls-host`](calls-host.md) instala o LiveKit e o serviço de voz.
 
 As regras ficam em `src/core/postgres/calls.ts`, e `src/server/postgres-calls.ts` as liga às páginas. A porta da mídia é `src/server/call-door.ts`, e o serviço de voz é chamado por `src/server/voice-service.ts`. O [ADR 0015](adr/0015-porta-da-reuniao.md) explica por que é assim.
 

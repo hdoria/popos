@@ -179,7 +179,7 @@ At most 3,000 sign-in codes and invites go out in an hour. Past that, the log sa
 
 ## Calls
 
-Audio and video calls in a conversation need two more programs: [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which carries the media, and the voice service (`agentes-voice`), which controls it. With them set up, a button to call appears in channels and in conversations between two people. Browsers only give a page the camera and the microphone over HTTPS. [Reuniões](postgres-calls.md) has the rules, and [ADR 0015](adr/0015-porta-da-reuniao.md) says why the browser reaches LiveKit's signalling only through this server.
+Audio and video calls in a conversation need two more programs: [LiveKit](https://docs.livekit.io/home/self-hosting/deployment/), which carries the media, and the voice service (`agentes-voice`), which controls it. [`calls-host`](calls-host.md) starts both with one command. With them set up, a button to call appears in channels and in conversations between two people. Browsers only give a page the camera and the microphone over HTTPS. [Reuniões](postgres-calls.md) has the rules, and [ADR 0015](adr/0015-porta-da-reuniao.md) says why the browser reaches LiveKit's signalling only through this server.
 
 | Variable | Default | |
 |---|---|---|
@@ -192,8 +192,8 @@ Without any of them, this server offers no calls, and ends the ones in progress 
 
 - Keep both addresses on a private network. Whoever reaches LiveKit's signalling port with an old credential enters without this server knowing, until it compares the room with the call, every 5 seconds. Use `http` only inside that network.
 - LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
-- Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed.
-- A reverse proxy in front of this server must pass WebSocket connections under `/calls/`.
+- Set `room.auto_create: false` in LiveKit. Otherwise a credential reopens a room that was closed. Don't give it Redis: after a crash, it would bring back whoever was in a call. `calls-host` does both.
+- A reverse proxy in front of this server must pass WebSocket connections under `/calls/`. Caddy, which [`new-client`](new-client.md) sets up, closes them when it loads another configuration: the calls connect again by themselves, and the audio and video, which don't go through it, don't stop.
 - When something goes wrong with the media, the log has the status the service gave, never its words, the token or a credential. The same line comes at most once a minute.
 
 ## Signing in with the company's account
