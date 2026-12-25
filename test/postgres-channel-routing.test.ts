@@ -179,7 +179,7 @@ const changed = (page: Page): Message[] =>
     .flatMap((e) => (e.type === "message_changed" ? [e.message] : []))
     .filter((m) => m.author.kind === "agent");
 // What the page hears of a reply that can't be asked again.
-const GONE = "That agent is not available.";
+const GONE = "Esse agente não está disponível.";
 // What is left where a reply ended before it was written.
 const none = (status: string, reason: string | null) => [
   [{ reason, status }],
