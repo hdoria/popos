@@ -113,7 +113,7 @@ export function OnboardingFlow({ done, leave }: { done: () => void; leave: () =>
         const noName = store.you != null && (store.needsName || (store.me?.name ?? '').trim().length === 0);
         const noSpace = store.isAdmin && store.serves('updateSettings') && spaceIsDefault(store);
         if (noName || noSpace) s.push('you');
-        if (store.isAdmin && store.team.length === 0 && store.serves('saveAgent')) s.push('firstAgent');
+        if (store.managesAgents && store.team.length === 0) s.push('firstAgent');
       }
       setSteps(s);
     })();

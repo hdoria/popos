@@ -202,6 +202,9 @@ public actor Link {
     /// How long a call waits for its answer while nothing says it is on its way.
     public static let ANSWER: TimeInterval = 60
     private let patience: TimeInterval
+    /// The same for a call that takes the server longer. A draft may wait for its turn behind every
+    /// other answer of a subscription (waitLimit in src/core/ai/call-time.ts), then for its own time.
+    private static let LONGER: [String: TimeInterval] = ["draftAgent": 600]
     private static let LARGE = 16 * 1024
 
     /// Coming back to the app: whether the line it had is taken for dead without asking. Away for
@@ -251,12 +254,12 @@ public actor Link {
                     if status != 204 && status != 200 { self.answer(id, .failure(status == 401 ? Failure.signedOut : Failure.offline)) }
                 } catch { self.answer(id, .failure(Failure.offline)) }
             }
-            let asked = Date()
+            let asked = Date(), patience = Self.LONGER[method] ?? self.patience
             Task {
                 while true {
                     guard self.waiting[id] != nil else { return } // answered, or its line ended
                     let last = max(asked, self.movedAt, method == "snapshot" ? self.waitedAt : asked)
-                    let left = self.patience - Date().timeIntervalSince(last)
+                    let left = patience - Date().timeIntervalSince(last)
                     if left <= 0 { break }
                     try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000))
                 }

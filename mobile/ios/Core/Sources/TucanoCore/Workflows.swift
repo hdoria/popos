@@ -28,7 +28,7 @@ public struct MessageHit: Decodable, Identifiable, Sendable {
 }
 
 public enum RequestTarget: Equatable, Sendable {
-    case agent(String), channel(String), invalid(String), assistant
+    case agent(String), channel(String), invalid(String)
 
     public static func resolve(_ text: String, selected: String?, team: [Agent], channels: [Conversation]) -> Self {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -45,6 +45,6 @@ public enum RequestTarget: Equatable, Sendable {
         }
         if team.count == 1 { return .agent(team[0].id) }
         if let c = channels.first(where: { ["geral","general"].contains($0.name.lowercased()) }) ?? channels.first { return .channel(c.id) }
-        return team.first.map { .agent($0.id) } ?? .assistant
+        return team.first.map { .agent($0.id) } ?? .invalid("")
     }
 }
