@@ -827,6 +827,7 @@ describe("the server's side of a line", () => {
       heard(await line.next("me", says("one"), never));
     })();
     await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toHaveBeenCalledTimes(2);
     expect(heard).toHaveBeenLastCalledWith({ hold: [], jobs: [] });
   });
 

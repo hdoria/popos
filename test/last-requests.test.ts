@@ -1,22 +1,29 @@
 // What the server cuts when it stops, and what it lets end
 // (src/server/last-requests.ts).
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { Server, ServerResponse } from "node:http";
 import { connect } from "node:net";
 import type { Socket } from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openEventStream } from "../src/server/event-stream";
+import type { EventStream } from "../src/server/event-stream";
 import { LastRequests } from "../src/server/last-requests";
 
 const LONG = Buffer.alloc(20_000_000);
+
+const get = (path: string): string => `GET ${path} HTTP/1.1\r\nhost: x\r\n\r\n`;
 
 describe("the last requests of a server that stops", () => {
   let server: Server;
   let last: LastRequests;
   let done: EventTarget;
   let working: number;
+  let stream: EventStream | undefined;
+  let events: ServerResponse | undefined;
   const clients: Socket[] = [];
 
   const send = async (text: string): Promise<Socket> => {
@@ -40,6 +47,8 @@ describe("the last requests of a server that stops", () => {
   beforeEach(async () => {
     done = new EventTarget();
     working = 0;
+    stream = undefined;
+    events = undefined;
     server = createServer((req, res) => {
       void (async () => {
         for await (const _part of req) {
@@ -49,8 +58,16 @@ describe("the last requests of a server that stops", () => {
           res.end(LONG);
           return;
         }
+        if (req.url === "/events") {
+          const page = { acceptEncoding: "gzip", userAgent: "Mozilla/5.0" };
+          stream = openEventStream(res, page, {});
+          // More than the connection holds while nobody reads it.
+          stream.write(randomBytes(20_000_000).toString("hex"));
+          events = res;
+          return;
+        }
         working += 1;
-        await once(done, "done");
+        await once(done, req.url ?? "");
         res.end("saved");
       })().catch(() => null);
     });
@@ -81,11 +98,46 @@ describe("the last requests of a server that stops", () => {
     last.stop();
     server.close();
     expect(last.cut()).toBe(0);
-    done.dispatchEvent(new Event("done"));
+    done.dispatchEvent(new Event("/join"));
     await closed;
     await vi.waitFor(() => {
       expect(heard).toContain("saved");
     });
+  });
+
+  it("answers every request of a connection before it closes it", async () => {
+    const client = await send(get("/first") + get("/second"));
+    let heard = "";
+    client.setEncoding("utf-8").on("data", (part: string) => {
+      heard += part;
+    });
+    await vi.waitFor(() => {
+      expect(working).toBe(2);
+    });
+    const ended = once(client, "end");
+    last.stop();
+    server.close();
+    done.dispatchEvent(new Event("/first"));
+    await vi.waitFor(() => {
+      expect(heard).toContain("saved");
+    });
+    done.dispatchEvent(new Event("/second"));
+    await ended;
+    expect(heard.split("saved")).toHaveLength(3);
+  });
+
+  it("cuts a page that stopped reading its events", async () => {
+    const client = await send(get("/events"));
+    client.pause();
+    await vi.waitFor(() => {
+      expect(events?.writableNeedDrain).toBeTruthy();
+    });
+    const closed = once(server, "close");
+    last.stop();
+    server.close();
+    stream?.end();
+    expect(last.cut()).toBe(1);
+    await closed;
   });
 
   it.each([

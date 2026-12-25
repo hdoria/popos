@@ -5,12 +5,6 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 
-const closeWith = (req: IncomingMessage, res: ServerResponse): void => {
-  res.once("finish", () => {
-    req.socket.end();
-  });
-};
-
 export class LastRequests {
   private readonly open = new Map<ServerResponse, IncomingMessage>();
   private readonly sockets = new Set<Socket>();
@@ -29,7 +23,7 @@ export class LastRequests {
         this.open.delete(res);
       });
       if (this.stopping) {
-        closeWith(req, res);
+        this.closeWith(req, res);
       }
     });
   }
@@ -38,15 +32,16 @@ export class LastRequests {
   stop(): void {
     this.stopping = true;
     for (const [res, req] of this.open) {
-      closeWith(req, res);
+      this.closeWith(req, res);
     }
   }
 
-  // How many connections it closed.
+  // How many connections it closed. An answer nobody reads is no work either,
+  // also while whoever writes it waits to end it (event-stream.ts).
   cut(): number {
     const working = new Set<Socket>();
     for (const [res, { complete, socket }] of this.open) {
-      if (complete && !res.writableEnded) {
+      if (complete && !res.writableEnded && !res.writableNeedDrain) {
         working.add(socket);
       }
     }
@@ -55,5 +50,15 @@ export class LastRequests {
       socket.destroy();
     }
     return rest.length;
+  }
+
+  // Unless another request came on the same connection and waits its turn.
+  private closeWith({ socket }: IncomingMessage, res: ServerResponse): void {
+    res.once("finish", () => {
+      this.open.delete(res);
+      if (![...this.open.values()].some((req) => req.socket === socket)) {
+        socket.end();
+      }
+    });
   }
 }
