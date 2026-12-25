@@ -561,7 +561,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
     expect(output).not.toContain(KEY);
   }, 240_000);
 
-  it("gets the app's own styles when the network loses them once", async () => {
+  it("gets the app's own styles when the network loses them for a while", async () => {
     const page = await signIn(DESKTOP);
     await page.locator(".sidebar").waitFor();
     const asked: string[] = [];
@@ -570,7 +570,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
         asked.push(r.url());
       }
     });
-    await lose(page, /\/index-[^/]*\.css$/u, 1);
+    await lose(page, /\/index-[^/]*\.css$/u, 3);
     await page.reload();
     await expect
       .poll(
@@ -580,7 +580,7 @@ describe.skipIf(!ready)("the first setup in the browser on PostgreSQL", () => {
             .evaluate((e) => getComputedStyle(e).display)
       )
       .toBe("flex");
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(4);
     expect(errors).toStrictEqual([]);
   }, 120_000);
 

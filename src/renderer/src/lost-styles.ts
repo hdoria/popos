@@ -1,17 +1,46 @@
-// Styles that the network lost, asked for once more. The browser asks for the
-// app's own once a page, and Vite for each screen's: without this, the app, or
-// the next screen that shares the file, would stay without them.
-const AGAIN_MS = 1000;
+// Styles that the network lost, asked for again. The browser asks for the app's
+// own once a page, and Vite for each screen's: without this, the app, or the
+// next screen that shares the file, would stay without them.
 
-const askAgain = (lost: HTMLLinkElement): void => {
-  setTimeout(() => {
-    const link = document.createElement("link");
-    link.crossOrigin = lost.crossOrigin;
-    link.dataset.again = "";
-    link.href = lost.href;
-    link.rel = "stylesheet";
-    lost.after(link);
-  }, AGAIN_MS);
+// How long before each new request. After the last one, a file that is really
+// gone is left alone until the network drops and comes back.
+const WAITS_MS = [1000, 2000, 4000, 8000, 16_000];
+
+// The ones still missing, and which attempt each link was.
+const missing = new Set<HTMLLinkElement>();
+const attempts = new WeakMap<HTMLLinkElement, number>();
+
+const askAgain = (lost: HTMLLinkElement, attempt: number): void => {
+  // The network came back during the wait, and it was asked for then.
+  if (!missing.delete(lost)) {
+    return;
+  }
+  const link = document.createElement("link");
+  link.crossOrigin = lost.crossOrigin;
+  link.href = lost.href;
+  link.rel = "stylesheet";
+  attempts.set(link, attempt);
+  // In the same place, for the order of the styles, and only then without the
+  // one before, which may still be worth something.
+  const dropBefore = (): void => {
+    lost.remove();
+  };
+  link.addEventListener("load", dropBefore);
+  link.addEventListener("error", dropBefore);
+  lost.after(link);
+};
+
+// Both the first look and the browser's own word can find the same one.
+const noteLost = (link: HTMLLinkElement): void => {
+  if (missing.has(link)) {
+    return;
+  }
+  missing.add(link);
+  const attempt = attempts.get(link) ?? 0;
+  const wait = WAITS_MS[attempt];
+  if (wait !== undefined) {
+    setTimeout(askAgain, wait, link, attempt + 1);
+  }
 };
 
 // One still on its way has no sheet yet: Safari runs the app before it comes,
@@ -34,20 +63,21 @@ export const askLostStylesAgain = (): void => {
     'link[rel="stylesheet"]'
   )) {
     if (wasLost(link)) {
-      askAgain(link);
+      noteLost(link);
     }
   }
   document.addEventListener(
     "error",
     ({ target }) => {
-      if (
-        target instanceof HTMLLinkElement &&
-        target.rel === "stylesheet" &&
-        target.dataset.again === undefined
-      ) {
-        askAgain(target);
+      if (target instanceof HTMLLinkElement && target.rel === "stylesheet") {
+        noteLost(target);
       }
     },
     true
   );
+  window.addEventListener("online", () => {
+    for (const link of missing) {
+      askAgain(link, 0);
+    }
+  });
 };
