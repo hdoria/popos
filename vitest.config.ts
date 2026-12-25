@@ -18,6 +18,9 @@ export default defineConfig({
     // No waiting for the disk on each write to a database the test throws away (src/core/db.ts).
     env: { TUCANO_DB_SYNC: 'off' },
     testTimeout: process.platform === 'win32' ? 60_000 : 5_000,
-    hookTimeout: process.platform === 'win32' ? 60_000 : 10_000
+    hookTimeout: process.platform === 'win32' ? 60_000 : 10_000,
+    // The PostgreSQL proof waits for real pages, which on a busy machine take over the second `expect.poll` gives by
+    // default. As long as the pages' own waits there; a check that passes ends at once all the same.
+    expect: { poll: { timeout: process.env.POSTGRES_PROOF === '1' ? 20_000 : 1000 } }
   }
 })

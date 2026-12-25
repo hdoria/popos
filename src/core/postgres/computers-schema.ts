@@ -1,4 +1,4 @@
-// The runners of 0088_agent_computers.sql (computers.ts). As in schema.ts,
+// The runners of 0091_agent_computers.sql (computers.ts). As in schema.ts,
 // checks use PostgreSQL's spelling so the catalog test compares them exactly.
 import { sql } from "drizzle-orm";
 import {

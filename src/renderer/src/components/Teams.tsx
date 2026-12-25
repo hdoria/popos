@@ -12,6 +12,7 @@ import { L } from '../../../shared/lang'
 import type { PersonView } from '../../../shared/people-view'
 import { MAX_TEAM_NAME, MAX_TEAMS, teamPersonRefusal, type TeamLosses, type TeamView } from '../../../shared/teams'
 import { isReleased } from '../../../shared/types'
+import { readAgain } from '../read-again'
 import { NoAnswer, Refused } from '../rpc-errors'
 import { call } from '../rpc'
 import { serves } from '../served'
@@ -65,11 +66,20 @@ export function TeamsCard({ access, people }: { access: AccessView; people: Pers
   }
   useEffect(() => {
     const mine = ++latest.current
-    void call('teams').then(
-      (list) => mine === latest.current && (setTeams(list), setFailed(false)),
-      () => mine === latest.current && setFailed(true)
-    )
-    return () => void latest.current++
+    const stop = readAgain(async () => await call('teams'), (list) => {
+      if (mine === latest.current) {
+        setTeams(list)
+        setFailed(false)
+      }
+    }, () => {
+      if (mine === latest.current) {
+        setFailed(true)
+      }
+    })
+    return () => {
+      latest.current++
+      stop()
+    }
   }, [roster, tries])
 
   const team = teams?.find((t) => t.id === open)

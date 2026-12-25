@@ -10,11 +10,11 @@ const MOST_LATER_MS = 5 * 60_000;
 
 // Chrome, Edge on Android, Brave, Opera and Samsung; Firefox; Edge on Windows;
 // Safari.
-const HOSTS = [
-  /^fcm\.googleapis\.com$/u,
-  /^[a-z0-9-]+\.push\.services\.mozilla\.com$/u,
-  /^[a-z0-9-]+\.notify\.windows\.com$/u,
-  /^[a-z0-9-]+\.push\.apple\.com$/u,
+const SERVICES: [string, RegExp][] = [
+  ["google", /^fcm\.googleapis\.com$/u],
+  ["mozilla", /^[a-z0-9-]+\.push\.services\.mozilla\.com$/u],
+  ["microsoft", /^[a-z0-9-]+\.notify\.windows\.com$/u],
+  ["apple", /^[a-z0-9-]+\.push\.apple\.com$/u],
 ];
 
 export interface PushAddress extends PushKeys {
@@ -42,18 +42,24 @@ export type PushSend = (
   signal: AbortSignal
 ) => Promise<Sent>;
 
-export function isPushService(endpoint: string): boolean {
+// Which of them an address is of, whatever machine of theirs it names.
+export function pushService(endpoint: string): string | undefined {
   const url = URL.parse(endpoint);
-  return (
-    url !== null &&
-    url.protocol === "https:" &&
-    url.port === "" &&
-    url.username === "" &&
-    url.password === "" &&
-    url.hash === "" &&
-    HOSTS.some((host) => host.test(url.hostname))
-  );
+  if (
+    url?.protocol !== "https:" ||
+    url.port !== "" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.hash !== ""
+  ) {
+    return undefined;
+  }
+  const found = SERVICES.find(([, host]) => host.test(url.hostname));
+  return found?.[0];
 }
+
+export const isPushService = (endpoint: string): boolean =>
+  pushService(endpoint) !== undefined;
 
 // Retry-After, in seconds or as a date.
 function waitAsked(header: string | null, now: number): number | undefined {

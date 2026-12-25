@@ -11,6 +11,7 @@ import { L } from '../../../shared/lang'
 import { type AccessView, MAX_ROLE_NAME, PERMISSIONS, type PendingInvite, type Permission, type RoleView, SENSITIVE } from '../../../shared/administration'
 import { abilities, mayAct, mayChangeBaseRole, oversees, type PeopleAndRoles, type PersonView } from '../../../shared/people-view'
 import type { Person } from '../../../shared/types'
+import { readAgain } from '../read-again'
 import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
@@ -69,21 +70,14 @@ export function PeopleRolesPage(): ReactNode {
   const [error, setError] = useState(false)
   const [tries, setTries] = useState(0)
 
-  useEffect(() => {
-    let live = true
-    void call('peopleAndRoles').then(
-      (view) => live && (setLoaded({ view, people }), setError(false)),
-      () => {
-        if (!live) return
-        // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
-        setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
-        setError(true)
-      }
-    )
-    return () => {
-      live = false
-    }
-  }, [people, tries])
+  useEffect(() => readAgain(async () => await call('peopleAndRoles'), (view) => {
+    setLoaded({ view, people })
+    setError(false)
+  }, () => {
+    // Without an answer the last list stays, and any window open over it, unless the reader's role changed.
+    setLoaded((last) => (last && people.some((p) => p.id === last.view.access.id && p.role === last.view.access.role) ? last : null))
+    setError(true)
+  }), [people, tries])
 
   // Suspending or reactivating moves a row to the other list, so the focus follows it there.
   const [landing, setLanding] = useState<{ list: 'people' | 'suspended'; id: string } | null>(null)
@@ -106,14 +100,9 @@ export function PeopleRolesPage(): ReactNode {
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
     if (!mayInvite) return void setInvites(null)
-    let live = true
-    void call('openInvites').then(
-      (list) => live && setInvites(list),
-      () => live && setInvites(null)
-    )
-    return () => {
-      live = false
-    }
+    return readAgain(async () => await call('openInvites'), setInvites, () => {
+      setInvites(null)
+    })
   }, [mayInvite, invitesRev, people])
 
   return (

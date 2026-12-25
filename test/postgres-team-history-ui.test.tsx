@@ -1,7 +1,7 @@
 // Exercise the whole access check, including a demotion while a history page is still in flight.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
-import { afterEach, beforeEach, expect, it, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest'
 import { ACTIVITY_PAGE_SIZE, AUDIT_KINDS, type AccessView } from '../src/shared/administration'
 import { L } from '../src/shared/lang'
 import type { Method, Params, Result } from '../src/shared/rpc'
@@ -48,6 +48,7 @@ vi.mock('../src/renderer/src/components/Pages', () => ({
 const { createRoot } = await import('react-dom/client')
 const { PeopleRolesPage } = await import('../src/renderer/src/components/PeopleRoles')
 const { setServed } = await import('../src/renderer/src/served')
+const { NoAnswer, Refused } = await import('../src/renderer/src/rpc-errors')
 let root: ReturnType<typeof createRoot>
 const draw = async (...history: Method[]): Promise<void> => {
   setServed({ postgres: { methods: ['peopleAndRoles', ...history] } })
@@ -353,4 +354,66 @@ it('discards the history on refusal and retries without exposing the error', asy
   await act(async () => document.querySelector<HTMLButtonElement>('[role=alert] button')!.click())
   expect(rows()).toHaveLength(1)
   expect(removedPeople).toHaveBeenCalledTimes(2)
+})
+
+const seconds = async (n: number): Promise<void> => {
+  await act(async () => { await vi.advanceTimersByTimeAsync(n * 1000) })
+}
+describe('a read the network lost', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('comes by itself in both cards, which stay as loading until then', async () => {
+    activity.mockRejectedValueOnce(new NoAnswer('no answer'))
+    removedPeople.mockRejectedValueOnce(new NoAnswer('no answer'))
+    await open()
+    expect(log()!.textContent).toContain(L('ui.account.loading'))
+    expect(departures()!.textContent).toContain(L('ui.account.loading'))
+    await seconds(1)
+    expect(rows()).toHaveLength(1)
+    expect(departures()!.textContent).toContain(departed.name)
+    await seconds(60)
+    expect(activity).toHaveBeenCalledTimes(2)
+    expect(removedPeople).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes both cards away after the last one, and leaves it to the person', async () => {
+    activity.mockRejectedValue(new NoAnswer('no answer'))
+    await open()
+    await seconds(12)
+    expect(departures()!.textContent).toContain(departed.name)
+    await seconds(1)
+    expect(activity).toHaveBeenCalledTimes(4)
+    expect(log()).toBeNull()
+    expect(departures()).toBeNull()
+    expect(document.body.textContent).toContain(L('ui.peopleRoles.tryAgain'))
+  })
+
+  it('takes both cards away at once when the server refused', async () => {
+    activity.mockRejectedValueOnce(new Refused('no', 'not-allowed'))
+    await open()
+    expect(log()).toBeNull()
+    expect(departures()).toBeNull()
+    await seconds(60)
+    expect(activity).toHaveBeenCalledOnce()
+  })
+
+  it('keeps what is shown while the older entries are asked for again', async () => {
+    activity.mockResolvedValueOnce(Array.from({ length: ACTIVITY_PAGE_SIZE }, (_, i) => ({ ...entry, id: String(i) })))
+    await open()
+    activity.mockRejectedValueOnce(new NoAnswer('no answer')).mockResolvedValueOnce([{ ...entry, id: 'older' }])
+    await older()
+    expect(rows()).toHaveLength(ACTIVITY_PAGE_SIZE)
+    await seconds(1)
+    expect(rows()).toHaveLength(ACTIVITY_PAGE_SIZE + 1)
+  })
+
+  it('is dropped by a new filter', async () => {
+    await open()
+    activity.mockRejectedValueOnce(new NoAnswer('no answer'))
+    await filter(L('ui.people.kind'), 'invite')
+    await filter(L('ui.people.kind'), 'person')
+    await seconds(60)
+    expect(activity.mock.calls.map(([asked]) => asked.kind)).toStrictEqual([undefined, 'invite', 'person'])
+  })
 })

@@ -68,6 +68,7 @@ const { Dialogs } = await import("../src/renderer/src/components/Dialogs");
 const { Composer, ConversationView } =
   await import("../src/renderer/src/components/Conversation");
 const { setServed } = await import("../src/renderer/src/served");
+const { setAgentAccess } = await import("../src/renderer/src/postgres-agents");
 
 const ana: Person = { about: "", id: "ana", name: "Ana", role: "owner" };
 const bia: Person = { about: "", id: "bia", name: "Bia", role: "member" };
@@ -97,6 +98,7 @@ const channel: Conversation = {
 const METHODS: Method[] = ["snapshot", "renameChannel", "sendMessage"];
 const LEAD = "Um agente líder";
 const MENTION = "Só quem for marcado";
+const AUTO = "Escolha automática";
 
 let root: ReturnType<typeof createRoot> | undefined;
 const page = (): HTMLElement => {
@@ -200,7 +202,7 @@ test("offers the channel's own agents to lead it, and saves the one chosen", asy
       (o) => o.textContent
     )
   ).toStrictEqual(["Lia", "Léo"]);
-  expect(page().innerHTML).toContain("mesmo quando não responde");
+  expect(page().innerHTML).toContain("mesmo quando ninguém responde");
   await click("Salvar");
   expect(writes()).toStrictEqual([
     ["setChannelAnswers", { agentId: "lia", answers: "lead", id: "ch" }],
@@ -219,6 +221,29 @@ test("goes back to mentions, and sends nothing when nothing changed", async () =
   await click("Salvar");
   expect(writes()).toStrictEqual([
     ["setChannelAnswers", { answers: "mention", id: "ch" }],
+  ]);
+});
+
+test("leaves the choice to the AI, and comes back to a lead", async () => {
+  await settings();
+  await click(AUTO);
+  expect(leadField()).toBeNull();
+  expect(page().innerHTML).toContain("mesmo quando ninguém responde");
+  await click("Salvar");
+  expect(writes()).toStrictEqual([
+    ["setChannelAnswers", { answers: "auto", id: "ch" }],
+  ]);
+  rpc.mockClear();
+  conversation({ answers: "auto" });
+  await settings();
+  expect([chosen(AUTO), chosen(LEAD)]).toStrictEqual(["true", "false"]);
+  await click("Salvar");
+  expect(writes()).toStrictEqual([]);
+  await settings();
+  await click(LEAD);
+  await click("Salvar");
+  expect(writes()).toStrictEqual([
+    ["setChannelAnswers", { agentId: "lia", answers: "lead", id: "ch" }],
   ]);
 });
 
@@ -254,7 +279,10 @@ test("tells what a channel does before anyone chooses, and keeps that when it is
 test("asks for an agent in the channel first, not one archived or in test", async () => {
   conversation({ members: ["old", "new"] });
   await expect(settings()).resolves.toContain("coloque antes um agente");
-  expect(button(LEAD).disabled).toBeTruthy();
+  expect([LEAD, AUTO].map((b) => button(b).disabled)).toStrictEqual([
+    true,
+    true,
+  ]);
 });
 
 test("names a lead that can't be picked now, or says it is one this person doesn't see", async () => {
@@ -325,6 +353,59 @@ test("says on the answer why that agent spoke, and only when nobody called it", 
   expect(why[0]?.getAttribute("title")).toContain("Lia é o agente escolhido");
 });
 
+test("says that the AI chose it, and the reason it gave", async () => {
+  await answer("chosen", { at: 3, picked: "auto" });
+  await answer("again", { at: 3, picked: "auto", pickedWhy: "abre a loja" });
+  await answer("because", {
+    at: 4,
+    author: { id: "leo", kind: "agent" },
+    picked: "auto",
+    pickedWhy: "cuida da <b>loja</b>",
+  });
+  await chat();
+  const why = [...document.querySelectorAll(".channel-answers__why")].slice(-3);
+  expect(why.map((w) => w.textContent)).toStrictEqual([
+    "respondeu por escolha automática",
+    "escolhido pela IA: abre a loja",
+    "escolhido pela IA: cuida da <b>loja</b>",
+  ]);
+  expect(why[2]?.getAttribute("title")).toContain("e Léo podia ajudar");
+});
+
+test("drops what kept the lead from answering once the channel chooses another way", async () => {
+  setServed({
+    postgres: { methods: [...METHODS, "setChannelAnswers", "agentReplies"] },
+  });
+  setAgentAccess({ manage: false, service: "available" });
+  const out = {
+    agentId: "leo",
+    conversationId: "ch",
+    createdAt: 1,
+    id: "out",
+    leadOut: true,
+    picked: "lead",
+    reason: "spending-limit",
+    requestId: "m1",
+    status: "failed",
+  };
+  let left: unknown[] = [out];
+  rpc.mockImplementation(
+    async (method) =>
+      await Promise.resolve(method === "agentReplies" ? left : undefined)
+  );
+  conversation({ answers: "lead", lead: "leo" });
+  await chat();
+  const why = "Quem responde a essas mensagens se escolhe";
+  expect(page().innerHTML).toContain(why);
+  left = [];
+  await act(async () => {
+    conversation({ answers: "mention" });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).not.toContain(why);
+  setAgentAccess(undefined);
+});
+
 test("says over the field who answers a message without an @", async () => {
   conversation({ answers: "lead", lead: "leo" });
   await expect(chat()).resolves.toContain(
@@ -336,16 +417,29 @@ test("says over the field who answers a message without an @", async () => {
     await Promise.resolve();
   });
   expect(page().innerHTML).not.toContain("responde se puder ajudar");
+  // Among several, nobody knows yet which.
+  await act(async () => {
+    conversation({ answers: "auto" });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).toContain(
+    "Sem @, um agente do canal responde se puder ajudar"
+  );
+  await act(async () => {
+    conversation({ answers: "auto", members: ["old", "leo"] });
+    await Promise.resolve();
+  });
+  expect(page().innerHTML).toContain("Sem @, Léo responde se puder ajudar");
 });
 
-const thread = async (): Promise<string> => {
+const thread = async (threadId = "asked"): Promise<string> => {
   await act(async () => {
     root?.render(
       <Composer
         conversationId="ch"
         members={store.getState().agents.slice(0, 2)}
         placeholder=""
-        threadId="asked"
+        threadId={threadId}
       />
     );
     await Promise.resolve();
@@ -365,9 +459,16 @@ test("says in a thread that the lead goes on there, once it answered in it", asy
   await expect(thread()).resolves.toContain(
     "Sem @, Lia responde se puder ajudar"
   );
+  // Where the AI chooses, any agent that answered there goes on.
+  conversation({ answers: "auto" });
+  await expect(thread()).resolves.toContain("um agente do canal responde");
   // Back to mentions, only an @ calls someone.
   conversation({ answers: "mention" });
   await expect(thread()).resolves.toContain(stays);
+  // Under an agent's own message, it is already there.
+  conversation({ answers: "lead", lead: "lia" });
+  await answer("news", { at: 4 });
+  await expect(thread("news")).resolves.toContain("Sem @, Lia responde");
 });
 
 test("does not say in the settings that an agent needs an @, where a lead can be chosen", async () => {

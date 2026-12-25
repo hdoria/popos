@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -15,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import { runBackup } from "../ops/backup";
 import {
@@ -33,20 +34,47 @@ import {
 } from "../ops/installation";
 import { newClient, UsageError } from "../ops/new-client";
 import type { Docker } from "../ops/new-client";
-import {
-  FORGET,
-  IS_ASIDE,
-  LEAVE,
-  parseOptions,
-  PUT_BACK,
-  SET_ASIDE,
-  update,
-} from "../ops/update";
+import { COPIED, IS_ASIDE, parseOptions, update } from "../ops/update";
 import type { Deps } from "../ops/update";
+
+// A disk that some of what is written doesn't reach.
+const disk = vi.hoisted(() => ({
+  fails: (_: string): boolean => false,
+  opened: new Map<number, string>(),
+}));
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  return {
+    ...fs,
+    fsyncSync: (fd) => {
+      if (disk.fails(disk.opened.get(fd) ?? "")) {
+        throw new Error("ENOSPC: no space left on device, fsync");
+      }
+      fs.fsyncSync(fd);
+    },
+    openSync: (file, flags, mode) => {
+      const fd = fs.openSync(file, flags, mode);
+      disk.opened.set(fd, String(file));
+      return fd;
+    },
+    renameSync: (from, to) => {
+      if (disk.fails(String(to))) {
+        throw new Error("EIO: i/o error, rename");
+      }
+      fs.renameSync(from, to);
+    },
+  };
+});
 
 const OLD = "popos-server:1.0.0-aaaaaaaaaaaa";
 const NEW = "popos-server:1.1.0-bbbbbbbbbbbb";
+const POSTGRES = "postgres:18.7-trixie@sha256:768da55b";
 const GIGABYTE = 1_000_000_000;
+
+// The mark after which nobody goes back, while it is written.
+const isLetIn = (file: string): boolean =>
+  path.basename(file).startsWith(".update.json.") &&
+  readFileSync(file, "utf-8").includes('"open"');
 
 describe("what update accepts", () => {
   it("takes installations by name, or all of them, and never both", () => {
@@ -113,12 +141,20 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   let said: string[] = [];
   let bytes = 5000;
   let free = 100 * GIGABYTE;
-  let postgres = "18";
+  let postgres = POSTGRES;
+  // Whether the registry that images come from answers.
+  let online = true;
   let clock = 0;
   // The last call that does anything, as if the run had been killed there: with
   // `after`, the call did its work and the run never heard of it.
   let killAt = { after: false, call: Infinity };
   let failing: RegExp | undefined;
+  // The last statement that PostgreSQL ends before it stops, and one that it
+  // refuses.
+  let lastStatement: string | undefined;
+  let refused: string | undefined;
+  // Whether what it says gets here.
+  let heard = true;
   let backups: string[] = [];
   let backup: Deps["backup"];
   let siteSays: string | undefined;
@@ -162,34 +198,71 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     it_.server = { image, state: way === "falls" ? "2 starting" : "0 healthy" };
   };
 
+  const alter = (databases: Host["databases"], statement: string): void => {
+    const {
+      kind,
+      name = "",
+      rest = "",
+    } = /^(?<kind>ALTER|CREATE|DROP) DATABASE (?:IF EXISTS )?(?<name>\w+)(?<rest>.*)$/u.exec(
+      statement
+    )?.groups ?? {};
+    const found = databases.get(name);
+    if (kind === "DROP") {
+      databases.delete(name);
+    } else if (kind === "CREATE") {
+      const from = databases.get("popos")?.holds ?? [];
+      databases.set(name, { holds: [...from], open: false });
+    } else if (kind === "ALTER") {
+      const to = /^ RENAME TO (?<to>\w+);$/u.exec(rest)?.groups?.to;
+      if (!found || (to !== undefined && databases.has(to))) {
+        throw new Error(`cannot do: ${statement}`);
+      }
+      if (to === undefined) {
+        found.open = rest.includes("true");
+      } else {
+        databases.delete(name);
+        databases.set(to, found);
+      }
+    }
+  };
+
   const sql = (slug: string, text: string): string => {
     const { databases, replies } = host(slug);
-    const popos = databases.get("popos") ?? { holds: [], open: false };
-    const before = databases.get("popos_before");
-    const asks = (statements: string[]): boolean =>
-      text === [...statements, ""].join("\n");
-    if (asks(SET_ASIDE)) {
-      databases.set("popos_before", { holds: [...popos.holds], open: false });
-    } else if (asks(LEAVE)) {
-      databases.delete("popos_before");
-      popos.open = true;
-    } else if (asks(PUT_BACK) && before) {
-      databases.set("popos_failed", { ...popos, open: false });
-      databases.set("popos", { ...before, open: true });
-      databases.delete("popos_before");
-    } else if (asks(FORGET)) {
-      databases.delete("popos_before");
-      databases.delete("popos_failed");
-    } else if (asks([IS_ASIDE])) {
-      return before ? "1" : "0";
-    } else if (text.includes("pg_database_size")) {
+    for (const statement of text.split("\n")) {
+      if (statement === refused) {
+        throw new Error("PostgreSQL refused it");
+      }
+      alter(databases, statement);
+      if (statement === lastStatement) {
+        throw new Error("the database stopped");
+      }
+    }
+    if (!heard) {
+      return "";
+    }
+    if (text.includes(IS_ASIDE)) {
+      return databases.has("popos_before") ? "1" : "0";
+    }
+    if (text.includes(`SELECT '${COPIED}';`)) {
+      return `t\n${COPIED}`;
+    }
+    if (text.includes("pg_database_size")) {
       return String(bytes);
-    } else if (text.includes("server_version_num")) {
+    }
+    if (text.includes("server_version_num")) {
       return "180007";
-    } else if (text.includes("agent_replies")) {
+    }
+    if (text.includes("agent_replies")) {
       return String(replies.length > 1 ? replies.shift() : (replies[0] ?? 0));
     }
     return "";
+  };
+
+  const pull = (image: string): void => {
+    if (!online) {
+      throw new Error("no route to the registry");
+    }
+    images.add(image);
   };
 
   // What `docker compose --file compose.yaml` does for one installation.
@@ -199,6 +272,10 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     if (args[0] === "stop" && it_.server) {
       it_.server.state = "stopped";
     }
+    // Compose brings what is missing by itself, before it starts anything.
+    if (args[0] === "up" && !images.has(postgres)) {
+      pull(postgres);
+    }
     if (args[0] === "up" && last === "server") {
       startServer(slug);
     }
@@ -206,7 +283,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       return it_.server ? `${slug}-server` : "";
     }
     if (args.includes("--images")) {
-      return `${NEW}\npostgres:${postgres}.7-trixie@sha256:768da55b`;
+      return `${NEW}\n${postgres}`;
     }
     if (args.includes("df")) {
       return `Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 ${free / 1024} 1% /`;
@@ -296,7 +373,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
       return found;
     }
     if (args[0] === "pull") {
-      images.add(args.at(-1) ?? "");
+      pull(args.at(-1) ?? "");
     }
     if (args[0] === "inspect") {
       const slug = args.at(-1)?.replace(/-server$/u, "") ?? "";
@@ -404,15 +481,20 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     writeFileSync(path.join(root, "_proxy", "settings.env"), "");
     hosts = new Map();
     ways = new Map();
-    images = new Set([OLD]);
+    images = new Set([OLD, POSTGRES]);
     calls = [];
     said = [];
     bytes = 5000;
     free = 100 * GIGABYTE;
-    postgres = "18";
+    postgres = POSTGRES;
+    online = true;
     clock = 0;
     killAt = { after: false, call: Infinity };
     failing = undefined;
+    lastStatement = undefined;
+    refused = undefined;
+    heard = true;
+    disk.fails = () => false;
     backups = [];
     backup = async (slug) => await Promise.resolve(backups.push(slug) > 0);
     siteSays = undefined;
@@ -454,7 +536,8 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     );
     expect(reloads).toHaveLength(2);
     const [closed = 0, opened = 0] = reloads;
-    expect(at(/ pull | build /u)).toBeLessThan(closed);
+    expect(at(/^pull /u)).toBeGreaterThan(-1);
+    expect(at(/^pull /u)).toBeLessThan(closed);
     expect(closed).toBeLessThan(at(/ stop server$/u));
     expect(at(/ stop server$/u)).toBeLessThan(at(/ up .* server$/u));
     const asked = calls.findLastIndex((line) => / wget /u.test(line));
@@ -599,6 +682,296 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     60_000
   );
 
+  // Of what is written beside a file before it takes its place.
+  const half = (slug: string): string[] =>
+    readdirSync(layout(slug).dir).filter((name) => name.startsWith("."));
+  // The databases there are whenever the version from before is started.
+  const roomTaken = (): { docker: Deps["docker"]; seen: string[][] } => {
+    const seen: string[][] = [];
+    const real = docker;
+    return {
+      docker: (signal) => async (args, o) => {
+        const { settings } = layout("acme");
+        if (
+          args.includes("up") &&
+          args.at(-1) === "server" &&
+          readEnv(settings).POPOS_IMAGE === OLD
+        ) {
+          seen.push([...host("acme").databases.keys()]);
+        }
+        return await real(signal)(args, o);
+      },
+      seen,
+    };
+  };
+
+  it("goes back when there is no room to say that people can be let in", async () => {
+    disk.fails = isLetIn;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+    expect(said.join("\n")).toContain("no space left on device");
+    expect(said.join("\n")).toContain("nothing that someone wrote is lost");
+    expect(half("acme")).toStrictEqual([]);
+  });
+
+  it("says that the site is closed while the disk stays full, and goes back later", async () => {
+    let full = false;
+    disk.fails = (file) => {
+      full ||= isLetIn(file);
+      return full;
+    };
+    await expect(run("acme")).rejects.toThrow(
+      /no space left on device.*Going back did not end either.*npm run update -- acme/su
+    );
+    expect(isOpen("acme")).toBeFalsy();
+    expect(holds("acme")).toStrictEqual(["history"]);
+    // What the new version made no longer takes any of it.
+    expect([...host("acme").databases.keys()]).toStrictEqual(["popos"]);
+    expect(half("acme")).toStrictEqual([]);
+    disk.fails = () => false;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+  });
+
+  // The file says it already, and a power cut could still take that back.
+  it("neither goes back nor opens the site until it is sure that the disk says so", async () => {
+    const real = docker;
+    const breaking: Deps["docker"] = (signal) => async (args, o) => {
+      const given = await real(signal)(args, o);
+      if (args.includes("up") && args.at(-1) === "server") {
+        disk.fails = (file) => file === layout("acme").dir;
+      }
+      return given;
+    };
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: breaking,
+      })
+    ).rejects.toThrow(
+      /stays on 1\.1\.0-bbbbbbbbbbbb.*may still be closed.*npm run update -- acme/su
+    );
+    const stays = (): void => {
+      expect(host("acme").server).toStrictEqual({
+        image: NEW,
+        state: "0 healthy",
+      });
+      expect(isOpen("acme")).toBeFalsy();
+      expect([...host("acme").databases.keys()]).toContain("popos_before");
+      expect(holds("acme")).toStrictEqual(["history", `migrated by ${NEW}`]);
+    };
+    stays();
+    await expect(run("acme")).rejects.toThrow("stays on 1.1.0-bbbbbbbbbbbb");
+    stays();
+    disk.fails = () => false;
+    await expect(run("acme")).resolves.toBeTruthy();
+    expect(host("acme").server?.image).toBe(NEW);
+    expect(holds("acme")).toStrictEqual([
+      "history",
+      `migrated by ${NEW}`,
+      `said on ${NEW}`,
+    ]);
+    expect([...host("acme").databases.keys()]).toStrictEqual(["popos"]);
+    expect(existsSync(layout("acme").update)).toBeFalsy();
+  });
+
+  it("frees what the version that failed took before the one from before starts", async () => {
+    ways.set(NEW, "unhealthy");
+    const { docker: looking, seen } = roomTaken();
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: looking,
+      })
+    ).resolves.toBeFalsy();
+    untouched("acme");
+    expect(seen).toStrictEqual([["popos"]]);
+  });
+
+  it("frees it on the next run when the way back stopped in between", async () => {
+    ways.set(NEW, "unhealthy");
+    lastStatement = "COMMIT;";
+    await expect(run("acme")).rejects.toThrow("Going back did not end");
+    expect([...host("acme").databases.keys()].toSorted()).toStrictEqual([
+      "popos",
+      "popos_failed",
+    ]);
+    expect(holds("acme")).toStrictEqual(["history"]);
+    lastStatement = undefined;
+    const { docker: looking, seen } = roomTaken();
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: looking,
+      })
+    ).resolves.toBeFalsy();
+    untouched("acme");
+    expect(seen).toStrictEqual([["popos"]]);
+  });
+
+  it("opens the site again even when what failed can't be removed", async () => {
+    ways.set(NEW, "unhealthy");
+    const stuck = "DROP DATABASE IF EXISTS popos_failed WITH (FORCE);";
+    const real = docker;
+    const making: Deps["docker"] = (signal) => async (args, o) => {
+      // Nothing is there to remove when the copy is made.
+      const copies = o?.input?.includes("TEMPLATE popos ") === true;
+      refused = copies ? undefined : stuck;
+      return await real(signal)(args, o);
+    };
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: making,
+      })
+    ).rejects.toThrow("PostgreSQL refused it");
+    expect(said.join("\n")).toContain("could not be removed yet");
+    expect(host("acme").server).toStrictEqual({
+      image: OLD,
+      state: "0 healthy",
+    });
+    expect(isOpen("acme")).toBeTruthy();
+    refused = undefined;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toContain(`said on ${OLD}`);
+  });
+
+  it("touches no database until it is told where the one from before is", async () => {
+    const real = docker;
+    const breaking: Deps["docker"] = (signal) => async (args, o) => {
+      heard = o?.input?.includes(IS_ASIDE) !== true;
+      return await real(signal)(args, o);
+    };
+    ways.set(NEW, "unhealthy");
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: breaking,
+      })
+    ).rejects.toThrow("Going back did not end");
+    expect(host("acme").databases.get("popos_before")?.holds).toStrictEqual([
+      "history",
+    ]);
+    heard = true;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+  });
+
+  it.each([
+    ["no copy", []],
+    ["the copy of an earlier run", ["older history"]],
+  ])(
+    "starts nothing on the only database when copying it did nothing and left %s",
+    async (_, older) => {
+      const real = docker;
+      // Ends well, and what it was given never ran.
+      const deaf: Deps["docker"] = (signal) => async (args, o) =>
+        o?.input?.includes("TEMPLATE popos ") === true
+          ? ""
+          : await real(signal)(args, o);
+      if (older.length > 0) {
+        host("acme").databases.set("popos_before", {
+          holds: [...older],
+          open: false,
+        });
+      }
+      ways.set(NEW, "unhealthy");
+      await expect(
+        update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+          ...deps(),
+          docker: deaf,
+        })
+      ).resolves.toBeFalsy();
+      expect(said.join("\n")).toContain("did not say that popos was copied");
+      untouched("acme");
+      expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+    }
+  );
+
+  it("removes nothing until it is told that the one from before was put back", async () => {
+    const real = docker;
+    // Ends well, and what it was given never ran.
+    const deaf: Deps["docker"] = (signal) => async (args, o) =>
+      o?.input?.includes("popos_before RENAME TO popos;") === true
+        ? ""
+        : await real(signal)(args, o);
+    ways.set(NEW, "unhealthy");
+    await expect(
+      update(parseOptions(["acme", "--image", NEW, "--root", root]), {
+        ...deps(),
+        docker: deaf,
+      })
+    ).rejects.toThrow("was put back");
+    expect(host("acme").databases.get("popos_before")?.holds).toStrictEqual([
+      "history",
+    ]);
+    expect(isOpen("acme")).toBeFalsy();
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(holds("acme")).toStrictEqual(["history", `said on ${OLD}`]);
+  });
+
+  // A power cut could open it again, with the new version behind it.
+  it("is sure that the disk says that the site is closed before it goes on", async () => {
+    const sites = path.dirname(layout("acme").site);
+    const synced: number[] = [];
+    disk.fails = (file) => {
+      if (file === sites) {
+        synced.push(calls.length);
+      }
+      return false;
+    };
+    await run("acme");
+    const reloads = calls.flatMap((line, i) =>
+      line.includes(" reload ") ? [i] : []
+    );
+    // Right after, so that it can't keep a site closed either.
+    expect(synced).toStrictEqual(reloads.map((i) => i + 1));
+  });
+
+  it.each([
+    ["didn't fit", ".update-failed.log."],
+    ["couldn't take its place", "update-failed.log"],
+  ])("leaves nothing beside a log that %s", async (_, name) => {
+    ways.set(NEW, "unhealthy");
+    disk.fails = (file) => path.basename(file).startsWith(name);
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(said.join("\n")).toContain("could not be kept");
+    expect(half("acme")).toStrictEqual([]);
+  });
+
+  it("removes what a run killed while it kept a log left, and nothing else", async () => {
+    const { dir } = layout("acme");
+    const left = path.join(dir, ".update-failed.log.0123456789ab");
+    const others = [".update-failed.log.mine", "update-failed.log"];
+    for (const name of [path.basename(left), ...others]) {
+      writeFileSync(path.join(dir, name), "what the server said");
+    }
+    await run("acme", "--dry-run");
+    expect(existsSync(left)).toBeTruthy();
+    await expect(run("acme")).resolves.toBeTruthy();
+    expect(existsSync(left)).toBeFalsy();
+    expect(readdirSync(dir)).toStrictEqual(expect.arrayContaining(others));
+  });
+
+  it("goes on when it can't remove that", async () => {
+    // Stands in for a file that the disk doesn't let go.
+    const left = path.join(
+      layout("acme").dir,
+      ".update-failed.log.0123456789ab"
+    );
+    mkdirSync(left);
+    await expect(run("acme")).resolves.toBeTruthy();
+    expect(host("acme").server?.image).toBe(NEW);
+    expect(said.join("\n")).toContain("acme: WARNING: ");
+    expect(said.join("\n")).toContain(left);
+  });
+
   it("new-client and backup leave an update that didn't finish alone", async () => {
     failing = / stop server$/u;
     await expect(run("acme")).rejects.toThrow("Going back did not end");
@@ -738,7 +1111,7 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     [
       "runs on PostgreSQL 18 and this checkout brings 19",
       () => {
-        postgres = "19";
+        postgres = "postgres:19.0-trixie@sha256:9c1f2a";
       },
     ],
     [
@@ -792,6 +1165,29 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
     expect(calls.join("\n")).not.toContain(" reload ");
   });
 
+  it("has the PostgreSQL of this checkout before it closes the site", async () => {
+    images.delete(POSTGRES);
+    await expect(run("acme")).resolves.toBeTruthy();
+    const pulled = calls.indexOf(`pull ${POSTGRES}`);
+    expect(pulled).toBeGreaterThan(-1);
+    expect(pulled).toBeLessThan(
+      calls.findIndex((line) => line.includes(" reload "))
+    );
+    expect(said.join("\n")).toContain(`Downloading ${POSTGRES}`);
+  });
+
+  it("a registry that doesn't answer keeps no site closed", async () => {
+    images.add(NEW);
+    images.delete(POSTGRES);
+    online = false;
+    await expect(run("acme")).resolves.toBeFalsy();
+    untouched("acme");
+    expect(said.join("\n")).toContain(
+      "acme: not touched, no route to the registry"
+    );
+    expect(calls.join("\n")).not.toMatch(/ stop | up | reload /u);
+  });
+
   it("makes the encrypted backup first when there is one to make, and says when there isn't", async () => {
     await run("acme");
     expect(backups).toStrictEqual([]);
@@ -840,9 +1236,14 @@ describe.skipIf(process.platform === "win32")("update on a Docker host", () => {
   });
 
   it("a dry run only looks", async () => {
+    images.delete(POSTGRES);
     await expect(run("acme", "--dry-run")).resolves.toBeTruthy();
     untouched("acme");
     expect(images.has(NEW)).toBeFalsy();
+    expect(images.has(POSTGRES)).toBeFalsy();
+    expect(said).toContain(
+      `${POSTGRES} is not on this host yet: it would be downloaded first`
+    );
     expect(calls.join("\n")).not.toMatch(/ stop | up | reload |^pull/mu);
     expect(said.at(-1)).toBe(
       "acme: would go from 1.0.0-aaaaaaaaaaaa to 1.1.0-bbbbbbbbbbbb. Everything checks out"
