@@ -802,6 +802,16 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       d.steps.push(loses(calling(["ask_question", question])));
       await d.say(page, dm);
       await expect(said(dm)).resolves.toBe("");
+      // And in a file it makes, whose words aren't in the message.
+      await back();
+      const file = { format: "docx", message: "Here it is", name: "Places" };
+      d.steps.push(
+        calling(["make_file", file]),
+        loses(inWords(`# Places\n\n${minutes.name}`))
+      );
+      await d.say(page, dm);
+      expect(d.steps).toStrictEqual([]);
+      await expect(said(dm)).resolves.toBe("");
       // One that names no folder, or one that is still theirs, goes out.
       await back();
       d.steps.push(loses(inWords(`In ${kept.name}, yes`)));

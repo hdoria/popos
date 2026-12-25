@@ -1560,6 +1560,7 @@ export class AgentReplies implements ChatAgents {
           state.recalled = undefined
           state.computer = undefined
           state.told = false
+          state.named = undefined
         }
         if (state.next) {
           // Read again with the round. What the services said stays in it: they are not asked twice.
@@ -1709,7 +1710,7 @@ export class AgentReplies implements ChatAgents {
           this.options.fileFailed?.(made.error)
         }
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
-        await this.answer(row, missed === '' ? made.text : `${made.text}\n\n${missed}`, 'done', undefined, Date.now(), { file: made.file, reads: state.results, recalled, uses: state.uses, state })
+        await this.answer(row, missed === '' ? made.text : `${made.text}\n\n${missed}`, 'done', undefined, Date.now(), { file: made.file, inFile: `${JSON.stringify(state.file)}\n${outcome.text}`, reads: state.results, recalled, uses: state.uses, state })
       } else {
         const text = outcome.text.length > this.limits.answer ? `${outcome.text.slice(0, this.limits.answer - 1).trimEnd()}…` : outcome.text
         // oxlint-disable-next-line eslint/no-await-in-loop -- the end of it, unless it starts over
@@ -1808,10 +1809,10 @@ export class AgentReplies implements ChatAgents {
   // proposal, only if whoever asked still holds what running it takes, and the proposal is written with the message.
   // With a question, only in their DM, and the question is written with the message. With its `state`, an answer that only
   // an edited wiki page keeps from going out says so there and goes on, for startOver.
-  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
+  private async answer(row: ReplyRow, text: string, status: 'done' | 'failed', reason?: ReplyFailure, now = Date.now(), carries: { file?: NewAttachment | undefined; inFile?: string; named?: readonly string[] | undefined; proposal?: Proposal; question?: Question; reads?: KnowledgeRead[]; recalled?: readonly Recalled[]; uses?: ServiceUse[]; state?: Reading; truncated?: boolean } = {}): Promise<void> {
     const { proposal, question, state } = carries
     const attachments = carries.file ? [carries.file] : state?.computer?.attached ?? []
-    const told = { ...carries, named: carries.named ?? state?.named, words: [text, ...wordsOf(question)].join('\n') }
+    const told = { ...carries, named: carries.named ?? state?.named, words: [text, carries.inFile, ...wordsOf(question)].join('\n') }
     const reply = { id: row.id, agentId: row.agent_id, conversationId: row.conversation_id, requestedBy: row.requested_by }
     const gate: AgentGate = {
       allowed: async (c) => {
