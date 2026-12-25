@@ -144,7 +144,7 @@ import type { Arrival } from '../../shared/arrival'
 import { recordReplyReceipt, type ReplyReceipt } from './reply-receipts'
 import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
-import { ALONE, askedIn, asksRun, asksService, exchangeOf, madeIn, outOfTime, readsIn, readsInstead, type Round, roundOf } from './reply-lookups'
+import { ALONE, askedIn, asksRun, asksService, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
@@ -266,17 +266,18 @@ interface Reading {
 // here on may call it done. Or something found, and what it asked to change by mistake may be what it reads now.
 const weigh = (state: Reading, round: Round): void => {
   const [first] = madeIn(round)
-  const { misread, refused: before } = state
+  const { misread, refused } = state
+  // Nothing else was turned back since, and it calls the same tool again.
+  const again = misread !== undefined && refused === misread.after && callsAgain(round, misread.round)
+  const before = again ? misread.before : refused
   if (first?.refused !== undefined) {
-    state.refused = bothRefusals(before, { called: ['service_propose'], why: first.refused })
+    state.refused = bothRefusals(refused, { called: ['service_propose'], why: first.refused })
     state.misread = first.refused === 'reads' ? { round, before, after: state.refused } : undefined
     return
   }
   state.found = state.found === true || first !== undefined
-  if (misread !== undefined && before === misread.after && readsInstead(round, misread.round)) {
-    state.refused = misread.before
-    state.misread = undefined
-  }
+  state.refused = before
+  state.misread = again ? undefined : misread
 }
 
 // What a routine asks was written by whoever saved it last, not by whoever runs it.

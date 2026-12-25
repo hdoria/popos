@@ -755,7 +755,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Nor is it a change what it only had to read, once it reads it. One it asked for before that still is.
       const misread = propose(PEAR, "Tracker", READ.name);
       await d.ask([misread, read(), say("Two pears")]);
-      await d.ask([propose({}), misread, read(), say("Two pears. Done")]);
+      const over = propose({ q: "fig" }, "tracker", READ.name);
+      await d.ask([over, misread, read(), say("Two pears again")]);
+      const nowhere = propose(TREE, "Elsewhere");
+      await d.ask([nowhere, misread, read(), say("Two pears. Done")]);
       // What it makes goes out all the same.
       const file = { format: "docx", message: "The two pears", name: "Pears" };
       await d.ask([propose({}), calling("make_file", file), say("# Pears")]);
@@ -768,7 +771,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "I could not look",
         "There is no such service",
         "Two pears",
-        `Two pears. Done\n\n${note}`,
+        "Two pears again",
+        `Two pears. Done\n\n${unchanged("notMadeHere")}`,
         `The two pears\n\n${note}`,
       ]);
     }, 60_000);
