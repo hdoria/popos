@@ -817,6 +817,13 @@ describe("what to look at before sharing", () => {
     ["Senha\ntucano azul PIN:\n4821", ["PIN: ••••"]],
     ["PIN: 4821, Senha:\ntucano@example.com", ["PIN: ••••", "Senha: ••••"]],
     ["Senha:\nA senha do cofre:\nipê", ["A senha do cofre: ••••"]],
+    // What starts like a label may be the password, and so may all of the line.
+    ["Senha:\nsenha123, PIN:\n4821", ["Senha: ••••", "PIN: ••••"]],
+    ["Senha:\nsenha123", ["Senha: ••••"]],
+    ["Password:\n- secret", ["Password: ••••"]],
+    ["Senha do banco:\ntoken", ["Senha do banco: ••••"]],
+    ["Senha:\nchave de ouro", ["Senha: ••••"]],
+    ["## Senha\nsenha123", ["## Senha ••••"]],
   ])(
     "shows none of the password below in %j, though its line announces another",
     (text, shown) => {
@@ -825,6 +832,53 @@ describe("what to look at before sharing", () => {
       );
     }
   );
+
+  it.each([
+    ["Chave", "Senha:", "tucano azul", "| Senha: ••••"],
+    ["Chave", "Senha do WiFi:", "tucano2024", "| Senha do WiFi: ••••"],
+    ["Clave", "**Contraseña:**", "tucano azul", "| **Contraseña:** ••••"],
+    ["Token", "Senha da loja: Centro", "tucano", "| Senha da loja: ••••"],
+    ["Token", "a senha é:", "tucano@example.com", "| a senha é: ••••"],
+    ["Senha", "tucano azul, PIN: 4821", "ipê", "| •••• PIN: ••••"],
+  ])("reads the label in a cell under %s: %s", (title, cell, beside, shown) => {
+    expect(
+      kinds(`| ${title} | Valor |\n| --- | --- |\n| ${cell} | ${beside} |`)
+    ).toStrictEqual([["secret", shown]]);
+  });
+
+  it.each([
+    ["Wi-Fi, rede loja, Senha:\ntucano azul e o PIN é 4821", "Senha: ••••"],
+    ["Para o time da loja, a senha\n- tucano azul, PIN: 4821", "senha ••••"],
+    ["PIN (loja):\n- tucano azul PIN: 4821", "PIN (loja): ••••"],
+  ])(
+    "takes %j for a password announced, since the line below holds one",
+    (text, shown) => {
+      expect(kinds(text)).toStrictEqual([["secret", shown]]);
+    }
+  );
+
+  it("takes no step under a sentence for a password", () => {
+    expect(
+      kinds("Siga estes passos para trocar a senha:\n1. Abra o app\n2. Saia")
+    ).toStrictEqual([]);
+  });
+
+  it("keeps the most serious kinds when what isn't a password fills the list", () => {
+    const links = listed(60, (at) => `https://example.com/v${at}`).join("\n");
+    const { findings } = findingsIn(
+      [
+        { text: links, where: "Cores" },
+        { text: "Escreva a ana@example.com", where: "Faro" },
+      ],
+      []
+    );
+    expect(findings).toHaveLength(50);
+    expect(findings[0]).toStrictEqual({
+      kind: "email",
+      text: "ana@example.com",
+      where: "Faro",
+    });
+  });
 
   it("keeps the password that has a label when a table fills the list", () => {
     const other = [
@@ -869,6 +923,10 @@ describe("what to look at before sharing", () => {
     expect(sizeOf(listed(50, mail).join(" "))).toStrictEqual([50, false]);
     expect(sizeOf(listed(51, mail).join(" "))).toStrictEqual([50, true]);
     expect(sizeOf(listed(50, labeled).join("\n"))).toStrictEqual([50, false]);
+    expect(sizeOf(`${listed(50, labeled).join("\n")}\n\n`)).toStrictEqual([
+      50,
+      false,
+    ]);
     expect(sizeOf(listed(51, labeled).join("\n"))).toStrictEqual([50, true]);
   });
 

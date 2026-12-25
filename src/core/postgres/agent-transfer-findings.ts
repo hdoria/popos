@@ -127,7 +127,7 @@ const WHOLE_WORD = new RegExp(FIRST_WORD, "iuy");
 // Every label of a line, found to be a password's or not, and the sign after it. What
 // it opens is shown only when a sign comes right after.
 const NAMED = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])${NAMES}(?:${OPENS}${BRACKETS}(?<sign>${SIGN})|(?<says>\s{1,3}${VERB}\s{1,3}|${DASH})|\s{0,3})`,
+  String.raw`(?<![\p{L}\p{N}])${NAMES}(?:${OPENS}${BRACKETS}(?: ${VERB})?(?<sign>${SIGN})|(?<says>\s{1,3}${VERB}\s{1,3}|${DASH})|\s{0,3})`,
   "giu"
 );
 // Nothing between a label and what is masked already, or the end.
@@ -152,6 +152,10 @@ const BARE = new RegExp(String.raw`^[\s>#*+\d.)-]{0,12}${LABEL}\s*$`, "iu");
 // announced.
 const OWN = new RegExp(
   String.raw`^\s*(?:(?:[*+>-]|\d{1,3}[.)])\s+)?[*_\x60]{0,3}(?:(?:[ao]s?|the|la|el)\s)?${NAMES}${OPENS}(?:\s${VERB}|${DASH}|${SIGN})`,
+  "iu"
+);
+const TAIL = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])${NAMES}${OPENS}(?: ?\([^()\n]{1,40}\))?(?: ${VERB})?(?:${SIGN}|[*_\x60\s]*)$`,
   "iu"
 );
 const CELL = new RegExp(String.raw`^\s*${LABEL}\s*$`, "iu");
@@ -339,6 +343,21 @@ interface Table {
 
 const NO_COLUMNS: Columns = new Map();
 
+// Under the title of a password a cell may still be a label, "Senha:", and the next
+// one what it says: only what comes before that label is hidden here.
+const hiddenCell = (cell: string): string => {
+  const label = LABELED.test(cell)
+    ? [...foundIn(NAMED, cell)].find(({ groups }) => groups?.sign !== undefined)
+    : undefined;
+  if (!label) {
+    return ` ${MASK} `;
+  }
+  const before = cell.slice(0, label.index);
+  return /[\p{L}\p{N}•]/u.test(unmarked(before).replace(ARTICLE, ""))
+    ? ` ${MASK} ${cell.slice(label.index)}`
+    : cell;
+};
+
 // In a table, a password is beside its label, or in the column under it.
 const tableRow = (row: string, next: string, over: Columns): Table => {
   const plain = { all: row, columns: over, row, sure: false };
@@ -370,11 +389,11 @@ const tableRow = (row: string, next: string, over: Columns): Table => {
     if (sure.length > 0 && cell.trim() !== "") {
       const hide = looksGiven(cell.trim(), sure.includes(true));
       if (hide) {
-        hiding[at] = ` ${MASK} `;
+        hiding[at] = hiddenCell(cell);
         known ||= sure.includes(true);
       }
       if (hide || over.has(at) || !labels.has(at)) {
-        all[at] = ` ${MASK} `;
+        all[at] = hiddenCell(cell);
       }
     }
   }
@@ -405,6 +424,8 @@ interface Announced {
   // from there on.
   after: string;
   before: string;
+  // No sign after the label: the line may be the password itself, as in "senha123".
+  bare: boolean;
   linked: boolean;
   looks: ((text: string, given: boolean) => boolean) | null;
   rank: Rank;
@@ -421,6 +442,8 @@ const titleOf = (line: string): RegExpExecArray | null => {
   return null;
 };
 
+const SIGNED_END = /[:=]["'”’*_`\]\s]*$/u;
+
 const announcedBy = (line: string): Announced | null => {
   const alone = ALONE.exec(line);
   const title = alone ? null : titleOf(line);
@@ -431,14 +454,18 @@ const announcedBy = (line: string): Announced | null => {
   }
   const whole = alone ? `${alone.groups?.lead ?? ""}${announced(alone)}` : line;
   // Another label may come first: "senha tucano, PIN:".
-  const [first, second] = foundIn(NAMED, line);
-  const start = first?.index ?? 0;
+  const named = [...foundIn(NAMED, line)];
+  const [first] = named;
+  const start = named.at(-1)?.index ?? 0;
   const upTo =
-    second || bare ? line.slice(0, start + (first?.[0].length ?? 0)) : whole;
+    first && (named.length > 1 || bare)
+      ? line.slice(0, first.index + first[0].length)
+      : whole;
   const sure = isSure(label);
   return {
     after: line.slice(start),
     before: unmarked(line.slice(0, start)).replace(ARTICLE, ""),
+    bare: !SIGNED_END.test(line),
     linked: alone?.groups?.word === undefined,
     looks: alone
       ? null
@@ -450,9 +477,11 @@ const announcedBy = (line: string): Announced | null => {
   };
 };
 
-// The label at the end of a line that holds a password before it.
+// The label at the end of a longer line, which may hold a password before it.
 const endOf = (line: string): Announced | null => {
-  const last = [...foundIn(NAMED, line)].at(-1);
+  const last = SIGNED_END.test(line)
+    ? [...foundIn(NAMED, line)].at(-1)
+    : undefined;
   const ends =
     last?.groups?.sign !== undefined &&
     last.index + last[0].length === line.length;
@@ -587,9 +616,12 @@ const isBelow = (line: Line, head: Announced, given: boolean): boolean => {
   );
 };
 
-// The same of what comes before the label of a line that announces another.
-const isBefore = ({ before }: Announced, { looks }: Announced): boolean =>
-  /[\p{L}\p{N}]/u.test(before) && (looks === null || looks(before, false));
+// The same of what comes before the label of a line that announces another, or of all
+// of it when its label has no sign.
+const isBefore = (next: Announced, { looks }: Announced): boolean => {
+  const said = next.bare ? next.before + next.after.trim() : next.before;
+  return /[\p{L}\p{N}]/u.test(said) && (looks === null || looks(said, false));
+};
 
 // The same line without the words before its label, which the one above may have
 // announced.
@@ -598,8 +630,30 @@ const without = (next: Announced): Announced =>
     ? next
     : (announcedBy(next.after) ?? { ...next, text: next.after.trim() });
 
+// A label at the end of a longer line, or one with something between brackets. What
+// comes under it is a password only if that line holds one: the steps to change it
+// come there too.
+const farOf = (line: string): Announced | null => {
+  const last = TAIL.exec(line);
+  if (!last) {
+    return null;
+  }
+  const after = line.slice(last.index);
+  const near = announcedBy(after);
+  return {
+    after,
+    bare: true,
+    linked: true,
+    rank: 2,
+    text: after.trim(),
+    ...near,
+    before: unmarked(line.slice(0, last.index)),
+    looks: (_, held) => held,
+  };
+};
+
 const nextOf = (line: string, given: boolean): Announced | null =>
-  given ? endOf(line) : announcedBy(line);
+  given ? endOf(line) : (announcedBy(line) ?? farOf(line));
 
 interface Masked {
   // There may be more than what is here.
@@ -635,14 +689,14 @@ const masked = (text: string): Masked => {
     count[rank] += 1;
   };
   for (const [at, written] of lines.entries()) {
+    if (written.trim() === "") {
+      columns = NO_COLUMNS;
+      continue;
+    }
     // The list holds no more, and these come first.
     if (count[0] === MOST) {
       more = true;
       break;
-    }
-    if (written.trim() === "") {
-      columns = NO_COLUMNS;
-      continue;
     }
     const line = readLine(written, lines[at + 1] ?? "", columns);
     ({ columns } = line);
@@ -752,14 +806,14 @@ export function findingsIn(
       }))
     );
   });
+  const kinds = found.toSorted((a, b) => order(a.finding) - order(b.finding));
   const kept = new Set(
-    found.toSorted((a, b) => a.place - b.place).slice(0, MOST)
+    kinds.toSorted((a, b) => a.place - b.place).slice(0, MOST)
   );
   return {
-    findings: found
+    findings: kinds
       .filter((one) => kept.has(one))
-      .map(({ finding }) => finding)
-      .toSorted((a, b) => order(a) - order(b)),
+      .map(({ finding }) => finding),
     more: more || found.length > MOST,
   };
 }

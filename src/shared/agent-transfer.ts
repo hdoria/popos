@@ -41,7 +41,7 @@ export interface AgentFileFinding {
 export interface AgentFileExport {
   agents: string[];
   findings: AgentFileFinding[];
-  // The list doesn't hold all there is.
+  // The list may not hold all there is.
   more: boolean;
   skills: string[];
   text: string;
