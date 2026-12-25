@@ -16,7 +16,7 @@ import { call } from '../rpc'
 import { initials, inviteLink, openDialog, roleLabel, setMyLanguage, setMySkin, setMyTheme, setMyTyping, toast, useStore, youPerson } from '../store'
 import { onPostgres, serves } from '../served'
 import { productName } from '../brand'
-import { AccessOriginsButton } from './AccessOrigins'
+import { AccessOriginsButton, LoadFailed } from './AccessOrigins'
 import { AgentComputersCard } from './AgentComputers'
 import { MyAiAccountsCard } from './AiAccounts'
 import { AiProvidersCard } from './AiProviders'
@@ -58,6 +58,10 @@ const permissionLabel = (p: Permission): string => PERMISSION_LABEL[p]()
 
 const failed = (e: unknown): void => toast(message(e))
 
+// The invites as last read, null until they come, and whether they could not be read.
+interface Invites { list: PendingInvite[] | null; unread: boolean }
+const NO_INVITES_YET: Invites = { list: null, unread: false }
+
 export function PeopleRolesPage(): ReactNode {
   // Both change with the events a committed change sends: this page reads its part again then.
   const people = useStore((s) => s.people)
@@ -66,7 +70,8 @@ export function PeopleRolesPage(): ReactNode {
   const [loaded, setLoaded] = useState<{ view: PeopleAndRoles; people: typeof people } | null>(null)
   const view = loaded?.view
   const access = view?.access
-  const [invites, setInvites] = useState<PendingInvite[] | null>(null)
+  const [invites, setInvites] = useState(NO_INVITES_YET)
+  const [invitesTries, setInvitesTries] = useState(0)
   const [error, setError] = useState(false)
   const [tries, setTries] = useState(0)
 
@@ -99,11 +104,14 @@ export function PeopleRolesPage(): ReactNode {
   const mayScope = admin && serves('setPersonAccess')
   const mayInvite = !!access && abilities(access).invite && serves('openInvites')
   useEffect(() => {
-    if (!mayInvite) return void setInvites(null)
-    return readAgain(async () => await call('openInvites'), setInvites, () => {
-      setInvites(null)
+    if (!mayInvite) return void setInvites(NO_INVITES_YET)
+    return readAgain(async () => await call('openInvites'), (list) => {
+      setInvites({ list, unread: false })
+    }, (again, lost) => {
+      // The first one lost is not worth a word: the next is on its way.
+      setInvites((last) => ({ list: null, unread: last.unread || lost > 0 || !again }))
     })
-  }, [mayInvite, invitesRev, people])
+  }, [mayInvite, invitesRev, people, invitesTries])
 
   return (
     <Page title={L('ui.peopleRoles.title')}>
@@ -137,7 +145,7 @@ export function PeopleRolesPage(): ReactNode {
             <PeopleCard access={access} view={view} profiles={mayScope ? people : []} seen={seen} onSuspended={(id) => setLanding({ list: 'suspended', id })} />
             {suspends() && <SuspendedCard key={`suspended-${access.id}`} access={access} people={view.suspended ?? []} remove={confirmRemoval} onOpen={(id) => setLanding({ list: 'people', id })} />}
             {onPostgres() && serves('teams') && <TeamsCard key={access.id} access={access} people={view.people} />}
-            {mayInvite && <InvitesCard access={access} invites={invites ?? []} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
+            {mayInvite && <InvitesCard access={access} invites={invites} retry={() => { setInvitesTries((n) => n + 1) }} people={view.people} canIssue={verified && !restricted(me)} mayScope={mayScope} />}
             {(abilities(access).editRoles || view.roles.length > 0) && <RolesCard access={access} view={view} />}
             {(oversees(access) || abilities(access).editDefaults) && <DefaultsCard access={access} members={view.members} />}
             {loaded?.people === people && (access.role === 'owner' || access.role === 'admin') && access.permissions.includes('manage_members') && <TeamHistory people={view.people} suspended={view.suspended ?? []} owner={access.role === 'owner'} />}
@@ -406,7 +414,7 @@ const mailLine = ({ expired, mail }: PendingInvite, renews: boolean): string => 
   return mail === 'sent' ? L('ui.invite.mailSent') : L('ui.invite.mailWaiting')
 }
 
-function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: AccessView; invites: PendingInvite[]; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
+function InvitesCard({ access, invites: { list: invites, unread }, retry, people, canIssue, mayScope }: { access: AccessView; invites: Invites; retry: () => void; people: PersonView[]; canIssue: boolean; mayScope: boolean }): ReactNode {
   // A permission check must never turn a scoped draft into an unrestricted invitation.
   const [making, setMaking] = useState<{ access: AccessView; mayScope: boolean } | null>(null)
   const canCreate = canIssue && serves('invitePerson')
@@ -423,9 +431,10 @@ function InvitesCard({ access, invites, people, canIssue, mayScope }: { access: 
         </button>
       )}
     >
-      {invites.length === 0 ? (
-        <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>
-      ) : (
+      {unread && <LoadFailed retry={retry} />}
+      {invites === null && !unread && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
+      {invites?.length === 0 && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
+      {invites !== null && invites.length > 0 && (
         <div className="table">
           {invites.map((i) => {
             const by = people.find((p) => p.id === i.createdBy)?.name

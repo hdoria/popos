@@ -18,6 +18,7 @@ import type {
   AiSettings,
 } from "../../../shared/ai-providers";
 import { L, locale } from "../../../shared/lang";
+import { readAgain } from "../read-again";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
@@ -299,27 +300,24 @@ function useAiSettings(): [AiSettings | null, boolean, () => void] {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [unread, setUnread] = useState(false);
   const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let live = true;
-    const read = async (): Promise<void> => {
-      try {
-        const found = await call("aiSettings");
-        if (live) {
+  useEffect(
+    () =>
+      readAgain(
+        async () => await call("aiSettings"),
+        (found) => {
           setSettings(found);
           setUnread(false);
+        },
+        (again, lost) => {
+          // The first one lost is not worth a word: the next is on its way.
+          if (lost > 0 || !again) {
+            setUnread(true);
+          }
         }
-      } catch {
-        if (live) {
-          setUnread(true);
-        }
-      }
-    };
-    read().catch(failed);
-    return () => {
-      live = false;
-    };
+      ),
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the list is old
-  }, [rev, tries, chosen]);
+    [rev, tries, chosen]
+  );
   return [
     settings,
     unread,

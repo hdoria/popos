@@ -7,11 +7,20 @@ import type { Lang } from "../shared/lang";
 import type { InviteInfo } from "../shared/types";
 import { pageHead, pageMark } from "./brand";
 import type { PageBrand } from "./brand";
-import { esc } from "./people";
+import { esc, roleLine } from "./people";
 
 export type SignInStep =
   | { email?: string; step: "email" }
-  | { about?: string; info: InviteInfo; name?: string; step: "join" }
+  // `shown`: which invite this is, for the form to bring back. `changed`: it
+  // isn't the one they were reading before.
+  | {
+      about?: string;
+      changed?: boolean;
+      info: InviteInfo;
+      name?: string;
+      shown?: string | undefined;
+      step: "join";
+    }
   | { email: string; resendIn: number; step: "code" }
   | { step: "no-email" };
 
@@ -137,8 +146,14 @@ function joinStep(
   page: SignInPage,
   step: Extract<SignInStep, { step: "join" }>
 ): string {
-  const answer = go(L("shared.invite.joinTheTeam"));
-  return `${form("join", page.lang, newcomerFields(page, step) + answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
+  const { changed, shown = "" } = step;
+  const answer = [
+    hidden("shown", shown),
+    changed === true ? hidden("changed", "yes") : "",
+    newcomerFields(page, step),
+    go(L("shared.invite.joinTheTeam")),
+  ].join("");
+  return `${form("join", page.lang, answer, "main")}<div class="more">${change(page, L("shared.signIn.changeEmail"))}</div>`;
 }
 
 interface Said {
@@ -160,7 +175,7 @@ function joinSaid(
   }
   return {
     inner: joinStep(page, step),
-    text: invitedText(step.info, page.brand.name),
+    text: `${invitedText(step.info, page.brand.name)}. ${roleLine(step.info, page.brand.name)}`,
     title: L("shared.signIn.joinTitle"),
   };
 }
@@ -188,6 +203,12 @@ function said(page: SignInPage, step: SignInStep): Said {
     title: L("shared.signIn.title", { product }),
   };
 }
+
+// It stays while they put something else right, or they would forget to look.
+const changedNote = (step: SignInStep): string =>
+  step.step === "join" && step.changed === true && step.info.role !== undefined
+    ? `<p class="note" role="alert">${esc(L("shared.invite.changed"))}</p>`
+    : "";
 
 const languages = (picked: Lang): string =>
   LANGS.map((l) =>
@@ -226,7 +247,7 @@ export function signInPage(page: SignInPage, step: SignInStep): string {
   return signInCard({
     brand,
     foot: `<nav class="langs" aria-label="${esc(L("server.people.language"))}">${languages(lang)}</nav>`,
-    inner: removed + wrongNote(page) + inner,
+    inner: removed + changedNote(step) + wrongNote(page) + inner,
     lang,
     tab:
       step.step === "email" || step.step === "no-email"

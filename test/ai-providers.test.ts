@@ -301,6 +301,44 @@ describe.each(KEY_PROVIDERS)("%s", (provider) => {
     });
   });
 
+  it("says what a cut answer had called for, and gives back none of it", async () => {
+    const propose = {
+      args: { title: "Call the supplier" },
+      id: "call_1",
+      name: "create_task",
+    };
+    const text = "Done, it is on your list";
+    const outcome = async (
+      said: Said,
+      tools = [TOOL_SPECS.create_task, WIKI]
+    ) =>
+      await serving(provider, () => says(provider, said)).ask(
+        tools.length === 0 ? {} : { tools }
+      );
+    const cut = await outcome({ calls: [propose, read], end: "cut", text });
+    expect(cut).toMatchObject({
+      cut: true,
+      dropped: ["create_task", WIKI.name],
+      ok: true,
+      text,
+    });
+    // Its arguments may be half of what they were.
+    expect(cut).not.toHaveProperty("calls");
+    expect(cut).not.toHaveProperty("continuation");
+    // With no call, or with no tool to call, it is any other cut answer.
+    for (const plain of [
+      await outcome({ end: "cut", text }),
+      await outcome({ calls: [propose], end: "cut", text }, []),
+    ]) {
+      expect(plain).toMatchObject({ cut: true, ok: true, text });
+      expect(plain).not.toHaveProperty("dropped");
+    }
+    // With no words either, there is nothing to say of it.
+    await expect(
+      outcome({ calls: [propose], end: "cut" })
+    ).resolves.toMatchObject({ ok: false, reason: "incomplete" });
+  });
+
   it("turns errors into codes, tries once and repeats nothing it was told", async () => {
     // Whether its own failure is what it says: a gateway's word, or a 408, may
     // come after the model began.
@@ -494,6 +532,35 @@ describe("what one provider does its own way", () => {
       false,
       true,
     ]);
+  });
+
+  it("keeps the words of a cut answer whose call OpenAI marks as unfinished", async () => {
+    const { ask } = serving("openai", () =>
+      ok({
+        output: [
+          {
+            content: [{ text: "Done, every day at nine", type: "output_text" }],
+            type: "message",
+          },
+          {
+            arguments: '{"name":"Pri',
+            call_id: "call_1",
+            name: "create_routine",
+            status: "incomplete",
+            type: "function_call",
+          },
+        ],
+        status: "incomplete",
+      })
+    );
+    await expect(
+      ask({ tools: [TOOL_SPECS.create_routine] })
+    ).resolves.toStrictEqual({
+      cut: true,
+      dropped: ["create_routine"],
+      ok: true,
+      text: "Done, every day at nine",
+    });
   });
 
   it("lets OpenRouter use only providers that keep nothing", async () => {
@@ -888,6 +955,7 @@ describe.each(IN_PARTS)("%s, answering in parts", (provider) => {
       { calls: [read] },
       { calls: [read, other], text: WORDS },
       { end: "cut", text: WORDS },
+      { calls: [read], end: "cut", text: WORDS },
       { end: "odd", text: WORDS },
       { end: "refused" },
       {},

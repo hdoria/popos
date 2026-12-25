@@ -14,6 +14,8 @@ export interface Hello {
 export interface InviteWords {
   about?: string;
   by?: string;
+  // What they come in as, in the words of the server.
+  joinsAs?: string;
   name?: string;
 }
 interface Device {
@@ -34,6 +36,12 @@ export type Joined =
   | { key: string; status: "in" }
   | { message?: string; status: "refused" }
   | { status: "unreachable" };
+// Another invite waits for them now, to be read before the next yes.
+export interface Changed {
+  flow: string;
+  invite: InviteWords;
+  status: "changed";
+}
 
 type Answer = Partial<Record<string, unknown>>;
 
@@ -48,15 +56,17 @@ function inviteOf(sent: unknown): InviteWords | undefined {
   if (typeof sent !== "object" || sent === null || !("role" in sent)) {
     return undefined;
   }
-  const { about, by, name }: Answer = { ...sent };
+  const { about, by, joinsAs, name }: Answer = { ...sent };
   const words = {
     about: textOf(about, 200),
     by: textOf(by, 60),
+    joinsAs: textOf(joinsAs, 300),
     name: textOf(name, 60),
   };
   return {
     ...(words.about === undefined ? {} : { about: words.about }),
     ...(words.by === undefined ? {} : { by: words.by }),
+    ...(words.joinsAs === undefined ? {} : { joinsAs: words.joinsAs }),
     ...(words.name === undefined ? {} : { name: words.name }),
   };
 }
@@ -199,7 +209,7 @@ export class ServerDoor {
     person: string,
     about: string,
     lang: string
-  ): Promise<Joined> {
+  ): Promise<Changed | Joined> {
     const answer = await this.#call("/sign-in", {
       about,
       do: "join",
@@ -208,7 +218,17 @@ export class ServerDoor {
       person,
       ...this.#device,
     });
-    return ServerDoor.#joined(answer, answer?.body.message);
+    const { error, flow: next, join, message } = answer?.body ?? {};
+    const invite = inviteOf(join);
+    if (
+      error === "changed" &&
+      invite &&
+      typeof next === "string" &&
+      FLOW.test(next)
+    ) {
+      return { flow: next, invite, status: "changed" };
+    }
+    return ServerDoor.#joined(answer, message);
   }
 
   // An invite's own code (its link). Reading it spends nothing.

@@ -5,7 +5,7 @@ O dono e os administradores escolhem os agentes e os canais abertos que cada mem
 ## O que muda no chat
 
 - `all` permite ver todos os canais abertos e agentes da equipe, inclusive os criados depois. Um [agente em teste](postgres-agents.md#testing-before-the-team-sees-it) só aparece para quem tem `manage_agents`, até ser liberado.
-- `picked` permite ver os agentes e canais abertos selecionados. Uma seleção vazia é válida. Se a pessoa tiver permissão para criar canais, ela também vê os que criar.
+- `picked` permite ver os agentes e canais abertos selecionados. Uma seleção vazia é válida. Se a pessoa tiver permissão para criar canais, ela também vê os que criar. Se ela gerenciar agentes, também vê os que [importar de um arquivo](agent-transfer.md#importing), ainda em teste.
 - A participação explícita continua valendo nos canais fechados e nas conversas entre duas pessoas. Alterar a seleção não adiciona nem remove participantes. Uma conversa com um agente exige que a pessoa seja dona da conversa e tenha acesso ao agente.
 - Promover uma pessoa a administradora suspende a seleção. Se ela voltar a ser membro, a seleção volta a valer. Os papéis personalizados são removidos em cada mudança de papel base.
 
@@ -15,7 +15,7 @@ O servidor identifica o autor pela sessão. O RPC `setPersonAccess` recebe o id 
 
 A gravação verifica a seleção inteira. Só aceita agentes ativos já liberados para a equipe e canais abertos da equipe visíveis ao autor. Um único id inválido cancela a alteração. Antes de gravar, o servidor compara o que a tela leu com as opções editáveis atuais. Se houver diferença, a tela deve recarregar os dados antes de tentar de novo.
 
-Em uma edição de `picked` para `picked`, o servidor preserva as concessões anteriores de agentes arquivados e canais que fecharam. Se o canal voltar a abrir ou o agente voltar à equipe, a concessão volta a valer. O histórico das conversas continua sujeito às [regras de leitura do chat](postgres-opening.md).
+Em uma edição de `picked` para `picked`, o servidor preserva as concessões anteriores de agentes arquivados, de canais que fecharam e de agentes que a própria pessoa importou e ainda estão em teste. Se o canal voltar a abrir ou o agente voltar à equipe, a concessão volta a valer. O agente importado não aparece na tela de edição até ser liberado. O histórico das conversas continua sujeito às [regras de leitura do chat](postgres-opening.md).
 
 ## Convites
 
@@ -27,7 +27,7 @@ A página do convite indica o modo de acesso e omite os identificadores dos recu
 
 ## Persistência e verificação
 
-As colunas JSONB `people.access` e `invites.access` guardam a seleção. Para saber o que alguém vê, use a função `effective_access`, que soma as equipes e, para quem está em `all`, lista em `hidden` os agentes em teste que a pessoa não vê. Nenhuma página recebe essa lista. A tela de edição recebe e grava só a seleção direta. O valor SQL `NULL` representa `all`. Um objeto inválido ou o valor JSON `null` no convite impede a entrada.
+As colunas JSONB `people.access` e `invites.access` guardam a seleção. Para saber o que alguém vê, use a função `effective_access`, que soma as equipes e cuida dos agentes em teste de quem não gerencia agentes: tira da seleção os que a pessoa importou e, para quem está em `all`, lista em `hidden` os que ela não vê. Nenhuma página recebe essa lista. A tela de edição recebe e grava só a seleção direta. O valor SQL `NULL` representa `all`. Um objeto inválido ou o valor JSON `null` no convite impede a entrada.
 
 A edição, a criação, a renovação e a aceitação usam a trava exclusiva de administração. Uma mudança que impede o autor de continuar emitindo um convite revoga o código pendente na mesma transação. O registro `person.access` guarda autor, membro, horário, modo e quantidades de agentes e canais da seleção visível. As contagens excluem concessões ocultas. Os ids dos recursos ficam fora do registro. Depois do commit, `reopenFor` indica ao servidor qual pessoa precisa recarregar o chat com a sessão atual.
 

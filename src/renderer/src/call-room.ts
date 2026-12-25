@@ -1,0 +1,369 @@
+// The call this page is in (docs/postgres-calls.md): coming in, staying,
+// leaving, and coming back by itself when the page opens again after the server
+// restarted. One at a time. It outlives the screens, so going to another
+// conversation hangs up nothing.
+import type { Call, EnteredCall } from "../../shared/calls";
+import type { CoreEvent } from "../../shared/rpc";
+import { readWants, troubleOf } from "./call-devices";
+import type { DeviceKind, Trouble, Wants } from "./call-devices";
+import type { Media, MediaNews, Seat } from "./call-media";
+import { callIn, callNow, isIn, noCallIn, openedWithCalls } from "./calls";
+import { call as rpc } from "./rpc";
+import { watched } from "./watched";
+
+export interface Mine {
+  callId: string;
+  conversationId: string;
+  entry: string;
+  // `elsewhere`: this person came in from another page or device since.
+  line: "connecting" | "elsewhere" | MediaNews["line"];
+  seats: ReadonlyMap<string, Seat>;
+  silent: boolean;
+  trouble: Partial<Record<DeviceKind, Trouble>>;
+  wants: Wants;
+}
+
+// A conversation's call, started if there is none; or only this call.
+export type Where = { callId: string } | { conversationId: string };
+
+type CallEvent = CoreEvent & { type: "call" | "call_ended" };
+
+const KEPT = "tucano.inCall";
+const ASK_MS = 5000;
+
+const mine = watched<Mine | undefined>(undefined);
+export const useMine = mine.use;
+
+// The call this page was in is over for it, and why: `out` when only for this
+// person. `because`: the server's own words for not letting it back in.
+export type Over =
+  | { because: string }
+  | { personId: string; why: "declined" | "missed" }
+  | { why: "out" | "over" };
+
+const over = watched<Over | undefined>(undefined);
+export const useOver = over.use;
+export const toldOver = (): void => {
+  over.set(undefined);
+};
+
+let media: Media | undefined;
+
+// For this tab alone, and only while it is in the call: opened again by a
+// reload, it comes back in.
+function keep(now: Mine | undefined): void {
+  try {
+    if (now === undefined || now.line === "elsewhere") {
+      sessionStorage.removeItem(KEPT);
+    } else {
+      const { callId, entry, wants } = now;
+      sessionStorage.setItem(KEPT, JSON.stringify({ callId, entry, ...wants }));
+    }
+  } catch {
+    // This browser keeps nothing for the page: a reload leaves the call.
+  }
+}
+
+function change(entry: string, news: Partial<Mine>): void {
+  const now = mine.get();
+  if (now?.entry === entry) {
+    mine.set({ ...now, ...news });
+    if (news.wants !== undefined) {
+      keep(mine.get());
+    }
+  }
+}
+
+function hangUp(): void {
+  media?.leave();
+  media = undefined;
+  mine.set(undefined);
+  keep(undefined);
+}
+
+const addressOf = ({ callId, entry }: Pick<Mine, "callId" | "entry">): URL =>
+  new URL(`calls/${callId}/${entry}`, window.location.href);
+
+// Asked once the media client gave up: the server refuses an entry that another
+// one took the place of, and only that one.
+async function whyLost(
+  now: Pick<Mine, "callId" | "entry">
+): Promise<"elsewhere" | "lost"> {
+  try {
+    const { status } = await fetch(`${addressOf(now).href}/rtc/v1/validate`, {
+      signal: AbortSignal.timeout(ASK_MS),
+    });
+    return status === 403 ? "elsewhere" : "lost";
+  } catch {
+    return "lost";
+  }
+}
+
+async function lost(entry: string): Promise<void> {
+  const now = mine.get();
+  if (now?.entry === entry) {
+    media = undefined;
+    change(entry, { line: "retrying", seats: new Map() });
+    change(entry, { line: await whyLost(now) });
+    keep(mine.get());
+  }
+}
+
+// What went wrong with a device stays on screen, in the call it went wrong in.
+async function turnIn(
+  entry: string,
+  line: Media,
+  kind: DeviceKind,
+  on: boolean
+): Promise<void> {
+  let trouble: Trouble | undefined;
+  try {
+    await line.turn(kind, on);
+  } catch (error) {
+    // Off, it hears and sees nothing, whatever LiveKit made of being told.
+    trouble = on ? troubleOf(error) : undefined;
+  }
+  const now = mine.get();
+  if (now?.entry !== entry) {
+    return;
+  }
+  const { [kind]: _before, ...rest } = now.trouble;
+  change(entry, {
+    trouble: trouble === undefined ? rest : { ...rest, [kind]: trouble },
+    // Not reaching the call says nothing of the device: it is wanted still.
+    wants: {
+      ...now.wants,
+      [kind]: on && (trouble === undefined || trouble === "unsent"),
+    },
+  });
+}
+
+// The camera or the microphone, on or off.
+export async function turn(kind: DeviceKind, on: boolean): Promise<void> {
+  const now = mine.get();
+  if (now !== undefined && media !== undefined) {
+    await turnIn(now.entry, media, kind, on);
+  }
+}
+
+async function connect({ callId, entry, wants }: Mine): Promise<void> {
+  const here = (): boolean => mine.get()?.entry === entry;
+  let opened: Media;
+  try {
+    const { openMedia } = await import("./call-media");
+    if (!here()) {
+      return;
+    }
+    const { href } = addressOf({ callId, entry });
+    opened = await openMedia(
+      href,
+      wants,
+      (news) => {
+        if (news.line === "lost") {
+          void lost(entry);
+        } else {
+          change(entry, news);
+        }
+      },
+      (kind) => {
+        const trouble = mine.get()?.trouble;
+        change(entry, { trouble: { ...trouble, [kind]: "unsent" } });
+      }
+    );
+  } catch {
+    await lost(entry);
+    return;
+  }
+  if (!here()) {
+    opened.leave();
+    return;
+  }
+  media = opened;
+  if (wants.microphone) {
+    await turnIn(entry, opened, "microphone", true);
+  }
+  // The microphone may have waited for the person to allow it: since then they
+  // may have changed their mind, or be in another call.
+  if (here() && mine.get()?.wants.camera === true) {
+    await turnIn(entry, opened, "camera", true);
+  }
+}
+
+async function tellLeft({
+  callId,
+  entry,
+}: Pick<Mine, "callId" | "entry">): Promise<void> {
+  try {
+    await rpc("leaveCall", { callId, entry });
+  } catch {
+    // Without a line, the server takes this page out by itself.
+  }
+}
+
+async function come(
+  where: Where,
+  wants: Wants,
+  given: AbortSignal | undefined,
+  // The call this page was in when they asked.
+  from: string | undefined
+): Promise<void> {
+  if (given?.aborted === true) {
+    return;
+  }
+  const entered: EnteredCall =
+    "callId" in where
+      ? await rpc("joinCall", where)
+      : await rpc("startCall", where);
+  const { conversationId, entry, id: callId } = entered;
+  // They gave up, or left the call it was coming back to.
+  const gaveUp = [given].some((one) => one?.aborted === true);
+  if (gaveUp || (from === callId && mine.get() === undefined)) {
+    await tellLeft({ callId, entry });
+    return;
+  }
+  // Left only now: refused, the person stays in the one they were in.
+  const before = mine.get();
+  hangUp();
+  const now: Mine = {
+    callId,
+    conversationId,
+    entry,
+    line: "connecting",
+    seats: new Map(),
+    silent: false,
+    trouble: {},
+    wants,
+  };
+  mine.set(now);
+  keep(now);
+  void connect(now);
+  if (before !== undefined && before.callId !== callId) {
+    await tellLeft(before);
+  }
+}
+
+// One at a time: the last one asked for is the one this page stays in. `given`:
+// aborted, the person gave up before the server answered.
+let coming: Promise<void> = Promise.resolve();
+export async function enterCall(
+  where: Where,
+  wants: Wants,
+  given?: AbortSignal
+): Promise<void> {
+  const before = coming;
+  const from = mine.get()?.callId;
+  const work = (async () => {
+    try {
+      await before;
+    } catch {
+      // Whoever asked for that one was told.
+    }
+    await come(where, wants, given, from);
+  })();
+  coming = work;
+  await work;
+}
+
+export async function leaveCall(): Promise<void> {
+  const now = mine.get();
+  hangUp();
+  if (now !== undefined) {
+    await tellLeft(now);
+  }
+}
+
+// The browser held the sound until a click: this is it.
+export async function playSound(): Promise<void> {
+  await media?.play();
+}
+
+export function heardCall(e: CallEvent, you: string): void {
+  const now = mine.get();
+  if (e.type === "call") {
+    callNow(e.call);
+    if (now?.callId === e.call.id && !isIn(e.call, you)) {
+      hangUp();
+      over.set({ why: "out" });
+    }
+    return;
+  }
+  const other = callIn(e.conversationId)?.people.find((p) => p.id !== you);
+  noCallIn(e.conversationId);
+  if (now?.callId === e.callId) {
+    hangUp();
+    over.set(
+      e.why === "over" || other === undefined
+        ? { why: "over" }
+        : { personId: other.id, why: e.why }
+    );
+  }
+}
+
+// The conversation is gone for this person, and its call with it.
+export function lostConversation(conversationId: string): void {
+  noCallIn(conversationId);
+  if (mine.get()?.conversationId === conversationId) {
+    hangUp();
+    over.set({ why: "out" });
+  }
+}
+
+// The call this tab was in when it was opened again. A copy of the tab has it
+// too, and would take the place of the first.
+function takeKept(): Pick<Mine, "callId" | "entry" | "wants"> | undefined {
+  try {
+    const text = sessionStorage.getItem(KEPT);
+    sessionStorage.removeItem(KEPT);
+    const wants = readWants(text);
+    const said: unknown = JSON.parse(text ?? "{}");
+    const [opening] = performance.getEntriesByType("navigation");
+    const reloaded =
+      opening instanceof PerformanceNavigationTiming &&
+      opening.type === "reload";
+    return reloaded &&
+      wants !== undefined &&
+      typeof said === "object" &&
+      said !== null &&
+      "callId" in said &&
+      typeof said.callId === "string" &&
+      "entry" in said &&
+      typeof said.entry === "string"
+      ? { callId: said.callId, entry: said.entry, wants }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The page opened, with these calls under way.
+export async function openedCalls(
+  calls: readonly Call[],
+  you: string
+): Promise<void> {
+  openedWithCalls(calls);
+  const kept = takeKept();
+  if (kept === undefined) {
+    return;
+  }
+  const { callId, wants } = kept;
+  const call = calls.find(({ id }) => id === callId);
+  if (call === undefined) {
+    over.set({ why: "over" });
+    return;
+  }
+  // They may have left it by another device, or gone there before this page
+  // noticed: the conversation's card says so, and coming in is theirs to ask.
+  if (!isIn(call, you) || (await whyLost(kept)) === "elsewhere") {
+    return;
+  }
+  if (mine.get() !== undefined) {
+    return;
+  }
+  try {
+    await enterCall({ callId }, wants);
+  } catch (error) {
+    over.set(
+      error instanceof Error ? { because: error.message } : { why: "over" }
+    );
+  }
+}

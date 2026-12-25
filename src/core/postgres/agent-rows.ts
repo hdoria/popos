@@ -58,7 +58,8 @@ export async function activeAgents(db: Pool | PoolClient): Promise<AgentRecord[]
   return rows.map(toRecord)
 }
 
-// The ones a channel, a team or a person's selection can have: an agent in test waits for its release.
+// The ones someone can add to a channel, a team or a person's selection: an agent in test waits for its release, and is
+// only in the selection of whoever imported it (agent-transfer.ts).
 export async function releasedAgents(db: Pool | PoolClient): Promise<AgentRecord[]> {
   const active = await activeAgents(db)
   return active.filter((agent) => agent.testing !== true)

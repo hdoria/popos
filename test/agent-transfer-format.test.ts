@@ -366,8 +366,8 @@ describe("a file of ours", () => {
     );
   });
 
-  // A joiner, a variation selector, an empty Braille cell, a note with no head
-  // and a wide space: each draws nothing.
+  // A joiner, a variation selector, an empty Braille cell, a note with no head,
+  // a wide space and places Unicode gives to no character: each draws nothing.
   it.each([
     "\uFFFC",
     "\u200D",
@@ -375,7 +375,10 @@ describe("a file of ours", () => {
     "\u2800",
     "\u{1D159}",
     "\u3000",
+    "\u181A",
+    "\u181F",
     "\u200D \u2800",
+    "\u181A \u181C",
   ])(
     "leaves nothing below lines, nor after a gap, that only %j fills",
     (blank) => {
@@ -564,6 +567,226 @@ describe("what to look at before sharing", () => {
     ]);
   });
 
+  it("masks the whole password, however many words it has", () => {
+    expect(
+      kinds(
+        [
+          "senha: minha senha longa",
+          "Password: correct horse battery",
+          "Clave = una frase larga",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "senha: ••••"],
+      ["secret", "Password: ••••"],
+      ["secret", "Clave = ••••"],
+    ]);
+  });
+
+  it("finds a password whose line says what it opens", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco: tucano azul",
+          "- **Senha do Wi-Fi (loja 2):** ipê 42",
+          "Password for app.example.com: blue bird",
+          "Token do painel: a1b2c3",
+          "Veritabanı şifresi: mavi kuş",
+          "SENHA_DO_BANCO=tucano",
+          "**Senha do cofre**: tucano",
+          "The password for the Wi-Fi is: blue bird",
+          "Şifreniz: mavi kuş",
+          "Client secret: blue bird",
+          '"senha": "tucano azul"',
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "- **Senha do Wi-Fi (loja 2):** ••••"],
+      ["secret", "Password for app.example.com: ••••"],
+      ["secret", "Token do painel: ••••"],
+      ["secret", "Veritabanı şifresi: ••••"],
+      ["secret", "SENHA_DO_BANCO=••••"],
+      ["secret", "**Senha do cofre**: ••••"],
+      ["secret", "The password for the Wi-Fi is: ••••"],
+      ["secret", "Şifreniz: ••••"],
+      ["secret", "Client secret: ••••"],
+      ["secret", '"senha": ••••'],
+    ]);
+  });
+
+  it("finds a password on the line below, and shows none of it", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco:",
+          "tucano azul 912345678",
+          "**Password:**",
+          "",
+          "`blue bird`",
+          "Senhas:",
+          "Senha do Wi-Fi: ipê",
+          "Senha:",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "**Password:** ••••"],
+      ["secret", "Senha do Wi-Fi: ••••"],
+    ]);
+  });
+
+  it.each(["\r\n", "\r", "\u2028", "\u2029"])(
+    "shows none of a password when a line ends in %j",
+    (end) => {
+      const found = [["secret", "senha: ••••"]];
+      const people = ["Caio Lima"];
+      for (const password of ["912345678", "Caio", "vendas@example.com"]) {
+        expect(kinds(`senha: ${password}${end}fim`, people)).toStrictEqual(
+          found
+        );
+        expect(kinds(`senha:${end}${password}${end}fim`, people)).toStrictEqual(
+          found
+        );
+      }
+    }
+  );
+
+  it.each([
+    "Senha:\n```\nCaio 912345678\n```",
+    "Senha:\n```text\nCaio 912345678\n```",
+    "Senha:\n\n---\n\n- Caio 912345678",
+    "Senha: Caio! 912345678",
+    "Senha:\n \n\t\nCaio 912345678",
+  ])("shows none of the password of %j", (text) => {
+    expect(kinds(text, ["Caio Lima"])).toStrictEqual([
+      ["secret", "Senha: ••••"],
+    ]);
+  });
+
+  it("never shows a password that the sentence says before the sign", () => {
+    expect(
+      kinds(
+        [
+          "A senha do Wi-Fi é tucano123 (rede: Loja)",
+          "The password is tucano123, network: Shop",
+          "La clave es tucano azul, usuario: ana",
+          "Şifre tucano123, kullanıcı: ana",
+          "Use a senha Loja@24 no site: https://example.com",
+          "Digite a senha tucanoazul e o usuário: ana",
+          "Senha do Wi-Fi Loja@24 rede: Loja",
+          "A senha do cofre tucanoazul e o usuário: ana",
+          "Wi-Fi: senha tucano123, rede:",
+          "Loja",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "A senha ••••"],
+      ["secret", "The password ••••"],
+      ["secret", "La clave ••••"],
+      ["secret", "Şifre ••••"],
+      ["secret", "Use a senha ••••"],
+      ["secret", "Digite a senha ••••"],
+      ["secret", "Senha ••••"],
+      ["secret", "Wi-Fi: senha ••••"],
+      ["link", "https://example.com"],
+    ]);
+  });
+
+  it("still finds an address that a sentence about a password gives", () => {
+    expect(
+      kinds(
+        [
+          "Para trocar a senha: escreva a suporte@example.com ou veja https://example.com/senha",
+          "Troca de senha no app: https://example.com/app",
+          "When someone forgets their password:",
+          "- Send them to https://example.com/reset",
+          "See https://example.com/?access_token=abc and write to help@example.com",
+        ].join("\n")
+      )
+    ).toStrictEqual([
+      ["secret", "Para trocar a senha: ••••"],
+      ["secret", "Troca de senha ••••"],
+      [
+        "secret",
+        "See https://example.com/?access_token=•••• and write to help@example.com",
+      ],
+      ["email", "suporte@example.com"],
+      ["email", "help@example.com"],
+      ["link", "https://example.com/senha"],
+      ["link", "https://example.com/app"],
+      ["link", "https://example.com/reset"],
+      ["link", "https://example.com/?access_token=••••"],
+    ]);
+  });
+
+  it("doesn't take the title of a list, nor a count, for a password", () => {
+    expect(
+      kinds(
+        [
+          "**Pontos-chave:**",
+          "- Atender Caio em https://example.com",
+          "Palavras-chave: vendas, entrega",
+          "Puntos clave: ventas",
+          "The secret to a great headline: short words",
+          "Token budget: keep it short",
+          "Tokens per answer: 400",
+        ].join("\n"),
+        ["Caio Lima"]
+      )
+    ).toStrictEqual([
+      ["link", "https://example.com"],
+      ["person", "Caio"],
+    ]);
+  });
+
+  it("still finds what else is in the text of a password", () => {
+    expect(
+      kinds(
+        [
+          "Senha do banco: tucano azul. Write to vendas@example.com.",
+          "Senha:",
+          "ipê 42; ask Caio.",
+        ].join("\n"),
+        ["Caio Lima"]
+      )
+    ).toStrictEqual([
+      ["secret", "Senha do banco: ••••"],
+      ["secret", "Senha: ••••"],
+      ["email", "vendas@example.com"],
+      ["person", "Caio"],
+    ]);
+  });
+
+  it("says nothing of a password that isn't there", () => {
+    expect(
+      kinds(
+        [
+          "Never ask for a password. Answer: yes or no.",
+          "A senha vence às 18:30.",
+          "O chaveiro: azul.",
+          "Peça a chave no balcão",
+        ].join("\n")
+      )
+    ).toStrictEqual([]);
+    expect(kinds("A chave fica em https://example.com/cofre")).toStrictEqual([
+      ["link", "https://example.com/cofre"],
+    ]);
+  });
+
+  it.each([
+    ["https://hooks.slack.com/", "services/T00000000/B00000000/a1B2c3D4e5F6"],
+    ["https://hooks.slack.com/", "workflows/T00000000/A00000000/1/a1B2c3D4"],
+    ["https://discord.com/api/webhooks/", "100000000000000000/a1B2c3D4-e5F6"],
+    ["https://example.webhook.office.com/", "webhookb2/a1B2c3D4@e5F6/g7H8"],
+  ])("never shows the whole address of a webhook of %s", (host, key) => {
+    const found = kinds(`Post to ${host}${key} at noon.`);
+    expect(found).toStrictEqual([
+      ["secret", `Post to ${host}•••• at noon.`],
+      ["link", `${host}••••`],
+    ]);
+  });
+
   it("finds a name with any character that a name may have", () => {
     expect(
       kinds("Ask Ana-Maria Souza, D'Ávila or J. (Jo) [x]*.", [
@@ -601,6 +824,32 @@ describe("what to look at before sharing", () => {
         ["Bia Souza"]
       );
     }
+    expect(performance.now() - start).toBeLessThan(20_000);
+  });
+
+  it.each([
+    ["senha ", ""],
+    ["senha: a. ", ""],
+    ["senha:\n", ""],
+    ["senha:\n- ", ""],
+    ["senha:**", ""],
+    ["senha do ", ""],
+    ["senha_", ""],
+    ["senha (a ", ""],
+    ["token of ", ""],
+    ["a-", ""],
+    ["https://hooks.slack.com/", ""],
+    [`${"-".repeat(30)}senha${" ".repeat(78)}x\n`, ""],
+    // What repeats, and then what doesn't match it.
+    [" ", "x"],
+    ["\t", "x"],
+    ["* ", "x"],
+    ["`", "x"],
+    ["-", "x"],
+  ])("answers fast to a long text of %j and then %j", (piece, end) => {
+    const start = performance.now();
+    const text = `senha:\n${piece.repeat(AGENT_FILE.text / piece.length)}${end}`;
+    findingsIn([{ text, where: "Faro" }], ["Bia Souza"]);
     expect(performance.now() - start).toBeLessThan(20_000);
   });
 });

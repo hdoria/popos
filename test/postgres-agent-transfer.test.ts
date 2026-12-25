@@ -15,6 +15,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { PostgresAdministration } from "../src/core/postgres/administration";
 import { PostgresChatPages } from "../src/server/postgres-chat";
 import type {
   AgentFileExport,
@@ -23,7 +24,8 @@ import type {
 } from "../src/shared/agent-transfer";
 import { AGENT_LIMITS } from "../src/shared/agents";
 import { L } from "../src/shared/lang";
-import type { Agent, Person, Skill } from "../src/shared/types";
+import type { Snapshot } from "../src/shared/rpc";
+import type { Agent, Person, PersonAccess, Skill } from "../src/shared/types";
 import { openPage, waitFor } from "./helpers/postgres-page";
 import type { Page } from "./helpers/postgres-page";
 import {
@@ -48,10 +50,23 @@ const person = (id: string, name: string, role: Person["role"]): Person => ({
 const owner = person(FIXTURE.owner, "Ana", "owner");
 // Everything a member has, and one role that manages agents.
 const keeper = person("person-keeper", "Duda", "member");
-// The same role, for someone who sees one agent only.
-const narrow = person("person-narrow", "Enzo", "member");
+const only = (agents: string[]): PersonAccess => ({
+  agents,
+  channels: [],
+  mode: "picked",
+  sectors: [],
+});
+// The same role, for two people who see only the agents picked for them. The
+// sign-in reads what each sees; here it is enough that it is a selection.
+const narrow = {
+  ...person("person-narrow", "Enzo", "member"),
+  access: only([]),
+};
+const alike = { ...person("person-alike", "Gil", "member"), access: only([]) };
 const member = person(FIXTURE.member, "Bia", "member");
-const PEOPLE = new Map([owner, keeper, narrow, member].map((p) => [p.id, p]));
+const PEOPLE = new Map<string, Person>(
+  [owner, keeper, narrow, alike, member].map((p) => [p.id, p])
+);
 
 const refusal = async (p: Promise<unknown>): Promise<string> => {
   try {
@@ -93,6 +108,22 @@ const make = async (boss: Page, name: string): Promise<Agent> =>
     name,
     wiki: "read",
   });
+const bring = async (page: Page, names: string[]): Promise<string[]> => {
+  const { agents } = await page.call<AgentFileImport>("importAgentFile", {
+    text: file(names),
+  });
+  return agents.map(({ id }) => id);
+};
+const listed = async (page: Page): Promise<string[]> => {
+  const { agents } = await page.call<Snapshot>("snapshot");
+  return agents.map(({ id }) => id).toSorted();
+};
+// The last thing a page was told of someone.
+const heardOf = (page: Page, who: Person): Person | undefined =>
+  page
+    .events()
+    .flatMap((e) => (e.type === "people" ? e.people : []))
+    .findLast(({ id }) => id === who.id);
 const skill = async (
   boss: Page,
   name: string,
@@ -117,6 +148,29 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       open.push(page);
       return page;
     };
+    const select = async (who: Person, agents: string[]): Promise<void> => {
+      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
+        who.id,
+        only(agents),
+      ]);
+    };
+    const selection = async (who: Person): Promise<PersonAccess | null> => {
+      const { rows } = await sql.query<{ access: PersonAccess | null }>(
+        "SELECT access FROM people WHERE id = $1",
+        [who.id]
+      );
+      return rows[0]?.access ?? null;
+    };
+    // Whether they manage agents, and their pages hear of it.
+    const manages = async (who: Person, on: boolean): Promise<void> => {
+      await sql.query(
+        on
+          ? "INSERT INTO person_roles (person_id, role_id, granted_at) VALUES ($1, 'role-agents', 1)"
+          : "DELETE FROM person_roles WHERE person_id = $1",
+        [who.id]
+      );
+      await pages.peopleChanged();
+    };
     const kept = async (): Promise<string> => {
       const { rows } = await sql.query<{ kept: string }>(
         "SELECT (SELECT count(*) FROM agents) || ' ' || (SELECT count(*) FROM skills) || ' ' || (SELECT count(*) FROM activity) AS kept"
@@ -138,7 +192,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await sql.query(
         "INSERT INTO roles (id, name, permissions, created_at, updated_at) VALUES ('role-agents', 'Agents', '{manage_agents}', 1, 1)"
       );
-      for (const { id, name, role } of [keeper, narrow]) {
+      for (const { id, name, role } of [keeper, narrow, alike]) {
         await sql.query(
           "INSERT INTO people (id, name, role, created_at) VALUES ($1, $2, $3, 1)",
           [id, name, role]
@@ -212,10 +266,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Whoever sees some agents takes out only those, and can't tell another
       // from one that isn't there.
       const secret = await make(boss, "Secret");
-      await sql.query("UPDATE people SET access = $2 WHERE id = $1", [
-        narrow.id,
-        { agents: [agent.id], channels: [], mode: "picked", sectors: [] },
-      ]);
+      await select(narrow, [agent.id]);
       const some = await pageOf(narrow);
       const one = await some.call<AgentFileExport>("exportAgents", {
         agentIds: [agent.id],
@@ -445,6 +496,156 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toMatchObject({ agents: [{ name: "Lia" }], skills: 0 });
       const { rowCount } = await sql.query("SELECT 1 FROM skills");
       expect(rowCount).toBe(0);
+    });
+
+    it("gives whoever sees some agents the ones they bring, on the page already open", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      const secret = await make(boss, "Secret");
+      await select(narrow, [faro.id]);
+      await select(alike, [faro.id]);
+      const some = await pageOf(narrow);
+      const [same, other] = [await pageOf(alike), await pageOf(member)];
+      const ids = await bring(some, ["Lia", "Nilo"]);
+      const [lia = "", nilo = ""] = ids;
+      await expect(selection(narrow)).resolves.toStrictEqual(
+        only([faro.id, lia, nilo])
+      );
+      await waitFor("the agents and what they see now", () => {
+        const news = new Set(
+          some.events().flatMap((e) => (e.type === "agent" ? [e.agent.id] : []))
+        );
+        const mine = new Set(heardOf(some, narrow)?.access?.agents);
+        return ids.every((id) => news.has(id) && mine.has(id));
+      });
+      await expect(listed(some)).resolves.toStrictEqual(
+        [faro.id, ...ids].toSorted()
+      );
+      for (const [method, input] of [
+        ["openDm", { agentId: lia }],
+        ["updateAgent", { id: lia, role: "Sales" }],
+        ["exportAgents", { agentIds: ids }],
+        ["releaseAgent", { id: lia }],
+      ] as const) {
+        expect([method, await refusal(some.call(method, input))]).toStrictEqual(
+          [method, "ok"]
+        );
+      }
+
+      // No other agent comes with them, and no one else gets these: not someone
+      // with the same role and selection, not even after the release.
+      await expect(
+        refusal(some.call("openDm", { agentId: secret.id }))
+      ).resolves.toBe(L("server.postgresAgents.notFound"));
+      for (const id of ids) {
+        for (const method of ["updateAgent", "releaseAgent"]) {
+          await expect(refusal(same.call(method, { id }))).resolves.toBe(
+            L("server.postgresAgents.notFound")
+          );
+        }
+      }
+      await expect(listed(same)).resolves.toStrictEqual([faro.id]);
+      await expect(listed(other)).resolves.toStrictEqual(
+        [faro.id, secret.id, lia].toSorted()
+      );
+      expect(JSON.stringify([same.events(), other.events()])).not.toContain(
+        nilo
+      );
+      await expect(selection(alike)).resolves.toStrictEqual(only([faro.id]));
+
+      // Whoever sees every agent has no selection to add them to.
+      await bring(await pageOf(keeper), ["Rita"]);
+      await expect(selection(keeper)).resolves.toBeNull();
+    });
+
+    it("takes them from whoever stops managing agents, until the permission or the release", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      await select(narrow, [faro.id]);
+      const before = await pageOf(narrow);
+      const ids = await bring(before, ["Lia", "Nilo"]);
+      const [lia = "", nilo = ""] = ids;
+      const dm = await before.call<string>("openDm", { agentId: lia });
+      const roster = async (): Promise<Person | undefined> => {
+        const { people } = await boss.call<Snapshot>("snapshot");
+        return people.find(({ id }) => id === narrow.id);
+      };
+      await expect(roster()).resolves.not.toHaveProperty("sees");
+
+      await manages(narrow, false);
+      const without = await pageOf(narrow);
+      await expect(listed(without)).resolves.toStrictEqual([faro.id]);
+      const { conversations } = await without.call<Snapshot>("snapshot");
+      expect(conversations.map(({ id }) => id)).not.toContain(dm);
+      await expect(
+        refusal(without.call("openDm", { agentId: lia }))
+      ).resolves.toBe(L("server.postgresAgents.notFound"));
+      expect(
+        JSON.stringify([without.events(), await without.call("snapshot")])
+      ).not.toContain(lia);
+      // What was given stays, and an administrator is told what they see.
+      await expect(roster()).resolves.toMatchObject({
+        access: only([faro.id, ...ids]),
+        sees: only([faro.id]),
+      });
+
+      await manages(narrow, true);
+      await expect(listed(await pageOf(narrow))).resolves.toStrictEqual(
+        [faro.id, ...ids].toSorted()
+      );
+      await manages(narrow, false);
+      const waiting = await pageOf(narrow);
+      await boss.call("releaseAgent", { id: nilo });
+      await waitFor("the release, on a page already open", () => {
+        const seen = heardOf(waiting, narrow)?.access?.agents;
+        return seen?.includes(nilo) === true && seen.length === 2;
+      });
+      await expect(listed(waiting)).resolves.toStrictEqual(
+        [faro.id, nilo].toSorted()
+      );
+      await waitFor(
+        "the administrator to hear what they see",
+        () => heardOf(boss, narrow)?.sees?.agents.includes(nilo) === true
+      );
+      // With a conversation to show again, their page opens anew instead.
+      await boss.call("releaseAgent", { id: lia });
+      await waitFor("the page to open again", () => waiting.ended());
+      const again = await pageOf(narrow);
+      const now = await again.call<Snapshot>("snapshot");
+      expect(now.agents.map(({ id }) => id).toSorted()).toStrictEqual(
+        [faro.id, ...ids].toSorted()
+      );
+      expect(now.conversations.map(({ id }) => id)).toContain(dm);
+      await manages(narrow, true);
+    });
+
+    it("keeps them when an administrator changes the selection, where they don't show", async () => {
+      const boss = await pageOf(owner);
+      const faro = await make(boss, "Faro");
+      const rita = await make(boss, "Rita");
+      await select(narrow, [faro.id]);
+      const [lia = ""] = await bring(await pageOf(narrow), ["Lia"]);
+      const administration = new PostgresAdministration(pool);
+      const change = async (next: string[], was: string[]): Promise<string> =>
+        await refusal(
+          administration.setPersonAccess(
+            owner.id,
+            narrow.id,
+            only(next),
+            Date.now(),
+            only(was)
+          )
+        );
+      // The editor has the released ones alone, before and after.
+      await expect(change([rita.id], [faro.id])).resolves.toBe("ok");
+      await expect(selection(narrow)).resolves.toStrictEqual(
+        only([rita.id, lia])
+      );
+      // One in test still can't be picked for anyone by hand.
+      await expect(change([rita.id, lia], [rita.id])).resolves.not.toBe("ok");
+      await boss.call("releaseAgent", { id: lia });
+      await expect(change([rita.id], [rita.id, lia])).resolves.toBe("ok");
+      await expect(selection(narrow)).resolves.toStrictEqual(only([rita.id]));
     });
 
     it("is all or nothing", async () => {
