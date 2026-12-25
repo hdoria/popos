@@ -17190,9 +17190,8 @@ button.agent-card__now:hover {
 .bd-help div span:last-child { display: flex; gap: 3px; }
 
 @media (max-width: 760px) {
-  /* Below the menu button, which sits over the top left corner, and which an open card takes the place of. */
+  /* Below the menu button, which sits over the top left corner. */
   .bd-top { padding-top: calc(env(safe-area-inset-top) + 56px); }
-  .app:has(.bd-side) .mobile-nav { display: none; }
   .bd-head h1 { font-size: 28px; }
   .bd-field { width: 140px; }
   .bd-tally { display: none; }
@@ -17200,6 +17199,10 @@ button.agent-card__now:hover {
   .bd-wrap { scroll-snap-type: x mandatory; }
   .bd-col, .bd-ch { scroll-snap-align: start; }
   .bd-row2 { grid-template-columns: 1fr; }
+}
+/* An open card reaches the corner of the menu button, which makes way for it. */
+@media (max-width: 540px) {
+  .app:has(.bd-side) .mobile-nav { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bd *, .bd *::before, .bd *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
