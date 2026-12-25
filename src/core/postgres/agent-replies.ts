@@ -146,6 +146,7 @@ import type { Draft } from './reply-drafts'
 import { ReplyDrafts } from './reply-drafts'
 import { ALONE, askedIn, asksRun, asksService, callsAgain, exchangeOf, madeIn, outOfTime, readsIn, type Round, roundOf } from './reply-lookups'
 import { ReplySteps, stepOf } from './reply-steps'
+import { BY_ROUTINE } from './routine-runs'
 import { heldAfter, insertProposal, offeredTools, proposalOutcomes, proposalsOn } from './tool-approvals'
 import { Refusal } from './refusal'
 import { still, transaction } from './transaction'
@@ -317,9 +318,11 @@ interface ReplyRow {
   picked_why: string | null
   finished_at: string | null
   created_at: string
+  // A routine's run (routine-runs.ts), which nobody waits for.
+  by_routine: boolean
 }
 
-const COLUMNS = 'id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, picked, picked_why, finished_at, created_at'
+const COLUMNS = `id, agent_id, conversation_id, request_id, requested_by, thread_id, status, reason, answer_id, parent_reply_id, retry_note, truncated, shares_files, shares_any_file, shares_personal_docs, picked, picked_why, finished_at, created_at, ${BY_ROUTINE} AS by_routine`
 
 const AGENT_FILES_REFUSALS: Record<AgentFilesRefusal, string> = {
   'not-called': 'core.postgresAgentFiles.notCalled',
@@ -422,6 +425,8 @@ export class AgentReplies implements ChatAgents {
   // the answer. One message at a time is read so, however much room there is: what someone asks for never waits behind
   // several of those, here or for a turn at the subscription they share.
   private reading: string | undefined
+  // Those that are routines' runs, `limits.routines` at most: the other places are for what people write.
+  private readonly routines = new Set<string>()
   // What each of those went to read last, for whoever asked.
   private readonly steps = new ReplySteps()
   // And their words so far, where they may show.
@@ -500,7 +505,8 @@ export class AgentReplies implements ChatAgents {
     // A file without a prompt stays in the chat even when a service is available. While agents are paused the message
     // stands and nothing is queued, now or later.
     if (!s.message.text || this.services.state() === 'unavailable' || (await agentsPaused(c))) return
-    if (!(await this.hasRoom(c, s.person.id, agents.length, now, own !== undefined))) {
+    const asked = s.routineAgentId === undefined ? 'asked' : 'routine'
+    if (!(await this.hasRoom(c, s.person.id, agents.length, now, own ? 'unasked' : asked))) {
       // Nobody asked for it by name: the message stands without it.
       if (own) {
         return
@@ -517,12 +523,14 @@ export class AgentReplies implements ChatAgents {
   }
 
   // A DM and a channel have different locks but share this person's allowance. What agents took up by themselves leaves
-  // it whole for the ones this person calls, and only holds back another of its kind.
-  private async hasRoom(c: PoolClient, person: string, count: number, now: number, own = false): Promise<boolean> {
+  // it whole for the ones this person calls, and only holds back another of its kind. Runs of their routines have an
+  // allowance of their own, as large, and neither takes from the other.
+  private async hasRoom(c: PoolClient, person: string, count: number, now: number, kind: 'asked' | 'routine' | 'unasked' = 'asked'): Promise<boolean> {
     await c.query('SELECT id FROM people WHERE id = $1 FOR NO KEY UPDATE', [person])
     // If the last status update failed during an outage, even a person at the limit can try again.
     if (this.interrupted.size) await this.releaseInterrupted(c, now)
-    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running')${own ? '' : ` AND NOT ${UNASKED}`}`, [person])).rows[0]!.n)
+    const counted = { asked: `NOT ${UNASKED} AND NOT ${BY_ROUTINE}`, routine: BY_ROUTINE, unasked: `NOT ${BY_ROUTINE}` }[kind]
+    const open = Number((await c.query<{ n: string }>(`SELECT count(*) AS n FROM agent_replies WHERE requested_by = $1 AND status IN ('pending', 'running') AND ${counted}`, [person])).rows[0]!.n)
     return open + count <= this.limits.pendingPerPerson
   }
 
@@ -818,7 +826,8 @@ export class AgentReplies implements ChatAgents {
     while (this.filling || this.jobs.size) await Promise.all([this.filling, ...this.jobs])
   }
 
-  // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last.
+  // Claims waiting replies while there is room: once each, oldest first, and what nobody asked for last. A routine's run
+  // only while there is room for one: until then the ones after it go ahead.
   private kick(): void {
     // A running job calls kick again when it frees its slot. At capacity there would be
     // no await in the loop below, leaving a resolved promise in filling after finally.
@@ -840,6 +849,9 @@ export class AgentReplies implements ChatAgents {
             if (unasked(row)) {
               this.reading = row.id
             }
+            if (row.by_routine) {
+              this.routines.add(row.id)
+            }
             const job = this.run(row, call)
               .catch(async () => {
                 call.abort()
@@ -854,6 +866,7 @@ export class AgentReplies implements ChatAgents {
               })
               .finally(() => {
                 this.running.delete(row.id)
+                this.routines.delete(row.id)
                 if (this.reading === row.id) {
                   this.reading = undefined
                 }
@@ -888,9 +901,10 @@ export class AgentReplies implements ChatAgents {
 
   private async claim(now = Date.now()): Promise<ReplyRow | undefined> {
     if (this.interrupted.size) await this.releaseInterrupted(this.pool, now)
+    const full = [...(this.reading === undefined ? [] : [UNASKED]), ...(this.routines.size < this.limits.routines ? [] : [BY_ROUTINE])]
     const { rows } = await this.pool.query<ReplyRow>(
       `UPDATE agent_replies SET status = 'running', started_at = $1
-        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${this.reading === undefined ? '' : ` AND NOT ${UNASKED}`} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id = (SELECT id FROM agent_replies WHERE status = 'pending'${full.map((kind) => ` AND NOT ${kind}`).join('')} ORDER BY ${UNASKED}, created_at, id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING ${COLUMNS}`,
       [now]
     )

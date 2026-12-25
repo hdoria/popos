@@ -29,8 +29,11 @@ export const AGENT_LIMITS = {
   mentions: 3, // agents one message may call
   answer: 8000, // characters of an answer kept; the rest is cut
   outputTokens: 1024, // max_output_tokens asked of the AI service
-  pendingPerPerson: 3, // replies a person may have waiting or running at once
+  pendingPerPerson: 3, // replies a person may have waiting or running at once, and as many runs of their routines
   running: 4, // replies an installation runs at once
+  // How many of those may be runs of routines: one is left for what a channel's lead takes up by itself, and one for
+  // what people ask.
+  routines: 2,
   // How often the words of an answer being written show.
   draftMs: 1000,
   // Files read on arrival an installation runs at once. The same for wiki updates.
