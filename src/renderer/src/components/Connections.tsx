@@ -11,12 +11,14 @@ import type {
 import { L } from "../../../shared/lang";
 import { call } from "../rpc";
 import { NoAnswer } from "../rpc-errors";
+import { serves } from "../served";
 import { toast, useStore } from "../store";
 import { LoadFailed } from "./AccessOrigins";
+import { AllowedDestinations } from "./AllowedDestinations";
 import {
-  CONNECTION_STATE,
   ConnectionDialog,
   connectionHint,
+  connectionTag,
 } from "./ConnectionDialog";
 import { CatalogLogo } from "./ConnectorStore";
 import { ConnectServiceDialog, remoteEntry } from "./ConnectService";
@@ -47,7 +49,7 @@ function Row({
   connection: ConnectionView;
   onOpen: () => void;
 }): ReactNode {
-  const state = CONNECTION_STATE[c.state];
+  const tag = connectionTag(c);
   const hint = connectionHint(c);
   return (
     <div
@@ -68,7 +70,7 @@ function Row({
         {hint !== undefined && <span className="small">{hint}</span>}
       </div>
       <div className="people-roles__actions">
-        <span className={state.tone}>{state.label()}</span>
+        <span className={tag.tone}>{tag.label}</span>
         <button className="btn btn--sm" onClick={onOpen} type="button">
           {L("ui.connections.manage")}
           <span className="sr-only"> {c.name}</span>
@@ -173,54 +175,59 @@ export function ConnectionsCard(): ReactNode {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each one says the list is old
   }, [rev, tries]);
   return (
-    <Card
-      action={
-        view === null ? undefined : (
-          <button
-            className="btn btn--primary btn--sm"
-            onClick={() => {
-              setOpen("new");
-            }}
-            type="button"
-          >
-            <Icon name="plus" size={14} /> {L("ui.connections.connect")}
-          </button>
-        )
-      }
-      lead={L("ui.connections.lead")}
-      title={L("ui.connections.title")}
-    >
-      {unread && (
-        <LoadFailed
-          retry={() => {
-            setTries((n) => n + 1);
-          }}
-        />
-      )}
-      {view === null && !unread && (
-        <p className="muted small" role="status">
-          {L("ui.account.loading")}
-        </p>
-      )}
-      {view?.connections.length === 0 && (
-        <p className="muted small">{L("ui.connections.empty")}</p>
-      )}
-      {view !== null && view.connections.length > 0 && (
-        <div className="table">
-          {view.connections.map((c) => (
-            <Row
-              connection={c}
-              key={c.id}
-              onOpen={() => {
-                setOpen({ manage: c.id });
+    <>
+      <Card
+        action={
+          view === null ? undefined : (
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                setOpen("new");
               }}
-            />
-          ))}
-        </div>
+              type="button"
+            >
+              <Icon name="plus" size={14} /> {L("ui.connections.connect")}
+            </button>
+          )
+        }
+        lead={L("ui.connections.lead")}
+        title={L("ui.connections.title")}
+      >
+        {unread && (
+          <LoadFailed
+            retry={() => {
+              setTries((n) => n + 1);
+            }}
+          />
+        )}
+        {view === null && !unread && (
+          <p className="muted small" role="status">
+            {L("ui.account.loading")}
+          </p>
+        )}
+        {view?.connections.length === 0 && (
+          <p className="muted small">{L("ui.connections.empty")}</p>
+        )}
+        {view !== null && view.connections.length > 0 && (
+          <div className="table">
+            {view.connections.map((c) => (
+              <Row
+                connection={c}
+                key={c.id}
+                onOpen={() => {
+                  setOpen({ manage: c.id });
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {view !== null && open !== null && (
+          <Dialogs open={open} setOpen={setOpen} view={view} />
+        )}
+      </Card>
+      {view !== null && serves("setDestinations") && (
+        <AllowedDestinations rules={view.destinations} />
       )}
-      {view !== null && open !== null && (
-        <Dialogs open={open} setOpen={setOpen} view={view} />
-      )}
-    </Card>
+    </>
   );
 }

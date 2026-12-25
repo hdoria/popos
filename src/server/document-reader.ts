@@ -3,9 +3,11 @@
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { Refusal } from '../core/postgres/refusal'
+import type { LinkRead } from '../core/postgres/wiki-sources'
+import type { DestinationRules } from '../shared/destinations'
 import { L } from '../shared/lang'
 
-export type ReadRequest = { name: string; data: Uint8Array } | { url: string }
+export type ReadRequest = { name: string; data: Uint8Array } | { url: string; destinations: DestinationRules }
 
 export function documentReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
@@ -17,8 +19,11 @@ export function documentReader(entry?: string | URL, timeout?: number) {
 
 export function linkReader(entry?: string | URL, timeout?: number) {
   const read = isolatedReader(entry, timeout)
-  return async (url: string): Promise<{ title: string; text: string } | undefined> => {
-    const page = await read({ url })
+  return async (url: string, destinations: DestinationRules): Promise<LinkRead | undefined> => {
+    const page = await read({ url, destinations })
+    if (typeof page === 'object' && page !== null && 'blocked' in page && typeof page.blocked === 'string') {
+      return { blocked: page.blocked }
+    }
     if (!page || typeof page !== 'object' || !('title' in page) || !('text' in page)) return undefined
     const { title, text } = page
     return typeof title === 'string' && typeof text === 'string' ? { title, text } : undefined

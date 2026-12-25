@@ -478,6 +478,7 @@ export const NEEDS: Record<Method, Need> = {
   removeConnection: 'anyone',
   connectionTools: 'anyone',
   setConnectionAccess: 'anyone',
+  setDestinations: 'anyone',
   effectiveAccess: 'anyone',
   setMyTheme: 'anyone',
   setMySkin: 'anyone',
