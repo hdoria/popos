@@ -8,8 +8,10 @@ import type {
   ServiceCall,
   ServiceTool,
 } from "../../shared/agent-service-tools";
-import type { ToolCall } from "../../shared/tool-approvals";
+import type { FunctionTool, ToolCall } from "../../shared/tool-approvals";
 import type { ReadContinuation, ReadExchange } from "../ai/service";
+import type { ReplyReceipt } from "./reply-receipts";
+import type { ReceiptCall } from "./schema";
 
 export interface Lookup {
   callId: string;
@@ -69,6 +71,9 @@ export const asksService = (
   ask: ReadCall | ServiceCall | undefined
 ): ask is ServiceCall =>
   ask !== undefined && Object.hasOwn(SERVICE_TOOLS, ask.name);
+const looksUp = (name: string): boolean =>
+  Object.hasOwn(READ_TOOLS, name) ||
+  (Object.hasOwn(SERVICE_TOOLS, name) && name !== "service_propose");
 const isRead = (ask: ReadCall | ServiceCall | undefined): ask is ReadCall =>
   ask !== undefined && Object.hasOwn(READ_TOOLS, ask.name);
 
@@ -84,7 +89,8 @@ function sourceOf(ask: ReadCall | ServiceCall): string | undefined {
 }
 
 // What the server may do with the calls of one answer, or nothing: a single
-// call that looks nothing up is a proposal, a question or a mistake. An answer
+// call that looks nothing up is a proposal, a question or a mistake. A single
+// lookup that makes no sense is told why, as it is next to another. An answer
 // has one source (docs/adr/0011), and nothing here knows the results yet, so
 // the first lookup of the round says which.
 export function roundOf(
@@ -95,6 +101,8 @@ export function roundOf(
     // How many more lookups the answer may make.
     room: number;
     services: readonly ServiceTool[];
+    // All it was offered, by name.
+    tools: readonly FunctionTool[];
   }
 ): Round | undefined {
   const asks = calls.map(
@@ -103,12 +111,19 @@ export function roundOf(
   );
   if (calls.length === 1) {
     const [ask] = asks;
+    const [call] = calls;
     const [callId] = callIds;
-    return ask === undefined || callId === undefined
-      ? undefined
-      : { items, lookups: [{ ask, callId }] };
+    if (call === undefined || callId === undefined) {
+      return undefined;
+    }
+    if (ask === undefined) {
+      return looksUp(call.name)
+        ? { items, lookups: [{ callId, output: NOT_MADE.invalid }] }
+        : undefined;
+    }
+    return { items, lookups: [{ ask, callId }] };
   }
-  const looksUp = asks.some(
+  const reading = asks.some(
     (ask) => ask !== undefined && ask.name !== "service_propose"
   );
   const made: Lookup[] = [];
@@ -118,12 +133,13 @@ export function roundOf(
     call: ToolCall,
     ask: ReadCall | ServiceCall | undefined
   ): string | undefined => {
-    const lookup =
-      Object.hasOwn(READ_TOOLS, call.name) ||
-      (Object.hasOwn(SERVICE_TOOLS, call.name) &&
-        call.name !== "service_propose");
-    if (!lookup) {
-      return looksUp ? NOT_MADE.propose : NOT_MADE.one;
+    if (!looksUp(call.name)) {
+      if (reading) {
+        return NOT_MADE.propose;
+      }
+      return offered.tools.some((t) => t.name === call.name)
+        ? NOT_MADE.one
+        : NOT_MADE.invalid;
     }
     if (ask === undefined) {
       return NOT_MADE.invalid;
@@ -168,6 +184,26 @@ export const madeIn = ({ lookups }: Round): Lookup[] =>
 // The ones read under the locks of the round that follows, in their order.
 export const readsIn = ({ lookups }: Round): ReadCall[] =>
   lookups.map((l) => l.ask).filter(isRead);
+
+// What the receipt of a round says of the tools it asked for
+// (docs/postgres-reports.md): each one that was offered, and whether its
+// arguments made sense, whatever the server then did with it. The same lookup
+// asked twice at once is one.
+export function askedIn(
+  calls: readonly ToolCall[],
+  round: Round | undefined,
+  o: { offered: readonly FunctionTool[]; valid: (call: ToolCall) => boolean }
+): Pick<ReplyReceipt, "calls" | "tool"> &
+  Partial<Pick<ReplyReceipt, "status">> {
+  const asked = calls.flatMap((call, i): ReceiptCall[] => {
+    const tool = o.offered.find((t) => t.name === call.name)?.name;
+    return tool === undefined || round?.lookups[i]?.same !== undefined
+      ? []
+      : [{ status: o.valid(call) ? "ok" : "failed", tool }];
+  });
+  const [first, second] = asked;
+  return second === undefined ? { ...first } : { calls: asked };
+}
 
 // It was to be made, and there is no time left for it and for the answer.
 export function outOfTime(lookup: Lookup): void {
