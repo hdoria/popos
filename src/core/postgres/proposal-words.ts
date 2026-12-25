@@ -12,7 +12,7 @@
 import type { PoolClient } from "pg";
 
 const NOT_MADE = `t.tool IN ('create_channel', 'create_task', 'create_routine', 'create_wiki_page', 'edit_wiki_page')
-  AND t.status IN ('refused', 'expired', 'revoked', 'failed', 'changed') AND t.args <> '{}'`;
+  AND t.status IN ('pending', 'done', 'refused', 'expired', 'revoked', 'failed', 'changed') AND t.args <> '{}'`;
 
 // Of what this message asked for. Asked after the ones still waiting are closed: one may expire, or be taken back with
 // its agent, just before. Returns the replies whose person has news of it.
