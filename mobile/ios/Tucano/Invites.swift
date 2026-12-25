@@ -1,0 +1,480 @@
+import SwiftUI
+import TucanoCore
+import UIKit
+import CoreImage.CIFilterBuiltins
+
+// Inviting someone, and the invites no one used yet, as the page does it
+// (src/renderer/src/components/PeopleRoles.tsx). The rules are in TucanoCore's Invites.swift.
+
+extension Refusal: InviteFailure {}
+
+extension Store: InviteLine {
+    /// Whether someone may start an invite, before the server says their rights: a known administrator, never a guess.
+    var startsInvites: Bool { me?.isAdmin == true && serves("invitePerson") }
+}
+
+/// What this person may do about invites, as the server last said it.
+struct InviteAccess: Equatable {
+    var rights: InviteRights? // nil until it comes, or while their role changes
+    var lost = false // the last reading failed: what it said before stays
+    var tries = 0
+}
+
+extension View {
+    func inviteAccess(_ access: Binding<InviteAccess>) -> some View { modifier(InviteAccessReader(access: access)) }
+
+    /// Signed out, nothing of the invites stays on screen.
+    fileprivate func closedOut(_ store: Store, _ close: @escaping () -> Void) -> some View {
+        onChange(of: store.phase) { if $1 == .signedOut { close() } }
+    }
+}
+
+private struct InviteAccessReader: ViewModifier {
+    @Binding var access: InviteAccess
+    @Environment(Store.self) private var store
+    @State private var said: InviteRights?
+    @State private var reads = Reread()
+
+    /// A permission given by a role changes no one in the list: the news of the people counts, not the people.
+    private struct Moment: Equatable { let people: Int; let invites: Int; let tries: Int }
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: Moment(people: store.peopleRevision, invites: store.invitesRevision, tries: access.tries)) {
+                show()
+                read()
+            }
+            .onChange(of: store.me) { show() } // signed out, there is no one to have them
+    }
+
+    private func read() {
+        guard reads.ask() else { reads.told(); return } // the answer on its way is from before this news
+        Task {
+            let r = try? await store.request("myAccess", as: InviteRights.self)
+            let (keep, again) = reads.ended()
+            if keep {
+                access.lost = r == nil
+                if let r { said = r }
+                show()
+            }
+            if again { read() }
+        }
+    }
+
+    private func show() {
+        guard let said, let me = store.me, said.role == me.role else { access.rights = nil; return }
+        access.rights = said.within(me.limited)
+    }
+}
+
+private func roleName(_ r: InviteRole) -> String { r == .admin ? String(localized: "Admin") : String(localized: "Membro") }
+
+private func title(_ i: OpenInvite) -> String {
+    (i.name ?? "").trimmed.ifEmpty(i.role == .admin ? String(localized: "Convite de admin") : String(localized: "Convite de membro"))
+}
+
+private func moment(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated).hour().minute()) }
+
+/// The server's no in its words; anything else is an invite whose link never came.
+private func words(_ e: any Error) -> String { (e as? Refusal)?.why ?? String(localized: "O servidor não devolveu o convite.") }
+
+/// Whom an invite is for, what they do and see; made, its link to send. The form waits for a live
+/// snapshot and for the rights the server says: on a guess, an administrator's invite would go
+/// without what the person sees, and open everything.
+struct InviteMaker: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var access = InviteAccess()
+    @State private var opened: InviteRights?
+
+    private var known: InviteRights? { store.loaded ? access.rights : nil }
+
+    var body: some View {
+        Group {
+            if let opened { InviteForm(store: store, opened: opened, now: access.rights) } else { waiting }
+        }
+        .tint(Theme.accent)
+        .presentationDetents([.large])
+        .inviteAccess($access)
+        .onChange(of: known, initial: true) { if opened == nil, let known, known.issues { opened = known } }
+        .closedOut(store) { dismiss() }
+    }
+
+    private var waiting: some View {
+        NavigationStack {
+            Group {
+                if let known, !known.issues {
+                    Text("Você não pode convidar pessoas agora.").font(.system(size: 15)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                } else if access.lost {
+                    LoadFailed { access.tries += 1 }
+                } else {
+                    Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                }
+            }
+            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(Theme.bg)
+            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } } }
+        }
+    }
+}
+
+private struct InviteForm: View {
+    let store: Store
+    let opened: InviteRights // as it opened: they say what the form asks
+    let now: InviteRights? // as they are: nothing goes on others
+    @State private var desk: InviteDesk
+    @State private var draft = InviteDraft()
+    @State private var teams: [InviteTeam] = []
+    @State private var teamsLost = false
+    @State private var tries = 0
+    @State private var ready: MadeInvite?
+
+    init(store: Store, opened: InviteRights, now: InviteRights?) {
+        self.store = store
+        self.opened = opened
+        self.now = now
+        _desk = State(initialValue: InviteDesk(store, origin: store.server.origin))
+    }
+
+    var body: some View {
+        Group {
+            if let ready { InviteReady(ready: ready) } else { form }
+        }
+        .task(id: tries) {
+            guard store.serves("teams") else { return }
+            teamsLost = false
+            do {
+                teams = try await store.request("teams", as: [InviteTeam].self).filter(\.offered)
+            } catch {
+                if !Task.isCancelled { teamsLost = true }
+            }
+        }
+    }
+
+    private var here: InviteChoices { InviteChoices(agents: store.agents, conversations: store.conversations) }
+
+    private var form: some View {
+        let member = draft.role == .member
+        let scoped = draft.asksAccess(opened)
+        let blocked = desk.blocked(draft, opened: opened, now: now, here: here)
+        return NavigationStack {
+            Form {
+                if desk.unsure { doubt }
+                if blocked == .rights { warning("O que você pode fazer aqui mudou. Feche e abra o formulário de novo.") }
+                Section {
+                    ForEach(opened.roles, id: \.self) { r in
+                        roleCard(r, detail: r == .admin ? String(localized: "Gerencia membros e papéis. Só o dono pode convidar administradores.") : String(localized: "Conversa e pede"))
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } header: { Text("Entra como") }
+                Section {
+                    field("Nome", \.name, limit: InviteLimits.name).textInputAutocapitalization(.words)
+                    field("O que a pessoa faz", \.about, limit: InviteLimits.about)
+                } footer: { Text("A pessoa confirma o nome ao entrar.") }
+                if store.serves("myEmail") {
+                    Section {
+                        field("E-mail (opcional)", \.email, limit: InviteLimits.email)
+                            .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } footer: { Text("Com ele, a pessoa também pode entrar com um código enviado a esse e-mail.") }
+                }
+                if scoped { access(here, stale: blocked == .choices) }
+                if member && !scoped { Section { Text("A pessoa vai ver todos os agentes e canais abertos.").font(.footnote).foregroundStyle(Theme.text2) } }
+                if member && !teams.isEmpty {
+                    Section {
+                        ForEach(teams) { t in Toggle(isOn: picked(\.teams, t.id)) { Text(verbatim: t.name) } }
+                    } header: { Text("Equipes") } footer: {
+                        if !scoped || draft.seesAll {
+                            Text("A pessoa já entra nessas equipes. Como vai ver tudo, elas não mudam o que ela vê.")
+                        } else {
+                            Text("A pessoa já entra nessas equipes e vê também o que elas dão.")
+                        }
+                    }
+                }
+                if member && teamsLost { Section { LoadFailed { tries += 1 } } }
+            }
+            .disabled(desk.sending)
+            .scrollContentBackground(.hidden).background(Theme.bg)
+            .navigationTitle("Convidar alguém").navigationBarTitleDisplayMode(.inline)
+            .discardGuard(dirty: draft.dirty, busy: desk.sending)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { SavingButton("Criar", busy: desk.sending, disabled: blocked != nil || desk.unsure) { make() } } }
+        }
+    }
+
+    private func warning(_ text: LocalizedStringKey) -> some View {
+        Section { Text(text).font(.footnote).foregroundStyle(Theme.danger) }
+    }
+
+    /// The answer never came: what is open now, to look at before another one goes.
+    private var doubt: some View {
+        Section {
+            Text("A resposta não chegou, e o convite pode ter sido criado.").font(.system(size: 15, weight: .semibold))
+            Text("Confira os convites abertos. Se ele já estiver aqui, feche e gere outro link em Pessoas.").font(.footnote).foregroundStyle(Theme.text2)
+            ForEach((desk.list ?? []).prefix(5)) { i in
+                Text([title(i), i.about.trimmed, String(localized: "criado em \(moment(i.createdAt))")].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 14))
+            }
+            if desk.list?.isEmpty == true { Text("Nenhum convite pendente.").font(.system(size: 14)).foregroundStyle(Theme.text3) }
+            if desk.lost { LoadFailed { Task { await desk.read() } } } else { Button("Não está aqui, tentar de novo") { desk.checked() } }
+        }
+    }
+
+    @ViewBuilder private func access(_ here: InviteChoices, stale: Bool) -> some View {
+        let teamGives = teams.contains { $0.gives && draft.teams.contains($0.id) }
+        let nothing = !draft.seesAll && (draft.agents + draft.channels).isEmpty && !teamGives
+        Section {
+            Toggle("Todos os agentes e canais abertos", isOn: $draft.seesAll)
+        } header: { Text("O que a pessoa vê") } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Os canais fechados continuam restritos aos participantes.")
+                if nothing { Text("Sem seleção, o membro fica sem acesso a agentes e canais abertos.") }
+            }
+        }
+        if stale {
+            warning("A lista de agentes ou canais mudou. Abra o formulário de novo para revisar o acesso.")
+        }
+        if !draft.seesAll {
+            if !here.channels.isEmpty {
+                Section("Canais") { ForEach(here.channels) { c in Toggle(isOn: picked(\.channels, c.id)) { Text(verbatim: "#\(c.name)") } } }
+            }
+            if !here.agents.isEmpty {
+                Section("Agentes") { ForEach(here.agents) { a in Toggle(isOn: picked(\.agents, a.id)) { Text(verbatim: a.name) } } }
+            }
+        }
+    }
+
+    private func field(_ title: LocalizedStringKey, _ key: WritableKeyPath<InviteDraft, String>, limit: Int) -> some View {
+        TextField(title, text: Binding(get: { draft[keyPath: key] }, set: { draft[keyPath: key] = String($0.prefix(limit)) }))
+    }
+
+    private func picked(_ kind: WritableKeyPath<InviteDraft, [String]>, _ id: String) -> Binding<Bool> {
+        Binding(get: { draft[keyPath: kind].contains(id) }, set: { if $0 != draft[keyPath: kind].contains(id) { draft.flip(kind, id) } })
+    }
+
+    private func roleCard(_ r: InviteRole, detail: String) -> some View {
+        let on = draft.role == r
+        return Button {
+            guard !on else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            draft.role = r
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(roleName(r)).font(.system(size: 15, weight: .bold)).foregroundStyle(on ? Theme.onInk : Theme.text)
+                Text(detail).font(.system(size: 12)).foregroundStyle(on ? Theme.onInk.opacity(0.75) : Theme.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(on ? Theme.ink : Theme.sunk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func make() {
+        Task {
+            do {
+                guard let made = try await desk.make(draft, opened: opened, now: now, here: here) else { return }
+                ready = made
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch { store.problem = words(error) }
+        }
+    }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+private struct LoadFailed: View {
+    let retry: () -> Void
+    var body: some View {
+        VStack(spacing: 2) {
+            Text("Não deu pra carregar agora.").font(.system(size: 13)).foregroundStyle(Theme.danger)
+            Button("Tentar de novo", action: retry).buttonStyle(QuietButtonStyle(color: Theme.actionText))
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// An invite ready to send: its link, good once, for a week, or a QR code for someone right there.
+private struct InviteReady: View {
+    let ready: MadeInvite
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button("Fechar") { dismiss() }
+                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text2)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                Text(ready.name.isEmpty ? String(localized: "Convite pronto") : String(localized: "Convite pra \(ready.name) pronto"))
+                    .font(.display(30, .black)).foregroundStyle(Theme.text).padding(.top, 4)
+                if let mail = ready.mail {
+                    Text(mail == .failed
+                        ? String(localized: "Foram muitos convites por e-mail em pouco tempo, e este não foi enviado para \(ready.email). Mande você o link.")
+                        : String(localized: "O convite também vai por e-mail para \(ready.email). Se não puder ser enviado, a lista de convites avisa."))
+                        .font(.system(size: 15)).foregroundStyle(mail == .failed ? Theme.danger : Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+                HStack(spacing: 16) {
+                    if let qr = QRCode.image(for: ready.link.absoluteString) {
+                        Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                            .padding(6)
+                            .background(Color(hex: 0xFFFDF9), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityLabel("QR code do convite")
+                            .frame(width: 112, height: 112)
+                    }
+                    Text("Do lado? Peça pra pessoa apontar a câmera do iPhone aqui.")
+                        .font(.system(size: 14)).foregroundStyle(Theme.text2).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .card()
+                .padding(.top, 18)
+                Text("O link só aparece agora. Se perder, gere outro em Pessoas.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.text3).padding(.top, 12)
+            }
+            .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 4) {
+                ShareLink(item: ready.link, message: Text("Entre no nosso Tucano por este link (vale uma vez, por 7 dias)")) {
+                    Label("Mandar o convite", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.big)
+                Button(copied ? String(localized: "Link copiado") : String(localized: "Copiar o link")) {
+                    UIPasteboard.general.url = ready.link
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    withAnimation { copied = true }
+                    Task { try? await Task.sleep(nanoseconds: 2_000_000_000); withAnimation { copied = false } }
+                }
+                .buttonStyle(QuietButtonStyle(color: Theme.text))
+                Text("Vale por 7 dias, pra uma pessoa.").font(.system(size: 13)).foregroundStyle(Theme.text3)
+            }
+            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 6)
+            .background(Theme.bg)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .tint(Theme.accent)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(34)
+    }
+}
+
+/// The invites no one used yet: another link for one, or taking it back. Never their codes.
+struct InvitesCard: View {
+    let store: Store
+    let rights: InviteRights
+    @State private var desk: InviteDesk
+    @State private var canceling: OpenInvite?
+    @State private var ready: MadeInvite?
+
+    init(store: Store, rights: InviteRights) {
+        self.store = store
+        self.rights = rights
+        _desk = State(initialValue: InviteDesk(store, origin: store.server.origin))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GroupLabel(text: String(localized: "Convites")).padding(.top, 14)
+            VStack(alignment: .leading, spacing: 14) {
+                if let list = desk.list {
+                    if list.isEmpty { Text("Nenhum convite pendente.").font(.system(size: 15)).foregroundStyle(Theme.text3) }
+                    ForEach(list) { row($0) }
+                } else if !desk.lost {
+                    Text("Carregando…").font(.system(size: 15)).foregroundStyle(Theme.text3)
+                }
+                if desk.lost { LoadFailed { Task { await desk.read() } } }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        }
+        .task(id: store.invitesRevision) { await desk.read() }
+        .closedOut(store) { ready = nil; canceling = nil }
+        .confirmationDialog(canceling.flatMap(named).map { String(localized: "Cancelar o convite pra \($0)?") } ?? String(localized: "Cancelar este convite?"),
+                            isPresented: Binding(get: { canceling != nil }, set: { if !$0 { canceling = nil } }), titleVisibility: .visible, presenting: canceling) { i in
+            Button("Cancelar convite", role: .destructive) { change { try await desk.revoke(i) } }
+            Button("Voltar", role: .cancel) {}
+        } message: { _ in
+            Text("O link para de funcionar. Dá pra convidar de novo quando quiser.")
+        }
+        .sheet(item: $ready) { InviteReady(ready: $0) }
+    }
+
+    private func row(_ i: OpenInvite) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text([title(i), i.about.trimmed].filter { !$0.isEmpty }.joined(separator: " · ")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer(minLength: 4)
+                if i.expired {
+                    Pill(text: String(localized: "Vencido"), color: Theme.warn)
+                } else if i.mail == .failed {
+                    Pill(text: String(localized: "O e-mail não foi enviado"), color: Theme.warn)
+                }
+            }
+            Text(line(i)).font(.system(size: 13)).foregroundStyle(Theme.text3)
+            if rights.handles(i) {
+                Group {
+                    if rights.renews(i), store.serves("renewInvite") {
+                        Button("Gerar outro link") {
+                            change { if let made = try await desk.renew(i) { ready = made } }
+                        }
+                        .buttonStyle(SoftButtonStyle())
+                    }
+                    if store.serves("revokeInvite") { Button("Cancelar convite") { canceling = i }.buttonStyle(SoftButtonStyle(text: Theme.danger)) }
+                }
+                .disabled(desk.holds(i.id)).opacity(desk.holds(i.id) ? 0.5 : 1)
+            }
+        }
+    }
+
+    private func named(_ i: OpenInvite) -> String? {
+        let n = (i.name ?? "").trimmed.ifEmpty(i.about.trimmed)
+        return n.isEmpty ? nil : n
+    }
+
+    private func line(_ i: OpenInvite) -> String {
+        var parts = [roleName(i.role)]
+        if let email = i.email { parts.append(email) }
+        parts.append(String(localized: "criado em \(day(i.createdAt))"))
+        if !i.expired { parts.append(String(localized: "vale até \(day(i.expiresAt))")) }
+        if let by = store.person(i.createdBy)?.name { parts.append(String(localized: "por \(by)")) }
+        if !i.teams.isEmpty { parts.append(String(localized: "Equipes: \(i.teams.joined(separator: ", "))")) }
+        if !i.expired {
+            switch i.mail {
+            case .sent: parts.append(String(localized: "E-mail enviado"))
+            case .waiting: parts.append(String(localized: "Enviando o e-mail"))
+            case .failed, nil: break
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func day(_ ms: Double) -> String { Date(timeIntervalSince1970: ms / 1000).formatted(.dateTime.day().month(.abbreviated)) }
+
+    private func change(_ work: @escaping () async throws -> Void) {
+        Task { do { try await work() } catch { store.problem = words(error) } }
+    }
+}
+
+/// A QR code, drawn sharp: ink modules on the paper, so a camera reads it in dark mode too.
+private enum QRCode {
+    static func image(for text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        let color = CIFilter.falseColor()
+        color.inputImage = filter.outputImage
+        color.color0 = CIColor(red: 0x1D / 255, green: 0x1A / 255, blue: 0x16 / 255)
+        color.color1 = CIColor(red: 1, green: 0xFD / 255, blue: 0xF9 / 255)
+        guard let out = color.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}

@@ -159,6 +159,7 @@ export class Store {
     inbox: null as Inbox | null,
     route: null as Route | null, // a screen to open from anywhere; the open tab takes it
     wikiRevision: 0,
+    invitesRevision: 0,
     aiRevision: 0, // goes up when what agents may answer through changed
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
@@ -237,6 +238,8 @@ export class Store {
   set route(v: Route | null) { this.set('route', v) }
   get wikiRevision(): number { return this.s.wikiRevision }
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
+  /** Goes up when the open invites changed, or may have (a new snapshot). */
+  get invitesRevision(): number { return this.s.invitesRevision }
   get aiRevision(): number { return this.s.aiRevision }
   get problem(): string | null { return this.s.problem }
   set problem(v: string | null) { this.set('problem', v) }
@@ -262,7 +265,8 @@ export class Store {
   private lastBump = 0
   /** The snapshot on its way, if there is one. */
   private reloading: Promise<void> | null = null
-  private loaded = false
+  /** A snapshot came: what is here isn't from the cache. */
+  loaded = false
 
   /** The conversations on screen, the top one last: quiet notifications, read on the server. */
   private _onScreen: string[] = []
@@ -548,6 +552,7 @@ export class Store {
       this.replyBook.open(snap.replies, snap.atWork)
       this.lives.clear()
       this.s.revision++
+      this.s.invitesRevision++
       this.loaded = true
       this.s.phase = 'live'
       this.changed()
@@ -612,6 +617,7 @@ export class Store {
       case 'browser': this.browsers = { ...this.browsers, [e.view.agentId]: e.view }; break
       case 'settings': this.settings = e.settings; break
       case 'wiki': this.wikiRevision = this.wikiRevision + 1; break
+      case 'invites': this.set('invitesRevision', this.s.invitesRevision + 1); break
       case 'people':
         this.people = e.people
         if (e.former.length > 0) this.former = e.former

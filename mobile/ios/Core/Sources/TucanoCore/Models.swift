@@ -559,8 +559,9 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
     public var delegateUntil: Double? // …until then
     public var seenAt: Double?
     public var devices: Int?
+    public var limited = false // a member who sees only what was picked for them (src/shared/access.ts restricted)
 
-    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices }
+    enum K: String, CodingKey { case id, name, role, about, delegateTo, delegateUntil, seenAt, devices, access }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -571,6 +572,7 @@ public struct Person: Decodable, Identifiable, Hashable, Sendable {
         delegateUntil = c.maybe(.delegateUntil)
         seenAt = c.maybe(.seenAt)
         devices = c.maybe(.devices)
+        if role == "member", case .object(let access)? = c.maybe(.access) as JSON? { limited = access["mode"] == .string("picked") }
     }
 
     public init(id: String, name: String, role: String = "member") {

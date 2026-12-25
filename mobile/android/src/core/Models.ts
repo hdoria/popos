@@ -1312,6 +1312,8 @@ export class Person {
   readonly delegateUntil: number | null
   readonly seenAt: number | null
   readonly devices: number | null
+  /** A member who sees only what was picked for them (src/shared/access.ts restricted). */
+  readonly limited: boolean
 
   constructor(f: PersonInit) {
     this.id = f.id
@@ -1322,6 +1324,7 @@ export class Person {
     this.delegateUntil = f.delegateUntil ?? null
     this.seenAt = f.seenAt ?? null
     this.devices = f.devices ?? null
+    this.limited = f.limited ?? false
   }
 
   get isAdmin(): boolean {
@@ -1375,6 +1378,7 @@ export class Person {
       delegateUntil: c.dbl('delegateUntil'),
       seenAt: c.dbl('seenAt'),
       devices: c.int('devices'),
+      limited: c.str('role') === 'member' && at(obj(at(c.o, 'access')) ?? {}, 'mode') === 'picked',
     })
   }
 
