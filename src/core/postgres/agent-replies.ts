@@ -716,6 +716,7 @@ export class AgentReplies implements ChatAgents {
                   this.reading = undefined
                 }
                 this.steps.delete(row.id)
+                this.drafts.end(row.id)
                 this.cancelled.delete(row.id)
                 this.jobs.delete(job)
                 this.kick()

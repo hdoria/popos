@@ -101,6 +101,18 @@ describe("the words of an answer being written", () => {
     expect(d.stands).toHaveBeenCalledOnce();
   });
 
+  it("leaves nothing of a call that ended without closing them", async () => {
+    const d = setup(yes());
+    d.draft.wrote("Good");
+    await passes();
+    d.draft.wrote("Good morning");
+    d.drafts.end("r");
+    await passes(EVERY * 3);
+    expect(d.drafts.get("r")).toBeUndefined();
+    expect(d.seen).toStrictEqual(["Good"]);
+    expect(d.draft.close()).toBeFalsy();
+  });
+
   it("says whether anything had shown, and drops words that were started over", async () => {
     const d = setup(yes());
     d.draft.wrote("Good");

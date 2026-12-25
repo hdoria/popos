@@ -16,7 +16,8 @@
 //   to call the agent there, seeing the agent, holding what the tool takes), then what it makes by the rule of the
 //   screen that makes the same (makeChannel, addTask, saveRoutine, keepMemory) and the decision written with it. A decision already taken, a
 //   second click or a page racing another page, finds it decided and changes nothing: one of what it makes
-//   at most.
+//   at most. Words they changed on the card (src/shared/proposal-edits.ts) are written with the decision, in place of
+//   the agent's, and are what runs; a decision that isn't taken keeps none of them.
 //   Events go out after the commit, to whoever asked only: the new channel (theirs alone) or their board, and their
 //   replies there. The team's history says who approved a to-do or a memory of which agent, never its words: no role
 //   reads a board, and a memory is for who reads its conversation.
@@ -34,6 +35,7 @@ import { and, eq, inArray, lte, sql } from 'drizzle-orm'
 import type { Pool, PoolClient } from 'pg'
 import { L } from '../../shared/lang'
 import type { ServiceAction } from '../../shared/agent-service-tools'
+import { approvedWith, editableOf } from '../../shared/proposal-edits'
 import { momentOf, outcomeLine, type Proposal, type ProposalStatus, proposalView, TOOL_LIMITS, TOOL_NAMES, type ToolLimits, type ToolName, type ToolProposalView } from '../../shared/tool-approvals'
 import { audit, permissionsIn, shareAdministration } from './administration'
 import type { Asked } from './agent-access'
@@ -117,8 +119,25 @@ function proposalIn({ args }: Pick<Row, 'args'>): Proposal {
   return 'title' in args ? { args, tool: 'create_task' } : { args, tool: 'create_channel' }
 }
 
-export const proposalOfRow = (r: Row, now: number): ToolProposalView =>
-  proposalView({ ...proposalIn(r), id: r.id, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
+export const proposalOfRow = (r: Row, now: number): ToolProposalView => {
+  const proposal = proposalIn(r)
+  const view = proposalView({ ...proposal, id: r.id, status: r.status, channelId: r.channelId, createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt }, now)
+  const editable = view.status === 'pending' ? editableOf(proposal) : undefined
+  return editable ? { ...view, editable } : view
+}
+
+// The proposal in the words whoever asked approves, when they send any: they take the place of the agent's. A refusal
+// has none to take, and one that expired keeps the agent's.
+function inTheirWords(row: Row, decision: 'approved' | 'refused', now: number, texts: unknown): Proposal | undefined {
+  if (texts === undefined || now >= row.expiresAt) {
+    return undefined
+  }
+  const theirs = decision === 'approved' ? approvedWith(proposalIn(row), texts) : undefined
+  if (theirs === undefined) {
+    throw new Refusal(L('core.toolApprovals.cantUseText'))
+  }
+  return theirs
+}
 
 export interface ToolApprovalsOptions {
   // Where a committed change's events go (PostgresChat.announce).
@@ -163,9 +182,9 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
     const { events, id } = await makeChannel(c, { id: who }, { ...proposal.args, people: [] }, now)
     return { channelId: id, events }
   }
-  const said = async (): Promise<void> => {
+  const said = async (edited = false): Promise<void> => {
     const [agent] = await drizzleOn(c).select({ name: agents.name }).from(agents).where(eq(agents.id, row.agentId))
-    await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool }, kind: 'agent.proposal', target: row.agentId })
+    await audit(c, { actor: who, at: now, detail: { agent: agent?.name ?? '', tool: proposal.tool, ...(edited ? { edited: 'yes' } : {}) }, kind: 'agent.proposal', target: row.agentId })
   }
   if (proposal.tool === 'remember') {
     await keepMemory(c, row, proposal.args.text, now)
@@ -179,7 +198,7 @@ async function make(c: PoolClient, row: Row, proposal: Exclude<Proposal, { tool:
   }
   const { byAgent, due, notes, title } = proposal.args
   await addTask(c, who, { title, ...(notes === undefined ? {} : { notes }), ...(due === undefined ? {} : { dueAt: momentOf(due) }), ...(byAgent ? { agentId: row.agentId } : {}) }, now)
-  await said()
+  await said(proposal.args.edited)
   return { events: [{ event: { for: who, type: 'tasks' }, to: who }] }
 }
 
@@ -247,7 +266,9 @@ export class ToolApprovals {
 
   // Whoever asked approves or refuses their proposal `id`. Returns it as it ended. Someone else's, or one that isn't
   // there: not found. One decided already: refused, changing nothing. One that expired: returned as it is.
-  async decide(actorId: string, id: string, decision: 'approved' | 'refused', now = Date.now()): Promise<ToolProposalView> {
+  // `texts`: the words they approve in place of the agent's, as their card showed them. Any the server would keep
+  // another way: refused, still waiting.
+  async decide(actorId: string, id: string, decision: 'approved' | 'refused', now = Date.now(), texts?: unknown): Promise<ToolProposalView> {
     const out = await transaction(this.pool, async (c): Promise<Decided> => {
       await shareAdministration(c)
       const db = drizzleOn(c)
@@ -263,16 +284,17 @@ export class ToolApprovals {
         return { row, events: [] }
       }
       if (row.status !== 'pending') throw new Refusal(L('core.toolApprovals.decided'))
+      const edited = inTheirWords(row, decision, now, texts)
       const end = async (status: ProposalStatus, more: { channelId?: string; decidedBy?: string } = {}): Promise<Row> => {
         const [ended] = await db
           .update(toolApprovals)
-          .set({ status, decidedAt: now, decidedBy: more.decidedBy ?? null, channelId: more.channelId ?? null })
+          .set({ status, decidedAt: now, decidedBy: more.decidedBy ?? null, channelId: more.channelId ?? null, ...(edited ? { args: edited.args } : {}) })
           .where(and(eq(toolApprovals.id, id), eq(toolApprovals.status, 'pending')))
           .returning()
         return ended!
       }
       if (now >= row.expiresAt) return { row: await end('expired'), events: [] }
-      const proposal = proposalIn(row)
+      const proposal = edited ?? proposalIn(row)
       const told = async (outcome: 'refused' | 'revoked' | 'changed' | 'reconnected'): Promise<void> => {
         if (proposal.tool === 'service_propose') {
           await tellAction(c, { action: proposal.args, actor: actorId, agentId: row.agentId, at: now, outcome })

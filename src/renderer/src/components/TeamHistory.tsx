@@ -30,7 +30,7 @@ function Status({ busy }: { busy: boolean }): ReactNode {
 }
 
 // Its name and the agent's are kept with the entry: either may be gone since.
-function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
+function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: string; edited: string; level: string; name: string; outcome: string; tool: string; was: string }): string {
   switch (kind) {
     case 'connector.connected': {
       return L('ui.teamHistory.connectedService', { name })
@@ -51,7 +51,8 @@ function connectorChange(kind: `connector.${string}`, { name, ...d }: { agent: s
       return L('ui.teamHistory.usedService', { agent: d.agent, name, tool: d.tool })
     }
     case 'connector.action': {
-      return L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
+      const what = L('ui.teamHistory.serviceAction', { agent: d.agent, name, outcome: d.outcome, tool: d.tool })
+      return d.edited === '' ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     default: {
       return L('ui.teamHistory.serviceAccess', { agent: d.agent, level: d.level, name })
@@ -138,7 +139,8 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
       return L('ui.teamHistory.resumedAgents')
     }
     case 'agent.proposal': {
-      return L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      const what = L(text('tool') === 'remember' ? 'ui.teamHistory.approvedMemory' : 'ui.teamHistory.approvedTask', { agent: text('agent') ?? L('ui.people.agent') })
+      return text('edited') === undefined ? what : L('ui.teamHistory.withOwnWords', { what })
     }
     case 'document.folder_access':
       return name ? L('ui.people.changedWhoSeesTheFolderNamed', { named: name }) : L('ui.people.changedWhoSeesAFolderInDocuments')
@@ -216,7 +218,7 @@ function change(e: ActivityEntry, names: Map<string, string>): string {
     case 'connector.access':
     case 'connector.used':
     case 'connector.action': {
-      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
+      return name === undefined ? L('ui.teamHistory.updated') : connectorChange(e.kind, { agent: text('agent') ?? '', edited: text('edited') ?? '', level: text('level') ?? '', name, outcome: text('outcome') ?? '', tool: text('tool') ?? '', was: text('was') ?? '' })
     }
     default:
       return L('ui.teamHistory.updated')

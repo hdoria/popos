@@ -73,16 +73,24 @@ async function inTurn<T>(job: () => Promise<T>): Promise<T> {
   return await work;
 }
 
-const mine = async (): Promise<PushSubscription | undefined> => {
+// This server's worker. In a folder of an address, where it has none yet the
+// browser answers with the one at the root: another system's, not to be touched.
+const ours = async (): Promise<ServiceWorkerRegistration | undefined> => {
   const worker = await navigator.serviceWorker.getRegistration("./");
+  const folder = new URL("./", window.location.href).href;
+  return worker?.scope === folder ? worker : undefined;
+};
+
+const mine = async (): Promise<PushSubscription | undefined> => {
+  const worker = await ours();
   return (await worker?.pushManager.getSubscription()) ?? undefined;
 };
 
 // Subscribed with this server's key, again if it had another's: an address
 // made for one key takes no message signed with another.
 async function subscribed(publicKey: string): Promise<PushSubscribed> {
-  await navigator.serviceWorker.register("./sw.js");
-  const { pushManager } = await navigator.serviceWorker.ready;
+  const { pushManager } = await navigator.serviceWorker.register("./sw.js");
+  await navigator.serviceWorker.ready;
   const key = bytesOf(publicKey);
   let had = await pushManager.getSubscription();
   if (had && !sameKey(had, key)) {
@@ -142,7 +150,7 @@ async function refreshed(): Promise<void> {
   if (!offersPush() || !pushAllowed()) {
     return;
   }
-  const worker = await navigator.serviceWorker.getRegistration("./");
+  const worker = await ours();
   if (!worker) {
     return;
   }

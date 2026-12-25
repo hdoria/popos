@@ -117,7 +117,7 @@ export const ACCESS_SHIM = `const access = (() => {
       const data = document.getElementById ? document.getElementById('brand-data') : null
       const parsed = data ? JSON.parse(data.textContent) : null
       name = parsed && typeof parsed.name === 'string' ? parsed.name : ''
-      if (parsed && typeof parsed.icon === 'string' && /^[/]brand[/]icon[.]png[?]v=[A-Za-z0-9_-]{1,64}$/.test(parsed.icon)) icon = parsed.icon
+      if (parsed && typeof parsed.icon === 'string' && /^(?:[/][A-Za-z0-9_-]+)*[/]brand[/]icon[.]png[?]v=[A-Za-z0-9_-]{1,64}$/.test(parsed.icon)) icon = parsed.icon
     } catch (e) {
       name = ''
     }

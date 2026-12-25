@@ -97,7 +97,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('suspended accounts on Po
     await pages.start()
     const doors = new Doors()
     const door: PairDoor = {
-      codes, doors,
+      base: '/', codes, doors,
       mint: async (person, label, madeAt, by) => {
         const answer = await answerServer(people, { type: 'device-key', person, label, madeAt, by })
         return answer?.type === 'device-key-result' ? answer.data.key : undefined
