@@ -121,7 +121,7 @@ const putAside = async (boss: Page, ...gone: Agent[]): Promise<void> => {
 // The service says what the test wrote, or fails, once the test lets it go on.
 // `choice` is what it says when it is asked who answers, `next` what it says from the second time on, if anything, and
 // `chose` what it read for that. While it is `busy`, what is to go waits for its turn, and nothing went yet. While it is
-// `slow`, it chooses at once and the agent's answer waits.
+// `slow`, it chooses at once and the agent's answer waits, until it is `cut`.
 const line = {
   asked: "",
   busy: false,
@@ -129,6 +129,7 @@ const line = {
   choice: "",
   choices: 0,
   chose: "",
+  cut: false,
   held: false,
   next: "",
   say: "Tudo certo.",
@@ -136,7 +137,7 @@ const line = {
   turns: 0,
   up: true,
 };
-const transport: Transport = async (_url, { body }) => {
+const transport: Transport = async (_url, { body, signal }) => {
   const choosing = body.includes("You decide which AI agent");
   line.calls += 1;
   if (choosing) {
@@ -144,6 +145,10 @@ const transport: Transport = async (_url, { body }) => {
     line.chose = body;
   } else {
     line.asked = body;
+    line.cut = false;
+    signal.addEventListener("abort", () => {
+      line.cut = true;
+    });
   }
   await waitFor("the service", () => !line.held && (choosing || !line.slow));
   const said = choosing ? line.choice : line.say;
@@ -1663,8 +1668,11 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             agentIds: [other?.id, third?.id],
             id,
           }),
-        async () =>
-          await boss.call("archiveAgent", { archived: true, id: chosen?.id }),
+        async () => {
+          await boss.call("archiveAgent", { archived: true, id: chosen?.id });
+          // Nothing waits for an answer nobody will read.
+          await waitFor("the end of its call", () => line.cut);
+        },
       ];
       for (const change of changes) {
         line.choice = pick(chosen ?? null);
@@ -1687,6 +1695,59 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           { author_id: third?.id, picked: "auto" },
         ]);
       }
+    });
+
+    it("tells them whatever ended the call of one that went, and nobody when the channel's choice changed", async () => {
+      const boss = await pageOf(owner);
+      const agents = [await make(boss), await make(boss)];
+      const [chosen, other] = agents;
+      const ended = {
+        picked: "choosing",
+        reason: "interrupted",
+        status: "failed",
+      };
+      line.choice = pick(chosen ?? null);
+      let id = await whileAnswering(boss, agents, async (channel) => {
+        await boss.call("setChannelMembers", {
+          agentIds: [other?.id],
+          id: channel,
+        });
+        line.up = false;
+      });
+      line.up = true;
+      let [last] = await views(boss, id);
+      expect(last).toMatchObject(ended);
+      expect(last).not.toHaveProperty("attemptUnavailable");
+
+      // Gone only for whoever wrote.
+      id = await room(boss, agents, "auto");
+      await narrowed(agents, [id]);
+      Object.assign(line, { asked: "", slow: true });
+      let page = await pageOf(narrow);
+      await page.call("sendMessage", { conversationId: id, text: "Pode?" });
+      await waitFor("the answer", () => line.asked !== "");
+      await narrowed(agents.slice(1), [id]);
+      line.slow = false;
+      await settle();
+      page = await pageOf(narrow);
+      [last] = await views(page, id);
+      expect(last).toMatchObject({ ...ended, agentId: "" });
+      expect(last).not.toHaveProperty("attemptUnavailable");
+      await again(page, id);
+      await expect(said(id)).resolves.toMatchObject([
+        { author_id: other?.id, picked: "auto" },
+      ]);
+
+      // Still there to be chosen: it was stopped, and nothing failed.
+      id = await whileAnswering(boss, agents, async (channel) => {
+        await boss.call("setChannelAnswers", {
+          answers: "mention",
+          id: channel,
+        });
+      });
+      await expect(replies(id)).resolves.toMatchObject([
+        { picked: "auto", reason: "revoked", status: "refused" },
+      ]);
     });
 
     it("tells them too when no other is left, and leaves what already answered as it was", async () => {

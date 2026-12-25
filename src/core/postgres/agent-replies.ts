@@ -18,7 +18,8 @@
 // The answer goes to the thread or conversation chosen at send time, in the conversation's turn (PostgresChat.agentMessage), once its
 // transaction checked again that whoever called is still here, still reads the conversation, still may call the
 // agent, that the agent is still there for them and that the reply is still theirs to answer. Otherwise nothing is
-// written and the reply ends as revoked. Each call is tried once, within the limits of AGENT_LIMITS: a failure
+// written and the reply ends as revoked, or as a choice left unfinished (`end`).
+// Each call is tried once, within the limits of AGENT_LIMITS: a failure
 // leaves a short note from the agent in its place (failureNote), never the service's words, and is never sent
 // again, since the service may have billed it. Nothing here logs.
 //
@@ -1551,9 +1552,10 @@ export class AgentReplies implements ChatAgents {
     else this.tell(row.requested_by, row.conversation_id)
   }
 
-  // Ends a reply that is still running, without a message. When what went is the agent the AI chose, whoever wrote is told.
+  // Ends a reply that is still running, without a message. Whatever ended it, when the agent the AI chose went meanwhile
+  // whoever wrote is told.
   private async end(row: ReplyRow, status: 'done' | 'refused' | 'failed', reason?: ReplyFailure, now = Date.now()): Promise<void> {
-    if (status === 'refused' && row.picked === 'auto') {
+    if (status !== 'done' && row.picked === 'auto') {
       await transaction(this.pool, async (c) => {
         const left = await candidatesFor(c, row)
         if (left?.some((a) => a.id === row.agent_id) === false) {
