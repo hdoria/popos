@@ -228,6 +228,16 @@ describe('the invite page', () => {
     expect(blank).toContain('(opcional)')
   })
 
+  it("leads to the company's sign-in with the code and the language, only where there is one", () => {
+    expect(page('pt', { company: true })).toContain('href="./sign-in/company?invite=k7Qm&amp;lang=pt">Entrar com a conta da empresa</a>')
+    expect(page('en', { company: true, code: 'a"&b' })).toContain('href="./sign-in/company?invite=a%22%26b&amp;lang=en"')
+    // The form next to it stays, and stays first.
+    expect(page('pt', { company: true })).toMatch(/action="\.\/join".*sign-in\/company/su)
+    for (const html of [page('pt'), page('pt', { company: false }), page('pt', { company: true, info: {} })]) {
+      expect(html).not.toContain('sign-in/company')
+    }
+  })
+
   it('shows what was typed when it comes back with an error', () => {
     const html = page('pt', { error: 'Alguém aqui já tem esse nome.', name: 'Ju', about: 'vendas' })
     expect(html).toContain('Alguém aqui já tem esse nome.')

@@ -153,6 +153,79 @@
   }
 }
 
+/* Agents in a file (components/AgentTransfer.tsx): what goes or comes scrolls, and the buttons stay. */
+.modal__card.agent-transfer {
+  width: min(640px, calc(100vw - 32px));
+  overflow: hidden;
+}
+.agent-transfer__body {
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.agent-transfer__body .hint {
+  display: block;
+  margin: 4px 0 0;
+}
+.agent-transfer__body .note {
+  margin: 12px 0;
+}
+.agent-transfer__choice {
+  display: grid;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 0;
+  border: 0;
+}
+.agent-transfer__choice label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-transfer__list {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.agent-transfer__entering {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-transfer__entering > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.agent-transfer__text summary {
+  padding: 6px 0;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.agent-transfer__text pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-transfer__pick {
+  margin: 0 0 12px;
+}
+
 /* An agent's conversation with nothing said yet (components/AgentFirstSteps.tsx). */
 .messages--empty:has(> .agent-first) {
   align-content: center;
@@ -260,6 +333,27 @@
   top: 8px;
   right: 8px;
 }
+/* A proposal's words, to be changed before it is approved (components/ProposalEditor.tsx). */
+.proposal-editor__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 320px;
+  margin: 10px -4px 12px;
+  padding: 2px 4px;
+  overflow: auto;
+}
+.proposal-editor__fields .field {
+  margin: 0;
+}
+.proposal-editor__fields .field__label {
+  overflow-wrap: anywhere;
+}
+.proposal-editor__fields textarea {
+  min-height: 44px;
+  max-height: 220px;
+  field-sizing: content;
+}
 
 /* An agent's page (components/PostgresAgentPage.tsx). */
 .agent-page {
@@ -320,6 +414,43 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* What agents keep of a conversation (components/AgentMemories.tsx). */
+.agent-memories {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-memory {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+}
+.agent-memory + .agent-memory {
+  border-top: 1px solid var(--border);
+}
+.agent-memory p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.agent-memory form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-memory textarea {
+  width: 100%;
+  resize: vertical;
+}
+.agent-memory__origin,
+.agent-memory__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
 }
 /* An answer that was read while it was written is on the screen already: its message doesn't come in again. */
 .messages > .msg.is-settled,

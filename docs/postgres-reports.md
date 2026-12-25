@@ -27,7 +27,7 @@ Each completed attempt counts separately, including retries and continuations. T
 | Interrupted attempt | `interrupted` | Counts toward attempts |
 | Cancellation or revocation | `stopped` | Counts toward attempts |
 
-Declining a proposal adds a refused approval to the requester’s report. The answer that proposed the action can still have succeeded. The server has no skill or work attribution or budget pauses for these replies. The corresponding lists stay empty and `paused` is zero.
+Declining a proposal adds a refused approval to the requester’s report. The answer that proposed the action can still have succeeded. A [note to keep](postgres-agent-memories.md) comes with an answer, so that answer counts as work done, and declining the note is not a problem of the answer. The server has no skill or work attribution or budget pauses for these replies. The corresponding lists stay empty and `paused` is zero.
 
 Tool statistics count rounds with one recognized, offered tool. They show the 95th percentile duration of those service calls and the fraction of tool requests with invalid arguments. A failure on a later round belongs to that later round. The recorded time includes the provider call. It does not measure time spent making a decision or carrying out an approved action.
 

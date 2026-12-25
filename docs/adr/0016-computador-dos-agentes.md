@@ -23,9 +23,11 @@ Uma caixa atende um ambiente e termina. O Docker a religa com as pastas vazias, 
 
 O Docker demora cada vez mais, até um minuto, para religar um contêiner que termina antes de 10 segundos. Por isso uma caixa fechada antes disso mata tudo, recusa todo mundo e só então espera completar esse tempo.
 
+**O ambiente dura enquanto a conexão de quem o abriu dura.** O elo a mantém aberta. Se ele cai, reinicia ou desiste de esperar a resposta, a conexão se fecha e a caixa termina, sem ficar ocupada até o prazo máximo.
+
 ## Dentro da caixa
 
-O programa que segura a caixa é root, com três capacidades: trocar de usuário, trocar de grupo e encerrar processos. O código roda como outro usuário, sem nenhuma. O sistema de arquivos é só de leitura, menos `/work`, `/tmp` e `/dev/shm`. Valem os perfis padrão do Docker de seccomp e AppArmor.
+O programa que segura a caixa é root, com três capacidades: trocar de usuário, trocar de grupo e encerrar processos. O código roda como outro usuário, sem nenhuma. O sistema de arquivos é só de leitura, menos `/work`, `/tmp`, `/dev/shm` e as filas de mensagem do kernel (`/dev/mqueue`), que terminam com a caixa. Valem os perfis padrão do Docker de seccomp e AppArmor.
 
 Memória, CPU, processos e disco têm teto. O disco é memória, então o teto de memória cobre os dois. Se a memória acaba, o kernel encerra primeiro o código. Um código feito para isso ainda consegue que o programa que segura a caixa seja encerrado junto. O ambiente dele termina, e a caixa volta vazia. Um comando que passa do prazo morre com tudo o que ele abriu.
 
@@ -36,6 +38,8 @@ Ler e gravar arquivos da caixa acontece **como o usuário do código**. Um atalh
 A configuração pode ser mudada por engano. Por isso, antes de cada ambiente, uma sonda roda na caixa como o código rodaria e tenta sair. O elo julga o que ela achou. **Porta aberta, ou porta sobre a qual a sonda não disse nada, recusa a caixa.** Isso inclui qualquer pasta que não seja da própria caixa: um volume em `/work` levaria os arquivos de um ambiente para o outro.
 
 Também recusa a caixa a máquina que manda as falhas de programa para outro programa, como fazem o Apport do Ubuntu e o systemd-coredump. O kernel roda esse programa como root, fora da caixa, com dados que o código escolhe.
+
+Máquina sem AppArmor não recusa a caixa, porque muitas distribuições não o têm, mas a conferência avisa. Um perfil de seccomp trocado por outro mais fraco ela não percebe: só vê que existe um filtro.
 
 A sonda pega erro de configuração, não uma falha nova do kernel.
 

@@ -13,6 +13,8 @@ The runner gives agents an isolated place to run code, convert files and work on
 
 Nothing in it holds the Docker socket. A box has Python with pandas, openpyxl and matplotlib, Node, LibreOffice, Poppler and SQLite. It can't install anything else, because it has no network.
 
+A box shares the kernel with the machine, so keep the machine's kernel up to date. If that is not enough for you, run the runner on a machine of its own.
+
 ## Build and check
 
 You need Docker with Compose, on Linux with cgroup v2.
@@ -23,6 +25,8 @@ On the machine, crashes can't go to another program. Ubuntu and some other syste
 echo 'kernel.core_pattern=core' | sudo tee /etc/sysctl.d/60-popos-runner.conf
 sudo sysctl --system
 ```
+
+This changes the whole machine: a program that crashes there, in a container or not, no longer makes a report.
 
 If the value comes back after a restart, disable the service that sets it. On Ubuntu that is `apport`.
 
@@ -35,7 +39,7 @@ docker compose --file deploy/runner.yaml up --detach code-1 code-2
 docker compose --file deploy/runner.yaml run --rm link
 ```
 
-The last command says whether each box is closed, and exits with 1 if one isn't:
+The last command says whether each box is closed, and exits with 1 if one isn't. A box that an agent is using says `in use`: it was checked when it was opened.
 
 ```
 code 1: closed
@@ -57,6 +61,10 @@ Set these in the environment of `docker compose`:
 A box also has at most 256 processes. A command runs for at most 10 minutes and an environment lasts at most 30. A file going in or out has at most 32 MB. When the machine is busy, the boxes get the processor last.
 
 After an environment ends, its box comes back empty in about 10 seconds.
+
+Compose also reads `POPOS_RUNNER`, the project's name (`popos-runner`), and `POPOS_RUNNER_LINK_IMAGE` and `POPOS_RUNNER_CODE_IMAGE`, the two images (`popos-runner-link` and `popos-runner-code`).
+
+Don't change `security_opt` to a seccomp profile that allows more than Docker's own. The check sees that there is a filter, not what it lets through. On a machine without AppArmor, the check says so and accepts the box.
 
 ## The proof
 

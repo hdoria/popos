@@ -1020,7 +1020,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     forgetEdit(message.id)
     setOpened(false)
   }
-  const attached = useStore((s) => (message.author.kind === 'person' ? attachedTo(s, message.id) : NO_ATTACHED))
+  const attached = useStore((s) => (message.author.kind === 'routine' ? NO_ATTACHED : attachedTo(s, message.id)))
   const where = useStore((s) => {
     const c = s.conversations.find((c) => c.id === message.conversationId)
     if (c?.kind === 'dm') return 'dm'
@@ -1187,6 +1187,13 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             <div className="artifacts">
               {run.artifactIds.map((aid) => (
                 <ArtifactCard key={aid} id={aid} plain />
+              ))}
+            </div>
+          )}
+          {message.author.kind === 'agent' && attached.length > 0 && (
+            <div className="artifacts">
+              {attached.map((a) => (
+                <ArtifactCard key={a.id} id={a.id} plain />
               ))}
             </div>
           )}

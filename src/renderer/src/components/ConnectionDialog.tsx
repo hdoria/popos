@@ -10,6 +10,7 @@ import type {
   ConnectionTool,
   ConnectionView,
 } from "../../../shared/connections";
+import { placeOf } from "../../../shared/destinations";
 import { L, locale } from "../../../shared/lang";
 import { call } from "../rpc";
 import { toast, useStore } from "../store";
@@ -18,7 +19,7 @@ import { confirmDialog } from "./Dialogs";
 import { message } from "./Invite";
 import { Modal } from "./Modal";
 
-export const CONNECTION_STATE: Record<
+const CONNECTION_STATE: Record<
   ConnectionState,
   { hint?: () => string; label: () => string; tone: string }
 > = {
@@ -40,11 +41,43 @@ export const CONNECTION_STATE: Record<
   },
 };
 
-// Connected with no sign-in, there is none to do again.
-export const connectionHint = (c: ConnectionView): string | undefined =>
-  c.auth === "none" && c.state === "signin"
+// Works, and the team's list keeps every agent away from it, or away from where
+// its sign-in is renewed: then they use it until it has to be.
+const stopped = (c: ConnectionView): "renewal" | "service" | undefined => {
+  if (c.state !== "ready" || c.blocked === undefined) {
+    return undefined;
+  }
+  return c.blocked.includes(placeOf(new URL(c.origin))) ? "service" : "renewal";
+};
+
+export const connectionTag = (
+  c: ConnectionView
+): { label: string; tone: string } => {
+  const at = stopped(c);
+  if (at !== undefined) {
+    const label =
+      at === "service"
+        ? L("ui.connections.blocked")
+        : L("ui.connections.renewalBlocked");
+    return { label, tone: "tag tag--warn" };
+  }
+  const { label, tone } = CONNECTION_STATE[c.state];
+  return { label: label(), tone };
+};
+
+export const connectionHint = (c: ConnectionView): string | undefined => {
+  const at = stopped(c);
+  if (at !== undefined) {
+    const places = c.blocked?.join(", ") ?? "";
+    return at === "service"
+      ? L("ui.connections.blockedHint", { places })
+      : L("ui.connections.renewalBlockedHint", { places });
+  }
+  // Connected with no sign-in, there is none to do again.
+  return c.auth === "none" && c.state === "signin"
     ? L("ui.connections.nowSignsIn")
     : CONNECTION_STATE[c.state].hint?.();
+};
 
 const failed = (e: unknown): void => {
   toast(message(e));
@@ -232,7 +265,7 @@ export function ConnectionDialog({
   onReconnect: () => void;
 }): ReactNode {
   const [busy, setBusy] = useState(false);
-  const state = CONNECTION_STATE[c.state];
+  const tag = connectionTag(c);
   const hint = connectionHint(c);
   const check = async (): Promise<void> => {
     setBusy(true);
@@ -269,7 +302,7 @@ export function ConnectionDialog({
   return (
     <Modal className="connection" onClose={onClose} title={c.name}>
       <p className="connection__state">
-        <span className={state.tone}>{state.label()}</span>
+        <span className={tag.tone}>{tag.label}</span>
         <span className="muted small">{c.origin}</span>
         <span className="muted small">
           {L("ui.connections.checkedOn", { date })}

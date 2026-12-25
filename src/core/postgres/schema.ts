@@ -81,6 +81,21 @@ export const agentPause = pgTable(
   () => [check('agent_pause_singleton_check', sql.raw('singleton'))]
 )
 
+// 0083: the addresses agents may reach. No row: any.
+export const allowedDestinations = pgTable(
+  'allowed_destinations',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    restricted: boolean('restricted').notNull(),
+    domains: jsonb('domains').$type<string[]>().notNull(),
+    revision: int8('revision').notNull()
+  },
+  () => [
+    check('allowed_destinations_singleton_check', sql.raw('singleton')),
+    check('allowed_destinations_domains_check', sql.raw(`(jsonb_typeof(domains) = 'array'::text)`))
+  ]
+)
+
 export { people } from './people-schema'
 
 // A person's access keys, by the hash of the key.
@@ -166,7 +181,7 @@ export const activity = pgTable(
   (t) => [index('activity_by_time').on(t.at)]
 )
 
-// 0083: only the AI's own choice brings a reason.
+// 0087: only the AI's own choice brings a reason.
 const PICKED_WHY_CHECK = sql.raw(`((picked_why IS NULL) OR ((picked IS NOT NULL) AND (picked = 'auto'::text) AND ((length(picked_why) >= 1) AND (length(picked_why) <= 120))))`)
 
 // closed: only its people read it. pair: a conversation between two people.
@@ -189,7 +204,7 @@ export const conversations = pgTable(
     summaryThrough: int8('summary_through'),
     // 0012: each message's answers go in its thread; only a channel not between two people.
     threads: boolean('threads').notNull().default(false),
-    // 0079, 0083: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
+    // 0079, 0087: who answers a message that mentions no one; unset, as before it. The lead is one of its agents.
     answers: text('answers', { enum: ['mention', 'lead', 'auto'] }),
     leadAgentId: text('lead_agent_id'),
     owner: text('owner').references(() => people.id),
@@ -248,7 +263,7 @@ export const messages = pgTable(
     deletedAt: int8('deleted_at'),
     // Whether it named an agent when it was sent, from its first edit on.
     sentWithHandles: boolean('sent_with_handles'),
-    // 0079, 0083: why the agent that wrote it was called, when no one had mentioned it.
+    // 0079, 0087: why the agent that wrote it was called, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto'] }),
     pickedWhy: text('picked_why')
   },
@@ -469,7 +484,7 @@ export const agentReplies = pgTable(
     parentReplyId: text('parent_reply_id'),
     truncated: boolean('truncated').notNull().default(false),
     retryNote: text('retry_note'),
-    // 0079, 0083: why this agent, when no one had mentioned it.
+    // 0079, 0087: why this agent, when no one had mentioned it.
     picked: text('picked', { enum: ['lead', 'auto', 'choosing'] }),
     pickedWhy: text('picked_why'),
     createdAt: int8('created_at').notNull(),
@@ -499,7 +514,7 @@ export const agentReplies = pgTable(
 )
 
 // 0040: the service calls of each reply attempt, without their content.
-const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES] as const
+const RECEIPT_TOOLS = ['create_channel', 'create_task', 'create_routine', 'remember', 'ask_question', 'wiki_index', 'wiki_search', 'wiki_read', 'docs_list', 'docs_search', 'docs_read', 'list_skills', 'read_skill', 'search_memories', 'search_threads', 'read_thread', ...SERVICE_TOOL_NAMES, 'make_file'] as const
 export const replyReceipts = pgTable(
   'reply_receipts',
   {
@@ -553,7 +568,7 @@ export const messageReceipts = pgTable(
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
 const ATTACHMENT_KINDS = ['image', 'pdf', 'text', 'csv', 'file'] as const
 
-// 0008: a picture or a file a person attached to their message, with its bytes. Only the download reads `data`.
+// 0008: a picture or a file a person attached to their message, or a file an agent made with its answer, with its bytes. Only the download reads `data`.
 export const messageAttachments = pgTable(
   'message_attachments',
   {
@@ -593,9 +608,9 @@ export const messageReactions = pgTable(
   ]
 )
 
-const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'service_propose'] as const
+const PROPOSAL_TOOLS = ['create_channel', 'create_task', 'create_routine', 'remember', 'service_propose'] as const
 
-// 0009, 0057, 0077, 0080: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
+// 0009, 0057, 0077, 0080, 0086: a tool an agent's answer proposed (src/shared/tool-approvals.ts), and the decision of whoever asked.
 export const toolApprovals = pgTable(
   'tool_approvals',
   {
@@ -622,6 +637,31 @@ export const toolApprovals = pgTable(
     check('tool_approvals_check', sql.raw(`((status = 'pending'::text) = (decided_at IS NULL))`)),
     check('tool_approvals_check1', sql.raw('(expires_at > created_at)')),
     index('tool_approvals_by_person').on(t.requestedBy, t.conversationId)
+  ]
+)
+
+// 0086: what an agent keeps of a conversation, once a person there approved it (agent-memories.ts).
+export const agentMemories = pgTable(
+  'agent_memories',
+  {
+    id: text('id').primaryKey(),
+    agentId: text('agent_id').notNull().references(() => agents.id),
+    conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
+    messageId: text('message_id').notNull().references(() => messages.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    readAt: int8('read_at').notNull(),
+    readSeq: int8('read_seq'),
+    keptBy: text('kept_by').notNull().references(() => people.id),
+    keptAt: int8('kept_at').notNull(),
+    editedBy: text('edited_by').references(() => people.id),
+    editedAt: int8('edited_at')
+  },
+  (t) => [
+    check('agent_memories_body_check', sql.raw('((length(body) >= 1) AND (length(body) <= 500))')),
+    check('agent_memories_check', sql.raw('((edited_by IS NULL) = (edited_at IS NULL))')),
+    index('agent_memories_by_agent').on(t.agentId, t.conversationId),
+    index('agent_memories_by_conversation').on(t.conversationId),
+    index('agent_memories_by_message').on(t.messageId)
   ]
 )
 
@@ -940,6 +980,6 @@ export const callPeople = pgTable(
 
 export { channelSummaries } from './channel-summaries-schema'
 export { skills, skillVersions } from './skills-schema'
-export { teamCards, teamColumns } from './team-board-schema'
+export { teamCardComments, teamCards, teamColumns } from './team-board-schema'
 export { inviteTeams, teams, teamPeople, teamAgents, teamChannels } from './teams-schema'
 export { whatsappNumbers, whatsappChats, whatsappAccess, whatsappMessages, whatsappEvents } from './whatsapp-schema'

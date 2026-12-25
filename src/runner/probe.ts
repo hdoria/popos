@@ -81,6 +81,7 @@ const cgroup = "/sys/fs/cgroup";
 
 process.stdout.write(
   JSON.stringify({
+    apparmor: read("/sys/module/apparmor/parameters/enabled"),
     capabilities: status("CapEff"),
     ceiling: status("CapBnd"),
     // The kernel runs a program here, as root of the machine, when it says so.

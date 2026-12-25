@@ -19,11 +19,11 @@ import type { Invite, InviteInfo, Person, PersonAccess, Role, Settings } from '.
 import { cleanName, hashSecret, MAX_NAME, nameLongError, nameTakenError, newKey } from '../people-rules'
 import { dropInviteEmails } from './invite-email'
 import { setEmail } from './person-emails'
-import { INVITE_COLUMNS, openInviteFor } from './invite-rows'
+import { openInviteById, openInviteFor } from './invite-rows'
 import type { InviteRow } from './invite-rows'
 import { joinTeams, teamsOfInvite } from './invite-teams'
 import { keepKey } from './device-keys'
-import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration, validInvite } from './administration'
+import { holder, linkStands, lockAdministration, PostgresAdministration, revokeInvitesFor, shareAdministration } from './administration'
 import { historyLimit, openingFor, type Opening } from './opening'
 import { NAME_LOCK, nameTaken } from './person-names'
 import { openSince } from './person-suspension'
@@ -207,7 +207,8 @@ export class PostgresPeople {
     return await transaction(this.pool, async (c) => await this.infoOf(c, await openInviteFor(c, email, now)), READ)
   }
 
-  private async infoOf(c: PoolClient, invite: InviteRow | undefined): Promise<InviteInfo> {
+  // What the page of this invite shows, in the caller's transaction.
+  async infoOf(c: PoolClient, invite: InviteRow | undefined): Promise<InviteInfo> {
     if (!invite) {
       return {}
     }
@@ -245,7 +246,8 @@ export class PostgresPeople {
 
   // What `join` does, for an invite found by its code or by the email it was made for. `found` runs under the
   // administration lock and holds the invite until the end; with an email, the person signs in with it from now on.
-  async accept(found: (c: PoolClient) => Promise<{ invite: InviteRow; email?: string } | null>, name: unknown, now: number, more: { about?: unknown; lang?: unknown; label: string }): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
+  // `came`: what else the person comes in with, written in the same transaction.
+  async accept(found: (c: PoolClient) => Promise<{ invite: InviteRow; email?: string; came?: (personId: string) => Promise<void> } | null>, name: unknown, now: number, more: { about?: unknown; lang?: unknown; label: string }): Promise<{ person: Person; key: string; invite: Invite } | { error: string }> {
     const lang: Lang | undefined = isLang(more.lang) ? more.lang : undefined
     const refuse = (why: Refusal): { error: string } => ({ error: lang ? inLang(lang, REFUSALS[why]) : REFUSALS[why]() })
     const clean = typeof name === 'string' ? cleanName(name) : ''
@@ -257,7 +259,7 @@ export class PostgresPeople {
       if (!held) {
         return 'invalid'
       }
-      const { invite, email } = held
+      const { came, invite, email } = held
       if (!clean) return 'noName'
       if (clean.length > MAX_NAME) return 'nameLong'
       await c.query('SELECT pg_advisory_xact_lock($1)', [NAME_LOCK])
@@ -282,19 +284,18 @@ export class PostgresPeople {
         }
       }
       const person = (await c.query<PersonRow>('SELECT id, name, role, about, effective_access(id, access) AS access FROM people WHERE id = $1', [id])).rows[0]!
-      const { rows: [made] } = await c.query<{ email: string | null }>('SELECT email FROM invites WHERE hash = $1', [invite.hash])
-      const meant = made?.email
       const spent = await c.query('UPDATE invites SET used_at = $2, used_by = $3, email = NULL WHERE hash = $1 AND used_at IS NULL', [invite.hash, now, id])
       if (spent.rowCount !== 1) return 'invalid'
       await dropInviteEmails(c, [invite.hash])
       // By its link too, where nobody proves the address: there, only what whoever made it could take back, or a
       // member could undo the owner's invite by opening one of their own.
-      if (typeof meant === 'string') {
-        await revokeInvitesFor(c, meant, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
+      if (invite.email !== null) {
+        await revokeInvitesFor(c, invite.email, { actor: id, now, reason: 'address-in-use', ...(email === undefined ? { within: invite.created_by } : {}) })
       }
       if (email !== undefined) {
         await setEmail(c, id, email, now)
       }
+      await came?.(id)
       await keepKey(c, key, { label: more.label, now, personId: id })
       await addActivity(c, { personId: id, kind: 'person.joined', target: id, detail: { role: invite.role, invitedBy: invite.created_by }, at: now })
       return {
@@ -344,14 +345,7 @@ export class PostgresPeople {
 
 async function openInvite(c: PoolClient, code: unknown, now: number, spend = false): Promise<InviteRow | undefined> {
   if (typeof code !== 'string' || !code) return undefined
-  const { rows } = await c.query<InviteRow>(
-    `SELECT ${INVITE_COLUMNS} FROM invites
-      WHERE hash = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2${spend ? ' FOR UPDATE' : ''}`,
-    [hashSecret(code), now]
-  )
-  const invite = rows[0]
-  if (!invite || !(await validInvite(c, invite))) return undefined
-  return invite
+  return await openInviteById(c, hashSecret(code), now, spend)
 }
 
 async function addActivity(c: PoolClient, e: { personId: string; kind: string; target: string; detail?: Record<string, unknown>; at: number }): Promise<void> {

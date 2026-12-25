@@ -15,9 +15,10 @@ import { useVisibleClock } from "../visible-clock";
 import { message } from "./Invite";
 import { AgentAvatar, duration, Icon } from "./ui";
 
-// What it reads: beside the agent's name, and in a sentence with it, for a screen reader.
+// What it reads or writes: beside the agent's name, and in a sentence with it, for a screen reader.
 const STEPS: Record<Exclude<ReplyStep["kind"], "service">, [string, string]> = {
   documents: ["ui.replyRows.documents", "ui.postgresAgents.stepDocuments"],
+  file: ["ui.replyRows.file", "ui.postgresAgents.stepFile"],
   memories: ["ui.replyRows.memories", "ui.postgresAgents.stepMemories"],
   skills: ["ui.replyRows.skills", "ui.postgresAgents.stepSkills"],
   threads: ["ui.replyRows.threads", "ui.postgresAgents.stepThreads"],
