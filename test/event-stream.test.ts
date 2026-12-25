@@ -130,8 +130,11 @@ describe("a page's event stream", () => {
   ])('tells %s’s writer, once, when it leaves in the middle of a large write', async (_who, headers) => {
     const { stream, leave } = await line(headers, false)
     let left = 0
-    // More than a socket takes while nobody reads, and nothing a compressor can shrink.
-    stream.write(`data: ${randomBytes(32 * 1024 * 1024).toString('base64')}\n\n`, () => {
+    // More than a socket takes while nobody reads, and nothing a compressor can shrink. Twice: Windows takes one
+    // write whole, however large, and makes the next one wait.
+    const large = `data: ${randomBytes(16 * 1024 * 1024).toString('base64')}\n\n`
+    stream.write(large)
+    stream.write(large, () => {
       left += 1
     })
     await wait(300)
