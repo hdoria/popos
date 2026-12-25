@@ -564,7 +564,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await select(narrow, [faro.id]);
       const before = await pageOf(narrow);
       const ids = await bring(before, ["Lia", "Nilo"]);
-      const [lia = ""] = ids;
+      const [lia = "", nilo = ""] = ids;
       const dm = await before.call<string>("openDm", { agentId: lia });
       const roster = async (): Promise<Person | undefined> => {
         const { people } = await boss.call<Snapshot>("snapshot");
@@ -595,18 +595,27 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       await manages(narrow, false);
       const waiting = await pageOf(narrow);
-      await boss.call("releaseAgent", { id: lia });
+      await boss.call("releaseAgent", { id: nilo });
       await waitFor("the release, on a page already open", () => {
         const seen = heardOf(waiting, narrow)?.access?.agents;
-        return seen?.includes(lia) === true && seen.length === 2;
+        return seen?.includes(nilo) === true && seen.length === 2;
       });
       await expect(listed(waiting)).resolves.toStrictEqual(
-        [faro.id, lia].toSorted()
+        [faro.id, nilo].toSorted()
       );
       await waitFor(
         "the administrator to hear what they see",
-        () => heardOf(boss, narrow)?.sees?.agents.includes(lia) === true
+        () => heardOf(boss, narrow)?.sees?.agents.includes(nilo) === true
       );
+      // With a conversation to show again, their page opens anew instead.
+      await boss.call("releaseAgent", { id: lia });
+      await waitFor("the page to open again", () => waiting.ended());
+      const again = await pageOf(narrow);
+      const now = await again.call<Snapshot>("snapshot");
+      expect(now.agents.map(({ id }) => id).toSorted()).toStrictEqual(
+        [faro.id, ...ids].toSorted()
+      );
+      expect(now.conversations.map(({ id }) => id)).toContain(dm);
       await manages(narrow, true);
     });
 
