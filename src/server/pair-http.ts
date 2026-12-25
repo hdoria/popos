@@ -9,6 +9,7 @@
 // POST /pair also takes the phone's (or a program's) JSON, as before: {code, name, platform} → {key}.
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BASE_HEADERS, body, type Doors, sameOrigin } from './guard'
+import { keyCookieAt } from './key-cookie'
 import { browserName, CODE_SHAPE, deviceLabel, type PairCodes } from './pair-codes'
 import { esc, PAGE_CSP, PAGE_STYLE } from './people'
 import { DEFAULT_PAGE_BRAND, pageHead, pageMark, type PageBrand } from './brand'
@@ -39,7 +40,7 @@ export function prefetching(req: Pick<IncomingMessage, 'headers'>): boolean {
 
 // `base`: the folder this server answers in. Never left out: at the root, the key goes to whatever else is on the host.
 export const cookieFor = (req: Pick<IncomingMessage, 'headers'>, key: string, base: string): string =>
-  `tucano=${key}; HttpOnly; SameSite=Lax; Path=${base}; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`
+  `${keyCookieAt(base)}=${key}; HttpOnly; SameSite=Lax; Path=${base}; Max-Age=31536000${req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`
 
 // Same-origin, not no-referrer: with no-referrer the browser sends a form's POST with `Origin: null`,
 // which /join and /pair (rightly) refuse as another site's.

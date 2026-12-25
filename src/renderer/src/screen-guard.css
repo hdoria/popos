@@ -1,0 +1,14 @@
+.screen-failed {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 28px 20px;
+  color: var(--text-2);
+  text-align: center;
+}
+.screen-failed p {
+  max-width: 400px;
+  margin: 0;
+}

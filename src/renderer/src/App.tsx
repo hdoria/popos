@@ -9,6 +9,7 @@ import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigat
 import { LeveApp } from './components/leve/Leve'
 import { navButton, navKey, navSwipe, type NavStep } from './nav-keys'
 import { DesktopCornerControls, DesktopLayoutProvider, useLayout } from './components/DesktopBar'
+import { ScreenFailed, ScreenGuard } from './components/ScreenGuard'
 import { Sidebar } from './components/Sidebar'
 import { SidebarResize } from './components/SidebarResize'
 import { ConversationView } from './components/Conversation'
@@ -232,6 +233,7 @@ export function App(): ReactNode {
         {atHome && serves('answerMyEmail', 'updateSettings') && <EmailBanner />}
         {onPostgres() && serves('myEmail') && <MyEmailNotice />}
         {view.kind === 'conversation' && <FirstSetupNotice />}
+        <ScreenGuard failed={<ScreenFailed />} screen={view}>
         <Suspense fallback={<div role="status" className="muted small">{L('ui.workspaceManager.loading')}</div>}>
           {view.kind === 'conversation' && <ConversationView key={view.id} id={view.id} />}
           {view.kind === 'agent' && (onPostgres() ? <PostgresAgentPage key={view.id} id={view.id} /> : <AgentPage key={view.id} id={view.id} />)}
@@ -261,6 +263,7 @@ export function App(): ReactNode {
           {view.kind === 'apps' && <MiniAppsPage />}
           {view.kind === 'store' && <StorePage item={view.item} tab={view.tab} />}
         </Suspense>
+        </ScreenGuard>
         {onPostgres() && <JoinedNotice />}
       </main>
       <CallRings />

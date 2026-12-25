@@ -82,6 +82,25 @@ const quoteAll: Step = ({ reads = [] }) => ({
   tokens: 1,
 });
 
+// The page, asked for together with a routine that nobody can make: it reads the page, and no routine is made.
+const openWithRoutine: Step = () => ({
+  calls: [
+    { arguments: JSON.stringify({ page: PAGE }), name: "wiki_read" },
+    { arguments: "{}", name: "create_routine" },
+  ],
+  continuation: {
+    callIds: [`call_${(asked += 1)}`, `call_${(asked += 1)}`],
+    items: [],
+  },
+  cut: false,
+  ok: true,
+  text: "",
+  tokens: 10,
+});
+const inWords =
+  (text: string): Step =>
+  () => ({ cut: false, ok: true, text, tokens: 1 });
+
 const data = (text: string): string => Buffer.from(text).toString("base64");
 
 // What the provider does, with this done while it does it.
@@ -268,6 +287,34 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       },
       60_000
     );
+
+    it("forgets a routine it turned back when it starts over, and gives the new answer whole", async () => {
+      const d = await setup([
+        openWithRoutine,
+        editing(NEW, index),
+        inWords("It is kept in the hall."),
+      ]);
+      const { reply, said } = await d.ask();
+      expect(tools(d.sent[0])).toContain("create_routine");
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(said).toStrictEqual(["It is kept in the hall."]);
+      expect(d.sent).toHaveLength(3);
+    }, 60_000);
+
+    it("starts over too when it was about to say that no routine was made", async () => {
+      const d = await setup([
+        openWithRoutine,
+        editing(NEW, quote),
+        open(),
+        quote,
+      ]);
+      const { reply, said } = await d.ask();
+      expect(reply).toMatchObject({ reason: null, status: "done" });
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain(NEW);
+      expect(said[0]).not.toContain(OLD);
+      expect(d.sent).toHaveLength(4);
+    }, 60_000);
 
     it("starts over once: edited again, the answer ends and says why", async () => {
       const d = await setup([

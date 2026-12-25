@@ -1,0 +1,42 @@
+# The agents' browser on a real Chromium: what a page can send behind the agent's back, and what is left of what a
+# person typed (docs/adr/0017). The other jobs have no Chromium, and these tests skip themselves there.
+name: Agent browser
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - ".github/workflows/agent-browser.yml"
+      - "src/runner/browser/**"
+      - "test/agent-browser-chromium.test.ts"
+      - "test/helpers/agent-browser.ts"
+      - "package-lock.json"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-browser-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chromium:
+    name: Agents' browser on Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # Without Chromium they fail here instead of skipping.
+      AGENT_BROWSER_PROOF: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npx vitest run --reporter=verbose --testTimeout=60000 test/agent-browser-chromium.test.ts

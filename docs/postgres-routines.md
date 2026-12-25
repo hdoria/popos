@@ -1,8 +1,8 @@
 # Scheduled routines on PostgreSQL
 
-Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. Keep that zone stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month. External triggers still require a connector.
+Open Operations and choose Routines. Pick an active agent, a destination and a time. The server uses its own time zone, shown in the editor. An installation made with `new-client` starts in UTC: set `POPOS_TZ` in its `settings.env` to the team's zone, such as `America/Sao_Paulo`, and [run the command again](new-client.md#change-it-later). Choose it before people make routines, and keep it stable across restarts. You can choose a date, a single run, weekdays with one or more times, or a day of the month. External triggers still require a connector.
 
-You can also ask an agent for one in your conversation with it. It [proposes the routine](postgres-agents.md#a-routine-in-the-persons-dm), and it is saved, already on, only if you approve it.
+You can also ask an agent for one in your conversation with it. It [proposes the routine](postgres-agents.md#a-routine-in-the-persons-dm), and it is saved, already on, only if you approve it. The agent knows the server's time zone and not yours, so say which one you mean if it is another.
 
 ## Who can run one
 

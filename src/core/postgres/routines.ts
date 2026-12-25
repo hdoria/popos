@@ -130,7 +130,8 @@ const ROUTINE_ROOM_LOCK = 731_804_345
 // Refuses one more routine turned on for an agent that has them all, whoever the others belong to. Agents here keep no
 // limit of their own (`maxRoutines`), so the default holds. The lock lasts until the caller's transaction ends, so two
 // callers never count the same last place. Every caller takes it after its other locks (administration, conversations,
-// the routine or DOCS_LOCK and the date) and waits for no other afterwards, so it cannot close a deadlock.
+// the routine, the proposal being approved, or DOCS_LOCK and the date) and waits for no other afterwards, so it cannot
+// close a deadlock.
 export async function requireRoutineRoom(db: Tx, agentId: string): Promise<void> {
   await db.execute(sql`SELECT pg_advisory_xact_lock(${ROUTINE_ROOM_LOCK}::int, hashtext(${agentId}))`)
   const [on] = await db.select({ n: count() }).from(routines)

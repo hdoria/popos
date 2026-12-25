@@ -13,11 +13,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { request, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, type Socket } from 'node:net'
+import { isKeyCookie } from './key-cookie'
 
 const GRANT_MS = 5 * 60_000
 const COOKIE_MS = 12 * 3_600_000 // the cookie's Max-Age, held here too: a browser's clock or a copied cookie don't extend it
 const COOKIE = 'tucano_preview'
 const ENTER = '/__tucano/enter'
+const ours = (name: string): boolean => isKeyCookie(name) || name === COOKIE
 
 const safeEqual = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
@@ -26,7 +28,7 @@ export function withoutOurCookies(cookie: string | undefined): string | undefine
   const kept = (cookie ?? '')
     .split(';')
     .map((c) => c.trim())
-    .filter((c) => c && !/^(tucano|tucano_preview)=/.test(c))
+    .filter((c) => c && !ours(c.split('=', 1).join('')))
   return kept.length ? kept.join('; ') : undefined
 }
 
@@ -35,7 +37,7 @@ export function withoutOurCookies(cookie: string | undefined): string | undefine
 export function theirCookies(set: string | string[] | undefined): string[] | undefined {
   const kept = (Array.isArray(set) ? set : set ? [set] : []).filter((c) => {
     const name = c.split('=')[0]!.trim().toLowerCase()
-    return name !== 'tucano' && name !== 'tucano_preview' && !/;\s*domain\s*=/i.test(c)
+    return !ours(name) && !/;\s*domain\s*=/i.test(c)
   })
   return kept.length ? kept : undefined
 }

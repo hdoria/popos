@@ -35,3 +35,11 @@ _Evitar_ “DM” para esse caso. No Tucano, a DM é a conversa de uma pessoa co
 **Limite de histórico** é o momento do primeiro convite na instalação. Nos canais a que tem acesso, só o dono vê as mensagens anteriores a esse limite.
 
 **Reunião** é uma chamada de áudio ou vídeo vinculada a uma conversa. O acesso depende da participação atual nessa conversa.
+
+## Navegador dos agentes
+
+**Sessão do navegador** é um perfil do Chrome que pertence a um agente, com seus logins, sua lista de sites e a lista de quem pode usar.
+
+**Assumir** é tirar o navegador do agente para usá-lo. **Devolver** é passá-lo de volta.
+
+**Turno** é o período entre duas trocas de controle do navegador. Um pedido só vale no turno em que foi feito.

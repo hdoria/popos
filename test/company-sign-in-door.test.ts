@@ -219,9 +219,12 @@ test("holds nothing against who came in, or was turned down for who they are", a
   expect(waiting(await burst(1))).toBe(0);
 });
 
-test.each(["/", "/os/"])(
+test.each([
+  ["/", "tucano"],
+  ["/os/", "tucano-folder"],
+])(
   "keeps the key of who came in for the folder %s alone",
-  async (folder) => {
+  async (folder, name) => {
     base = folder;
     lookup = 0;
     comeBack.mockResolvedValue({ key: "key-3", status: "in" });
@@ -236,14 +239,19 @@ test.each(["/", "/os/"])(
     expect(answer.status).toBe(303);
     expect(answer.headers.get("location")).toBe("../../");
     const [key] = answer.headers.getSetCookie();
-    expect(key).toMatch(/^tucano=key-3; HttpOnly; SameSite=Lax; /u);
+    expect(
+      key?.startsWith(`${name}=key-3; HttpOnly; SameSite=Lax; `)
+    ).toBeTruthy();
     expect(key).toContain(`; Path=${folder}; `);
   }
 );
 
-test.each(["/", "/os/"])(
+test.each([
+  ["/", "tucano"],
+  ["/os/", "tucano-folder"],
+])(
   "keeps the key of who accepted an invite for the folder %s alone",
-  async (folder) => {
+  async (folder, name) => {
     base = folder;
     lookup = 0;
     join.mockResolvedValue({ key: "key-4", status: "in" });
@@ -254,7 +262,7 @@ test.each(["/", "/os/"])(
     expect(answer?.status).toBe(303);
     expect(answer?.headers.get("location")).toBe("../../");
     const [key] = answer?.headers.getSetCookie() ?? [];
-    expect(key).toContain("tucano=key-4; ");
+    expect(key?.startsWith(`${name}=key-4; `)).toBeTruthy();
     expect(key).toContain(`; Path=${folder}; `);
   }
 );
