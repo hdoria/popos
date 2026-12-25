@@ -446,13 +446,20 @@ describe('the bridge script the server sends', () => {
 // reloaded while the network is still coming back, it would fail to load and leave a blank window.
 describe('starting the page again after a drop', () => {
   afterEach(() => vi.useRealTimers())
-  const browser = (answers: (() => Promise<{ ok: boolean; status: number }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number } => {
+  const browser = (answers: (() => Promise<{ ok: boolean; status: number }>)[]): { reloader: { start: () => void; nudge: () => void }; asked: { url: string; method?: string }[]; reloads: () => number; heard: string[] } => {
     const asked: { url: string; method?: string }[] = []
+    const heard: string[] = []
     let reloads = 0
     const fetch = (url: string, init?: { method?: string }) => (asked.push({ url, method: init?.method }), (answers.shift() ?? (() => Promise.reject(new Error('offline'))))())
-    const location = { reload: () => void reloads++ }
-    const reloader = new Function('fetch', 'location', 'AbortController', `${RELOAD_SHIM}; return reloader`)(fetch, location, AbortController)
-    return { reloader, asked, reloads: () => reloads }
+    const location = {
+      reload: () => {
+        heard.push('reload')
+        reloads++
+      }
+    }
+    const window = { dispatchEvent: (e: Event) => heard.push(e.type) }
+    const reloader = new Function('fetch', 'location', 'AbortController', 'window', `${RELOAD_SHIM}; return reloader`)(fetch, location, AbortController, window)
+    return { reloader, asked, reloads: () => reloads, heard }
   }
   const down = () => Promise.reject(new Error('offline'))
   const up = (status = 200) => () => Promise.resolve({ ok: status < 300, status })
@@ -501,6 +508,17 @@ describe('starting the page again after a drop', () => {
     const idle = browser([])
     idle.reloader.nudge() // nothing to start again: nothing asked
     expect(idle.asked).toHaveLength(0)
+  })
+
+  it('a device signed out while the line was down: the app hears it before the page goes', async () => {
+    const out = browser([up(401)])
+    out.reloader.start()
+    await flush()
+    expect(out.heard).toStrictEqual(['tucano:signed-out', 'reload'])
+    const here = browser([up()])
+    here.reloader.start()
+    await flush()
+    expect(here.heard).toStrictEqual(['reload'])
   })
 
   it('the bridge starts it instead of reloading, and the network coming back nudges it', () => {
