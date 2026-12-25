@@ -1430,8 +1430,8 @@ export class AgentReplies implements ChatAgents {
   // of it. Its words stand only next to that, and only with something it looked up.
   private async refuseProposal(row: ReplyRow, state: Reading, note: string, said?: { cut: boolean; text: string }): Promise<void> {
     if (row.picked) {
-      // Nobody called a channel's lead: no notice goes there.
-      await (said !== undefined && unasked(row) && nothingToAdd(said.text) ? this.end(row, 'done') : this.fail(row, 'incomplete'))
+      // Nobody called a channel's lead: no notice goes there. A call with no words isn't its silence.
+      await (said !== undefined && said.text.trim() !== '' && unasked(row) && nothingToAdd(said.text) ? this.end(row, 'done') : this.fail(row, 'incomplete'))
       return
     }
     const found = said !== undefined && state.looked.length > 0 ? said.text.trim() : ''

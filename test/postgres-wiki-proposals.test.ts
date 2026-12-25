@@ -534,8 +534,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           ["wiki_read", { page: TITLE }],
           ["create_wiki_page", { text: "a", title: "b" }]
         ),
-        claiming("Both are done.", ["create_routine", {}]),
-        inWords("Both are done.")
+        claiming("Both are done.", ["create_routine", {}])
       );
       await expect(d.say(d.page, d.dm, "both")).resolves.toBeUndefined();
       await expect(said(d.dm)).resolves.toBe(
@@ -577,6 +576,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             { new: "Friday", old: "Sunday", page: TITLE },
           ]),
         ],
+        [open, edit({ old: "Sunday" })],
         [both, inWords(done)],
         [both, inWords("NOTHING_TO_ADD")],
         // What it only looked up still goes out.
@@ -596,6 +596,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         [agent.id]
       );
       expect(ends).toStrictEqual([
+        { reason: "incomplete", status: "failed" },
         { reason: "incomplete", status: "failed" },
         { reason: "incomplete", status: "failed" },
         { reason: null, status: "done" },
