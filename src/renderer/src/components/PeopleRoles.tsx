@@ -108,8 +108,8 @@ export function PeopleRolesPage(): ReactNode {
     return readAgain(async () => await call('openInvites'), (list) => {
       setInvites({ list, unread: false })
     }, (again, lost) => {
-      // The first one lost is not worth a word: the next is on its way.
-      setInvites((last) => ({ list: null, unread: last.unread || lost > 0 || !again }))
+      // The first one lost is not worth a word: the next is on its way. The list that came before stays.
+      setInvites((last) => ({ ...last, unread: last.unread || lost > 0 || !again }))
     })
   }, [mayInvite, invitesRev, people, invitesTries])
 
@@ -433,7 +433,7 @@ function InvitesCard({ access, invites: { list: invites, unread }, retry, people
     >
       {unread && <LoadFailed retry={retry} />}
       {invites === null && !unread && <p role="status" className="muted small">{L('ui.account.loading')}</p>}
-      {invites?.length === 0 && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
+      {invites?.length === 0 && !unread && <p className="muted small">{L('ui.peopleRoles.noPendingInvites')}</p>}
       {invites !== null && invites.length > 0 && (
         <div className="table">
           {invites.map((i) => {

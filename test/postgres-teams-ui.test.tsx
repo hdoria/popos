@@ -858,6 +858,43 @@ describe('a read the network lost', () => {
     expect(invites()).toBe(L('ui.peopleRoles.noPendingInvites'))
   })
 
+  it('leaves the invites on the page when a later one is lost', async () => {
+    permissions = [...permissions, 'invite_members']
+    change.mockResolvedValue([{ id: 'invite', role: 'member', name: 'Davi Fictício', createdBy: reader.id, createdAt: 0, expiresAt: Date.UTC(2100, 0, 1) }])
+    await draw(['openInvites'])
+    change.mockRejectedValue(away())
+    state.people = [...state.people]
+    await draw(['openInvites'])
+    expect(invites()).toContain('Davi Fictício')
+    expect(invites()).not.toContain(L('ui.peopleRoles.couldntLoad'))
+    await seconds(1 + 3 + 9)
+    expect(change).toHaveBeenCalledTimes(5)
+    expect(invites()).toContain('Davi Fictício')
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+    // The last list had none, and nobody knows if that still holds.
+    change.mockResolvedValueOnce([])
+    await click(L('ui.peopleRoles.tryAgain'))
+    expect(invites()).toBe(L('ui.peopleRoles.noPendingInvites'))
+    state.people = [...state.people]
+    await draw(['openInvites'])
+    await seconds(1)
+    expect(invites()).toContain(L('ui.peopleRoles.couldntLoad'))
+    expect(invites()).not.toContain(L('ui.peopleRoles.noPendingInvites'))
+  })
+
+  it('is said of the AI accounts from the second one lost on', async () => {
+    change.mockRejectedValue(away())
+    await draw(['aiSettings'])
+    expect(accounts()).toBe(L('ui.account.loading'))
+    await seconds(1)
+    expect(accounts()).toContain(L('ui.peopleRoles.couldntLoad'))
+    change.mockResolvedValue({ accounts: [], connections: [], default: null })
+    await seconds(3)
+    expect(change).toHaveBeenCalledTimes(3)
+    expect(accounts()).toContain(L('ui.aiProviders.empty'))
+    expect(accounts()).not.toContain(L('ui.peopleRoles.couldntLoad'))
+  })
+
   it('comes by itself, with the AI accounts, and is left to the person after the last one', async () => {
     const at: number[] = []
     let now = 0
