@@ -2209,6 +2209,64 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(fake.calls).toHaveLength(1);
     }, 60_000);
 
+    it("says nothing of a service once someone who doesn't see the agent comes in during a routine's run", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      const other = await joins(s);
+      await s.admin.setPersonAccess(owner, other, {
+        agents: [],
+        channels: [],
+        mode: "picked",
+        sectors: [],
+      });
+      const late = async (): Promise<Said> => {
+        await s.chat.setChannelPeople(
+          { id: owner },
+          { id: d.channel, people: [owner, d.writer, d.actor, other] }
+        );
+        return { text: "Two pears" };
+      };
+      await expect(d.run([read(), late], owner)).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      expect(fake.calls).toHaveLength(1);
+    }, 60_000);
+
+    it("sends a service nothing once a routine is saved by someone who came in after the messages it took", async () => {
+      const fake = await service();
+      const s = await server();
+      const d = await shared(s, fake);
+      await sql.query(
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at) VALUES ($1, $1, 'person', $2, 'Before them', $3)`,
+        [d.channel, owner, Date.now()]
+      );
+      const other = await joins(s, "admin");
+      await s.chat.setChannelPeople(
+        { id: owner },
+        { id: d.channel, people: [owner, d.writer, d.actor, other] }
+      );
+      // While the service says what it offers, before the call.
+      fake.beforeList = async () => {
+        await sql.query(
+          "UPDATE routines SET owner = $2 WHERE conversation_id = $1",
+          [d.channel, other]
+        );
+      };
+      await expect(
+        d.run([read(), say("Two pears")], owner)
+      ).resolves.toMatchObject({
+        reason: "revoked",
+        status: "refused",
+        text: null,
+      });
+      expect(s.sent).toHaveLength(1);
+      expect(s.sent[0]).toContain("Before them");
+      expect(fake.calls).toStrictEqual([]);
+    }, 60_000);
+
     it("says nothing of a service taken from the agent during a routine's run, nor uses it in the next", async () => {
       const fake = await service();
       const s = await server();
