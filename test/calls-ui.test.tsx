@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Wants } from "../src/renderer/src/call-devices";
+import type { DeviceKind, Wants } from "../src/renderer/src/call-devices";
 import type { MediaNews, Picture } from "../src/renderer/src/call-media";
 import { postgresSnapshot } from "../src/server/postgres-chat";
 import type { Call, CallPerson, EnteredCall } from "../src/shared/calls";
@@ -149,12 +149,14 @@ vi.mock(import("open-bot-avatar/dom"), () => ({
 const media: string[] = [];
 let wanted: Wants | undefined;
 let hear: (news: Partial<MediaNews>) => void = noop;
+let drop: (kind: DeviceKind) => void = noop;
 let reached = true;
 let refuses: string | undefined;
 // A device waiting for the person to allow it.
 let allowing: Promise<void> | undefined;
 vi.mock(import("../src/renderer/src/call-media"), () => ({
-  openMedia: async (address, wants, listener) => {
+  openMedia: async (address, wants, listener, dropped) => {
+    drop = dropped;
     media.push(`open ${new URL(address).pathname}`);
     wanted = wants;
     await Promise.resolve();
@@ -191,7 +193,7 @@ const { CallPreview } =
   await import("../src/renderer/src/components/CallPreview");
 const { CallRings } = await import("../src/renderer/src/components/CallRing");
 const { CallStage } = await import("../src/renderer/src/components/CallStage");
-const { leaveCall } = await import("../src/renderer/src/call-room");
+const { enterCall, leaveCall } = await import("../src/renderer/src/call-room");
 const { setServed } = await import("../src/renderer/src/served");
 const store = await import("../src/renderer/src/store");
 
@@ -714,6 +716,42 @@ describe("the screens of a call", () => {
     expect(media).toStrictEqual([]);
   });
 
+  it("stays out when they leave before the server is asked to let them back", async () => {
+    await enter(SALES);
+    await settle(() => {
+      hear({ line: "lost" });
+    });
+    const held = latch();
+    // Another way in, given up while the server takes its time.
+    answers.startCall = async () => {
+      await held.opened;
+      return { ...callIn(PAIR, [joined("me")]), entry: "entry-9" };
+    };
+    const given = new AbortController();
+    const other = enterCall(
+      { conversationId: "pair" },
+      { camera: false, microphone: true },
+      given.signal
+    );
+    await settle();
+    given.abort();
+    await click("Join again");
+    await click("Leave the call");
+    media.length = 0;
+    await settle(held.open);
+    await other;
+    expect(named("Leave the call")).toBeUndefined();
+    expect(media).toStrictEqual([]);
+  });
+
+  it("says that a device stopped reaching the call", async () => {
+    await enter(SALES);
+    await settle(() => {
+      drop("microphone");
+    });
+    expect(words()).toContain("The microphone didn't reach the call");
+  });
+
   it("keeps the preview opened after a cancelled one", async () => {
     await show(SALES);
     const held = latch();
@@ -839,9 +877,14 @@ describe("the screens of a call", () => {
     expect(seen.at(-1)).toBeNull();
     await click("Shrink the call");
     expect(seen.at(-1)).toBe("sales");
-    expect(asked.at(-1)).toStrictEqual([
-      "markRead",
-      { conversationId: "sales" },
-    ]);
+    const read = ["markRead", { conversationId: "sales" }];
+    expect(asked.at(-1)).toStrictEqual(read);
+    // Nor by a page nobody is looking at.
+    await click("Expand the call");
+    asked.length = 0;
+    Object.assign(document, { hidden: true });
+    await click("Shrink the call");
+    Object.assign(document, { hidden: false });
+    expect(asked).not.toContainEqual(read);
   });
 });

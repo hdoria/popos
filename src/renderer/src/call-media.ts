@@ -69,7 +69,9 @@ const chosen = (id: string | undefined): { deviceId?: string } =>
 export async function openMedia(
   address: string,
   wants: Wants,
-  hear: (news: MediaNews) => void
+  hear: (news: MediaNews) => void,
+  // A device that was on stopped reaching the call, and was turned off.
+  dropped: (kind: DeviceKind) => void
 ): Promise<Media> {
   setLogLevel(LogLevel.error);
   const room = new Room({
@@ -184,6 +186,58 @@ export async function openMedia(
     camera: Promise.resolve(),
     microphone: Promise.resolve(),
   };
+  const inTurn = async (
+    kind: DeviceKind,
+    work: () => Promise<unknown>
+  ): Promise<void> => {
+    const before = turning[kind];
+    const done = (async () => {
+      await before;
+      await work();
+    })();
+    turning[kind] = done.catch(() => {
+      // Whoever asked for that one was told.
+    });
+    await done;
+  };
+  // LiveKit opens each device again when it reconnects, and says nothing when
+  // one doesn't open: it would look on here, and no one would hear it.
+  const reaches = (track: LocalTrack): boolean =>
+    me.getTrackPublications().some((one) => one.track === track);
+  const lost = new Set<LocalTrack>();
+  const check = async (kind: DeviceKind): Promise<void> => {
+    await inTurn(kind, async () => {
+      const track = own.get(kind);
+      if (track === undefined || line !== "on") {
+        return;
+      }
+      if (!reaches(track)) {
+        own.delete(kind);
+        lost.add(track);
+        track.stop();
+        tell();
+        if (!track.isMuted) {
+          dropped(kind);
+        }
+      } else if (kind === "camera" && track.isMuted) {
+        // Turned off while LiveKit opened it: it did, light and all.
+        track.mediaStreamTrack.stop();
+      }
+      await Promise.resolve();
+    });
+  };
+  const checkAll = (): void => {
+    void check("camera");
+    void check("microphone");
+  };
+  room.on(RoomEvent.Reconnected, checkAll);
+  room.on(RoomEvent.LocalTrackUnpublished, checkAll);
+  // One that opened too late, after another one here took its place.
+  room.on(RoomEvent.LocalTrackPublished, ({ track }) => {
+    if (track !== undefined && lost.has(track)) {
+      void me.unpublishTrack(track, true);
+    }
+  });
   tell();
   return {
     leave: () => {
@@ -194,15 +248,9 @@ export async function openMedia(
       await room.startAudio();
     },
     turn: async (kind, on) => {
-      const before = turning[kind];
-      const work = (async () => {
-        await before;
+      await inTurn(kind, async () => {
         await (on ? turnOn(kind) : own.get(kind)?.mute());
-      })();
-      turning[kind] = work.catch(() => {
-        // Whoever asked for that one was told.
       });
-      await work;
       tell();
     },
   };

@@ -155,13 +155,21 @@ async function connect({ callId, entry, wants }: Mine): Promise<void> {
       return;
     }
     const { href } = addressOf({ callId, entry });
-    opened = await openMedia(href, wants, (news) => {
-      if (news.line === "lost") {
-        void lost(entry);
-      } else {
-        change(entry, news);
+    opened = await openMedia(
+      href,
+      wants,
+      (news) => {
+        if (news.line === "lost") {
+          void lost(entry);
+        } else {
+          change(entry, news);
+        }
+      },
+      (kind) => {
+        const trouble = mine.get()?.trouble;
+        change(entry, { trouble: { ...trouble, [kind]: "unsent" } });
       }
-    });
+    );
   } catch {
     await lost(entry);
     return;
@@ -195,12 +203,13 @@ async function tellLeft({
 async function come(
   where: Where,
   wants: Wants,
-  given: AbortSignal | undefined
+  given: AbortSignal | undefined,
+  // The call this page was in when they asked.
+  from: string | undefined
 ): Promise<void> {
   if (given?.aborted === true) {
     return;
   }
-  const from = mine.get()?.callId;
   const entered: EnteredCall =
     "callId" in where
       ? await rpc("joinCall", where)
@@ -242,13 +251,14 @@ export async function enterCall(
   given?: AbortSignal
 ): Promise<void> {
   const before = coming;
+  const from = mine.get()?.callId;
   const work = (async () => {
     try {
       await before;
     } catch {
       // Whoever asked for that one was told.
     }
-    await come(where, wants, given);
+    await come(where, wants, given, from);
   })();
   coming = work;
   await work;

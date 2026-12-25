@@ -9,9 +9,15 @@ import { latch } from "./helpers/latch";
 class Track {
   isMuted = false;
   stopped = false;
+  readonly mediaStreamTrack = {
+    stop: (): void => {
+      this.stopped = true;
+    },
+  };
   async mute(): Promise<void> {
     await Promise.resolve();
     this.isMuted = true;
+    this.stopped = true;
   }
   async unmute(): Promise<void> {
     await Promise.resolve();
@@ -24,7 +30,15 @@ class Track {
 }
 
 const made: Track[] = [];
-const heard = new Map<string, () => void>();
+type Listener = (news?: { track: Track }) => void;
+const heard = new Map<string, Listener[]>();
+const says = (event: string, news?: { track: Track }): void => {
+  for (const listener of heard.get(event) ?? []) {
+    listener(news);
+  }
+};
+// What LiveKit has in the call.
+let sent: Track[] = [];
 let opening: Promise<void> = Promise.resolve();
 let publishing: () => Promise<void>;
 
@@ -42,7 +56,7 @@ vi.mock("livekit-client", () => {
         },
         disconnect: async () => {
           await Promise.resolve();
-          heard.get("Disconnected")?.();
+          says("Disconnected");
         },
         localParticipant: {
           createTracks: async () => {
@@ -53,12 +67,19 @@ vi.mock("livekit-client", () => {
           },
           identity: "u:me",
           isSpeaking: false,
-          publishTrack: async () => {
+          getTrackPublications: () => sent.map((track) => ({ track })),
+          publishTrack: async (track: Track) => {
             await publishing();
+            sent.push(track);
+          },
+          unpublishTrack: async (track: Track) => {
+            await Promise.resolve();
+            sent = sent.filter((one) => one !== track);
+            track.stop();
           },
         },
-        on: (event: string, listener: () => void) => {
-          heard.set(event, listener);
+        on: (event: string, listener: Listener) => {
+          heard.set(event, [...(heard.get(event) ?? []), listener]);
         },
         remoteParticipants: new Map(),
       };
@@ -73,15 +94,25 @@ const { openMedia } = await import("../src/renderer/src/call-media");
 
 const WANTS = { camera: true, microphone: true };
 let news: MediaNews | undefined;
+let dropped: string[] = [];
 const come = async () =>
-  await openMedia("https://popos.test/calls/a/b", WANTS, (now) => {
-    news = now;
-  });
+  await openMedia(
+    "https://popos.test/calls/a/b",
+    WANTS,
+    (now) => {
+      news = now;
+    },
+    (kind) => {
+      dropped.push(kind);
+    }
+  );
 const mine = () => news?.seats.get("me");
 
 describe("the devices of a call", () => {
   beforeEach(() => {
     made.length = 0;
+    sent = [];
+    dropped = [];
     heard.clear();
     opening = Promise.resolve();
     publishing = async () => {
@@ -94,14 +125,61 @@ describe("the devices of a call", () => {
     await media.turn("microphone", true);
     expect(mine()?.muted).toBeFalsy();
     // Between taking it out and publishing it again.
-    heard.get("Reconnecting")?.();
-    heard.get("LocalTrackUnpublished")?.();
+    says("Reconnecting");
+    const before = sent;
+    sent = [];
+    says("LocalTrackUnpublished");
     expect(mine()?.muted).toBeFalsy();
     await media.turn("microphone", true);
     expect(made).toHaveLength(1);
+    sent = before;
+    says("Reconnected");
     await media.turn("microphone", false);
+    expect(dropped).toStrictEqual([]);
     expect(mine()?.muted).toBeTruthy();
     expect(made.every((track) => track.isMuted)).toBeTruthy();
+  });
+
+  it("turns off a device that didn't open again, and opens another when asked", async () => {
+    const media = await come();
+    await media.turn("microphone", true);
+    await media.turn("camera", true);
+    const [microphone, camera] = made;
+    says("Reconnecting");
+    sent = sent.filter((one) => one === camera);
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(dropped).toStrictEqual(["microphone"]);
+    });
+    expect(mine()).toMatchObject({ muted: true, picture: camera });
+    expect(microphone?.stopped).toBeTruthy();
+    await media.turn("microphone", true);
+    expect(mine()?.muted).toBeFalsy();
+    expect(sent).toStrictEqual([camera, made[2]]);
+    // The first one opened after all: two would be heard, and one never muted.
+    if (microphone) {
+      sent.push(microphone);
+      says("LocalTrackPublished", { track: microphone });
+    }
+    await vi.waitFor(() => {
+      expect(sent).toStrictEqual([camera, made[2]]);
+    });
+  });
+
+  it("stops a camera that opened again after it was turned off", async () => {
+    const media = await come();
+    await media.turn("camera", true);
+    says("Reconnecting");
+    await media.turn("camera", false);
+    const [camera] = made;
+    if (camera) {
+      camera.stopped = false;
+    }
+    says("Reconnected");
+    await vi.waitFor(() => {
+      expect(camera?.stopped).toBeTruthy();
+    });
+    expect(dropped).toStrictEqual([]);
   });
 
   it("ends as it was asked last, however slow the device", async () => {
