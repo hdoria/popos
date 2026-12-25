@@ -51,7 +51,7 @@ export const inviteTeams = pgTable(
   (t) => [primaryKey({ columns: [t.invite, t.teamId] }), index('invite_teams_by_team').on(t.teamId)]
 )
 
-// 0094: the teams whose people may use a browser session.
+// 0095: the teams whose people may use a browser session.
 export const browserSessionTeams = pgTable(
   'browser_session_teams',
   {

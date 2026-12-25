@@ -36,22 +36,33 @@ export class Computer {
   private readonly permit: Permit;
   private readonly pool: Pool;
   private readonly runner: string;
+  private readonly signal: AbortSignal | undefined;
   // The checks above, from the first step on.
   private asking: Promise<void> | undefined;
   private refused = false;
 
+  // signal: ends it.
   constructor(o: {
     env: string;
     line: RunnerLine;
     permit: Permit;
     pool: Pool;
     runner: string;
+    signal?: AbortSignal | undefined;
   }) {
     this.env = o.env;
     this.line = o.line;
     this.permit = o.permit;
     this.pool = o.pool;
     this.runner = o.runner;
+    this.signal = o.signal;
+    this.signal?.addEventListener(
+      "abort",
+      () => {
+        this.close();
+      },
+      { once: true }
+    );
   }
 
   async start(lifeMs: number): Promise<void> {
@@ -102,7 +113,9 @@ export class Computer {
       .select({ id: runnersTable.id })
       .from(runnersTable)
       .where(eq(runnersTable.id, this.runner));
-    return there.length > 0 && (await this.permit(c));
+    const may = there.length > 0 && (await this.permit(c));
+    // Ended before there was anything to close: nothing opens after it.
+    return may && this.signal?.aborted !== true;
   }
 
   // The order leaves in the transaction that allowed it. Its answer is waited

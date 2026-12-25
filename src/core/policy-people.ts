@@ -488,6 +488,7 @@ export const NEEDS: Record<Method, Need> = {
   setConnectionAccess: 'anyone',
   setDestinations: 'anyone',
   agentComputers: 'anyone',
+  agentsWithComputer: 'anyone',
   addRunner: 'anyone',
   checkRunner: 'anyone',
   removeRunner: 'anyone',

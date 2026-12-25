@@ -9398,7 +9398,7 @@
       "count": 4
     },
     "curly": {
-      "count": 74
+      "count": 73
     },
     "import/consistent-type-specifier-style": {
       "count": 21
@@ -19852,7 +19852,7 @@
       "count": 1
     },
     "no-empty-function": {
-      "count": 3
+      "count": 2
     },
     "no-eq-null": {
       "count": 1
@@ -19870,7 +19870,7 @@
       "count": 4
     },
     "no-void": {
-      "count": 12
+      "count": 11
     },
     "promise/always-return": {
       "count": 4
@@ -19885,7 +19885,7 @@
       "count": 1
     },
     "promise/prefer-catch": {
-      "count": 10
+      "count": 9
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
