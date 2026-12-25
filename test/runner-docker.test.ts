@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Runners } from "../src/core/runners/runners.ts";
 import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
+import { pathsFor, RUN_LIMITS } from "../src/shared/agent-computer-tools";
 
 const REPO = path.join(import.meta.dirname, "..");
 const PROJECT = `popos-runner-proof-${process.pid}`;
@@ -720,11 +721,19 @@ print(int(by["sold"].sum()))`;
       await line.ask({ env: "one", lifeMs: 60_000, op: "open" }, "code", o);
       const data = Buffer.from("store,sold\na,1\nb,41\n");
       const size = data.length;
-      const put = { env: "one", op: "put", path: "sales.csv", size } as const;
+      // Where a message's file goes, and a script as the agent is told to write it.
+      const [sheet = ""] = pathsFor(["Vendas de março (1).csv"]);
+      const put = { env: "one", op: "put", path: sheet, size } as const;
       await line.ask(put, "code", { ...o, data });
-      const command = `python3 -c "import pandas as pd; d = pd.read_csv('sales.csv'); d.to_excel('out.xlsx'); print(d['sold'].sum())"`;
+      const command = `python3 - <<'EOF'
+import pandas as pd
+d = pd.read_csv("${sheet}")
+d.to_excel("out.xlsx")
+print(d["sold"].sum())
+EOF`;
+      const { output } = RUN_LIMITS;
       const { ran } = await line.ask(
-        { command, env: "one", op: "run", output: 1000, timeoutMs: 30_000 },
+        { command, env: "one", op: "run", output, timeoutMs: 30_000 },
         "code",
         o
       );

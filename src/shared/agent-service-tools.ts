@@ -1,3 +1,4 @@
+import { RUN_SPEC, RUN_TOOL } from "./agent-computer-tools";
 // The tools an agent reaches a connected service with (docs/adr/0011), with no
 // database and no network: three fixed ones for every service. A service's own
 // tools have schemas some AI providers refuse and could be hundreds, so the
@@ -89,6 +90,7 @@ export const LOOKUP_TOOLS: Readonly<Record<string, FunctionTool>> = {
   ...READ_TOOLS,
   ...SERVICE_TOOLS,
   [FILE_TOOL]: FILE_SPEC,
+  [RUN_TOOL]: RUN_SPEC,
 };
 
 export type ServiceArguments = Record<string, unknown>;

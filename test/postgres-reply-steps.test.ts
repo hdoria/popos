@@ -19,10 +19,10 @@ import {
 import { agentChat } from "../src/core/postgres/agent-chat";
 import { openAiService } from "../src/core/postgres/openai-responses";
 import type { HttpAnswer } from "../src/core/postgres/openai-responses";
-import { readStep, serviceStep } from "../src/core/postgres/reply-steps";
+import { stepOf } from "../src/core/postgres/reply-steps";
 import { PostgresSkills } from "../src/core/postgres/skills";
 import { PostgresWiki } from "../src/core/postgres/wiki";
-import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
+import { READ_TOOLS, readCall } from "../src/shared/agent-knowledge-tools";
 import type { AgentReplyView, ReplyStep } from "../src/shared/agents";
 import {
   cleanProof,
@@ -51,22 +51,29 @@ const says = (words: string): unknown => ({
 });
 
 const KINDS = [
-  ["docs_list", "documents"],
-  ["docs_read", "documents"],
-  ["docs_search", "documents"],
-  ["list_skills", "skills"],
-  ["read_skill", "skills"],
-  ["read_thread", "threads"],
-  ["search_memories", "memories"],
-  ["search_threads", "threads"],
-  ["wiki_index", "wiki"],
-  ["wiki_read", "wiki"],
-  ["wiki_search", "wiki"],
+  ["docs_list", "documents", { folder: null }],
+  ["docs_read", "documents", { document: "Prices" }],
+  ["docs_search", "documents", { folder: null, query: "a" }],
+  ["list_skills", "skills", { query: "" }],
+  ["read_skill", "skills", { skill: "quotes" }],
+  ["read_thread", "threads", { thread: "1" }],
+  ["search_memories", "memories", { query: "a" }],
+  ["search_threads", "threads", { query: "a" }],
+  ["wiki_index", "wiki", {}],
+  ["wiki_read", "wiki", { page: "Prices" }],
+  ["wiki_search", "wiki", { query: "a" }],
 ] as const;
 
 describe("the step a tool stands for", () => {
-  it.each(KINDS)("shows %s as %s", (tool, kind) => {
-    expect(readStep(tool)).toStrictEqual({ kind });
+  it.each(KINDS)("shows %s as %s", (name, kind, args) => {
+    const asked = readCall([{ arguments: JSON.stringify(args), name }], [name]);
+    expect(asked && stepOf(asked, [])).toStrictEqual({ kind });
+  });
+
+  it("says that it runs code, never which", () => {
+    expect(
+      stepOf({ name: "run_code", script: "cat secret.csv" }, [])
+    ).toStrictEqual({ kind: "computer" });
   });
 
   it("leaves no tool that reads out", () => {
@@ -78,19 +85,14 @@ describe("the step a tool stands for", () => {
   it("names a service only as the team did, never as the agent wrote it", () => {
     const asked = { name: "service_read", tool: "find" } as const;
     const names = ["Mail", "Tracker"];
-    expect(serviceStep({ ...asked, service: "tRACKER" }, names)).toStrictEqual({
+    expect(stepOf({ ...asked, service: "tRACKER" }, names)).toStrictEqual({
       kind: "service",
       name: "Tracker",
     });
-    expect(
-      serviceStep({ ...asked, service: "Elsewhere" }, names)
-    ).toBeUndefined();
+    expect(stepOf({ ...asked, service: "Elsewhere" }, names)).toBeUndefined();
     // Asking to change something is a request, not a read.
     expect(
-      serviceStep(
-        { ...asked, name: "service_propose", service: "Tracker" },
-        names
-      )
+      stepOf({ ...asked, name: "service_propose", service: "Tracker" }, names)
     ).toBeUndefined();
   });
 });

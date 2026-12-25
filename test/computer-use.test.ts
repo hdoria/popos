@@ -1,0 +1,171 @@
+// One answer's computer (src/core/postgres/computer-use.ts): when it opens, what
+// goes there, what the model is told of each end, and that it closes. The
+// computer is only an object.
+import { describe, expect, it, vi } from "vitest";
+
+import { ComputerUse } from "../src/core/postgres/computer-use";
+import type { ComputerFile } from "../src/core/postgres/computer-use";
+import type { Computer } from "../src/core/postgres/open-computer";
+import type { Ran } from "../src/runner/protocol.ts";
+import { JobError } from "../src/runner/wire.ts";
+import { AdministrationRefusal } from "../src/shared/administration";
+
+const ok: Ran = {
+  code: 0,
+  cut: false,
+  stderr: "",
+  stdout: "42",
+  timedOut: false,
+};
+const SHEET = { data: Buffer.from("a;b"), path: "/work/sheet.csv" };
+
+const told = (output: string): Record<string, unknown> => {
+  const said: unknown = JSON.parse(output);
+  if (typeof said !== "object" || said === null) {
+    throw new Error("Not an object");
+  }
+  return { ...said };
+};
+
+const setup = (left = () => 60_000) => {
+  const close = vi.fn<() => void>();
+  const put = vi.fn<(to: string, data: Uint8Array) => Promise<void>>(
+    async () => {}
+  );
+  const run = vi.fn<Computer["run"]>(async () => ok);
+  const files = vi.fn<() => Promise<ComputerFile[]>>(async () => [SHEET]);
+  const open = vi.fn<
+    (over: AbortSignal) => Promise<Pick<Computer, "close" | "put" | "run">>
+  >(async () => ({ close, put, run }));
+  return {
+    close,
+    files,
+    open,
+    put,
+    run,
+    use: new ComputerUse({ files, left, open }),
+  };
+};
+const time = () => 30_000;
+
+describe("the computer of an answer", () => {
+  it("opens with the first script, with the files, and is the same for the next", async () => {
+    const { close, open, put, run, use } = setup();
+    expect(use.used).toBeFalsy();
+    use.close();
+    expect(open).not.toHaveBeenCalled();
+
+    expect(told(await use.run("one", time))).toMatchObject({
+      exitCode: 0,
+      stdout: "42",
+    });
+    await use.run("two", time);
+    expect(use.used).toBeTruthy();
+    expect(open).toHaveBeenCalledOnce();
+    expect(put.mock.calls).toStrictEqual([[SHEET.path, SHEET.data]]);
+    expect(run.mock.calls.map(([job]) => job)).toMatchObject([
+      { command: "one", timeoutMs: 30_000 },
+      { command: "two", timeoutMs: 30_000 },
+    ]);
+    expect(close).not.toHaveBeenCalled();
+    use.close();
+    use.close();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("says how a script failed, was cut or ran out of time", async () => {
+    const { run, use } = setup();
+    run.mockResolvedValueOnce({ ...ok, code: 1, cut: true, stderr: "no file" });
+    const failed = told(await use.run("x", time));
+    expect(failed).toMatchObject({ cut: true, exitCode: 1, stderr: "no file" });
+    run.mockResolvedValueOnce({
+      ...ok,
+      code: 137,
+      stdout: "so far",
+      timedOut: true,
+    });
+    const late = told(await use.run("x", time));
+    expect(late).toMatchObject({ stdout: "so far" });
+    expect(late.error).toContain("too long");
+    expect(late).not.toHaveProperty("exitCode");
+  });
+
+  it("tells no room apart from no answer, and tries again the next time", async () => {
+    const { open, use } = setup();
+    open.mockRejectedValueOnce(new JobError("taken"));
+    expect(told(await use.run("x", time)).error).toBe("computer_busy");
+    open.mockRejectedValueOnce(new JobError("away"));
+    expect(told(await use.run("x", time)).error).toBe("computer_unavailable");
+    expect(told(await use.run("x", time)).stdout).toBe("42");
+  });
+
+  it("starts another with the files again once one ended", async () => {
+    const { close, files, open, put, run, use } = setup();
+    await use.run("x", time);
+    run.mockRejectedValueOnce(new JobError("away"));
+    expect(told(await use.run("x", time)).error).toBe("computer_ended");
+    expect(close).toHaveBeenCalledOnce();
+    await use.run("x", time);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(files).toHaveBeenCalledTimes(2);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves none open when a file doesn't arrive", async () => {
+    const { close, put, run, use } = setup();
+    put.mockRejectedValueOnce(new JobError("away"));
+    expect(told(await use.run("x", time)).error).toBe("computer_unavailable");
+    expect(close).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("closes and says so when it may no longer be used", async () => {
+    const { close, files, open, run, use } = setup();
+    await use.run("x", time);
+    run.mockRejectedValueOnce(new AdministrationRefusal("not-allowed", "no"));
+    expect(told(await use.run("x", time)).error).toBe("not_allowed");
+    expect(close).toHaveBeenCalledOnce();
+    files.mockRejectedValueOnce(new AdministrationRefusal("not-allowed", "no"));
+    expect(told(await use.run("x", time)).error).toBe("not_allowed");
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("hides no fault of its own from the reply", async () => {
+    const { close, run, use } = setup();
+    run.mockRejectedValueOnce(new Error("a bug"));
+    await expect(use.run("x", time)).rejects.toThrow("a bug");
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("is as new after a reset", async () => {
+    const { close, use } = setup();
+    await use.run("x", time);
+    use.reset();
+    expect(use.used).toBeFalsy();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("ends a script with the time of the answer, asked anew for each", async () => {
+    vi.useFakeTimers();
+    try {
+      const left = vi.fn<() => number>(() => 60_000);
+      const { open, run, use } = setup(left);
+      await use.run("x", time);
+      const over = open.mock.lastCall?.[0];
+      // Between two scripts, the model has its own limits.
+      vi.advanceTimersByTime(90_000);
+      expect(over?.aborted).toBeFalsy();
+      left.mockReturnValue(5000);
+      run.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(4999);
+        expect(over?.aborted).toBeFalsy();
+        vi.advanceTimersByTime(1);
+        expect(over?.aborted).toBeTruthy();
+        return await Promise.reject(new JobError("away"));
+      });
+      expect(told(await use.run("x", time)).error).toBe("computer_ended");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

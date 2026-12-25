@@ -59,6 +59,8 @@ export class FakeBox implements AnyBox {
   leak: Record<string, unknown> = {};
   // Set, the probe gives no answer in time.
   slow = false;
+  // What it was asked to run, in order, its probe apart.
+  readonly ran: string[] = [];
   // What every command writes. Its own words, unless a test says otherwise.
   writes: string | undefined;
   env: string | undefined;
@@ -83,7 +85,7 @@ export class FakeBox implements AnyBox {
     return this.ended.size > 0;
   }
 
-  // "wait" goes on until the box ends.
+  // "wait" goes on until the box ends, and "cat" writes one of its files.
   async run(env: string, { command }: { command: string }): Promise<Ran> {
     this.mine(env);
     if (command.includes("probe")) {
@@ -91,6 +93,13 @@ export class FakeBox implements AnyBox {
         return { ...said(""), timedOut: true };
       }
       return said(JSON.stringify({ ...CLOSED, ...this.leak }));
+    }
+    this.ran.push(command);
+    if (command.startsWith("cat ")) {
+      const file = this.files.get(command.slice(4));
+      return file === undefined
+        ? { ...said(""), code: 1, stderr: "No such file" }
+        : said(Buffer.from(file).toString());
     }
     if (command === "wait") {
       // oxlint-disable-next-line promise/avoid-new -- ended by close
