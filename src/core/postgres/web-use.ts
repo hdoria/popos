@@ -26,6 +26,7 @@ import { cut, failure } from "./connector-use";
 import type { Permit } from "./connector-use";
 import { destinationRules, tellBlocked } from "./destinations";
 import { drizzleOn } from "./drizzle";
+import { ReadersBusy } from "./readers-busy";
 import { transaction } from "./transaction";
 import { publicUrl } from "./wiki-sources";
 import type { LinkRead } from "./wiki-sources";
@@ -178,6 +179,11 @@ const NOT_WRITTEN = failure("address_not_written", {
 const TOO_MANY = failure("too_many_addresses", {
   fix: `Nothing was opened. Only the first ${WEB_LIMITS.addresses} addresses of a message open. Ask the person to send this one in another message.`,
 });
+// The page was not tried: the server's readers had no room for it.
+const BUSY = Symbol("busy");
+const READERS_BUSY = failure("page_reader_busy", {
+  fix: "Nothing was opened: the server is reading other pages. Try this address again in a moment.",
+});
 const ASKED_BEFORE = failure("already_opened", {
   fix: "An answer opens each address once. Use what came, or say it did not open.",
 });
@@ -283,6 +289,11 @@ export class WebUse {
     const { address, by, rules } = found;
     o.visited.add(address);
     const page = await this.pageAt(address, rules, o);
+    if (page === BUSY) {
+      // Nothing was opened, so the same answer may ask for this address again.
+      o.visited.delete(address);
+      return { output: READERS_BUSY };
+    }
     if (page !== undefined && "blocked" in page) {
       const { blocked } = page;
       await transaction(this.pool, async (c) => {
@@ -325,7 +336,7 @@ export class WebUse {
     address: string,
     rules: DestinationRules,
     o: Opening
-  ): Promise<LinkRead | undefined> {
+  ): Promise<LinkRead | typeof BUSY | undefined> {
     try {
       return await this.readPage(
         address,
@@ -333,8 +344,9 @@ export class WebUse {
         o.signal,
         async () => await this.stands(address, o)
       );
-    } catch {
-      return undefined;
+    } catch (error) {
+      // Busy is the server's own word, and the only one that is passed on.
+      return error instanceof ReadersBusy ? BUSY : undefined;
     }
   }
 

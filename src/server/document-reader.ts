@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ReadersBusy } from '../core/postgres/readers-busy'
 import { Refusal } from '../core/postgres/refusal'
 import type { LinkRead } from '../core/postgres/wiki-sources'
 import type { DestinationRules } from '../shared/destinations'
@@ -197,7 +198,7 @@ function isolatedReader(entry: string | URL = join(import.meta.dirname, 'read-do
   let active = 0
   // `stands`: whether it may still be read, asked when its turn comes.
   return async (request: ReadRequest, signal?: AbortSignal, stands?: () => Promise<boolean>): Promise<unknown> => {
-    const busy = (): Refusal => new Refusal(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
+    const busy = (): Refusal => new ReadersBusy(L('url' in request ? 'core.postgresWiki.linksBusy' : 'core.postgresDocuments.readersBusy'))
     if (active >= 2) throw busy()
     active++
     // Counted from when it was asked for, so the wait for the other readers is in it.

@@ -6,6 +6,7 @@ import type { Pool, PoolClient } from "pg";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Asked } from "../src/core/postgres/agent-access";
+import { ReadersBusy } from "../src/core/postgres/readers-busy";
 import {
   addressesIn,
   offersWeb,
@@ -434,6 +435,30 @@ describe("a page an agent asks to open", () => {
       expect(failed).not.toHaveProperty("page");
     }
   );
+
+  it("is told to try again when the readers are busy, and opens the same address later in the answer", async () => {
+    let busy = true;
+    const d = setup({
+      read: async () => {
+        if (busy) {
+          throw new ReadersBusy("Two links are being read.");
+        }
+        return await Promise.resolve(page("Ten a month"));
+      },
+    });
+    const { signal } = new AbortController();
+    const visited = new Set<string>();
+    const refused = await d.open(PLANS, signal, visited);
+    expect(refused?.output).toContain("page_reader_busy");
+    expect(refused?.output).toContain("again in a moment");
+    expect(refused?.output).not.toContain("page_unreadable");
+    expect(refused).not.toHaveProperty("page");
+
+    busy = false;
+    const opened = await d.open(PLANS, signal, visited);
+    expect(opened?.output).toContain("Ten a month");
+    expect(opened).toHaveProperty("page", PLANS);
+  });
 
   it("brings no more of a page than an answer reads", async () => {
     const d = setup({
