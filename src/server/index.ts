@@ -1056,8 +1056,9 @@ try {
       .then(() => lock.release())
       .then(() => process.exit(0), () => process.exit(1))
   }
-  process.once('SIGTERM', shutdown)
-  process.once('SIGINT', shutdown)
+  // Each time: with nobody listening, a second one would end the process at once.
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
 } catch (error) {
   refuseToStart(error)
 }
