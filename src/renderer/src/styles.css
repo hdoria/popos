@@ -11806,6 +11806,11 @@ button.wk-pill.is-on { box-shadow: 0 0 0 1.5px var(--k); background: color-mix(i
 .core-down .btn {
   flex: none;
 }
+.core-down--waiting {
+  padding: 10px 16px;
+  border-color: var(--border);
+  pointer-events: none;
+}
 /* The app fades in once the core answers. */
 .app {
   animation: app-in var(--duration-fast) var(--ease-out) both;
