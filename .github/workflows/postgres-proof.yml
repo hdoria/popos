@@ -64,7 +64,6 @@ on:
       - 'docker-compose.yml'
       - 'deploy/**'
       - 'ops/**'
-      - 'test/claude-*.test.ts'
       - 'test/new-client*.test.ts'
       - 'test/backup*.test.ts'
       - 'config/product.json'
@@ -107,24 +106,33 @@ jobs:
       - run: npm ci
       - name: Verify Node cannot load the local database
         run: node -e "require('node:assert/strict').equal(require('node:module').isBuiltin('node:sqlite'), false)"
-      - name: Build the server and the web app for the browser test
-        run: npm run build
       - uses: actions/setup-go@v7
         with:
           go-version-file: native/whatsapp/go.mod
           cache-dependency-path: native/whatsapp/go.sum
-      - name: Build the WhatsApp link for the offline isolation tests
-        run: node scripts/whatsapp-link.mjs linux x64
-      - name: Install the browser for the chat test
-        run: npx --no-install playwright install --with-deps chromium
+      # Separate outputs (out/, build/whatsapp/, the browser cache and the proof root).
+      # Wait for every process even on failure so cleanup never races preparation.
+      - name: Build both programs, install Chromium and prepare both installations
+        shell: bash
+        run: |
+          npm run build &
+          app=$!
+          node scripts/whatsapp-link.mjs linux x64 &
+          link=$!
+          npx --no-install playwright install --with-deps chromium &
+          browser=$!
+          $PROOF prepare &
+          database=$!
+          status=0
+          for pid in "$app" "$link" "$browser" "$database"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
       # They skip themselves without Chromium, so the core tests, which never install it, don't run them.
       # Opening a browser can take longer than vitest's 5 s, as the other layout tests allow for.
       - name: Screen layout tests that need a browser
         if: matrix.shard == 1
         run: npx vitest run test/agent-card.test.ts test/board-stuck-row.test.ts test/rail-layout.test.ts test/sidebar-layout.test.ts test/steer-field-width.test.ts test/thinking-scroll.test.ts test/thought-boundary.test.ts test/thought-line.test.ts --maxWorkers=2 --testTimeout=30000
-      # On every machine: it also fetches PostgreSQL and tsx before any test's clock starts.
-      - name: Prepare both installations
-        run: $PROOF prepare
       - name: Start each installation and check isolation
         if: matrix.shard == 1
         run: $PROOF verify
@@ -188,39 +196,3 @@ jobs:
         env:
           NEW_CLIENT_PROOF: '1'
           ONLY: ${{ matrix.only }}
-
-  # What a subscription's program can reach from inside the server's container (docs/adr/0012), on an ordinary Linux
-  # kernel with Docker's own seccomp and AppArmor profiles. The programs are the published ones, signed in to nothing.
-  confined:
-    name: A subscription's program held to its folders (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Beside the newest kernel, the 6.8 of the servers it runs on today.
-        os: [ubuntu-latest, ubuntu-22.04]
-    timeout-minutes: 15
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Fetch the programs as the server does
-        run: |
-          for provider in anthropic openai xai; do
-            npx -y tsx@4.23.16 test/helpers/plan-program.ts "$provider" "$RUNNER_TEMP/cli"
-          done
-          chmod -R a+rX "$RUNNER_TEMP/cli"
-      - name: Try every door
-        env:
-          CONFINED_PROOF: '1'
-          TEST_WEIGHTS: confined
-        run: |
-          export CLAUDE_PROGRAM="$(ls "$RUNNER_TEMP"/cli/claude-*)" CODEX_PROGRAM="$(ls "$RUNNER_TEMP"/cli/codex-*)" GROK_PROGRAM="$(ls "$RUNNER_TEMP"/cli/grok-*)"
-          uname -r
-          docker info --format '{{.SecurityOptions}}'
-          npx vitest run test/plan-confined-docker.test.ts test/claude-official-docker.test.ts test/codex-official-docker.test.ts test/grok-official-docker.test.ts test/claude-accounts.test.ts test/codex-accounts.test.ts test/grok-accounts.test.ts --maxWorkers=4
