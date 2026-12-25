@@ -52,6 +52,14 @@ describe('a call under an old name', () => {
     expect(upgradeCall('lembrar', { texto: 'old', text: 'new' }).args).toEqual({ text: 'new' })
   })
 
+  it('leaves alone a name that every object has, of a tool or of an argument', () => {
+    for (const name of ['constructor', 'toString', '__proto__']) {
+      expect(upgradeCall(name, { a: 1 })).toStrictEqual({ name, args: { a: 1 } })
+      expect(toolName(name)).toBe(name)
+    }
+    expect(upgradeCall('lembrar', { constructor: 'x', about: 'toString' }).args).toStrictEqual({ constructor: 'x', about: 'toString' })
+  })
+
   it('leaves a call under today’s name alone, even with a word that looks Portuguese', () => {
     const args = { name: 'x', data: '2026-11-17', nome: 'kept' }
     expect(upgradeCall('schedule_routine', args)).toEqual({ name: 'schedule_routine', args })
