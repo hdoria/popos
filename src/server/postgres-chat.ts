@@ -123,7 +123,7 @@ interface Read {
 // Restoring a channel isn't one: only a closed channel is ever set aside, and no team gives those.
 const CHANGES_WHO_SEES: ReadonlySet<string> = new Set<Method>(['archiveAgent', 'deleteAgent', 'releaseAgent', 'createChannel', 'importAgentFile', 'setChannelPeople', 'deleteConversation'])
 
-// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing.
+// Of these, the ones that add to the caller's own selection. From whoever sees everything they change nothing a page shows.
 const ADDS_TO_OWN: ReadonlySet<string> = new Set<Method>(['createChannel', 'importAgentFile'])
 
 // Whose own access a call changed, for their page says who sees each agent, themself among them: an import adds to the

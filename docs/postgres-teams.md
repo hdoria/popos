@@ -99,7 +99,7 @@ Se o servidor não responde, a janela continua aberta com a última lista lida, 
 
 O resumo do acesso, na lista de pessoas, abre a origem de cada agente e canal. Em Editar acesso, o que as equipes dão aparece abaixo da seleção direta. Salvar grava só a seleção.
 
-A lista de pessoas usa `sees`, que a abertura e o evento `people` mandam só ao dono e aos administradores. Ele traz a seleção direta somada às equipes, sem os agentes em teste que a pessoa não vê, e só existe quando isso difere da seleção direta. `access` continua sendo a seleção direta. Os dois vêm da mesma consulta. Os rostos de um canal aberto, na interface leve, também usam `sees`. Essa interface ainda não abre em servidores PostgreSQL.
+A lista de pessoas usa `sees`, que a abertura e o evento `people` mandam só ao dono e aos administradores. Ele traz a seleção direta somada às equipes, sem os agentes em teste que a pessoa não vê, e só existe quando isso difere da seleção direta. `access` continua sendo a seleção direta. Os dois vêm da mesma consulta. O número de agentes na lista não conta os que estão em teste, nem para quem os importou, porque a origem do acesso também os deixa de fora. Os rostos de um canal aberto, na interface leve, também usam `sees`. Essa interface ainda não abre em servidores PostgreSQL.
 
 ## Persistência
 
