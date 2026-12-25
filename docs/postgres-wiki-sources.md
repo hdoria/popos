@@ -32,8 +32,8 @@ Cada processo pode ler dois links ao mesmo tempo, um por pessoa. O leitor tem at
 
 Cada link ou arquivo é lido por um [processo só dele](../src/server/reader-process.ts), que começa e acaba com a leitura e não herda os segredos do servidor. Uma página ou um PDF pequeno pode ocupar gigabytes depois de aberto. O V8 limita só a parte dele, e quando ela acaba encerra o processo inteiro. Por isso a leitura não roda dentro do servidor:
 
-- O V8 do leitor tem até 192 MiB, e o processo todo, com o que fica fora do V8, até 320 MiB. Passou disso, a leitura acaba ali e a pessoa recebe a mesma mensagem de uma página que não abriu.
-- Só dois leitores funcionam ao mesmo tempo no servidor inteiro, entre links e arquivos. Os outros esperam a vez. Juntos eles ocupam até 640 MiB, e um contêiner de 1 GiB, o padrão do Compose e do Kubernetes, ainda tem lugar para o servidor.
+- O V8 do leitor tem até 192 MiB, e o processo todo, com o que fica fora do V8, até 384 MiB. Passou disso, a leitura acaba ali e a pessoa recebe a mesma mensagem de uma página que não abriu.
+- Só dois leitores funcionam ao mesmo tempo no servidor inteiro, entre links e arquivos. Os outros esperam a vez. Juntos eles ocupam até 768 MiB, e um contêiner de 1 GiB, o padrão do Compose e do Kubernetes, ainda tem lugar para o servidor.
 - Se faltar memória no contêiner antes disso, o Linux encerra o leitor, e não o servidor. Vale no Compose. No Kubernetes o contêiner inteiro costuma ser encerrado junto, então não dê a ele menos de 1 GiB.
 - O leitor recebe do servidor só o idioma e os certificados de `NODE_EXTRA_CA_CERTS` e `NODE_USE_SYSTEM_CA`.
 - O leitor de links só vai aos endereços que os [conectores](adr/0011-conectores-remotos.md) aceitam. Ficam de fora a rede interna, os metadados das nuvens, as faixas de documentação e os endereços IPv6 que carregam um IPv4 dentro, como os de NAT64.

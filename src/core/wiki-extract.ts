@@ -16,8 +16,9 @@ export const MAX_PAGE = 5 * 1024 * 1024
 const TEXT = new Set(['.txt', '.md', '.markdown', '.json', '.log', '.yml', '.yaml'])
 export const ACCEPTS = ['.pdf', '.docx', '.xlsx', '.csv', ...TEXT]
 
+const tidy = (s: string): string => s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 const clip = (s: string): string => {
-  const t = s.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  const t = tidy(s)
   return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n\n${L('core.wikiExtract.restOfTheTextWasCut')}` : t
 }
 
@@ -157,14 +158,30 @@ function cellText(v: CellValue, format: string, from: number): string {
 const noResult = (v: CellValue): boolean =>
   typeof v === 'object' && v !== null && ('formula' in v || 'sharedFormula' in v) && (v.result === undefined || (v.result instanceof Date && Number.isNaN(v.result.getTime())))
 
+// One page after the other, and none past what is kept: all of them at once, a long PDF took several times the memory.
+async function pdfPages(data: Buffer): Promise<string[]> {
+  const { getDocumentProxy } = await import('unpdf')
+  const pdf = await getDocumentProxy(new Uint8Array(data))
+  const pages: string[] = []
+  let kept = 0
+  for (let n = 1; n <= pdf.numPages && kept <= MAX_TEXT; n += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- each one leaves the memory before the next
+    const page = await pdf.getPage(n)
+    // oxlint-disable-next-line no-await-in-loop -- the same
+    const { items } = await page.getTextContent()
+    const text = items.map((item) => ('str' in item ? `${item.str}${item.hasEOL ? '\n' : ''}` : '')).join('')
+    page.cleanup()
+    kept += tidy(text).length
+    pages.push(`${L('core.wikiExtract.page')} ${n}\n\n${text}`)
+  }
+  return pages
+}
+
 export async function extractFile(name: string, data: Buffer): Promise<string> {
   if (data.length > MAX_FILE) throw new Error(L('core.wikiExtract.fileIsOverMaxfileMb', { maxFile: MAX_FILE / 1024 / 1024 }))
   const ext = extname(name).toLowerCase()
   if (ext === '.pdf') {
-    const { extractText, getDocumentProxy } = await import('unpdf')
-    const pdf = await getDocumentProxy(new Uint8Array(data))
-    const { text } = await extractText(pdf, { mergePages: false })
-    const pages = (Array.isArray(text) ? text : [text]).map((t, k) => `${L('core.wikiExtract.page')} ${k + 1}\n\n${t}`)
+    const pages = await pdfPages(data)
     const out = clip(pages.join('\n\n'))
     if (out.replace(/(Página|Page) \d+/g, '').trim().length < 20) throw new Error(L('core.wikiExtract.thisPdfHasNoTextItMustBe'))
     return out
