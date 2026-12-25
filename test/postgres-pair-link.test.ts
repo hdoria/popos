@@ -108,7 +108,7 @@ describe.skipIf(process.env['POSTGRES_PROOF'] !== '1')('pairing links and device
     doors = new Doors()
     const names = new Map((await people.people()).map(p => [p.id, p.name]))
     door = {
-      codes, doors,
+      base: '/', codes, doors,
       mint: async (person, label) => {
         const answer = await answerServer(people, { type: 'device-key', person, label })
         return answer?.type === 'device-key-result' ? answer.data.key : undefined

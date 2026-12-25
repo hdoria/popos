@@ -127,7 +127,7 @@ describe('Onde trabalha on a server', () => {
   const bia: Person = { id: 'bia', name: 'Bia', role: 'member', about: '' }
   const onServer = async (agent: Agent, o: { connectors?: State['connectors']; lending?: () => void; you?: string } = {}): Promise<void> => {
     Object.assign(window, { __TUCANO_WEB__: true, tucano: { ...(o.lending ? { openLending: o.lending } : {}) } })
-    Object.assign(globalThis, { location: { host: 'kobi.tucano.pro' } })
+    Object.assign(globalThis, { location: { host: 'kobi.tucano.pro', pathname: '/' } })
     fake = { ...getState(), ready: true, people: [ana, bia], you: o.you ?? 'ana', agents: [agent], connectors: o.connectors ?? [], tabs: { agent: 'ferramentas' }, computers: [], isolatedComputers: false }
     await act(async () => root.render(<AgentPage id="a1" />))
   }

@@ -178,8 +178,9 @@ export function defaultBrand(product: ProductManifest = PRODUCT, icon: string | 
   return { name: product.displayName, shortName: product.shortName, custom: false, theme: {}, icon, support: {}, legal: {}, product: { name: product.displayName, basedOn: product.basedOn } }
 }
 
-const SERVED_ICON = /^\/brand\/icon\.png(?:\?v=[A-Za-z0-9_-]{1,64})?$/
-const SERVED_LEGAL = /^\/brand\/legal\/(terms|privacy|vendors)$/
+// Where a server serves them, at the root of its host or in a folder (src/shared/base-path.ts).
+const SERVED_ICON = /^(?:\/[A-Za-z0-9_-]+)*\/brand\/icon\.png(?:\?v=[A-Za-z0-9_-]{1,64})?$/
+const SERVED_LEGAL = /^(?:\/[A-Za-z0-9_-]+)*\/brand\/legal\/(terms|privacy|vendors)$/
 
 // A brand a page was handed (the server's copy in the page, or /brand.json), read with the same
 // rules the server used: whatever doesn't pass leaves the product's defaults, never a mix with the

@@ -6641,6 +6641,7 @@
   "ui.people.peopleInThisTucano": "{hasTeam, select, true {{team} ekibindeki kişiler} other {Bu {product}’daki kişiler}}",
   "ui.people.person": "Kişi",
   "ui.people.pickAPicture": "Bir resim seç",
+  "ui.people.pointThePhonesCameraAtTheCode": "Telefonun kamerasını koda doğrult. Kod telefonun tarayıcısında açılır, orada onaylarsın.",
   "ui.people.proposals": "Öneriler",
   "ui.people.putTo2ToLookAfterAnAgent": "{hasNamed, select, true {{named}} other {bir ajan}} ile ilgilenmesi için {to2} kişisini görevlendirdi",
   "ui.people.refusedAgentUsingToolInConnector": "{agent} adlı ajanın {connector} bağlayıcısında {tool} aracını kullanmasını {decision, select, approved {onayladı} other {reddetti}}",

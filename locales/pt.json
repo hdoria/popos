@@ -8594,6 +8594,7 @@
   "ui.people.peopleInThisTucano": "Pessoas {hasTeam, select, true {de {team}} other {do {product}}}",
   "ui.people.person": "Pessoa",
   "ui.people.pickAPicture": "Escolher uma foto",
+  "ui.people.pointThePhonesCameraAtTheCode": "Aponte a câmera do celular pro código. Ele abre no navegador do celular, e você confirma lá.",
   "ui.people.proposals": "Propostas",
   "ui.people.putTo2ToLookAfterAnAgent": "pôs {to} pra cuidar de {hasNamed, select, true {{named}} other {um agente}}",
   "ui.people.refusedAgentUsingToolInConnector": "{decision, select, approved {aprovou} other {recusou}} {agent} usar {tool} no {connector}",

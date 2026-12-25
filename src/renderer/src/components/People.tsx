@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { productName } from '../brand'
 import { PRODUCT } from '../../../shared/product'
+import { folderOf } from '../../../shared/base-path'
 import type { PairingLink } from '../../../shared/servers'
 import { serves } from '../served'
 import {
@@ -312,11 +313,15 @@ export const inBrowser = (): boolean => windowless() && !window.tucano?.openLend
 
 // From a browser to this computer's desktop app in one click: a one-time code of my own, as the
 // popos://connect link the system hands to the app (Mac, Windows, Linux), which asks before connecting.
-// Without the app installed the browser does nothing, so the way by hand is said too.
+// Without the app installed the browser does nothing, so the way by hand is said too. The app reaches no server in a
+// folder of an address, where the button isn't offered.
 export function openInApp(): void {
   void fetch('./pair/new', { method: 'POST' })
     .then((r) => (r.ok ? (r.json() as Promise<PairingLink>) : Promise.reject(new Error(String(r.status)))))
     .then((c) => {
+      if (c.link === undefined) {
+        throw new Error('no link for the app')
+      }
       location.href = c.link
       toast(
         L('ui.people.openingInTheTucanoAppIfIt', { app: PRODUCT.displayName })
@@ -326,7 +331,7 @@ export function openInApp(): void {
 }
 
 export function OpenInAppButton({ primary }: { primary?: boolean }): ReactNode {
-  if (!inBrowser()) return null
+  if (!inBrowser() || folderOf(window.location.pathname) !== '/') return null
   return (
     <button className={`btn btn--sm${primary ? ' btn--primary' : ''}`} onClick={openInApp}>
       <Icon name="laptop" size={13} /> {L('ui.people.openInTheTucanoApp', { app: PRODUCT.displayName })}
@@ -343,8 +348,9 @@ export function Qr({ text }: { text: string }): ReactNode {
 }
 
 // On a server: the Tucano app on a phone signs in as me with a one-time code (src/server/pair-codes.ts).
-// Each phone gets a key of its own; removing someone ends all of theirs.
-function PhoneCard(): ReactNode {
+// Each phone gets a key of its own; removing someone ends all of theirs. In a folder of an address, which the app
+// can't reach, the code opens in the phone's browser.
+export function PhoneCard(): ReactNode {
   const me = useStore(youPerson)
   const [code, setCode] = useState<PairingLink | null>(null)
   const [now, setNow] = useState(Date.now())
@@ -368,6 +374,7 @@ function PhoneCard(): ReactNode {
       .then((c) => (setCode(c), setNow(Date.now())))
       .catch(() => setError(L('ui.people.iCouldntMakeTheCodeTryAgain')))
   }
+  const app = code?.phone
   const left = code ? Math.max(0, Math.ceil((code.expiresAt - now) / 1000)) : 0
   const copy = (text: string): void =>
     void navigator.clipboard.writeText(text).then(
@@ -396,19 +403,27 @@ function PhoneCard(): ReactNode {
           </div>
         ) : (
           <div className="device-pair">
-            <Qr text={code.phone} />
+            <Qr text={app ?? code.browser} />
             <div className="device-pair__text">
               <ol className="small steps-list">
-                <li>{L('ui.people.onTheIphoneOpenTheCamera')}</li>
-                <li>{L('ui.people.tapOpenInTucanoAndConfirm')}</li>
+                {app === undefined ? (
+                  <li>{L('ui.people.pointThePhonesCameraAtTheCode')}</li>
+                ) : (
+                  <>
+                    <li>{L('ui.people.onTheIphoneOpenTheCamera')}</li>
+                    <li>{L('ui.people.tapOpenInTucanoAndConfirm')}</li>
+                  </>
+                )}
               </ol>
               <p className="muted small">
                 {L('ui.people.goodOnceFor')} {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}.
               </p>
               <div className="device-pair__actions">
-                <button className="btn btn--sm btn--ghost" onClick={() => copy(code.phone)}>
-                  <Icon name="copy" size={13} /> {L('ui.people.copyTheAppLink')}
-                </button>
+                {app !== undefined && (
+                  <button className="btn btn--sm btn--ghost" onClick={() => copy(app)}>
+                    <Icon name="copy" size={13} /> {L('ui.people.copyTheAppLink')}
+                  </button>
+                )}
                 <button className="btn btn--sm btn--ghost" onClick={() => copy(code.browser)}>
                   <Icon name="globe" size={13} /> {L('ui.people.copyTheBrowserLink')}
                 </button>
