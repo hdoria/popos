@@ -803,6 +803,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const plain = await d.ask([propose]);
       expect(plain?.proposal).toMatchObject({ call: "close_issue" });
       expect(plain?.proposal).not.toHaveProperty("ranCode");
+      // Nor when it asked for a computer and none was free.
+      const { id } = await joins();
+      const taken = await computers.open({
+        agentId: d.agent.id,
+        personId: id,
+      });
+      const nothingRan = await d.ask([runs("cat /work/sales.csv"), propose]);
+      taken.close();
+      expect(s.sent.at(-1)).toContain("Every environment is in use");
+      expect(nothingRan?.proposal).toMatchObject({ call: "close_issue" });
+      expect(nothingRan?.proposal).not.toHaveProperty("ranCode");
     }, 60_000);
 
     it("tells the model when every one is in use, and still answers", async () => {

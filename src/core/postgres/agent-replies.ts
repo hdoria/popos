@@ -1239,7 +1239,7 @@ export class AgentReplies implements ChatAgents {
     } else if (served === 'timeout') {
       await this.fail(row, served)
     } else if ('proposal' in served) {
-      const ranCode = state.computer?.used === true ? { ranCode: true as const } : {}
+      const ranCode = state.computer?.ran === true ? { ranCode: true as const } : {}
       const proposal: Proposal = { args: { ...served.proposal, ...ranCode }, tool: 'service_propose' }
       await this.answer(row, actionNote(served.proposal, dm), 'done', undefined, Date.now(), { proposal, reads: state.results, recalled: state.recalled, uses: state.uses, state })
       return state.edited === true && await this.startOver(row, state)

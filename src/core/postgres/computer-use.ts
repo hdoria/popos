@@ -54,6 +54,8 @@ const said = ({ code, cut, stderr, stdout, timedOut }: Ran): string =>
 export class ComputerUse {
   // Whether something was asked of it: the answer has its source from then on.
   used = false;
+  // Whether a script was sent to it, which may have read the files.
+  ran = false;
   private computer: Opened | undefined;
   private readonly files: () => Promise<readonly ComputerFile[]>;
   private readonly left: () => number;
@@ -85,6 +87,7 @@ export class ComputerUse {
     );
     try {
       this.computer ??= await this.started();
+      this.ran = true;
       const ran = await this.computer.run({
         command: script,
         output: RUN_LIMITS.output,
@@ -121,6 +124,7 @@ export class ComputerUse {
   reset(): void {
     this.close();
     this.used = false;
+    this.ran = false;
   }
 
   private async started(): Promise<Opened> {
