@@ -2,7 +2,7 @@
 // reads a closed channel, writing there, marking it read and the conversation a person's page has open, with
 // the rules, answers and events of the SQLite core (setChannelPeople, sendMessage, markRead and the page's
 // `viewing` in src/core/index.ts, Runner.send in src/core/runs.ts, Db.recordActivity in src/core/db.ts), made
-// asynchronous.
+// asynchronous. One exception: a read is told only to whoever read, where the SQLite core told every reader.
 //
 // Each change is one transaction that first locks the conversation's row, so the change and the membership it
 // was allowed by are the same: a send waits for a change of people in progress, and the next send sees it.
