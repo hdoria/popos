@@ -181,6 +181,9 @@ export class PostgresChatPages {
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
       receiptFailed: (e) => this.log('reply-receipt', e),
+      fileFailed: (e) => {
+        this.log('made-file', e)
+      },
       actionFailed: (e) => {
         this.log('service-action', e)
       },

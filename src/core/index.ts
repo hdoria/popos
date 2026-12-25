@@ -4880,6 +4880,8 @@ const api: Handlers = {
   saveTeamCard: postgresOnly,
   moveTeamCard: postgresOnly,
   removeTeamCard: postgresOnly,
+  saveTeamCardComment: postgresOnly,
+  removeTeamCardComment: postgresOnly,
   setTeamColumns: postgresOnly,
   readNotices: postgresOnly,
   aiSettings: postgresOnly,
