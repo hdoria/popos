@@ -81,8 +81,13 @@ const keepAsked = (personId: string, email: string, until: number): void => {
     // A full storage only costs a notice too many.
   }
 };
-const forgetAsked = (personId: string): void => {
-  localStorage.removeItem(askedKey(personId));
+// The change made here, in the mark: only then is what was asked for forgotten,
+// for a tab that draws between the two, or a storage too full for the mark.
+const rememberOwn = (personId: string, seen: string): void => {
+  remember(personId, seen);
+  if (seenHere(personId) === seen) {
+    localStorage.removeItem(askedKey(personId));
+  }
 };
 // The form may show an address asked for with this device's key somewhere else: a
 // code typed here says nothing of that one.
@@ -340,8 +345,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
       const done = await call("confirmMyEmail", { code });
       if (done.status === "done") {
         const { confirmedAt, email } = done;
-        remember(personId, mark(done));
-        forgetAsked(personId);
+        rememberOwn(personId, mark(done));
         keep({ ...confirmed, confirmedAt, email });
         toast(L("ui.myEmail.done", { email }));
         return;
@@ -457,11 +461,7 @@ export function MyEmailNotice(): ReactNode {
   const own = madeHere(personId, mine);
   const news = changed && !own && !knownBySigningIn(personId, mine);
   if (changed && !news) {
-    remember(personId, now);
-    // Only once the mark is there, for a tab that draws between the two.
-    if (own) {
-      forgetAsked(personId);
-    }
+    (own ? rememberOwn : remember)(personId, now);
   }
   if (news) {
     keepTold(personId);

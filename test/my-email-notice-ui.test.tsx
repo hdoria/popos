@@ -265,6 +265,18 @@ describe("the browser where the address was changed", () => {
     expect(notice()).toBe("");
   });
 
+  it("is told nothing when the storage is too full for the mark", async () => {
+    await waitingForCode();
+    await typeCode();
+    full = true;
+    await answers("confirmMyEmail", done);
+    await news();
+    await answers("myEmail", { result: MINE });
+    await here();
+    await tab();
+    expect(notice()).toBe("");
+  });
+
   it.each(["open", "opened again"])(
     "is told nothing when the network lost the answer, with the page %s",
     async (page) => {
