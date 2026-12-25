@@ -666,6 +666,8 @@ describe.skipIf(process.env['NEW_CLIENT_PROOF'] !== '1')('two installations made
     // This one applies its migration and never says that it is ready.
     const failed = await update(beta, bad)
     expect(failed.out).toContain('back on')
+    // The PostgreSQL that runs is known by its pinned name, so nothing is asked of a registry.
+    expect(failed.out).not.toContain('Downloading')
     expect(failed.code).toBe(1)
     await expect(state()).resolves.toStrictEqual(as(good, 'later_version'))
     // It only says this after its migrations.

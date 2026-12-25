@@ -176,10 +176,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       await move();
       await run(PUT_BACK);
       await psql(rolesSql(identity));
-      await expect(databases()).resolves.toStrictEqual([
-        "popos",
-        "popos_failed (closed)",
-      ]);
+      // The one that failed takes no more room.
+      await expect(databases()).resolves.toStrictEqual(["popos"]);
       await expect(run([IS_ASIDE])).resolves.toBe("0");
       await expect(said()).resolves.toStrictEqual(["before"]);
 
@@ -201,6 +199,21 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         "after",
         "on the new",
       ]);
+    });
+
+    it("starts over on what an earlier move left", async () => {
+      const superuser = await as("superuser", "postgres");
+      await superuser.query("CREATE DATABASE popos_failed");
+      await superuser.query("CREATE DATABASE popos_before");
+      await run(SET_ASIDE);
+      await expect(databases()).resolves.toStrictEqual([
+        "popos",
+        "popos_before (closed)",
+      ]);
+      await move();
+      await run(PUT_BACK);
+      await expect(databases()).resolves.toStrictEqual(["popos"]);
+      await expect(said()).resolves.toStrictEqual(["before"]);
     });
 
     it("brings back the login of each WhatsApp number, and lets nobody else in", async () => {
@@ -256,9 +269,8 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
         await leave();
         const aside = (await run([IS_ASIDE])) === "1";
         await run(aside ? PUT_BACK : LEAVE);
-        await expect(said()).resolves.toStrictEqual(["before"]);
-        await run(FORGET);
         await expect(databases()).resolves.toStrictEqual(["popos"]);
+        await expect(said()).resolves.toStrictEqual(["before"]);
       }
     );
   }
