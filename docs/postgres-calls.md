@@ -15,7 +15,7 @@ As regras ficam em `src/core/postgres/calls.ts`, e `src/server/postgres-calls.ts
 | Recusar | Estar sendo chamada |
 | Saber que há uma reunião, e quem está nela | Ler a conversa |
 
-Não há reunião em conversa privada com um agente nem em canal guardado. Quem não lê a conversa e tenta entrar recebe a mesma recusa de uma reunião que nunca existiu, mesmo sendo dono ou administrador.
+Não há reunião em canal guardado. Em conversa privada com um agente, só onde [os agentes têm voz](#com-um-agente). Quem não lê a conversa e tenta entrar recebe a mesma recusa de uma reunião que nunca existiu, mesmo sendo dono ou administrador.
 
 ## Conversa entre duas pessoas
 
@@ -26,6 +26,24 @@ A reunião acaba quando uma das duas sai. Não dá para chamar quem está sem ac
 ## Canal
 
 Ninguém é chamado. Quem lê o canal entra quando quiser, e a reunião dura enquanto houver alguém nela.
+
+## Com um agente
+
+Num servidor com `TUCANO_VOICE_BRIDGE_TOKEN`, a pessoa liga para o agente na conversa privada com ele. O [ADR 0019](adr/0019-voz-dos-agentes.md) explica o desenho, o que cada empresa recebe e o custo.
+
+- **Quem pode.** A dona da conversa, enquanto uma mensagem dela ali chamaria o agente. Pausar os agentes, arquivar ou apagar aquele, ou perder o acesso a ele encerra a chamada, pelas mesmas regras de [quem perde o acesso](#quem-perde-o-acesso). Ela acaba também quando a pessoa sai.
+- **O que o agente responde na hora.** Uma fala curta, com o modelo e as instruções dele e o texto recente daquela conversa. Sem ferramenta, memória, documento nem serviço conectado.
+- **O que dá trabalho.** Vira uma mensagem da pessoa, respondida como qualquer outra, com os mesmos limites e aprovações. O agente diz na chamada como terminou. A aprovação é só no cartão da conversa: dizer "aprovo" não aprova nada.
+- **O que fica.** Cada fala, da pessoa e do agente, é uma mensagem da conversa, marcada com `spoken`. Ela não conta como não lida nem avisa ninguém. O áudio não é gravado.
+
+Quem pede em nome da chamada é o serviço de voz, em `/voice-bridge`, com a credencial da instalação. Cada pedido traz a reunião e o agente, e o servidor confere no banco, na hora, se a reunião está aberta, se a pessoa está nela e se ainda pode falar com aquele agente. As regras ficam em `src/core/postgres/agent-voice.ts`, e a entrada, em `src/server/voice-bridge.ts`.
+
+| Pedido | O que faz |
+| --- | --- |
+| `GET /voice-bridge/calls/<id>/context` | Diz quem é o agente, quem está na chamada e as últimas 20 mensagens da conversa |
+| `POST /voice-bridge/events` | Recebe o que foi dito. A mesma fala duas vezes é uma mensagem só |
+| `POST /voice-bridge/reply` | Devolve a resposta falada, aos pedaços. Fechar a conexão encerra a chamada ao modelo |
+| `POST /voice-bridge/handoff` | Transforma o que a pessoa disse num pedido de trabalho |
 
 ## Na tela
 
@@ -93,7 +111,7 @@ Depois que a sala abre, o servidor confere o acesso de novo antes de avisar algu
 
 ## No banco
 
-As migrações `0082_calls.sql` e `0087_call_entries.sql` criam `calls`, com as reuniões em andamento e as que ainda têm sala por fechar, e `call_people`, com quem está em cada uma, por qual entrada, ou está sendo chamado. Quando a sala fecha, a linha sai: não fica histórico de quem participou. Só a chamada perdida fica, como mensagem.
+As migrações `0082_calls.sql` e `0087_call_entries.sql` criam `calls`, com as reuniões em andamento e as que ainda têm sala por fechar, e `call_people`, com quem está em cada uma, por qual entrada, ou está sendo chamado. A `0098_agent_voice.sql` cria `spoken_lines`, que diz quais mensagens foram faladas, e `call_asks`, com os pedidos de trabalho feitos numa chamada que ainda não terminaram. Quando a sala fecha, a linha sai: não fica histórico de quem participou. Só a chamada perdida fica, como mensagem.
 
 Apagar um canal acaba com a reunião dele, e a linha espera a sala fechar. Uma cópia restaurada volta sem ninguém nas reuniões, e as salas que ainda existirem são fechadas quando o servidor inicia.
 
@@ -102,9 +120,9 @@ Apagar um canal acaba com a reunião dele, e a linha espera a sala fechar. Uma c
 ## Testes
 
 ```sh
-npx vitest run test/call-door.test.ts test/voice-config.test.ts test/calls-ui.test.tsx test/ring-tone.test.ts
+npx vitest run test/call-door.test.ts test/voice-bridge.test.ts test/voice-config.test.ts test/calls-ui.test.tsx test/ring-tone.test.ts
 npm run build
-POSTGRES_PROOF=1 npx vitest run test/postgres-calls.test.ts test/postgres-web-calls.test.ts test/postgres-web-calls-ui.test.ts
+POSTGRES_PROOF=1 npx vitest run test/postgres-calls.test.ts test/postgres-agent-voice.test.ts test/postgres-web-calls.test.ts test/postgres-web-calls-ui.test.ts
 ```
 
 `test/postgres-web-calls.test.ts` usa o LiveKit de verdade e dois navegadores com câmera e microfone falsos. O serviço de voz é um substituto com o mesmo contrato HTTP, porque o repositório dele é privado. Com `AGENTES_VOICE_DIR` apontando para uma cópia dele com as dependências instaladas, o teste usa o verdadeiro.

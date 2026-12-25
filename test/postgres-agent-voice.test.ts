@@ -1,0 +1,574 @@
+// An agent in a voice call (docs/adr/0019-voz-dos-agentes.md): this server whole,
+// with a signed-in page, a stand-in for the voice service on one side and for
+// its worker on the other. What was said becomes the conversation, work asked
+// for by voice is an ordinary reply with its approvals, and whoever loses the
+// agent loses the call. Real PostgreSQL in Docker: only with POSTGRES_PROOF=1.
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { Pool } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import type { AgentService, ReplyRequest } from "../src/core/ai/service";
+import { aiServices } from "../src/core/postgres/ai-services";
+import { startCalls } from "../src/server/calls";
+import type { Calls } from "../src/server/calls";
+import { PostgresChatPages } from "../src/server/postgres-chat";
+import { answerVoice, isBridgePath } from "../src/server/voice-bridge";
+import type { EnteredCall } from "../src/shared/calls";
+import { L, setLang } from "../src/shared/lang";
+import type { Agent, Message, Person } from "../src/shared/types";
+import { FakeVoiceService, VOICE_TOKEN } from "./helpers/fake-voice-service";
+import { openPage, waitFor } from "./helpers/postgres-page";
+import type { Page } from "./helpers/postgres-page";
+import {
+  cleanProof,
+  connection,
+  defaultRevocations,
+  discardRevocations,
+  FIXTURE,
+  loadProof,
+  prepareProof,
+  revocationsOf,
+  startInstallation,
+} from "./helpers/postgres-proof";
+import type { ProofInstallation } from "./helpers/postgres-proof";
+
+const BRIDGE = "b".repeat(40);
+const SOME_TEXT: unknown = expect.any(String);
+const owner: Person = {
+  about: "",
+  id: FIXTURE.owner,
+  name: "Ana",
+  role: "owner",
+};
+
+const listen = async (server: Server): Promise<string> => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- it listens on a port, never on a pipe
+  const { port } = server.address() as AddressInfo;
+  return `http://127.0.0.1:${port}`;
+};
+
+const refusal = async (answer: Response): Promise<unknown> => [
+  answer.status,
+  await answer.json(),
+];
+
+describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
+  "an agent in a call on PostgreSQL",
+  () => {
+    let alpha: ProofInstallation;
+    let root = "";
+    let sql: Pool;
+    let pool: Pool;
+    let voice: FakeVoiceService;
+    let pages: PostgresChatPages;
+    let calls: Calls;
+    let http: Server;
+    let base = "";
+    let page: Page;
+    let agent: Agent;
+    let dm = "";
+    let serial = 0;
+    // What the model was asked, and what it says.
+    let asked: ReplyRequest[];
+    let model: AgentService["reply"];
+    let spent: { personId: string; purpose: string }[];
+
+    const serve = async (bridge: string | undefined): Promise<void> => {
+      const service: AgentService = {
+        model: "test-model",
+        reply: async (request, signal) => {
+          asked.push(request);
+          return await model(request, signal);
+        },
+      };
+      pages = new PostgresChatPages(pool, revocationsOf(alpha), {
+        agents: { limits: { timeoutMs: 5000 }, service },
+        installation: { name: "Pomar" },
+        log: () => {},
+      });
+      calls = startCalls(pages, pool, {
+        config: {
+          livekit: new URL("http://127.0.0.1:9"),
+          service: new URL(await listen(voice.server)),
+          token: VOICE_TOKEN,
+          ...(bridge === undefined ? {} : { bridge }),
+        },
+        installation: { id: "installation-1", name: "Pomar" },
+        services: {
+          ...aiServices(service),
+          spent: async ({ personId, purpose }) => {
+            spent.push({ personId, purpose });
+            await Promise.resolve();
+          },
+        },
+        // Nobody connects to a room here.
+        who: vi.fn<Parameters<typeof startCalls>[2]["who"]>(),
+      });
+      await pages.start();
+      http = createServer((req, res) => {
+        const url = new URL(req.url ?? "/", "http://127.0.0.1");
+        if (calls.bridge !== undefined && isBridgePath(url.pathname)) {
+          void answerVoice(calls.bridge, req, res, url);
+        } else if (
+          req.headers["x-person"] === owner.id &&
+          pages.handles(url.pathname)
+        ) {
+          pages.handle(req, res, url, owner);
+        } else {
+          res.writeHead(401).end();
+        }
+      });
+      base = await listen(http);
+      page = await openPage(base, { "x-person": owner.id });
+    };
+
+    const stop = async (): Promise<void> => {
+      page.close();
+      await pages.stop();
+      await calls.stop();
+      for (const one of [http, voice.server]) {
+        one.closeAllConnections();
+        one.close();
+      }
+    };
+
+    const ask = async (
+      what: string,
+      body?: Record<string, unknown>
+    ): Promise<Response> =>
+      await fetch(`${base}/voice-bridge${what}`, {
+        headers: { authorization: `Bearer ${BRIDGE}` },
+        ...(body === undefined
+          ? {}
+          : { body: JSON.stringify(body), method: "POST" }),
+      });
+
+    const start = async (): Promise<EnteredCall> =>
+      await page.call<EnteredCall>("startCall", { conversationId: dm });
+    const hear = async (
+      callId: string,
+      ...items: { speaker: string; startMs: number; text: string }[]
+    ): Promise<void> => {
+      const answer = await ask("/events", {
+        events: [
+          {
+            callId,
+            items: items.map((item) => ({
+              ...item,
+              endMs: item.startMs + 1,
+              lang: null,
+            })),
+            type: "utterances",
+          },
+        ],
+      });
+      expect(answer.status).toBe(200);
+    };
+    const handoff = async (callId: string, text: string): Promise<Response> =>
+      await ask("/handoff", {
+        agentId: agent.id,
+        callId,
+        speaker: `u:${owner.id}`,
+        task: "words of the service",
+        text,
+      });
+    const reply = async (callId: string, agentId = agent.id) =>
+      await ask("/reply", {
+        agentId,
+        callId,
+        maxTokens: 120,
+        messages: [{ content: "Bom dia", role: "user" }],
+        system: "You are Clara, in a call.",
+      });
+    const written = async (): Promise<string[]> => {
+      const { rows } = await sql.query<{ line: string }>(
+        "SELECT author_kind || ': ' || text AS line FROM messages WHERE conversation_id = $1 ORDER BY seq",
+        [dm]
+      );
+      return rows.map((r) => r.line);
+    };
+    const heard = (): Message[] =>
+      page
+        .events()
+        .flatMap((e) =>
+          e.type === "message" && e.message.conversationId === dm
+            ? [e.message]
+            : []
+        );
+    const callGone = async (): Promise<void> => {
+      await waitFor("the call to be over", async () => {
+        const { rowCount } = await sql.query("SELECT 1 FROM calls");
+        return rowCount === 0 && voice.rooms.size === 0;
+      });
+    };
+
+    beforeAll(async () => {
+      setLang("en");
+      root = path.join(mkdtempSync(path.join(tmpdir(), "pg-voice-")), "proof");
+      mkdirSync(root);
+      await prepareProof(root);
+      const [first] = loadProof(root);
+      if (first === undefined) {
+        throw new Error("An installation is needed");
+      }
+      alpha = first;
+      sql = new Pool(connection(alpha, "admin"));
+      sql.on("error", () => {});
+      pool = await startInstallation(alpha);
+    }, 300_000);
+
+    beforeEach(async () => {
+      voice = new FakeVoiceService();
+      asked = [];
+      spent = [];
+      model = async () =>
+        await Promise.resolve({ cut: false, ok: true, text: "Bom dia, Ana." });
+      await serve(BRIDGE);
+      serial += 1;
+      agent = await page.call<Agent>("createAgent", {
+        handle: `clara-${serial}`,
+        instructions: "Answer in Portuguese.",
+        name: `Clara ${serial}`,
+        role: "Finance",
+      });
+      dm = await page.call<string>("openDm", { agentId: agent.id });
+    }, 60_000);
+
+    afterEach(async () => {
+      await stop();
+      await sql.query("DELETE FROM calls");
+      await sql.query("DELETE FROM agent_pause");
+    }, 60_000);
+
+    afterAll(async () => {
+      await Promise.all([pool.end(), sql.end()]);
+      if (existsSync(path.join(root, "proof.json"))) {
+        await cleanProof(root);
+      }
+      discardRevocations(defaultRevocations(root));
+    }, 120_000);
+
+    it("brings the agent into the room before anyone hears of the call", async () => {
+      const call = await start();
+      expect(call.people.map((p) => p.id)).toStrictEqual([owner.id]);
+      expect([...(voice.agents.get(call.id) ?? [])]).toStrictEqual([agent.id]);
+      const brought = voice.asked.find((a) => a.path.endsWith("/agents"));
+      expect(brought?.body).toMatchObject({
+        agentId: agent.id,
+        locale: "en",
+        name: agent.name,
+        role: "Finance",
+        voiceHint: "feminine",
+      });
+    });
+
+    it("has no call with an agent where agents have no voice", async () => {
+      await stop();
+      voice = new FakeVoiceService();
+      await serve(undefined);
+      await expect(start()).rejects.toThrow(L("core.calls.notHere"));
+      const answer = await ask("/events", { events: [] });
+      expect(answer.status).toBe(401);
+      expect(voice.asked).toStrictEqual([]);
+    });
+
+    it("opens no call when the agent can't be brought", async () => {
+      voice.agentless = true;
+      await expect(start()).rejects.toThrow(L("core.calls.couldntStart"));
+      await callGone();
+    });
+
+    it("tells the service who is there and what was written, and nothing else", async () => {
+      await page.call("sendMessage", { conversationId: dm, text: "O prazo?" });
+      await pages.replies.idle();
+      const call = await start();
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 5,
+        text: "Oi, Clara.",
+      });
+      const answer = await ask(`/calls/${call.id}/context?agentId=${agent.id}`);
+      expect(answer.status).toBe(200);
+      await expect(answer.json()).resolves.toStrictEqual({
+        agent: {
+          computer: false,
+          name: agent.name,
+          persona: "Answer in Portuguese.",
+          role: "Finance",
+        },
+        call: {
+          channelId: dm,
+          kind: "dm",
+          orgId: "installation-1",
+          recording: false,
+          title: agent.name,
+        },
+        cameraRooms: [],
+        names: [agent.name, SOME_TEXT],
+        org: { context: "", name: "Pomar" },
+        recentChat: [
+          {
+            at: SOME_TEXT,
+            identity: `u:${owner.id}`,
+            text: "O prazo?",
+          },
+          {
+            at: SOME_TEXT,
+            identity: `a:${agent.id}`,
+            text: "Bom dia, Ana.",
+          },
+        ],
+        roster: [
+          {
+            identity: `u:${owner.id}`,
+            kind: "person",
+            name: SOME_TEXT,
+          },
+          { identity: `a:${agent.id}`, kind: "agent", name: agent.name },
+        ],
+      });
+    });
+
+    it("keeps each line once, as a message that is nobody's news", async () => {
+      const call = await start();
+      const lines = [
+        { speaker: `u:${owner.id}`, startMs: 100, text: " Oi, Clara. " },
+        { speaker: `a:${agent.id}`, startMs: 900, text: "Oi, Ana." },
+        { speaker: "u:someone-else", startMs: 950, text: "Not here" },
+        { speaker: `a:another`, startMs: 960, text: "Not here" },
+        { speaker: `u:${owner.id}`, startMs: 970, text: "  " },
+      ];
+      await hear(call.id, ...lines);
+      await hear(call.id, ...lines);
+      await hear("no-such-call", ...lines);
+      await expect(written()).resolves.toStrictEqual([
+        "person: Oi, Clara.",
+        "agent: Oi, Ana.",
+      ]);
+      await waitFor("both lines on the page", () => heard().length === 2);
+      expect(heard().map((m) => m.spoken)).toStrictEqual([true, true]);
+      const { rows } = await sql.query(
+        "SELECT 1 FROM unread u JOIN messages m ON m.id = u.message_id WHERE m.conversation_id = $1",
+        [dm]
+      );
+      expect(rows).toStrictEqual([]);
+      // Nobody was asked for work.
+      expect(asked).toStrictEqual([]);
+    });
+
+    it("answers by voice with the agent's model, without tools, and counts it", async () => {
+      const call = await start();
+      model = async ({ wrote }) => {
+        wrote?.("Bom dia");
+        return await Promise.resolve({
+          cut: false,
+          ok: true,
+          text: "Bom dia, Ana.",
+          tokens: 42,
+        });
+      };
+      const answer = await reply(call.id);
+      await expect(answer.text()).resolves.toBe(
+        '{"delta":"Bom dia"}\n{"delta":", Ana."}\n{"done":true}\n'
+      );
+      expect(asked).toHaveLength(1);
+      expect(asked[0]?.tools).toBeUndefined();
+      expect(asked[0]?.instructions).toBe("You are Clara, in a call.");
+      expect(spent).toStrictEqual([
+        { personId: owner.id, purpose: "call-reply" },
+      ]);
+      await expect(written()).resolves.toStrictEqual([]);
+    });
+
+    it("stops an answer once another is asked for, and once the call is over", async () => {
+      const call = await start();
+      const over: string[] = [];
+      model = async ({ wrote }, signal) => {
+        const which = `answer ${asked.length}`;
+        wrote?.(which);
+        await once(signal, "abort");
+        over.push(which);
+        return { ok: false, reason: "timeout" };
+      };
+      const first = await reply(call.id);
+      const second = await reply(call.id);
+      await waitFor("the first to stop", () => over.length === 1);
+      await page.call("leaveCall", { callId: call.id, entry: call.entry });
+      await waitFor("the second to stop", () => over.length === 2);
+      expect(over).toStrictEqual(["answer 1", "answer 2"]);
+      await expect(first.text()).resolves.toContain("reply_failed");
+      await expect(second.text()).resolves.toContain("reply_failed");
+      await callGone();
+    });
+
+    it("turns work into an ordinary reply, once, and says how it ended", async () => {
+      const call = await start();
+      model = async () =>
+        await Promise.resolve({
+          cut: false,
+          ok: true,
+          text: "## Pronto\n\nO **prazo** é sexta.\n\n| a | b |\n| - | - |",
+        });
+      const text = "Qual é o prazo do contrato?";
+      await hear(call.id, { speaker: `u:${owner.id}`, startMs: 10, text });
+      const first = await handoff(call.id, text);
+      const again = await handoff(call.id, text);
+      const words = await first.text();
+      expect(words).toMatch(/^\{"messageId":"[\w-]+"\}$/u);
+      await expect(again.text()).resolves.toBe(words);
+      await waitFor("it to be said", () => voice.said.length > 0);
+      expect(voice.said).toStrictEqual([
+        {
+          agentId: agent.id,
+          callId: call.id,
+          text: "Pronto. O prazo é sexta.",
+        },
+      ]);
+      expect(asked).toHaveLength(1);
+      // What the agent says of it is in the conversation already, also when the
+      // person speaks over it.
+      await hear(
+        call.id,
+        { speaker: `a:${agent.id}`, startMs: 50, text: "Pronto. O prazo é" },
+        { speaker: `a:${agent.id}`, startMs: 90, text: "Mais alguma coisa?" }
+      );
+      const all = await written();
+      expect(all).toHaveLength(3);
+      expect(all[0]).toBe(`person: ${text}`);
+      expect(all[1]).toContain("## Pronto");
+      expect(all[2]).toBe("agent: Mais alguma coisa?");
+    });
+
+    it("takes work whose line never came, and refuses it from anyone else", async () => {
+      const call = await start();
+      const taken = await handoff(call.id, "Resume a semana");
+      expect(taken.status).toBe(200);
+      const other = await ask("/handoff", {
+        agentId: agent.id,
+        callId: call.id,
+        speaker: `u:${FIXTURE.member}`,
+        text: "Resume a semana",
+      });
+      await expect(refusal(other)).resolves.toStrictEqual([
+        403,
+        { error: { code: "call.speaker" } },
+      ]);
+      const lines = await written();
+      const mine = lines.filter((line) => line.startsWith("person"));
+      expect(mine).toStrictEqual(["person: Resume a semana"]);
+    });
+
+    it("leaves an approval to the card in the chat, whatever is said", async () => {
+      const call = await start();
+      model = async (request) =>
+        await Promise.resolve(
+          request.tools === undefined
+            ? { cut: false, ok: true, text: "Combinado." }
+            : {
+                calls: [
+                  {
+                    arguments: '{"name":"Obra"}',
+                    id: "c1",
+                    name: "create_channel",
+                  },
+                ],
+                cut: false,
+                ok: true,
+                text: "",
+              }
+        );
+      await handoff(call.id, "Cria um canal chamado Obra");
+      await waitFor("it to be said", () => voice.said.length > 0);
+      expect(voice.said[0]?.text).toBe(L("core.calls.askWaits"));
+      await hear(call.id, {
+        speaker: `u:${owner.id}`,
+        startMs: 700,
+        text: "Eu aprovo.",
+      });
+      const { rows } = await sql.query<{ status: string }>(
+        "SELECT status FROM tool_approvals WHERE conversation_id = $1",
+        [dm]
+      );
+      expect(rows).toStrictEqual([{ status: "pending" }]);
+    });
+
+    it("says that work failed", async () => {
+      const call = await start();
+      model = async () =>
+        await Promise.resolve({ ok: false, reason: "rejected" });
+      await handoff(call.id, "Resume a semana");
+      await waitFor("it to be said", () => voice.said.length > 0);
+      expect(voice.said[0]?.text).toBe(L("core.calls.askFailed"));
+    });
+
+    it.each([
+      [
+        "the agents are paused",
+        async () => await page.call("pauseAgents", { paused: true }),
+      ],
+      [
+        "the agent is archived",
+        async () =>
+          await page.call("archiveAgent", { archived: true, id: agent.id }),
+      ],
+    ])(
+      "ends the call once %s, and the service gets nothing more",
+      async (_why, change) => {
+        const call = await start();
+        await change();
+        const answers = await Promise.all([
+          ask(`/calls/${call.id}/context?agentId=${agent.id}`),
+          reply(call.id),
+          handoff(call.id, "Resume a semana"),
+        ]);
+        expect(answers.map((a) => a.status)).toStrictEqual([409, 409, 409]);
+        expect(asked).toStrictEqual([]);
+        await callGone();
+        await expect(start()).rejects.toThrow(L("core.calls.agentAway"));
+      }
+    );
+
+    it("gives nothing about an agent that isn't in the call", async () => {
+      const call = await start();
+      const another = await page.call<Agent>("createAgent", {
+        handle: `outro-${serial}`,
+        name: `Outro ${serial}`,
+      });
+      await expect(
+        refusal(await ask(`/calls/${call.id}/context?agentId=${another.id}`))
+      ).resolves.toStrictEqual([403, { error: { code: "call.agent_not_in" } }]);
+      const spoken = await reply(call.id, another.id);
+      expect(spoken.status).toBe(403);
+    });
+
+    it("tells who runs the server that the service can't be reached", async () => {
+      const call = await start();
+      const said = vi.spyOn(console, "error").mockImplementation(() => {});
+      voice.status = 500;
+      await handoff(call.id, "Resume a semana");
+      await waitFor("it to be logged", () => said.mock.calls.length > 0);
+      expect(String(said.mock.calls[0]?.[1])).toMatch(/answered 500/u);
+      expect(String(said.mock.calls.flat())).not.toContain("secret words");
+      said.mockRestore();
+      voice.status = undefined;
+    });
+  }
+);

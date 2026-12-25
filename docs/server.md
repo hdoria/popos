@@ -187,8 +187,12 @@ Audio and video calls in a conversation need two more programs: [LiveKit](https:
 | `TUCANO_VOICE_TOKEN` | none | Its service token, at least 32 characters. Never in a file under version control |
 | `TUCANO_VOICE_TOKEN_FILE` | none | An absolute path to a file with the token, in place of the variable |
 | `TUCANO_LIVEKIT_URL` | none | LiveKit's signalling address, such as `http://10.0.0.2:7880` |
+| `TUCANO_VOICE_BRIDGE_TOKEN` | none | Gives agents a voice. What the voice service shows when it asks this server something, at least 32 characters and not the same as its service token |
+| `TUCANO_VOICE_BRIDGE_TOKEN_FILE` | none | An absolute path to a file with that token, in place of the variable |
 
-Without any of them, this server offers no calls, and ends the ones in progress when it starts. With one set and another missing or wrong, it refuses to start and names the variable.
+Without the first four, this server offers no calls, and ends the ones in progress when it starts. With one set and another missing or wrong, it refuses to start and names the variable.
+
+With `TUCANO_VOICE_BRIDGE_TOKEN`, a person can also call an agent in their private conversation with it. The voice service then runs its worker, which hears and speaks through Deepgram and ElevenLabs and asks this server for the rest, at `/voice-bridge` on the address people open. What the person says goes to those companies. [ADR 0019](adr/0019-voz-dos-agentes.md) says what each one gets and keeps, and what it costs. Without the variable, `/voice-bridge` answers nothing and there are no calls with agents.
 
 - Keep both addresses on a private network. Whoever reaches LiveKit's signalling port with an old credential enters without this server knowing, until it compares the room with the call, every 5 seconds. Use `http` only inside that network.
 - LiveKit 1.14.1 is the oldest version this server is tested with. Don't use an older one.
