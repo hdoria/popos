@@ -694,15 +694,23 @@ export class PostgresChatPages {
         }
         // A line that already holds much to send has this call wait until some of it left: its answer would only
         // be more to hold. A line that ends first never gets it, as with any call its page did not see answered.
-        whenLess(line, this.room, () => {
-          void this.answer(person, method, call.params, line.device).then(
-            (result) => {
-              if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
-            },
-            (error: unknown) => {
-              if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
+        whenLess(line, this.room, {
+          go: () => {
+            void this.answer(person, method, call.params, line.device).then(
+              (result) => {
+                if (!line.muted || method === 'leave' || method === 'removeDevice') line.send({ id, result })
+              },
+              (error: unknown) => {
+                if (!line.muted) line.send({ id, error: this.said(method, error), ...((error instanceof Refusal || error instanceof AgentRefusal) && error.code ? { code: error.code } : {}) })
+              }
+            )
+          },
+          // It waited longer than a phone app waits for a call: not run behind its back.
+          late: () => {
+            if (!line.muted) {
+              line.send({ id, error: L('server.postgresChat.couldntAnswerTryAgain') })
             }
-          )
+          }
         })
       },
       () => {

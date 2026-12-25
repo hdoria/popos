@@ -12,6 +12,9 @@ export interface Room {
   // With this many calls of one line waiting so, the line is ended at its
   // next: what the calls came with is held for them, and counted nowhere.
   lineCalls: number;
+  // A call that waited this long is not run when its line has room again: it
+  // is told to try again.
+  lineWaitMs: number;
   // How long a page or file waits to be read before its person is told that
   // the readers are busy.
   readerWaitMs: number;
@@ -48,6 +51,9 @@ export const OPENING_ROOM: Room = {
   // A page waits for its opening before it calls much: more than this is not
   // a page that waits.
   lineCalls: 16,
+  // Half of what a phone app waits for a call (60 s): what it gave up is not
+  // done behind its back.
+  lineWaitMs: 30_000,
   // As long as a reading itself may take once it has started.
   readerWaitMs: 20_000,
   // After many openings the server keeps part of their memory for a while,
@@ -103,29 +109,43 @@ export interface FullLine {
   unsent: () => number;
 }
 
-// Runs `go` now, or when the line has little enough to send. Never, if the
-// line ends first, or is muted while the call waits. A line that keeps calling
-// meanwhile is ended at `lineCalls` of them, and its page starts over: what
-// they came with is held for them and counted nowhere.
+// A call as that rule sees it: `go` runs it, `late` tells it to try again.
+export interface WaitingCall {
+  go: () => void;
+  late: () => void;
+}
+
+// Runs the call now, or when the line has little enough to send. Never, if
+// the line ends first, or is muted while the call waits. One that waited
+// `lineWaitMs` is not run any more and is told so: whoever made it may have
+// given it up. A line that keeps calling meanwhile is ended at `lineCalls` of
+// them, and its page starts over: what they came with is held for them and
+// counted nowhere. `at.since`: when the call began to wait.
 export const whenLess = (
   line: FullLine,
   room: Room,
-  go: () => void,
-  waited = false
+  call: WaitingCall,
+  at: { now?: () => number; since?: number } = {}
 ): void => {
-  if (line.ended || (waited && line.muted)) {
+  const now = at.now ?? Date.now;
+  if (line.ended || (at.since !== undefined && line.muted)) {
+    return;
+  }
+  if (at.since !== undefined && now() - at.since >= room.lineWaitMs) {
+    call.late();
     return;
   }
   if (lineMayAnswer(line.unsent(), room)) {
-    go();
+    call.go();
     return;
   }
   if (line.less.length >= room.lineCalls) {
     line.end();
     return;
   }
+  const since = at.since ?? now();
   line.less.push(() => {
-    whenLess(line, room, go, true);
+    whenLess(line, room, call, { now, since });
   });
 };
 

@@ -21,6 +21,7 @@ const room: Room = {
   hardBytes: 400,
   lineBytes: 60,
   lineCalls: 3,
+  lineWaitMs: 30,
   readerWaitMs: 20,
   readersBelowBytes: 80,
   shares: 4,
@@ -57,6 +58,7 @@ describe(mayOpen, () => {
       hardBytes: 256 * MB,
       lineBytes: 32 * MB,
       lineCalls: 16,
+      lineWaitMs: 30_000,
       readerWaitMs: 20_000,
       readersBelowBytes: 64 * MB,
       shares: 8,
@@ -112,11 +114,14 @@ describe(lineMayAnswer, () => {
   });
 });
 
-// A line with this much unsent, and how many of its calls were answered.
+// A line with this much unsent, how many of its calls were answered and how
+// many told to try again, and the time as its calls see it.
 const lineWith = (bytes: number) => {
   const line = {
     answered: 0,
     bytes,
+    clock: 0,
+    late: 0,
     end: (): void => {
       line.ended = true;
     },
@@ -126,9 +131,19 @@ const lineWith = (bytes: number) => {
     unsent: (): number => line.bytes,
   };
   const call = (): void => {
-    whenLess(line, room, () => {
-      line.answered += 1;
-    });
+    whenLess(
+      line,
+      room,
+      {
+        go: () => {
+          line.answered += 1;
+        },
+        late: () => {
+          line.late += 1;
+        },
+      },
+      { now: () => line.clock }
+    );
   };
   return { call, line };
 };
@@ -150,6 +165,41 @@ describe(whenLess, () => {
     letOn(line);
     letOn(line);
     expect(line.answered).toBe(1);
+  });
+
+  it("answers a call that waited less than a call may", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    line.clock = room.lineWaitMs - 1;
+    line.bytes = 0;
+    letOn(line);
+    expect(line).toMatchObject({ answered: 1, late: 0 });
+  });
+
+  it("never runs a call that waited as long as a call may, and tells it to try again once", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    line.clock = room.lineWaitMs;
+    line.bytes = 0;
+    letOn(line);
+    letOn(line);
+    expect(line).toMatchObject({ answered: 0, late: 1 });
+  });
+
+  it("counts the wait from the call, not from the last time it looked", () => {
+    const { call, line } = lineWith(room.lineBytes);
+    call();
+    line.clock = room.lineWaitMs - 10;
+    letOn(line);
+    line.clock = room.lineWaitMs + 10;
+    line.bytes = 0;
+    letOn(line);
+    expect(line).toMatchObject({ answered: 0, late: 1 });
+  });
+
+  it("lets a call wait 30 s, half of what a phone app waits for one", () => {
+    expect(OPENING_ROOM.lineWaitMs).toBe(30_000);
+    expect(OPENING_ROOM.lineWaitMs).toBeLessThan(60_000);
   });
 
   it("never answers a call that waited on a line that ended", () => {
