@@ -40,7 +40,7 @@ Vários avisos do mesmo tipo e da mesma conversa ocupam um lugar só na tela, co
 
 ## Quando para
 
-O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. O que já foi entregue ao serviço do navegador não volta.
+O registro do aparelho fica em `push_devices`, preso à chave com que ele entrou. O registro some na mesma transação em que a pessoa sai, [desconecta o aparelho](postgres-devices.md), é [suspensa](postgres-suspension.md) ou removida, e quando uma cópia é restaurada. Antes de cada envio, também numa nova tentativa, o servidor confere de novo se o registro ainda vale, se a mensagem continua lá e por ler e se a pessoa ainda lê a conversa. O motivo também é o da hora: se o pedido de aprovação já foi decidido e a mensagem segue por ler, o aviso sai como o de uma mensagem comum. O que já foi entregue ao serviço do navegador não volta.
 
 Também apaga o registro o serviço que responde que aquele endereço não existe mais (404 ou 410), e quem entra com outra conta no mesmo navegador e liga os avisos. Se a nova pessoa não ligar, a página cancela a inscrição antiga ao abrir.
 
