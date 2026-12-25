@@ -127,31 +127,22 @@ async function pick(
   return picked;
 }
 
-let choosing = false;
 export async function chooseScreen(
   window: BrowserWindow,
   server: string
 ): Promise<Shown | undefined> {
-  if (choosing) {
+  if (!(await systemLets(window))) {
     return undefined;
   }
-  choosing = true;
-  try {
-    if (!(await systemLets(window))) {
-      return undefined;
-    }
-    const sources = await desktopCapturer.getSources({
-      thumbnailSize: { height: 200, width: 320 },
-      types: ["screen", "window"],
-    });
-    // There the system's own window asked already, and this is its answer.
-    return process.platform === "linux" &&
-      process.env.XDG_SESSION_TYPE === "wayland"
-      ? sources[0]
-      : await pick(window, server, sources);
-  } finally {
-    choosing = false;
-  }
+  const sources = await desktopCapturer.getSources({
+    thumbnailSize: { height: 200, width: 320 },
+    types: ["screen", "window"],
+  });
+  // There the system's own window asked already, and this is its answer.
+  return process.platform === "linux" &&
+    process.env.XDG_SESSION_TYPE === "wayland"
+    ? sources[0]
+    : await pick(window, server, sources);
 }
 
 // Answers a page's request for the screen, once it may ask. Electron asks the
@@ -161,16 +152,17 @@ export async function chooseScreen(
 // before it gets anything.
 export function screenGate(
   ses: Session,
-  choose: () => Promise<Shown | undefined>
+  choose: (page: WebContents) => Promise<Shown | undefined>
 ): (sender: WebContents, answer: (given: boolean) => void) => void {
-  // While a page's request is being answered, and until the choice comes up.
-  const waiting = new Set<"page">();
+  // The page whose request is being answered, until the choice comes up.
+  const waiting = new Set<WebContents>();
   ses.setDisplayMediaRequestHandler((_request, give) => {
-    const expected = waiting.delete("page");
+    const [page] = waiting;
+    waiting.clear();
     void (async () => {
       let source: Shown | undefined;
       try {
-        source = expected ? await choose() : undefined;
+        source = page === undefined ? undefined : await choose(page);
       } catch {
         // Not chosen is not given.
       }
@@ -183,9 +175,9 @@ export function screenGate(
     })();
   });
   return (sender, answer) => {
-    waiting.add("page");
+    waiting.add(sender);
     answer(true);
-    if (waiting.delete("page")) {
+    if (waiting.delete(sender)) {
       // oxlint-disable-next-line no-console -- the app's log is its output
       console.error(
         `[servers] ${PRODUCT.displayName} closed a page that went for the screen by itself`

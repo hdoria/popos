@@ -122,14 +122,17 @@ the server kept when the sign-in started. An app from before this link says that
 - The camera goes only to the page itself, in the window's main frame: never to a frame inside it, an agent's page or a
   file in a window of its own (`src/shared/server-media.ts`). The first time, the app asks the person in a dialog of its
   own, with the server's address, whether that server may use it. A yes is kept in `servers.json` until the server is
-  forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. A server
-  that isn't on screen can't bring the question up. On a Mac the system then asks for the app as a whole, for the
-  microphone too, and a refusal there reaches the page as one (`src/main/server-media.ts`).
+  forgotten or paired again. A no isn't kept: the next time the person turns the camera on, the app asks again. Until
+  they click or type in that page, it is refused without asking. Only one question is open at a time. A server that
+  isn't on screen, or whose window is hidden, neither asks nor gets the camera, even one that already may. A camera
+  already on stays on. On a Mac the system then asks for the app as a whole, for the microphone too, and a refusal there
+  reaches the page as one (`src/main/server-media.ts`).
 - The screen goes only to the same page, and only when the person picks it, each time (`src/main/server-screen.ts`).
   The app shows the screens and windows in a window of its own, without a script (`src/main/screen-picker.ts`). The page
-  gets what was picked, never the list, a window's title or its picture, and never the computer's sound. On Linux with Wayland
-  the system's own window asks instead. A Mac that doesn't let the app see the screen gets a message with a way to the
-  system's settings, and the app has to open again after it is allowed.
+  gets what was picked, never the list, a window's title or its picture, and never the computer's sound. A server out of
+  sight can't bring that window up, there is only one, and once they cancel it a page has to be clicked or typed in to
+  bring it up again. On Linux with Wayland the system's own window asks instead. A Mac that doesn't let the app see the
+  screen gets a message with a way to the system's settings, and the app has to open again after it is allowed.
 - Chromium has an older way to capture the screen that brings up no choice, and Electron asks for it in the same words.
   A page that uses it is closed before it gets anything, and the log says so.
 - The app draws a 40 px bar over a server's page, with the server's address and the way back. On a Mac, a page whose

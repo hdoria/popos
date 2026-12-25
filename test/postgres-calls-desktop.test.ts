@@ -112,6 +112,15 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
   };
   const asked = async (): Promise<unknown> =>
     await app.evaluate((): unknown => Reflect.get(globalThis, "asked"));
+  // As the person's own keyboard does: a click made by the page isn't one.
+  const touch = async (): Promise<void> => {
+    await app.evaluate(({ webContents }, origin) => {
+      webContents
+        .getAllWebContents()
+        .find((contents) => contents.getURL().startsWith(origin))
+        ?.sendInputEvent({ keyCode: "Shift", type: "keyDown" });
+    }, server.url);
+  };
   // The window where the person picks what to show.
   const picker = async (): Promise<Tab> => {
     let found: Tab | undefined;
@@ -264,6 +273,12 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await seen("the person's refusal", REFUSED);
     await expect(asked()).resolves.toHaveLength(1);
     await shot("app-1-refused");
+    // Told no, it doesn't ask again by itself.
+    await inApp(
+      "navigator.mediaDevices.getUserMedia({ video: true }).catch(() => {})"
+    );
+    await expect(asked()).resolves.toHaveLength(1);
+    await touch();
 
     if (process.platform === "darwin") {
       // They let the server, and the Mac didn't let the app.
@@ -349,6 +364,13 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
     await expect(
       inApp("String(document.querySelector('.call-trouble')?.textContent)")
     ).resolves.toBe("undefined");
+    // Nor does the page bring it up again before they do something there.
+    await expect(
+      inApp(
+        "navigator.mediaDevices.getDisplayMedia({ video: true }).catch((error) => error.name)"
+      )
+    ).resolves.toBe("AbortError");
+    await touch();
 
     await press("Compartilhar a tela");
     await pickWindow("Planilha de teste");
@@ -365,6 +387,11 @@ describe.skipIf(!ready)("a call from the desktop app", () => {
         .find((one) => one.getTitle() === "Planilha de teste")
         ?.destroy();
     });
+    // A Mac says nothing of a window closed while its program goes on: the last
+    // picture stays until the person stops (docs/postgres-calls.md).
+    if (process.platform === "darwin") {
+      await press("Parar");
+    }
     await waitFor("it closed", async () => (await figures()) === 0);
     await seen(
       "the page knowing it",
