@@ -15,8 +15,11 @@ import {
 import type { Round } from "../src/core/postgres/reply-lookups";
 import { READ_TOOLS } from "../src/shared/agent-knowledge-tools";
 import type { ReadTool } from "../src/shared/agent-knowledge-tools";
-import { FILE_TOOL } from "../src/shared/agent-made-files";
-import { SERVICE_TOOL_NAMES } from "../src/shared/agent-service-tools";
+import { FILE_SPEC, FILE_TOOL } from "../src/shared/agent-made-files";
+import {
+  SERVICE_TOOL_NAMES,
+  SERVICE_TOOLS,
+} from "../src/shared/agent-service-tools";
 import { TOOL_SPECS } from "../src/shared/tool-approvals";
 
 const READS: ReadTool[] = [
@@ -25,6 +28,13 @@ const READS: ReadTool[] = [
   "search_threads",
   "wiki_read",
   "wiki_search",
+];
+
+const OFFERED = [
+  ...READS.map((t) => READ_TOOLS[t]),
+  ...SERVICE_TOOL_NAMES.map((t) => SERVICE_TOOLS[t]),
+  TOOL_SPECS.create_task,
+  FILE_SPEC,
 ];
 
 type Call = [name: string, args: unknown];
@@ -50,7 +60,7 @@ const roundWith = (calls: Call[], room = 12): Round | undefined =>
       name,
     })),
     { callIds: calls.map((_, i) => `call_${i}`), items: ["as it came"] },
-    { reads: READS, room, services: SERVICE_TOOL_NAMES }
+    { reads: READS, room, services: SERVICE_TOOL_NAMES, tools: OFFERED }
   );
 
 const asked = (calls: Call[], room?: number): Round => {
@@ -211,6 +221,13 @@ describe("the calls of one answer", () => {
     }
   });
 
+  it("propose nothing next to a tool that doesn't exist, and say which is which", () => {
+    expect(became(asked([TASK, ["plant_everything", {}]]))).toStrictEqual([
+      "one_at_a_time",
+      "not_available",
+    ]);
+  });
+
   it("leave a single call to what reads it", () => {
     expect(became(asked([wiki("a")]))).toStrictEqual(["made"]);
     expect(became(asked([PROPOSE]))).toStrictEqual(["made"]);
@@ -255,7 +272,7 @@ const receiptOf = (calls: Call[], room?: number) =>
     calls.map(([name, args]) => ({ arguments: JSON.stringify(args), name })),
     roundWith(calls, room),
     {
-      offered: [...READS.map((t) => READ_TOOLS[t]), TOOL_SPECS.create_task],
+      offered: OFFERED,
       valid: (call) => call.arguments !== "{}",
     }
   );

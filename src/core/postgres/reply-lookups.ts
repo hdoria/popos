@@ -101,6 +101,8 @@ export function roundOf(
     // How many more lookups the answer may make.
     room: number;
     services: readonly ServiceTool[];
+    // All it was offered, by name.
+    tools: readonly FunctionTool[];
   }
 ): Round | undefined {
   const asks = calls.map(
@@ -132,7 +134,12 @@ export function roundOf(
     ask: ReadCall | ServiceCall | undefined
   ): string | undefined => {
     if (!looksUp(call.name)) {
-      return reading ? NOT_MADE.propose : NOT_MADE.one;
+      if (reading) {
+        return NOT_MADE.propose;
+      }
+      return offered.tools.some((t) => t.name === call.name)
+        ? NOT_MADE.one
+        : NOT_MADE.invalid;
     }
     if (ask === undefined) {
       return NOT_MADE.invalid;

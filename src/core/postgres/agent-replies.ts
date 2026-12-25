@@ -1103,7 +1103,7 @@ export class AgentReplies implements ChatAgents {
       const continuation = outcome.ok && !outcome.cut ? outcome.continuation : undefined
       const used = new Set(state.exchanges.flatMap(e => e.results.map(r => r.callId)))
       const round = calls && continuation && !continuation.callIds.some(id => used.has(id))
-        ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.looked.length, services: dispatched.services })
+        ? roundOf(calls, continuation, { reads: dispatched.reads, room: this.limits.steps - state.looked.length, services: dispatched.services, tools: dispatched.tools })
         : undefined
       if (receipt) {
         // Valid arguments, each on its own, whether or not the answer can go on with them.

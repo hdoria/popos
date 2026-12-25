@@ -436,7 +436,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       );
       expect(resultsIn(d.sent[1])).toStrictEqual([
         [task.id, expect.stringContaining("Nothing was proposed")],
-        [nowhere.id, expect.stringContaining("Nothing was proposed")],
+        [nowhere.id, expect.stringContaining("not_available")],
       ]);
       expect(asked?.proposal).toMatchObject({ status: "pending" });
       await expect(d.last()).resolves.not.toContain("It is on your list");
