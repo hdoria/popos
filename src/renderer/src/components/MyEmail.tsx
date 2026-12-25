@@ -24,29 +24,39 @@ const remember = (personId: string, seen: string): void => {
 const seenHere = (personId: string): string | null =>
   localStorage.getItem(seenKey(personId));
 
-// The code typed in this browser and not known to have failed, as when it
-// counted and the network lost the answer: until when it could count, and the
-// address it was for. Every tab of this browser reads it.
-const typedKey = (personId: string): string => `${seenKey(personId)}.typed`;
-const typing = (
-  personId: string,
-  { email, expiresAt }: NonNullable<MyEmail["pending"]>
-): void => {
+// The address asked for in this browser, and until when a code typed here for it
+// may have counted: 0 while none was. The network can lose the answer to one
+// that did, and then only this tells the change was made here. Every tab of this
+// browser reads it.
+const askedKey = (personId: string): string => `${seenKey(personId)}.asked`;
+const askedHere = (
+  personId: string
+): { email: string | undefined; until: number } => {
+  const kept = localStorage.getItem(askedKey(personId)) ?? "";
+  const [until, email] = kept.split(" ");
+  return { email, until: Number(until) };
+};
+const keepAsked = (personId: string, email: string, until: number): void => {
   try {
-    localStorage.setItem(typedKey(personId), `${expiresAt} ${email}`);
+    localStorage.setItem(askedKey(personId), `${until} ${email}`);
   } catch {
     // A full storage only costs a notice too many.
   }
 };
-const forgetTyped = (personId: string): void => {
-  localStorage.removeItem(typedKey(personId));
+const forgetAsked = (personId: string): void => {
+  localStorage.removeItem(askedKey(personId));
+};
+// The form may show an address asked for with this device's key somewhere else: a
+// code typed here says nothing of that one.
+const codeMayCount = (personId: string, email: string, until: number): void => {
+  if (askedHere(personId).email === email) {
+    keepAsked(personId, email, until);
+  }
 };
 // Both times are the server's.
-const typedHere = (personId: string, mine: MyEmail): boolean => {
-  const [until, email] = (localStorage.getItem(typedKey(personId)) ?? "").split(
-    " "
-  );
-  return email === mine.email && (mine.confirmedAt ?? 0) < Number(until);
+const madeHere = (personId: string, mine: MyEmail): boolean => {
+  const { email, until } = askedHere(personId);
+  return email === mine.email && (mine.confirmedAt ?? 0) < until;
 };
 
 const askMine = async (): Promise<MyEmail> => await call("myEmail");
@@ -267,6 +277,7 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
         const minutes = minutesTo(asked.retryAt);
         setError(L("shared.signIn.limited", { minutes }));
       } else {
+        keepAsked(personId, asked.email, 0);
         // Read again, not kept from the answer: by now the message may have been
         // refused. Until it comes, the code left is still the one known here.
         const now = await askMine();
@@ -279,21 +290,20 @@ export function MyEmailRow({ personId }: { personId: string }): ReactNode {
   };
   const confirm = async (code: string): Promise<void> => {
     await during(async () => {
-      if (pending !== undefined) {
-        typing(personId, pending);
-      }
+      const { email: to = "", expiresAt = 0 } = pending ?? {};
+      codeMayCount(personId, to, expiresAt);
       const done = await call("confirmMyEmail", { code });
       if (done.status === "done") {
         const { confirmedAt, email } = done;
         remember(personId, mark(done));
-        forgetTyped(personId);
+        forgetAsked(personId);
         keep({ ...confirmed, confirmedAt, email });
         toast(L("ui.myEmail.done", { email }));
         return;
       }
       // Over may be the word for a code that counted, its answer lost.
       if (done.status !== "gone") {
-        forgetTyped(personId);
+        codeMayCount(personId, to, 0);
       }
       setError(wrongWords(done));
       if (done.status !== "wrong" || done.left === 0) {
@@ -395,12 +405,13 @@ export function MyEmailNotice(): ReactNode {
   const now = mark(mine);
   const seen = seenHere(personId);
   const elsewhere = changedElsewhere(found, seen);
-  const news = elsewhere && !typedHere(personId, mine);
-  if (elsewhere && !news) {
-    forgetTyped(personId);
-  }
+  const news = elsewhere && !madeHere(personId, mine);
   if (!news && (elsewhere || seen === null)) {
     remember(personId, now);
+  }
+  // Only once the mark is there, for a tab that draws between the two.
+  if (elsewhere && !news) {
+    forgetAsked(personId);
   }
   if (mine.email === undefined || !news || answered === now) {
     return null;

@@ -81,10 +81,8 @@ const SEEN = "popos.myEmail.ana";
 const OLD: MyEmail = { confirmedAt: 10, email: "antigo@exemplo.com" };
 const MINE = { confirmedAt: 20, email: "novo@exemplo.com" };
 const THEIRS = { confirmedAt: 30, email: "outro@exemplo.com" };
-const PENDING: MyEmail = {
-  ...OLD,
-  pending: { email: MINE.email, expiresAt: 25, resendAt: 1, unsent: false },
-};
+const CODE = { email: MINE.email, expiresAt: 25, resendAt: 1 };
+const PENDING: MyEmail = { ...OLD, pending: { ...CODE, unsent: false } };
 
 let roots: Partial<Record<"here" | "tab", Root>> = {};
 const draw = async (where: "here" | "tab", what: ReactNode): Promise<void> => {
@@ -151,7 +149,16 @@ const news = async (): Promise<void> => {
     }
   }
 };
-const typeCode = async (): Promise<void> => {
+const click = async (label: string): Promise<void> => {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === label
+  );
+  await act(async () => {
+    button?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    await Promise.resolve();
+  });
+};
+const submit = async (value: string): Promise<void> => {
   const field = document.querySelector("#here input") ?? {};
   const key = Object.keys(field).find((k) => k.startsWith("__reactProps"));
   // linkedom's fields don't reach React's onChange: its own handler, as typing
@@ -161,7 +168,7 @@ const typeCode = async (): Promise<void> => {
     onChange: (event: unknown) => void;
   };
   await act(async () => {
-    props.onChange({ target: { value: "123456" } });
+    props.onChange({ target: { value } });
     await Promise.resolve();
   });
   await act(async () => {
@@ -173,7 +180,11 @@ const typeCode = async (): Promise<void> => {
     await Promise.resolve();
   });
 };
+const typeCode = async (): Promise<void> => {
+  await submit("123456");
+};
 const done = { result: { ...MINE, status: "done" } };
+const wrong = { result: { left: 4, status: "wrong" } };
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -191,10 +202,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-// The page and a tab beside it, with a code sent to the new address.
+// The page and a tab beside it, with a code asked for there for the new address.
 const waitingForCode = async (): Promise<void> => {
   await here();
   await tab();
+  await answers("myEmail", { result: OLD });
+  await click(L("ui.myEmail.change"));
+  await submit(MINE.email);
+  await answers("askMyEmail", { result: CODE });
   await answers("myEmail", { result: PENDING });
   expect(notice()).toBe("");
 };
@@ -238,8 +253,10 @@ describe("the browser where the address was changed", () => {
     async (page) => {
       await waitingForCode();
       await typeCode();
+      await answers("confirmMyEmail", wrong);
+      await typeCode();
       await answers("confirmMyEmail", LOST);
-      // Typed once more: the first one had used the code up.
+      // Typed once more: that one had used the code up.
       await typeCode();
       await answers("confirmMyEmail", { result: { status: "gone" } });
       if (page === "opened again") {
@@ -280,12 +297,7 @@ describe("a change made on another device", () => {
     await close("tab");
     await tab();
     expect(notice()).toContain(opensWith(THEIRS.email));
-    await act(async () => {
-      document
-        .querySelector(".email-banner button")
-        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
-      await Promise.resolve();
-    });
+    await click(L("ui.myEmail.itWasMe"));
     expect(notice()).toBe("");
     await close("tab");
     await tab();
@@ -321,7 +333,7 @@ describe("a change made on another device", () => {
   it.each([
     ["to another address", LOST, { ...THEIRS, confirmedAt: 21 }],
     ["after the code was over", LOST, { ...MINE, confirmedAt: 25 }],
-    ["after a wrong code", { result: { left: 4, status: "wrong" } }, MINE],
+    ["after a wrong code", wrong, MINE],
   ])(
     "is not taken for a code typed here: %s",
     async (_name, typed, elsewhere) => {
@@ -335,7 +347,47 @@ describe("a change made on another device", () => {
   );
 });
 
+// Whoever took this device's key shares its codes with it.
+describe("a change made with this device's key somewhere else", () => {
+  it.each([
+    ["the code used up", { result: { status: "gone" } }],
+    ["the answer lost", LOST],
+  ])("is told to who typed a code in its form: %s", async (_name, typed) => {
+    await here();
+    await answers("myEmail", { result: PENDING });
+    await typeCode();
+    await answers("confirmMyEmail", typed);
+    await news();
+    await answers("myEmail", { result: MINE });
+    expect(notice()).toContain(opensWith(MINE.email));
+  });
+});
+
 describe("an address that no longer counts", () => {
+  it("leaves with its notice once mine is confirmed", async () => {
+    await waitingForCode();
+    await news();
+    await answers("myEmail", { result: { ...PENDING, ...THEIRS } });
+    expect(notice()).toContain(opensWith(THEIRS.email));
+    await typeCode();
+    await answers("confirmMyEmail", {
+      result: { ...MINE, confirmedAt: 40, status: "done" },
+    });
+    await news();
+    expect(notice()).toBe("");
+  });
+
+  it("answered while the next one is read, still leaves that one to be told", async () => {
+    await tab();
+    await answers("myEmail", { result: THEIRS });
+    await news();
+    await click(L("ui.myEmail.itWasMe"));
+    expect(notice()).toBe("");
+    const newer = { confirmedAt: 50, email: "ultimo@exemplo.com" };
+    await answers("myEmail", { result: newer });
+    expect(notice()).toContain(opensWith(newer.email));
+  });
+
   it("is not shown when mine came after it", async () => {
     await waitingForCode();
     // Theirs first, its read still on its way when mine is confirmed.
