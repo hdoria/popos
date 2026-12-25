@@ -967,7 +967,7 @@ export class AgentReplies implements ChatAgents {
       const holds = alone ? [] : heldAfter(await offeredTools(c, a), { ...state, last: state.last || writing })
       // What a file says, or what nobody said to this agent, is never kept.
       const offered = row.shares_files || unasked(row) ? holds.filter((t) => t !== 'remember') : holds
-      // Nor does one follow an action in a service that came back, whoever turned it back.
+      // No question follows an action in a service that came back, whoever turned it back.
       const asks = dm && !alone && untouched && !actionBack(state.refused)
       const personal = state.uses.length ? undefined : withheld.background
       const services = offerServices(alone || writing || this.options.services === undefined ? [] : await availableServices(c, a), { ...state, computed: state.computer?.used === true, computes, personal: personal !== undefined })
