@@ -154,10 +154,11 @@ beforeEach(async () => {
     [`${EMAIL}me.asked`]: "0 ana@example.com",
     theme: "dark",
   });
-  await store.start();
+  // Drawn before it knows who it is, as the page is (main.tsx).
   await settle(() => {
     root.render(<App />);
   });
+  await act(store.start);
 });
 afterEach(async () => {
   await settle(() => {
