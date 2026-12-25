@@ -7,6 +7,7 @@ import { inLang, L } from "../../shared/lang";
 import type { PushNote, PushWhy } from "../../shared/push";
 import type { NewMessage } from "../message-routing";
 import { PushQueue } from "../web-push/queue";
+import { pushService } from "../web-push/send";
 import type { PushSend, Sent } from "../web-push/send";
 import type { PostgresPushDevices, PushTarget } from "./push-devices";
 
@@ -104,8 +105,14 @@ export class PostgresPush {
     for (const target of targets) {
       const { brand } = this.#options;
       const note = noteOf(message, target.why, { brand, lang: target.lang });
+      const { endpoint } = target.to;
+      // By its address, as the service knows it: a wait asked for one address
+      // is no reason to hold what goes to the next one of the same device.
       this.#queue.add(
-        `${target.keyHash} ${note.tag}`,
+        {
+          key: `${endpoint} ${note.tag}`,
+          service: pushService(endpoint) ?? "",
+        },
         async (signal) => await this.#attempt(arrival, target, note, signal)
       );
     }
