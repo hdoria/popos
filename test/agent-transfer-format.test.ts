@@ -945,6 +945,18 @@ describe("what to look at before sharing", () => {
     expect(
       kinds("| Usuário/Senha | bia | Fone: | 11987654321 |")
     ).toStrictEqual([["secret", "| Usuário/Senha ••••"]]);
+    expect(
+      kinds("| Usuário/Senha | bia | Senha Wi-Fi | tucano9 |")
+    ).toStrictEqual([["secret", "| Usuário/Senha | •••• | Senha ••••"]]);
+    expect(
+      kinds("| Usuário/Senha | Fone |\n|---|---|\n| bia | 11987654321 |")
+    ).toStrictEqual([
+      ["secret", "| •••• | 11987654321 |"],
+      ["number", "11987654321"],
+    ]);
+    expect(
+      kinds("| Usuário/Senha | Loja |\n|---|---|\n| não tem | Centro |")
+    ).toStrictEqual([]);
     for (const [title, value] of [
       ["Telefone", "11987654321"],
       ["Loja", "Centro"],
@@ -1085,7 +1097,7 @@ describe("what to look at before sharing", () => {
 
   it("shows no cell under a title that names a password in other words", () => {
     expect(
-      kinds("| Senha que a loja usa: | PIN: |\n|---|---|\n| tucano | 4821 |")
+      kinds("| Senha, se houver: | PIN: |\n|---|---|\n| tucano | 4821 |")
     ).toStrictEqual([
       ["secret", "| Senha ••••"],
       ["secret", "| •••• | •••• |"],
@@ -1153,6 +1165,9 @@ describe("what to look at before sharing", () => {
     expect(kinds("- name: MAIL_TO\n  value: vendas@example.com")).toStrictEqual(
       [["email", "vendas@example.com"]]
     );
+    expect(
+      kinds("- name: HOOK\n  value: https://hooks.slack.com/services/T0/x9")
+    ).toContainEqual(["secret", "value: https://hooks.slack.com/••••"]);
   });
 
   it("still finds what comes after a block of YAML", () => {
@@ -1192,7 +1207,7 @@ describe("what to look at before sharing", () => {
     ["Senhas\n- Portão: 11912345678", "Senhas ••••"],
     ["Senhas:\r\n• Wi-Fi: x9\r\n• Portão: 11912345678", "Senhas: ••••"],
     ["Senhas:\n– Wi-Fi: x9\n– Portão: 11912345678", "Senhas: ••••"],
-    ["Senhas:\na) Wi-Fi: x9\nb) Portão: 11912345678", "Senhas: ••••"],
+    ["Senhas:\na) Wi-Fi: x9\n\nb) Portão: 11912345678", "Senhas: ••••"],
   ])("shows none of the passwords in the list %j", (text, shown) => {
     expect(kinds(text, ["Caio Lima"])).toStrictEqual([["secret", shown]]);
   });
@@ -1218,6 +1233,7 @@ describe("what to look at before sharing", () => {
     "Senha:\n- obrigatória\n- vendas@example.com",
     "Credenciais:\n- tucano9\n- Contato\n- vendas@example.com",
     "Credenciais:\n- tucano9\nvendas@example.com",
+    "Senha:\n  tucano9\n  vendas@example.com",
   ])("still finds the address in the list under one name %j", (text) => {
     expect(kinds(text)).toStrictEqual([
       ["secret", expect.stringMatching(/^(?:Senha|Credenciais): ••••$/u)],
@@ -1248,7 +1264,7 @@ describe("what to look at before sharing", () => {
   it.each([
     "Senhas:\nWi-Fi: x9\nDúvidas: vendas@example.com",
     "Senhas:\nWi-Fi: x9\nE-mail da loja: vendas@example.com",
-    "Senhas:\nWi-Fi: x9\nPortão: peça a vendas@example.com",
+    "Senhas:\nWi-Fi: x9\nPortão: fale com vendas@example.com",
     "Senhas:\nWi-Fi: x9\nFale com a loja\nCentro: vendas@example.com",
     "Senhas:\nWi-Fi: x9\n\nCentro: vendas@example.com",
     "Senhas:\n- Wi-Fi: x9\nCentro: vendas@example.com",
