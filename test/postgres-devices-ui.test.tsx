@@ -1,12 +1,29 @@
 // My devices on PostgreSQL's people page (docs/postgres-devices.md): the same list Settings shows on SQLite
 // (MyDevices), offered only while the server answers both myDevices and removeDevice, marking the device this page is
-// on, disconnecting another at once and this one only after a confirmation, and each of them once however many times it
-// is clicked. Made-up people and devices.
+// on, disconnecting another at once and this one only after a confirmation, each of them once however many times it is
+// clicked, and with a place for the keyboard once its row is gone. Made-up people and devices.
 import { parseHTML } from 'linkedom'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const { window, document } = parseHTML('<html><body><div id="root"></div></body></html>')
 Object.assign(globalThis, { window, document, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true })
+
+// linkedom keeps no focus: what has it here, as in a browser. What is gone or disabled has none, and only a button or
+// what has a `tabindex` takes it.
+let focused: HTMLElement | undefined
+const focusOn = (el: HTMLElement | undefined): void => {
+  focused = el
+}
+Object.assign(window.HTMLElement.prototype, {
+  focus(this: HTMLElement) {
+    if (this.matches('button, [tabindex]')) {
+      focusOn(this)
+    }
+  }
+})
+Object.defineProperty(document, 'activeElement', {
+  get: () => (focused?.isConnected === true && !focused.hasAttribute('disabled') ? focused : document.body)
+})
 
 const DEVICES = [
   { id: `d_${'a'.repeat(43)}`, label: 'Notebook', createdAt: 1_000, seenAt: 2_000, current: true },
@@ -139,6 +156,7 @@ const click = async (on: Element, times = 1, detail = 1): Promise<void> => {
     await Promise.resolve()
   })
 }
+const isOut = (deviceName: string): string => L('ui.leve.team.sharedDevices.devicenameIsSignedOutOfYour', { deviceName })
 const idsAsked = (): string[] => removeDevice.mock.calls.map(([id]) => id)
 
 describe('a second click on Disconnect', () => {
@@ -154,7 +172,7 @@ describe('a second click on Disconnect', () => {
     expect(idsAsked()).toHaveLength(1)
     await removal.answer(undefined)
     expect(rows()).toHaveLength(1)
-    expect(toast).not.toHaveBeenCalled()
+    expect(toast.mock.calls).toStrictEqual([[isOut('iPhone')]])
   })
 
   it.each<[string, Error]>([
@@ -227,5 +245,110 @@ describe('a second click on Disconnect', () => {
     expect(idsAsked()).toStrictEqual([DEVICES[1]?.id])
     await click(button('Tablet'))
     expect(idsAsked()).toStrictEqual([DEVICES[1]?.id, TABLET.id])
+  })
+})
+
+const rowOf = (label: string): Element | undefined => rows().find((row) => row.textContent.includes(label))
+// Enter on what has the focus: a browser clicks it when it is a button, and does nothing on a row or a title.
+const enter = async (): Promise<void> => {
+  if (document.activeElement?.localName === 'button') {
+    await click(document.activeElement, 1, 0)
+  }
+}
+const reach = (label: string): void => {
+  const found = button(label)
+  if (found instanceof HTMLElement) {
+    found.focus()
+  }
+}
+
+describe('the keyboard, once a device is out', () => {
+  const TABLET = { createdAt: 400, id: `d_${'c'.repeat(43)}`, label: 'Tablet' }
+  const [NOTEBOOK, PHONE] = DEVICES
+  const lists = (...all: ((typeof DEVICES)[number] | undefined)[]): void => {
+    myDevices.mockResolvedValue(all.filter((d) => d !== undefined))
+  }
+
+  it.each([
+    ['the next one', 'iPhone', 'Tablet'],
+    ['the one before when it was the last', 'Tablet', 'iPhone']
+  ])('goes to %s, where Enter does nothing', async (_where, leaves, next) => {
+    lists(NOTEBOOK, PHONE, TABLET)
+    await draw()
+    reach(leaves)
+    await enter()
+    expect(rowOf(leaves)).toBeUndefined()
+    expect(document.activeElement).toBe(rowOf(next))
+    expect(rowOf(next)?.getAttribute('aria-label')).toBe(next)
+    await enter()
+    await enter()
+    expect(idsAsked()).toHaveLength(1)
+    expect(rowOf(next)).toBeDefined()
+  })
+
+  it('goes to what is above the list when no device is left', async () => {
+    lists(PHONE)
+    await draw()
+    reach('iPhone')
+    await enter()
+    expect(rows()).toHaveLength(0)
+    expect(document.activeElement?.textContent).toBe(L('ui.leve.team.sharedDevices.whereYouAreSignedInADevice'))
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1')
+  })
+
+  it('goes on when the server says the device was out already', async () => {
+    lists(NOTEBOOK, PHONE, TABLET)
+    removeDevice.mockRejectedValueOnce(new Error(L('shared.devices.alreadyDisconnected')))
+    await draw()
+    reach('iPhone')
+    await enter()
+    expect(document.activeElement).toBe(rowOf('Tablet'))
+    expect(toast.mock.calls).toStrictEqual([[L('shared.devices.alreadyDisconnected')]])
+  })
+
+  it('stays where the person went while the device was on its way out', async () => {
+    lists(NOTEBOOK, PHONE, TABLET)
+    const removal = held<undefined>()
+    removeDevice.mockImplementationOnce(removal.asked)
+    await draw()
+    reach('iPhone')
+    await enter()
+    reach('Notebook')
+    await removal.answer(undefined)
+    expect(rowOf('iPhone')).toBeUndefined()
+    expect(document.activeElement).toBe(button('Notebook'))
+  })
+
+  it('is not taken from the page by someone who has nothing in focus', async () => {
+    lists(NOTEBOOK, PHONE, TABLET)
+    await draw()
+    focusOn(undefined)
+    await click(button('iPhone'))
+    expect(rowOf('iPhone')).toBeUndefined()
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
+describe('what is said once a device is out', () => {
+  it('names the one that left, once', async () => {
+    myDevices.mockResolvedValueOnce(DEVICES)
+    await draw()
+    await click(button('iPhone'))
+    await draw()
+    expect(toast.mock.calls).toStrictEqual([[isOut('iPhone')]])
+  })
+
+  it('calls the browser of an invite by what the list calls it', async () => {
+    myDevices.mockResolvedValue([{ createdAt: 1, id: 'd_invite', label: 'convite' }])
+    await draw()
+    await click(button(L('ui.people.browserFromTheInvite')))
+    expect(toast.mock.calls).toStrictEqual([[isOut(L('ui.people.browserFromTheInvite'))]])
+  })
+
+  it('is nothing for the device this page is on, which ends with it', async () => {
+    await draw()
+    await click(button('Notebook'))
+    expect(idsAsked()).toStrictEqual([DEVICES[0]?.id])
+    expect(toast).not.toHaveBeenCalled()
   })
 })

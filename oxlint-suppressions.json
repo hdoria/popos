@@ -25297,9 +25297,6 @@
     "promise/prefer-catch": {
       "count": 1
     },
-    "typescript/no-confusing-void-expression": {
-      "count": 1
-    },
     "typescript/strict-boolean-expressions": {
       "count": 3
     },
@@ -25497,7 +25494,7 @@
       "count": 2
     },
     "import/consistent-type-specifier-style": {
-      "count": 2
+      "count": 1
     },
     "jsx-a11y/click-events-have-key-events": {
       "count": 2
