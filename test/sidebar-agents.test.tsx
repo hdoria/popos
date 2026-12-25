@@ -23,6 +23,7 @@ vi.mock('../src/renderer/src/store', async (original) => {
 })
 const store = await import('../src/renderer/src/store')
 const { createRoot } = await import('react-dom/client')
+const { setServed } = await import('../src/renderer/src/served')
 const { Sidebar } = await import('../src/renderer/src/components/Sidebar')
 
 const ana: Person = { id: 'ana', name: 'Ana', role: 'owner', about: '' }
@@ -257,6 +258,20 @@ describe('the sidebar in the order the person left it', () => {
     vi.mocked(store.updateSettings).mockClear()
     await keyOn(row('Theo'), 'ArrowDown') // last in its sector: Duda is in another one
     expect(store.updateSettings).toHaveBeenLastCalledWith({ agentOrder: ['a1', 'a2', 'a3'] })
+  })
+
+  it('moves neither an agent nor a sector on a server that keeps no order', async () => {
+    setServed({ postgres: { methods: ['snapshot'] } })
+    try {
+      await render({ agents: team, conversations: [] })
+      vi.mocked(store.updateSettings).mockClear()
+      expect(document.querySelector('.agent-row[data-order-id], .agent-sector__head[data-order-id]')).toBeNull()
+      await keyOn(row('Theo'), 'ArrowUp')
+      await keyOn(document.querySelector('.agent-sector__head')!, 'ArrowDown')
+      expect(store.updateSettings).not.toHaveBeenCalled()
+    } finally {
+      setServed({})
+    }
   })
 
   it('draws the top items in their order, and one taken out stays out', async () => {
