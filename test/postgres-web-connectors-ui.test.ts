@@ -20,6 +20,7 @@ import type { Browser, Locator, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PostgresPeople } from "../src/core/postgres/people";
+import { signInReturnLink } from "../src/shared/sign-in-return";
 import { fakeRemote } from "./helpers/fake-remote-mcp";
 import type { FakeRemote } from "./helpers/fake-remote-mcp";
 import { skipFirstSetup } from "./helpers/first-setup";
@@ -347,10 +348,24 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await expect(inEnglish.text()).resolves.toContain(
       "Start again from Connectors"
     );
+    // The desktop app asks for the same in words of its own, without a page.
+    const forApp = await tab.context().request.get(back, {
+      headers: { accept: "application/json", "accept-language": "pt-BR" },
+    });
+    expect(forApp.status()).toBe(400);
+    await expect(forApp.text()).resolves.toMatch(
+      /^\{"error":".*Comece de novo em Conectores\."\}$/u
+    );
     await tab.close();
     const stranger = await open(1280);
     const answer = await stranger.goto(back);
     expect(answer?.status()).toBe(401);
+    // Whoever started in the desktop app is signed in there, not here.
+    await expect(
+      stranger.getByRole("link", { name: "Abrir no app" }).getAttribute("href")
+    ).resolves.toBe(
+      signInReturnLink(url(), new URL(back).searchParams) ?? "no link"
+    );
     await stranger.close();
 
     // One by token: a wrong one is refused and kept nowhere.
@@ -427,12 +442,17 @@ describe.skipIf(!ready)("connectors in the browser on PostgreSQL", () => {
     await row(owner, "Projetos da equipe").getByText("1 agente").waitFor();
     await expect(page.isVisible()).resolves.toBeTruthy();
     await second.close();
-    const [again] = await Promise.all([
-      owner.context().waitForEvent("page"),
-      page.click(),
-    ]);
-    await again.getByRole("heading", { name: "está conectado" }).waitFor();
-    await again.close();
+    // Signed in at the service on a browser this server doesn't know, and
+    // finished by whoever started, as the desktop app does.
+    const outside = await open(1280);
+    await outside.goto((await page.getAttribute("href")) ?? "");
+    await outside.getByRole("heading", { name: "Falta um passo" }).waitFor();
+    const finished = await owner.context().request.get(outside.url(), {
+      headers: { accept: "application/json" },
+    });
+    expect(finished.status()).toBe(200);
+    await expect(finished.text()).resolves.toBe('{"name":"Tarefas"}');
+    await outside.close();
     await dialog.waitFor({ state: "detached" });
     await expect(owner.locator('[data-state="signin"]').count()).resolves.toBe(
       0
