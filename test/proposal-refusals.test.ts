@@ -287,6 +287,22 @@ describe("a proposal that wasn't made", () => {
     expect(
       note({ called: ["create_wiki_page", "edit_wiki_page"], why: "cut" })
     ).toMatch(/^Nada foi salvo na wiki\. A resposta /u);
+    // Asked again, a page too long is cut again: it says how to have it instead. A memory next to it changes nothing.
+    for (const called of [
+      ["create_wiki_page"],
+      ["edit_wiki_page"],
+      ["create_wiki_page", "edit_wiki_page", "remember"],
+    ]) {
+      expect(note({ called, why: "cut" })).toBe(
+        "Nada foi salvo na wiki. A resposta passou do limite de tamanho antes de eu terminar. Peça uma página menor, ou uma parte dela por vez."
+      );
+    }
+    // Next to something else, the page may not be what was too long.
+    expect(
+      note({ called: ["create_wiki_page", "create_task"], why: "cut" })
+    ).toBe(
+      "Nada foi salvo na wiki. Nenhuma tarefa foi criada. A resposta passou do limite de tamanho antes de eu terminar. Peça de novo, numa mensagem só para isso."
+    );
     // Something with no words of its own says it for all.
     for (const called of [["send_email"], ["create_task", "one_day_a_tool"]]) {
       expect(note({ called, why: "cut" })).toMatch(

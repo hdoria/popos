@@ -208,6 +208,11 @@ export function proposalRefusalNote(
         (Object.hasOwn(NOTHING, name) ? NOTHING[name] : undefined) ?? rest
     );
   const said = missed.includes(rest) ? [rest] : missed;
+  // Asked again as it was, a page too long is only cut again.
+  const reason =
+    why === "cut" && onlyPage(refusal)
+      ? "shared.toolApprovals.notMadeCutPage"
+      : WHY[why];
   // A page it would create and one it would change are told of once.
-  return [...new Set([...said, WHY[why]])].map((key) => L(key)).join(" ");
+  return [...new Set([...said, reason])].map((key) => L(key)).join(" ");
 }

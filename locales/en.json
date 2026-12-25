@@ -3771,6 +3771,7 @@
   "shared.toolApprovals.noServiceAction": "Nothing was changed in the connected service.",
   "shared.toolApprovals.noTask": "No to-do was created.",
   "shared.toolApprovals.notMadeCut": "My answer reached its size limit before I finished. Ask me again, in a message just for it.",
+  "shared.toolApprovals.notMadeCutPage": "My answer reached its size limit before I finished. Ask me for a smaller page, or for one part of it at a time.",
   "shared.toolApprovals.notMadeHere": "I can’t do that for you in this conversation.",
   "shared.toolApprovals.notMadeTogether": "I can only propose one thing at a time, on its own. Ask me for each one in a message just for it.",
   "shared.toolApprovals.notMadeUnclear": "I couldn’t put the proposal together. Check the details, such as the name and the date, and ask me again.",
