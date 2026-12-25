@@ -728,7 +728,7 @@ function MessageRow({ message, grouped, tail, inThread, openThread }: { message:
 }
 
 /** Hands a message to the wiki's curator, and says what came of it. */
-export function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
+function keepInWiki(message: Message, store: Store, haptic: HapticFeedback): void {
   store.launch(async () => {
     try {
       const said = plain(await store.request('wikiKeepMessage', { messageId: message.id }));

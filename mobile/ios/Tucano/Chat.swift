@@ -503,7 +503,6 @@ struct Composer: View {
     @FocusState private var focused: Bool
     @State private var pickPhotos = false
     @State private var pickFiles = false
-    @State private var kept: Set<String> = [] // replies handed to the wiki from here
 
     var body: some View {
         VStack(spacing: 10) {
@@ -531,21 +530,6 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
-            } else if let reply = keepable {
-                // What to do with the reply that just came: hand it to the wiki.
-                HStack(spacing: 8) {
-                    Button {
-                        kept.insert(reply.id)
-                        MessageRow.keep(reply, store)
-                    } label: {
-                        Label("Guardar na wiki", systemImage: "books.vertical").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            .padding(.horizontal, 12).frame(minHeight: 36).background(Theme.panel, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                }
-                .padding(.horizontal, 12)
-                .transition(.opacity)
             }
             if let sending = draft.sending {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Enviando \(sending)…").font(.caption).foregroundStyle(Theme.text2); Spacer() }.padding(.horizontal, 16)
@@ -661,19 +645,11 @@ struct Composer: View {
         .padding(.top, 10)
         .background(Theme.bg)
         .tint(Theme.accent)
-        .animation(.spring(duration: 0.3), value: keepable?.id)
         .disabled(draft.posting)
         .onDisappear { dictation.stop() }
     }
 
     private var canSend: Bool { draft.hasContent }
-
-    /// The conversation's last word, when it's an agent's answer nobody kept yet.
-    private var keepable: Message? {
-        guard thread == nil, draft.text.isEmpty, draft.images.isEmpty, draft.docs.isEmpty, let m = store.last(in: conversationId),
-              m.isAnswer, !kept.contains(m.id) else { return nil }
-        return m
-    }
 
     private var placeholder: String {
         guard let c = store.conversation(conversationId) else { return String(localized: "Mensagem") }
