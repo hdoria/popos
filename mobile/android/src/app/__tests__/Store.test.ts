@@ -18,6 +18,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({ default: { getItem
 vi.mock('../../ui/L10n', () => ({ t: (x: string) => x }))
 vi.mock('../Notifications', () => ({ Notifications: { liveServer: null, token: async () => null, watchToken: () => () => {} } }))
 vi.mock('../Offline', () => ({
+  eraseOffline() {},
   Offline: class {
     pending = []
     chatPins = () => new Set<string>()
@@ -25,6 +26,7 @@ vi.mock('../Offline', () => ({
     muted = () => []
     recent = () => null
     cache() {}
+    reset() {}
   },
 }))
 vi.mock('../../core/Link', () => ({
@@ -161,6 +163,32 @@ describe('the replies', () => {
     await line.hear({ kind: 'down' })
     expect(store.attemptGone(open!)).toBe(false)
   })
+})
+
+test('what was asked for before signing out does not reach the next session', async () => {
+  const late: Record<string, (body: Json) => void> = {}
+  const others = line.call
+  line.call = (method, params) => {
+    const answer = others(method, params)
+    return method === 'agentReplies' || method === 'inbox' ? new Promise((bring) => { late[method] = bring }) : answer
+  }
+  store.opened('c')
+  await news({ type: 'inbox' })
+  expect(Object.keys(late).sort()).toEqual(['agentReplies', 'inbox'])
+  const old = { ...late }
+
+  await line.hear({ kind: 'notify', title: '', body: 'signed-out', conversationId: null })
+  expect(store.phase).toBe('signedOut')
+  line.call = others
+  server.replies = [reply('new', 'running')]
+  server.inbox = inbox('q-new')
+  await line.hear({ kind: 'hello', client: 'y' })
+  await settled()
+  old.agentReplies!([reply('old', 'running')])
+  old.inbox!(inbox('q-old'))
+  await settled()
+  expect(store.goingReplies('c', null).map((r) => r.id)).toEqual(['new'])
+  expect(waiting()).toEqual(['q-new'])
 })
 
 describe('the inbox', () => {

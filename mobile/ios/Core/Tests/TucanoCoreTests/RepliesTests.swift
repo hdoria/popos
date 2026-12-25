@@ -205,6 +205,21 @@ struct RepliesTests {
         #expect(AgentReply.fit("a" + faces).utf16.count == 999)
     }
 
+    @Test("a read asked for before signing out does not reach the next session")
+    func signingOut() throws {
+        var b = book()
+        for _ in 0..<5 { _ = b.reading() }
+        let before = b.reading()
+        b.open(ReplyAccess(available: false, paused: false))
+        b.open(ReplyAccess(available: true, paused: false))
+        b.read("c", since: before, [try reply("old", "running")])
+        #expect(b.going("c", thread: nil).isEmpty)
+        let after = b.reading()
+        b.read("c", since: after, [try reply("new", "running")])
+        b.read("c", since: before, [try reply("old", "running")])
+        #expect(b.going("c", thread: nil).map(\.id) == ["new"])
+    }
+
     @Test("of two reads on their way, the one that went out last stands")
     func overlappingReads() throws {
         var b = book()

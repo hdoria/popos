@@ -46,7 +46,8 @@ final class Store {
                 drafts.removeAll()
                 openDrafts.removeAll()
                 index = MessageIndex()
-                replyBook = ReplyBook()
+                // The same book: a new one starts its clock over, and a read from before would pass for a later one.
+                replyBook.open(ReplyAccess(available: false, paused: false))
                 conversations = []
                 agents = []
                 revision += 1
