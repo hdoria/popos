@@ -209,7 +209,7 @@ test("shows an invite that changed before it counts, with what was typed", async
     async () =>
       await sleep(1, {
         account: "ana@pomar.example.com",
-        info: { about: "Vendas", by: "Caio", name: "Ana", role: "member" },
+        info: { about: "Vendas", by: "Caio", name: "Ana", role: "admin" },
         proof: "sealed again",
         status: "changed",
       } as const)
@@ -223,6 +223,7 @@ test("shows an invite that changed before it counts, with what was typed", async
   expect(answer?.status).toBe(200);
   expect(html).toContain("Caio invited you");
   expect(html).toContain('role="alert">The invite changed');
+  expect(html).toContain("You join as an Admin, and you see everything.");
   expect(html).toContain('name="proof" value="sealed again"');
   expect(html).toContain('value="Ana Prado"');
   expect(html).toContain('value="Compras"');

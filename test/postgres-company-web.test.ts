@@ -325,6 +325,7 @@ describe.skipIf(!ready)("the company's account on the built server", () => {
       await desk.getByRole("button", { name: "Entrar no time" }).click();
       const note = desk.getByText("O convite mudou enquanto esta página");
       await note.waitFor();
+      await desk.getByText("Você entra como Membro").waitFor();
       await shoot(desk, "company-join-changed");
       await desk.reload();
       await note.waitFor();

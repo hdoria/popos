@@ -225,6 +225,16 @@ const RULE_ICONS = [
   '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#b5430f" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5l2.5 2.5L11 4"></path></svg>'
 ]
 
+// What whoever accepts this invite comes in as.
+export function roleLine(i: InviteInfo, product: string): string {
+  const leve = i.leve === true
+  const by = i.by?.trim() ?? ''
+  if (i.role === 'admin') {
+    return L('server.people.roleLineAdmin', { leve, product })
+  }
+  return i.access === 'picked' ? L('server.people.roleLinePicked', { leve, by, hasBy: by !== '' }) : L('server.people.roleLineAll', { leve })
+}
+
 // The page someone opens from an invite's link, in the language picked (`lang`: the caller renders it inside
 // inLang). A code that lets no one in (`info` empty: wrong, used, past its week, taken back) gets the
 // dead-invite page, with nothing about the team. `name`/`about`: what was typed, when the page comes back
@@ -273,7 +283,6 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
     const rules = [L('server.people.rulePrivate', { leve, owner, hasOwner: !!owner }), L('server.people.ruleGroups', { leve }), L('server.people.ruleOk', { leve })]
       .map((r, n) => `<div class="rule"><span class="dot d${n + 1}">${RULE_ICONS[n]}</span><span>${esc(r)}</span></div>`)
       .join('')
-    const roleLine = i.role === 'admin' ? L('server.people.roleLineAdmin', { leve, product }) : i.access === 'picked' ? L('server.people.roleLinePicked', { leve, by, hasBy: !!by }) : L('server.people.roleLineAll', { leve })
     const hint = i.about && by ? L('server.people.aboutHintBy', { by }) : L('shared.invite.aboutHintOptional')
     const hi = i.name ? L('server.people.hiName', { name: i.name }) : L('server.people.hi')
     right =
@@ -282,7 +291,7 @@ export function invitePage(o: { code: string; lang: Lang; info: InviteInfo; owne
       `<div class="field"><label for="name">${esc(L('shared.invite.yourName'))}</label><input id="name" name="name" autocomplete="name" maxlength="60" required autofocus value="${esc(name)}"></div>` +
       `<div class="field"><label for="about">${esc(L('shared.invite.whatYouDo'))} <span>${esc(hint)}</span></label><input id="about" name="about" maxlength="200" value="${esc(about)}"></div>` +
       `<div class="how"><strong>${esc(L('server.people.howItWorksHere'))}</strong>${rules}</div>` +
-      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('shared.invite.joinTheTeam'))}</button><span>${esc(roleLine)}</span></div></form>${company}${app}</div>`
+      `<div class="go"><button type="submit">${esc(i.email ? L('server.account.enter', { email: i.email }) : L('shared.invite.joinTheTeam'))}</button><span>${esc(roleLine(i, product))}</span></div></form>${company}${app}</div>`
   }
   return (
     `<!doctype html><html lang="${esc(tagOf(o.lang))}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta property="og:title" content="${esc(title)}">` +

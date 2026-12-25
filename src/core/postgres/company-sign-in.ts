@@ -50,8 +50,8 @@ const TICKET_MS = 2 * 60_000;
 const VISIT_MS = 10 * 60_000;
 // Once back, how long someone new has to say their name, as with a code by email.
 export const JOIN_MS = 30 * 60_000;
-// How long the same yes still opens once it linked the account: a second click,
-// not a second device.
+// How long after the yes that linked the account the same one still opens: a
+// second click, not a second device.
 const SECOND_CLICK_MS = 10_000;
 const LONGEST_SEALED = 6000;
 const LONGEST_CODE = 200;
