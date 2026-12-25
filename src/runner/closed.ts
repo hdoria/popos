@@ -7,6 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { BoxError } from "./box-error.ts";
 import type { AnyBox } from "./boxes.ts";
 import { isRecord } from "./protocol.ts";
+import type { BoxStanding } from "./wire.ts";
 
 const NONE: ReadonlySet<unknown> = new Set(["", "0", "max", undefined]);
 
@@ -168,26 +169,29 @@ async function openWhenBack(box: AnyBox): Promise<Opened> {
 // What a check of a box found, in words, and whether it may be used.
 export async function checked(
   box: AnyBox
-): Promise<{ ok: boolean; says: string }> {
+): Promise<{ says: string; standing: BoxStanding }> {
   try {
     const opened = await openWhenBack(box);
     if ("open" in opened) {
-      return { ok: false, says: `it reaches: ${opened.open.join(", ")}` };
+      return {
+        says: `it reaches: ${opened.open.join(", ")}`,
+        standing: "open",
+      };
     }
     await box.close(opened.env);
     return {
-      ok: true,
       says: opened.appArmor
         ? "closed"
         : "closed, but this machine has no AppArmor to help keep it so",
+      standing: "closed",
     };
   } catch (error) {
     if (!(error instanceof BoxError)) {
-      return { ok: false, says: "The check failed" };
+      return { says: "The check failed", standing: "silent" };
     }
     // It was checked when it was opened.
     return error.code === "taken"
-      ? { ok: true, says: "in use" }
-      : { ok: false, says: error.message };
+      ? { says: "in use", standing: "closed" }
+      : { says: error.message, standing: "silent" };
   }
 }

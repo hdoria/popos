@@ -116,8 +116,8 @@ export class Box {
     env: string,
     from: string,
     most: number = BOX_LIMITS.file
-  ): Promise<Buffer> {
-    let file: Buffer | undefined;
+  ): Promise<Buffer<ArrayBuffer>> {
+    let file: Buffer<ArrayBuffer> | undefined;
     await this.call({ env, most, op: "get", path: from }, FILE_MS + GRACE_MS, {
       rest: async (said, link) => {
         const { size } = said;
@@ -125,12 +125,14 @@ export class Box {
           throw new BoxError("broken");
         }
         const counted = new Counted(size);
-        const parts: Buffer[] = [];
+        // Held once: the link has little memory and more than one box.
+        const whole = Buffer.alloc(size);
+        let at = 0;
         counted.on("data", (part: Buffer) => {
-          parts.push(part);
+          at += part.copy(whole, at);
         });
         await pipeline(link, counted);
-        file = counted.left === 0 ? Buffer.concat(parts) : undefined;
+        file = counted.left === 0 ? whole : undefined;
       },
     });
     if (file === undefined) {

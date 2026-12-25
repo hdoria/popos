@@ -239,9 +239,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       const view = await computers.list(by);
       expect(view.agents).toStrictEqual([agentId]);
       expect(view.runners).toMatchObject([
-        { connected: false, name: "Second", ready: 0, refused: 0 },
+        { connected: false, name: "Second", ready: 0, refused: 0, silent: 0 },
       ]);
       expect(view.server).toBe(SERVER);
+      expect(view.reaches).toBeTruthy();
     }, 60_000);
 
     it("says a key once and keeps only what proves it", async () => {
@@ -263,7 +264,7 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       // Removed, the key opens nothing and its link closes what it had.
       await computers.remove(owner, id);
       await expect(computers.runnerOf(key)).resolves.toBeUndefined();
-      expect(runners.connected).toBeFalsy();
+      expect(runners.line(id).connected).toBeFalsy();
       expect(boxes[0]?.env).toBeUndefined();
       await expect(outcome(computers.remove(owner, id))).resolves.toBe(
         "not-found"
@@ -455,6 +456,17 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       expect(broken.env).toBeUndefined();
       expect(sound.env).toBeDefined();
       await expect(outcome(computers.open(who))).resolves.not.toBe("ok");
+      open.close();
+    }, 60_000);
+
+    it("refuses what the computer would not take, and goes on", async () => {
+      await connected("Main");
+      const agentId = await agent(true);
+      const open = await computers.open({ agentId, personId: owner });
+      const long = "x".repeat(70_000);
+      await expect(outcome(open.run(run(long)))).resolves.toBe("invalid");
+      await expect(outcome(open.run(run("hello")))).resolves.toBe("ok");
+      open.close();
     }, 60_000);
 
     it("tells the history who did what, with no content", async () => {

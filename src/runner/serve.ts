@@ -10,7 +10,7 @@ import type { AnyBox } from "./boxes.ts";
 import { checked, openClosed } from "./closed.ts";
 import type { BoxKind } from "./protocol.ts";
 import { JobError, nextOf, WIRE } from "./wire.ts";
-import type { BoxState, Job, JobProblem, Next } from "./wire.ts";
+import type { BoxStanding, BoxState, Job, JobProblem, Next } from "./wire.ts";
 
 export interface ServeOptions {
   boxes: readonly AnyBox[];
@@ -18,6 +18,8 @@ export interface ServeOptions {
   // One line for whoever runs it: never a key, a command or what one said.
   say: (line: string) => void;
   signal: AbortSignal;
+  // Shorter waits, for a test.
+  times?: { lookMs?: number; lostMs?: number };
   url: URL;
 }
 
@@ -29,23 +31,8 @@ const ANSWERS = 3;
 const FIRST_WAIT_MS = 1000;
 const LAST_WAIT_MS = 10_000;
 const REFUSED_MS = 60_000;
-
-// Undefined: not an address a key may be sent to. Without https anyone on the
-// way could read it, so only this machine and names that never leave a private
-// network go without.
-export function serverUrl(text: string): URL | undefined {
-  if (!URL.canParse(text)) {
-    return undefined;
-  }
-  const url = new URL(text);
-  const near = /^(?:[^.:[\]]+|.+\.internal|127\.[\d.]+|\[::1\])$/u;
-  const plain = url.protocol === "http:" && near.test(url.hostname);
-  if (url.username !== "" || (url.protocol !== "https:" && !plain)) {
-    return undefined;
-  }
-  // It may be in a folder of an address.
-  return new URL(`${url.origin}${url.pathname.replace(/\/*$/u, "/")}`);
-}
+// How often a box that isn't closed is checked again.
+const LOOK_MS = 60_000;
 
 const problemOf = (error: unknown): JobProblem =>
   error instanceof BoxError || error instanceof JobError
@@ -54,12 +41,13 @@ const problemOf = (error: unknown): JobProblem =>
 
 class Link {
   private readonly envs = new Map<string, AnyBox>();
+  private readonly found = new Map<AnyBox, string>();
   private hold = new Set<string>();
   private readonly id = randomUUID();
   private lastSaid = "";
   private lost: NodeJS.Timeout | undefined;
   private readonly o: ServeOptions;
-  private readonly states = new Map<AnyBox, boolean>();
+  private readonly standings = new Map<AnyBox, BoxStanding>();
   private readonly using = new Set<AnyBox>();
 
   constructor(o: ServeOptions) {
@@ -69,6 +57,7 @@ class Link {
   async run(): Promise<void> {
     const { signal } = this.o;
     await this.look();
+    void this.keepLooking();
     let pause = FIRST_WAIT_MS;
     while (!signal.aborted) {
       // oxlint-disable-next-line no-await-in-loop -- one question at a time
@@ -118,9 +107,9 @@ class Link {
   // The status, when it is not an answer.
   private async next(): Promise<Next | number> {
     const boxes: BoxState[] = this.o.boxes.map((box) => ({
-      closed: this.states.get(box) === true,
       kind: box.kind,
       name: box.name,
+      standing: this.standings.get(box) ?? "silent",
     }));
     const res = await this.call(
       "runner/next",
@@ -134,7 +123,7 @@ class Link {
     clearTimeout(this.lost);
     this.lost = setTimeout(() => {
       this.endAll();
-    }, WIRE.lostMs);
+    }, this.o.times?.lostMs ?? WIRE.lostMs);
     return next;
   }
 
@@ -193,7 +182,7 @@ class Link {
       return JSON.stringify({ ok: true, ran });
     }
     if (job.op === "get") {
-      return new Uint8Array(await box.get(job.env, job.path, job.most));
+      return await box.get(job.env, job.path, job.most);
     }
     const res = await this.call(`runner/file?job=${job.id}`, "", CALL_MS);
     if (!res.ok) {
@@ -203,7 +192,8 @@ class Link {
     return JSON.stringify({ ok: true });
   }
 
-  // Said again when it may not have arrived: the server takes it once.
+  // Said again when it may not have arrived: the server takes it once, and 404
+  // is how it says that it did, or that it gave up on the job.
   private async answer(
     id: string,
     answer: string | Uint8Array<ArrayBuffer>
@@ -211,13 +201,17 @@ class Link {
     for (let n = 0; n < ANSWERS && !this.o.signal.aborted; n += 1) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- one try after the other
-        await this.call(`runner/answer?job=${id}`, answer, CALL_MS);
-        return;
+        const res = await this.call(`runner/answer?job=${id}`, answer, CALL_MS);
+        if (res.ok || res.status === 404) {
+          return;
+        }
       } catch {
-        // oxlint-disable-next-line no-await-in-loop -- as above
-        await this.rest(FIRST_WAIT_MS);
+        // It may not have arrived.
       }
+      // oxlint-disable-next-line no-await-in-loop -- as above
+      await this.rest(FIRST_WAIT_MS);
     }
+    this.say("The server didn't take an answer");
   }
 
   // ---------- the boxes ----------
@@ -254,7 +248,9 @@ class Link {
     return this.o.boxes
       .filter((box) => box.kind === kind && !this.using.has(box))
       .toSorted(
-        (a, b) => Number(this.states.get(b)) - Number(this.states.get(a))
+        (a, b) =>
+          Number(this.standings.get(b) === "closed") -
+          Number(this.standings.get(a) === "closed")
       );
   }
 
@@ -271,7 +267,7 @@ class Link {
     try {
       const opened = await openClosed(box, lifeMs, env);
       const closed = !("open" in opened);
-      this.states.set(box, closed);
+      this.standings.set(box, closed ? "closed" : "open");
       if (!closed) {
         this.using.delete(box);
         return "unsafe";
@@ -307,17 +303,36 @@ class Link {
     }
   }
 
-  // Says how each box is before the first environment, for whoever connects it.
+  // Every box before the first environment, then the ones that didn't pass:
+  // a busy machine, or a box that is slow to come back, is no reason to leave
+  // one out for good. Says how each one is when that changes.
   private async look(): Promise<void> {
+    const left = this.o.boxes.filter(
+      (box) => !this.using.has(box) && this.standings.get(box) !== "closed"
+    );
     await Promise.all(
-      this.o.boxes.map(async (box) => {
+      left.map(async (box) => {
         this.using.add(box);
-        const { ok, says } = await checked(box);
+        const { says, standing } = await checked(box);
         this.using.delete(box);
-        this.states.set(box, ok);
-        this.o.say(`${box.kind} ${box.name}: ${says}`);
+        this.standings.set(box, standing);
+        if (this.found.get(box) !== says) {
+          this.found.set(box, says);
+          this.o.say(`${box.kind} ${box.name}: ${says}`);
+        }
       })
     );
+  }
+
+  private async keepLooking(): Promise<void> {
+    while (!this.o.signal.aborted) {
+      // oxlint-disable-next-line no-await-in-loop -- one look after the other
+      await this.rest(this.o.times?.lookMs ?? LOOK_MS);
+      if (!this.o.signal.aborted) {
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await this.look();
+      }
+    }
   }
 
   // ---------- the rest ----------

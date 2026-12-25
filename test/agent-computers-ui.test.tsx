@@ -22,11 +22,11 @@ Object.assign(globalThis, {
 
 const main: RunnerView = {
   connected: true,
-  createdAt: 1,
   id: "main",
   name: "Main server",
   ready: 2,
   refused: 0,
+  silent: 0,
 };
 const KEY = "popos-runner-fixture-that-opens-nothing";
 
@@ -87,7 +87,13 @@ const settle = async (): Promise<void> => {
   });
 };
 const show = async (o: Partial<ComputersView>): Promise<void> => {
-  view = { agents: [], runners: [], server: "https://popos.example", ...o };
+  view = {
+    agents: [],
+    reaches: true,
+    runners: [],
+    server: "https://popos.example",
+    ...o,
+  };
   await act(async () => {
     root.render(<AgentComputersCard />);
     await Promise.resolve();
@@ -185,9 +191,16 @@ describe("the agents' computer", () => {
       `POPOS_SERVER_URL=https://popos.example\nPOPOS_RUNNER_KEY=${KEY}`
     );
     expect(text()).toContain(L("ui.computers.keyOnce"));
+    expect(text()).not.toContain(L("ui.computers.keyAddress"));
     await press(L("ui.computers.done"));
     expect(document.querySelector("textarea")).toBeNull();
     expect(text()).not.toContain(KEY);
+  });
+
+  it("says when the address only works inside the server", async () => {
+    await show({ reaches: false, server: "http://localhost:7337" });
+    await nameIt("Main server");
+    expect(text()).toContain(L("ui.computers.keyAddress"));
   });
 
   it("keeps the name when the server refuses it", async () => {
@@ -201,7 +214,8 @@ describe("the agents' computer", () => {
   it("says how each one stands, and tests only one that is there", async () => {
     const away = { ...main, connected: false, id: "away", name: "Away" };
     const open = { ...main, id: "open", name: "Open", ready: 0, refused: 2 };
-    await show({ runners: [main, away, open] });
+    const slow = { ...main, id: "slow", name: "Slow", ready: 1, silent: 1 };
+    await show({ runners: [main, away, open, slow] });
     expect(text('[data-runner="main"]')).toContain(L("ui.computers.on"));
     expect(text('[data-runner="main"]')).toContain(
       L("ui.computers.ready", { n: 2 })
@@ -215,11 +229,22 @@ describe("the agents' computer", () => {
     expect(text('[data-runner="open"]')).toContain(
       L("ui.computers.refusedHint", { n: 2 })
     );
+    expect(text('[data-runner="open"]')).toContain(L("ui.computers.refused"));
+    expect(text('[data-runner="slow"]')).toContain(L("ui.computers.on"));
+    expect(text('[data-runner="slow"]')).toContain(
+      L("ui.computers.silentHint", { n: 1 })
+    );
     expect(text()).toContain(L("ui.computers.notYet"));
     await press(L("ui.computers.test"));
     expect(sent).toStrictEqual([
       { method: "checkRunner", params: { id: "main" } },
     ]);
+  });
+
+  it("still shows who may use one when the last is gone", async () => {
+    await show({ agents: ["Bia"] });
+    expect(text()).toContain(L("ui.computers.empty"));
+    expect(text()).toContain(L("ui.computers.access"));
   });
 
   it("lets an agent use it, or stops it", async () => {

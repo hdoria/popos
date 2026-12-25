@@ -35,13 +35,15 @@ function standing(r: RunnerView): {
       tone: "tag tag--warn",
     };
   }
-  if (r.refused === 0) {
-    return { label: L("ui.computers.on"), tone: "tag tag--ok" };
-  }
+  const hints = [
+    ...(r.refused > 0 ? [L("ui.computers.refusedHint", { n: r.refused })] : []),
+    ...(r.silent > 0 ? [L("ui.computers.silentHint", { n: r.silent })] : []),
+  ];
+  const isolated = r.ready > 0 || r.refused === 0;
   return {
-    hint: L("ui.computers.refusedHint", { n: r.refused }),
-    label: r.ready === 0 ? L("ui.computers.refused") : L("ui.computers.on"),
-    tone: r.ready === 0 ? "tag tag--warn" : "tag tag--ok",
+    ...(hints.length > 0 ? { hint: hints.join(" ") } : {}),
+    label: isolated ? L("ui.computers.on") : L("ui.computers.refused"),
+    tone: r.ready > 0 ? "tag tag--ok" : "tag tag--warn",
   };
 }
 
@@ -120,9 +122,11 @@ function Row({ runner: r }: { runner: RunnerView }): ReactNode {
 function NewKey({
   lines,
   onClose,
+  reaches,
 }: {
   lines: string;
   onClose: () => void;
+  reaches: boolean;
 }): ReactNode {
   const [copied, copy] = useCopy(lines);
   return (
@@ -140,6 +144,9 @@ function NewKey({
         spellCheck={false}
         value={lines}
       />
+      {!reaches && (
+        <p className="small modal__lead">{L("ui.computers.keyAddress")}</p>
+      )}
       <p className="small modal__lead">{L("ui.computers.keyOnce")}</p>
       <footer className="modal__foot">
         <button className="btn btn--sm" onClick={copy} type="button">
@@ -163,10 +170,10 @@ function NewKey({
 
 function ConnectDialog({
   onClose,
-  server,
+  view: { reaches, server },
 }: {
   onClose: () => void;
-  server: string;
+  view: ComputersView;
 }): ReactNode {
   const hint = useId();
   const [name, setName] = useState("");
@@ -194,6 +201,7 @@ function ConnectDialog({
         <NewKey
           lines={`POPOS_SERVER_URL=${server}\nPOPOS_RUNNER_KEY=${key}`}
           onClose={onClose}
+          reaches={reaches}
         />
       </Modal>
     );
@@ -358,15 +366,18 @@ export function AgentComputersCard(): ReactNode {
               <Row key={r.id} runner={r} />
             ))}
           </div>
-          <Access allowed={view.agents} />
         </>
+      )}
+      {/* What an agent was given stays without any computer, for the next one. */}
+      {view !== null && view.runners.length + view.agents.length > 0 && (
+        <Access allowed={view.agents} />
       )}
       {view !== null && connecting && (
         <ConnectDialog
           onClose={() => {
             setConnecting(false);
           }}
-          server={view.server}
+          view={view}
         />
       )}
     </Card>

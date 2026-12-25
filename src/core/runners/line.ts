@@ -5,7 +5,7 @@
 // a computer (../postgres/computers.ts) or of HTTP (../../server/runner-door.ts).
 import { randomUUID } from "node:crypto";
 
-import { ranOf } from "../../runner/protocol.ts";
+import { boxRequest, ranOf } from "../../runner/protocol.ts";
 import type { BoxKind, Ran } from "../../runner/protocol.ts";
 import { JobError, WIRE } from "../../runner/wire.ts";
 import type {
@@ -23,7 +23,8 @@ export interface Done {
 }
 
 interface Asked {
-  data?: Uint8Array;
+  answering: boolean;
+  data: Uint8Array | undefined;
   job: Job;
   reject: (error: JobError) => void;
   resolve: (done: Done) => void;
@@ -56,6 +57,8 @@ export class RunnerLine {
   private lost: NodeJS.Timeout | undefined;
   // Something to say before the wait is over.
   private news = false;
+  // Under way at the door (runner-door.ts).
+  requests = 0;
   private queue: Job[] = [];
   private seen = 0;
   private turn = 0;
@@ -76,13 +79,16 @@ export class RunnerLine {
   // Boxes that could take one more environment, as far as is known here.
   free(kind: BoxKind): number {
     const open = [...this.held.values()].filter((h) => h.kind === kind);
-    const usable = this.boxes.filter((b) => b.kind === kind && b.closed);
+    const usable = this.boxes.filter(
+      (b) => b.kind === kind && b.standing === "closed"
+    );
     return usable.length - open.length;
   }
 
   // ---------- the link ----------
 
-  // Undefined: another link is using this key.
+  // Undefined: another link is using this key. A link let in, or one whose key
+  // was taken away meanwhile, hears at once what to hold: nothing.
   async next(
     link: string,
     boxes: BoxState[],
@@ -95,6 +101,7 @@ export class RunnerLine {
       }
       this.end();
       this.link = link;
+      this.news = true;
     }
     clearTimeout(this.lost);
     const told = JSON.stringify(this.boxes) !== JSON.stringify(boxes);
@@ -111,7 +118,7 @@ export class RunnerLine {
     }
     // Ended, or taken by another, while it waited.
     if (!this.is(link)) {
-      return undefined;
+      return this.connected ? undefined : { hold: [], jobs: [] };
     }
     const hold = [...this.held.keys()];
     if (turn !== this.turn) {
@@ -140,13 +147,33 @@ export class RunnerLine {
     }
   }
 
-  job(link: string, id: string): Job | undefined {
-    return this.is(link) ? this.asked.get(id)?.job : undefined;
+  // The job whose answer is coming in, for one request at a time: a file is held
+  // in memory while it does. busy: another one is at it.
+  answering(link: string, id: string): Job | "busy" | undefined {
+    const asked = this.is(link) ? this.asked.get(id) : undefined;
+    if (asked === undefined || asked.answering) {
+      return asked && "busy";
+    }
+    asked.answering = true;
+    return asked.job;
   }
 
-  // The bytes a job puts in a box.
+  // The answer did not arrive whole. It may come again.
+  cutShort(id: string): void {
+    const asked = this.asked.get(id);
+    if (asked !== undefined) {
+      asked.answering = false;
+    }
+  }
+
+  // The bytes a job puts in a box, once.
   data(link: string, id: string): Uint8Array | undefined {
-    return this.is(link) ? this.asked.get(id)?.data : undefined;
+    const asked = this.is(link) ? this.asked.get(id) : undefined;
+    const data = asked?.data;
+    if (asked !== undefined) {
+      asked.data = undefined;
+    }
+    return data;
   }
 
   answered(id: string, answer: { file: Uint8Array } | { ran?: unknown }): void {
@@ -197,6 +224,10 @@ export class RunnerLine {
     o: { data?: Uint8Array; ms: number }
   ): Promise<Done> {
     const { env } = request;
+    // The link would refuse it.
+    if (boxRequest(request) === undefined) {
+      throw new JobError("invalid");
+    }
     if (!this.connected) {
       throw new JobError("away");
     }
@@ -214,7 +245,14 @@ export class RunnerLine {
       const timer = setTimeout(() => {
         this.failed(job.id, "timeout");
       }, o.ms);
-      this.asked.set(job.id, { data: o.data, job, reject, resolve, timer });
+      this.asked.set(job.id, {
+        answering: false,
+        data: o.data,
+        job,
+        reject,
+        resolve,
+        timer,
+      });
       this.queue.push(job);
       this.tell();
     });

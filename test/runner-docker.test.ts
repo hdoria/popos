@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { Runners } from "../src/core/runners/runners.ts";
+import { BOX_LIMITS } from "../src/runner/protocol.ts";
 import { answerRunner } from "../src/server/runner-door.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
@@ -443,7 +444,7 @@ for (let n = 0; n < 60; n += 1) {
       const found = await checked(again("/boxes")[0]);
       return { found, still: (await sh("mine", "echo here")).stdout };`);
     expect(said).toStrictEqual({
-      found: { ok: true, says: "in use" },
+      found: { says: "in use", standing: "closed" },
       still: "here\n",
     });
   }, 60_000);
@@ -682,7 +683,7 @@ print(int(by["sold"].sum()))`;
   }, 240_000);
 
   it("do what a server asks through the link", async () => {
-    const key = "fixture-runner-key-that-opens-nothing";
+    const key = `popos-runner-${"a".repeat(43)}`;
     const runners = new Runners();
     const runnerOf = async (tried: string): Promise<string | undefined> =>
       await Promise.resolve(tried === key ? "runner" : undefined);
@@ -708,9 +709,9 @@ print(int(by["sold"].sum()))`;
       const line = runners.line("runner");
       await vi.waitFor(
         () => {
-          expect(line.boxes.map((box) => box.closed)).toStrictEqual([
-            true,
-            true,
+          expect(line.boxes.map((box) => box.standing)).toStrictEqual([
+            "closed",
+            "closed",
           ]);
         },
         { interval: 200, timeout: 60_000 }
@@ -736,7 +737,30 @@ print(int(by["sold"].sum()))`;
       expect(Buffer.from(file ?? []).subarray(0, 2)).toStrictEqual(
         Buffer.from("PK")
       );
+      // Both boxes at once, with the largest file each can take: the link has
+      // little memory.
+      await line.ask({ env: "two", lifeMs: 60_000, op: "open" }, "code", o);
+      const large = Buffer.alloc(BOX_LIMITS.file, "popos");
+      for (let n = 0; n < 3; n += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- one round after the other
+        const back = await Promise.all(
+          ["one", "two"].map(async (name) => {
+            const to = { env: name, op: "put", path: "large" } as const;
+            const sent = { ...to, size: large.length };
+            await line.ask(sent, "code", { ...o, data: large });
+            return await line.ask(
+              { env: name, most: large.length, op: "get", path: "large" },
+              "code",
+              o
+            );
+          })
+        );
+        expect(
+          back.map((done) => large.equals(done.file ?? new Uint8Array()))
+        ).toStrictEqual([true, true]);
+      }
       line.close("one");
+      line.close("two");
       const logs = must(docker(["logs", `${PROJECT}-link-1`]));
       expect(
         logs.split("\n").toSorted((a, b) => a.localeCompare(b))

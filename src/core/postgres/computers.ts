@@ -10,10 +10,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
 import type { Pool, PoolClient } from "pg";
 
-import { JobError } from "../../runner/wire.ts";
-import type { JobProblem } from "../../runner/wire.ts";
+import { JobError, serverUrl } from "../../runner/wire.ts";
+import type { BoxStanding, JobProblem } from "../../runner/wire.ts";
 import { seesAgent } from "../../shared/access";
-import type { AuditKind } from "../../shared/administration";
 import { COMPUTER_LIMITS } from "../../shared/computers";
 import type { ComputersView, RunnerView } from "../../shared/computers";
 import { L } from "../../shared/lang";
@@ -50,6 +49,7 @@ export interface ComputersOptions {
 
 const PROBLEMS: Partial<Record<JobProblem, () => string>> = {
   away: () => L("core.computers.away"),
+  timeout: () => L("core.computers.late"),
   taken: () => L("core.computers.taken"),
   unsafe: () => L("core.computers.unsafe"),
 };
@@ -103,18 +103,14 @@ async function runnerNamed(
   return row ?? refuse("not-found", L("core.computers.gone"));
 }
 
-const note = async (
-  c: PoolClient,
-  e: {
-    actor: string;
-    at: number;
-    detail: Record<string, string>;
-    kind: AuditKind;
-    target: string;
-  }
-): Promise<void> => {
-  await audit(c, e);
-};
+// An address the link takes (serve.ts), and that is not its own container's.
+function reachable(server: string): boolean {
+  const url = serverUrl(server);
+  return (
+    url !== undefined &&
+    !/^(?:localhost|127\.[\d.]+|\[::1\])$/u.test(url.hostname)
+  );
+}
 
 const newRunnerKey = (): string =>
   `popos-runner-${randomBytes(32).toString("base64url")}`;
@@ -157,14 +153,22 @@ export class PostgresComputers {
         const access = await db
           .select({ id: computerAccess.agentId })
           .from(computerAccess);
-        const runners = rows.map(({ createdAt, id, name }): RunnerView => {
+        const runners = rows.map(({ id, name }): RunnerView => {
           const { boxes, connected } = this.o.runners.line(id);
-          const ready = boxes.filter((box) => box.closed).length;
-          const refused = boxes.length - ready;
-          return { connected, createdAt, id, name, ready, refused };
+          const how = (standing: BoxStanding): number =>
+            boxes.filter((box) => box.standing === standing).length;
+          return {
+            connected,
+            id,
+            name,
+            ready: how("closed"),
+            refused: how("open"),
+            silent: how("silent"),
+          };
         });
         const { server } = this.o;
-        return { agents: access.map((a) => a.id), runners, server };
+        const reaches = reachable(server);
+        return { agents: access.map((a) => a.id), reaches, runners, server };
       },
       SNAPSHOT
     );
@@ -201,7 +205,7 @@ export class PostgresComputers {
       await db
         .insert(runnersTable)
         .values({ createdAt: now, id, keyHash, name });
-      await note(c, {
+      await audit(c, {
         actor: actorId,
         at: now,
         detail: { name },
@@ -218,7 +222,7 @@ export class PostgresComputers {
     await this.change(actorId, async (c, db, now) => {
       const runner = await runnerNamed(db, id);
       await db.delete(runnersTable).where(eq(runnersTable.id, runner.id));
-      await note(c, {
+      await audit(c, {
         actor: actorId,
         at: now,
         detail: { name: runner.name },
@@ -260,7 +264,7 @@ export class PostgresComputers {
       if (changed.length === 0) {
         return;
       }
-      await note(c, {
+      await audit(c, {
         actor: actorId,
         at: now,
         detail: { agent: agent.name, level: allowed ? "on" : "off" },
@@ -308,7 +312,7 @@ export class PostgresComputers {
   // On whichever runner has room. Whoever opens it closes it.
   async open(who: { agentId: string; personId: string }): Promise<Computer> {
     const { runners } = this.o;
-    let last = new JobError(runners.connected ? "taken" : "away");
+    let last = new JobError(runners.without(CODE));
     for (const runner of runners.withRoom(CODE)) {
       const computer = this.on(runner, async (c) => await mayCompute(c, who));
       try {
@@ -341,7 +345,7 @@ export class PostgresComputers {
     await transaction(this.pool, async (c) => {
       const { name } = await runnerNamed(drizzleOn(c), runner);
       const agent = await activeAgent(c, agentId);
-      await note(c, {
+      await audit(c, {
         actor: personId,
         at: Date.now(),
         detail: { agent: agent?.name ?? "", name },

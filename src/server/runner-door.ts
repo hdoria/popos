@@ -7,7 +7,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RunnerLine } from "../core/runners/line.ts";
 import type { Runners } from "../core/runners/runners.ts";
 import { BOX_LIMITS, isRecord } from "../runner/protocol.ts";
-import { boxStates, isJobProblem, isWireId, WIRE } from "../runner/wire.ts";
+import {
+  boxStates,
+  isJobProblem,
+  isWireId,
+  RUNNER_KEY,
+  WIRE,
+} from "../runner/wire.ts";
 
 const PATHS = new Set(["/runner/answer", "/runner/file", "/runner/next"]);
 const HEADERS = {
@@ -23,6 +29,8 @@ export interface RunnerDoor {
   // The runner this key was made for, if it still is one.
   runnerOf: (key: string) => Promise<string | undefined>;
   runners: Runners;
+  // How long a body may take, either way. Less, for a test.
+  bodyMs?: number;
 }
 
 export const isRunnerPath = (path: string): boolean => PATHS.has(path);
@@ -31,53 +39,58 @@ const end = (res: ServerResponse, status: number): void => {
   res.writeHead(status, HEADERS).end();
 };
 
-// Undefined: more than it may send, or not all of it.
+// cut: not all of it came, or not in time. long: more than it may send.
 async function sent(
   req: IncomingMessage,
-  most: number
-): Promise<Buffer | undefined> {
+  most: number,
+  ms: number
+): Promise<Buffer | "cut" | "long"> {
   const late = setTimeout(() => {
     req.destroy();
-  }, BODY_MS);
+  }, ms);
   const parts: Buffer[] = [];
   let size = 0;
   try {
     for await (const part of req) {
       if (!Buffer.isBuffer(part)) {
-        return undefined;
+        return "cut";
       }
       size += part.length;
       if (size > most) {
-        return undefined;
+        return "long";
       }
       parts.push(part);
     }
   } catch {
-    return undefined;
+    return "cut";
   } finally {
     clearTimeout(late);
   }
   return Buffer.concat(parts);
 }
 
-async function said(req: IncomingMessage, most: number): Promise<unknown> {
-  const body = await sent(req, most);
+const read = (body: Buffer): unknown => {
   try {
-    const value: unknown =
-      body === undefined ? undefined : JSON.parse(body.toString("utf-8"));
+    const value: unknown = JSON.parse(body.toString("utf-8"));
     return value;
   } catch {
     return undefined;
   }
+};
+
+// A request of a link whose key was found.
+interface Asking {
+  line: RunnerLine;
+  link: string;
+  // How long a body may take.
+  ms: number;
+  req: IncomingMessage;
+  res: ServerResponse;
 }
 
-async function ask(
-  line: RunnerLine,
-  link: string,
-  req: IncomingMessage,
-  res: ServerResponse
-): Promise<void> {
-  const boxes = boxStates(await said(req, STATE));
+async function ask({ line, link, ms, req, res }: Asking): Promise<void> {
+  const body = await sent(req, STATE, ms);
+  const boxes = typeof body === "string" ? undefined : boxStates(read(body));
   if (boxes === undefined) {
     end(res, 400);
     return;
@@ -88,7 +101,7 @@ async function ask(
   });
   const found = await line.next(link, boxes, gone.signal);
   if (found === undefined) {
-    // Another link has this key, or it was taken away.
+    // Another link has this key.
     end(res, 409);
     return;
   }
@@ -107,26 +120,27 @@ async function ask(
 }
 
 async function took(
-  line: RunnerLine,
-  link: string,
-  id: string,
-  req: IncomingMessage,
-  res: ServerResponse
+  { line, link, ms, req, res }: Asking,
+  id: string
 ): Promise<void> {
-  const job = line.job(link, id);
-  if (job === undefined) {
-    end(res, 404);
+  const job = line.answering(link, id);
+  if (job === undefined || job === "busy") {
+    end(res, job === "busy" ? 409 : 404);
     return;
   }
-  if (job.op === "get" && req.headers["content-type"] === BYTES) {
-    const file = await sent(req, job.most);
-    if (file === undefined) {
-      line.failed(id, "broken");
-    } else {
-      line.answered(id, { file });
-    }
+  const file = job.op === "get" && req.headers["content-type"] === BYTES;
+  const body = await sent(req, file ? job.most : BOX_LIMITS.line, ms);
+  if (body === "cut") {
+    line.cutShort(id);
+    res.destroy();
+    return;
+  }
+  if (body === "long") {
+    line.failed(id, "broken");
+  } else if (file) {
+    line.answered(id, { file: body });
   } else {
-    const value = await said(req, BOX_LIMITS.line);
+    const value = read(body);
     if (isRecord(value) && value.ok === true) {
       line.answered(id, { ran: value.ran });
     } else {
@@ -144,10 +158,8 @@ export async function answerRunner(
   res: ServerResponse,
   url: URL
 ): Promise<void> {
-  const key = /^Bearer (?<key>\S{20,200})$/u.exec(
-    req.headers.authorization ?? ""
-  )?.groups?.key;
-  const runner = key === undefined ? undefined : await door.runnerOf(key);
+  const key = req.headers.authorization?.replace(/^Bearer /u, "") ?? "";
+  const runner = RUNNER_KEY.test(key) ? await door.runnerOf(key) : undefined;
   if (runner === undefined) {
     end(res, 401);
     return;
@@ -158,13 +170,23 @@ export async function answerRunner(
     return;
   }
   const line = door.runners.line(runner);
+  if (line.requests >= WIRE.requests) {
+    end(res, 429);
+    return;
+  }
+  line.requests += 1;
+  res.once("close", () => {
+    line.requests -= 1;
+  });
+  const ms = door.bodyMs ?? BODY_MS;
+  const asking: Asking = { line, link, ms, req, res };
   if (url.pathname === "/runner/next") {
-    await ask(line, link, req, res);
+    await ask(asking);
     return;
   }
   const id = url.searchParams.get("job") ?? "";
   if (url.pathname === "/runner/answer") {
-    await took(line, link, id, req, res);
+    await took(asking, id);
     return;
   }
   const data = line.data(link, id);
@@ -172,5 +194,12 @@ export async function answerRunner(
     end(res, 404);
     return;
   }
+  // Whoever stops reading lets go of the file too.
+  const late = setTimeout(() => {
+    res.destroy();
+  }, ms);
+  res.once("close", () => {
+    clearTimeout(late);
+  });
   res.writeHead(200, { ...HEADERS, "content-type": BYTES }).end(data);
 }

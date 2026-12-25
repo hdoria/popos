@@ -16,17 +16,43 @@ export const WIRE = {
   // every environment between them ends.
   lostMs: 60_000,
   name: 64,
+  // As many as a link with every box busy has under way, and room to spare.
+  requests: 200,
   // Which link is asking. A key opens one at a time.
   who: "x-popos-link",
   // How long the server holds a question with nothing to answer.
   waitMs: 25_000,
 } as const;
 
-// closed: it passed its last check, so it may be used.
+// What a server gives a runner, once. Nothing else is even looked up.
+export const RUNNER_KEY = /^popos-runner-[\w-]{43}$/u;
+
+// Undefined: not an address a key may be sent to. Without https anyone on the
+// way could read it, so only this machine and names that never leave a private
+// network go without.
+export function serverUrl(text: string): URL | undefined {
+  if (!URL.canParse(text)) {
+    return undefined;
+  }
+  const url = new URL(text);
+  const near = /^(?:[^.:[\]]+|.+\.internal|127\.[\d.]+|\[::1\])$/u;
+  const plain = url.protocol === "http:" && near.test(url.hostname);
+  if (url.username !== "" || (url.protocol !== "https:" && !plain)) {
+    return undefined;
+  }
+  // It may be in a folder of an address.
+  return new URL(`${url.origin}${url.pathname.replace(/\/*$/u, "/")}`);
+}
+
+// How a box did in its last check. closed: it may be used. open: it reaches
+// something it shouldn't. silent: it didn't answer, or not in time.
+export const BOX_STANDINGS = ["closed", "open", "silent"] as const;
+export type BoxStanding = (typeof BOX_STANDINGS)[number];
+
 export interface BoxState {
-  closed: boolean;
   kind: BoxKind;
   name: string;
+  standing: BoxStanding;
 }
 
 export type JobRequest = Exclude<BoxRequest, { op: "close" }>;
@@ -71,14 +97,16 @@ const listOf = <T>(
   return found.every((item) => item !== undefined) ? found : undefined;
 };
 
-const stateOf = (v: unknown): BoxState | undefined =>
-  isRecord(v) &&
-  typeof v.closed === "boolean" &&
-  isBoxKind(v.kind) &&
-  typeof v.name === "string" &&
-  v.name.length <= WIRE.name
-    ? { closed: v.closed, kind: v.kind, name: v.name }
+const stateOf = (v: unknown): BoxState | undefined => {
+  if (!isRecord(v) || typeof v.name !== "string") {
+    return undefined;
+  }
+  const { kind, name } = v;
+  const standing = BOX_STANDINGS.find((s) => s === v.standing);
+  return isBoxKind(kind) && name.length <= WIRE.name && standing !== undefined
+    ? { kind, name, standing }
     : undefined;
+};
 
 // Undefined: not what a link says of its boxes.
 export function boxStates(v: unknown): BoxState[] | undefined {
@@ -99,12 +127,14 @@ const jobOf = (v: unknown): Job | undefined => {
     : undefined;
 };
 
-// Undefined: not an answer of a server this link knows how to talk to.
+// Undefined: not an answer of a server this link knows how to talk to. A job it
+// doesn't know is left out, and the server gives up on that one alone.
 export function nextOf(v: unknown): Next | undefined {
   if (!isRecord(v)) {
     return undefined;
   }
   const hold = listOf(v.hold, (env) => (isWireId(env) ? env : undefined));
-  const jobs = listOf(v.jobs, jobOf);
-  return hold !== undefined && jobs !== undefined ? { hold, jobs } : undefined;
+  return hold !== undefined && Array.isArray(v.jobs)
+    ? { hold, jobs: v.jobs.flatMap((job) => jobOf(job) ?? []) }
+    : undefined;
 }

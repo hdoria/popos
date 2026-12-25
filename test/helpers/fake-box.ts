@@ -57,6 +57,8 @@ export class FakeBox implements AnyBox {
   readonly opened: string[] = [];
   // Set, the probe finds this too.
   leak: Record<string, unknown> = {};
+  // Set, the probe gives no answer in time.
+  slow = false;
   // What every command writes. Its own words, unless a test says otherwise.
   writes: string | undefined;
   env: string | undefined;
@@ -80,6 +82,9 @@ export class FakeBox implements AnyBox {
   async run(env: string, { command }: { command: string }): Promise<Ran> {
     this.mine(env);
     if (command.includes("probe")) {
+      if (this.slow) {
+        throw new BoxError("timeout");
+      }
       return said(JSON.stringify({ ...CLOSED, ...this.leak }));
     }
     if (command === "wait") {
@@ -98,7 +103,7 @@ export class FakeBox implements AnyBox {
     await setTimeout(0);
   }
 
-  async get(env: string, from: string): Promise<Buffer> {
+  async get(env: string, from: string): Promise<Buffer<ArrayBuffer>> {
     this.mine(env);
     await setTimeout(0);
     const file = this.files.get(from);

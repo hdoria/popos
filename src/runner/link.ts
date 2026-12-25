@@ -4,7 +4,8 @@
 //   node link.ts serve    connects the boxes to the server at POPOS_SERVER_URL, with POPOS_RUNNER_KEY
 import { boxesAt } from "./boxes.ts";
 import { checked } from "./closed.ts";
-import { serve, serverUrl } from "./serve.ts";
+import { serve } from "./serve.ts";
+import { serverUrl } from "./wire.ts";
 
 const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
@@ -19,7 +20,9 @@ async function check(): Promise<boolean> {
   if (boxes.length === 0) {
     say("There are no boxes");
   }
-  return boxes.length > 0 && found.every(({ ok }) => ok);
+  return (
+    boxes.length > 0 && found.every(({ standing }) => standing === "closed")
+  );
 }
 
 async function work(): Promise<boolean> {

@@ -5,18 +5,21 @@ export const COMPUTER_LIMITS = { name: 40, runners: 5 } as const;
 
 export interface RunnerView {
   connected: boolean;
-  createdAt: number;
   id: string;
   name: string;
-  // Its isolated environments that passed their last check, and the ones that
-  // didn't, which nothing uses. None while it is not connected.
+  // Its environments, by how the last check went: isolated, reaching something
+  // they shouldn't, and without an answer. Only the first are used. None while
+  // it is not connected.
   ready: number;
   refused: number;
+  silent: number;
 }
 
 export interface ComputersView {
   // The ids of the agents that may use a computer.
   agents: string[];
+  // Whether a runner in a container could use that address.
+  reaches: boolean;
   runners: RunnerView[];
   // Where a runner finds this server.
   server: string;

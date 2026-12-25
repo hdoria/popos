@@ -46,7 +46,7 @@ code 1: closed
 code 2: it reaches: a way to the network, network interfaces
 ```
 
-A box that isn't closed is never used. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it. Don't give a box a device, or let it share processes or shared memory (`devices`, `pid`, `ipc`) with another container either: the check can't see all of those.
+A box that isn't closed is never used. While the link is connected to a server, it checks such a box again every minute, and one that didn't answer too. Don't mount a volume in a box: files in it would pass from one environment to the next, and the check refuses it. Don't give a box a device, or let it share processes or shared memory (`devices`, `pid`, `ipc`) with another container either: the check can't see all of those.
 
 ## Connect it to a server
 
@@ -59,6 +59,8 @@ It needs a server [on PostgreSQL](server.md). The owner and administrators do th
    POPOS_SERVER_URL=https://popos.example.com
    POPOS_RUNNER_KEY=popos-runner-...
    ```
+
+   If the page warns that the address only works inside the server, use the address people open.
 
 3. Start it:
 
@@ -81,6 +83,7 @@ To see what the link says, run `docker compose --file deploy/runner.yaml logs li
 | --- | --- |
 | Not connected | See the link's log. A wrong key, a wrong address and a second link with the same key each have a line of their own |
 | Not isolated | Run the check above on that machine. It says what each box reaches |
+| An environment didn't answer the check | Wait a minute, since the link checks it again. If it stays so, see whether the box is running with `docker compose --file deploy/runner.yaml ps` |
 
 ## Who may use it
 

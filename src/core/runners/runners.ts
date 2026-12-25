@@ -1,22 +1,25 @@
 // Every runner of an installation, by the id its key was made with.
 import type { BoxKind } from "../../runner/protocol.ts";
+import type { JobProblem } from "../../runner/wire.ts";
 import { RunnerLine } from "./line.ts";
 
+const NEWS_MS = 300;
+
 export class Runners {
-  // Told when one comes, goes, or says something new of its boxes.
+  // Told when one comes, goes, or says something new of its boxes, once for all
+  // that happens in a moment: a link says what it likes, as often as it likes.
   changed?: () => void;
   private readonly lines = new Map<string, RunnerLine>();
-
-  get connected(): boolean {
-    return [...this.lines.values()].some((line) => line.connected);
-  }
+  private soon: NodeJS.Timeout | undefined;
 
   line(id: string): RunnerLine {
     const there = this.lines.get(id);
     if (there !== undefined) {
       return there;
     }
-    const line = new RunnerLine(() => this.changed?.());
+    const line = new RunnerLine(() => {
+      this.tell();
+    });
     this.lines.set(id, line);
     return line;
   }
@@ -29,6 +32,20 @@ export class Runners {
       .map(([id]) => id);
   }
 
+  // Why none of them has room.
+  without(kind: BoxKind): JobProblem {
+    const standings = new Set(
+      [...this.lines.values()]
+        .flatMap(({ boxes }) => boxes)
+        .filter((box) => box.kind === kind)
+        .map((box) => box.standing)
+    );
+    if (standings.has("closed")) {
+      return "taken";
+    }
+    return standings.has("open") ? "unsafe" : "away";
+  }
+
   // Its key opens nothing any more: whatever was open there ends.
   drop(id: string): void {
     this.lines.get(id)?.end();
@@ -39,5 +56,14 @@ export class Runners {
     for (const id of this.lines.keys()) {
       this.drop(id);
     }
+    clearTimeout(this.soon);
+    this.soon = undefined;
+  }
+
+  private tell(): void {
+    this.soon ??= setTimeout(() => {
+      this.soon = undefined;
+      this.changed?.();
+    }, NEWS_MS);
   }
 }
