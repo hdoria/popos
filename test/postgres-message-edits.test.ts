@@ -1525,8 +1525,13 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
           name: `style-${(serial += 1)}`,
         });
         const { agent } = await desk();
-        const losing = async (lose: (channel: string) => Promise<unknown>) => {
+        const losing = async (
+          lose: (channel: string, between: number) => Promise<unknown>
+        ) => {
           const id = await room();
+          await send(boss, id, "The code is 7741");
+          const said = Date.now();
+          await waitFor("a later moment", () => Date.now() > said);
           const plan = await send(other, id, "Read the plan", {
             files: [{ data: base64("a plan"), name: "plan.txt" }],
           });
@@ -1537,9 +1542,10 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             `@${agent.handle} write the notice`
           );
           const round = await called(before + 1);
+          expect(round.sent).toContain("The code is 7741");
           expect(round.sent).toContain("can't open: 1 text file");
           await remove(other, plan);
-          await lose(id);
+          await lose(id, said + 1);
           round.answer(tool("list_skills", { query: "" }));
           await waitFor("the next round, or the end", async () => {
             const reply = await replyTo(request);
@@ -1558,12 +1564,14 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
             people: [owner.id],
           });
         });
-        // Still there, but what it read is now from before the history a member reads, which starts at the first invite.
+        // Still there, but the history a member reads, which starts at the first invite, now begins after the code: only
+        // the deleted message and the request are within reach, so the deletion alone doesn't account for what changed.
         try {
-          await losing(async () => {
+          await losing(async (_id, between) => {
             await new PostgresAdministration(s.pool).createInvite(owner.id, {
               role: "member",
             });
+            await sql.query("UPDATE invites SET created_at = $1", [between]);
           });
         } finally {
           await sql.query("DELETE FROM invites");
