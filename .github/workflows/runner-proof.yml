@@ -14,6 +14,7 @@ on:
       - "src/runner/**"
       - "src/server/runner-door.ts"
       - "test/fixtures/runner-host.yaml"
+      - "test/fixtures/runner-more.yaml"
       - "test/fixtures/runner-open.yaml"
       - "test/runner-docker.test.ts"
       - "package-lock.json"
