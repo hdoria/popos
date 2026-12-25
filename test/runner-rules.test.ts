@@ -104,6 +104,17 @@ describe("a box's doors", () => {
     );
   });
 
+  it.each(["unconfined", "docker-default (complain)"])(
+    "are open with a profile that is off, whatever the machine says: %s",
+    (profile) => {
+      for (const apparmor of ["Y", "N", ""]) {
+        expect(openDoors({ ...CLOSED, apparmor, profile })).toStrictEqual([
+          "files AppArmor would keep from it",
+        ]);
+      }
+    }
+  );
+
   it.each([
     { ...mount("/work"), type: "ext4" },
     { ...mount("/work"), bounded: false },

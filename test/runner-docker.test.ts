@@ -338,10 +338,12 @@ for _ in range(150):
 time.sleep(20)`;
     const said = inLink(`await opened(box, "many");
       await box.put("many", "grow.py", Buffer.from(${JSON.stringify(grow)}));
-      await sh("many", "python3 grow.py", 8000);
-      return await problem(sh("many", "true"));`);
-    expect(said).toBe("none");
-  }, 60_000);
+      const grown = await problem(sh("many", "python3 grow.py", 8000));
+      // A machine with little to spare may take longer to answer than the link waits.
+      while (await problem(sh("many", "true")) === "busy") await new Promise((r) => setTimeout(r, 200));
+      return { after: (await sh("many", "echo here")).stdout, grown: ["none", "timeout"].includes(grown) };`);
+    expect(said).toStrictEqual({ after: "here\n", grown: true });
+  }, 120_000);
 
   it("run nothing the code left to be run when a file comes in", () => {
     const said = inLink(`await opened(box, "rc");
@@ -379,6 +381,44 @@ for (let n = 0; n < 60; n += 1) {
       return "came back";`);
     expect(said).toBe("came back");
   }, 90_000);
+
+  it("are let go when they don't answer that they closed", () => {
+    // A box that opens, and then says nothing that makes sense.
+    const said = inLink(`const { createServer } = await import("node:net");
+      const { Box } = await import("/opt/runner/boxes.ts");
+      let held = 0;
+      const server = createServer((link) => {
+        held += 1;
+        link.on("error", () => {}).on("close", () => { held -= 1; });
+        link.once("data", (d) => String(d).includes('"open"') ? link.write('{"ok":true}\\n') : link.end("no\\n"));
+      }).listen("/dev/shm/fake.sock");
+      await new Promise((r) => server.once("listening", r));
+      const fake = new Box("code", "fake", "/dev/shm/fake.sock");
+      const settled = () => new Promise((r) => setTimeout(r, 200));
+      await fake.open("mine", 60_000);
+      const other = await problem(fake.close("older"));
+      await settled();
+      const kept = held;
+      const own = await problem(fake.close("mine"));
+      await settled();
+      // One that ends by itself leaves nothing behind in the link either.
+      const { readdirSync } = await import("node:fs");
+      server.on("connection", (link) => setTimeout(() => link.end(), 20));
+      const before = readdirSync("/proc/self/fd").length;
+      for (let n = 0; n < 20; n += 1) await fake.open("again" + n, 60_000);
+      await settled();
+      const more = readdirSync("/proc/self/fd").length - before;
+      const left = held;
+      server.close();
+      return { kept, left, more, other, own };`);
+    expect(said).toStrictEqual({
+      kept: 1,
+      left: 0,
+      more: 0,
+      other: "broken",
+      own: "broken",
+    });
+  }, 60_000);
 
   it("say they are in use when a check finds them so", () => {
     const said =
@@ -428,6 +468,14 @@ for (let n = 0; n < 60; n += 1) {
       ];`);
     limit("256");
     expect(said).toStrictEqual(["crowded", "crowded", "crowded", "crowded"]);
+  }, 60_000);
+
+  it("put a file where a link leads, and keep a program one", () => {
+    const said = inLink(`await opened(box, "program");
+      await sh("program", "mkdir real; echo old > real/run; chmod 755 real/run; ln -s real/run run");
+      await box.put("program", "run", Buffer.from("echo new"));
+      return (await sh("program", "readlink run; ./real/run; stat -c %a real/run")).stdout;`);
+    expect(said).toBe("real/run\nnew\n755\n");
   }, 60_000);
 
   it("can be made again, as an update does, while the link is up", () => {

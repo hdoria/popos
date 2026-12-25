@@ -49,11 +49,12 @@ const HELD =
 // 3: there is nowhere to put it.
 const NOWHERE = 3;
 // In its place only once it is whole, so a file that did not fit, or did not
-// all come, leaves what was there before.
+// all come, leaves what was there before. What a link names is what changes, and
+// a program stays one.
 const PUT = `
-d=$(dirname -- "$1")
-mkdir -p -- "$d" && { [ ! -e "$1" ] || [ -f "$1" ]; } && t=$(mktemp -- "$d/.put.XXXXXX") || exit ${NOWHERE}
-cat >"$t" && [ "$(stat -c %s -- "$t")" = "$2" ] && chmod 644 -- "$t" && mv -fT -- "$t" "$1" && exit 0
+f=$(realpath -m -- "$1") && d=$(dirname -- "$f")
+mkdir -p -- "$d" && { [ ! -e "$f" ] || [ -f "$f" ]; } && t=$(mktemp -- "$d/.put.XXXXXX") || exit ${NOWHERE}
+cat >"$t" && [ "$(stat -c %s -- "$t")" = "$2" ] && chmod 644 -- "$t" && { [ ! -e "$f" ] || chmod --reference="$f" -- "$t"; } && mv -fT -- "$t" "$f" && exit 0
 rm -f -- "$t"
 exit 4`;
 // What it is and its size, from the file it already opened, then its bytes.

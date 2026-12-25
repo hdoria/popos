@@ -67,7 +67,7 @@ export class Box {
   readonly name: string;
   private readonly socket: string;
   // The connection an environment lasts as long as.
-  private lease: Socket | undefined;
+  private lease: { env: string; link: Socket } | undefined;
 
   constructor(kind: BoxKind, name: string, socket: string) {
     this.kind = kind;
@@ -78,7 +78,9 @@ export class Box {
   // Whether the box is closed is not known here: openClosed (closed.ts) is how
   // an environment is opened for an agent.
   async open(env: string, lifeMs: number): Promise<void> {
-    await this.call({ env, lifeMs, op: "open" }, SHORT_MS, { keep: true });
+    await this.call({ env, lifeMs, op: "open" }, SHORT_MS, {
+      keep: env,
+    });
   }
 
   // Ends with everything the command started, also when `signal` stops it.
@@ -144,8 +146,14 @@ export class Box {
 
   // The box exits, and comes back empty.
   async close(env: string): Promise<void> {
-    await this.call({ env, op: "close" }, SHORT_MS);
-    this.lease?.destroy();
+    try {
+      await this.call({ env, op: "close" }, SHORT_MS);
+    } finally {
+      // Ends it even when the box didn't answer, but never another one's.
+      if (this.lease?.env === env) {
+        this.lease.link.destroy();
+      }
+    }
   }
 
   private async call(
@@ -153,7 +161,7 @@ export class Box {
     ms: number,
     o: {
       data?: Uint8Array;
-      keep?: boolean;
+      keep?: string;
       rest?: (said: Record<string, unknown>, link: Socket) => Promise<void>;
       signal?: AbortSignal;
     } = {}
@@ -187,8 +195,11 @@ export class Box {
         throw new BoxError(isBoxRefusal(said.error) ? said.error : "broken");
       }
       await o.rest?.(said, link);
-      if (o.keep === true) {
-        this.lease = link.resume();
+      if (o.keep !== undefined) {
+        this.lease = { env: o.keep, link: link.resume() };
+        // The box ended first. Its half of the connection is not enough to
+        // close this one.
+        link.once("end", stop);
       }
       return said;
     } catch (error) {
@@ -202,7 +213,7 @@ export class Box {
       throw new BoxError(there ? "broken" : "away");
     } finally {
       over.removeEventListener("abort", stop);
-      if (this.lease !== link) {
+      if (this.lease?.link !== link) {
         link.destroy();
       }
     }

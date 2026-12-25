@@ -71,12 +71,13 @@ const DOORS: Record<string, (found: Record<string, unknown>) => boolean> = {
   "a folder that isn't the box's own": (f) =>
     Array.isArray(f.mounts) && f.mounts.length > 0 && f.mounts.every(known),
   "every system call": (f) => f.filtered === true,
+  // Only one that names no profile is excused by a machine without it.
   "files AppArmor would keep from it": (f) =>
     typeof f.apparmor === "string" &&
     typeof f.profile === "string" &&
-    (withoutAppArmor(f) ||
-      (f.profile !== "" && !/^unconfined|\(complain\)$/u.test(f.profile))) &&
-    !f.profile.includes(":spc_t:"),
+    (f.profile === ""
+      ? withoutAppArmor(f)
+      : !/^unconfined|\(complain\)$|:spc_t:/u.test(f.profile)),
   "more privileges": (f) => f.privileges === false,
   "network interfaces": (f) =>
     Array.isArray(f.interfaces) && f.interfaces.every((name) => name === "lo"),
