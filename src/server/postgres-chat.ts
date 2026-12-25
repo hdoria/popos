@@ -43,6 +43,7 @@ import { agentChat } from '../core/postgres/agent-chat'
 import type { AgentReplies } from '../core/postgres/agent-replies'
 import type { PostgresChat, PostgresChatOptions } from '../core/postgres/chat'
 import type { AiSource } from '../core/postgres/ai-services'
+import type { PostgresComputers } from '../core/postgres/computers'
 import type { PostgresConnectors } from '../core/postgres/connectors'
 import type { ToolApprovals } from '../core/postgres/tool-approvals'
 import { firstSetup } from '../core/postgres/first-setup'
@@ -182,7 +183,7 @@ export class PostgresChatPages {
     revocations: RevocationLog,
     // arrived: hears of each message once written (push.ts). agents: the AI service its agents answer through (unset:
     // they don't), and limits for tests.
-    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors } }
+    private readonly o: { installation: { name: string }; arrived?: PostgresChatOptions['arrived']; log?: (line: string) => void; agents?: { service?: AiSource; limits?: Partial<AgentLimits>; connectors?: PostgresConnectors; computers?: PostgresComputers } }
   ) {
     let sessions: ChatSessions | undefined
     let agentPages: PostgresAgentPages | undefined
@@ -198,6 +199,7 @@ export class PostgresChatPages {
       ...(o.agents?.service ? { service: o.agents.service } : {}),
       ...(o.agents?.limits ? { limits: o.agents.limits } : {}),
       ...(o.agents?.connectors ? { connectors: o.agents.connectors } : {}),
+      ...(o.agents?.computers ? { computers: o.agents.computers } : {}),
       receiptFailed: (e) => this.log('reply-receipt', e),
       fileFailed: (e) => {
         this.log('made-file', e)

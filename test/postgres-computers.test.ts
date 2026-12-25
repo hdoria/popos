@@ -359,6 +359,18 @@ describe.skipIf(process.env.POSTGRES_PROOF !== "1")(
       ).resolves.toBe("not-allowed");
     }, 60_000);
 
+    it("opens none for whoever gave up before it opened", async () => {
+      const { boxes } = await connected("Main");
+      const agentId = await agent(true);
+      const before = boxes[0]?.opened.length;
+      const who = { agentId, personId: owner };
+      const signal = AbortSignal.abort();
+      await expect(outcome(computers.open(who, { signal }))).resolves.toBe(
+        "not-allowed"
+      );
+      expect(boxes[0]?.opened).toHaveLength(before ?? -1);
+    }, 60_000);
+
     it("refuses the next step once the agent may no longer use it", async () => {
       const { boxes } = await connected("Main");
       const agentId = await agent(true);

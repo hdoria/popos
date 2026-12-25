@@ -186,8 +186,15 @@ describe("an agent at work, where its answer will be", () => {
       "Desk is reading earlier threads.",
     ],
     ["en", "file", "Writing the file", "Desk is writing the file."],
+    ["en", "computer", "Running code", "Desk is running code on its computer."],
     ["pt", "documents", "Lendo documentos", "Desk está lendo documentos."],
     ["pt", "file", "Escrevendo o arquivo", "Desk está escrevendo o arquivo."],
+    [
+      "pt",
+      "computer",
+      "Executando código",
+      "Desk está executando código no computador.",
+    ],
     ["tr", "documents", "Belgeleri okuyor", "Desk belgeleri okuyor."],
   ] as const)(
     "says in %s that it reads %s, with its name for a screen reader",

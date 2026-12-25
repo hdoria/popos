@@ -105,6 +105,8 @@ export interface SentMessage {
   ownerId: string
   // The person asked to send this message's pictures and PDFs to the agents it calls.
   shareFiles?: boolean
+  // And every other file of it, to a computer all of them have (docs/agent-computers.md).
+  shareAnyFile?: boolean
   sharePersonalDocs?: boolean
 }
 
@@ -157,7 +159,7 @@ interface Place {
 
 // What a message's transaction decided to write, and by whom: a person, whose message `agents` see, or an agent,
 // through its gate. A person's send with an id of the page's own leaves its receipt with it.
-type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string })
+type Writing = { conversation: Conversation; text: string; threadId?: string } & ({ by: 'person'; person: Person; attachments: NewAttachment[]; shareFiles: boolean; shareAnyFile?: boolean; sharePersonalDocs?: boolean; question?: QuestionAnswer; task?: { newDm: boolean; agentId: string }; receipt?: { clientId: string; contentHash: string } } | { by: 'routine'; shared: boolean; agentId: string; person: Person; id: string; run: NonNullable<Message['routine']> } | { by: 'agent'; agentId: string; attachments: NewAttachment[]; gate: AgentGate; picked?: Message['picked']; pickedWhy?: string })
 
 // A send whose id found the receipt of one already written: what it wrote, and nothing is written now.
 interface SentBefore {
@@ -363,7 +365,7 @@ export class PostgresChat {
       const target = p.threadId ? threadOf(person, conversation, p.threadId, await storedMessage(c, p.threadId), limit) : undefined
       const question = this.options.agents ? await questionFor(c, conversation, person.id, typed, now, p.clientId, target) : undefined
       const threadId = target ?? question?.threadId
-      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, sharePersonalDocs: !!p.sharePersonalDocs, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
+      return { by: 'person', person, conversation, text: typed, attachments, shareFiles: !!p.shareFiles, shareAnyFile: p.shareAnyFile === true, sharePersonalDocs: !!p.sharePersonalDocs, ...(question ? { question } : {}), ...(threadId ? { threadId } : {}), ...(receipt ? { receipt } : {}) }
     })
   }
 
@@ -643,7 +645,7 @@ export class PostgresChat {
           if (message.text || conv.kind === 'dm' || w.shareFiles) {
             const team = at.everyone.length > 1
             const replyThreadId = replyThread(conv, message, team)
-            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
+            await this.options.agents?.sent(c, { person: w.person, conversation: conv, message, team, replyThreadId, ...(w.task ? { taskAgentId: w.task.agentId } : {}), ...(w.question ? { question: w.question } : {}), ownerId: at.ownerId, ...(w.shareFiles ? { shareFiles: true, shareAnyFile: w.shareAnyFile === true } : {}), ...(w.sharePersonalDocs ? { sharePersonalDocs: true } : {}) }, now)
           }
           // A to-do leaves the board only with its agent's request queued here: otherwise nothing of it stays.
           if (w.task && !(await c.query('SELECT 1 FROM agent_replies WHERE request_id = $1 AND agent_id = $2 AND parent_reply_id IS NULL', [message.id, w.task.agentId])).rows.length) {

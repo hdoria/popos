@@ -1,6 +1,6 @@
 // Every runner of an installation, by the id its key was made with.
 import type { BoxKind } from "../../runner/protocol.ts";
-import type { JobProblem } from "../../runner/wire.ts";
+import type { BoxStanding, JobProblem } from "../../runner/wire.ts";
 import { RunnerLine } from "./line.ts";
 
 const NEWS_MS = 300;
@@ -35,18 +35,17 @@ export class Runners {
       .toSorted(([, a], [, b]) => b.free(kind) - a.free(kind));
   }
 
+  // Whether there is one that may be used, busy or not.
+  has(kind: BoxKind): boolean {
+    return this.standings(kind).has("closed");
+  }
+
   // Why none of them has room.
   without(kind: BoxKind): JobProblem {
-    const standings = new Set(
-      [...this.lines.values()]
-        .flatMap(({ boxes }) => boxes)
-        .filter((box) => box.kind === kind)
-        .map((box) => box.standing)
-    );
-    if (standings.has("closed")) {
+    if (this.has(kind)) {
       return "taken";
     }
-    return standings.has("open") ? "unsafe" : "away";
+    return this.standings(kind).has("open") ? "unsafe" : "away";
   }
 
   // Its key opens nothing any more: whatever was open there ends.
@@ -68,6 +67,15 @@ export class Runners {
     }
     clearTimeout(this.soon);
     this.soon = undefined;
+  }
+
+  private standings(kind: BoxKind): Set<BoxStanding> {
+    return new Set(
+      [...this.lines.values()]
+        .flatMap(({ boxes }) => boxes)
+        .filter((box) => box.kind === kind)
+        .map((box) => box.standing)
+    );
   }
 
   private tell(): void {
