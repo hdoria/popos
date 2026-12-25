@@ -446,7 +446,6 @@ struct MessageRow: View, Equatable {
                 if text.contains("`/") { CitedFiles(message: message) }
                 if let run = message.run { RunFooter(message: message, run: run) }
                 if let run = message.run, run.ask != nil || !run.asks.isEmpty { AskNotes(message: message, run: run) }
-                if let d = message.run?.agentDraft { DraftCard(message: message, draft: d) }
                 threadChip
             }
             Spacer(minLength: 28)

@@ -173,6 +173,20 @@ struct LinkTests {
         await link.stop()
     }
 
+    @Test("a draft is waited for as long as the server may take to write it")
+    func waitsForADraft() async throws {
+        let server = try Talking()
+        defer { server.stop() }
+        let (link, reader) = try await opened(server)
+        let draft = Task { try await link.call("draftAgent", ["job": .string("x")]) }
+        while server.asked < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(await failure(Task { try await link.call("x") }) == .timeout)
+        server.push("data: {\"id\":1,\"result\":true}\n\n")
+        #expect(try await draft.value == .bool(true))
+        reader.cancel()
+        await link.stop()
+    }
+
     @Test("an answer nothing says is on its way is given up, though the line is alive")
     func noAnswer() async throws {
         let server = try Talking()

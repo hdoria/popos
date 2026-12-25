@@ -160,7 +160,7 @@ export interface InviteChoices {
 export function pickable(agents: readonly Agent[], conversations: readonly Conversation[]): InviteChoices {
   return {
     agents: agents.filter((a) => a.isTeam && a.raw.testing !== true),
-    channels: conversations.filter((c) => c.isChannel && c.open),
+    channels: conversations.filter((c) => c.isChannel && !c.closed && !c.pair && !c.archived),
   }
 }
 

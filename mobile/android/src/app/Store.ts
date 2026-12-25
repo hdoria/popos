@@ -35,17 +35,17 @@ import {
   WikiHit,
   WikiIndex,
   WikiPage,
-  arr,
-  bool,
   num,
   obj,
   plain,
-  str,
 } from '../core/Models'
 import type { Answer } from '../core/Questions'
 import { AgentReply, ReplyBook } from '../core/Replies'
 import { Reread } from '../core/Reread'
 import { Served } from '../core/Served'
+import { AgentAccess } from '../core/AgentAccess'
+import { type AgentFields, JobDraft, type LostCreation, changes, channelChanges, creation, editsChannel, madeAfterAll, newAgent } from '../core/AgentForm'
+import { type AiChoice, AiOptions } from '../core/AiOptions'
 import type { Event, Incoming } from '../core/Wire'
 import { t } from '../ui/L10n'
 import { Route } from './Nav'
@@ -141,6 +141,7 @@ export class Store {
     phase: 'connecting' as Phase,
     settings: new Settings({}),
     served: new Served(), // the methods this Tucano answers
+    agentAccess: new AgentAccess(), // what this person may do with agents
     agents: [] as Agent[],
     conversations: [] as Conversation[],
     approvals: [] as Approval[],
@@ -153,7 +154,6 @@ export class Store {
     browsers: {} as Record<string, BrowserView>, // by agent
     isolatedComputers: false,
     asks: [] as Ask[], // work handed down the tree (OrgScreen), open or just ended
-    org: false, // this Tucano knows who answers to whom (an older one doesn't: nothing of it shows)
     // People: who has access, who this phone is, and what waits on them. An older server sends none of this.
     people: [] as Person[],
     former: [] as Person[],
@@ -163,6 +163,7 @@ export class Store {
     route: null as Route | null, // a screen to open from anywhere; the open tab takes it
     wikiRevision: 0,
     invitesRevision: 0,
+    aiRevision: 0, // goes up when what agents may answer through changed
     problem: null as string | null, // an action that didn't go through, for a banner
     notice: null as string | null, // something that went well, for a moment
     page: null as string | null, // a page of the server's to open in the app
@@ -228,8 +229,6 @@ export class Store {
   set isolatedComputers(v: boolean) { this.set('isolatedComputers', v) }
   get asks(): Ask[] { return this.s.asks }
   set asks(v: Ask[]) { this.set('asks', v) }
-  get org(): boolean { return this.s.org }
-  set org(v: boolean) { this.set('org', v) }
   get people(): Person[] { return this.s.people }
   set people(v: Person[]) { this.set('people', v) }
   get former(): Person[] { return this.s.former }
@@ -246,6 +245,7 @@ export class Store {
   set wikiRevision(v: number) { this.set('wikiRevision', v) }
   /** Goes up when the open invites changed, or may have (a new snapshot). */
   get invitesRevision(): number { return this.s.invitesRevision }
+  get aiRevision(): number { return this.s.aiRevision }
   get problem(): string | null { return this.s.problem }
   set problem(v: string | null) { this.set('problem', v) }
   get notice(): string | null { return this.s.notice }
@@ -521,6 +521,7 @@ export class Store {
       if (this.closed || this.phase === 'signedOut') return
       this.s.settings = snap.settings
       this.s.served = snap.served
+      this.s.agentAccess = snap.agentAccess
       this.s.agents = snap.agents
       this.s.conversations = snap.conversations
       this.s.approvals = snap.approvals
@@ -560,7 +561,6 @@ export class Store {
       this.inboxReads.told()
       this.s.inbox = snap.you === null ? null : (snap.inbox ?? new Inbox({}))
       this.s.asks = snap.asks
-      this.s.org = snap.org
       this.replyBook.open(snap.replies)
       this.s.revision++
       this.s.invitesRevision++
@@ -649,13 +649,15 @@ export class Store {
         }
         break
       case 'asks': this.asks = e.asks; break
+      case 'ai': this.set('aiRevision', this.aiRevision + 1); break
       case 'agentReplies':
         // A question asked, answered or closed says so only here: the server sends no inbox with it.
         if (this.replyBook.heard(e.conversationId, e.replies)) void this.readInbox()
         this.changed()
         break
       case 'agentAccess':
-        this.replyBook.available(e.available)
+        this.s.agentAccess = e.access
+        this.replyBook.available(e.access.answers)
         this.changed()
         this.loadOpenReplies()
         break
@@ -987,12 +989,6 @@ export class Store {
     await this.request('setMyName', { name, about })
     this.needsName = false
   }
-  /** Someone answers and approves for me until then; null ends it. */
-  async delegate(to: string | null, until: number | null): Promise<void> {
-    const p: Record<string, JSON> = { to }
-    if (until !== null) p.until = until
-    await this.request('setDelegation', p)
-  }
   /** Leaving this Tucano for good. */
   async leave(): Promise<void> { await this.request('leave') }
   watch(r: Routine, on: boolean): Promise<void> { return this.act('watchRoutine', { id: r.id, on }, t('Não consegui mudar o aviso.')) }
@@ -1066,13 +1062,15 @@ export class Store {
 
   /** A call whose refusal the form shows: it throws the server's own words. */
   async request(method: string, params?: Record<string, JSON>): Promise<JSON | null>
-  async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>): Promise<T>
-  async request<T>(method: string, params: Record<string, JSON> = {}, type?: DecodableLike<T>): Promise<JSON | null | T> {
+  /** `late`: what to say when the answer takes too long, for a call that may. */
+  async request<T>(method: string, params: Record<string, JSON>, type: DecodableLike<T>, late?: string): Promise<T>
+  async request<T>(method: string, params: Record<string, JSON> = {}, type?: DecodableLike<T>, late?: string): Promise<JSON | null | T> {
     let json: JSON | null
     try {
       json = await this.link.call(method, params)
     } catch (e) {
       if (e instanceof Link.Failure.Refused) throw new Refusal(e.why)
+      if (late !== undefined && e instanceof Link.Failure.Timeout) throw new Refusal(late)
       throw new Refusal(t('Sem conexão com o seu Tucano.'), true)
     }
     if (type === undefined) return json
@@ -1100,30 +1098,66 @@ export class Store {
   }
 
   // agents
-  /** An agent's whole record, as the server keeps it, with the person's changes on top. */
-  async saveAgent(agent: Record<string, JSON>, channels: string[]): Promise<void> {
-    await this.request('saveAgent', { agent, channelIds: channels })
+  /** May create agents and change them: the server says who, whatever their role. */
+  get managesAgents(): boolean { return this.s.agentAccess.manage && this.serves('createAgent', 'updateAgent') }
+  /** An AI service can write what a new agent does, from a few words. */
+  get draftsAgents(): boolean { return this.managesAgents && this.s.agentAccess.answers && this.serves('draftAgent') }
+  /** What may be done to this agent: its form, bringing it back, or nothing. */
+  offers(a: Agent): 'edit' | 'restore' | null { return this.managesAgents ? this.s.agentAccess.offers(a) : null }
+  editsChannel(c: Conversation): boolean { return editsChannel(c, this.you, this.people) }
+  /**
+   * Makes the agent and puts it in its channels: its id, or null when this person doesn't see it.
+   * Made, it stays, even when a channel doesn't take it.
+   */
+  async createAgent(f: AgentFields, handleTyped: boolean): Promise<string | null> {
+    const id = await this.makeAgent(f, handleTyped)
+    if (this.agent(id) === null) await this.reload()
+    if (this.agent(id) === null) {
+      // The server would leave it out of the channels too, and say nothing.
+      this.problem = t('%@ foi criado, mas você ainda não vê esse agente. Peça acesso ao dono ou a um administrador.', f.name.trim())
+      return null
+    }
+    const left: string[] = []
+    for (const c of channelChanges(id, newAgent, f, this.conversations)) {
+      try { await this.setMembers(c.id, c.agentIds) } catch { left.push(`#${this.conversation(c.id)?.name ?? ''}`) }
+    }
+    if (left.length > 0) this.problem = t('%@ foi criado, mas não entrou em %@.', f.name.trim(), left.join(', '))
+    return id
   }
-  private channelsOf(agent: Agent): string[] {
-    return this.conversations.filter((c) => c.isChannel && c.members.includes(agent.id)).map((c) => c.id)
+  private lostCreation: LostCreation | null = null
+  /** The agent with this name that a creation made though its answer never came. */
+  madeBefore(name: string): Agent | null { return madeAfterAll(this.lostCreation, name, this.agents) }
+  /** Makes the agent; asked again after an answer that never came, goes on with the one it made. */
+  private async makeAgent(f: AgentFields, handleTyped: boolean): Promise<string> {
+    const lost = this.lostCreation
+    if (lost !== null && this.madeBefore(f.name) === null) await this.reload()
+    const made = this.madeBefore(f.name)
+    if (lost !== null && made !== null) {
+      const p = changes(made.id, { ...lost.asked, name: made.name, handle: handleTyped ? made.handle : f.handle }, f)
+      if (p !== null) await this.request('updateAgent', p)
+      this.lostCreation = null
+      return made.id
+    }
+    const before = new Set(this.agents.map((a) => a.id))
+    try {
+      return (await this.request('createAgent', creation(f, handleTyped), Agent)).id
+    } catch (e) {
+      if (e instanceof Refusal && e.offline) this.lostCreation = { asked: f, before }
+      throw e
+    }
   }
-  /** Whom an agent answers to (null: no one), keeping everything else of it and its channels. */
-  async setBoss(agent: Agent, boss: string | null): Promise<void> {
-    const r: Record<string, JSON> = { ...agent.raw }
-    if (boss === null) delete r.reportsTo
-    else r.reportsTo = boss
-    await this.saveAgent(r, this.channelsOf(agent))
+  /** Sends what changed of an agent since its form opened (`was`), then the channels it goes into or leaves. */
+  async updateAgent(a: Agent, was: AgentFields, now: AgentFields): Promise<void> {
+    const p = changes(a.id, was, now)
+    if (p !== null) await this.request('updateAgent', p)
+    for (const c of channelChanges(a.id, was, now, this.conversations)) await this.setMembers(c.id, c.agentIds)
   }
-  /** Whether an agent is the person's entry point, over the sectors, keeping everything else of it. */
-  async setEntry(agent: Agent, on: boolean): Promise<void> {
-    await this.saveAgent({ ...agent.raw, entry: on }, this.channelsOf(agent))
+  /** What an agent for this job would be told. Nothing is saved. */
+  draftAgent(job: string, ai: AiChoice | null): Promise<JobDraft> {
+    return this.request('draftAgent', { job: job.trim(), ...(ai !== null && { ai: { ...ai } }) }, JobDraft, t('O rascunho está demorando demais. Tente de novo daqui a pouco.'))
   }
-  /** A sector's name and what it solves, kept on its head (empty: none), with everything else of it as it was. */
-  async setSector(head: Agent, name: string, does: string): Promise<void> {
-    await this.saveAgent({ ...head.raw, sectorName: name, sectorDoes: does }, this.channelsOf(head))
-  }
-  /** The work handed down that is still out, between agents this person sees. */
-  get openAsks(): Ask[] { return this.asks.filter((a) => a.isOpen && this.agent(a.from) !== null && this.agent(a.to) !== null) }
+  /** What is connected here for an agent to answer through. */
+  aiOptions(): Promise<AiOptions> { return this.request('aiOptions', {}, AiOptions) }
   /** Where a piece of handed work was delivered, as a list names it: "#dados", or "DM". */
   place(conversationId: string): string | null {
     const c = this.conversation(conversationId)
@@ -1138,32 +1172,6 @@ export class Store {
     this.go(c.isChannel ? Route.Thread(conversationId, root) : Route.Chat(conversationId))
   }
   async archiveAgent(id: string, archived: boolean): Promise<void> { await this.request('archiveAgent', { id, archived }) }
-  async createFromDraft(messageId: string): Promise<string | null> {
-    return plain(obj(await this.request('createFromDraft', { messageId }))?.conversationId) ?? null
-  }
-  dismissDraft(messageId: string): Promise<void> { return this.act('settleDraft', { messageId }, t('Não consegui descartar.')) }
-  /** The Tuca's conversation: where agents get made by talking. */
-  async tuca(): Promise<string | null> { return plain(obj(await this.request('ensureTuca'))?.conversationId) ?? null }
-
-  /** The model a new agent gets: Sonnet with Claude, Luna with Codex, else the first another signed-in AI lists. (FirstAgent.swift) */
-  async everydayModel(): Promise<string> {
-    const engines = obj(this.settings.raw.engines)
-    if (!engines) return 'sonnet'
-    const ready = (e: string): boolean => {
-      const s = obj(engines[e])
-      if (!s) return false
-      return bool(s.loggedIn) === true && bool(s.soon) !== true && bool(s.off) !== true && str(s.route) !== 'gateway'
-    }
-    if (ready('claude')) return 'sonnet'
-    if (ready('codex')) return 'gpt-5.6-luna'
-    for (const e of ['opencode', 'pi', 'antigravity', 'cursor', 'grok']) {
-      if (!ready(e)) continue
-      let first: string | undefined
-      try { first = plain(arr(obj(await this.request('engineModels', { engine: e }))?.models)?.[0]) } catch {}
-      if (first) return `${e}:${first}`
-    }
-    return 'sonnet'
-  }
 
   // channels
   async createChannel(name: string): Promise<string | null> { return plain(await this.request('createChannel', { name })) ?? null }

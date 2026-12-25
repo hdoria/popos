@@ -46,8 +46,8 @@ private struct FirstStepsCard: View {
     private func offered(_ s: Step) -> Bool {
         switch s {
         case .ai: needsAi && AdvancedSections(store).ai
-        case .agent: store.serves("saveAgent")
-        case .task: !store.team.isEmpty || store.serves("saveAgent")
+        case .agent: store.managesAgents
+        case .task: !store.team.isEmpty || store.managesAgents
         case .invite: store.startsInvites
         case .tool: ConnectorsScreen.offered(by: store)
         case .alerts: store.serves("setPush")
@@ -177,7 +177,7 @@ private struct FirstStepsCard: View {
         case .agent: makingAgent = true
         case .task:
             Task {
-                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c)) } else if store.serves("saveAgent") { makingAgent = true }
+                if let a = store.team.first, let c = await store.dm(with: a) { store.go(.chat(c)) } else if store.managesAgents { makingAgent = true }
             }
         case .invite: inviting = true
         case .tool: store.go(.connectors)

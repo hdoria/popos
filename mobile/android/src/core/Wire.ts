@@ -1,3 +1,4 @@
+import { AgentAccess } from './AgentAccess'
 import {
   type Decodable,
   type DecodableLike,
@@ -164,9 +165,12 @@ export type Event =
   | { readonly kind: 'inbox'; readonly inbox: InboxModel | null }
   /** The work handed down the tree, as this person sees it now. */
   | { readonly kind: 'asks'; readonly asks: Ask[] }
+  /** What this person may do with agents changed. */
+  | { readonly kind: 'agentAccess'; readonly access: AgentAccess }
+  /** What is connected for agents to answer through changed (`aiOptions`). */
+  | { readonly kind: 'ai' }
   /** The replies this person asked for in a conversation, all of them again. */
   | { readonly kind: 'agentReplies'; readonly conversationId: string; readonly replies: AgentReply[] }
-  | { readonly kind: 'agentAccess'; readonly available: boolean }
   | { readonly kind: 'agentsPaused'; readonly paused: boolean }
   | { readonly kind: 'other'; readonly type: string }
 
@@ -263,12 +267,14 @@ export const Event = {
         return { kind: 'inbox', inbox: field('inbox', InboxModel) }
       case 'delegations':
         return { kind: 'asks', asks: field('delegations', Ask.list) ?? [] }
+      case 'agent_access':
+        return { kind: 'agentAccess', access: AgentAccess.decode(at(o, 'access') ?? null) }
+      case 'ai':
+        return { kind: 'ai' }
       case 'agent_replies': {
         const replies = field('replies', AgentReply.list)
         return replies === null ? null : { kind: 'agentReplies', conversationId: plain(at(o, 'conversationId')) ?? '', replies }
       }
-      case 'agent_access':
-        return { kind: 'agentAccess', available: at(obj(at(o, 'access')), 'service') === 'available' }
       case 'agents_paused':
         return { kind: 'agentsPaused', paused: at(o, 'paused') === true }
       default:

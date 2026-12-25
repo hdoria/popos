@@ -131,7 +131,7 @@ public struct InviteChoices: Sendable {
 
     public init(agents: [Agent], conversations: [Conversation]) {
         self.agents = agents.filter { $0.isTeam && $0.raw["testing"] != .bool(true) }
-        channels = conversations.filter { $0.isChannel && $0.open }
+        channels = conversations.filter { $0.isChannel && !$0.closed && !$0.pair && !$0.archived }
     }
 }
 

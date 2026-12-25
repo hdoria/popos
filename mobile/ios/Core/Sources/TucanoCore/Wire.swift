@@ -76,9 +76,10 @@ public enum Event: Sendable {
     case people([Person], former: [Person]) // someone joined, left or changed their name
     case invites // an invite was made, taken back, renewed or used
     case inbox(Inbox?) // what waits on this person changed; nil: it only says so, and the inbox has to be read again
-    case asks([Ask]) // the work handed down the tree, as this person sees it now
+    case asks([Ask]) // the work agents handed one another, as this person sees it now
     case agentReplies(String, [AgentReply]) // the replies this person asked for in a conversation, all of them again
-    case agentAccess(available: Bool)
+    case agentAccess(AgentAccess) // what this person may do with agents changed
+    case ai // what is connected for agents to answer through changed (aiOptions)
     case agentsPaused(Bool)
     case other(String)
 
@@ -109,9 +110,10 @@ public enum Event: Sendable {
         case "people": return .people(field("people", [Person].self) ?? [], former: field("former", [Person].self) ?? [])
         case "invites": return .invites
         case "inbox": return .inbox(field("inbox", Inbox.self))
+        case "agent_access": return .agentAccess(AgentAccess(o["access"]))
+        case "ai": return .ai
         case "delegations": return .asks(field("delegations", [Ask].self) ?? [])
         case "agent_replies": return field("replies", [AgentReply].self).map { .agentReplies(o["conversationId"]?.plain ?? "", $0) }
-        case "agent_access": return .agentAccess(available: field("access", AgentAccess.self)?.available ?? false)
         case "agents_paused": return .agentsPaused(field("paused", Bool.self) ?? false)
         default: return .other(type)
         }

@@ -42,9 +42,8 @@ import { ReplyQuestionCard } from './Decisions';
 import { GoingReplies, ReplyAttempts } from './Replies';
 import { ApprovalCard } from './Approvals';
 import { ArtifactStrip, CitedFiles } from './Artifacts';
-import { AskNotes, ReturnedLine, cameBack, shownText } from './OrgScreen';
+import { AskNotes, ReturnedLine, cameBack, shownText } from './AskNotes';
 import { SummarySheet } from './AgentPanels';
-import { DraftCard } from './AgentEditor';
 
 // A conversation (Chat.swift): its messages, live as the agents write, and the field to talk to
 // them. The field is in TalkComposer.tsx, the dictation in TalkDictation.ts.
@@ -915,7 +914,6 @@ function Theirs({ message, text, grouped, tail, inThread, openThread }: RowProps
       {text.includes('`/') ? <CitedFiles message={message} /> : null}
       {run != null ? <RunFooter message={message} run={run} /> : null}
       {run != null && (run.ask != null || run.asks.length > 0) ? <AskNotes message={message} run={run} /> : null}
-      {run?.agentDraft != null ? <DraftCard message={message} /> : null}
       <ThreadChip message={message} inThread={inThread} openThread={openThread} />
     </View>
   );
