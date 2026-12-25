@@ -19,6 +19,7 @@ describe("a call to run code", () => {
   it("is taken with the script as it came", () => {
     const script = "python3 - <<'EOF'\nprint('São João 🎉')\nEOF";
     expect(runCall([call({ script })])).toStrictEqual({
+      attach: [],
       name: RUN_TOOL,
       script,
     });
@@ -38,8 +39,26 @@ describe("a call to run code", () => {
     ["one too long", [call({ script: "x".repeat(20_001) })]],
     ["a NUL", [call({ script: "ls\0" })]],
     ["half a character", [call(String.raw`{"script":"echo \ud83c"}`)]],
+    ["a file that is no list", [call({ attach: "a.csv", script: "ls" })]],
+    ["a file with no name", [call({ attach: [" "], script: "ls" })]],
+    ["a file that is no text", [call({ attach: [7], script: "ls" })]],
+    ["a NUL in a file's name", [call({ attach: ["a\0"], script: "ls" })]],
+    [
+      "more files than an answer carries",
+      [call({ attach: ["1", "2", "3", "4", "5", "6", "7"], script: "ls" })],
+    ],
   ])("is refused with %s", (_what, calls) => {
     expect(runCall(calls)).toBeUndefined();
+  });
+});
+
+describe("the files a script makes to go with the answer", () => {
+  it("are found from /work, once each", () => {
+    const attach = ["out/a.pdf", "/tmp/b.csv", "/work/out/a.pdf"];
+    expect(runCall([call({ attach, script: "ls" })])?.attach).toStrictEqual([
+      "/work/out/a.pdf",
+      "/tmp/b.csv",
+    ]);
   });
 });
 
