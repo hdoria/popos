@@ -153,7 +153,7 @@ export function TodayScreen({ openConversation }: { openConversation: (id: strin
         ) : null}
         {store.phase === 'live' && <ActivityFeed />}
         {store.phase === 'live' && <View style={{ paddingHorizontal: 20 }}><FirstSteps /></View>}
-        {store.phase === 'live' && !store.isAdmin ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
+        {store.phase === 'live' && !store.isAdmin && store.serves('setPush') ? <AlertsCard style={{ marginHorizontal: 20 }} /> : null}
       </ScrollView>
       <AskBar dictation={dictation} openConversation={openConversation} />
       {deciding != null ? (
@@ -785,6 +785,9 @@ function AskBar({ dictation, openConversation }: { dictation: Dictation; openCon
       }
     })
   }
+
+  // With no agent and no channel, a request would go to the Tuca: only where there is one.
+  if (store.team.length === 0 && channels.length === 0 && !store.serves('ensureTuca')) return null
 
   return (
     <View

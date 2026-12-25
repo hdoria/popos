@@ -41,7 +41,7 @@ export function SkillsScreen() {
   const T = useTheme();
   const [adding, setAdding] = useState(false);
   const [linking, setLinking] = useState(false);
-  const pending = store.skills.filter((s) => s.state === 'pending');
+  const pending = store.serves('decideSkill') ? store.skills.filter((s) => s.state === 'pending') : [];
   const active = store.skills.filter((s) => s.state === 'active').sort(byName);
   const archived = store.skills.filter((s) => s.state === 'archived').sort(byName);
 
@@ -73,7 +73,7 @@ export function SkillsScreen() {
             label={t('Nova skill')}
             items={[
               new YouMenuItem(t('Escrever uma'), Icons.EditNote, false, () => setAdding(true)),
-              new YouMenuItem(t('Ligar do Claude Code ou Codex'), Icons.Link, false, () => setLinking(true)),
+              ...(store.serves('localSkills', 'linkSkill') ? [new YouMenuItem(t('Ligar do Claude Code ou Codex'), Icons.Link, false, () => setLinking(true))] : []),
             ]}
           />
         }

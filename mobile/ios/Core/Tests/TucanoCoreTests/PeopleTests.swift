@@ -38,7 +38,7 @@ struct PeopleTests {
             #expect(list.first?.role == "admin" && former.isEmpty)
         } else { Issue.record("people") }
         if case .event(.inbox(let i))? = Incoming.parse(event: "message", data: #"{"event":{"type":"inbox","inbox":{"approvals":[],"questions":[]}}}"#) {
-            #expect(i.questions.isEmpty)
+            #expect(i?.questions.isEmpty == true)
         } else { Issue.record("inbox") }
     }
 

@@ -57,6 +57,7 @@ final class Store {
         }
     }
     var settings = Settings()
+    private(set) var served = Served() // the methods this Tucano answers
     var agents: [Agent] = []
     var conversations: [Conversation] = []
     var approvals: [Approval] = []
@@ -81,6 +82,7 @@ final class Store {
     @ObservationIgnored private var replyBook = ReplyBook()
     private var replyNews = 0 // goes up with every change to the replies but their words
     @ObservationIgnored private var lives: [String: (conversationId: String, words: LiveText)] = [:] // by reply
+    @ObservationIgnored private var inboxReads = Reread()
     var inbox: Inbox? // nil: an older server
     var route: Route? // a screen to open from anywhere (a card that created an agent); the open tab takes it
     // The messages, read only through `revision`: their changes come together at most ten times
@@ -121,6 +123,7 @@ final class Store {
             conversations = cached.conversations
             people = cached.people
             you = cached.you
+            served = cached.served
             index = MessageIndex(Dictionary(cached.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }))
         }
     }
@@ -261,6 +264,7 @@ final class Store {
             let snap = try await link.call("snapshot", as: Snapshot.self)
             guard !stopped, phase != .signedOut else { return }
             settings = snap.settings
+            served = snap.served
             agents = snap.agents
             conversations = snap.conversations
             approvals = snap.approvals
@@ -299,6 +303,7 @@ final class Store {
             former = snap.former
             you = snap.you
             needsName = snap.needsName
+            inboxReads.told()
             inbox = snap.you == nil ? nil : (snap.inbox ?? Inbox())
             asks = snap.asks
             org = snap.org
@@ -336,8 +341,8 @@ final class Store {
         case .conversation(let c):
             let before = conversation(c.id)
             upsert(&conversations, c)
-            // Who is in a channel and who answers there decide what can be asked again; what only counts unread doesn't.
-            if before?.unread == c.unread, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
+            // This comes with every message and every read: only a change in who answers is worth another read.
+            if before?.answersLike(c) != true, onScreen.contains(c.id) { Task { await loadReplies(c.id) } }
         case .conversationRemoved(let id):
             conversations.removeAll { $0.id == id }
             replyBook.forget(id)
@@ -363,10 +368,14 @@ final class Store {
             people = list
             if !gone.isEmpty { former = gone }
             if let me, !me.name.isEmpty { needsName = false }
-        case .inbox(let i): inbox = i
+        case .inbox(let i?):
+            inboxReads.told()
+            inbox = i
+        case .inbox(nil): Task { await readInbox() }
         case .asks(let list): asks = list
         case .agentReplies(let id, let list):
-            replyBook.heard(id, list)
+            // A question asked, answered or closed says so only here: the server sends no inbox with it.
+            if replyBook.heard(id, list) { Task { await readInbox() } }
             repliesChanged(id)
         // Only the row that shows the words redraws.
         case .agentDraft(let id, let replyId, let draft): if replyBook.wrote(id, replyId, draft) { showWords(id) }
@@ -396,6 +405,9 @@ final class Store {
     /// an admin, or anyone on an older server, where the one person is the owner.
     var isAdmin: Bool { you == nil || me?.isAdmin == true }
     var isOwner: Bool { you == nil || me?.role == "owner" }
+
+    /// This Tucano answers every one of these methods: an entry that leads to another isn't shown.
+    func serves(_ need: String...) -> Bool { served.all(need) }
 
     /// Written by this phone's person.
     func isMine(_ a: Author) -> Bool {
@@ -563,7 +575,21 @@ final class Store {
     /// Ended without a whole answer, with another go.
     func replyAttempts(_ conversationId: String, thread: String?) -> [AgentReply] {
         _ = replyNews
-        return phase == .live ? replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true } : []
+        guard phase == .live else { return [] }
+        return replyBook.attempts(conversationId, thread: thread) { agent($0)?.archived == true }
+            .filter { $0.attempt == .goOn ? serves("continueAgentReply") : serves("retryAgentReply") }
+    }
+
+    /// The server cancelled it: there is nothing to try.
+    func refusedReply(_ conversationId: String, thread: String?) -> AgentReply? {
+        _ = replyNews
+        return phase == .live ? replyBook.refused(conversationId, thread: thread) : nil
+    }
+
+    /// Another go at it would be refused: it was repeated already, here or on another device.
+    func attemptGone(_ reply: AgentReply) -> Bool {
+        _ = replyNews
+        return phase == .live && replyBook.gone(reply)
     }
 
     /// The words of a reply being written: only the views that show them follow them.
@@ -584,8 +610,8 @@ final class Store {
     }
 
     private func loadReplies(_ conversationId: String) async {
-        guard phase == .live, replyBook.access.available else { return }
-        let since = replyBook.reading
+        guard phase == .live, replyBook.access.available, serves("agentReplies") else { return }
+        let since = replyBook.reading()
         // Without it, the news of each reply still comes down the stream.
         guard let list = try? await link.call("agentReplies", ["conversationId": .string(conversationId)], as: [AgentReply].self), !stopped else { return }
         replyBook.read(conversationId, since: since, list)
@@ -596,8 +622,19 @@ final class Store {
         for id in Set(onScreen) { Task { await loadReplies(id) } }
     }
 
+    /// The inbox again, when the server only says it changed.
+    private func readInbox() async {
+        guard phase == .live, inbox != nil, serves("inbox"), inboxReads.ask() else { return }
+        // Without an answer, what's here stays: the next news, or the next snapshot, brings it.
+        let read = try? await link.call("inbox", as: Inbox.self)
+        let (keep, again) = inboxReads.ended()
+        guard !stopped, phase == .live else { return }
+        if let read, keep { inbox = read }
+        if again { await readInbox() }
+    }
+
     func stop(_ reply: AgentReply) async {
-        await act("cancelAgentReply", ["id": .string(reply.id)], failed: String(localized: "Não consegui parar."))
+        await act("cancelAgentReply", reply.named, failed: String(localized: "Não consegui parar."))
         await loadReplies(reply.conversationId)
     }
 
@@ -605,12 +642,9 @@ final class Store {
     func attempt(_ reply: AgentReply, direction: String) async throws {
         defer { Task { await loadReplies(reply.conversationId) } }
         if reply.attempt == .goOn {
-            try await request("continueAgentReply", ["id": .string(reply.id)])
+            try await request("continueAgentReply", reply.named)
         } else {
-            var p: [String: JSON] = ["id": .string(reply.id)]
-            let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !note.isEmpty { p["note"] = .string(note) }
-            try await request("retryAgentReply", p)
+            try await request("retryAgentReply", reply.again(direction))
         }
     }
 
@@ -637,7 +671,7 @@ final class Store {
     // people
     func answer(_ q: Question, _ text: String) async throws { try await request("answerQuestion", ["id": .string(q.id), "text": .string(text)]) }
     /// Closes the question without an answer: the agent isn't woken.
-    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", ["messageId": .string(q.id)]) }
+    func dismiss(_ q: Question) async throws { try await request("cancelQuestion", q.dismissal) }
     /// One of a question's decisions answered on its card (nil clears it): kept on the question until it's sent.
     func answerDecision(_ messageId: String, _ index: Int, _ answer: Answer?) async throws {
         try await request("answerDecision", ["messageId": .string(messageId), "index": .number(Double(index)), "answer": answer?.json ?? .null])
@@ -858,7 +892,7 @@ final class Store {
     }
 
     func registerPush(force: Bool = false) {
-        guard phase == .live, task != nil else { return }
+        guard phase == .live, task != nil, serves("setPush") else { return }
         let center = PushCenter.shared
         if force {
             registration.reset()

@@ -63,12 +63,16 @@ export class AgentReply {
     readonly searching: boolean,
     private readonly truncated: boolean,
     private readonly unavailable: boolean,
+    /** What it is reading or writing now, and all the rest of it, as they came: only to tell news apart. */
+    readonly now: string,
+    readonly rest: string,
   ) {}
 
   with(p: { readonly draft?: string; readonly status?: string }): AgentReply {
     return new AgentReply(
       this.id, this.agentId, this.conversationId, this.requestId, this.threadId, p.status ?? this.status, this.picked, this.reason,
       this.considering, this.leadOut, p.draft ?? this.draft, this.searching, this.truncated, this.unavailable,
+      this.now, this.rest,
     )
   }
 
@@ -90,6 +94,7 @@ export class AgentReply {
 
   static decode(json: JSON): AgentReply {
     const c = keyed(json)
+    const { step, draft, ...rest } = c.o
     return new AgentReply(
       c.need('id', Decodable.string),
       c.str('agentId', ''),
@@ -105,6 +110,8 @@ export class AgentReply {
       str(at(obj(c.maybe('step', Decodable.json)), 'kind')) === 'web',
       c.bool('truncated', false),
       c.bool('attemptUnavailable', false),
+      JSON.stringify([step, draft]),
+      JSON.stringify(rest),
     )
   }
 
@@ -117,7 +124,10 @@ export class ReplyBook {
   private readonly lists = new Map<string, readonly AgentReply[]>()
   private clock = 0
   private opened = 0
-  private readonly news = new Map<string, number>()
+  /** When what's here of each conversation was said or asked for. */
+  private readonly told = new Map<string, number>()
+  /** The last news of each conversation. */
+  private readonly news = new Map<string, readonly AgentReply[]>()
   private atOpening: readonly AtWork[] = []
   // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
   private readonly heardWords = new Map<string, Map<string, string>>()
@@ -128,6 +138,7 @@ export class ReplyBook {
     this.atOpening = atWork
     this.heardWords.clear()
     this.lists.clear()
+    this.told.clear()
     this.news.clear()
     this.opened = ++this.clock
   }
@@ -144,10 +155,15 @@ export class ReplyBook {
     return this.access.available
   }
 
-  heard(conversationId: string, list: readonly AgentReply[]): void {
-    this.news.set(conversationId, ++this.clock)
+  /** News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved). */
+  heard(conversationId: string, list: readonly AgentReply[]): boolean {
+    const last = this.news.get(conversationId)
+    this.told.set(conversationId, ++this.clock)
+    this.news.set(conversationId, list)
     if (!list.some((r) => r.status === 'running')) this.heardWords.delete(conversationId)
     this.keep(conversationId, list)
+    if (last === undefined || last.length !== list.length) return true
+    return last.some((r, i) => r.rest !== list[i]?.rest) || last.every((r, i) => r.now === list[i]?.now)
   }
 
   private keep(conversationId: string, list: readonly AgentReply[]): void {
@@ -190,25 +206,27 @@ export class ReplyBook {
     if (ended === undefined) return false
     if (ended.draft) this.hear(m.conversationId, ended.id, '')
     this.lists.set(m.conversationId, list.map((r) => (r === ended ? r.with({ status: 'done' }) : r)))
-    this.news.set(m.conversationId, ++this.clock)
+    this.told.set(m.conversationId, ++this.clock)
     return true
   }
 
   forget(conversationId: string): void {
-    this.news.set(conversationId, ++this.clock)
+    this.told.set(conversationId, ++this.clock)
     this.lists.delete(conversationId)
+    this.news.delete(conversationId)
     this.heardWords.delete(conversationId)
     this.atOpening = this.atOpening.filter((w) => w.conversationId !== conversationId)
   }
 
   /** Taken when a read goes out; `read` gives it back with the answer. */
   reading(): number {
-    return this.clock
+    return ++this.clock
   }
 
-  /** A read's answer, dropped (false) when news of the conversation came after the read went out. */
+  /** A read's answer, dropped (false) when news of the conversation, or a later read's answer, came first. */
   read(conversationId: string, since: number, list: readonly AgentReply[]): boolean {
-    if (since < Math.max(this.opened, this.news.get(conversationId) ?? 0)) return false
+    if (since < Math.max(this.opened, this.told.get(conversationId) ?? 0)) return false
+    this.told.set(conversationId, since)
     this.keep(conversationId, list)
     return true
   }
@@ -225,6 +243,18 @@ export class ReplyBook {
     const own = this.shown(conversationId).filter((r) => !r.leadOut)
     const last = own.find((r) => !r.considering)
     return own.filter((r) => r.requestId === last?.requestId && r.attempt !== null && (r.choosing || !archived(r.agentId)) && (threadId === null || r.threadId === threadId))
+  }
+
+  /** The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't. */
+  refused(conversationId: string, threadId: string | null): AgentReply | null {
+    const last = this.shown(conversationId).find((r) => !r.leadOut && !r.considering)
+    return last?.status === 'refused' && last.picked === null && (threadId === null || last.threadId === threadId) ? last : null
+  }
+
+  /** The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more. */
+  gone(reply: AgentReply): boolean {
+    const list = this.lists.get(reply.conversationId)
+    return list !== undefined && !list.some((r) => r.id === reply.id && r.attempt !== null)
   }
 
   /** Who is at work, everywhere. Not one still choosing who answers, or whether it does. */

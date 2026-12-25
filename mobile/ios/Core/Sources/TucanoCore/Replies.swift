@@ -60,6 +60,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
     public var searching: Bool // looking on the web right now
     var truncated: Bool
     var unavailable: Bool
+    var now: [JSON?] // what it is reading or writing, and all the rest of it, as they came: only to tell news apart
+    var rest: [String: JSON]
 
     enum K: String, CodingKey { case id, agentId, conversationId, requestId, threadId, status, picked, reason, considering = "reading", leadOut, draft, step, truncated, unavailable = "attemptUnavailable" }
     public init(from d: Decoder) throws {
@@ -78,6 +80,8 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         if case .object(let step)? = c.maybe(.step) as JSON? { searching = step["kind"] == .string("web") } else { searching = false }
         truncated = c.value(.truncated, false)
         unavailable = c.value(.unavailable, false)
+        rest = try d.singleValueContainer().decode([String: JSON].self)
+        now = [rest.removeValue(forKey: "step"), rest.removeValue(forKey: "draft")]
     }
 
     public var choosing: Bool { picked == "choosing" }
@@ -90,6 +94,23 @@ public struct AgentReply: Decodable, Identifiable, Hashable, Sendable {
         if status == "cancelled" || (status == "failed" && reason != "revoked") { return .retry }
         return nil
     }
+
+    /// What stopping or continuing it sends up.
+    public var named: [String: JSON] { ["id": .string(id)] }
+
+    /// What trying it again sends up, with a direction if any.
+    public func again(_ direction: String) -> [String: JSON] {
+        let note = direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? named : named.merging(["note": .string(note)]) { $1 }
+    }
+
+    /// What the server takes of a direction (src/shared/agents.ts AGENT_LIMITS.retryNote), counted in UTF-16.
+    public static let noteLimit = 1000
+    public static func fit(_ direction: String) -> String {
+        // Whole characters only.
+        var units = 0
+        return String(direction.prefix { units += $0.utf16.count; return units <= noteLimit })
+    }
 }
 
 /// The replies this person asked for, by conversation, newest first as the server sends them.
@@ -98,7 +119,8 @@ public struct ReplyBook: Sendable {
     private var lists: [String: [AgentReply]] = [:]
     private var clock = 0
     private var opened = 0
-    private var news: [String: Int] = [:]
+    private var told: [String: Int] = [:] // when what's here of each conversation was said or asked for
+    private var news: [String: [AgentReply]] = [:] // the last news of each conversation
     private var atOpening: [AtWork] = []
     // The last words heard of each reply, by conversation. News of them comes in order, and what a read brings may be older.
     private var heardWords: [String: [String: String]] = [:]
@@ -110,16 +132,22 @@ public struct ReplyBook: Sendable {
         atOpening = atWork
         heardWords = [:]
         lists = [:]
+        told = [:]
         news = [:]
         clock += 1
         opened = clock
     }
 
-    public mutating func heard(_ conversationId: String, _ list: [AgentReply]) {
+    /// News of a conversation. False when all it says is what a reply went to read or wrote so far, as on the page (onlyStepsMoved).
+    @discardableResult
+    public mutating func heard(_ conversationId: String, _ list: [AgentReply]) -> Bool {
+        let last = news[conversationId]
         clock += 1
-        news[conversationId] = clock
+        told[conversationId] = clock
+        news[conversationId] = list
         if !list.contains(where: { $0.status == "running" }) { heardWords[conversationId] = nil }
         keep(conversationId, list)
+        return last?.map(\.rest) != list.map(\.rest) || last?.map(\.now) == list.map(\.now)
     }
 
     private mutating func keep(_ conversationId: String, _ list: [AgentReply]) {
@@ -162,24 +190,29 @@ public struct ReplyBook: Sendable {
         if list[ended].draft?.isEmpty == false { heardWords[m.conversationId, default: [:]][list[ended].id] = "" }
         lists[m.conversationId]?[ended].status = "done"
         clock += 1
-        news[m.conversationId] = clock
+        told[m.conversationId] = clock
         return true
     }
 
     public mutating func forget(_ conversationId: String) {
         clock += 1
-        news[conversationId] = clock
+        told[conversationId] = clock
         lists[conversationId] = nil
+        news[conversationId] = nil
         heardWords[conversationId] = nil
         atOpening.removeAll { $0.conversationId == conversationId }
     }
 
     /// Taken when a read goes out; `read` gives it back with the answer.
-    public var reading: Int { clock }
+    public mutating func reading() -> Int {
+        clock += 1
+        return clock
+    }
 
-    /// A read's answer, dropped when news of the conversation came after the read went out.
+    /// A read's answer, dropped when news of the conversation, or a later read's answer, came first.
     public mutating func read(_ conversationId: String, since: Int, _ list: [AgentReply]) {
-        guard since >= max(opened, news[conversationId] ?? 0) else { return }
+        guard since >= max(opened, told[conversationId] ?? 0) else { return }
+        told[conversationId] = since
         keep(conversationId, list)
     }
 
@@ -193,6 +226,18 @@ public struct ReplyBook: Sendable {
         let own = shown(conversationId).filter { !$0.leadOut }
         let last = own.first { !$0.considering }
         return own.filter { $0.requestId == last?.requestId && $0.attempt != nil && ($0.choosing || !archived($0.agentId)) && (thread == nil || $0.threadId == thread) }
+    }
+
+    /// The latest one, when the server cancelled it: said, with nothing to try. One nobody asked for isn't.
+    public func refused(_ conversationId: String, thread: String?) -> AgentReply? {
+        guard let last = shown(conversationId).first(where: { !$0.leadOut && !$0.considering }) else { return nil }
+        return last.status == "refused" && last.picked == nil && (thread == nil || last.threadId == thread) ? last : nil
+    }
+
+    /// The server would refuse another go at this one: it was repeated already, here or on another device, or can't be any more.
+    public func gone(_ reply: AgentReply) -> Bool {
+        guard let list = lists[reply.conversationId] else { return false }
+        return !list.contains { $0.id == reply.id && $0.attempt != nil }
     }
 
     /// Who is at work, everywhere. Not one still choosing who answers, or whether it does.

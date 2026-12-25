@@ -77,9 +77,9 @@ struct OnboardingFlow: View {
         } else {
             s = [.found, .deal]
             let noName = store.you != nil && (store.needsName || (store.me?.name ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
-            let noSpace = store.isAdmin && OnboardingFlow.spaceIsDefault(store)
+            let noSpace = store.isAdmin && store.serves("updateSettings") && OnboardingFlow.spaceIsDefault(store)
             if noName || noSpace { s.append(.you) }
-            if store.isAdmin && store.team.isEmpty { s.append(.firstAgent) }
+            if store.isAdmin && store.team.isEmpty && store.serves("saveAgent") { s.append(.firstAgent) }
         }
         steps = s
     }
@@ -405,6 +405,7 @@ private struct YouStep: View {
     ]
 
     private var asksName: Bool { store.you != nil }
+    private var asksSpace: Bool { store.isAdmin && store.serves("updateSettings") }
     private var ready: Bool { !asksName || !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
@@ -418,11 +419,11 @@ private struct YouStep: View {
                         label("Como te chamam?").padding(.top, 26)
                         BigField(placeholder: String(localized: "Seu nome"), text: $name, focused: focus == .name)
                             .focused($focus, equals: .name)
-                            .textContentType(.name).autocorrectionDisabled().submitLabel(store.isAdmin ? .next : .continue)
-                            .onSubmit { if store.isAdmin { focus = .space } else { save() } }
+                            .textContentType(.name).autocorrectionDisabled().submitLabel(asksSpace ? .next : .continue)
+                            .onSubmit { if asksSpace { focus = .space } else { save() } }
                             .padding(.top, 8)
                     }
-                    if store.isAdmin {
+                    if asksSpace {
                         label("Como se chama seu espaço?").padding(.top, asksName ? 18 : 26)
                         BigField(placeholder: String(localized: "Ex.: Agência Norte"), text: $space, focused: focus == .space)
                             .focused($focus, equals: .space)
@@ -483,7 +484,7 @@ private struct YouStep: View {
                 if asksName, name != store.me?.name || store.needsName {
                     try await store.setMyName(name, about: store.me?.about ?? "")
                 }
-                if store.isAdmin {
+                if asksSpace {
                     var patch: [String: JSON] = [:]
                     if !space.isEmpty, space != store.settings.workspaceName { patch["workspaceName"] = .string(space) }
                     // What it's for, as a line of the Tucano's context: only when that's still empty.

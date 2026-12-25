@@ -1,6 +1,7 @@
 import { L } from './L'
 import { Answer, Decision } from './Questions'
 import { type AtWork, type ReplyAccess, atWorkAtOpening } from './Replies'
+import { Served } from './Served'
 
 // What the server's core sends, as its own page reads it (src/shared/types.ts). Read leniently:
 // a field the app doesn't know is skipped, one that's missing takes a default, so a newer server
@@ -322,6 +323,8 @@ export class Agent {
   readonly limit: number
   readonly used: number
   readonly archived: boolean
+  /** Deleted for good: always archived too, and it doesn't come back. */
+  readonly deleted: boolean
   readonly computer: boolean
   readonly computerKind: string | null
   readonly browser: boolean
@@ -351,6 +354,7 @@ export class Agent {
     this.limit = f.limit ?? 0
     this.used = f.used ?? 0
     this.archived = f.archived ?? false
+    this.deleted = f.deleted ?? false
     this.computer = f.computer ?? false
     this.computerKind = f.computerKind ?? null
     this.browser = f.browser ?? false
@@ -396,6 +400,7 @@ export class Agent {
       limit: c.dbl('limit', 0),
       used: c.dbl('used', 0),
       archived: c.bool('archived', false),
+      deleted: c.bool('deleted', false),
       computer: c.bool('computer', false),
       computerKind: c.str('computerKind'),
       browser: c.bool('browser', false),
@@ -429,6 +434,10 @@ export class Conversation {
   readonly owner: string | null
   /** A channel's maker. */
   readonly createdBy: string | null
+  /** Who answers a message that names no agent (lead | auto), and which one leads. */
+  readonly answers: string | null
+  readonly lead: string | null
+  readonly archived: boolean
 
   constructor(f: ConversationInit) {
     this.id = f.id
@@ -440,10 +449,18 @@ export class Conversation {
     this.summary = f.summary ?? null
     this.owner = f.owner ?? null
     this.createdBy = f.createdBy ?? null
+    this.answers = f.answers ?? null
+    this.lead = f.lead ?? null
+    this.archived = f.archived ?? false
   }
 
   get isChannel(): boolean {
     return this.kind === 'channel'
+  }
+
+  /** The same agents may answer here: a reply that could be asked again still can. */
+  answersLike(other: Conversation): boolean {
+    return deepEqual(this.members, other.members) && this.answers === other.answers && this.lead === other.lead && this.archived === other.archived
   }
 
   copy(p: Partial<ConversationInit> = {}): Conversation {
@@ -466,6 +483,9 @@ export class Conversation {
       summary: c.str('summary'),
       owner: c.str('owner'),
       createdBy: c.str('createdBy'),
+      answers: c.str('answers'),
+      lead: c.str('lead'),
+      archived: c.bool('archived', false),
     })
   }
 
@@ -1286,6 +1306,8 @@ export class Snapshot {
   readonly org: boolean
   readonly replies: ReplyAccess
   readonly atWork: AtWork[]
+  /** The methods it answers: an older server sends no list at all. */
+  readonly served: Served
 
   constructor(f: SnapshotInit = {}) {
     this.since = f.since ?? null
@@ -1311,6 +1333,7 @@ export class Snapshot {
     this.org = f.org ?? false
     this.replies = f.replies ?? { available: false, paused: false }
     this.atWork = f.atWork ?? []
+    this.served = f.served ?? new Served()
   }
 
   copy(p: Partial<SnapshotInit> = {}): Snapshot {
@@ -1350,6 +1373,7 @@ export class Snapshot {
       org: c.maybe('delegations', Ask.list) !== null,
       replies: { available: at(obj(at(obj(at(c.o, 'postgres')), 'agents')), 'service') === 'available', paused: at(settings.raw, 'paused') === true },
       atWork: atWorkAtOpening(at(c.o, 'postgres'), conversations),
+      served: c.maybe('postgres', Served) ?? new Served(),
     })
   }
 

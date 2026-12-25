@@ -44,6 +44,7 @@ struct GoingReplies: View {
                     if !inChannel || reply.threadId == nil { ReplyWords(live: store.live(reply)) }
                     HStack(spacing: 8) {
                         ReplyPill(title: "Parar", icon: "stop.fill", fill: Theme.chip, text: Theme.text) { stop(reply) }
+                            .accessibilityLabel(reply.choosing ? String(localized: "Parar a escolha de quem responde") : String(localized: "Parar a resposta de \(store.name(of: reply))"))
                             .disabled(stopping.contains(reply.id))
                         if inChannel, let root = reply.threadId {
                             ReplyPill(title: "Abrir a thread", icon: "bubble.left.and.bubble.right", fill: Theme.accentSoft, text: Theme.actionText) { store.go(.thread(conversationId, root)) }
@@ -72,7 +73,7 @@ struct GoingReplies: View {
     }
 }
 
-/// What ended without a whole answer, each with another go, or put away for now.
+/// What ended without a whole answer, each with another go when there is one, or put away for now.
 struct ReplyAttempts: View {
     let conversationId: String
     let thread: String?
@@ -81,13 +82,14 @@ struct ReplyAttempts: View {
     @State private var trying: AgentReply?
 
     var body: some View {
+        let ended = store.replyAttempts(conversationId, thread: thread) + [store.refusedReply(conversationId, thread: thread)].compactMap { $0 }
         VStack(spacing: 8) {
-            ForEach(store.replyAttempts(conversationId, thread: thread).filter { !away.contains($0.id) }) { reply in
+            ForEach(ended.filter { !away.contains($0.id) }) { reply in
                 HStack(spacing: 8) {
                     Text(text(reply)).font(.system(size: 14)).foregroundStyle(Theme.text2).frame(maxWidth: .infinity, alignment: .leading)
                     if reply.attempt == .goOn {
                         ReplyPill(title: "Continuar", icon: "play.fill", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
-                    } else {
+                    } else if reply.attempt == .retry {
                         ReplyPill(title: "Tentar de novo", icon: "arrow.clockwise", fill: Theme.accentSoft, text: Theme.actionText) { trying = reply }
                     }
                     Button { away.insert(reply.id) } label: {
@@ -104,6 +106,7 @@ struct ReplyAttempts: View {
     }
 
     private func text(_ reply: AgentReply) -> String {
+        if reply.status == "refused" { return String(localized: "A resposta de \(store.name(of: reply)) foi cancelada porque o acesso ou as informações consultadas mudaram.") }
         if reply.attempt == .goOn { return String(localized: "A resposta de \(store.name(of: reply)) ficou incompleta.") }
         if reply.status == "cancelled" { return reply.choosing ? String(localized: "Você interrompeu a escolha de quem responde.") : String(localized: "Você interrompeu a resposta de \(store.name(of: reply)).") }
         return reply.choosing ? String(localized: "Não deu para escolher quem responde. Marque um agente com @ ou tente de novo.") : String(localized: "\(store.name(of: reply)) não conseguiu responder.")
@@ -119,10 +122,12 @@ private struct AttemptSheet: View {
     @State private var busy = false
     @State private var problem: String?
     @FocusState private var focused: Bool
-    private static let limit = 1000 // src/shared/agents.ts AGENT_LIMITS.retryNote
 
     var body: some View {
         let goesOn = reply.attempt == .goOn
+        // Not while this one is on its way: the news of it comes before its answer.
+        let gone = !busy && store.attemptGone(reply)
+        let said = gone ? String(localized: "Esta resposta já foi repetida ou não aceita outra tentativa.") : problem
         let label = reply.choosing ? String(localized: "Orientação para quem responder (opcional)") : String(localized: "Orientação para \(store.name(of: reply)) (opcional)")
         NavigationStack {
             ScrollView {
@@ -133,11 +138,11 @@ private struct AttemptSheet: View {
                             .padding(12).background(Theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border))
                             .accessibilityLabel(label)
-                            .onChange(of: direction) { if direction.count > Self.limit { direction = String(direction.prefix(Self.limit)) } }
+                            .onChange(of: direction) { if direction.utf16.count > AgentReply.noteLimit { direction = AgentReply.fit(direction) } }
                     }
                     Text("O serviço de IA recebe o texto da conversa e as novas orientações. Todos aqui podem ler a resposta. Esta tentativa não usa ferramentas, documentos nem anexos. Ela só lê a wiki se uma página que a resposta usava foi editada nesse meio tempo.")
                         .font(.footnote).foregroundStyle(Theme.text2)
-                    if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.danger) }
+                    if let said { Text(said).font(.footnote).foregroundStyle(Theme.danger) }
                 }
                 .padding(20)
             }
@@ -146,21 +151,24 @@ private struct AttemptSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() }.disabled(busy) }
-                ToolbarItem(placement: .confirmationAction) { SavingButton(goesOn ? "Continuar" : "Tentar de novo", busy: busy) { send() } }
+                ToolbarItem(placement: .confirmationAction) { SavingButton(goesOn ? "Continuar" : "Tentar de novo", busy: busy, disabled: gone) { send() } }
             }
         }
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(busy)
         .onAppear { focused = !goesOn }
+        .onChange(of: said) { if let said { UIAccessibility.post(notification: .announcement, argument: said) } }
     }
 
     private func send() {
         busy = true
         problem = nil
         Task {
-            do { try await store.attempt(reply, direction: direction); dismiss() } catch { problem = error.localizedDescription }
-            busy = false
+            do { try await store.attempt(reply, direction: direction); dismiss() } catch {
+                problem = error.localizedDescription
+                busy = false
+            }
         }
     }
 }

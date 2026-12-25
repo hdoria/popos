@@ -58,6 +58,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public var limit: Double
     public var used: Double
     public var archived: Bool
+    public var deleted: Bool // for good: always archived too, and it doesn't come back
     public var computer: Bool
     public var computerKind: String?
     public var browser: Bool
@@ -70,7 +71,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
 
     /// Everything the server sent, kept so a save sends back the fields the app doesn't show.
     public var raw: [String: JSON] = [:]
-    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, computer, computerKind, browser, kind, avatar, reportsTo, sectorName, sectorDoes, entry }
+    enum K: String, CodingKey { case id, name, handle, role, color, customColor, picture, modelId, limit, used, archived, deleted, computer, computerKind, browser, kind, avatar, reportsTo, sectorName, sectorDoes, entry }
     public init(from d: Decoder) throws {
         if case .object(let o)? = try? JSON(from: d) { raw = o }
         let c = try d.container(keyedBy: K.self)
@@ -85,6 +86,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
         limit = c.value(.limit, 0)
         used = c.value(.used, 0)
         archived = c.value(.archived, false)
+        deleted = c.value(.deleted, false)
         computer = c.value(.computer, false)
         computerKind = c.maybe(.computerKind)
         browser = c.value(.browser, false)
@@ -99,7 +101,7 @@ public struct Agent: Decodable, Identifiable, Hashable, Sendable {
     public init(id: String, name: String, role: String = "", color: String = "graphite", reportsTo: String? = nil, archived: Bool = false, kind: String? = nil, sectorName: String? = nil, entry: Bool = false) {
         self.id = id; self.name = name; handle = name.lowercased(); self.role = role; self.color = color
         self.reportsTo = reportsTo; self.kind = kind; self.sectorName = sectorName; self.entry = entry
-        modelId = ""; limit = 0; used = 0; self.archived = archived; computer = false; browser = false
+        modelId = ""; limit = 0; used = 0; self.archived = archived; deleted = false; computer = false; browser = false
     }
 
     /// The color as the drawn character takes it (#rrggbb), as the desktop does (ui.tsx HEX).
@@ -122,8 +124,11 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
     public var summary: String? // what it covered before its recent messages
     public var owner: String? // a DM's person: only they read it
     public var createdBy: String? // a channel's maker
+    public var answers: String? // who answers a message that names no agent: lead | auto
+    public var lead: String?
+    public var archived: Bool
 
-    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy }
+    enum K: String, CodingKey { case id, kind, name, topic, members, unread, summary, owner, createdBy, answers, lead, archived }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -135,9 +140,17 @@ public struct Conversation: Decodable, Identifiable, Hashable, Sendable {
         summary = c.maybe(.summary)
         owner = c.maybe(.owner)
         createdBy = c.maybe(.createdBy)
+        answers = c.maybe(.answers)
+        lead = c.maybe(.lead)
+        archived = c.value(.archived, false)
     }
 
     public var isChannel: Bool { kind == "channel" }
+
+    /// The same agents may answer here: a reply that could be asked again still can.
+    public func answersLike(_ other: Conversation) -> Bool {
+        members == other.members && answers == other.answers && lead == other.lead && archived == other.archived
+    }
 }
 
 /// Who wrote a message. `.person` is someone of the Tucano (src/shared/types.ts Author); `.me` is how
@@ -541,8 +554,9 @@ public struct Snapshot: Decodable, Sendable {
     public var org: Bool // this server knows who answers to whom: an older one sends no list at all
     public var replies: ReplyAccess
     public var atWork: [AtWork]
+    public var served: Served // the methods it answers: an older one sends no list at all
 
-    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, asks = "delegations", postgres }
+    enum K: String, CodingKey { case since, settings, agents, conversations, messages, approvals, routines, memories, connectors, skills, isolatedComputers, artifacts, computers, browsers, people, former, you, needsName, inbox, postgres, asks = "delegations" }
     private struct Postgres: Decodable { let agents: AgentAccess }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -570,7 +584,9 @@ public struct Snapshot: Decodable, Sendable {
         org = listed != nil
         let postgres: Postgres? = c.maybe(.postgres)
         replies = ReplyAccess(available: postgres?.agents.available ?? false, paused: settings.raw["paused"] == .bool(true))
-        atWork = atWorkAtOpening(c.maybe(.postgres), conversations)
+        let answered: JSON? = c.maybe(.postgres)
+        served = answered.map { Served($0) } ?? Served()
+        atWork = atWorkAtOpening(answered, conversations)
     }
 }
 
@@ -653,6 +669,9 @@ public struct Question: Decodable, Identifiable, Hashable, Sendable {
         decisions = c.value(.decisions, [])
         answers = c.value(.answers, [])
     }
+
+    /// What closing it without an answer sends up.
+    public var dismissal: [String: JSON] { ["messageId": .string(id)] }
 }
 
 /// What waits on this person: approvals they can decide, questions to them, and (admins) what a member asked to apply.
